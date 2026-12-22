@@ -1,0 +1,879 @@
+From 8730651892f13ef300e9e8439924b7128d2d1b78 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:22:10 +0000
+Subject: [PATCH 04/11] test: eleven Apple TV journeys for what needs the
+ remote
+
+Focus, holds and Menu, several steps to a launch. Nothing is removed here.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
+---
+ PigTVUITests/GuideJourneysUITests.swift      | 315 +++++++++++++++++++
+ PigTVUITests/RecordingsJourneysUITests.swift | 120 +++++++
+ PigTVUITests/SportJourneysUITests.swift      | 191 +++++++++++
+ PigTVUITests/TVJourney.swift                 | 176 +++++++++++
+ TESTING.md                                   |   8 +
+ 5 files changed, 810 insertions(+)
+ create mode 100644 PigTVUITests/GuideJourneysUITests.swift
+ create mode 100644 PigTVUITests/RecordingsJourneysUITests.swift
+ create mode 100644 PigTVUITests/SportJourneysUITests.swift
+ create mode 100644 PigTVUITests/TVJourney.swift
+
+diff --git a/PigTVUITests/GuideJourneysUITests.swift b/PigTVUITests/GuideJourneysUITests.swift
+new file mode 100644
+index 00000000..e729945e
+--- /dev/null
++++ b/PigTVUITests/GuideJourneysUITests.swift
+@@ -0,0 +1,315 @@
++import XCTest
++
++#if os(tvOS)
++/// The TV Guide by the remote (TV1, TV2, TV3, TV6 and TV7 in the map of screen tests).
++final class GuideJourneysUITests: XCTestCase, TVJourney {
++    override func setUp() { continueAfterFailure = false }
++
++    private let tile = "Sky Sports Main Event"
++    private let tileLabel = "501 Sky Sports Main Event"
++
++    /// A failed run may leave the Guide on another category for the next suite; a passing one puts All back itself.
++    override func tearDown() {
++        if testRun?.hasSucceeded == false {
++            let app = XCUIApplication()
++            app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "home"
++            app.launchEnvironment["PIGTV_UI_TEST_GUIDE_FILTER"] = "all"
++            app.launch()
++            _ = app.tabBars.firstMatch.waitForExistence(timeout: 10)
++            app.terminate()
++        }
++        super.tearDown()
++    }
++
++    // MARK: The grid
++
++    private func launchGrid() -> XCUIApplication {
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "guide"
++        app.launch()
++        XCTAssertTrue(app.collectionViews["guide.grid"].waitForExistence(timeout: 10), "the guide grid")
++        enterFirstRow(app)
++        return app
++    }
++
++    private func enterFirstRow(_ app: XCUIApplication) {
++        for _ in 0..<8 where focusedLabel(app) != tileLabel && !focusedLabel(app).contains(", ") { press(.down) }
++        if focusedLabel(app) == tileLabel { press(.right) }
++        XCTAssertTrue(waitUntil(2) { onFirstRow(app) }, "no programme of the first row focused: \(focusedLabel(app))")
++    }
++
++    private func onFirstRow(_ app: XCUIApplication) -> Bool { focusedLabel(app).hasPrefix("\(tile), ") }
++
++    /// The time at the grid's left edge.
++    private func viewport(_ app: XCUIApplication) -> String {
++        (app.collectionViews["guide.grid"].value as? String) ?? "<none>"
++    }
++
++    private func currentHalfHour() -> String {
++        let half = (Date().timeIntervalSince1970 / 1800).rounded(.down) * 1800
++        return ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: half))
++    }
++
++    /// The live baseline moves on at each :00 and :30: a run that compares with it starts clear of the next one.
++    private func startClearOfTheHalfHour(margin: TimeInterval = 120) {
++        let now = Date().timeIntervalSince1970
++        let next = (floor(now / 1800) + 1) * 1800
++        if next - now < margin { Thread.sleep(forTimeInterval: next - now + 3) }
++    }
++
++    /// TV1: the strip follows the focus; up and down stay in one time column inside the grid; right moves through the day
++    /// and left comes back to the tile at now; right goes on past midnight.
++    @MainActor
++    func testTheRemoteMovesThroughTheGrid() throws {
++        startClearOfTheHalfHour()
++        let app = launchGrid()
++        let baseline = viewport(app)
++        let strip = element(app, "guide.panel")
++        press(.right)
++        let title = String(focusedLabel(app).dropFirst(tile.count + 2))
++        XCTAssertTrue(waitUntil { strip.exists && strip.label == title }, "the strip does not read \(title)")
++
++        press(.right, 2)
++        let start = focusedLabel(app), column = focused(app).frame, sideways = viewport(app)
++        let grid = app.collectionViews["guide.grid"].frame
++        for (step, button) in ([XCUIRemote.Button](repeating: .down, count: 8) + [XCUIRemote.Button](repeating: .up, count: 8)).enumerated() {
++            press(button)
++            let label = focusedLabel(app), frame = focused(app).frame
++            XCTAssertTrue(label.contains(", "), "step \(step): left the programmes for \(label)")
++            if step == 0 { XCTAssertNotEqual(label, start, "Down did not move") }
++            XCTAssertTrue(frame.maxX > column.minX && frame.minX < column.maxX, "step \(step): \(label) \(frame) is not under \(column)")
++            XCTAssertTrue(frame.minY >= grid.minY - 1 && frame.maxY <= grid.maxY + 1, "step \(step): \(label) \(frame) is outside the grid \(grid)")
++            XCTAssertEqual(viewport(app), sideways, "step \(step): the grid moved sideways")
++        }
++        XCTAssertEqual(focusedLabel(app), start, "Up did not come back to the programme")
++
++        var labels = [start]
++        for _ in 0..<9 { press(.right); labels.append(focusedLabel(app)) }
++        XCTAssertGreaterThanOrEqual(Set(labels).count, 7, "the focus stalled: \(labels)")
++        XCTAssertNotEqual(viewport(app), baseline, "the grid did not scroll")
++        for _ in 0..<20 where focusedLabel(app).contains(", ") { press(.left) }
++        XCTAssertEqual(focusedLabel(app), tileLabel, "Left did not reach the channel's tile")
++        XCTAssertEqual(viewport(app), baseline, "Left did not come back to now")
++
++        let iso = ISO8601DateFormatter()
++        let nextDay = try XCTUnwrap(iso.date(from: baseline)).addingTimeInterval(24 * 3600)
++        labels = []
++        for _ in 0..<60 {
++            press(.right)
++            labels.append(focusedLabel(app))
++            XCTAssertTrue(onFirstRow(app), "the focus left the row: \(labels.suffix(5))")
++            if let now = iso.date(from: viewport(app)), now >= nextDay { break }
++        }
++        XCTAssertGreaterThanOrEqual(try XCTUnwrap(iso.date(from: viewport(app))), nextDay, "the grid stops before the next day: \(labels.suffix(10))")
++        XCTAssertGreaterThanOrEqual(Set(labels.suffix(20)).count, 4, "the focus stalled near the end: \(labels.suffix(20))")
++    }
++
++    /// TV2: a day chip moves the grid and keeps the focus; Play/Pause and Now both come back to now; Down returns to the grid.
++    @MainActor
++    func testTheDayStripAndTheWaysBackToNow() throws {
++        let app = launchGrid()
++        let baseline = viewport(app)
++        press(.up)
++        XCTAssertTrue(waitUntil(2) { focusedID(app) == "guide.day.Now" }, "Up did not reach Now: \(focusedID(app))")
++        var seen = [baseline]
++        for _ in 0..<2 {
++            press(.right)
++            let chip = focusedID(app), before = viewport(app)
++            XCTAssertTrue(chip.hasPrefix("guide.day."), "Right left the strip: \(chip)")
++            press(.select)
++            XCTAssertTrue(waitUntil(5) { viewport(app) != before }, "\(chip) did not move the grid")
++            XCTAssertEqual(focusedID(app), chip, "the chip lost the focus")
++            seen.append(viewport(app))
++        }
++        XCTAssertEqual(Set(seen).count, 3, "each chip moved the grid: \(seen)")
++        let iso = ISO8601DateFormatter()
++        let first = try XCTUnwrap(iso.date(from: seen[0])), last = try XCTUnwrap(iso.date(from: seen[2]))
++        XCTAssertGreaterThan(last.timeIntervalSince(first), 6 * 3600, "the grid is not on a later day: \(seen)")
++
++        // Now is the half hour at the press, which may have moved on during the run.
++        let atNow = { [baseline, self.currentHalfHour()].contains(self.viewport(app)) }
++        press(.playPause)
++        XCTAssertTrue(waitUntil(5, atNow), "Play/Pause did not come back to now: \(viewport(app))")
++        enterFirstRow(app)
++
++        press(.right, 6)
++        let later = focusedLabel(app)
++        XCTAssertFalse(atNow(), "the grid did not scroll")
++        press(.up)
++        XCTAssertTrue(waitUntil(2) { focusedID(app) == "guide.day.Now" }, "Up did not reach Now: \(focusedID(app))")
++        press(.select)
++        XCTAssertTrue(waitUntil(5) { atNow() && onFirstRow(app) }, "Now: \(focusedLabel(app)) at \(viewport(app))")
++        XCTAssertNotEqual(focusedLabel(app), later, "the focus did not follow the grid")
++        press(.left)
++        XCTAssertEqual(focusedLabel(app), tileLabel, "the focus was not on the programme on now")
++    }
++
++    /// TV3: the programme's card swaps for its channel's without the grid taking the focus; the hold menu opens on Record
++    /// and each of its pages closes with Menu back onto the programme.
++    @MainActor
++    func testAProgrammesCardAndHoldMenuGiveTheFocusBack() throws {
++        let app = launchGrid()
++        press(.right)
++        XCTAssertTrue(waitUntil(2) { onFirstRow(app) }, "no programme focused: \(focusedLabel(app))")
++        let programme = focusedLabel(app)
++        let programmeCard = element(app, "guide.card.programme"), channelCard = element(app, "guide.card.channel")
++        func closes(_ page: XCUIElement, _ what: String) {
++            Thread.sleep(forTimeInterval: 0.5) // the end of the appearance: a Menu press during it is ignored
++            press(.menu)
++            XCTAssertTrue(page.waitForNonExistence(timeout: 5), "Menu did not close \(what)")
++            XCTAssertTrue(waitUntil(5) { focusedLabel(app) == programme }, "\(what): the focus did not come back: \(focusedLabel(app))")
++        }
++
++        press(.select)
++        XCTAssertTrue(programmeCard.waitForExistence(timeout: 5), "no programme card")
++        XCTAssertTrue(waitUntil { app.buttons["card.record"].hasFocus }, "Record is not focused: \(focusedID(app))")
++        Thread.sleep(forTimeInterval: 0.5)
++        press(.right)
++        XCTAssertTrue(waitUntil { app.buttons["card.channel"].hasFocus }, "Channel is not focused: \(focusedID(app))")
++        press(.select)
++        var seen: [String] = []
++        let until = Date().addingTimeInterval(3)
++        while Date() < until { seen.append(focusedID(app)); Thread.sleep(forTimeInterval: 0.1) }
++        XCTAssertTrue(seen.allSatisfy { $0.hasPrefix("card.") || $0.hasPrefix("details.") || $0 == "<none>" },
++                      "the grid took the focus during the swap: \(seen)")
++        XCTAssertTrue(channelCard.exists && app.buttons["card.watch"].hasFocus, "the channel's card on Watch live: \(focusedID(app))")
++        closes(channelCard, "the channel's card")
++
++        let record = app.buttons["menu.recordThis"]
++        func holdMenu() {
++            XCUIRemote.shared.press(.select, forDuration: 1.5)
++            XCTAssertTrue(record.waitForExistence(timeout: 3), "a hold opened no menu")
++            XCTAssertTrue(waitUntil { record.hasFocus }, "the menu is not on Record this programme: \(focusedID(app))")
++        }
++        holdMenu()
++        closes(record, "the hold menu")
++        for (row, page, focus) in [("menu.moreOptions", element(app, "record.page"), "record.schedule"),
++                                   ("menu.details", programmeCard, "card."),
++                                   ("menu.schedule", channelCard, "card.")] {
++            holdMenu()
++            XCTAssertTrue(press(app, .down, upTo: 6) { focusedID(app) == row }, "Down never reached \(row): \(focusedID(app))")
++            press(.select)
++            XCTAssertTrue(page.waitForExistence(timeout: 5), "\(row) opened nothing")
++            XCTAssertTrue(waitUntil { focusedID(app).hasPrefix(focus) }, "\(row): the focus is on \(focusedID(app))")
++            closes(page, row)
++        }
++    }
++
++    // MARK: The categories
++
++    /// The Guide reached from the tab bar, the focus on its Category button.
++    private func launchBand(filter: String = "all", many: Bool = false) -> XCUIApplication {
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "home"
++        app.launchEnvironment["PIGTV_UI_TEST_GUIDE_FILTER"] = filter
++        if many {
++            app.launchEnvironment["PIGTV_UI_TEST_LONG_CATEGORIES"] = "1"
++            app.launchEnvironment["PIGTV_UI_TEST_VERY_LONG_CATEGORY"] = "1"
++            app.launchEnvironment["PIGTV_UI_TEST_MANY_CATEGORIES"] = "1"
++        }
++        app.launch()
++        let tab = app.tabBars.buttons["TV Guide"]
++        XCTAssertTrue(tab.waitForExistence(timeout: 15), "the tab bar")
++        XCTAssertTrue(press(app, .right, upTo: 3) { tab.hasFocus }, "could not reach the TV Guide's tab")
++        toCategoryButton(app)
++        return app
++    }
++
++    /// Down from the tab bar lands by the tab's place, which can be a day chip first.
++    private func toCategoryButton(_ app: XCUIApplication) {
++        let button = app.buttons["guide.category"]
++        XCTAssertTrue(button.waitForExistence(timeout: 15), "no Category button")
++        XCTAssertTrue(press(app, .down, upTo: 6) { button.hasFocus }, "Down never reached the Category button: \(focusedID(app))")
++    }
++
++    private func openCategories(_ app: XCUIApplication, on row: String) {
++        press(.select)
++        XCTAssertTrue(element(app, "guide.categories").waitForExistence(timeout: 5), "the categories did not open")
++        XCTAssertTrue(waitUntil(3) { focusedID(app) == row }, "they opened on \(focusedID(app)), not \(row)")
++    }
++
++    /// TV6: the list opens on the chosen category, however far down; Menu changes nothing; a choice closes it onto the
++    /// button; Up always reaches the tabs, Favourites included.
++    @MainActor
++    func testTheCategoryList() {
++        let app = launchBand(filter: "1:extra-40", many: true)
++        let button = app.buttons["guide.category"], tab = app.tabBars.buttons["TV Guide"]
++        openCategories(app, on: "guide.filter.1:extra-40")
++        let row = focused(app).frame
++        XCTAssertTrue(app.windows.firstMatch.frame.contains(CGPoint(x: row.midX, y: row.midY)), "the chosen row is off screen: \(row)")
++        press(.down)
++        press(.menu)
++        XCTAssertTrue(waitUntil(3) { button.hasFocus }, "Menu did not close onto the button: \(focusedID(app))")
++        XCTAssertEqual(button.label, "Extra Category 40", "Menu changed the category")
++        press(.menu)
++        XCTAssertTrue(waitUntil(3) { tab.hasFocus }, "Menu from the button did not reach the tab bar: \(focusedID(app))")
++
++        toCategoryButton(app)
++        openCategories(app, on: "guide.filter.1:extra-40")
++        for _ in 0..<10 where focusedID(app) != "guide.filter.all" { XCUIRemote.shared.press(.up, forDuration: 2) }
++        XCTAssertEqual(focusedID(app), "guide.filter.all", "Up never reached the top")
++        press(.down)
++        XCTAssertTrue(waitUntil(2) { focusedID(app) == "guide.filter.favourites" }, "Down: \(focusedID(app))")
++        press(.select)
++        XCTAssertTrue(waitUntil(3) { !element(app, "guide.categories").exists && button.hasFocus }, "the choice did not close onto the button: \(focusedID(app))")
++        XCTAssertEqual(button.label, "Favourites")
++
++        press(.down)
++        XCTAssertTrue(waitUntil(2) { focusedID(app).hasPrefix("guide.day.") }, "Down did not reach the days: \(focusedID(app))")
++        press(.up)
++        XCTAssertTrue(waitUntil(2) { button.hasFocus }, "Up from the days: \(focusedID(app))")
++        press(.up)
++        XCTAssertTrue(waitUntil(3) { tab.hasFocus }, "Up from the button on Favourites: \(focusedID(app))")
++
++        toCategoryButton(app)
++        openCategories(app, on: "guide.filter.favourites")
++        press(.up)
++        XCTAssertTrue(waitUntil(2) { focusedID(app) == "guide.filter.all" }, "Up: \(focusedID(app))")
++        press(.select)
++        XCTAssertTrue(waitUntil(3) { button.hasFocus && button.label == "All" }, "All was not chosen: \(button.label)")
++    }
++
++    /// TV7: Edit categories opens Settings › TV Guide; a hold moves a category and Menu puts one back; a hidden category
++    /// leaves the Guide's list.
++    @MainActor
++    func testEditCategories() throws {
++        let app = launchBand()
++        openCategories(app, on: "guide.filter.all")
++        XCTAssertTrue(press(app, .down, upTo: 12) { focusedID(app) == "guide.categories.edit" }, "could not reach Edit categories: \(focusedID(app))")
++        press(.select)
++        let movies = app.buttons["settings.categories.row.1:movies"], news = app.buttons["settings.categories.row.1:news"]
++        XCTAssertTrue(movies.waitForExistence(timeout: 8), "Settings › TV Guide did not open")
++        let place = { (row: XCUIElement) in row.label.split(separator: ",").first.flatMap { Int($0) } }
++        let above = try XCTUnwrap(place(movies), movies.label), below = try XCTUnwrap(place(news), news.label)
++        XCTAssertEqual(below, above + 1, "News does not follow Movies")
++        let onRows = { (id: String) in id.hasPrefix("settings.") }
++
++        walk(app, to: movies, onPage: onRows)
++        XCUIRemote.shared.press(.select, forDuration: 1.2)
++        press(.down)
++        press(.select)
++        XCTAssertTrue(waitUntil(3) { place(movies) == below && place(news) == above }, "the move did not land: \(movies.label) / \(news.label)")
++        press(.menu)
++        XCTAssertTrue(waitUntil(3) { focusedID(app) == "settings.menu.tvGuide" }, "Menu did not go back to the menu: \(focusedID(app))")
++        press(.select)
++        XCTAssertTrue(waitUntil(5) { focusedID(app).hasPrefix("settings.categories.row.") }, "the page did not take the focus: \(focusedID(app))")
++        XCTAssertTrue(place(movies) == below && place(news) == above, "the move was not kept: \(movies.label) / \(news.label)")
++        walk(app, to: news, onPage: onRows)
++        XCUIRemote.shared.press(.select, forDuration: 1.2)
++        press(.down)
++        press(.menu)
++        XCTAssertTrue(waitUntil(3) { place(news) == above && place(movies) == below }, "Menu did not put the row back: \(news.label) / \(movies.label)")
++
++        walk(app, to: movies, onPage: onRows)
++        press(.select)
++        XCTAssertTrue(waitUntil(3) { (movies.value as? String) == "Off" }, "Select did not hide Movies")
++        XCTAssertTrue(press(app, .menu, upTo: 4) { onTabBar(app) }, "Menu did not reach the tab bar: \(focusedID(app))")
++        let tab = app.tabBars.buttons["TV Guide"]
++        XCTAssertTrue(press(app, .left, upTo: 6) { tab.hasFocus }, "Left did not reach the TV Guide's tab")
++        toCategoryButton(app)
++        openCategories(app, on: "guide.filter.all")
++        XCTAssertFalse(app.buttons["guide.filter.1:movies"].exists, "a hidden category is still in the list")
++        XCTAssertTrue(app.buttons["guide.filter.1:news"].exists, "News left the list too")
++    }
++}
++#endif
+diff --git a/PigTVUITests/RecordingsJourneysUITests.swift b/PigTVUITests/RecordingsJourneysUITests.swift
+new file mode 100644
+index 00000000..26b91cae
+--- /dev/null
++++ b/PigTVUITests/RecordingsJourneysUITests.swift
+@@ -0,0 +1,120 @@
++import XCTest
++
++#if os(tvOS)
++/// The Recordings tab by the remote, one launch a journey (TV8 and TV9 in the map of screen tests).
++final class RecordingsJourneysUITests: XCTestCase, TVJourney {
++    override func setUp() { continueAfterFailure = false }
++
++    private func launch(scheduled: Bool = false) -> XCUIApplication {
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "tab-recordings"
++        app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
++        if scheduled {
++            app.launchEnvironment["PIGTV_UI_TEST_SCHEDULES"] = "team"
++            app.launchEnvironment["PIGTV_UI_TEST_CLASH"] = "1"
++        }
++        app.launch()
++        XCTAssertTrue(element(app, "recorded").waitForExistence(timeout: 15), "the Recorded page")
++        return app
++    }
++
++    private func card(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.buttons["recorded.card.\(id)"] }
++
++    private func go(_ app: XCUIApplication, to target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
++        walk(app, to: target, onPage: { id in
++            ["recorded", "recordings.section", "scheduled.", "undo.toast"].contains { id.hasPrefix($0) }
++        }, file: file, line: line)
++    }
++
++    private func pick(_ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line) {
++        go(app, to: app.buttons[id], file: file, line: line)
++        press(.select)
++    }
++
++    private func hold(_ app: XCUIApplication, _ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
++        go(app, to: target, file: file, line: line)
++        XCUIRemote.shared.press(.select, forDuration: 1.5)
++        XCTAssertTrue(element(app, "recorded.hold").waitForExistence(timeout: 5), "a hold on \(target) opened no menu", file: file, line: line)
++    }
++
++    /// TV8: down reaches the cards; a hold opens the menu on its first row and Menu closes it; Watched takes the card out
++    /// of Continue watching; Select several deletes two with one Undo; a delete left alone moves on to the next card.
++    @MainActor
++    func testHoldWatchedSelectSeveralAndDelete() throws {
++        let app = launch()
++        XCTAssertTrue(press(app, .down, upTo: 8) { focusedID(app).hasPrefix("recorded.card.") }, "Down never reached a card: \(focusedID(app))")
++
++        let partly = card(app, "c:r:30")
++        hold(app, partly)
++        XCTAssertTrue(waitUntil { app.buttons["recorded.hold.startAgain"].hasFocus }, "the menu's first row: \(focusedID(app))")
++        press(.menu)
++        XCTAssertTrue(element(app, "recorded.hold").waitForNonExistence(timeout: 5), "Menu did not close the menu")
++        XCTAssertTrue(waitUntil { partly.hasFocus }, "the focus went back to the card: \(focusedID(app))")
++        hold(app, partly)
++        pick(app, "recorded.hold.watched")
++        XCTAssertTrue(partly.waitForNonExistence(timeout: 5), "a watched recording stays in Continue watching")
++        XCTAssertTrue(card(app, "l:r:30").exists, "it left the library too")
++
++        let first = card(app, "l:r:24"), second = card(app, "l:r:29")
++        hold(app, first)
++        pick(app, "recorded.hold.selectSeveral")
++        let heading = element(app, "recorded.selected")
++        XCTAssertTrue(heading.waitForExistence(timeout: 5), "no select mode")
++        Thread.sleep(forTimeInterval: 1.6) // past the hold's release window (RecordedRules.HoldGate)
++        go(app, to: second)
++        press(.select)
++        XCTAssertTrue(waitUntil { heading.label == "2 selected" }, "a press did not choose the second card: \(heading.label)")
++        pick(app, "recorded.select.delete")
++        XCTAssertTrue(undoWithFocus(app).label.contains("2 recordings deleted"))
++        XCTAssertFalse(first.exists || second.exists, "both cards go at once")
++        attach(app, "journey-recordings-two-deleted")
++        press(.select)
++        XCTAssertTrue(first.waitForExistence(timeout: 3) && second.waitForExistence(timeout: 3), "Undo did not bring both back")
++
++        // Last: the toast is left to go by itself, and with no press the focus is on the next card.
++        hold(app, first)
++        pick(app, "recorded.hold.delete")
++        XCTAssertTrue(first.waitForNonExistence(timeout: 3), "the card did not go at once")
++        _ = undoWithFocus(app)
++        XCTAssertTrue(element(app, "undo.toast").waitForNonExistence(timeout: 15), "the toast stayed")
++        XCTAssertTrue(waitUntil(3) { second.hasFocus }, "the focus is not on the next card: \(focusedID(app))")
++    }
++
++    /// TV9: Menu goes back to the card from View recording and from the resume question; a cancelled booking moves on to
++    /// the next row.
++    @MainActor
++    func testMenuGoesBackToTheCardAndACancelledBookingMovesOn() throws {
++        let app = launch(scheduled: true)
++        let recording = card(app, "l:r:31")
++        go(app, to: recording)
++        press(.select)
++        XCTAssertTrue(element(app, "recording.facts").waitForExistence(timeout: 5), "View recording did not open")
++        press(.menu)
++        XCTAssertTrue(waitUntil(5) { recording.hasFocus }, "Menu did not go back to the card: \(focusedID(app))")
++
++        let partly = card(app, "c:r:30")
++        go(app, to: partly)
++        press(.select)
++        XCTAssertTrue(element(app, "recorded.choice").waitForExistence(timeout: 5), "a partly watched card did not ask")
++        XCTAssertTrue(waitUntil { app.buttons["recorded.choice.resume"].hasFocus }, "Resume is not focused: \(focusedID(app))")
++        press(.menu)
++        XCTAssertTrue(waitUntil(5) { partly.hasFocus }, "Menu did not go back to the card: \(focusedID(app))")
++
++        pick(app, "recordings.section.scheduled")
++        let row = app.buttons["scheduled.row.92"]
++        XCTAssertTrue(row.waitForExistence(timeout: 10), "Scheduled did not open")
++        // The rows as drawn: the focus goes to the one after 92, else the one before.
++        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'scheduled.row.'")).allElementsBoundByIndex
++            .map { ($0.identifier, $0.frame) }.sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }.map(\.0)
++        let index = try XCTUnwrap(rows.firstIndex(of: "scheduled.row.92"))
++        let expected = try XCTUnwrap(index + 1 < rows.count ? rows[index + 1] : index > 0 ? rows[index - 1] : nil, "\(rows)")
++        pick(app, "scheduled.row.92")
++        XCTAssertTrue(waitUntil(5) { app.buttons["scheduled.option.cancel"].hasFocus }, "Cancel recording is not focused: \(focusedID(app))")
++        press(.select)
++        XCTAssertTrue(row.waitForNonExistence(timeout: 3), "the booking did not go")
++        _ = undoWithFocus(app)
++        XCTAssertTrue(element(app, "undo.toast").waitForNonExistence(timeout: 15), "the toast stayed")
++        XCTAssertTrue(waitUntil(3) { app.buttons[expected].hasFocus }, "the focus is on \(focusedID(app)), not \(expected)")
++    }
++}
++#endif
+diff --git a/PigTVUITests/SportJourneysUITests.swift b/PigTVUITests/SportJourneysUITests.swift
+new file mode 100644
+index 00000000..ff7468c5
+--- /dev/null
++++ b/PigTVUITests/SportJourneysUITests.swift
+@@ -0,0 +1,191 @@
++import XCTest
++
++#if os(tvOS)
++/// The Sport home and its lists by the remote (TV11, TV12 and TV13 in the map of screen tests).
++final class SportJourneysUITests: XCTestCase, TVJourney {
++    override func setUp() { continueAfterFailure = false }
++
++    /// TV11: the home opens on the first live game; All live games holds the focus and Menu returns to its button; a hold
++    /// on a game to come opens its menu (Record first) and a press records; none of it scrolls the page.
++    @MainActor
++    func testTheHomeItsLiveListAndRecording() throws {
++        let app = try launchSportHome(Self.chiefsToCome)
++        XCTAssertEqual(app.tabBars.buttons.allElementsBoundByIndex.map(\.label), ["Sport", "TV Guide", "Recordings", "Search", "Settings"])
++        let packers = toFirstLive(app)
++        let top = packers.frame.minY
++
++        toLaneButton(app, "liveNow")
++        press(.select)
++        let card = element(app, "sport.list.card")
++        XCTAssertTrue(card.waitForExistence(timeout: 5), "All live games did not open")
++        XCTAssertTrue(waitUntil(5) { focusedID(app).hasPrefix("sport.home.list.") }, "the focus is not in the list: \(focusedID(app))")
++        Thread.sleep(forTimeInterval: 0.5) // the end of the appearance
++        let bounds = card.frame.insetBy(dx: -24, dy: -24)
++        for button in [XCUIRemote.Button.left, .left, .right, .right, .right, .down, .down, .down, .left, .left, .up, .up, .up] {
++            press(button)
++            Thread.sleep(forTimeInterval: 0.3)
++            let at = focused(app)
++            XCTAssertTrue(at.exists && bounds.contains(at.frame) && !onTabBar(app), "the focus left the list: \(focusedID(app))")
++            XCTAssertFalse(at.identifier.hasPrefix("sport.front.game.") || at.identifier.hasPrefix("sport.home.button."),
++                           "the focus went to the page under the list: \(at.identifier)")
++        }
++        press(.menu)
++        XCTAssertTrue(card.waitForNonExistence(timeout: 5), "Menu did not close the list")
++        XCTAssertTrue(waitUntil(5) { focusedID(app) == "sport.home.button.liveNow" }, "the focus is not back on the button: \(focusedID(app))")
++
++        let chiefs = element(app, "sport.home.comingUp").buttons["sport.front.game.\(JourneyGame.chiefs)"]
++        let record = element(app, "record.page")
++        walk(app, to: chiefs)
++        XCUIRemote.shared.press(.select, forDuration: 1.5)
++        // tvOS draws this short system menu outside the app's accessibility tree: its first row is judged by what Select does.
++        Thread.sleep(forTimeInterval: 1)
++        XCTAssertFalse(record.exists, "a hold recorded instead of opening the menu")
++        attach(app, "journey-sport-hold-menu")
++        press(.select)
++        XCTAssertTrue(record.waitForExistence(timeout: 5), "the menu's Record did not open the Record pop-up")
++        XCTAssertTrue(waitUntil(5) { focusedID(app).hasPrefix("record.") }, "the focus is not in the pop-up: \(focusedID(app))")
++        Thread.sleep(forTimeInterval: 0.5)
++        press(.menu)
++        XCTAssertTrue(record.waitForNonExistence(timeout: 5), "Menu did not close Record")
++        walk(app, to: chiefs)
++        press(.select)
++        XCTAssertTrue(record.waitForExistence(timeout: 5), "a press on a game to come did not open the Record pop-up")
++        XCTAssertTrue(waitUntil(5) { focusedID(app).hasPrefix("record.") }, "the focus is not in the pop-up: \(focusedID(app))")
++        Thread.sleep(forTimeInterval: 0.5)
++        press(.menu)
++        XCTAssertTrue(record.waitForNonExistence(timeout: 5), "Menu did not close Record")
++
++        XCTAssertEqual(packers.frame.minY, top, accuracy: 12, "the page scrolled (a focus lift aside)")
++        XCTAssertTrue(press(app, .up, upTo: 8) { onTabBar(app) }, "Up never reached the tab bar: \(focusedID(app))")
++        let clock = element(app, "page.clock")
++        XCTAssertTrue(waitUntil(5) { clock.exists && clock.value as? String == "shown" }, "the clock shows with the tab bar")
++    }
++
++    private func sendGameLink() {
++        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
++                                             CFNotificationName("au.markrogers.PigTV.uiTest.gameLink" as CFString), nil, nil, true)
++    }
++
++    /// TV12: a Top Shelf link to a game with a card on the home, sent from another tab, focuses that card.
++    @MainActor
++    func testATopShelfLinkFromAnotherTabFocusesItsCard() throws {
++        let app = try launchSportHome(link: JourneyGame.nba)
++        let card = element(app, "sport.home.liveNow").buttons["sport.front.game.\(JourneyGame.nba)"]
++        XCTAssertTrue(card.waitForExistence(timeout: 5), "the NBA game is not a Live now card")
++        toFirstLive(app)
++        XCTAssertTrue(press(app, .up, upTo: 8) { onTabBar(app) }, "Up never reached the tab bar: \(focusedID(app))")
++        press(.right)
++        XCTAssertTrue(element(app, "page.top.guide").waitForExistence(timeout: 10), "the TV Guide")
++        sendGameLink()
++        XCTAssertTrue(waitUntil(10) { card.hasFocus }, "the focus is not on the linked card: \(focusedID(app))")
++        XCTAssertFalse(element(app, "sport.list.card").exists, "a list opened for a card the home shows")
++    }
++
++    /// TV12: a link to a live game with no card on the home opens All live games on it, scrolled into view: from the home,
++    /// with that list already open elsewhere, and over Upcoming.
++    @MainActor
++    func testATopShelfLinkOpensAllLiveGamesOnItsGame() throws {
++        let last = JourneyGame.extraLive(29)
++        let app = try launchSportHome(link: last) { games, now in
++            Self.chiefsToCome(&games, now)
++            guard let nba = games.first(where: { $0["id"] as? String == JourneyGame.nba }),
++                  let start = (nba["start"] as? NSNumber)?.doubleValue else { return }
++            for index in 0..<30 {
++                var game = nba
++                game["id"] = JourneyGame.extraLive(index)
++                game["start"] = start - Double(index + 1) * 60_000
++                game["followed"] = false
++                games.append(game)
++            }
++        }
++        toFirstLive(app)
++        let card = element(app, "sport.list.card")
++        let tile = app.buttons["sport.home.list.game.\(last)"]
++        let inView = { tile.exists && card.frame.insetBy(dx: -24, dy: -24).contains(tile.frame) }
++        func assertFocused(_ from: String) {
++            XCTAssertTrue(card.waitForExistence(timeout: 5), "\(from): All live games did not open")
++            XCTAssertTrue(waitUntil(8) { tile.hasFocus }, "\(from): the focus is not on the game: \(focusedID(app))")
++            XCTAssertTrue(waitUntil(3, inView), "\(from): the game \(tile.frame) is not in view in \(card.frame)")
++            XCTAssertTrue(element(app, "sport.list.heading").label.contains("Live now"), "\(from): another list")
++        }
++
++        sendGameLink()
++        assertFocused("from the home")
++
++        for _ in 0..<8 where inView() { XCUIRemote.shared.press(.up, forDuration: 1.5) }
++        XCTAssertFalse(inView(), "the list did not scroll away from its last game")
++        sendGameLink()
++        assertFocused("with the list open")
++
++        Thread.sleep(forTimeInterval: 0.5)
++        press(.menu)
++        XCTAssertTrue(card.waitForNonExistence(timeout: 5), "Menu did not close the list")
++        walk(app, to: element(app, "sport.home.comingUp").buttons["sport.front.game.\(JourneyGame.chiefs)"])
++        toLaneButton(app, "comingUp")
++        press(.select)
++        let upcoming = element(app, "sport.upcoming")
++        XCTAssertTrue(upcoming.waitForExistence(timeout: 5), "Upcoming did not open")
++        sendGameLink()
++        XCTAssertTrue(upcoming.waitForNonExistence(timeout: 5), "Upcoming was not replaced")
++        assertFocused("over Upcoming")
++    }
++
++    /// TV13: Upcoming opens on its first row; the hold menu and a press record over it and Menu returns to the row; a
++    /// race weekend opens its sessions and Menu returns to the weekend. (More games on scroll: SportUpcomingPagedUITests.)
++    @MainActor
++    func testUpcomingRecordsOverItselfAndTheWeekendOpensItsSessions() throws {
++        let app = try launchSportHome { games, now in
++            Self.chiefsToCome(&games, now)
++            let hour = 3_600_000.0
++            guard let index = games.firstIndex(where: { $0["id"] as? String == JourneyGame.f1 }) else { return }
++            func session(_ id: String, _ name: String, at start: Double) -> [String: Any] {
++                var game = games[index]
++                game["id"] = id
++                game["session"] = name
++                game["start"] = start
++                game["end"] = start + hour
++                game["channels"] = [["sourceId": 3, "id": "fox-sports", "name": "Fox Sports", "quality": "FHD", "start": start, "end": start + hour]]
++                return game
++            }
++            let practice = session(JourneyGame.f1, "Practice 1", at: now + 2 * hour)
++            let qualifying = session(JourneyGame.qualifying, "Qualifying", at: now + 26 * hour)
++            games[index] = practice
++            games.append(qualifying)
++        }
++        openUpcoming(app)
++        let chiefs = element(app, "sport.upcoming.row.\(JourneyGame.chiefs)")
++        let weekend = element(app, "sport.upcoming.row.\(JourneyGame.f1)")
++        let record = element(app, "record.page")
++        XCTAssertTrue(waitUntil(5) { chiefs.hasFocus }, "Upcoming did not open on its first row: \(focusedID(app))")
++
++        // The press comes before the hold: after a hold on the same row the app ignores one press.
++        for how in ["a press", "the hold menu"] {
++            if how == "the hold menu" {
++                XCUIRemote.shared.press(.select, forDuration: 1.5)
++                Thread.sleep(forTimeInterval: 1) // the system menu, outside the accessibility tree
++                XCTAssertFalse(record.exists, "a hold recorded instead of opening the menu")
++            }
++            press(.select)
++            XCTAssertTrue(record.waitForExistence(timeout: 5), "\(how) did not open the Record pop-up")
++            XCTAssertTrue(waitUntil(5) { focusedID(app).hasPrefix("record.") }, "\(how): the focus is not in the pop-up: \(focusedID(app))")
++            Thread.sleep(forTimeInterval: 0.5)
++            press(.menu)
++            XCTAssertTrue(record.waitForNonExistence(timeout: 5), "\(how): Menu did not close Record")
++            XCTAssertTrue(waitUntil(5) { chiefs.hasFocus }, "\(how): the focus is not back on the row: \(focusedID(app))")
++            Thread.sleep(forTimeInterval: 1) // the end of the close
++        }
++
++        press(.down)
++        XCTAssertTrue(waitUntil(5) { weekend.hasFocus }, "Down did not reach the weekend: \(focusedID(app))")
++        press(.select)
++        let panel = element(app, "sport.upcoming.sessions")
++        XCTAssertTrue(panel.waitForExistence(timeout: 5), "the weekend did not open its sessions")
++        XCTAssertTrue(waitUntil(5) { element(app, "sport.upcoming.session.\(JourneyGame.f1)").hasFocus }, "the focus is not on the first session: \(focusedID(app))")
++        Thread.sleep(forTimeInterval: 0.5)
++        press(.menu)
++        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "Menu did not close the sessions")
++        XCTAssertTrue(element(app, "sport.upcoming").exists, "Menu closed Upcoming too")
++        XCTAssertTrue(waitUntil(5) { weekend.hasFocus }, "the focus is not back on the weekend: \(focusedID(app))")
++    }
++}
++#endif
+diff --git a/PigTVUITests/TVJourney.swift b/PigTVUITests/TVJourney.swift
+new file mode 100644
+index 00000000..57bcba92
+--- /dev/null
++++ b/PigTVUITests/TVJourney.swift
+@@ -0,0 +1,176 @@
++import XCTest
++
++#if os(tvOS)
++/// What the Apple TV journeys share: the remote, the focus, screenshots and the Sport home's fixture. A journey walks one
++/// area from a single launch and keeps only what needs a simulator (focus, holds, Menu, pop-ups over pages); what a page
++/// says and where it draws it is held by the unit tests (`*JourneyRulesTests`). A protocol, not a base class: the tools that
++/// pick suites (Tools/test-impact.py) know one by its `: XCTestCase`.
++protocol TVJourney: XCTestCase {}
++
++/// The Sport home fixture's games.
++enum JourneyGame {
++    static let packers = "espn:football/nfl:401"
++    static let chiefs = "espn:football/nfl:406"
++    static let nba = "espn:basketball/nba:1"
++    static let f1 = "espn:racing/f1:1"
++    static let qualifying = "espn:racing/f1:9"
++    static func extraLive(_ index: Int) -> String { "espn:basketball/nba:\(100 + index)" }
++}
++
++extension TVJourney {
++    // MARK: Focus
++
++    func focused(_ app: XCUIApplication) -> XCUIElement {
++        app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
++    }
++
++    func focusedID(_ app: XCUIApplication) -> String {
++        let element = focused(app)
++        return element.exists ? element.identifier : "<none>"
++    }
++
++    func focusedLabel(_ app: XCUIApplication) -> String {
++        let element = focused(app)
++        return element.exists ? element.label : "<none>"
++    }
++
++    func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
++        app.descendants(matching: .any)[id].firstMatch
++    }
++
++    func onTabBar(_ app: XCUIApplication) -> Bool {
++        app.tabBars.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch.exists
++    }
++
++    // MARK: The remote
++
++    func press(_ button: XCUIRemote.Button, _ times: Int = 1) {
++        for _ in 0..<times { XCUIRemote.shared.press(button) }
++    }
++
++    /// What has the focus now, in one query; nil when nothing does.
++    func focus(_ app: XCUIApplication) -> (id: String, label: String, frame: CGRect)? {
++        guard let now = try? focused(app).snapshot() else { return nil }
++        return (now.identifier, now.label, now.frame)
++    }
++
++    /// One press, then on as soon as the focus has moved (a press that moves nothing takes the whole `timeout`).
++    func step(_ app: XCUIApplication, _ button: XCUIRemote.Button, timeout: TimeInterval = 1) {
++        let before = focus(app)
++        XCUIRemote.shared.press(button)
++        _ = waitUntil(timeout) {
++            let now = focus(app)
++            return now?.id != before?.id || now?.label != before?.label
++        }
++    }
++
++    /// Presses `button` until `condition` holds, at most `times`.
++    @discardableResult
++    func press(_ app: XCUIApplication, _ button: XCUIRemote.Button, upTo times: Int, until condition: () -> Bool) -> Bool {
++        for _ in 0..<times {
++            if condition() { return true }
++            step(app, button)
++        }
++        return waitUntil(1, condition)
++    }
++
++    /// Moves the focus to `target` by where the two are drawn. `onPage` says which identifiers belong to the page: from
++    /// anywhere else (the tab bar, nothing focused yet) the way in is Down.
++    func walk(_ app: XCUIApplication, to target: XCUIElement, onPage: (String) -> Bool = { _ in true },
++              file: StaticString = #filePath, line: UInt = #line) {
++        XCTAssertTrue(target.waitForExistence(timeout: 10), "no \(target)", file: file, line: line)
++        var last = "", stuck = false
++        for _ in 0..<40 where !target.hasFocus {
++            guard let at = focus(app), onPage(at.id) else {
++                step(app, .down)
++                continue
++            }
++            // A vertical press that went nowhere: go sideways once, then try again.
++            stuck = !stuck && at.id == last
++            last = at.id
++            let a = at.frame, b = target.frame
++            let apart = a.maxY <= b.minY + 8 || a.minY >= b.maxY - 8
++            if apart && !stuck {
++                step(app, a.midY < b.midY ? .down : .up)
++            } else {
++                step(app, a.midX < b.midX ? .right : .left)
++            }
++        }
++        XCTAssertTrue(waitUntil(1) { target.hasFocus }, "focus never reached \(target): \(focusedID(app))", file: file, line: line)
++    }
++
++    /// The Undo toast takes the focus.
++    func undoWithFocus(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
++        let undo = app.buttons["undo.toast.undo"]
++        XCTAssertTrue(undo.waitForExistence(timeout: 5), "no Undo toast", file: file, line: line)
++        XCTAssertTrue(waitUntil(5) { undo.hasFocus }, "Undo has no focus: \(focusedID(app))", file: file, line: line)
++        return undo
++    }
++
++    // MARK: Pictures
++
++    func attach(_ app: XCUIApplication, _ name: String) {
++        let shot = XCTAttachment(screenshot: app.screenshot())
++        shot.name = name
++        shot.lifetime = .keepAlways
++        add(shot)
++    }
++
++    // MARK: The Sport home
++
++    func launchSportHome(link: String? = nil, _ change: (inout [[String: Any]], Double) -> Void = { _, _ in }) throws -> XCUIApplication {
++        let fixture = try UIFixture.url("sport-front-0381.json")
++        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
++        var games = try XCTUnwrap(json["games"] as? [[String: Any]])
++        change(&games, Date().timeIntervalSince1970 * 1000)
++        json["games"] = games
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "front"
++        app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
++        app.launchEnvironment["PIGTV_UI_TEST_FRONT_JSON"] = try JSONSerialization.data(withJSONObject: json).base64EncodedString()
++        if let link { app.launchEnvironment["PIGTV_UI_TEST_GAME_LINK"] = link }
++        app.launch()
++        XCTAssertTrue(element(app, "sport.home.liveNow").waitForExistence(timeout: 15), "the Sport home")
++        return app
++    }
++
++    /// The Chiefs start in an hour, on two channels: a press on their card records.
++    static func chiefsToCome(_ games: inout [[String: Any]], _ now: Double) {
++        let hour = 3_600_000.0
++        for index in games.indices where games[index]["id"] as? String == JourneyGame.chiefs {
++            games[index]["followed"] = true
++            games[index]["start"] = now + hour
++            games[index]["channels"] = [
++                ["sourceId": 1, "id": "espn-hd", "name": "ESPN HD", "start": now + hour, "end": now + 4 * hour],
++                ["sourceId": 2, "id": "fox-footy", "name": "Fox Footy", "start": now + hour, "end": now + 4 * hour],
++            ]
++        }
++    }
++
++    /// The first press down from the tab bar lands on the first live game.
++    @discardableResult
++    func toFirstLive(_ app: XCUIApplication) -> XCUIElement {
++        let packers = app.buttons["sport.front.game.\(JourneyGame.packers)"]
++        if !waitUntil(3, { packers.hasFocus }) { XCUIRemote.shared.press(.down) }
++        XCTAssertTrue(waitUntil(5) { packers.hasFocus }, "the focus arrives on the first live game: \(focusedID(app))")
++        return packers
++    }
++
++    /// Down from a lane's cards to its button.
++    func toLaneButton(_ app: XCUIApplication, _ lane: String) {
++        let id = "sport.home.button.\(lane)"
++        XCTAssertTrue(press(app, .down, upTo: 6) { focusedID(app) == id }, "Down never reached \(id): \(focusedID(app))")
++    }
++
++    /// Opens Upcoming from the home: Coming up's first card, down to its button, Select.
++    func openUpcoming(_ app: XCUIApplication) {
++        toFirstLive(app)
++        let first = element(app, "sport.home.comingUp").buttons
++            .matching(NSPredicate(format: "identifier BEGINSWITH 'sport.front.game.'")).element(boundBy: 0)
++        walk(app, to: first)
++        toLaneButton(app, "comingUp")
++        press(.select)
++        XCTAssertTrue(element(app, "sport.upcoming").waitForExistence(timeout: 5), "Upcoming did not open")
++    }
++}
++#endif
+diff --git a/TESTING.md b/TESTING.md
+index c538dd6e..764c4657 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -64,6 +64,11 @@ simulator pass is not a device pass, and nothing becomes *Verified* until Mark r
+   decoding; `SportModelTests`: the model against the fake server, `live`/`soon`; `SportsGameTests`: the game labels the front page draws), `TopShelfTests` and `TopShelfCardTests`
+   (snapshot storage, App Group paths, the extension's entry point, card layout and file names, diagnostics).
+ 
++- `*JourneyRulesTests` (Dec 2026): what a page shows and what a press does, on the real page in a window inside the
++  unit-test host (`Support/HostedScreen.swift` reads its accessibility tree: the same names and words a UI test reads, in
++  under a second instead of a launch). They replace UI tests that checked content and presses. Focus, holds, drags, Menu and
++  anything the system draws cannot be checked there and stay UI tests. **A new check starts here; it is a UI test only if it needs the remote's focus or a gesture.**
++
+ **UI tests (`PigTVUITests`, tvOS).** Two tiers in `Tools/test.sh`: **push** (regression: `GuideGridNavigationUITests`,
+ `RecordingsUITests`, `TabSwitchUITests`, and any new suite) and **visual** (screenshots and
+ appearance: `BrandDepthUITests`, `TabFlashUITests`, `BrandSplashUITests`, `TopShelfCardsUITests`, `PigTVUITests`,
+@@ -108,6 +113,9 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+ - `GuideGridNavigationUITests`: the UIKit guide's remote navigation, Now/Earlier/Later, long-press menu, focus after details;
+   build 33: moving right past 24 h reaches real next-day programmes instead of stalling (`GuideFixtures.forwardHorizon`, 26 h
+   of offline fixture data, no server needed).
++- `GuideJourneysUITests`, `RecordingsJourneysUITests`, `SportJourneysUITests` (Dec 2026, shared steps in `TVJourney.swift`):
++  the Apple TV remote's focus and holds, several steps to one launch. A class here must say `: XCTestCase` itself, or
++  `Tools/test-impact.py` never sees it.
+ - `RecordPageUITests` (Apple 114, push tier): the record page on the `record`, `record-sport` and `record-change`
+   fixtures (#358: What, the Channel page best first, Extra time's left/right steppers, Set to record's Done and Cancel
+   recording with Undo); `TouchLayoutUITests` draws each page on iPhone and iPad. `RecordPageTests` and `RecordSheetTests`
+-- 
+2.43.0
+

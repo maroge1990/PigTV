@@ -1,0 +1,1012 @@
+From c7eca7e2cf135b2e555af4112027a63f3bd074c8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:22:13 +0000
+Subject: [PATCH 11/11] test: remove the Touch screen tests that have a quicker
+ replacement
+
+Each removed test's checks are held by unit tests or a journey that passed on the MacBook and caught its planted fault.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
+---
+ PigTVUITests/IPadPopUpMotionUITests.swift    |  92 --------
+ PigTVUITests/IPadRecordingsUITests.swift     | 216 -------------------
+ PigTVUITests/IPadSettingsUITests.swift       |  95 --------
+ PigTVUITests/IPadSportUpcomingUITests.swift  |  19 --
+ PigTVUITests/SportPhoneFrontUITests.swift    | 128 -----------
+ PigTVUITests/SportTouchSkeletonUITests.swift |  74 -------
+ PigTVUITests/SportUpcomingPagedUITests.swift |  27 ---
+ PigTVUITests/TouchColumnsUITests.swift       |  53 -----
+ PigTVUITests/TouchLayoutUITests.swift        | 111 ----------
+ 9 files changed, 815 deletions(-)
+
+diff --git a/PigTVUITests/IPadPopUpMotionUITests.swift b/PigTVUITests/IPadPopUpMotionUITests.swift
+index f9ec4ec4..4ebc1a2e 100644
+--- a/PigTVUITests/IPadPopUpMotionUITests.swift
++++ b/PigTVUITests/IPadPopUpMotionUITests.swift
+@@ -176,67 +176,8 @@ final class IPadPopUpMotionUITests: XCTestCase {
+         #endif
+     }
+ 
+-    // MARK: The booking options (pigPopUpPresentation, narrow; 1.18.0 Mock 21, was 1.17.0's wide Scheduled card)
+-
+-    @MainActor
+-    func testTheBookingOptionsPopUpGrowsFrom94Percent() throws {
+-        #if os(iOS)
+-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
+-        defer { XCUIDevice.shared.orientation = .portrait }
+-        for (orientation, name) in orientations {
+-            XCUIDevice.shared.orientation = orientation
+-            let app = launch("tab-recordings")
+-            let any = app.descendants(matching: .any)
+-            let link = app.buttons["recordings.section.scheduled"]
+-            XCTAssertTrue(link.waitForExistence(timeout: 15), "\(name): the Scheduled pill")
+-            link.tap()
+-            let row = app.buttons["scheduled.row.90"]
+-            XCTAssertTrue(row.waitForExistence(timeout: 5), "\(name): the booking")
+-            row.tap()
+-            XCTAssertTrue(any["scheduled.options"].waitForExistence(timeout: 5), "\(name): the booking's pop-up")
+-            assertOpen(app, start: 0.94, name)
+-            attach(app, "1180-popup-booking-\(device)-\(name)-open")
+-            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)).tap()
+-            XCTAssertTrue(any["scheduled.options"].waitForNonExistence(timeout: 5), "\(name): a tap outside closes it")
+-            XCTAssertTrue(row.exists, "\(name): closing acts on nothing")
+-            app.terminate()
+-        }
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+-
+     // MARK: The play choice and the hold menu (pigPopUpPresentation, narrow)
+ 
+-    /// 1.17.0 (Mock 14): a tap on a partly watched card opens the play choice (Resume / Start again) as a narrow pop-up
+-    /// in the host; Command-. closes it. Before 1.17.0 the card's Watch opened the Watch card, replacing the recording
+-    /// card; the page now asks straight from the card, so there is no card to replace.
+-    @MainActor
+-    func testThePlayChoiceOnAPartWatchedCardIsANarrowPopUp() throws {
+-        #if os(iOS)
+-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
+-        defer { XCUIDevice.shared.orientation = .portrait }
+-        for (orientation, name) in orientations {
+-            XCUIDevice.shared.orientation = orientation
+-            let app = launch("tab-recordings")
+-            let any = app.descendants(matching: .any)
+-            let card = app.buttons["recorded.card.c:r:30"]
+-            XCTAssertTrue(card.waitForExistence(timeout: 15), "\(name): a Continue watching card (part watched)")
+-            card.tap()
+-            XCTAssertTrue(any["recorded.choice"].waitForExistence(timeout: 5), "\(name): Resume or Start again")
+-            assertOpen(app, start: 0.94, name)
+-            XCTAssertEqual(any.matching(identifier: "recorded.choice").count, 1, "\(name): one pop-up")
+-            attach(app, "1170-popup-recorded-choice-\(device)-\(name)-open")
+-            app.typeKey(".", modifierFlags: .command)
+-            XCTAssertTrue(any["recorded.choice"].waitForNonExistence(timeout: 5), "\(name): Command-. closes it")
+-            XCTAssertTrue(waitUntil(5) { self.probe(app).isEmpty }, "\(name): nothing left in the host")
+-            app.terminate()
+-        }
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+-
+     /// 1.17.0 (Mock 17): a hold on a card opens its menu as a narrow pop-up in the host; a tap outside closes it.
+     @MainActor
+     func testTheHoldMenuIsANarrowPopUp() throws {
+@@ -307,39 +248,6 @@ final class IPadPopUpMotionUITests: XCTestCase {
+         #endif
+     }
+ 
+-    // MARK: Reduce Motion
+-
+-    /// Held 100 ms in under Reduce Motion: no scale at all, part way through its fade, the blur and dim still coming.
+-    @MainActor
+-    func testReduceMotionIsAFadeOnly() throws {
+-        #if os(iOS)
+-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
+-        defer { XCUIDevice.shared.orientation = .portrait }
+-        for (orientation, name) in orientations {
+-            XCUIDevice.shared.orientation = orientation
+-            let app = launch("tab-recordings", hold: 100, reduceMotion: true)
+-            let any = app.descendants(matching: .any)
+-            let row = app.buttons["recorded.card.l:r:31"] // 1.17.0: the card of a recording with nothing to play yet
+-            XCTAssertTrue(row.waitForExistence(timeout: 15), "\(name): the card that opens the recording card")
+-            row.tap()
+-            XCTAssertTrue(waitUntil(5) { self.probe(app)["stage"] == "held" }, "\(name): held")
+-            XCTAssertEqual(probe(app)["reduceMotion"], "1")
+-            XCTAssertEqual(number(app, "start"), 1, accuracy: 0.0001, "\(name): no grow")
+-            XCTAssertEqual(number(app, "scale"), 1, accuracy: 0.0001, "\(name): no scale mid-open")
+-            XCTAssertGreaterThan(number(app, "opacity"), 0, "\(name): fading in")
+-            XCTAssertLessThan(number(app, "opacity"), 1, "\(name): a 200 ms fade, part way")
+-            XCTAssertGreaterThan(number(app, "dim"), 0, "\(name): the dim stays")
+-            Thread.sleep(forTimeInterval: 0.5)
+-            attach(app, "1111-popup-recording-\(device)-\(name)-reduce-motion-mid-open")
+-            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+-            XCTAssertTrue(any["recording.card"].waitForNonExistence(timeout: 5), "\(name): closes")
+-            app.terminate()
+-        }
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+-
+     // MARK: The Guide: the programme card, Record from it, the Category list
+ 
+     @MainActor
+diff --git a/PigTVUITests/IPadRecordingsUITests.swift b/PigTVUITests/IPadRecordingsUITests.swift
+index 52c7983d..39ea2772 100644
+--- a/PigTVUITests/IPadRecordingsUITests.swift
++++ b/PigTVUITests/IPadRecordingsUITests.swift
+@@ -51,11 +51,6 @@ final class IPadRecordingsUITests: XCTestCase {
+ 
+     private func card(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.buttons["recorded.card.\(id)"] }
+ 
+-    /// A tap outside a pop-up or the right panel, at the page's left edge.
+-    private func tapOutside(_ app: XCUIApplication) {
+-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.6)).tap()
+-    }
+-
+     /// A hold (past the 0.5 s hold) opens the card's menu.
+     @discardableResult
+     private func hold(_ app: XCUIApplication, _ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+@@ -66,17 +61,6 @@ final class IPadRecordingsUITests: XCTestCase {
+         return menu
+     }
+ 
+-    /// Two parts of one game (one `gameId`): one library card, an event, whose panel lists Qualifying and Race.
+-    private static let eventKey = "uitest:f1:1"
+-    private static func eventRows() -> [[String: Any]] {
+-        let now = Date().timeIntervalSince1970 * 1000, hour = 3_600_000.0
+-        return [
+-            ["id": 960, "title": "F1: Test Grand Prix · Qualifying", "channel_name": "Sky Sports F1", "status": "completed",
+-             "started_at": now - 50 * hour, "duration_sec": 5400, "gameId": eventKey],
+-            ["id": 961, "title": "F1: Test Grand Prix · Race", "channel_name": "Sky Sports F1", "status": "completed",
+-             "started_at": now - 48 * hour, "duration_sec": 7200, "gameId": eventKey],
+-        ]
+-    }
+     #endif
+ 
+     /// Mock 12 (replaces 1.11.0's R1, R2 "no banner, Continue above Latest"): the header's pills, Continue watching above
+@@ -183,120 +167,6 @@ final class IPadRecordingsUITests: XCTestCase {
+         #endif
+     }
+ 
+-    /// Mark (SPEC Q4, 18 Dec): Stop on a recording in progress asks first; Keep recording changes nothing; Stop
+-    /// recording stops at once, with no Undo toast.
+-    @MainActor
+-    func testStoppingARecordingInProgressAsksFirst() throws {
+-        #if os(iOS)
+-        try padOnly()
+-        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+-            let app = try launch(orientation, schedules: "recording")
+-            let any = app.descendants(matching: .any)
+-            XCTAssertTrue(app.buttons["recordings.section.scheduled"].waitForExistence(timeout: 15))
+-            app.buttons["recordings.section.scheduled"].tap()
+-            let row = app.buttons["scheduled.row.95"]
+-            XCTAssertTrue(row.waitForExistence(timeout: 5), "the recording now")
+-            row.tap()
+-            app.buttons["scheduled.option.stop"].tap()
+-            XCTAssertTrue(any["scheduled.stop.question"].waitForExistence(timeout: 3), "it asks first")
+-            XCTAssertTrue(any["scheduled.stop.question"].label.contains("Stop recording Evening News?"))
+-            Thread.sleep(forTimeInterval: 1)
+-            attach(app, "1180-stop-question-\(device)-\(name(orientation))")
+-            app.buttons["scheduled.stop.keep"].tap()
+-            XCTAssertTrue(any["scheduled.options"].waitForNonExistence(timeout: 5), "Keep recording closes it")
+-            XCTAssertTrue(row.exists)
+-            XCTAssertFalse(any["undo.toast"].exists, "nothing done")
+-            XCTAssertEqual(any["fixture.cancels"].label, "none", "asking and Keep recording sent nothing")
+-            row.tap()
+-            app.buttons["scheduled.option.stop"].tap()
+-            app.buttons["scheduled.stop.confirm"].tap()
+-            XCTAssertTrue(any["scheduled.options"].waitForNonExistence(timeout: 5))
+-            XCTAssertFalse(any["undo.toast"].waitForExistence(timeout: 2), "stopped at once, no Undo")
+-            XCTAssertEqual(any["fixture.cancels"].label, "95", "exactly one cancel, of this booking")
+-            XCTAssertTrue(row.waitForNonExistence(timeout: 3), "and it goes")
+-            app.terminate()
+-        }
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+-
+-    /// 1.18.0 (Mocks 20-22; was 1.17.0's Scheduled card): the Scheduled pill shows Scheduled in the page's place; a
+-    /// tap on a booking opens its pop-up with one action, which acts at once with Undo; Recurring likewise.
+-    @MainActor
+-    func testScheduledAndRecurringActAtOnceWithUndo() throws {
+-        #if os(iOS)
+-        try padOnly()
+-        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+-            let app = try launch(orientation)
+-            let any = app.descendants(matching: .any)
+-            let pill = app.buttons["recordings.section.scheduled"]
+-            XCTAssertTrue(pill.waitForExistence(timeout: 15), "the Scheduled pill")
+-            XCTAssertTrue(pill.label.hasPrefix("Scheduled"), pill.label)
+-            pill.tap()
+-            XCTAssertTrue(any["scheduled.section"].waitForExistence(timeout: 5), "Scheduled")
+-            XCTAssertFalse(any["pad.card"].exists, "no card any more")
+-            let row = app.buttons["scheduled.row.90"]
+-            XCTAssertTrue(row.waitForExistence(timeout: 5), "the series booking")
+-            XCTAssertTrue(row.label.contains("Series · New episodes"), row.label)
+-            attach(app, "1180-scheduled-\(device)-\(name(orientation))")
+-            row.tap()
+-            XCTAssertTrue(any["scheduled.options"].waitForExistence(timeout: 5), "the booking's pop-up")
+-            let skip = app.buttons["scheduled.option.skip"]
+-            XCTAssertEqual(skip.label, "Skip this episode")
+-            Thread.sleep(forTimeInterval: 1)
+-            attach(app, "1180-booking-options-\(device)-\(name(orientation))")
+-            skip.tap()
+-            XCTAssertTrue(any["undo.toast"].waitForExistence(timeout: 5), "Undo is on screen")
+-            XCTAssertFalse(app.alerts.firstMatch.exists, "it asked first")
+-            XCTAssertTrue(row.waitForNonExistence(timeout: 3), "the booking goes at once")
+-            XCTAssertTrue(app.buttons["undo.toast.undo"].waitForExistence(timeout: 3))
+-            app.buttons["undo.toast.undo"].tap()
+-            XCTAssertTrue(row.waitForExistence(timeout: 3), "Undo brings it back")
+-            app.buttons["recordings.section.recurring"].tap()
+-            let rule = app.buttons["recurring.row.7"]
+-            XCTAssertTrue(rule.waitForExistence(timeout: 5), "the series rule")
+-            attach(app, "1180-recurring-\(device)-\(name(orientation))")
+-            rule.tap()
+-            XCTAssertTrue(any["recurring.options"].waitForExistence(timeout: 5), "the rule's pop-up")
+-            XCTAssertEqual(app.buttons["recurring.option.stop"].label, "Stop recording this series")
+-            app.buttons["recurring.option.stop"].tap()
+-            XCTAssertTrue(any["undo.toast"].waitForExistence(timeout: 5), "Undo is on screen")
+-            XCTAssertTrue(rule.waitForNonExistence(timeout: 3), "the rule goes at once")
+-            app.buttons["undo.toast.undo"].tap()
+-            XCTAssertTrue(rule.waitForExistence(timeout: 3), "Undo brings it back")
+-            app.terminate()
+-        }
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+-
+-    /// Item 3, Mock 14: a tap on a partly watched card opens the play choice: Resume ("Resume from …") first, then Start
+-    /// again; a tap outside closes it.
+-    @MainActor
+-    func testTappingAPartlyWatchedCardAsksResumeOrStartAgain() throws {
+-        #if os(iOS)
+-        try padOnly()
+-        let app = try launch(.landscapeLeft)
+-        let any = app.descendants(matching: .any)
+-        let target = card(app, "c:r:30")
+-        XCTAssertTrue(target.waitForExistence(timeout: 10))
+-        target.tap()
+-        XCTAssertTrue(any["recorded.choice"].waitForExistence(timeout: 5), "no play choice")
+-        let resume = app.buttons["recorded.choice.resume"], again = app.buttons["recorded.choice.startAgain"]
+-        XCTAssertTrue(resume.exists && again.exists, "Resume and Start again")
+-        XCTAssertTrue(resume.label.hasPrefix("Resume from "), resume.label)
+-        XCTAssertLessThan(resume.frame.minY, again.frame.minY, "Resume first")
+-        XCTAssertFalse(app.buttons["recorded.choice.watchFromLive"].exists)
+-        attach(app, "1170-recorded-choice-\(device)")
+-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+-        XCTAssertTrue(any["recorded.choice"].waitForNonExistence(timeout: 5), "a tap outside closes it")
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+-
+     /// Item 6, Mock 17 (and Mark, 9 Dec 2026: Download on the Recordings screen): a hold opens the menu: Start again,
+     /// Watched, Delete, the download row ("Download") and Select several; a tap outside closes it.
+     @MainActor
+@@ -392,90 +262,4 @@ final class IPadRecordingsUITests: XCTestCase {
+         throw XCTSkip("iPad layout only")
+         #endif
+     }
+-
+-    /// Items 4, 5, Mock 13: two parts of one game are one card; a tap opens its panel at the right with a row per part
+-    /// (Qualifying, Race); a tap outside closes it.
+-    @MainActor
+-    func testAGroupCardOpensItsPanelWithItsParts() throws {
+-        #if os(iOS)
+-        try padOnly()
+-        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+-            let app = try launch(orientation, rows: Self.eventRows())
+-            let any = app.descendants(matching: .any)
+-            let group = card(app, "l:e:g:\(Self.eventKey)")
+-            XCTAssertTrue(group.waitForExistence(timeout: 10), "the two parts are not one card")
+-            XCTAssertFalse(card(app, "l:r:960").exists || card(app, "l:r:961").exists, "a part has a card of its own")
+-            XCTAssertTrue(group.label.contains("2 parts"), group.label)
+-            group.tap()
+-            let panel = any["recorded.panel"]
+-            XCTAssertTrue(panel.waitForExistence(timeout: 5), "no panel")
+-            let qualifying = app.buttons["recorded.panel.part.0"], race = app.buttons["recorded.panel.part.1"]
+-            XCTAssertTrue(qualifying.exists && race.exists, "a row per part")
+-            XCTAssertFalse(app.buttons["recorded.panel.part.2"].exists, "two parts only")
+-            XCTAssertTrue(qualifying.label.hasPrefix("Qualifying"), qualifying.label)
+-            XCTAssertTrue(race.label.hasPrefix("Race"), race.label)
+-            XCTAssertGreaterThan(panel.frame.midX, app.windows.firstMatch.frame.midX, "the panel is at the right")
+-            XCTAssertLessThanOrEqual(panel.frame.maxX, app.windows.firstMatch.frame.maxX, "on screen")
+-            Thread.sleep(forTimeInterval: 1)
+-            attach(app, "1170-recorded-group-panel-\(device)-\(name(orientation))")
+-            tapOutside(app)
+-            XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "a tap outside closes the panel")
+-            app.terminate()
+-        }
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+-
+-    /// Mock 16: the filter pill opens the filter panel; Watch status › Unwatched applies at once: the library keeps the
+-    /// unwatched cards, the counts line says "matches" and the pill names the choice. Reset filters puts it back.
+-    @MainActor
+-    func testTheFilterAppliesLiveAndResetFiltersClearsIt() throws {
+-        #if os(iOS)
+-        try padOnly()
+-        let app = try launch(.landscapeLeft)
+-        let any = app.descendants(matching: .any)
+-        let pill = app.buttons["recorded.filter"]
+-        XCTAssertTrue(pill.waitForExistence(timeout: 10))
+-        XCTAssertEqual(pill.label, "All · Filter")
+-        pill.tap()
+-        let panel = any["recorded.filter.panel"]
+-        XCTAssertTrue(panel.waitForExistence(timeout: 5), "no filter panel")
+-        XCTAssertTrue(any["recorded.filter.matches"].label.hasPrefix("Library · "), any["recorded.filter.matches"].label)
+-        for row in ["content", "watch", "sort"] {
+-            XCTAssertTrue(app.buttons["recorded.filter.row.\(row)"].exists, "the \(row) row")
+-        }
+-        XCTAssertFalse(app.buttons["recorded.filter.reset"].isEnabled, "nothing to reset yet")
+-        app.buttons["recorded.filter.row.watch"].tap()
+-        let unwatched = app.buttons["recorded.filter.option.Unwatched"]
+-        XCTAssertTrue(unwatched.waitForExistence(timeout: 5), "Watch status's options")
+-        XCTAssertTrue(app.buttons["recorded.filter.option.All"].isSelected, "All is chosen")
+-        attach(app, "1170-recorded-filter-options-\(device)")
+-        unwatched.tap()
+-        // The choice applies at once and the panel goes back to its rows.
+-        let watchRow = app.buttons["recorded.filter.row.watch"]
+-        XCTAssertTrue(watchRow.waitForExistence(timeout: 5), "back to the rows")
+-        XCTAssertTrue(watchRow.label.hasSuffix("Unwatched"), watchRow.label)
+-        XCTAssertFalse(card(app, "l:r:28").exists, "it applies live, under the panel")
+-        tapOutside(app)
+-        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "a tap outside closes the panel")
+-        XCTAssertEqual(pill.label, "Unwatched · Filter")
+-        XCTAssertTrue(any["recorded.counts"].label.contains("match"), any["recorded.counts"].label)
+-        XCTAssertTrue(card(app, "l:r:24").exists, "an unwatched card stays")
+-        XCTAssertFalse(card(app, "l:r:30").exists, "a partly watched card goes")
+-        XCTAssertFalse(any["recorded.continue"].exists, "no Continue watching while filtered")
+-        attach(app, "1170-recorded-filtered-\(device)")
+-        pill.tap()
+-        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+-        app.buttons["recorded.filter.reset"].tap()
+-        XCTAssertTrue(waitUntil { app.buttons["recorded.filter.row.watch"].label.hasSuffix("All") }, "Reset filters left Unwatched")
+-        tapOutside(app)
+-        XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+-        XCTAssertEqual(pill.label, "All · Filter")
+-        XCTAssertTrue(any["recorded.counts"].label.contains("titles"), any["recorded.counts"].label)
+-        XCTAssertTrue(card(app, "l:r:28").exists, "the watched card is back")
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+ }
+diff --git a/PigTVUITests/IPadSettingsUITests.swift b/PigTVUITests/IPadSettingsUITests.swift
+index be6421cd..71baec4b 100644
+--- a/PigTVUITests/IPadSettingsUITests.swift
++++ b/PigTVUITests/IPadSettingsUITests.swift
+@@ -46,76 +46,6 @@ final class IPadSettingsUITests: XCTestCase {
+     }
+     #endif
+ 
+-    /// R9: the menu rows, each with a value line (no Diagnostics); Score delay changes on the right side, in place.
+-    @MainActor
+-    func testTheSportPageIsEditedInPlace() throws {
+-        #if os(iOS)
+-        let app = try launch(page: "sport")
+-        let any = app.descendants(matching: .any)
+-        let value = any["settings.sport.delay.value"]
+-        XCTAssertTrue(value.waitForExistence(timeout: 15), "Score delay is on the Sport page itself")
+-        XCTAssertTrue(waitUntil(5) { value.label.contains("30 seconds") }, value.label)
+-
+-        for (id, line) in [("sport", "2 sports"), ("tvGuide", "categories shown"), ("account", "tester"), ("appearance", ""),
+-                           ("labs", ""), ("about", "App ")] {
+-            let row = app.buttons["settings.menu.\(id)"]
+-            XCTAssertTrue(row.exists, "the menu's \(id) row")
+-            XCTAssertTrue(row.label.contains(", "), "\(id): its value line under the name: \(row.label)")
+-            if !line.isEmpty { XCTAssertTrue(row.label.contains(line), "\(id): \(row.label)") }
+-        }
+-        XCTAssertFalse(app.buttons["settings.menu.diagnostics"].exists, "Diagnostics is on the Apple TV only")
+-        attach(app, "r9-sport-\(device)")
+-
+-        // #447 (1.20.1): My sports, My favourites, then Scores at the bottom.
+-        let mySports = any["settings.sport.heading.competitions"].firstMatch
+-        let favourites = any["settings.sport.heading.favourites"].firstMatch
+-        let scores = any["settings.sport.heading.scores"].firstMatch
+-        XCTAssertTrue(mySports.exists && favourites.exists && scores.exists, app.debugDescription)
+-        XCTAssertLessThan(mySports.frame.maxY, favourites.frame.minY, "My sports first, then My favourites")
+-        XCTAssertLessThan(favourites.frame.maxY, scores.frame.minY, "Scores at the bottom")
+-        let more = app.buttons["settings.sport.delay.more"]
+-        for _ in 0..<6 where !(more.exists && more.isHittable) { app.swipeUp() }
+-        more.tap()
+-        XCTAssertTrue(waitUntil(5) { value.label.contains("40 seconds") }, "+10 changed the delay in place: \(value.label)")
+-        XCTAssertFalse(app.buttons["settings.back"].exists, "no other page opened")
+-        // 1.19.0 (#405): Hide scores is the app-drawn switch, a toggle to accessibility (not a button or a system switch).
+-        XCTAssertTrue(app.descendants(matching: .any)["settings.sport.spoilerFree"].firstMatch.exists, "still the Sport page")
+-        XCTAssertFalse(app.buttons["settings.sport.delay"].exists, "no Score delay row that opens a page")
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+-
+-    /// #447 (1.20.1): on the 13-inch in landscape Settings › Sport fills the detail column: the four tiles of a row span
+-    /// well past the 680 every page had, and My favourites is four across (Arsenal, Liverpool, Australia and + Add
+-    /// favourite on one row). The 11-inch upright is narrower than 680, so its favourites stay three across. Fails on
+-    /// 1.20.0 at the 13-inch: the page was capped at 680 and the favourites were three across.
+-    @MainActor
+-    func testTheSportPageFillsTheLandscapeWidth() throws {
+-        #if os(iOS)
+-        let app = try launch(page: "sport")
+-        let any = app.descendants(matching: .any)
+-        let football = any["settings.sport.tile.Football"].firstMatch, tennis = any["settings.sport.tile.Tennis"].firstMatch
+-        XCTAssertTrue(football.waitForExistence(timeout: 15), app.debugDescription)
+-        sleep(2) // the fixture's follows apply after the page appears
+-        let arsenal = any["settings.sport.favourite.Football.Arsenal"].firstMatch
+-        let add = app.buttons["settings.sport.favourite.add"].firstMatch
+-        for _ in 0..<6 where !(add.exists && add.isHittable) { app.swipeUp() }
+-        attach(app, "447-sport-width-\(device)")
+-        let span = tennis.frame.maxX - football.frame.minX
+-        print(String(format: "SPORT WIDTH %@ tiles %.0f", device, span))
+-        if large {
+-            XCTAssertGreaterThan(span, 900, "the tiles fill the landscape detail column: \(football.frame) … \(tennis.frame)")
+-            XCTAssertEqual(add.frame.minY, arsenal.frame.minY, accuracy: 2, "My favourites is four across")
+-        } else {
+-            XCTAssertGreaterThan(add.frame.minY, arsenal.frame.maxY, "upright on the 11-inch: three across")
+-        }
+-        XCTAssertEqual(tennis.frame.minY, football.frame.minY, accuracy: 2, "the tiles stay four to a row")
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+-
+     /// R9: a deeper step replaces the right side, with "‹ Sport" above; the tab bar stays. 1.16.0 (Mock 8): a sport opens
+     /// Choose competitions (a pop-up). 1.19.0 (#436, Board D2): no Add a sport (every sport is a tile), so the page's one
+     /// step is an older server's name picker, from "+ Add favourite" after the choice of sport.
+@@ -161,29 +91,4 @@ final class IPadSettingsUITests: XCTestCase {
+         throw XCTSkip("iPad layout only")
+         #endif
+     }
+-
+-    /// R9: Settings › TV Guide lists the categories in two columns (down the left, then the right), each with ≡ and a switch.
+-    @MainActor
+-    func testTheTVGuideListsTheCategoriesInTwoColumns() throws {
+-        #if os(iOS)
+-        let app = try launch(page: "tvGuide")
+-        let any = app.descendants(matching: .any)
+-        let sports = any["settings.categories.row.1:sports"], movies = any["settings.categories.row.1:movies"]
+-        let news = any["settings.categories.row.1:news"], kids = any["settings.categories.row.1:kids"]
+-        XCTAssertTrue(sports.waitForExistence(timeout: 15), app.debugDescription)
+-        Thread.sleep(forTimeInterval: 1)
+-        attach(app, "r9-tvguide-\(device)")
+-        XCTAssertEqual(news.frame.minY, sports.frame.minY, accuracy: 2, "News heads the right column, level with Sports")
+-        XCTAssertGreaterThan(news.frame.minX, sports.frame.maxX - 1, "two columns: \(sports.frame) \(news.frame)")
+-        XCTAssertGreaterThan(movies.frame.minY, sports.frame.minY + 20, "Movies under Sports")
+-        XCTAssertEqual(movies.frame.minX, sports.frame.minX, accuracy: 2)
+-        XCTAssertEqual(kids.frame.minX, news.frame.minX, accuracy: 2)
+-        for id in ["sports", "movies", "news", "kids"] {
+-            XCTAssertTrue(any["settings.categories.handle.1:\(id)"].exists, "\(id): its ≡")
+-        }
+-        XCTAssertGreaterThan(sports.frame.minX, app.buttons["settings.menu.tvGuide"].frame.maxX, "beside the menu")
+-        #else
+-        throw XCTSkip("iPad layout only")
+-        #endif
+-    }
+ }
+diff --git a/PigTVUITests/IPadSportUpcomingUITests.swift b/PigTVUITests/IPadSportUpcomingUITests.swift
+index a0d6ca0a..a608f056 100644
+--- a/PigTVUITests/IPadSportUpcomingUITests.swift
++++ b/PigTVUITests/IPadSportUpcomingUITests.swift
+@@ -141,24 +141,5 @@ final class IPadSportUpcomingUITests: XCTestCase {
+         sleep(1)
+         attach(app, "453-upcoming-light-ipad")
+     }
+-
+-    @MainActor
+-    func testSearchGameRowsHaveNoActionButton() throws {
+-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "tab-search"
+-        app.launchEnvironment["PIGTV_UI_TEST_LIBRARY_SEARCH"] = "1"
+-        app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
+-        app.launch()
+-        let field = app.descendants(matching: .any)["search.field"]
+-        XCTAssertTrue(field.waitForExistence(timeout: 15), "the search field")
+-        field.tap()
+-        field.typeText("carlton")
+-        let games = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'search.row.games.'"))
+-        XCTAssertTrue(waitUntil(10) { games.count > 0 }, "a game row")
+-        let id = games.firstMatch.identifier.replacingOccurrences(of: "search.row.", with: "")
+-        XCTAssertFalse(app.buttons["search.action.\(id)"].exists, "no Watch or Record button on a game row")
+-        attach(app, "search-game-row-ipad")
+-    }
+ }
+ #endif
+diff --git a/PigTVUITests/SportPhoneFrontUITests.swift b/PigTVUITests/SportPhoneFrontUITests.swift
+index c61a7a6a..06d3f1a1 100644
+--- a/PigTVUITests/SportPhoneFrontUITests.swift
++++ b/PigTVUITests/SportPhoneFrontUITests.swift
+@@ -46,54 +46,6 @@ final class SportPhoneFrontUITests: XCTestCase {
+         return app
+     }
+ 
+-    @MainActor
+-    func testTheCarouselAndOneCardPerSport() throws {
+-        let app = try launch()
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.front.carousel"].waitForExistence(timeout: 15), "the follows' carousel")
+-        XCTAssertTrue(any["sport.front.follow.0"].exists, "the first follow's card")
+-        XCTAssertFalse(any["sport.front.scores"].exists, "build 2 (D7): no Scores chip on Sport home")
+-        XCTAssertTrue(any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.front.group.'")).count >= 2, "a card per sport")
+-        XCTAssertTrue(any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.front.game.'")).count >= 2, "fixture rows")
+-        let header = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.rail.header.'")).firstMatch
+-        XCTAssertTrue(header.exists)
+-        let sport = String(header.identifier.dropFirst("sport.rail.header.".count))
+-        header.tap()
+-        XCTAssertTrue(any["sport.page.\(sport)"].waitForExistence(timeout: 5), "the header opens \(sport)'s page")
+-    }
+-
+-    @MainActor
+-    func testSpoilerFreeSaysSoAndDrawsNoScore() throws {
+-        let app = try launch(spoilers: true)
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.front.carousel"].waitForExistence(timeout: 15))
+-        XCTAssertFalse(any["sport.front.scores"].exists, "build 2 (D7): no Scores chip; hidden scores show by their absence")
+-        let scored = any.matching(NSPredicate(format: "label MATCHES '.*[0-9]+–[0-9]+.*'"))
+-        XCTAssertEqual(scored.count, 0, "no score anywhere: \(scored.allElementsBoundByIndex.map(\.label))")
+-    }
+-
+-    /// B2 (8 Dec 2026): a sport's page on the iPhone is "‹ Sport", the title, the league chips, then the league's own page
+-    /// inline (the AFL's round as rows in one column, its table under them); no carousel. Before B2 (D-44, Apple 142,
+-    /// #177) the page led with a carousel of the league's games and pushed the rounds and standings as a page of their own.
+-    @MainActor
+-    func testASportPageShowsItsLeaguesRoundAndTableInline() throws {
+-        let app = try launch()
+-        let any = app.descendants(matching: .any)
+-        let header = app.buttons["sport.rail.header.Australian football"]
+-        XCTAssertTrue(header.waitForExistence(timeout: 15))
+-        header.tap()
+-        XCTAssertTrue(any["sport.page.Australian football"].waitForExistence(timeout: 5))
+-        XCTAssertFalse(any["sport.page.phone.carousel"].exists, "no carousel")
+-        XCTAssertFalse(app.buttons["sport.page.more"].exists, "no page of its own to push")
+-        let grid = any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.fixture.grid.'")).firstMatch
+-        XCTAssertTrue(grid.waitForExistence(timeout: 10), "the round inline")
+-        let table = any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.fixture.table.'")).firstMatch
+-        XCTAssertTrue(table.exists, "the table inline")
+-        XCTAssertGreaterThan(table.frame.minY, grid.frame.maxY - 1, "under the round's games")
+-        app.buttons["sport.page.back"].firstMatch.tap()
+-        XCTAssertTrue(waitUntil(5) { !any["sport.page.Australian football"].exists }, "back on the front page")
+-    }
+-
+     private func shot(_ app: XCUIApplication, _ name: String) {
+         let screenshot = app.screenshot()
+         let attachment = XCTAttachment(screenshot: screenshot)
+@@ -106,27 +58,6 @@ final class SportPhoneFrontUITests: XCTestCase {
+         }
+     }
+ 
+-    /// #226 (Mark, 4 Nov 2026): the iPhone Sport front page's header is every tab's: the same pig, title size and place as
+-    /// the TV Guide's. Before Apple 147 it drew its own (a 34 pt heavy title at another edge than the other tabs' 20 pt one).
+-    @MainActor
+-    func testTheSportHeaderIsEveryTabsHeader() throws {
+-        let app = try launch()
+-        let title = { (name: String) in
+-            app.staticTexts.matching(identifier: "page.header.title").matching(NSPredicate(format: "label == %@", name)).firstMatch
+-        }
+-        XCTAssertTrue(title("Sport").waitForExistence(timeout: 15))
+-        let sport = title("Sport").frame
+-        shot(app, "226-iphone-sport-header")
+-        app.tabBars.buttons["TV Guide"].firstMatch.tap()
+-        XCTAssertTrue(title("TV Guide").waitForExistence(timeout: 10))
+-        Thread.sleep(forTimeInterval: 0.6)
+-        let guide = title("TV Guide").frame
+-        print(String(format: "HEADER2 Sport x %.1f y %.1f h %.1f · Guide x %.1f y %.1f h %.1f", sport.minX, sport.minY, sport.height, guide.minX, guide.minY, guide.height))
+-        XCTAssertEqual(sport.minX, guide.minX, accuracy: 0.5, "title x")
+-        XCTAssertEqual(sport.minY, guide.minY, accuracy: 0.5, "title y")
+-        XCTAssertEqual(sport.height, guide.height, accuracy: 0.5, "title size")
+-    }
+-
+     /// Every time in a fixture moved by the same amount, so its "now" is the real clock.
+     private static func moved(_ value: Any, by delta: Double) -> Any {
+         if var dict = value as? [String: Any] {
+@@ -186,36 +117,6 @@ final class SportPhoneFrontUITests: XCTestCase {
+         shot(app, "phone-front-follow-card")
+     }
+ 
+-    /// maroge1990/PigTV#310 (iPad): a game card with a record mark is the same size as the card without one: the mark is
+-    /// drawn on the card, not a row. Before, the marked card grew by a row.
+-    @MainActor
+-    func testAnIPadCardWithARecordMarkIsAsTallAsWithout() throws {
+-        // 1.14.0 (SPEC-sport-home.md): the iPad's Sport home is the three sections, so the card is Live now's first,
+-        // whichever game that is (before: the 1.8.0 grid's first tile).
+-        let plain = try launch(idiom: .pad)
+-        let live = plain.descendants(matching: .any)["sport.home.liveNow"]
+-        XCTAssertTrue(live.waitForExistence(timeout: 15), "Live now")
+-        let first = live.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.front.game.'")).firstMatch
+-        XCTAssertTrue(first.waitForExistence(timeout: 5), "a live game card")
+-        let id = String(first.identifier.dropFirst("sport.front.game.".count))
+-        let card = { (app: XCUIApplication) in app.descendants(matching: .any)["sport.front.game.\(id)"] }
+-        let before = card(plain).frame
+-        shot(plain, "310-ipad-card-plain")
+-        plain.terminate()
+-        let marked = try launch(idiom: .pad, front: { front in
+-            var games = front["games"] as? [[String: Any]] ?? []
+-            for index in games.indices where games[index]["id"] as? String == id {
+-                games[index]["recording"] = ["scheduleId": 93, "status": "scheduled", "ruleId": 4]
+-            }
+-            front["games"] = games
+-        })
+-        XCTAssertTrue(card(marked).waitForExistence(timeout: 15), "the card, set to record")
+-        // 1.14.0: the home card's mark is drawn (the rose ring) and spoken in its label, no icon element of its own.
+-        XCTAssertTrue(card(marked).label.contains("Set to record"), "the record mark: \(card(marked).label)")
+-        shot(marked, "310-ipad-card-set-to-record")
+-        XCTAssertEqual(card(marked).frame.height, before.height, accuracy: 0.5, "\(card(marked).frame) against \(before)")
+-    }
+-
+     /// #228 (Mark's iPad test, 4 Nov 2026): an 11-inch iPad in landscape keeps a league's standings beside the round's
+     /// games without covering them, a gap between the two. Run on an iPad simulator. Before Apple 144 a standings row was
+     /// wider than its 380 pt column, so the table spread left over the second column of game cards.
+@@ -256,34 +157,5 @@ final class SportPhoneFrontUITests: XCTestCase {
+         let grid = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'sport.fixture.grid.'")).firstMatch
+         XCTAssertGreaterThan(table.frame.minY, grid.frame.maxY - 1, "under the round's games, not beside them")
+     }
+-
+-    /// #192 (Codex batch 7b, high, Apple 143): the answer says spoiler-free while the account's preference is confirmed
+-    /// off. Each league's own page (the AFL's rounds and standings, the cricket scoreboard, golf's leaderboard, the UFC
+-    /// card) shows no score, result or standing, on screen or to VoiceOver. Before Apple 143 those panels read only the
+-    /// preference and drew Geelong's 101, the % column, 294/5, -23 and R3 2:11 under a "Scores hidden" header.
+-    @MainActor
+-    func testLeaguePagesHideScoresWhenTheAnswerIsSpoilerFree() throws {
+-        // `shown`: words that stay visible once the page has its data.
+-        let pages: [(sport: String, league: String, shown: String, hidden: [String])] = [
+-            ("Australian football", "AFL", "Geelong Cats", ["101", "137.0"]),
+-            ("Cricket", "Cricket", "Australia in South Africa", ["294/5", "329"]),
+-            ("Golf", "PGA Tour", "Leaderboard", ["-23", "−23"]),
+-            ("Combat", "UFC", "Main card", ["R3 2:11"]),
+-        ]
+-        for page in pages {
+-            let app = try launch(environment: ["PIGTV_UI_TEST_OPEN_SPORT": page.sport, "PIGTV_UI_TEST_OPEN_LEAGUE": page.league],
+-                                 frontSpoilerFree: true)
+-            let any = app.descendants(matching: .any)
+-            XCTAssertTrue(any["sport.page.more.\(page.league)"].waitForExistence(timeout: 15), "\(page.league)'s own page")
+-            let content = any.matching(NSPredicate(format: "label CONTAINS %@", page.shown)).firstMatch
+-            XCTAssertTrue(content.waitForExistence(timeout: 10), "\(page.league)'s content")
+-            XCTAssertEqual(any["sport.page.scores"].firstMatch.label, "Scores hidden")
+-            for token in page.hidden {
+-                let shown = any.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", token, token))
+-                XCTAssertEqual(shown.count, 0, "\(page.league) shows \(token): \(shown.allElementsBoundByIndex.map(\.label))")
+-            }
+-            app.terminate()
+-        }
+-    }
+ }
+ #endif
+diff --git a/PigTVUITests/SportTouchSkeletonUITests.swift b/PigTVUITests/SportTouchSkeletonUITests.swift
+index 2b560620..bd958fa2 100644
+--- a/PigTVUITests/SportTouchSkeletonUITests.swift
++++ b/PigTVUITests/SportTouchSkeletonUITests.swift
+@@ -160,80 +160,6 @@ final class SportTouchSkeletonUITests: XCTestCase {
+         }
+     }
+ 
+-    /// The iPhone: one scrolling column; every game (no nine), chips at least 124 pt; the table's top ten and
+-    /// "All 20 teams ›".
+-    @MainActor
+-    func testTheIPhoneSportPagesAreOneColumnWithEveryGame() throws {
+-        var app = try launch(.phone, sport: nil)
+-        let any = { app.descendants(matching: .any) }
+-        XCTAssertTrue(any()["sport.front"].waitForExistence(timeout: 15), "the front page")
+-        shot(app, "r50-iphone-front")
+-        app.terminate()
+-
+-        app = try launch(.phone, sport: "Football")
+-        XCTAssertTrue(any()["sport.strip"].waitForExistence(timeout: 15))
+-        for chip in any().matching(NSPredicate(format: "identifier BEGINSWITH 'sport.strip.chip.'")).allElementsBoundByIndex {
+-            XCTAssertGreaterThanOrEqual(chip.frame.width, 123.5, "\(chip.identifier) at least 124 pt")
+-        }
+-        XCTAssertEqual(games(app).count, 10, "every game")
+-        let xs = Set(games(app).allElementsBoundByIndex.map { Int($0.frame.minX.rounded()) })
+-        XCTAssertEqual(xs.count, 1, "one column")
+-        shot(app, "r50-iphone-football")
+-        // The button and its label share the id, so look for the words, then check the id is there.
+-        let all = any().matching(NSPredicate(format: "label CONTAINS %@", "All 20 teams")).firstMatch
+-        for _ in 0..<6 where !(all.exists && all.isHittable) { app.swipeUp() }
+-        XCTAssertTrue(all.exists, "All 20 teams")
+-        XCTAssertTrue(any()["sport.fixture.table.all"].firstMatch.exists)
+-        shot(app, "r50-iphone-football-table")
+-        app.terminate()
+-
+-        app = try launch(.phone, sport: "American football")
+-        XCTAssertTrue(any()["sport.strip"].waitForExistence(timeout: 15))
+-        XCTAssertTrue(waitUntil(8) { self.games(app).count == 16 }, "all sixteen games, no All row")
+-        XCTAssertFalse(any()["sport.fixture.all"].exists)
+-        shot(app, "r50-iphone-nfl")
+-        app.swipeUp()
+-        shot(app, "r50-iphone-nfl-all")
+-        app.terminate()
+-
+-        app = try launch(.phone, sport: "Golf")
+-        XCTAssertTrue(any()["sport.golf.heading"].waitForExistence(timeout: 15))
+-        shot(app, "r50-iphone-golf")
+-    }
+-
+-    /// 1.8.0 (SPEC-1.8.0 E, A1, C1-C7): every sport page on the fixture, both ways round on this iPad: the title shows,
+-    /// nothing on the page scrolls, and nothing sits past the window's foot. One screenshot each, named by size and
+-    /// orientation, for the four-size review.
+-    @MainActor
+-    func testEveryIPadSportPageIsOneScreen() throws {
+-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
+-        continueAfterFailure = true
+-        let size = max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) >= 1300 ? "13" : "11"
+-        let sports = ["Motorsport", "Australian football", "Cricket", "Combat", "Tennis", "Golf", "Football", "American football"]
+-        for landscape in [true, false] {
+-            for sport in sports {
+-                let app = try launch(.pad, sport: sport, landscape: landscape)
+-                let tag = "\(sport) \(landscape ? "landscape" : "portrait")"
+-                XCTAssertTrue(app.descendants(matching: .any)["sport.page.title"].waitForExistence(timeout: 15), "\(tag): the page")
+-                Thread.sleep(forTimeInterval: 1)
+-                shot(app, "180-ipad\(size)-\(landscape ? "L" : "P")-\(sport.replacingOccurrences(of: " ", with: "-").lowercased())")
+-                let title = app.descendants(matching: .any)["sport.page.title"]
+-                let before = title.frame
+-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 0.05,
+-                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+-                Thread.sleep(forTimeInterval: 0.6)
+-                XCTAssertEqual(title.frame.minY, before.minY, accuracy: 1, "\(tag): A1, the page does not scroll")
+-                let window = app.windows.firstMatch.frame
+-                let parts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "sport.")).allElementsBoundByIndex
+-                for part in parts where part.frame.height > 0 && part.frame.height < window.height {
+-                    XCTAssertLessThanOrEqual(part.frame.maxY, window.maxY + 1, "\(tag): \(part.identifier) past the foot (\(part.frame.maxY))")
+-                }
+-                app.terminate()
+-            }
+-        }
+-        XCUIDevice.shared.orientation = .portrait
+-    }
+-
+     private func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+         let end = Date().addingTimeInterval(seconds)
+         while Date() < end {
+diff --git a/PigTVUITests/SportUpcomingPagedUITests.swift b/PigTVUITests/SportUpcomingPagedUITests.swift
+index 3a4ffd5e..c2a556ea 100644
+--- a/PigTVUITests/SportUpcomingPagedUITests.swift
++++ b/PigTVUITests/SportUpcomingPagedUITests.swift
+@@ -231,32 +231,5 @@ final class IPadSportUpcomingPagedUITests: XCTestCase {
+         sleep(1)
+         attach(app, "sport-upcoming-paged-ipad-f1")
+     }
+-
+-    @MainActor
+-    func testTheTeamFilterShowsEveryRemainingGameOfTheTeam() throws {
+-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
+-        XCUIDevice.shared.orientation = .landscapeLeft
+-        defer { XCUIDevice.shared.orientation = .portrait }
+-        let app = try open(team: "Packers")
+-        let nine = row(app, UpcomingPagesFixture.nineWeeks)
+-        scroll(app, to: nine)
+-        XCTAssertTrue(nine.waitForExistence(timeout: 10), "the team's game nine weeks ahead")
+-        XCTAssertFalse(row(app, UpcomingPagesFixture.chiefs).exists, "no other team's game")
+-        sleep(1)
+-        attach(app, "sport-upcoming-paged-ipad-team")
+-    }
+-
+-    /// #437 (Codex R1, high): nothing coming up in the near window but games later in the season: the empty Coming up lane
+-    /// keeps its words and its button, which opens Upcoming on the season's games.
+-    @MainActor
+-    func testAnEmptyNearWindowStillOpensUpcoming() throws {
+-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
+-        XCUIDevice.shared.orientation = .landscapeLeft
+-        defer { XCUIDevice.shared.orientation = .portrait }
+-        let app = try open(nothingComingUp: true)
+-        XCTAssertTrue(row(app, UpcomingPagesFixture.twoWeeks).waitForExistence(timeout: 5), "a game two weeks ahead")
+-        sleep(1)
+-        attach(app, "sport-upcoming-paged-ipad-empty-window")
+-    }
+ }
+ #endif
+diff --git a/PigTVUITests/TouchColumnsUITests.swift b/PigTVUITests/TouchColumnsUITests.swift
+index be017d11..bc93b13a 100644
+--- a/PigTVUITests/TouchColumnsUITests.swift
++++ b/PigTVUITests/TouchColumnsUITests.swift
+@@ -28,23 +28,6 @@ final class TouchColumnsUITests: XCTestCase {
+         return app
+     }
+ 
+-    /// #229: the recording card and the Coming up card are one width, at the header's 16 pt edge. Before Apple 149 the
+-    /// recording card sat 28 pt in and Coming up 12 pt, and the recordings swapped in with no transition.
+-    @MainActor
+-    func testTheRecordingCardAndComingUpShareOneWidth() throws {
+-        let app = try launch("tab-recordings", idiom: .phone)
+-        let any = app.descendants(matching: .any)
+-        let card = any["recordings.stack.card"].firstMatch
+-        XCTAssertTrue(card.waitForExistence(timeout: 15), "a recording card")
+-        let coming = any["recordings.comingUp.card"].firstMatch
+-        XCTAssertTrue(coming.waitForExistence(timeout: 5), "Coming up")
+-        let window = app.windows.firstMatch.frame
+-        XCTAssertEqual(card.frame.minX, coming.frame.minX, accuracy: 1, "\(card.frame) and \(coming.frame)")
+-        XCTAssertEqual(card.frame.maxX, coming.frame.maxX, accuracy: 1, "\(card.frame) and \(coming.frame)")
+-        XCTAssertEqual(card.frame.minX - window.minX, 16, accuracy: 1, "the header's edge")
+-        shot(app, "229-iphone-recordings")
+-    }
+-
+     /// Mark, 9 Dec 2026: Download is on the Recordings screen, not only in a recording's details. 1.17.0 (Mock 17): on
+     /// the iPad a tap on a finished recording plays it, so Download is in its hold menu (before: 1.11.0 R6's recording
+     /// card, opened from a row).
+@@ -59,41 +42,5 @@ final class TouchColumnsUITests: XCTestCase {
+         XCTAssertTrue(app.buttons["recorded.hold.download"].exists, "Download in the menu")
+         shot(app, "download-ipad-recordings-hold")
+     }
+-
+-    /// Mark, 9 Dec 2026: the iPhone's recording card has Download beside its More button.
+-    @MainActor
+-    func testTheIPhoneRecordingCardOffersDownload() throws {
+-        let app = try launch("tab-recordings", idiom: .phone)
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["recordings.stack.card"].firstMatch.waitForExistence(timeout: 15), "a recording card")
+-        XCTAssertTrue(app.buttons["recording.download"].firstMatch.waitForExistence(timeout: 5), "Download on the card")
+-        shot(app, "download-iphone-recordings-card")
+-    }
+-
+-    /// #227: iPad Settings' menu and its page start on one line: the page's first row's text level with the menu's first
+-    /// row's text. Before Apple 148 the page drew a title on the menu's line and its first card began about 60 pt lower.
+-    @MainActor
+-    func testIPadSettingsColumnsShareATopLine() throws {
+-        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+-            let app = try launch("settings-sport", idiom: .pad)
+-            XCUIDevice.shared.orientation = orientation
+-            let first = app.buttons["settings.menu.sport"]
+-            XCTAssertTrue(first.waitForExistence(timeout: 15), "the menu")
+-            first.tap()
+-            let menuText = app.staticTexts.matching(NSPredicate(format: "label == 'Sport' AND identifier == ''")).firstMatch
+-            // #447 (1.20.1): the page opens with its "My sports" heading (Scores moved to the bottom).
+-            let pageText = app.staticTexts["settings.sport.heading.competitions"].firstMatch
+-            XCTAssertTrue(pageText.waitForExistence(timeout: 5), "the page's first row")
+-            Thread.sleep(forTimeInterval: 1)
+-            let name = orientation == .portrait ? "portrait" : "landscape"
+-            print(String(format: "SETTINGS %@ menu %.1f page %.1f", name, menuText.frame.midY, pageText.frame.midY))
+-            shot(app, "227-ipad-settings-\(name)")
+-            // #456: a section heading's frame is its header's, taller than its text, which is centred in it: the two texts
+-            // are level when their centres are (the menu's text frame is the text's own).
+-            XCTAssertEqual(pageText.frame.midY, menuText.frame.midY, accuracy: 2, "menu \(menuText.frame), page \(pageText.frame)")
+-            app.terminate()
+-        }
+-        XCUIDevice.shared.orientation = .portrait
+-    }
+ }
+ #endif
+diff --git a/PigTVUITests/TouchLayoutUITests.swift b/PigTVUITests/TouchLayoutUITests.swift
+index 51c7645e..6a681b12 100644
+--- a/PigTVUITests/TouchLayoutUITests.swift
++++ b/PigTVUITests/TouchLayoutUITests.swift
+@@ -5,21 +5,6 @@ import XCTest
+ final class TouchLayoutUITests: XCTestCase {
+     private static let media = "/private/tmp/pig-deep-media/review.mp4"
+ 
+-    /// Bug: on an upright iPhone the Guide fitted its regular header, so Search kept its text and wrapped onto a second
+-    /// line. It is an icon now: about as wide as it is tall.
+-    @MainActor
+-    func testPhoneGuideSearchIsIconOnly() throws {
+-        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone layout only") }
+-        XCUIDevice.shared.orientation = .portrait
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "guide"
+-        app.launch()
+-        let search = app.buttons["Search"].firstMatch
+-        XCTAssertTrue(search.waitForExistence(timeout: 15), "Guide Search button not shown")
+-        let frame = search.frame
+-        XCTAssertLessThan(frame.width, frame.height * 1.6, "Search is \(frame.width) x \(frame.height): it still carries its text")
+-    }
+-
+     /// D-65 (#266): on an iPhone, touch and hold opens a channel row in place (its quality chips and Record…) on the
+     /// live picker as on the later one. Bug: on the live picker the hold did nothing (the row stayed closed).
+     @MainActor
+@@ -91,75 +76,6 @@ final class TouchLayoutUITests: XCTestCase {
+         }
+     }
+ 
+-    /// #358 (T3): each page of the record sheet on iPhone and iPad (Mark's designs): the main page, Channel, Extra time,
+-    /// Set to record, and Extra time once it records (Start early "Started"). On Extra time, + and − step one minute.
+-    @MainActor
+-    func testTouchRecordSheetPages() throws {
+-        XCUIDevice.shared.orientation = .portrait
+-        let device = UIDevice.current.userInterfaceIdiom == .phone ? "iphone" : "ipad"
+-        let pages: [(name: String, screen: String, page: String?, flip: String?)] = [
+-            ("sheet", "record-sport", nil, nil), ("channel", "record-sport", "channel", nil), ("extra", "record-sport", "extra", nil),
+-            ("set", "record-change", nil, nil), ("extrarec", "record-change", "extra", "recording"), ("programme", "record", nil, nil),
+-        ]
+-        for item in pages {
+-            let app = XCUIApplication()
+-            app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = item.screen
+-            if let page = item.page { app.launchEnvironment["PIGTV_UI_TEST_RECORD_PAGE"] = page }
+-            if let flip = item.flip { app.launchEnvironment["PIGTV_UI_TEST_RECORD_FLIP"] = flip }
+-            app.launch()
+-            let any = app.descendants(matching: .any)
+-            XCTAssertTrue(any["record.page"].waitForExistence(timeout: 15), "\(item.name): no record page")
+-            switch item.name {
+-            case "channel":
+-                // 1.12.1 (I1, S17): the iPad's is the TV's Quality ✓ list (one row per feed); the iPhone keeps Channel.
+-                let row = device == "ipad" ? "record.feed" : "record.on"
+-                XCTAssertTrue(app.buttons["\(row).2"].waitForExistence(timeout: 5), "three feeds")
+-                XCTAssertTrue(app.buttons["\(row).0"].isSelected)
+-                XCTAssertTrue(app.buttons["record.back"].exists)
+-                if device == "ipad" { XCTAssertFalse(app.buttons["record.on.0"].exists, "Quality, not Channel") }
+-            case "sheet" where device == "ipad":
+-                // 1.12.1 (I1): a game's card on the iPad: no plan pills, Quality, one Record button and no Cancel.
+-                XCTAssertTrue(app.buttons["record.row.extra"].waitForExistence(timeout: 5))
+-                XCTAssertTrue(app.buttons["record.row.quality"].exists, "Quality, not Channel")
+-                XCTAssertFalse(app.buttons["record.what.this"].exists, "a game has no plan pills")
+-                XCTAssertFalse(app.buttons["record.close"].exists, "no Cancel: a tap outside closes it")
+-                XCTAssertEqual(app.buttons["record.schedule"].label, "Record game")
+-            case "extra":
+-                let value = any["record.after.value"]
+-                XCTAssertTrue(value.waitForExistence(timeout: 5))
+-                XCTAssertEqual(value.label, "0 min", "a game ESPN follows: Finish late 0")
+-                XCTAssertFalse(app.buttons["record.after.less"].isEnabled, "no − under 0")
+-                app.buttons["record.after.more"].tap()
+-                app.buttons["record.after.more"].tap()
+-                XCTAssertTrue(waitUntil { value.label == "2 min" }, value.label)
+-            case "extrarec":
+-                XCTAssertTrue(waitUntil(12) { any["record.before.value"].label == "Started" }, "Start early once it records")
+-                XCTAssertFalse(app.buttons["record.before.more"].exists, "no + once it records")
+-                XCTAssertTrue(app.buttons["record.after.more"].exists, "Finish late still changes")
+-            case "set":
+-                XCTAssertTrue(any["record.state"].waitForExistence(timeout: 5))
+-                XCTAssertEqual(app.buttons["record.schedule"].label, "Done")
+-            default:
+-                XCTAssertTrue(app.buttons["record.row.extra"].waitForExistence(timeout: 5))
+-            }
+-            let shot = XCTAttachment(screenshot: app.screenshot())
+-            shot.name = "\(device)-record-\(item.name)"
+-            shot.lifetime = .keepAlways
+-            add(shot)
+-            if item.name == "extra" {
+-                app.buttons["record.back"].tap()
+-                let row = app.buttons["record.row.extra"]
+-                XCTAssertTrue(row.waitForExistence(timeout: 5))
+-                XCTAssertTrue(row.label.hasSuffix("1 min early, 2 min late"), row.label)
+-                let back = XCTAttachment(screenshot: app.screenshot())
+-                back.name = "\(device)-record-extra-chosen"
+-                back.lifetime = .keepAlways
+-                add(back)
+-            }
+-            app.terminate()
+-        }
+-    }
+-
+     /// #255: in iPhone landscape a programme's or channel's menu ran off the bottom of the screen (its last rows could not
+     /// be reached). It is capped at the screen and its rows scroll.
+     @MainActor
+@@ -190,33 +106,6 @@ final class TouchLayoutUITests: XCTestCase {
+         add(shot)
+     }
+ 
+-    /// #258: on iPad, Settings' header and pig sat level with every tab's on first opening, then 64 pt higher (at the top
+-    /// of the screen) every later time: the system split view dropped the tab bar's inset.
+-    @MainActor
+-    func testPadSettingsHeaderStaysPutOnASecondVisit() throws {
+-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
+-        XCUIDevice.shared.orientation = .landscapeLeft
+-        defer { XCUIDevice.shared.orientation = .portrait }
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "home"
+-        app.launch()
+-        let settings = app.buttons["Settings"].firstMatch
+-        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+-        // 1.11.1 (R1): the iPad's Settings has no header of its own (the corner pig is shared by every tab): its first menu
+-        // row is what must not move.
+-        let title = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'settings.menu.'")).firstMatch
+-        settings.tap()
+-        XCTAssertTrue(title.waitForExistence(timeout: 5))
+-        sleep(1)
+-        let first = title.frame
+-        app.buttons["TV Guide"].firstMatch.tap()
+-        sleep(1)
+-        settings.tap()
+-        XCTAssertTrue(title.waitForExistence(timeout: 5))
+-        sleep(1)
+-        XCTAssertEqual(title.frame.minY, first.minY, accuracy: 1, "the header moved: \(first) then \(title.frame)")
+-    }
+-
+     /// #317 (Mark, 14 Nov 2026): Settings › Sport's sports and a sport's leagues always show their reorder handles and are
+     /// dragged by them: no Edit order, no Move up / Move down, no words; a tap on a sport still opens its page.
+     @MainActor
+-- 
+2.43.0
+

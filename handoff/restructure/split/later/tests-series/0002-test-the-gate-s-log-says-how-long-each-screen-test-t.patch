@@ -1,0 +1,71 @@
+From 03f038865bda9f15e60e4b29892b1f04561b4808 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:22:10 +0000
+Subject: [PATCH 02/11] test: the gate's log says how long each screen test
+ took
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
+---
+ Tools/test-times.py | 33 +++++++++++++++++++++++++++++++++
+ Tools/test.sh       |  2 ++
+ 2 files changed, 35 insertions(+)
+ create mode 100644 Tools/test-times.py
+
+diff --git a/Tools/test-times.py b/Tools/test-times.py
+new file mode 100644
+index 00000000..0e627751
+--- /dev/null
++++ b/Tools/test-times.py
+@@ -0,0 +1,33 @@
++"""Every test's result and seconds from an .xcresult, one tab-separated line each: device, suite, test, result, seconds."""
++import json, subprocess, sys
++
++device, bundle = sys.argv[1:3]
++raw = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", bundle],
++                     check=True, capture_output=True).stdout
++
++
++def seconds(node):
++    if isinstance(node.get("durationInSeconds"), (int, float)):
++        return node["durationInSeconds"]
++    text = str(node.get("duration", "0")).replace(",", ".")
++    total = 0.0
++    for part in text.replace("min", "m").split():
++        unit = part.lstrip("0123456789.")
++        total += float(part[: len(part) - len(unit)] or 0) * {"h": 3600, "m": 60}.get(unit, 1)
++    return total
++
++
++def walk(node, suite):
++    kind = node.get("nodeType")
++    if kind == "Test Suite":
++        suite = node.get("name")
++    if kind == "Test Case":
++        print("TIME", device, suite, node.get("name"), node.get("result"), round(seconds(node), 2), sep="\t")
++    if kind == "Failure Message":
++        print("FAILURE", device, suite, " ".join(node.get("name", "").split())[:700], sep="\t")
++    for child in node.get("children", []):
++        walk(child, suite if kind != "Test Case" else "%s/%s" % (suite, node.get("name")))
++
++
++for top in json.loads(raw).get("testNodes", []):
++    walk(top, None)
+diff --git a/Tools/test.sh b/Tools/test.sh
+index b4acbd41..dd0cf629 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -270,6 +270,8 @@ changed_ui() {
+     RES="$(impact_results "$P" "build/changed-$P.xcresult" "$RC")"
+     printf '%s\n' "$RES"
+     if [ "$TIER" = release ]; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" || RC=1; fi
++    # how long each screen test took, one TIME line each (a report only, never a reason to fail)
++    /usr/bin/python3 Tools/test-times.py "$P" "build/changed-$P.xcresult" 2>/dev/null | grep "^TIME" || true
+     xcrun simctl shutdown all >/dev/null 2>&1 || true
+     if [ "$SEL" != "*" ] && [ "$RC" = 0 ]; then
+         for s in $SEL; do
+-- 
+2.43.0
+

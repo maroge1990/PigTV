@@ -1,0 +1,72 @@
+From a5a0cf2aaf262954b65bdf68dbb127640db90859 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:22:12 +0000
+Subject: [PATCH 10/11] test: remove the Player screen tests that have a
+ quicker replacement
+
+Each removed test's checks are held by unit tests or a journey that passed on the MacBook and caught its planted fault.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
+---
+ PigTVUITests/PlayerTuningSportUITests.swift | 32 ---------------------
+ docs/ARCHITECTURE.md                        |  2 +-
+ 2 files changed, 1 insertion(+), 33 deletions(-)
+ delete mode 100644 PigTVUITests/PlayerTuningSportUITests.swift
+
+diff --git a/PigTVUITests/PlayerTuningSportUITests.swift b/PigTVUITests/PlayerTuningSportUITests.swift
+deleted file mode 100644
+index b7329aaa..00000000
+--- a/PigTVUITests/PlayerTuningSportUITests.swift
++++ /dev/null
+@@ -1,32 +0,0 @@
+-import XCTest
+-
+-/// 1.12.0 (item 4, T17; SPEC-1.12.0 tuning-screen TC1-TC4): a play started from Sport tunes on a card that shows the
+-/// game, not the channel, and never "Next". PIGTV_UI_TEST_SCREEN=player-tuning with PIGTV_UI_TEST_TUNING_SPORT=1: the
+-/// play is PlayerGamesFixture's game (Packers v Bears, the household shows scores), and the resolve never answers, so
+-/// the card stays. Apple TV has no Close player under it; touch keeps one.
+-final class PlayerTuningSportUITests: XCTestCase {
+-    override func setUp() { continueAfterFailure = false }
+-
+-    @MainActor func testAPlayFromSportTunesOnTheGame() {
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "player-tuning"
+-        app.launchEnvironment["PIGTV_UI_TEST_TUNING_SPORT"] = "1"
+-        app.launch()
+-        let card = app.descendants(matching: .any)["tuning.card"]
+-        XCTAssertTrue(card.waitForExistence(timeout: 10), "the tuning card")
+-        let showing = { (words: String) in
+-            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).count > 0
+-        }
+-        XCTAssertTrue(waitUntil(5) { showing("Green Bay Packers") && showing("Chicago Bears") }, "the game's teams")
+-        XCTAssertFalse(showing("Next:"), "no Next row")
+-        let shot = XCTAttachment(screenshot: app.screenshot())
+-        shot.name = "tuning-sport"
+-        shot.lifetime = .keepAlways
+-        add(shot)
+-        #if os(tvOS)
+-        XCTAssertFalse(app.buttons["Close player"].exists, "no Close player under the card on Apple TV")
+-        #else
+-        XCTAssertTrue(app.buttons["Close player"].exists, "touch keeps Close player")
+-        #endif
+-    }
+-}
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 5c3bc4fd..6bf603f7 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -344,7 +344,7 @@ controls are not used for live play.
+ 
+ - **Player exit (58):** `PlaybackModel.stopping` is published before item teardown. `PlayerScreen` keeps its black
+   background while `AppModel.endPlayback` awaits release; clearing `ready` during exit cannot show the tuning card again.
+-- **Player layering:** conflict/error/reconnecting states replace the player. **tvOS:** `CustomPlayerView` (`CustomPlayer.swift`) is the only player — `PlayerLayerView` video + one chrome layer switching between hidden / info / scrub / switcher (`channels`) / tracks, driven by in-view remote handlers and `PlayerRemoteInput` (1.3.0, above), no AVKit. **iOS/iPadOS:** `NativePlayer` (AVPlayerViewController with **`showsPlaybackControls = false`** since build 31, so it only draws the picture) + PigTV's touch controls (`TouchPlayerChrome`, below). A1.2: the "Preparing…"/reconnecting states in `ContentView.swift`'s `PlayerScreen` show a `TuningCard` (channel `LogoTile`, name, current/next programme from cached guide data, a "Tuning…"/"Reconnecting…" spinner), not a bare `ProgressView` — **on iOS too since build 29**. Since 1.12.0 (item 4, T17, TC1-TC4; `TuningCardContent`, pure) the card has two contents with its rows in one order (identity, middle, timing, grey line, Tuning…, the slow-start line) and never "Next": a play from Sport whose game is in the cached Sport answer shows the competition badge and round, the teams' logos and names with the score (only where Live games would show it) or "v" (or an event and session), the live state in red (`TuningCardContent.isLive`: in play, at a break or on air before play) and the channel as the grey line; every other play shows the channel, the programme's art, title, start · bar · end and the episode. On the Apple TV nothing sits under the card: it holds the focus and Menu closes the player (`TuningCardContent.showsClose`); touch keeps Close. Tests `PlayerTuningCardTests`, `PlayerTuningSportUITests` (fixture `player-tuning` with `PIGTV_UI_TEST_TUNING_SPORT=1`).
++- **Player layering:** conflict/error/reconnecting states replace the player. **tvOS:** `CustomPlayerView` (`CustomPlayer.swift`) is the only player — `PlayerLayerView` video + one chrome layer switching between hidden / info / scrub / switcher (`channels`) / tracks, driven by in-view remote handlers and `PlayerRemoteInput` (1.3.0, above), no AVKit. **iOS/iPadOS:** `NativePlayer` (AVPlayerViewController with **`showsPlaybackControls = false`** since build 31, so it only draws the picture) + PigTV's touch controls (`TouchPlayerChrome`, below). A1.2: the "Preparing…"/reconnecting states in `ContentView.swift`'s `PlayerScreen` show a `TuningCard` (channel `LogoTile`, name, current/next programme from cached guide data, a "Tuning…"/"Reconnecting…" spinner), not a bare `ProgressView` — **on iOS too since build 29**. Since 1.12.0 (item 4, T17, TC1-TC4; `TuningCardContent`, pure) the card has two contents with its rows in one order (identity, middle, timing, grey line, Tuning…, the slow-start line) and never "Next": a play from Sport whose game is in the cached Sport answer shows the competition badge and round, the teams' logos and names with the score (only where Live games would show it) or "v" (or an event and session), the live state in red (`TuningCardContent.isLive`: in play, at a break or on air before play) and the channel as the grey line; every other play shows the channel, the programme's art, title, start · bar · end and the episode. On the Apple TV nothing sits under the card: it holds the focus and Menu closes the player (`TuningCardContent.showsClose`); touch keeps Close. Tests `PlayerTuningCardTests`, `PlayerTuningUITests` (fixture `player-tuning` with `PIGTV_UI_TEST_TUNING_SPORT=1`).
+ - **iPhone/iPad player parity (build 29; Mark on iPad: no "Tuning…", the old channel sheet). The AVKit-controls and `TouchInfoOverlay` parts of this paragraph are superseded by build 31's touch controls (next bullet); the shared pieces remain.** Shared pieces live in `PlayerShared.swift` (both platforms, sizes in `PlayerMetrics`): `LogoTile` and `TuningCard` (moved out of `CustomPlayer.swift`/`ContentView.swift`), `PlayerChannelRow` (the TV side list's row: logo tile, name + muted number, now title, progress, pink outline on the current channel — the tvOS `channelRow` now draws it), `PlayerCommands` (Favourite and Record-now with their notices, used by the TV action row and iOS), `PlayerInfoText` (time range, progress, minutes left, "Next: …"; pure) and `AppModel.playerChannels` (zap list, else the guide). iOS-only in `PlayerExtras.swift` (the old `QuickGuidePanel` sheet is gone): `PlayerChannelPanel` (current channel highlighted and scrolled to; a tap calls `switchPlayback`), shown as `PlayerSidePanel` on iPad (regular width: 420 pt translucent panel from the leading edge, header with close, tap beside it closes) or as a bottom sheet on iPhone (`.medium`/`.large` detents, ultra-thin material, dark); and `TouchInfoOverlay` (logo, channel and muted number, programme, times · minutes left, progress with LIVE/BEHIND LIVE, next, **Favourite**, **Record**, **Last channel**), bottom-leading above AVKit's transport bar. **Chrome visibility:** AVKit has no public signal for its controls' visibility on iOS, so the top controls and the info overlay show/hide together on the same taps: `NativePlayer` adds an observe-only tap recogniser (`cancelsTouchesInView = false`, simultaneous) reporting whether the touch landed on a `UIControl` (AVKit's buttons/scrubber → keep up) or the picture (toggle), and they hide after 4 idle seconds unless paused, the panel or Go to number is open, or VoiceOver is running (`PlayerChromeTimer`, pure; the first tap after a channel starts keeps them up, since AVKit's controls are hidden then). The top row no longer repeats the channel name (the overlay has it). Tests `PlayerSharedTests`. **Fixture:** `PIGTV_UI_TEST_SCREEN=player` (with `PIGTV_UI_TEST_MEDIA=<local movie path>`, played via the DEBUG `PlaybackModel.playFixtureMedia`) · `player-channels` (panel open) · `player-tuning` (resolve to TEST-NET 192.0.2.1, so it stays on the card); `AppModel.injectPlayerFixture`. Screenshots `docs/evidence/2026-09-25-b29-{ipad,iphone}-*.jpg`.
+ - **iOS/iPadOS touch controls (build 31; Mark: "clashing between the new player and avkit, there are controls for both on screen … the new player controls are a bit small … (tv guide in particular)").** AVKit's controls are off; `TouchPlayerChrome` (`PlayerExtras.swift`) is the only control layer, shown and hidden as a whole: a tap on the picture (a clear tap layer under the controls in `PlayerScreen.touchPlayer`) toggles it, and it hides after 4 idle seconds unless paused, the channel panel or Go to number is open, or VoiceOver runs (`PlayerChromeTimer`, simplified to `afterTap(visible:)` = toggle; the old AVKit tap watcher is gone). Layout: **top bar** — Close (44 pt circle), channel name and muted number (own line on an upright iPhone), and a prominent labelled pill **Channels** (the channel panel: side panel on iPad, sheet on iPhone; build 46 removed the **TV Guide** pill beside it: it only closed the player onto the Guide tab, which Close already does); **centre** — −15 s / play-pause (92 pt on iPad) / +15 s circles (the skips only when there is a seekable window); **bottom panel** (replaces the separate floating `TouchInfoOverlay`, deleted) — logo, programme, times · minutes left, Next, a **draggable scrub bar** (`TouchScrubBar`: 44 pt touch height, 6 pt track, 22 pt knob; drag follows the finger and seeks on release via `PlaybackModel.seek(toFraction:)`; VoiceOver adjusts ±15 s) over the seekable window (`PlaybackModel.seekWindow()` → `PlayerSeekWindow`, pure: fraction ↔ time, behind-live, "LIVE" within 20 s (40 s since build 56), readout "30:00 behind live"), a left readout (clock time when live; else "−2:15"), LIVE or a **Go to live** pill; without a window, the programme's progress with LIVE. Actions: Favourite, Record, Last channel, channel down/up, Go to number (labels on iPad, 44 pt icon circles on iPhone; beside the programme on iPad landscape, their own row otherwise via `ViewThatFits`). White glyphs on dark translucent circles/pills, gradient shades top and bottom, opaque with Reduce Transparency. AirPlay/PiP stay out of scope. Tests: `testSeekWindowMapsPositionsFractionsAndReadouts`, updated `testChromeFollowsTapsAndHidesWhenIdle`. Screenshots `docs/evidence/2026-09-25-b31-{ipad-player-landscape,ipad-player-portrait,ipad-player-channels,iphone-player-portrait,iphone-player-landscape}.jpg` (fixture `player` with a local 5-minute test movie, so the window reads "−4:57 · Go to live"; the "Recording notifications are temporarily unavailable" line is the fixture's offline coordination warning).
+ 
+-- 
+2.43.0
+

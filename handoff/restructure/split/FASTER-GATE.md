@@ -36,3 +36,7 @@ Applies only once the quicker tests are proven and in use. Until then nothing ch
 - 0.1.0 and up, and any change to shared code (PigShared, PigBase, SportCore, PigState, project or gate files): `release` before the upload.
 - To write: a `light` level that leaves its own record, and testflight.sh taking that record only when the version is x.y.z with z > 0 and the picker found no shared file changed since the last full pass.
 - Not covered by either run: signing in to a server and booking a recording for real. All fixtures are offline.
+
+**Changed by Mark, 22 Dec 20:32Z** (he agreed the coordinator's plan, step 1): in a 0.0.1 build a shared file runs the areas that use it plus the smoke set, not everything. Uses are followed
+through other shared code (core-split/RESULT.md). Everything still runs when no user is found, or the project or a gate file changes. 0.1.0 and up, and the nightly run, stay full.
+Being written now as the `light` level (later/0413); it needs its own Codex review, a real pass and a planted fault, and is not used before the quicker tests are in and the nightly run works.

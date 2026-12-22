@@ -1,0 +1,2671 @@
+From 2b1cebb194c7c2db6d5f2b0718394fddce683edf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:22:10 +0000
+Subject: [PATCH 03/11] test: pages checked inside the app, without launching
+ it
+
+Content and presses on the real pages in a window, replacing UI tests that needed a launch each. Nothing is removed here.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
+---
+ PigTVTests/CrossAreaJourneyRulesTests.swift  |  70 +++
+ PigTVTests/GuideJourneyRulesTests.swift      |  92 ++++
+ PigTVTests/RecordPageJourneyRulesTests.swift | 182 ++++++++
+ PigTVTests/RecordingsJourneyRulesTests.swift | 324 +++++++++++++
+ PigTVTests/SettingsJourneyRulesTests.swift   | 310 +++++++++++++
+ PigTVTests/ShellJourneyRulesTests.swift      |  88 ++++
+ PigTVTests/SportHomeJourneyRulesTests.swift  | 210 +++++++++
+ PigTVTests/SportPagesJourneyRulesTests.swift | 451 +++++++++++++++++++
+ PigTVTests/Support/HostedScreen.swift        | 188 ++++++++
+ PigTVTests/TouchJourneyRulesTests.swift      | 272 +++++++++++
+ PigTVTests/TouchPagesJourneyRulesTests.swift | 378 ++++++++++++++++
+ 11 files changed, 2565 insertions(+)
+ create mode 100644 PigTVTests/CrossAreaJourneyRulesTests.swift
+ create mode 100644 PigTVTests/GuideJourneyRulesTests.swift
+ create mode 100644 PigTVTests/RecordPageJourneyRulesTests.swift
+ create mode 100644 PigTVTests/RecordingsJourneyRulesTests.swift
+ create mode 100644 PigTVTests/SettingsJourneyRulesTests.swift
+ create mode 100644 PigTVTests/ShellJourneyRulesTests.swift
+ create mode 100644 PigTVTests/SportHomeJourneyRulesTests.swift
+ create mode 100644 PigTVTests/SportPagesJourneyRulesTests.swift
+ create mode 100644 PigTVTests/Support/HostedScreen.swift
+ create mode 100644 PigTVTests/TouchJourneyRulesTests.swift
+ create mode 100644 PigTVTests/TouchPagesJourneyRulesTests.swift
+
+diff --git a/PigTVTests/CrossAreaJourneyRulesTests.swift b/PigTVTests/CrossAreaJourneyRulesTests.swift
+new file mode 100644
+index 00000000..4c449194
+--- /dev/null
++++ b/PigTVTests/CrossAreaJourneyRulesTests.swift
+@@ -0,0 +1,70 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PigShared
++@testable import PigState
++@testable import RecordingsCore
++@testable import RecordingsUI
++@testable import SettingsUI
++@testable import SportCore
++@testable import SportUI
++
++#if os(tvOS)
++/// What a change on one area's page does to another area's page, on one signed-in fixture: the real pages in a window,
++/// one after the other, as the tabs show them.
++@MainActor
++final class CrossAreaJourneyRulesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    private func show(_ page: some View, _ app: AppModel) throws -> HostedScreen {
++        screen?.close()
++        let shown = try HostedScreen(page
++            .buttonStyle(PigSecondaryButtonStyle())
++            .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) })
++        screen = shown
++        return shown
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    /// Settings into Scheduled: Record all games off takes the team's booking off Scheduled at once, and leaves the
++    /// others; Undo, pressed on Recordings, brings it back there and in Settings.
++    func testRecordAllGamesOffInSettingsTakesItsBookingOffScheduledAndUndoBringsItBack() async throws {
++        let app = AppModel()
++        app.injectHomeFixture(sportFollows: true)
++        let browse = try XCTUnwrap(app.browse)
++        SportFollowFixtures.apply(to: browse.sportFollows) // Arsenal's rule 7 has booked game 41
++        GuideFixtures.addTeamBooking(to: browse) // another rule's booking, 94
++        browse.recordingsNavigation.section = .scheduled
++
++        var screen = try show(RecordingsView(model: browse, presenter: app.presenter), app)
++        let booking = try await screen.find("scheduled.row.41", "Arsenal's booking")
++        XCTAssertTrue(booking.label.contains("Team · Arsenal"), booking.label)
++
++        app.requestedSettingsPage = .sport
++        screen = try show(LibrarySettings(model: app, isTab: true), app)
++        try await press(screen, "settings.sport.favourite.Football.Arsenal")
++        try await press(screen, "settings.team.record")
++        try await screen.find("undo.toast.undo", "Settings did not offer Undo")
++
++        screen = try show(RecordingsView(model: browse, presenter: app.presenter), app)
++        try await screen.find("scheduled.row.94", "the other rule's booking stays")
++        XCTAssertFalse(screen.exists("scheduled.row.41"), "Arsenal's booking is still on Scheduled")
++        try await press(screen, "undo.toast.undo")
++        try await screen.find("scheduled.row.41", "Undo did not bring the booking back")
++
++        app.requestedSettingsPage = .sport
++        screen = try show(LibrarySettings(model: app, isTab: true), app)
++        try await screen.find("settings.sport.favourite.Football.Arsenal")
++        XCTAssertEqual(screen.element("settings.sport.favourite.Football.Arsenal")?.value, "Records every game", "the rule is back")
++    }
++}
++#endif
+diff --git a/PigTVTests/GuideJourneyRulesTests.swift b/PigTVTests/GuideJourneyRulesTests.swift
+new file mode 100644
+index 00000000..e6485a9f
+--- /dev/null
++++ b/PigTVTests/GuideJourneyRulesTests.swift
+@@ -0,0 +1,92 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import PigBase
++@testable import PigKit
++@testable import PigShared
++@testable import PigState
++@testable import SportUI
++
++#if os(tvOS)
++/// The Guide's programme and channel cards on the real pop-ups in a window, as GuidePagesUITests opens them. Each test
++/// names the UI test whose checks it repeats. The grid's focus, the long-press menu and Menu stay in PigTVUITests.
++@MainActor
++final class GuideJourneyRulesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    private enum Card { case onNow, later, channel }
++
++    private func open(_ card: Card) async throws -> HostedScreen {
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        GuideFixtures.addSchedules(to: browse)
++        let channel = browse.guide[2]
++        let screen = try HostedScreen(Color.clear
++            .buttonStyle(PigSecondaryButtonStyle())
++            .appPresentations(app.presenter, app: app, browse: browse))
++        self.screen = screen
++        switch card {
++        case .onNow:
++            let live = try XCTUnwrap(channel.programmes.first { $0.isLive(at: Date()) })
++            app.presenter.present(.programmeCard(channel, live, origin: "test"))
++        case .later:
++            let next = try XCTUnwrap(channel.programmes.filter { !$0.isLive(at: Date()) && $0.startTime > Date().timeIntervalSince1970 * 1000 }.first)
++            app.presenter.present(.programmeCard(channel, next, origin: "test"))
++        case .channel:
++            app.presenter.present(.channelCard(channel, origin: "test"))
++        }
++        let id = card == .channel ? "guide.card.channel" : "guide.card.programme"
++        try await screen.find(id)
++        try await screen.until("the card opens to its full width, 1120") { abs((screen.element(id)?.frame.width ?? 0) - 1120) < 2 }
++        return screen
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    /// testSelectOnALaterProgrammeOpensItsCardAndMenuReturnsFocus, without the focus.
++    func testALaterProgrammesCardHasRecordAndChannelCentredInOneRow() async throws {
++        let screen = try await open(.later)
++        let card = try await screen.find("guide.card.programme").frame
++        let record = try await screen.find("card.record").frame, channel = try await screen.find("card.channel").frame
++        XCTAssertFalse(screen.exists("card.watch"), "a programme to come has no Watch")
++        XCTAssertFalse(screen.exists("details.record"), "the programme page is gone")
++        XCTAssertEqual(card.width, 1120, accuracy: 2, "the Record pop-up family's width")
++        XCTAssertEqual(record.midY, channel.midY, accuracy: 1, "one row")
++        XCTAssertEqual((record.minX + channel.maxX) / 2, card.midX, accuracy: 4, "centred under the story")
++    }
++
++    /// testChannelScheduleOpensTheChannelCard, without the focus.
++    func testTheChannelCardHasItsSizeButtonsAndRowsToCome() async throws {
++        let screen = try await open(.channel)
++        let card = try await screen.find("guide.card.channel").frame
++        XCTAssertEqual(card.width, 1120, accuracy: 2, "the Record pop-up family's width")
++        XCTAssertEqual(card.height, 900, accuracy: 2, "a fixed height")
++        XCTAssertFalse(screen.exists("channel.watch"), "the channel page is gone")
++        let watch = try await screen.find("card.watch").frame, favourite = try await screen.find("details.favourite").frame
++        XCTAssertEqual(watch.midY, favourite.midY, accuracy: 1, "one row")
++        let rowShown = try await screen.find("card.channel.row", "no rows to come")
++        XCTAssertEqual(rowShown.frame.height, 64, accuracy: 1, "rows are 64 high")
++        XCTAssertTrue(screen.exists("card.channel.day"), "no day heading")
++    }
++
++    /// testChannelOnTheProgrammeCardSwapsTheCard.
++    func testChannelSwapsTheProgrammeCardForTheChannelsAndARowSwapsItBack() async throws {
++        let screen = try await open(.onNow)
++        try await press(screen, "card.channel")
++        try await screen.find("guide.card.channel", "Channel did not open the channel card")
++        try await screen.until("the programme card is still up under it (stacked)") { !screen.exists("guide.card.programme") }
++        try await press(screen, "card.channel.row")
++        try await screen.find("guide.card.programme", "a row did not open its programme's card")
++        try await screen.until("the channel card is still up under it (stacked)") { !screen.exists("guide.card.channel") }
++    }
++}
++#endif
+diff --git a/PigTVTests/RecordPageJourneyRulesTests.swift b/PigTVTests/RecordPageJourneyRulesTests.swift
+new file mode 100644
+index 00000000..fbf553b9
+--- /dev/null
++++ b/PigTVTests/RecordPageJourneyRulesTests.swift
+@@ -0,0 +1,182 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PigKit
++@testable import PigShared
++@testable import PigState
++@testable import SportCore
++
++#if os(tvOS)
++/// The Record pop-up's content and presses on the real card in a window, on the offline fixtures RecordPageUITests uses.
++/// Each test names the UI test whose checks it repeats. Focus, Menu and stepping with left and right stay in PigTVUITests.
++@MainActor
++final class RecordPageJourneyRulesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        unsetenv("PIGTV_UI_TEST_RECORD_LONG_PILLS")
++        screen?.close()
++        screen = nil
++    }
++
++    private enum Kind { case programme, game, scheduled }
++
++    private func open(_ kind: Kind) async throws -> (HostedScreen, BrowseModel) {
++        let app = AppModel()
++        app.injectHomeFixture(sportFollows: true)
++        let browse = try XCTUnwrap(app.browse)
++        GuideFixtures.addSchedules(to: browse)
++        let request: RecordRequest
++        switch kind {
++        case .programme:
++            let channel = browse.guide[2]
++            let live = try XCTUnwrap(channel.programmes.first { $0.isLive(at: Date()) } ?? channel.programmes.first)
++            request = browse.recordRequest(channel: channel, programme: live)
++        case .scheduled:
++            let later = GuideFixtures.scheduledProgramme(in: browse.guide)
++            request = browse.recordRequest(channel: later.channel, programme: later.programme)
++        case .game:
++            let event = try XCTUnwrap(browse.sport.soon.first { $0.channels.count > 2 })
++            var game = try XCTUnwrap(browse.recordRequest(event: event))
++            game.gameId = "fixture:\(event.id)"
++            request = game
++        }
++        let screen = try HostedScreen(Color.clear
++            .buttonStyle(PigSecondaryButtonStyle())
++            .appPresentations(app.presenter, app: app, browse: browse)
++            .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) })
++        self.screen = screen
++        app.presenter.present(.record(request))
++        try await screen.find("record.schedule", "no record page")
++        return (screen, browse)
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    private func label(_ screen: HostedScreen, _ identifier: String) -> String { screen.element(identifier)?.label ?? "" }
++
++    private let pills = ["record.what.this", "record.what.newEpisodes", "record.what.episodes"]
++
++    /// `frames` make one row of one size.
++    private func assertOneRow(_ frames: [CGRect], file: StaticString = #filePath, line: UInt = #line) {
++        for (what, of) in [("row", \CGRect.midY), ("width", \CGRect.size.width), ("height", \CGRect.size.height)] {
++            let values = frames.map { $0[keyPath: of] }
++            XCTAssertLessThanOrEqual((values.max() ?? 0) - (values.min() ?? 0), 2, "one \(what): \(frames)", file: file, line: line)
++        }
++    }
++
++    /// testAProgrammeOffersWhatAndTwoRows.
++    func testAProgrammeOffersWhatAndTwoRows() async throws {
++        let (screen, _) = try await open(.programme)
++        for pill in pills { try await screen.find(pill) }
++        assertOneRow(pills.compactMap { screen.element($0)?.frame })
++        XCTAssertTrue(screen.exists("record.when"), "the date and time, in the header")
++        XCTAssertFalse(screen.exists("record.stop"), "no When it stops")
++        XCTAssertTrue(label(screen, "record.row.quality").hasPrefix("Quality, "), label(screen, "record.row.quality"))
++        XCTAssertEqual(screen.element("record.row.quality")?.isButton, false, "one feed: the row opens nothing")
++        XCTAssertTrue(label(screen, "record.row.extra").hasSuffix("Usual"), label(screen, "record.row.extra"))
++        XCTAssertEqual(label(screen, "record.schedule"), "Record programme")
++    }
++
++    /// testAShowsLongPillWordsAreNeverCut.
++    func testAShowsLongPillWordsAreNeverCut() async throws {
++        setenv("PIGTV_UI_TEST_RECORD_LONG_PILLS", "1", 1)
++        let (screen, _) = try await open(.programme)
++        for (pill, title) in zip(pills, ["This programme", "Every new episode", "Every episode"]) {
++            let pillShown = try await screen.find(pill)
++            XCTAssertEqual(pillShown.label, title + " of this series", "the pill's label is its whole title")
++        }
++        let frames = pills.compactMap { screen.element($0)?.frame }
++        assertOneRow(frames)
++        for frame in frames { XCTAssertTrue(screen.window.bounds.contains(frame), "a pill runs off the screen: \(frame)") }
++    }
++
++    /// testAGameOpensItsQualityAndExtraTimePages, without the focus and the stepping.
++    func testAGameOpensItsQualityListAndTheChoiceShowsOnItsRow() async throws {
++        let (screen, _) = try await open(.game)
++        XCTAssertEqual(screen.element("record.row.quality")?.isButton, true, "three feeds: Quality opens its list")
++        XCTAssertFalse(screen.exists("record.row.channel"), "S17: Quality, not Channel")
++        for plan in ["this", "team", "league"] { XCTAssertFalse(screen.exists("record.what.\(plan)"), "a game has no plan pills") }
++        XCTAssertEqual(label(screen, "record.schedule"), "Record game")
++        XCTAssertTrue(label(screen, "record.row.extra").hasSuffix("Usual"))
++        let before = label(screen, "record.row.quality")
++
++        try await press(screen, "record.row.quality")
++        let best = try await screen.find("record.feed.0", "the Quality list")
++        XCTAssertTrue(screen.exists("record.feed.2"), "three feeds")
++        XCTAssertFalse(best.label.contains("best"), "no BEST word: \(best.label)")
++        XCTAssertFalse(screen.exists("record.schedule"), "the list replaces the main page")
++        try await press(screen, "record.feed.1")
++        try await screen.find("record.schedule", "choosing returns to the main page")
++        XCTAssertNotEqual(label(screen, "record.row.quality"), before, "the row shows the feed chosen")
++        XCTAssertTrue(label(screen, "record.row.quality").hasPrefix("Quality, "), label(screen, "record.row.quality"))
++    }
++
++    /// testAGameOpensItsQualityAndExtraTimePages: the Extra time page.
++    func testAGamesExtraTimeStartsAtItsUsual() async throws {
++        let (screen, _) = try await open(.game)
++        try await press(screen, "record.row.extra")
++        try await screen.find("record.before", "the Extra time page")
++        let finish = try await screen.find("record.after")
++        XCTAssertTrue(finish.label.hasSuffix("0 min"), "Finish late's usual for a game ESPN follows: \(finish.label)")
++        XCTAssertFalse(screen.exists("record.schedule"), "the page replaces the main one")
++    }
++
++    /// testSetToRecordHasDoneAndCancelsWithUndo.
++    func testSetToRecordHasDoneAndCancelsWithUndo() async throws {
++        let (screen, _) = try await open(.scheduled)
++        let done = try await screen.find("record.schedule")
++        XCTAssertEqual(done.label, "Done")
++        XCTAssertTrue(done.isEnabled)
++        XCTAssertTrue(label(screen, "record.state").contains("Set to record"), label(screen, "record.state"))
++        XCTAssertFalse(screen.exists("record.what.this"), "one schedule: no What")
++        XCTAssertNotEqual(screen.element("record.row.quality")?.isButton, true, "it records where it was set")
++        XCTAssertTrue(label(screen, "record.row.extra").hasSuffix("2 min early, 15 min late"), label(screen, "record.row.extra"))
++        try await press(screen, "record.cancelRecording")
++        try await screen.until("the page did not close") { !screen.exists("record.schedule") }
++        try await screen.find("undo.toast", "no Undo")
++    }
++
++    /// testExtraTimeFollowsItsScheduleWhenItStartsRecording.
++    func testExtraTimeLocksStartEarlyOnceItRecords() async throws {
++        let (screen, browse) = try await open(.scheduled)
++        try await press(screen, "record.row.extra")
++        let beforeShown = try await screen.find("record.before")
++        XCTAssertEqual(beforeShown.isButton, true, "Start early can change before it records")
++        let index = try XCTUnwrap(browse.schedules.firstIndex { $0.id == 90 })
++        browse.schedules[index] = try JSONDecoder().decode(ScheduledRecording.self, from: JSONEncoder()
++            .encode(GuideFixtures.ScheduleRow(browse.schedules[index], status: "recording")))
++        try await screen.until("Start early did not lock once it recorded") {
++            screen.element("record.before").map { !$0.isButton && $0.label.hasSuffix("Started") } == true
++        }
++        XCTAssertEqual(screen.element("record.after")?.isButton, true, "Finish late can still change")
++    }
++
++    /// The main page of the same test: Cancel becomes Stop recording.
++    func testARecordingUnderWayOffersStopRecording() async throws {
++        let (screen, browse) = try await open(.scheduled)
++        let index = try XCTUnwrap(browse.schedules.firstIndex { $0.id == 90 })
++        browse.schedules[index] = try JSONDecoder().decode(ScheduledRecording.self, from: JSONEncoder()
++            .encode(GuideFixtures.ScheduleRow(browse.schedules[index], status: "recording")))
++        try await screen.until("Cancel did not become Stop recording") { label(screen, "record.cancelRecording").hasPrefix("Stop recording") }
++        XCTAssertTrue(label(screen, "record.state").contains("Recording now"), label(screen, "record.state"))
++    }
++
++    /// testSetToRecordSaysSoWhenItsScheduleIsGone.
++    func testSetToRecordSaysSoWhenItsScheduleIsGone() async throws {
++        let (screen, browse) = try await open(.scheduled)
++        let cancelRecordingShown = try await screen.find("record.cancelRecording")
++        XCTAssertEqual(cancelRecordingShown.isEnabled, true)
++        browse.schedules.removeAll { $0.id == 90 }
++        try await screen.until("Cancel recording stayed on for a schedule that is gone") {
++            screen.element("record.cancelRecording")?.isEnabled == false
++        }
++        XCTAssertNotEqual(screen.element("record.row.extra")?.isButton, true, "no change to a schedule that is gone")
++        XCTAssertTrue(screen.says("This recording has finished or no longer exists, so it cannot be changed."))
++        XCTAssertTrue(label(screen, "record.state").contains("Ended"), label(screen, "record.state"))
++    }
++}
++#endif
+diff --git a/PigTVTests/RecordingsJourneyRulesTests.swift b/PigTVTests/RecordingsJourneyRulesTests.swift
+new file mode 100644
+index 00000000..23c59ee1
+--- /dev/null
++++ b/PigTVTests/RecordingsJourneyRulesTests.swift
+@@ -0,0 +1,324 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import GuideUI
++@testable import PigBase
++@testable import PigShared
++@testable import PigState
++@testable import RecordingsCore
++@testable import RecordingsUI
++@testable import SportCore
++
++#if os(tvOS)
++/// The Recordings tab's content and presses on the real page in a window, on the offline fixture RecordingsUITests uses.
++/// Each test names the UI test whose checks it repeats. What the remote itself does (the walk between cards, a hold,
++/// Menu, where focus lands) stays in PigTVUITests.
++@MainActor
++final class RecordingsJourneyRulesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    private struct Fixture {
++        var section = RecordedRules.Section.recorded
++        /// The server's `GET /api/recordings` rows added to the fixture's.
++        var rows: [[String: Any]] = []
++        var state: String?
++        /// Bookings added to the fixture's.
++        var bookings: (BrowseModel) -> Void = { _ in }
++    }
++
++    private func open(_ fixture: Fixture = Fixture()) async throws -> (HostedScreen, BrowseModel) {
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        browse.recordings += try JSONDecoder().decode([Recording].self, from: JSONSerialization.data(withJSONObject: fixture.rows))
++        GuideFixtures.addSchedules(to: browse)
++        fixture.bookings(browse)
++        if let state = fixture.state { browse.setRecordingsFixtureState(state) }
++        browse.recordingsNavigation.section = fixture.section
++        let screen = try HostedScreen(RecordingsView(model: browse, presenter: app.presenter)
++            .buttonStyle(PigSecondaryButtonStyle())
++            .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) })
++        self.screen = screen
++        try await screen.until("\(fixture.section.rawValue) did not open") { shows(fixture.section, on: screen) }
++        return (screen, browse)
++    }
++
++    /// The section is up. A full Scheduled or Recurring is a system scroll view, whose own name (`scheduled.section`) UI
++    /// automation reads but a test inside the app does not always get, so its first heading counts too.
++    private func shows(_ section: RecordedRules.Section, on screen: HostedScreen) -> Bool {
++        switch section {
++        case .recorded: screen.exists("recorded")
++        case .scheduled: screen.exists("scheduled.section") || !screen.identifiers(startingWith: "scheduled.day.").isEmpty
++        case .recurring: screen.exists("recurring.section") || !screen.identifiers(startingWith: "recurring.group.").isEmpty
++        }
++    }
++
++    /// Presses the control on screen with `identifier`.
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    private func gone(_ screen: HostedScreen, _ identifier: String, _ what: String, file: StaticString = #filePath,
++                      line: UInt = #line) async throws {
++        try await screen.until(what, file: file, line: line) { !screen.exists(identifier) }
++    }
++
++    /// The number on a section pill ("Scheduled 2").
++    private func count(_ screen: HostedScreen, _ section: RecordedRules.Section) -> Int? {
++        screen.element("recordings.section.\(section.rawValue)")?.label.split(separator: " ").last.flatMap { Int($0) }
++    }
++
++    private func label(_ screen: HostedScreen, _ identifier: String) -> String { screen.element(identifier)?.label ?? "" }
++
++    // MARK: Recorded
++
++    /// testRecordedPageHeaderContinueLibraryAndScheduledPill.
++    func testRecordedHasItsHeaderContinueWatchingAndLibraryAndThePillShowsScheduled() async throws {
++        let (screen, _) = try await open()
++        XCTAssertFalse(screen.exists("recordings.featured"), "no banner")
++        try await screen.find("recordings.section.recorded")
++        XCTAssertTrue(label(screen, "recordings.section.scheduled").hasPrefix("Scheduled"))
++        XCTAssertTrue(label(screen, "recordings.section.recurring").hasPrefix("Recurring"))
++        XCTAssertEqual(label(screen, "recorded.filter"), "All · Filter")
++        let continuing = try await screen.find("recorded.continue").frame
++        let library = try await screen.find("recorded.library").frame
++        XCTAssertLessThan(continuing.minY, library.minY, "Continue watching above the library")
++        XCTAssertEqual(screen.identifiers(startingWith: "recorded.card.c:"), ["recorded.card.c:r:30", "recorded.card.c:r:29"],
++                       "partly watched, newest first, and nothing not started")
++        XCTAssertTrue(screen.exists("recorded.card.l:r:30"), "a Continue watching recording is in the library too")
++        XCTAssertFalse(screen.exists("recorded.card.l:r:25"), "a failed recording is not on the tab")
++        let counts = label(screen, "recorded.counts")
++        XCTAssertTrue(counts.hasPrefix("Newest first · ") && counts.contains("titles") && counts.contains("recordings"), counts)
++
++        try await press(screen, "recordings.section.scheduled")
++        try await screen.until("the Scheduled pill did not show Scheduled") { shows(.scheduled, on: screen) }
++        try await screen.find("scheduled.row.90", "the series booking")
++        XCTAssertFalse(screen.exists("recorded.filter"), "the filter is Recorded's alone")
++    }
++
++    /// testNothingRecordedShowsTheEmptyPageUnderTheHeader.
++    func testNothingRecordedShowsTheEmptyPageUnderTheHeader() async throws {
++        let (screen, _) = try await open(Fixture(state: "no-recordings"))
++        let empty = try await screen.find("recordings.empty").frame
++        let pill = try await screen.find("recordings.section.scheduled", "the section pills stay").frame
++        XCTAssertGreaterThan(empty.minY, pill.maxY, "under the header")
++        for absent in ["recorded.filter", "recorded.library", "recordings.comingUp"] { XCTAssertFalse(screen.exists(absent), absent) }
++        XCTAssertFalse(screen.says("Record a programme from the TV Guide"), "no hint line on the TV")
++    }
++
++    /// testACardOpensViewRecordingAndMenuGoesBack, the press.
++    func testACardWithNothingToPlayOpensViewRecording() async throws {
++        let (screen, _) = try await open()
++        try await press(screen, "recorded.card.l:r:31")
++        try await screen.find("recording.facts", "View recording did not open")
++    }
++
++    /// testPressingAPartlyWatchedCardAsksWithResumeFocused, the press and the choice.
++    func testAPartlyWatchedCardAsksResumeOrStartAgain() async throws {
++        let (screen, _) = try await open()
++        try await press(screen, "recorded.card.c:r:30")
++        let resume = try await screen.find("recorded.choice.resume")
++        XCTAssertTrue(resume.label.hasPrefix("Resume from "), resume.label)
++        let again = try await screen.find("recorded.choice.startAgain")
++        XCTAssertLessThan(resume.frame.minY, again.frame.minY, "Resume first")
++        XCTAssertFalse(screen.exists("recorded.choice.watchFromLive"), "no live row on a finished recording")
++    }
++
++    /// testPressingARecordingBeingMadeOffersWatchFromStartOrLive, the press and the choice.
++    func testARecordingBeingMadeAsksStartOrLive() async throws {
++        let now = Date().timeIntervalSince1970 * 1000
++        let (screen, _) = try await open(Fixture(rows: [[
++            "id": 950, "title": "Evening News Live", "channel_name": "ABC TV", "status": "recording",
++            "started_at": now - 0.3 * 3_600_000, "duration_sec": 1080, "watch_live": true]]))
++        try await press(screen, "recorded.card.l:r:950")
++        let start = try await screen.find("recorded.choice.watchFromStart")
++        let live = try await screen.find("recorded.choice.watchFromLive")
++        XCTAssertLessThan(start.frame.minY, live.frame.minY, "Watch from start first")
++        XCTAssertFalse(screen.exists("recorded.choice.resume"), "no Resume while it records")
++    }
++
++    /// testAGroupCardOpensItsPanelWithItsParts.
++    func testTwoPartsOfOneGameAreOneCardWhosePanelListsThem() async throws {
++        let now = Date().timeIntervalSince1970 * 1000, hour = 3_600_000.0, key = "uitest:f1:1"
++        let (screen, _) = try await open(Fixture(rows: [
++            ["id": 960, "title": "F1: Test Grand Prix · Qualifying", "channel_name": "Sky Sports F1", "status": "completed",
++             "started_at": now - 50 * hour, "duration_sec": 5400, "gameId": key],
++            ["id": 961, "title": "F1: Test Grand Prix · Race", "channel_name": "Sky Sports F1", "status": "completed",
++             "started_at": now - 48 * hour, "duration_sec": 7200, "gameId": key]]))
++        let group = try await screen.find("recorded.card.l:e:g:\(key)", "the two parts are not one card")
++        XCTAssertTrue(group.label.contains("2 parts"), group.label)
++        XCTAssertFalse(screen.exists("recorded.card.l:r:960") || screen.exists("recorded.card.l:r:961"), "a part has a card of its own")
++        XCTAssertTrue(group.press())
++        let panel = try await screen.find("recorded.panel")
++        XCTAssertGreaterThan(panel.frame.midX, screen.window.frame.midX, "the panel is at the right")
++        XCTAssertTrue(label(screen, "recorded.panel.part.0").hasPrefix("Qualifying"), label(screen, "recorded.panel.part.0"))
++        XCTAssertTrue(label(screen, "recorded.panel.part.1").hasPrefix("Race"), label(screen, "recorded.panel.part.1"))
++        XCTAssertFalse(screen.exists("recorded.panel.part.2"), "two parts only")
++    }
++
++    /// testTheFilterAppliesLiveAndResetFiltersClearsIt.
++    func testTheFilterAppliesLiveAndResetClearsIt() async throws {
++        let (screen, browse) = try await open()
++        try await press(screen, "recorded.filter")
++        try await screen.find("recorded.filter.panel")
++        XCTAssertTrue(label(screen, "recorded.filter.matches").hasPrefix("Library · "), label(screen, "recorded.filter.matches"))
++        for row in ["content", "watch", "sort"] { XCTAssertTrue(screen.exists("recorded.filter.row.\(row)"), "the \(row) row") }
++        XCTAssertEqual(screen.element("recorded.filter.reset")?.isEnabled, false, "nothing to reset yet")
++        try await press(screen, "recorded.filter.row.watch")
++        try await press(screen, "recorded.filter.option.Unwatched")
++        try await screen.find("recorded.filter.row.watch", "back to the rows")
++        XCTAssertTrue(label(screen, "recorded.filter.row.watch").hasSuffix("Unwatched"), label(screen, "recorded.filter.row.watch"))
++        XCTAssertTrue(browse.recordingsNavigation.recordedFilter.isActive)
++        try await gone(screen, "recorded.card.l:r:28", "a watched card stays while filtered")
++        XCTAssertFalse(screen.exists("recorded.card.l:r:30"), "a partly watched card stays")
++        XCTAssertTrue(screen.exists("recorded.card.l:r:24"), "an unwatched card goes")
++        XCTAssertFalse(screen.exists("recorded.continue"), "Continue watching while filtered")
++        XCTAssertEqual(label(screen, "recorded.filter"), "Unwatched · Filter")
++        XCTAssertTrue(label(screen, "recorded.counts").contains("match"), label(screen, "recorded.counts"))
++
++        try await press(screen, "recorded.filter.reset")
++        try await screen.find("recorded.card.l:r:28", "the watched card is back")
++        XCTAssertEqual(label(screen, "recorded.filter"), "All · Filter")
++        XCTAssertTrue(label(screen, "recorded.counts").contains("titles"), label(screen, "recorded.counts"))
++    }
++
++    // MARK: Scheduled and Recurring
++
++    /// testScheduledListsBookingsUnderDayHeadingsWithWhoScheduledThem.
++    func testScheduledListsBookingsUnderDaysWithWhoScheduledThem() async throws {
++        let (screen, _) = try await open(Fixture(section: .scheduled, bookings: GuideFixtures.addTeamBooking))
++        let series = try await screen.find("scheduled.row.90"), team = try await screen.find("scheduled.row.94")
++        XCTAssertTrue(series.label.contains("Series · New episodes"), series.label)
++        XCTAssertTrue(team.label.contains("Team · Collingwood"), team.label)
++        XCTAssertLessThan(series.frame.minY, team.frame.minY, "in start order")
++        XCTAssertFalse(screen.identifiers(startingWith: "scheduled.day.").isEmpty, "day headings")
++        XCTAssertTrue(screen.words.contains("Tomorrow"), "tomorrow's heading")
++        XCTAssertFalse(screen.words.contains { $0.hasPrefix("Manage") }, "no Manage buttons")
++        XCTAssertFalse(screen.exists("scheduled.row.91"), "a failed booking is not scheduled")
++        XCTAssertEqual(count(screen, .scheduled), 2)
++    }
++
++    /// testSkippingATeamBookingActsAtOnceAndUndoBringsItBack.
++    func testSkippingATeamBookingActsAtOnceAndUndoBringsItBack() async throws {
++        let (screen, _) = try await open(Fixture(section: .scheduled, bookings: GuideFixtures.addTeamBooking))
++        try await press(screen, "scheduled.row.94")
++        let skip = try await screen.find("scheduled.option.skip")
++        XCTAssertEqual(skip.label, "Skip this game")
++        XCTAssertEqual(screen.identifiers(startingWith: "scheduled.option."), ["scheduled.option.skip"], "one action")
++        XCTAssertTrue(skip.press())
++        try await screen.find("undo.toast.undo")
++        XCTAssertTrue(screen.says("Collingwood v Carlton skipped"), "the toast's words")
++        try await gone(screen, "scheduled.row.94", "the booking did not go at once")
++        XCTAssertEqual(count(screen, .scheduled), 1, "the count drops")
++        try await press(screen, "undo.toast.undo")
++        try await screen.find("scheduled.row.94", "Undo did not bring the booking back")
++        XCTAssertEqual(count(screen, .scheduled), 2)
++        try await gone(screen, "undo.toast.undo", "the toast stays after Undo")
++    }
++
++    /// testCancellingAOneOffMovesFocusToTheNextRow, without where focus lands.
++    func testAOneOffOffersCancelRecording() async throws {
++        let (screen, _) = try await open(Fixture(section: .scheduled, bookings: { model in
++            GuideFixtures.addClash(to: model, at: Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000)
++        }))
++        try await press(screen, "scheduled.row.92")
++        let cancel = try await screen.find("scheduled.option.cancel")
++        XCTAssertEqual(cancel.label, "Cancel recording")
++        XCTAssertTrue(cancel.press())
++        try await gone(screen, "scheduled.row.92", "the booking did not go")
++    }
++
++    /// testStoppingARecordingInProgressAsksFirst.
++    func testStoppingARecordingInProgressAsksFirstThenSendsOneCancel() async throws {
++        let (screen, browse) = try await open(Fixture(section: .scheduled, bookings: GuideFixtures.addRecordingNow))
++        try await press(screen, "scheduled.row.95")
++        let stopShown = try await screen.find("scheduled.option.stop")
++        XCTAssertEqual(stopShown.label, "Stop recording")
++        try await press(screen, "scheduled.option.stop")
++        let question = try await screen.find("scheduled.stop.question", "it asks first")
++        XCTAssertTrue(question.label.contains("Stop recording Evening News?"), question.label)
++        XCTAssertFalse(screen.exists("undo.toast"), "nothing done yet")
++        try await press(screen, "scheduled.stop.keep")
++        try await gone(screen, "scheduled.options", "Keep recording closes it")
++        XCTAssertTrue(screen.exists("scheduled.row.95"))
++        XCTAssertEqual(browse.recordingStore.fixtureCancels, [], "asking and Keep recording sent nothing")
++
++        try await press(screen, "scheduled.row.95")
++        try await press(screen, "scheduled.option.stop")
++        try await press(screen, "scheduled.stop.confirm")
++        try await gone(screen, "scheduled.row.95", "stopped, it goes")
++        XCTAssertEqual(browse.recordingStore.fixtureCancels, [95], "exactly one cancel, of this booking")
++        XCTAssertFalse(screen.exists("undo.toast"), "stopped at once, no Undo")
++    }
++
++    /// testALosingBookingStillOffersRecordThisOneInstead.
++    func testABookingThatLosesItsClashSaysSoAndOffersToRecordInstead() async throws {
++        let (screen, _) = try await open(Fixture(section: .scheduled, bookings: { model in
++            GuideFixtures.addClash(to: model, at: Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000)
++        }))
++        let loser = try await screen.find("scheduled.row.93")
++        XCTAssertTrue(loser.label.contains("Clashes with \u{201C}Evening Match\u{201D}, which was scheduled first."), loser.label)
++        XCTAssertTrue(label(screen, "scheduled.row.92").contains("this one records; Late Movie waits"), label(screen, "scheduled.row.92"))
++        XCTAssertTrue(loser.press())
++        try await screen.find("scheduled.option.cancel", "the pop-up's own action")
++        try await press(screen, "scheduled.option.chooseInstead")
++        try await screen.until("the choice is confirmed first") { screen.says("Record Late Movie instead?") }
++        XCTAssertNotNil(screen.button("Record this one"))
++    }
++
++    /// testRecurringGroupsTheRulesWithCoverageAndNextRecording.
++    func testRecurringGroupsTheRulesWithCoverageAndNextRecording() async throws {
++        let (screen, _) = try await open(Fixture(section: .recurring, bookings: GuideFixtures.addTeamBooking))
++        let team = try await screen.find("recurring.row.8"), series = try await screen.find("recurring.row.7")
++        XCTAssertFalse(screen.exists("recurring.row.9"), "a rule that is off is not recurring")
++        let teams = try await screen.find("recurring.group.teams").frame, shows = try await screen.find("recurring.group.series").frame
++        XCTAssertLessThan(teams.minY, shows.minY, "Sports teams first")
++        XCTAssertTrue(team.label.contains("Your Australian Football competitions"), team.label)
++        XCTAssertFalse(team.label.contains("All competitions"), team.label)
++        XCTAssertTrue(team.label.contains("Tomorrow"), "the next recording: \(team.label)")
++        XCTAssertTrue(series.label.contains("New episodes"), series.label)
++        XCTAssertEqual(count(screen, .recurring), 2)
++        XCTAssertFalse(screen.words.contains { $0.hasPrefix("Manage") }, "no Manage buttons")
++    }
++
++    /// testStoppingARuleActsAtOnceAndUndoBringsItBack, without where focus lands.
++    func testStoppingARuleTakesItsBookingsAndUndoBringsBothBack() async throws {
++        let (screen, _) = try await open(Fixture(section: .recurring, bookings: GuideFixtures.addTeamBooking))
++        try await press(screen, "recurring.row.8")
++        let stop = try await screen.find("recurring.option.stop")
++        XCTAssertEqual(stop.label, "Stop recording Collingwood games")
++        XCTAssertNil(screen.button("Keep"), "no Keep button")
++        XCTAssertTrue(stop.press())
++        try await screen.find("undo.toast.undo")
++        XCTAssertTrue(screen.says("Stopped recording Collingwood games"), "the toast's words")
++        try await gone(screen, "recurring.row.8", "the rule did not go at once")
++        XCTAssertEqual(count(screen, .recurring), 1)
++        XCTAssertEqual(count(screen, .scheduled), 1, "its booking (94) goes with it")
++        try await press(screen, "undo.toast.undo")
++        try await screen.find("recurring.row.8", "Undo did not bring the rule back")
++        XCTAssertEqual(count(screen, .recurring), 2)
++        XCTAssertEqual(count(screen, .scheduled), 2)
++    }
++
++    /// testEmptySectionsAreWordsOnly.
++    func testEmptySectionsAreWordsOnly() async throws {
++        let (screen, _) = try await open(Fixture(section: .scheduled, bookings: { model in
++            model.schedules = []
++            model.recordingStore.rules = []
++        }))
++        let emptyShown = try await screen.find("scheduled.empty")
++        XCTAssertEqual(emptyShown.label, "Nothing scheduled")
++        XCTAssertEqual(count(screen, .scheduled), 0)
++        XCTAssertNil(screen.button("Open the TV Guide"), "no button")
++        try await press(screen, "recordings.section.recurring")
++        let recurringShown = try await screen.find("recurring.empty")
++        XCTAssertEqual(recurringShown.label, "No recurring recordings")
++    }
++}
++#endif
+diff --git a/PigTVTests/SettingsJourneyRulesTests.swift b/PigTVTests/SettingsJourneyRulesTests.swift
+new file mode 100644
+index 00000000..4911ca4b
+--- /dev/null
++++ b/PigTVTests/SettingsJourneyRulesTests.swift
+@@ -0,0 +1,310 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import PigBase
++@testable import PigShared
++@testable import PigState
++@testable import SettingsUI
++@testable import SportCore
++@testable import SportUI
++
++#if os(tvOS)
++/// Settings' content and presses on the real page in a window, on the offline fixture SettingsUITests, SportSettingsUITests
++/// and SettingsSportPopUpsUITests use. Each test names the UI test whose checks it repeats. What the remote itself does
++/// (where focus lands, Menu, a hold, moving a lifted tile) stays in PigTVUITests.
++@MainActor
++final class SettingsJourneyRulesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    private func open(_ page: SettingsPage, olderServer: Bool = false) async throws -> HostedScreen {
++        let app = AppModel()
++        app.injectHomeFixture(sportFollows: true)
++        let follows = try XCTUnwrap(app.browse?.sportFollows)
++        if olderServer { // no team ids: no names search
++            follows.setFixture(SportFollowFixtures.follows, catalog: SportFollowFixtures.catalog,
++                               names: ["Premier League": .init(kind: "team", names: ["Arsenal", "Chelsea"])], teamIds: false)
++        } else {
++            SportFollowFixtures.apply(to: follows)
++        }
++        app.requestedSettingsPage = page // as "Choose your sport" opens it
++        let screen = try HostedScreen(LibrarySettings(model: app, isTab: true)
++            .buttonStyle(PigSecondaryButtonStyle())
++            .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) })
++        self.screen = screen
++        try await screen.find("settings.menu.\(page.rawValue)")
++        return screen
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    private func gone(_ screen: HostedScreen, _ identifier: String, _ what: String, file: StaticString = #filePath,
++                      line: UInt = #line) async throws {
++        try await screen.until(what, file: file, line: line) { !screen.exists(identifier) }
++    }
++
++    /// Waits until the control reads `value`.
++    private func reads(_ screen: HostedScreen, _ identifier: String, _ value: String, _ what: String = "",
++                       file: StaticString = #filePath, line: UInt = #line) async throws {
++        try await screen.until("\(identifier) reads \(value). \(what)", file: file, line: line) {
++            screen.element(identifier)?.value == value
++        }
++    }
++
++    private func frame(_ screen: HostedScreen, _ identifier: String) async throws -> CGRect {
++        try await screen.find(identifier).frame
++    }
++
++    private let football = "settings.sport.tile.Football", cricket = "settings.sport.tile.Cricket"
++    private let rugby = "settings.sport.tile.Rugby league", tennis = "settings.sport.tile.Tennis"
++    private let arsenal = "settings.sport.favourite.Football.Arsenal", liverpool = "settings.sport.favourite.Football.Liverpool"
++    private let following = "settings.competitions.following", undo = "undo.toast.undo"
++
++    // MARK: The menu and its pages
++
++    /// testTheSummaryFollowsTheFocusAndAPressOpensThePage: the menu's rows and order, the page beside it.
++    func testTheMenuListsItsPagesInOrderBesideTheOpenOne() async throws {
++        let screen = try await open(.sport)
++        XCTAssertEqual(screen.identifiers(startingWith: "settings.menu."),
++                       ["sport", "tvGuide", "account", "appearance", "labs", "diagnostics", "about"].map { "settings.menu.\($0)" })
++        let tops = screen.elements.filter { $0.identifier.hasPrefix("settings.menu.") }.map(\.frame.minY)
++        XCTAssertEqual(tops, tops.sorted(), "top to bottom")
++        let menu = try await frame(screen, "settings.menu.sport"), tile = try await frame(screen, football)
++        XCTAssertGreaterThan(tile.minX, menu.maxX, "the page is beside the menu, not below it")
++        try await reads(screen, "settings.menu.sport", "Selected")
++        XCTAssertEqual(screen.element("settings.menu.appearance")?.value, "")
++    }
++
++    /// testAFixtureCanOpenAPage, and the press on Appearance in testTheSummaryFollowsTheFocusAndAPressOpensThePage.
++    func testAppearanceOpensWithItsChoices() async throws {
++        let screen = try await open(.appearance)
++        try await screen.find("appearance.dark")
++        try await reads(screen, "settings.menu.appearance", "Selected")
++        XCTAssertFalse(screen.exists(football), "one page at a time")
++    }
++
++    /// testSignOutConfirmsInsideItsRow, without the focus and without signing out.
++    func testSignOutConfirmsInsideItsRowAndStayPutsItBack() async throws {
++        let screen = try await open(.account)
++        try await press(screen, "settings.account.signOut")
++        try await screen.find("settings.account.confirm", "the question is in the row")
++        XCTAssertTrue(screen.exists("settings.account.confirmSignOut"))
++        XCTAssertNil(screen.window.rootViewController?.presentedViewController, "a dialog asked instead")
++        try await press(screen, "settings.account.stay")
++        try await gone(screen, "settings.account.confirm", "Stay signed in left the confirmation open")
++        try await screen.find("settings.account.signOut", "the row is back")
++    }
++
++    /// testTheGuideSpeedReadoutShowsItsLineWhileOn.
++    func testTheGuideSpeedReadoutShowsItsLineWhileOn() async throws {
++        let screen = try await open(.about)
++        let toggle = "settings.guideReadout", summary = "settings.guideReadout.summary"
++        if try await screen.find(toggle).value == "On" { // left on by an earlier run
++            try await press(screen, toggle)
++            try await gone(screen, summary, "off hides it")
++        }
++        XCTAssertFalse(screen.exists(summary), "no readout while the switch is off")
++        try await press(screen, toggle)
++        let line = try await screen.find(summary, "switching on showed no readout")
++        XCTAssertTrue(line.label.contains("Apple "), line.label)
++        XCTAssertTrue(screen.exists("settings.guideReadout.reset"))
++        try await reads(screen, toggle, "On")
++        try await press(screen, toggle)
++        try await gone(screen, summary, "switching off left the readout")
++    }
++
++    // MARK: Sport: the page
++
++    /// testTheSectionShowsTheFollowsAndOpensASport (SportSettingsUITests).
++    func testTheSportPageShowsTheFollowsAndNothingRetired() async throws {
++        let screen = try await open(.sport)
++        try await reads(screen, football, "On, Premier League, Champions League", "followed, with its competitions")
++        XCTAssertEqual(screen.element(football)?.label, "Football")
++        XCTAssertEqual(screen.element(cricket)?.value, "On, International (men)")
++        XCTAssertEqual(screen.element(rugby)?.value, "Off", "every catalogue sport is a tile")
++        XCTAssertEqual(screen.element(tennis)?.value, "Off")
++        for retired in ["settings.sport.add", "settings.sport.row.Football", "settings.sport.suggestion.add.League Cup",
++                        "settings.menu.recording"] {
++            XCTAssertFalse(screen.exists(retired), retired)
++        }
++        XCTAssertEqual(screen.element("settings.sport.spoilerFree")?.value, "On")
++        XCTAssertTrue(screen.exists(arsenal) && screen.exists(liverpool), "the favourites")
++        XCTAssertTrue(screen.exists("settings.sport.favourite.add"), "+ Add favourite")
++    }
++
++    /// testTheSportPageHasMySportsFirstAndTheScoresLast: the order down the page.
++    func testMySportsComesFirstThenFavouritesThenScores() async throws {
++        let screen = try await open(.sport)
++        let mine = try await screen.find("settings.sport.heading.competitions")
++        XCTAssertEqual(mine.label, "My sports", "#435")
++        let favourites = try await frame(screen, "settings.sport.heading.favourites")
++        let scores = try await frame(screen, "settings.sport.heading.scores")
++        let tile = try await frame(screen, football)
++        let hide = try await frame(screen, "settings.sport.spoilerFree"), delay = try await frame(screen, "settings.sport.delay")
++        XCTAssertGreaterThan(tile.minY, mine.frame.maxY, "its tiles under it")
++        XCTAssertGreaterThan(favourites.minY, tile.maxY, "then My favourites")
++        XCTAssertGreaterThan(scores.minY, favourites.maxY, "Scores last")
++        XCTAssertLessThan(scores.maxY, hide.minY, "Hide scores under Scores")
++        XCTAssertGreaterThan(delay.minY, hide.maxY, "then Score delay")
++        XCTAssertFalse(screen.exists("settings.sport.delay.value"), "its stepper is one level down")
++        let titles = screen.elements.filter { $0.label == "Sport" && $0.frame.minX >= hide.minX - 1 }
++        XCTAssertTrue(titles.isEmpty, "a page title: \(titles)")
++    }
++
++    /// testTheSportPageHasMySportsFirstAndTheScoresLast: the delay's own page.
++    func testScoreDelayOpensItsStepperAndPlusTenAddsTen() async throws {
++        let screen = try await open(.sport)
++        try await press(screen, "settings.sport.delay")
++        let valueShown = try await screen.find("settings.sport.delay.value")
++        XCTAssertEqual(valueShown.label, "Score delay 30 seconds")
++        try await press(screen, "settings.sport.delay.more")
++        try await screen.until("+10 did not add ten") {
++            screen.element("settings.sport.delay.value")?.label == "Score delay 40 seconds"
++        }
++    }
++
++    /// testTheTilesAreFourToARowInTheCataloguesOrder.
++    func testTheTilesAreFourToARowInOrder() async throws {
++        let screen = try await open(.sport)
++        try await screen.find(football)
++        let tiles = screen.elements.filter { $0.identifier.hasPrefix("settings.sport.tile.") }.prefix(4)
++        XCTAssertEqual(tiles.count, 4)
++        XCTAssertEqual(Set(tiles.map { $0.frame.minY.rounded() }).count, 1, "one row of four: \(tiles)")
++        XCTAssertEqual(tiles.map(\.frame.minX), tiles.map(\.frame.minX).sorted())
++    }
++
++    // MARK: Sport: a sport's pop-up
++
++    /// testTheSectionShowsTheFollowsAndOpensASport, testATapOpensAFollowedSportsPopUp…
++    func testAFollowedTileOpensItsCompetitionsWithNoSearch() async throws {
++        let screen = try await open(.sport)
++        try await press(screen, football)
++        try await reads(screen, following, "On")
++        XCTAssertEqual(screen.element("settings.competitions.Premier League")?.value, "On")
++        XCTAssertEqual(screen.element("settings.competitions.A-League")?.value, "Off")
++        XCTAssertFalse(screen.exists("settings.competitions.search"), "#438 (D1): no search")
++    }
++
++    /// testATilesPressFollowsThenOpensItsPopUpWhoseFollowingOffOffersUndo, without the hold and the focus.
++    func testASportWithOneCompetitionIsFollowedInPlaceAndFollowingOffOffersUndo() async throws {
++        let screen = try await open(.sport)
++        try await press(screen, rugby)
++        try await reads(screen, rugby, "On, NRL", "a press follows")
++        try await Task.sleep(for: .milliseconds(600))
++        XCTAssertFalse(screen.exists(following), "one competition: no pop-up")
++        try await press(screen, rugby)
++        try await press(screen, following)
++        try await screen.find(undo)
++        XCTAssertTrue(screen.says("Stopped following Rugby league"), "the toast's words")
++        try await reads(screen, rugby, "Off", "Following off stops it")
++        try await press(screen, undo)
++        try await reads(screen, rugby, "On, NRL", "Undo brings it back")
++    }
++
++    /// testAPressOnASportWithSeveralCompetitionsFollowsItAndOpensThem.
++    func testASportWithSeveralCompetitionsIsFollowedAndOpened() async throws {
++        let screen = try await open(.sport)
++        try await press(screen, tennis)
++        try await screen.find(following, "the pop-up did not open after the follow")
++        try await reads(screen, "settings.competitions.Grand Slams", "On", "its first competition on")
++        XCTAssertEqual(screen.element("settings.competitions.ATP Tour")?.value, "Off")
++        try await reads(screen, tennis, "On, Grand Slams")
++        let joined = try await frame(screen, tennis), next = try await frame(screen, rugby)
++        XCTAssertLessThan(joined.minX, next.minX, "the new follow joins the end of the followed tiles")
++    }
++
++    /// testTheLastCompetitionStaysOnAndFollowingOffStopsTheSport, without the focus.
++    func testTheLastCompetitionStaysOnUntilAnotherIs() async throws {
++        let screen = try await open(.sport)
++        let only = "settings.competitions.Cricket", bbl = "settings.competitions.BBL"
++        try await press(screen, cricket)
++        try await reads(screen, only, "On")
++        XCTAssertEqual(screen.element(only)?.isEnabled, false, "the sport's last competition can't be switched off here")
++        XCTAssertEqual(screen.element(bbl)?.value, "Off")
++        try await press(screen, bbl)
++        try await reads(screen, bbl, "On", "BBL was not added")
++        try await screen.until("with two on, either can go") { screen.element(only)?.isEnabled == true }
++        try await press(screen, bbl)
++        try await reads(screen, bbl, "Off", "BBL was not removed")
++        try await press(screen, following)
++        try await reads(screen, cricket, "Off", "Following off did not stop Cricket")
++        try await gone(screen, following, "the pop-up closes first")
++        try await screen.until("the toast's words") { screen.says("Stopped following Cricket") }
++        try await press(screen, undo)
++        try await reads(screen, cricket, "On, International (men)", "Undo did not bring Cricket back")
++    }
++
++    // MARK: Sport: a favourite's pop-up
++
++    /// testATeamOpensWithFocusOnFavouriteAndMenuReturnsToItsCard, without the focus.
++    func testATeamRecordedEveryGameSaysSoAndShowsItsNextRecording() async throws {
++        let screen = try await open(.sport)
++        try await reads(screen, arsenal, "Records every game", "Q1: the ring")
++        XCTAssertEqual(screen.element(liverpool)?.value, "")
++        try await press(screen, arsenal)
++        try await reads(screen, "settings.team.favourite", "On")
++        XCTAssertEqual(screen.element("settings.team.record")?.value, "On", "Record all games")
++        XCTAssertTrue(screen.exists("settings.team.next"), "the rule's booked game")
++        XCTAssertNil(screen.button("Done"), "no Done")
++    }
++
++    /// testFavouriteOffUnfollowsAtOnceWithUndo, testATeamPopUpClosesOnATapOutsideAndFavouriteOffOffersUndo.
++    func testFavouriteOffUnfollowsAtOnceAndUndoBringsItBack() async throws {
++        let screen = try await open(.sport)
++        try await press(screen, liverpool)
++        try await press(screen, "settings.team.favourite")
++        try await screen.find(undo)
++        XCTAssertTrue(screen.says("Unfollowed Liverpool"), "the toast's words")
++        try await gone(screen, liverpool, "Liverpool is still a favourite")
++        try await press(screen, undo)
++        try await screen.find(liverpool, "Undo did not bring Liverpool back")
++    }
++
++    /// testRecordAllGamesFlipsAndOffOffersUndo, without the focus.
++    func testRecordAllGamesFlipsAndOffOffersUndo() async throws {
++        let screen = try await open(.sport)
++        try await press(screen, liverpool)
++        try await reads(screen, "settings.team.record", "Off")
++        XCTAssertFalse(screen.exists("settings.team.next"), "nothing booked")
++        try await press(screen, "settings.team.record")
++        try await reads(screen, "settings.team.record", "On")
++        try await reads(screen, liverpool, "Records every game", "the ring")
++    }
++
++    func testRecordAllGamesOffTakesTheRingAndUndoBringsItBack() async throws {
++        let screen = try await open(.sport)
++        try await press(screen, arsenal)
++        try await press(screen, "settings.team.record")
++        try await screen.find(undo)
++        XCTAssertTrue(screen.says("Stopped recording Arsenal games"), "the toast's words")
++        try await reads(screen, arsenal, "", "the ring stays after the rule went")
++        try await press(screen, undo)
++        try await reads(screen, arsenal, "Records every game", "Undo did not bring the rule back")
++    }
++
++    /// testAddFavouriteOpensOnItsSearchAndMenuReturns, without the focus.
++    func testAddFavouriteOpensItsSearch() async throws {
++        let screen = try await open(.sport)
++        try await press(screen, "settings.sport.favourite.add")
++        try await screen.find("settings.addFavourite.search")
++        XCTAssertEqual(screen.element("settings.addFavourite.title")?.label, "Add favourite")
++    }
++
++    /// testAnOlderServersAddFavouriteChoosesASportThenItsNames, without the focus.
++    func testWithoutTeamIdsAddFavouriteAsksForTheSportThenItsNames() async throws {
++        let screen = try await open(.sport, olderServer: true)
++        try await press(screen, "settings.sport.favourite.add")
++        try await screen.find("settings.chooseSport.Football", "the sport choice did not open")
++        XCTAssertTrue(screen.exists("settings.chooseSport.Cricket"))
++        try await press(screen, "settings.chooseSport.Football")
++        try await screen.find("settings.sport.search.field", "Football's name picker did not open")
++    }
++}
++#endif
+diff --git a/PigTVTests/ShellJourneyRulesTests.swift b/PigTVTests/ShellJourneyRulesTests.swift
+new file mode 100644
+index 00000000..213f3623
+--- /dev/null
++++ b/PigTVTests/ShellJourneyRulesTests.swift
+@@ -0,0 +1,88 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PigKit
++@testable import PigShared
++@testable import PigState
++@testable import SettingsUI
++
++#if os(tvOS)
++/// Sign in and the offline page: what each step shows and what its controls open, on the real pages in a window. Each test
++/// names the UI test whose checks it repeats. Where focus lands and Menu stay in PigTVUITests.
++@MainActor
++final class ShellJourneyRulesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    private func signIn(atServer: Bool = false) throws -> HostedScreen {
++        let app = AppModel()
++        app.injectHomeFixture()
++        app.serverText = "http://pigtv.local:3000"
++        app.signInAtServer = atServer
++        let screen = try HostedScreen(OnboardingView(model: app))
++        self.screen = screen
++        return screen
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    /// SignInUITests.testWithAKnownServerSignInOffersTheTwoTilesAndChangeGoesBackToTheServer.
++    func testAKnownServerOffersTheTwoTilesAndChangeGoesBackToTheServer() async throws {
++        let screen = try signIn()
++        let pair = try await screen.find("signin.pair"), password = try await screen.find("signin.password")
++        XCTAssertEqual(pair.frame.midY, password.frame.midY, accuracy: 20, "side by side (the focused one is lifted)")
++        XCTAssertLessThan(pair.frame.maxX, password.frame.minX, "Pair with browser first")
++        XCTAssertFalse(screen.exists("signin.address"), "the server is step 1, already done")
++        try await press(screen, "signin.server.change")
++        try await screen.find("signin.address")
++        XCTAssertTrue(screen.exists("signin.continue"))
++        try await screen.until("the tiles stay") { !screen.exists("signin.pair") }
++    }
++
++    /// The same UI test: Username and password opens the two fields.
++    func testUsernameAndPasswordOpensItsFields() async throws {
++        let screen = try signIn()
++        try await press(screen, "signin.password")
++        try await screen.find("signin.username")
++        XCTAssertTrue(screen.exists("signin.passwordField"))
++        for field in ["signin.username", "signin.passwordField"] { // the field style is another area's
++            XCTAssertEqual(screen.element(field)?.isEnabled, true, "\(field) takes no typing")
++        }
++    }
++
++    /// SignInUITests.testADifferentServerStartsAtTheServer.
++    func testADifferentServerStartsAtTheServer() async throws {
++        let screen = try signIn(atServer: true)
++        try await screen.find("signin.address")
++        XCTAssertTrue(screen.exists("signin.continue"))
++        XCTAssertFalse(screen.exists("signin.pair"))
++    }
++
++    /// OfflineUITests.testTheRingCountsDownAndADifferentServerOpensSignInAtTheServer, without the focus.
++    func testOfflineCountsDownAndADifferentServerOpensSignInAtTheServer() async throws {
++        let app = AppModel()
++        app.injectHomeFixture()
++        app.serverText = "http://pigtv.local:3000"
++        let screen = try HostedScreen(UnreachableView(model: app, notice: .unreachable, offlineDownloads: .constant(nil))
++            .buttonStyle(PigSecondaryButtonStyle()))
++        self.screen = screen
++        func seconds() -> Int? {
++            screen.element("offline.countdown")?.label.split(separator: " ").compactMap { Int($0) }.first
++        }
++        let countdown = try await screen.find("offline.countdown")
++        XCTAssertTrue(countdown.label.hasPrefix("Trying again in "), countdown.label)
++        let first = try XCTUnwrap(seconds())
++        try await screen.until("the countdown never moved") { (seconds() ?? first) < first }
++        XCTAssertTrue(screen.exists("offline.tryNow"))
++        try await press(screen, "offline.otherServer")
++        try await screen.find("signin.address", "Sign in should open at the server")
++    }
++}
++#endif
+diff --git a/PigTVTests/SportHomeJourneyRulesTests.swift b/PigTVTests/SportHomeJourneyRulesTests.swift
+new file mode 100644
+index 00000000..72bdc3d5
+--- /dev/null
++++ b/PigTVTests/SportHomeJourneyRulesTests.swift
+@@ -0,0 +1,210 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import PigBase
++@testable import PigKit
++@testable import PigShared
++@testable import PigState
++@testable import SportCore
++@testable import SportUI
++
++#if os(tvOS)
++/// The Sport home and its Coming up list on the real page in a window, on the server's own front answer
++/// (sport-front-0381.json), as SportHomeUITests, SportFrontUITests and SportUpcomingUITests open them. Each test names the
++/// UI test whose checks it repeats. Focus, holds, Menu, Top Shelf links and the tab bar's clock stay in PigTVUITests.
++@MainActor
++final class SportHomeJourneyRulesTests: XCTestCase {
++    private static let packers = "espn:football/nfl:401", chiefs = "espn:football/nfl:406", f1 = "espn:racing/f1:1"
++    private static let qualifying = "espn:racing/f1:9"
++    private static let hour = 3_600_000.0
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    private func open(recordings: [[String: Any]] = [], _ change: (inout [[String: Any]]) -> Void = { _ in }) async throws -> HostedScreen {
++        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Fixture.data("sport-front-0381.json")) as? [String: Any])
++        var games = try XCTUnwrap(json["games"] as? [[String: Any]])
++        change(&games)
++        json["games"] = games
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true)
++        let browse = try XCTUnwrap(app.browse)
++        browse.recordings += try JSONDecoder().decode([Recording].self, from: JSONSerialization.data(withJSONObject: recordings))
++        browse.sportFront.setFixture(try JSONDecoder().decode(SportFront.self, from: JSONSerialization.data(withJSONObject: json)))
++        browse.f1Page.setFixture(F1Page(available: false))
++        browse.nflPage.setFixture(NFLPage(available: false))
++        let screen = try HostedScreen(SportFrontView(app: app, browse: browse)
++            .buttonStyle(PigSecondaryButtonStyle())
++            .appPresentations(app.presenter, app: app, browse: browse))
++        self.screen = screen
++        try await screen.find("sport.home.liveNow", "the Sport home")
++        return screen
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    private static func channel(_ id: String, _ name: String, _ source: Int, from: Double, to: Double) -> [String: Any] {
++        ["sourceId": source, "id": id, "name": name, "start": from, "end": to]
++    }
++
++    /// The Chiefs (followed) an hour away on two feeds; the F1 weekend's Practice 1 in two hours and Qualifying a day later.
++    private static func toCome(_ games: inout [[String: Any]]) {
++        let now = Date().timeIntervalSince1970 * 1000
++        for index in games.indices {
++            switch games[index]["id"] as? String {
++            case chiefs:
++                games[index]["followed"] = true
++                games[index]["start"] = now + hour
++                games[index]["channels"] = [channel("espn-hd", "ESPN HD", 1, from: now + hour, to: now + 4 * hour),
++                                            channel("fox-footy", "Fox Footy", 2, from: now + hour, to: now + 4 * hour)]
++            case f1:
++                var session = games[index]
++                for (id, name, start) in [(f1, "Practice 1", now + 2 * hour), (qualifying, "Qualifying", now + 26 * hour)] {
++                    session["id"] = id
++                    session["session"] = name
++                    session["start"] = start
++                    session["end"] = start + hour
++                    session["channels"] = [channel("fox-sports", "Fox Sports", 3, from: start, to: start + hour)]
++                    if id == f1 { games[index] = session } else { games.append(session) }
++                }
++            default: break
++            }
++        }
++    }
++
++    private func game(_ id: String) -> String { "sport.front.game.\(id)" }
++
++    // MARK: SportFrontUITests
++
++    /// testTheAppOpensOnTheSportHomeAndItsThreeColumns.
++    func testTheHomeIsItsColumnsOnOneScreen() async throws {
++        let screen = try await open()
++        let live = try await screen.find("sport.home.liveNow").frame, coming = try await screen.find("sport.home.comingUp").frame
++        XCTAssertFalse(screen.exists("sport.home.catchUp"), "#426: no Catch up lane with nothing to catch up on")
++        for retired in ["sport.front.banners", "sport.front.row", "page.header.title"] { XCTAssertFalse(screen.exists(retired), retired) }
++        XCTAssertTrue(screen.identifiers(startingWith: "sport.chip.").isEmpty, "no sport chips")
++
++        let liveCards = screen.elements.filter { $0.identifier.hasPrefix("sport.front.game.") && live.contains($0.frame.center) }
++        XCTAssertEqual(liveCards.first?.identifier, game(Self.packers), "the followed Packers come first")
++        XCTAssertGreaterThan(Set(liveCards.map(\.identifier)).count, 1, "and the other live game")
++        for id in [Self.chiefs, Self.f1] {
++            let card = try await screen.find(game(id))
++            XCTAssertTrue(coming.contains(card.frame.center), "\(id) is in Coming up: \(card.frame)")
++        }
++        for card in screen.elements where card.identifier.hasPrefix("sport.front.game.") {
++            XCTAssertLessThanOrEqual(card.frame.maxY, 1040, "on one screen: \(card)")
++        }
++    }
++
++    /// testACardShowsItsRecordingAndTheClash, without the focus.
++    func testACardSaysItsRecordingAndTheClash() async throws {
++        let screen = try await open { games in
++            for index in games.indices where games[index]["id"] as? String == Self.chiefs {
++                games[index]["recording"] = ["scheduleId": 93, "status": "scheduled", "ruleId": 4, "clashesWith": ["Evening Match"]]
++            }
++        }
++        let label = try await screen.find(game(Self.chiefs)).label
++        XCTAssertTrue(label.contains("Set to record") && label.contains("Clashes with Evening Match"), label)
++        XCTAssertEqual(screen.element(game(Self.packers))?.label.contains("Set to record"), false, "only the recorded game")
++    }
++
++    // MARK: SportHomeUITests
++
++    /// testCatchUpShowsTheRecordingsNewestFirst.
++    func testCatchUpShowsTheRecordingsNewestFirst() async throws {
++        let now = Date().timeIntervalSince1970 * 1000
++        let screen = try await open(recordings: [
++            ["id": 901, "title": "Packers v Bears", "status": "completed", "started_at": now - 3 * Self.hour, "duration_sec": 10_800,
++             "watched": false, "gameId": "espn:football/nfl:405", "teams": [["name": "Packers"], ["name": "Bears"]]],
++            ["id": 902, "title": "Cricket: Australia v England", "status": "completed", "started_at": now - 26 * Self.hour,
++             "duration_sec": 7200, "position_sec": 1800, "watched": false, "gameId": "gone:1"],
++        ])
++        let newer = try await screen.find("sport.home.recording.901"), older = try await screen.find("sport.home.recording.902")
++        XCTAssertLessThan(newer.frame.minY, older.frame.minY, "newest first")
++        XCTAssertTrue(newer.label.contains("Unwatched") && newer.label.contains("Packers v Bears"), newer.label)
++        XCTAssertTrue(older.label.contains("min left"), "its time left: \(older.label)")
++        XCTAssertTrue(older.label.contains("Cricket: Australia v England"), "its own title: \(older.label)")
++        XCTAssertEqual(screen.element("sport.home.heading.catchUp")?.label, "Catch up, 2")
++    }
++
++    /// testTheAllLiveGamesButtonOpensItsListAndMenuReturnsToIt, without the focus.
++    func testAllLiveGamesOpensItsList() async throws {
++        let screen = try await open()
++        let heading = try await screen.find("sport.home.heading.liveNow")
++        XCTAssertEqual(heading.label, "Live now, 2")
++        XCTAssertFalse(heading.isButton, "A2: the heading is not a way in")
++        XCTAssertEqual(screen.element("sport.home.button.liveNow")?.label, "All live games", "A2: no count on the button")
++        try await press(screen, "sport.home.button.liveNow")
++        let title = try await screen.find("sport.list.heading")
++        XCTAssertTrue(title.label.contains("Live now") && title.label.contains("2 games"), title.label)
++        try await screen.find("sport.home.list.game.\(Self.packers)", "the list's game tiles")
++    }
++
++    /// testAHoldOnAComingUpCardOpensItsMenuAndAPressRecords: the press.
++    func testAPressOnAGameToComeOpensRecord() async throws {
++        let screen = try await open(Self.toCome)
++        try await press(screen, game(Self.chiefs))
++        try await screen.find("record.schedule", "the Record pop-up")
++        XCTAssertEqual(screen.element("record.row.quality")?.isButton, true, "two feeds: Quality opens their list")
++        XCTAssertFalse(screen.exists("record.what.team"), "no Every <team> game")
++    }
++
++    // MARK: SportUpcomingUITests
++
++    private func openUpcoming() async throws -> HostedScreen {
++        let screen = try await open(Self.toCome)
++        try await press(screen, "sport.home.button.comingUp")
++        try await screen.find("sport.upcoming.range", "Upcoming")
++        return screen
++    }
++
++    /// The Upcoming row of a game (its id may carry the weekend's).
++    private func row(_ screen: HostedScreen, _ id: String) -> HostedScreen.Element? {
++        screen.elements.first { $0.identifier.hasPrefix("sport.upcoming.row.") && $0.identifier.contains(id) && $0.isButton }
++    }
++
++    /// testUpcomingOpensWithItsRangeFiltersAndFocusOnTheFirstRow, testAllEventsAndBackKeepTheList.
++    func testUpcomingHasItsRangeFiltersAndOneRowForTheWeekend() async throws {
++        let screen = try await openUpcoming()
++        let range = screen.element("sport.upcoming.range")?.label ?? ""
++        XCTAssertTrue(range.hasSuffix(" time"), "the account's zone in words: \(range)")
++        XCTAssertFalse(range.contains("14 days"), "never a promised fortnight")
++        for control in ["scope.following", "scope.all", "filter.sport", "filter.league", "filter.team"] {
++            XCTAssertTrue(screen.exists("sport.upcoming.\(control)"), control)
++        }
++        XCTAssertNotNil(row(screen, Self.chiefs), "the Chiefs")
++        XCTAssertEqual(Set(screen.identifiers(startingWith: "sport.upcoming.row.")).count, 2, "the weekend is one row, not one per session")
++        try await press(screen, "sport.upcoming.scope.all")
++        try await screen.until("the cards are in All events too") { row(screen, Self.chiefs) != nil }
++    }
++
++    /// testTheWeekendOpensTheSessionsPanelAndMenuReturnsToItsRow, without the focus.
++    func testTheWeekendOpensItsSessions() async throws {
++        let screen = try await openUpcoming()
++        let weekend = try XCTUnwrap(screen.elements.first {
++            $0.identifier.hasPrefix("sport.upcoming.row.") && !$0.identifier.contains(Self.chiefs)
++        }, screen.summary)
++        XCTAssertTrue(weekend.press())
++        try await screen.find("sport.upcoming.session.\(Self.f1)", "the sessions panel")
++        XCTAssertTrue(screen.exists("sport.upcoming.session.\(Self.qualifying)"), "one row per session")
++        XCTAssertNil(screen.button("Done"), "no Done")
++    }
++
++    /// testAPressOnASingleGameRecordsAndAHoldOpensTheMenu: the press.
++    func testAPressOnAnUpcomingGameOpensRecordOverTheList() async throws {
++        let screen = try await openUpcoming()
++        XCTAssertEqual(row(screen, Self.chiefs)?.press(), true)
++        try await screen.find("record.schedule", "the Record pop-up")
++    }
++}
++
++private extension CGRect {
++    var center: CGPoint { CGPoint(x: midX, y: midY) }
++}
++#endif
+diff --git a/PigTVTests/SportPagesJourneyRulesTests.swift b/PigTVTests/SportPagesJourneyRulesTests.swift
+new file mode 100644
+index 00000000..b57c8c1c
+--- /dev/null
++++ b/PigTVTests/SportPagesJourneyRulesTests.swift
+@@ -0,0 +1,451 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import PigBase
++@testable import PigShared
++@testable import PigState
++@testable import SportCore
++@testable import SportUI
++
++/// The sport pages' content on the real page in a window, on the fixtures the UI suites use. Each test names the UI test
++/// whose checks it repeats (docs of the plan: the screen-test map); the remote's own moves stay in PigTVUITests.
++@MainActor
++final class SportPagesJourneyRulesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++    }
++
++    // MARK: The page, on the fixtures
++
++    /// Every time in the fixture moved by the same amount, so its "now" is the real clock.
++    private static func shifted(_ value: Any, by delta: Double) -> Any {
++        if var dict = value as? [String: Any] {
++            for (key, inner) in dict {
++                if let number = inner as? Double, number > 1e12 { dict[key] = number + delta } else { dict[key] = shifted(inner, by: delta) }
++            }
++            return dict
++        }
++        if let list = value as? [Any] { return list.map { shifted($0, by: delta) } }
++        return value
++    }
++
++    private static func json(_ name: String) throws -> [String: Any] {
++        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Fixture.data(name)) as? [String: Any], name)
++        let delta = Date().timeIntervalSince1970 * 1000 - (json["now"] as? Double ?? 0)
++        return try XCTUnwrap(shifted(json, by: delta) as? [String: Any], name)
++    }
++
++    private static func decode<T: Decodable>(_ value: Any?, _ type: T.Type = T.self) throws -> T {
++        try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: XCTUnwrap(value)))
++    }
++
++    private struct Options {
++        var spoilers = false
++        var f1: F1? = nil
++        var nfl: NFL? = nil
++        var state: String? = nil
++        /// Changes to the fixture before it is decoded.
++        var change: (inout [String: Any]) -> Void = { _ in }
++
++        enum F1 { case weekend, live }
++        enum NFL { case asSent, sixteenGames }
++    }
++
++    /// `sport`'s page on sport-pages-d43.json (the server's own answers).
++    @discardableResult
++    private func open(_ sport: String, _ options: Options = Options()) async throws -> (HostedScreen, BrowseModel) {
++        var pages = try Self.json("sport-pages-d43.json")
++        if options.nfl != nil, var front = pages["front"] as? [String: Any], var sports = front["sports"] as? [[String: Any]] {
++            sports.append(["league": "NFL", "sport": "American football", "live": 0, "line": "next"])
++            front["sports"] = sports
++            pages["front"] = front
++        }
++        options.change(&pages)
++        let leagues = pages["leagues"] as? [String: Any] ?? [:]
++        let events = pages["events"] as? [String: Any] ?? [:]
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true, cricket: true, pageLeagues: leagues.keys.sorted(), events: true)
++        let browse = try XCTUnwrap(app.browse)
++        let front: SportFront = try Self.decode(pages["front"])
++        browse.sportFront.setFixture(front)
++        browse.sportFront.setLabels(["F1": "Formula 1", "NASCAR": "NASCAR Cup", "Cricket": "International (men)",
++                                     "EPL": "Premier League"])
++        for (league, value) in leagues { browse.leaguePages.setFixture(try Self.decode(value), league: league) }
++        for (league, value) in events { browse.eventPages.setFixture(try Self.decode(value), league: league) }
++        browse.cricketPage.setFixture(try Self.decode(pages["cricket"]))
++        browse.nflPage.setFixture(try options.nfl.map(Self.nfl) ?? NFLPage(available: false))
++        var teams: [String: [String]] = [:]
++        for follow in front.follows { teams[follow.league, default: []].append(follow.name) }
++        let f1 = options.f1.map { F1PageFixtures.page(live: $0 == .live, guide: browse.guide) } ?? F1Page(available: false)
++        browse.f1Page.setFixture(f1, preferences: SportPagePreferences(spoilerFree: options.spoilers,
++                                                                       sports: front.sports.map(\.league), teams: teams))
++        if let state = options.state {
++            browse.f1Page.setFixtureState(state)
++            for league in leagues.keys { browse.leaguePages.setFixtureState(state, league: league) }
++        }
++        return (try await show(sport, app: app, browse: browse), browse)
++    }
++
++    private func show(_ sport: String, app: AppModel, browse: BrowseModel) async throws -> HostedScreen {
++        browse.sportNavigation.path = [SportRoute(sport: sport)]
++        #if os(tvOS)
++        let screen = try HostedScreen(SportFrontView(app: app, browse: browse).buttonStyle(PigSecondaryButtonStyle()))
++        #else
++        let screen = try HostedScreen(SportFrontView(app: app, browse: browse))
++        #endif
++        self.screen = screen
++        try await screen.find("sport.page.\(sport)", "\(sport)'s page")
++        return screen
++    }
++
++    private static func nfl(_ kind: Options.NFL) throws -> NFLPage {
++        var nfl = try XCTUnwrap(JSONSerialization.jsonObject(with: Fixture.data("nfl-page-0379.json")) as? [String: Any])
++        if kind == .sixteenGames {
++            var weeks = try XCTUnwrap(nfl["weeks"] as? [[String: Any]])
++            let index = try XCTUnwrap(weeks.firstIndex { $0["current"] as? Bool == true })
++            var games = try XCTUnwrap(weeks[index]["games"] as? [[String: Any]])
++            for n in 0..<2 {
++                var extra = games[games.count - 1 - n]
++                extra["id"] = "extra\(n)"
++                games.append(extra)
++            }
++            weeks[index]["games"] = games
++            nfl["weeks"] = weeks
++        }
++        return try decode(nfl)
++    }
++
++    // MARK: SportPagesUITests
++
++    /// testMotorsportShowsF1sWeekendAndNASCARsRace.
++    func testMotorsportShowsF1sWeekendThenNASCARsRace() async throws {
++        let (screen, browse) = try await open("Motorsport", Options(f1: .weekend))
++        try await screen.find("sport.page.league.F1")
++        let pill = try await screen.find("sport.page.pill.0")
++        XCTAssertTrue(pill.label.hasPrefix("Formula 1"), "the catalogue's label: \(pill.label)")
++        XCTAssertFalse(screen.exists("sport.banner"), "no banner on a sport page")
++        try await screen.find("sport.strip.chip.race", "the session chips")
++        XCTAssertEqual(screen.identifiers(startingWith: "sport.strip.chip.").count, 5)
++        #if os(tvOS)
++        for part in ["f1.results", "f1.standings.drivers", "f1.standings.constructors"] { XCTAssertTrue(screen.exists(part), part) }
++        #endif
++        let nascar = try await screen.find("sport.page.pill.1")
++        XCTAssertTrue(nascar.press(), "the pill does nothing")
++        try await screen.find("sport.page.league.NASCAR")
++        XCTAssertEqual(browse.sportNavigation.leagues["Motorsport"], "NASCAR", "the page and its full list share the league")
++        try await screen.find("sport.race.entries", "the entry list")
++        XCTAssertFalse(screen.exists("sport.race.standings"), "no Standings card that only explains their absence")
++        XCTAssertFalse(screen.exists("sport.strip.chip.race"), "F1's sessions stayed under NASCAR")
++    }
++
++    /// testF1SpoilerFreeAndALiveRace, first half.
++    func testF1HidesTheResultsWhenSpoilerFree() async throws {
++        let (screen, _) = try await open("Motorsport", Options(spoilers: true, f1: .weekend))
++        try await screen.find("sport.strip.chip.race", "the session chips")
++        try await screen.until("the results say they are hidden") { screen.says("Scores hidden") }
++        XCTAssertFalse(screen.says("Kimi Antonelli"), "a driver's name is left on screen")
++    }
++
++    /// testF1SpoilerFreeAndALiveRace, second half: one session on now, its word inside its own chip, no capital badge.
++    func testALiveF1RaceIsOneLiveChip() async throws {
++        let (screen, _) = try await open("Motorsport", Options(f1: .live))
++        try await screen.find("sport.strip.chip.race")
++        let live = screen.elements.filter { $0.identifier.hasPrefix("sport.strip.chip.") && $0.label.contains("Live") }
++        XCTAssertEqual(Set(live.map(\.identifier)).count, 1, "the session on now: \(live)")
++        XCTAssertFalse(screen.words.contains("LIVE"), "a LIVE badge in capitals")
++        let chip = try XCTUnwrap(live.first).frame
++        for word in screen.elements where word.label == "Live" {
++            XCTAssertTrue(chip.contains(word.frame), "“Live” outside the live session's chip at \(word.frame)")
++        }
++        #if os(tvOS)
++        XCTAssertTrue(screen.says("Kimi Antonelli"), "results and standings shown")
++        #endif
++    }
++
++    #if os(tvOS)
++    /// testFootballShowsTheWeekStripTwoColumnsAndTheTable.
++    func testFootballShowsItsWeekAndTheChipChangesIt() async throws {
++        let (screen, _) = try await open("Football")
++        try await screen.find("sport.fixture.grid.1:15", "opens on the selected week")
++        XCTAssertEqual(screen.identifiers(startingWith: "sport.strip.chip.").count, 5, "five chips")
++        func plainHeading() throws {
++            let heading = try XCTUnwrap(screen.element("sport.fixture.heading")).label
++            XCTAssertFalse(heading.contains("to come") || heading.contains("finished"), "counts in the heading: \(heading)")
++        }
++        try plainHeading()
++        XCTAssertEqual(screen.identifiers(startingWith: "sport.fixture.game.").count, 10)
++        XCTAssertFalse(screen.exists("sport.fixture.all"), "ten games fit: no All row")
++        XCTAssertTrue(screen.exists("sport.fixture.table.all"), "the table")
++        let chip = try await screen.find("sport.strip.chip.1:14")
++        XCTAssertTrue(chip.press(), "the week's chip does nothing")
++        try await screen.find("sport.fixture.grid.1:14", "week 14")
++        XCTAssertFalse(screen.exists("sport.fixture.grid.1:15"), "week 15 stayed")
++        try plainHeading()
++    }
++
++    /// testTheNFLWeekShowsNineAndAllAndAConference, first half.
++    func testASixteenGameNFLWeekShowsNineAndAll() async throws {
++        let (screen, _) = try await open("American football", Options(nfl: .sixteenGames))
++        try await screen.find("sport.fixture.grid.8", "opens on week 8")
++        XCTAssertEqual(screen.identifiers(startingWith: "sport.fixture.game.").count, 9, "nine games")
++        XCTAssertEqual(screen.element("sport.fixture.all")?.label.contains("All 16 games"), true, "\(String(describing: screen.element("sport.fixture.all")))")
++        XCTAssertTrue(screen.exists("sport.fixture.conference.NFC"), "NFC by seed")
++        XCTAssertTrue(screen.exists("sport.fixture.group.AFC"), "AFC one row away")
++        let chip = try await screen.find("sport.strip.chip.7", "week 7 to switch to")
++        XCTAssertTrue(chip.press())
++        try await screen.find("sport.fixture.grid.7", "week 7")
++        try await screen.until("week 7's finals") { screen.says("24") }
++    }
++
++    /// testTheNFLWeekShowsNineAndAllAndAConference, second half.
++    func testTheNFLHidesScoresAndStandingsWhenSpoilerFree() async throws {
++        let (screen, _) = try await open("American football", Options(spoilers: true, nfl: .asSent))
++        try await screen.find("sport.fixture.standings.hidden", "standings hidden")
++        XCTAssertFalse(screen.words.contains("27"), "a score with spoiler-free on")
++    }
++
++    /// testAFixtureLeagueShowsItsRoundAndStandings.
++    func testTheAFLShowsItsRoundAndTheChipChangesIt() async throws {
++        let (screen, _) = try await open("Australian football")
++        try await screen.find("sport.fixture.grid.1:21", "opens on the current round")
++        XCTAssertTrue(screen.exists("sport.fixture.game.1134005"), "Collingwood's live game")
++        XCTAssertTrue(screen.exists("sport.fixture.table.all"), "one table")
++        let chip = try await screen.find("sport.strip.chip.1:20")
++        XCTAssertTrue(chip.press())
++        try await screen.find("sport.fixture.grid.1:20", "the last round")
++        XCTAssertFalse(screen.exists("sport.fixture.grid.1:21"))
++    }
++    #endif
++
++    /// testALeagueLoadingAndFailedKeepTheHeader.
++    func testALeagueLoadingKeepsTheHeaderOverItsBlocks() async throws {
++        let (screen, _) = try await open("Football", Options(state: "loading"))
++        try await screen.find("sport.league.loading", "the skeleton's blocks")
++        XCTAssertTrue(screen.exists("sport.page.title"), "the title stays real")
++    }
++
++    func testALeagueThatFailedOffersOneTryAgain() async throws {
++        let (screen, _) = try await open("Football", Options(state: "failed"))
++        try await screen.find("sport.fixture.error.message", "the error")
++        XCTAssertEqual(screen.elements.filter { $0.isButton && $0.label == "Try again" }.count, 1, "one Try again")
++        XCTAssertTrue(screen.exists("sport.page.title"), "the title stays real")
++    }
++
++    /// testAFailedRefreshShowsItsAgeAndTryAgain, its three launches.
++    func testAFailedRefreshKeepsTheLeagueWithItsNotice() async throws {
++        let (screen, _) = try await open("Football", Options(state: "stale"))
++        try await screen.find("sport.fixture.stale", "the stale notice")
++        XCTAssertTrue(screen.exists("sport.strip"), "the page stays")
++    }
++
++    func testAFailedRefreshOfAnEmptyLeagueKeepsTheOffSeason() async throws {
++        let (screen, _) = try await open("Football", Options(state: "emptyStale"))
++        try await screen.find("sport.fixture.stale", "the empty page's stale notice")
++        XCTAssertTrue(screen.exists("sport.fixture.empty"), "the off-season stays")
++        XCTAssertNotNil(screen.button("Try again"))
++    }
++
++    func testAFailedRefreshOfALiveF1WeekendSaysSo() async throws {
++        let (screen, _) = try await open("Motorsport", Options(f1: .live, state: "stale"))
++        try await screen.find("f1.stale", "the F1 weekend's stale notice")
++    }
++
++    /// testCricketsTwoLeaguesShowTheirOwnMatches.
++    func testEachCricketLeagueShowsItsOwnMatches() async throws {
++        let (screen, _) = try await open("Cricket")
++        try await screen.find("sport.page.league.Cricket")
++        XCTAssertEqual(screen.element("sport.page.pill.0")?.label.hasPrefix("International (men)"), true)
++        try await screen.find("cricket.lead.1525661", "the Test leads the internationals")
++        let wbbl = try await screen.find("sport.page.pill.1")
++        XCTAssertTrue(wbbl.press())
++        try await screen.find("sport.page.league.WBBL")
++        try await screen.until("the Test left the WBBL's page") { !screen.exists("cricket.lead.1525661") }
++        try await screen.find("cricket.other.1543947", "the WBBL's matches")
++    }
++
++    #if os(tvOS)
++    /// testUFCShowsTheMainCardAndThePrelims.
++    func testUFCShowsTheMainCardAndThePrelims() async throws {
++        let (screen, _) = try await open("Combat")
++        try await screen.find("sport.fight.main")
++        XCTAssertTrue(screen.exists("sport.fight.prelims"))
++        let bout = try await screen.find("sport.bout.401914101")
++        XCTAssertTrue(bout.label.contains("R3 3:20"), bout.label)
++        XCTAssertFalse(bout.isButton, "a display-only row is not a button")
++        XCTAssertTrue(screen.exists("sport.fight.facts"), "the event's facts at the side")
++        XCTAssertEqual(screen.identifiers(startingWith: "sport.strip.chip.").count, 2, "the week's two events")
++    }
++
++    /// testUFCHidesResultsWhenSpoilerFree.
++    func testUFCHidesResultsWhenSpoilerFree() async throws {
++        let (screen, _) = try await open("Combat", Options(spoilers: true))
++        let bout = try await screen.find("sport.bout.401914101")
++        XCTAssertFalse(bout.label.contains("R3"), bout.label)
++        XCTAssertTrue(bout.label.contains("–"), bout.label)
++    }
++
++    /// testTennisRoundsAndTheDraw, its two launches.
++    func testTennisShowsItsRoundsAndTheDraw() async throws {
++        let (screen, _) = try await open("Tennis")
++        try await screen.find("sport.tennis.heading")
++        XCTAssertTrue(screen.exists("sport.tennis.round.current"), "the selected round")
++        XCTAssertTrue(screen.exists("sport.tennis.draw"), "the draw")
++        let chips = screen.elements.filter { $0.identifier.hasPrefix("sport.strip.chip.") }
++        XCTAssertGreaterThanOrEqual(chips.count, 2)
++        for chip in chips { XCTAssertFalse(chip.label.contains("…"), "a chip label is never cut: \(chip.label)") }
++    }
++
++    func testTennisHidesTheDrawWhenSpoilerFree() async throws {
++        let (screen, _) = try await open("Tennis", Options(spoilers: true))
++        try await screen.find("sport.tennis.draw.hidden", "spoiler-free hides the draw")
++    }
++
++    /// testGolfLeaderboardNineAndAllPlayers, without the remote's way to the All row and Menu back.
++    func testGolfShowsNinePlayersAndAll() async throws {
++        let (screen, _) = try await open("Golf", Options(change: { Self.golfField(&$0, size: 78) }))
++        try await screen.find("sport.golf.leaderboard")
++        XCTAssertEqual(screen.identifiers(startingWith: "sport.strip.chip.r").count, 4, "R1 to R4")
++        XCTAssertTrue(screen.exists("sport.golf.player.Min Woo Lee"), "the followed player is in the nine")
++        XCTAssertEqual(screen.identifiers(startingWith: "sport.golf.player.").count, 9)
++        XCTAssertTrue(screen.exists("sport.alsoThisWeek"))
++        let all = try await screen.find("sport.golf.all")
++        XCTAssertTrue(all.label.contains("All 78 players"), all.label)
++    }
++
++    private static func golfField(_ json: inout [String: Any], size: Int) {
++        guard var events = json["events"] as? [String: Any], var page = events["PGA Tour"] as? [String: Any],
++              var list = page["events"] as? [[String: Any]], var board = list.first?["leaderboard"] as? [[String: Any]] else { return }
++        for n in board.count..<size {
++            board.append(["pos": "T\(20 + n / 3)", "name": "Player \(n + 1)", "toPar": "-\(max(0, 12 - n / 6))", "rounds": [70, 69, 71, NSNull()]])
++        }
++        list[0]["leaderboard"] = board
++        page["events"] = list
++        events["PGA Tour"] = page
++        json["events"] = events
++    }
++
++    // MARK: SportFitUITests (Apple TV)
++
++    /// testTheFormula1PageFitsTheScreen on the Apple TV: title, chips and side column end inside the screen.
++    func testTheFormula1PageFitsTheTelevision() async throws {
++        let (screen, _) = try await open("Motorsport", Options(f1: .weekend))
++        try await screen.find("f1.standings.constructors")
++        let bounds = screen.window.frame.insetBy(dx: -0.5, dy: -0.5)
++        let title = try await screen.find("sport.page.title").frame
++        XCTAssertTrue(title.minX >= bounds.minX && title.maxX <= bounds.maxX, "the title: \(title)")
++        let chips = screen.elements.filter { $0.identifier.hasPrefix("sport.strip.chip.") }
++        XCTAssertGreaterThanOrEqual(chips.count, 5)
++        for chip in chips { XCTAssertLessThanOrEqual(chip.frame.maxX, bounds.maxX, "\(chip) runs off screen") }
++        let side = try await screen.find("f1.standings.constructors").frame
++        XCTAssertGreaterThan(side.width, 0)
++        XCTAssertLessThanOrEqual(side.maxX, bounds.maxX, "the side column: \(side)")
++        XCTAssertLessThanOrEqual(side.maxY, bounds.maxY, "the side column: \(side)")
++    }
++    #endif
++
++    // MARK: SportBannerUITests
++
++    /// `sport`'s page on sport-front-0427.json: leagues without a page of their own, so their games are cards.
++    private func openFront(_ sport: String) async throws -> (HostedScreen, BrowseModel) {
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true)
++        let browse = try XCTUnwrap(app.browse)
++        browse.sportFront.setFixture(try Self.decode(Self.json("sport-front-0427.json")))
++        browse.f1Page.setFixture(F1PageFixtures.page(live: false, guide: browse.guide))
++        browse.nflPage.setFixture(NFLPage(available: false))
++        return (try await show(sport, app: app, browse: browse), browse)
++    }
++
++    /// testASportPageOpensWithItsLeaguePills.
++    func testASportPageOpensOnTheLiveFollowsLeagueAndThePillFlipsIt() async throws {
++        let (screen, _) = try await openFront("Football")
++        XCTAssertFalse(screen.exists("sport.banner"), "no banner")
++        XCTAssertEqual(screen.element("sport.page.title")?.label, "Football")
++        let epl = try await screen.find("sport.page.pill.0")
++        XCTAssertTrue(epl.label.hasPrefix("EPL") && epl.label.hasSuffix("live"), "a league playing now: \(epl.label)")
++        let champions = try await screen.find("sport.page.pill.1")
++        XCTAssertTrue(champions.label.hasPrefix("Champions League"), champions.label)
++        XCTAssertFalse(screen.exists("sport.page.pill.2"))
++        try await screen.find("sport.page.league.EPL", "opens on the league of the follow live")
++        XCTAssertTrue(champions.press())
++        try await screen.find("sport.page.league.Champions League", "the league flipped")
++        XCTAssertFalse(screen.exists("sport.page.league.EPL"))
++        try await screen.find("sport.front.game.espn:soccer/uefa.champions:1", "its games as cards")
++    }
++
++    /// testAOneLeagueSportHasItsTitleAndNoPills.
++    func testAOneLeagueSportHasItsNameAndOnePill() async throws {
++        let (screen, _) = try await openFront("Motorsport")
++        XCTAssertEqual(screen.element("sport.page.title")?.label, "Motorsport")
++        #if os(tvOS)
++        XCTAssertTrue(screen.exists("sport.page.pill.0"), "round 50: one league, one pill")
++        #endif
++        XCTAssertFalse(screen.exists("sport.page.pill.1"))
++        XCTAssertFalse(screen.exists("sport.banner"), "no banner")
++        try await screen.find("sport.page.league.F1", "the F1 page under the title")
++        XCTAssertFalse(screen.exists("f1.following"), "the F1 page's own header")
++        #if os(tvOS)
++        try await screen.find("f1.standings.drivers")
++        XCTAssertTrue(screen.exists("f1.weekend"), "the weekend's name heads its sessions")
++        #endif
++    }
++
++    /// testAQuietSportShowsItsGamesAndATennisPageItsOwnContent.
++    func testAQuietSportShowsItsNextGame() async throws {
++        let (screen, _) = try await openFront("Basketball")
++        try await screen.find("sport.page.league.NBA", "opens on the league with the next game")
++        try await screen.find("sport.front.game.espn:basketball/nba:2", "the league's next game, as a card")
++    }
++
++    func testASportWithNothingOnIsNeverABlankPage() async throws {
++        let (screen, _) = try await openFront("Tennis")
++        try await screen.until("the tennis page's own content") {
++            screen.elements.contains { e in
++                ["sport.events.", "sport.page.league."].contains { e.identifier.hasPrefix($0) }
++                    || ["sport.page.offSeason", "sport.league.empty"].contains(e.identifier)
++            }
++        }
++    }
++
++    // MARK: CricketPageUITests
++
++    #if os(tvOS)
++    /// testTheCricketPageOpensAndWatchLivePlays, up to the press: that Watch reaches the player stays a UI journey.
++    func testALiveTestShowsItsDayInningsAndWatch() async throws {
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true, cricket: true)
++        let browse = try XCTUnwrap(app.browse)
++        browse.sportFront.setFixture(try Self.decode(JSONSerialization.jsonObject(with: Fixture.data("sport-front-0381.json"))))
++        browse.f1Page.setFixture(F1Page(available: false), preferences: SportPagePreferences(sports: ["Cricket"], teams: ["Cricket": ["Australia"]]))
++        browse.nflPage.setFixture(NFLPage(available: false))
++        var cricket = try XCTUnwrap(JSONSerialization.jsonObject(with: Fixture.data("cricket-page-0387-live.json")) as? [String: Any])
++        // As the UI test: the lead's first channel is on air now.
++        var lead = try XCTUnwrap(cricket["lead"] as? [String: Any])
++        var channels = try XCTUnwrap(lead["channels"] as? [[String: Any]])
++        let now = Date().timeIntervalSince1970 * 1000
++        channels[0]["start"] = now - 3_600_000
++        channels[0]["end"] = now + 3 * 3_600_000
++        lead["channels"] = channels
++        cricket["lead"] = lead
++        browse.cricketPage.setFixture(try Self.decode(cricket))
++        let screen = try await show("Cricket", app: app, browse: browse)
++        let title = try await screen.find("cricket.lead.title")
++        XCTAssertTrue(title.label.hasPrefix("3rd Test"), title.label)
++        XCTAssertTrue(screen.exists("sport.page.pill.0"))
++        XCTAssertFalse(screen.exists("sport.page.pill.1"))
++        XCTAssertEqual(screen.element("sport.strip.chip.day4")?.label.contains("Live"), true)
++        XCTAssertTrue(screen.exists("sport.strip.chip.day5"))
++        let innings = try await screen.find("cricket.lead.score.0").label
++        XCTAssertTrue(innings.contains("329") && innings.contains("294/5"), "South Africa's innings, by column: \(innings)")
++        XCTAssertTrue(screen.says("Rickelton 101* · Mulder 115*"), "the crease")
++        XCTAssertFalse(screen.exists("cricket.following"), "a header of its own")
++        XCTAssertTrue(screen.exists("cricket.series.1525661"), "the series, the current match")
++        let watch = try await screen.find("cricket.action.watch", "Watch live")
++        XCTAssertTrue(watch.isButton && watch.isEnabled)
++        XCTAssertFalse(screen.exists("cricket.action.channels"), "no Other channels on the Apple TV")
++    }
++    #endif
++}
+diff --git a/PigTVTests/Support/HostedScreen.swift b/PigTVTests/Support/HostedScreen.swift
+new file mode 100644
+index 00000000..004599dc
+--- /dev/null
++++ b/PigTVTests/Support/HostedScreen.swift
+@@ -0,0 +1,188 @@
++import SwiftUI
++import UIKit
++import XCTest
++@testable import PigBase
++@testable import RecordingsUI
++@testable import SportCore
++@testable import SportUI
++
++/// A real screen in a window inside the unit-test host, read through its accessibility tree: the same identifiers, words
++/// and frames a UI test reads, without launching the app for each check (a hosted screen takes about a second, a launch
++/// ten or more). It is for what a screen shows and what a press on a named control does. It is not for the remote's or a
++/// finger's own behaviour (focus moves, holds, drags, Menu): those stay in PigTVUITests.
++///
++/// SwiftUI only builds its accessibility tree for a client; UI automation asks for it from outside, so a test inside the
++/// app has to switch the same setting on (`AccessibilityTree.on`). It is test code only: nothing here ships.
++@MainActor
++final class HostedScreen {
++    struct Element: CustomStringConvertible {
++        let identifier: String
++        let label: String
++        let value: String
++        let frame: CGRect
++        let isButton: Bool
++        let isEnabled: Bool
++        fileprivate let object: NSObject
++
++        var description: String { "\(identifier.isEmpty ? "-" : identifier) “\(label)” \(frame)" }
++
++        /// What Select or a tap does to it. false: it does nothing.
++        @MainActor @discardableResult
++        func press() -> Bool { object.accessibilityActivate() }
++    }
++
++    let window: UIWindow
++    private let previousKey: UIWindow?
++
++    init(_ view: some View, size: CGSize? = nil) throws {
++        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
++        try AccessibilityTree.on()
++        previousKey = scene.windows.first(where: \.isKeyWindow)
++        window = UIWindow(windowScene: scene)
++        var frame = size
++        #if os(iOS)
++        if frame == nil, let way = Self.way {
++            let screen = scene.screen.bounds.size
++            let long = max(screen.width, screen.height), short = min(screen.width, screen.height)
++            frame = way == .portrait ? CGSize(width: short, height: long) : CGSize(width: long, height: short)
++        }
++        #endif
++        if let frame { window.frame = CGRect(origin: .zero, size: frame) }
++        window.rootViewController = UIHostingController(rootView: view)
++        window.makeKeyAndVisible()
++        window.layoutIfNeeded()
++    }
++
++    /// Call at the end of each test: the next one must not find this screen.
++    func close() {
++        window.isHidden = true
++        window.rootViewController = nil
++        previousKey?.makeKey()
++        AccessibilityTree.restore()
++    }
++
++    #if os(iOS)
++    enum Way: String, CaseIterable { case portrait, landscape }
++    /// The shape of the screens made next: a window as large as this device's screen held that way. iPadOS refuses to turn
++    /// a windowed scene from inside the app, so the scene itself stays as it is; the pages lay out to their window. Put
++    /// nil back in tearDown.
++    static var way: Way?
++    #endif
++
++    // MARK: Reading
++
++    /// Everything on the screen, front to back in the tree's order. Hidden views are left out.
++    var elements: [Element] {
++        var seen = Set<ObjectIdentifier>()
++        // SwiftUI makes its nodes as they are asked for: one let go during the walk can leave its address to the next, which
++        // would then count as seen. Each is kept until the walk ends.
++        var kept: [NSObject] = []
++        var found: [Element] = []
++        func visit(_ object: NSObject) {
++            guard seen.insert(ObjectIdentifier(object)).inserted else { return }
++            kept.append(object)
++            if let view = object as? UIView, view.isHidden || view.alpha < 0.01 { return }
++            if object.accessibilityElementsHidden { return }
++            let identifier = object.responds(to: Selector(("accessibilityIdentifier")))
++                ? object.value(forKey: "accessibilityIdentifier") as? String ?? "" : ""
++            let label = object.accessibilityLabel ?? ""
++            if !identifier.isEmpty || object.isAccessibilityElement {
++                let traits = object.accessibilityTraits
++                found.append(Element(identifier: identifier, label: label, value: object.accessibilityValue ?? "",
++                                     frame: object.accessibilityFrame, isButton: traits.contains(.button),
++                                     isEnabled: !traits.contains(.notEnabled), object: object))
++            }
++            var children: [NSObject] = []
++            if let listed = object.accessibilityElements {
++                children = listed.compactMap { $0 as? NSObject }
++            } else {
++                let count = object.accessibilityElementCount()
++                if count != NSNotFound, count > 0 {
++                    children = (0..<count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
++                }
++            }
++            if let view = object as? UIView { children += view.subviews }
++            children.forEach(visit)
++        }
++        visit(window)
++        return withExtendedLifetime(kept) { found }
++    }
++
++    func element(_ identifier: String) -> Element? { elements.first { $0.identifier == identifier } }
++    func exists(_ identifier: String) -> Bool { element(identifier) != nil }
++    /// Each identifier once (SwiftUI can give one to a container and its content).
++    func identifiers(startingWith prefix: String) -> [String] {
++        var seen = Set<String>()
++        return elements.map(\.identifier).filter { $0.hasPrefix(prefix) && seen.insert($0).inserted }
++    }
++
++    /// The words on screen: every label, whole.
++    var words: [String] { elements.map(\.label).filter { !$0.isEmpty } }
++    /// `text` is somewhere on screen, alone or inside a longer label.
++    func says(_ text: String) -> Bool { words.contains { $0.contains(text) } }
++
++    func button(_ label: String) -> Element? { elements.first { $0.isButton && $0.label == label } }
++
++    /// For a failure's message: what is on screen instead.
++    var summary: String { elements.prefix(80).map(\.description).joined(separator: "\n") }
++
++    // MARK: Waiting
++
++    func until(_ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line,
++               _ holds: () -> Bool) async throws {
++        let end = Date().addingTimeInterval(timeout)
++        while !holds() {
++            guard Date() < end else {
++                XCTFail("\(what). On screen:\n\(summary)", file: file, line: line)
++                throw Missing(what: what)
++            }
++            try await Task.sleep(for: .milliseconds(50))
++        }
++    }
++
++    /// Waits for `identifier` and returns it.
++    @discardableResult
++    func find(_ identifier: String, _ what: String = "", timeout: TimeInterval = 10, file: StaticString = #filePath,
++              line: UInt = #line) async throws -> Element {
++        try await until(what.isEmpty ? identifier : "\(what) (\(identifier))", timeout: timeout, file: file, line: line) {
++            exists(identifier)
++        }
++        return try XCTUnwrap(element(identifier), file: file, line: line)
++    }
++
++    struct Missing: Error, CustomStringConvertible {
++        let what: String
++        var description: String { "not on screen: \(what)" }
++    }
++}
++
++/// The simulator's accessibility automation setting, as UI automation turns it on. The first value is put back.
++@MainActor
++enum AccessibilityTree {
++    private typealias Get = @convention(c) () -> Int32
++    private typealias Set = @convention(c) (Int32) -> Void
++    private static var before: Int32?
++
++    struct Unavailable: Error, CustomStringConvertible {
++        var description: String { "libAccessibility has no automation switch on this system: the screen cannot be read" }
++    }
++
++    private static func functions() throws -> (Get, Set) {
++        guard let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_LAZY),
++              let get = dlsym(library, "_AXSAutomationEnabled"), let set = dlsym(library, "_AXSSetAutomationEnabled")
++        else { throw Unavailable() }
++        return (unsafeBitCast(get, to: Get.self), unsafeBitCast(set, to: Set.self))
++    }
++
++    static func on() throws {
++        let (get, set) = try functions()
++        if before == nil { before = get() }
++        set(1)
++    }
++
++    static func restore() {
++        guard let value = before, let (_, set) = try? functions() else { return }
++        set(value)
++        before = nil
++    }
++}
+diff --git a/PigTVTests/TouchJourneyRulesTests.swift b/PigTVTests/TouchJourneyRulesTests.swift
+new file mode 100644
+index 00000000..1ba120cd
+--- /dev/null
++++ b/PigTVTests/TouchJourneyRulesTests.swift
+@@ -0,0 +1,272 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import PigBase
++@testable import PigKit
++@testable import PigShared
++@testable import PigState
++@testable import RecordingsUI
++@testable import SportCore
++@testable import SportUI
++
++#if os(iOS)
++/// The iPad's and iPhone's pages inside the real tabs in a window, on the offline fixtures the touch UI suites use. Each
++/// test names the UI test whose checks it repeats and skips on the other device. Drags, swipes, holds, a tap outside a
++/// pop-up and turning the device stay in PigTVUITests.
++@MainActor
++final class TouchJourneyRulesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++        HostedScreen.way = nil
++    }
++
++    private func only(_ idiom: UIUserInterfaceIdiom) throws {
++        guard UIDevice.current.userInterfaceIdiom == idiom else { throw XCTSkip("\(idiom == .pad ? "iPad" : "iPhone") only") }
++    }
++
++    /// The app's tabs, open on `tab`, on the Home fixture.
++    private func open(_ tab: String, sportFollows: Bool = false, _ change: (AppModel, BrowseModel) throws -> Void = { _, _ in })
++    async throws -> (HostedScreen, AppModel, BrowseModel) {
++        let app = AppModel()
++        app.injectHomeFixture(sportFollows: sportFollows)
++        let browse = try XCTUnwrap(app.browse)
++        if sportFollows { SportFollowFixtures.apply(to: browse.sportFollows) }
++        GuideFixtures.addSchedules(to: browse)
++        browse.sportFront.setFixture(try JSONDecoder().decode(SportFront.self, from: Fixture.data("sport-front-0381.json")))
++        try change(app, browse)
++        let screen = try HostedScreen(LibraryView(model: app, initialTab: tab)
++            .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) })
++        self.screen = screen
++        return (screen, app, browse)
++    }
++
++    /// The front page on sport-pages-d43.json, its times moved to the clock.
++    private func openSportPages(_ change: (inout [String: Any]) -> Void = { _ in }) async throws -> HostedScreen {
++        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Fixture.data("sport-pages-d43.json")) as? [String: Any])
++        let delta = Date().timeIntervalSince1970 * 1000 - (json["now"] as? Double ?? 0)
++        let pages = try XCTUnwrap(Self.shifted(json, by: delta) as? [String: Any])
++        var front = try XCTUnwrap(pages["front"] as? [String: Any])
++        change(&front)
++        let leagues = pages["leagues"] as? [String: Any] ?? [:]
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true, cricket: true, pageLeagues: leagues.keys.sorted(), events: true)
++        let browse = try XCTUnwrap(app.browse)
++        browse.sportFront.setFixture(try JSONDecoder().decode(SportFront.self, from: JSONSerialization.data(withJSONObject: front)))
++        for (league, value) in leagues {
++            browse.leaguePages.setFixture(try JSONDecoder().decode(LeaguePage.self, from: JSONSerialization.data(withJSONObject: value)),
++                                          league: league)
++        }
++        browse.f1Page.setFixture(F1Page(available: false))
++        browse.nflPage.setFixture(NFLPage(available: false))
++        let screen = try HostedScreen(LibraryView(model: app))
++        self.screen = screen
++        try await screen.find("sport.front", "the Sport home")
++        return screen
++    }
++
++    private static func shifted(_ value: Any, by delta: Double) -> Any {
++        if let dict = value as? [String: Any] {
++            return dict.mapValues { inner -> Any in
++                if let number = inner as? Double, number > 1e12 { return number + delta }
++                return shifted(inner, by: delta)
++            }
++        }
++        if let list = value as? [Any] { return list.map { shifted($0, by: delta) } }
++        return value
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    private func label(_ screen: HostedScreen, _ identifier: String) -> String { screen.element(identifier)?.label ?? "" }
++
++    private func title(_ screen: HostedScreen, _ name: String) -> CGRect? {
++        screen.elements.first { $0.identifier == "page.header.title" && $0.label == name }?.frame
++    }
++
++    // MARK: Every tab
++
++    /// PageHeaderPlacementUITests.testThePigAndTitleStayPutAcrossTabs, SportPhoneFrontUITests.testTheSportHeaderIsEveryTabsHeader.
++    func testTheHeaderStaysPutAcrossTheIPhonesTabs() async throws {
++        try only(.phone)
++        let (screen, app, _) = try await open("sport")
++        try await screen.until("the Sport header") { title(screen, "Sport") != nil }
++        let sport = try XCTUnwrap(title(screen, "Sport"))
++        for (tab, name) in [("guide", "TV Guide"), ("recordings", "Recordings"), ("settings", "Settings")] {
++            app.requestedTab = tab
++            try await screen.until("the \(name) header") { title(screen, name) != nil }
++            let frame = try XCTUnwrap(title(screen, name))
++            XCTAssertEqual(frame.minX, sport.minX, accuracy: 0.5, "\(name): title x")
++            XCTAssertEqual(frame.minY, sport.minY, accuracy: 0.5, "\(name): title y")
++            XCTAssertEqual(frame.height, sport.height, accuracy: 0.5, "\(name): title height")
++        }
++    }
++
++    /// PageHeaderPlacementUITests.testThePigAndTitleStayPutAcrossTabs on the iPad.
++    func testTheIPadsTabsHaveThePigOnTheTabLineAndNoHeaderRow() async throws {
++        try only(.pad)
++        let (screen, app, _) = try await open("sport")
++        for (tab, name) in [("sport", "Sport"), ("guide", "TV Guide"), ("recordings", "Recordings"), ("settings", "Settings")] {
++            app.requestedTab = tab
++            let pig = try await screen.find("sport.pad.pig", "\(name): the pig")
++            XCTAssertEqual(pig.frame.midY, 53, accuracy: 2, "\(name): R1, the 44 pt pig centred at y 53")
++            XCTAssertNil(title(screen, name), "\(name): A3, no header row")
++        }
++    }
++
++    // MARK: Recordings
++
++    /// IPadRecordingsUITests.testRecordedPageHasContinueWatchingAboveAThreeColumnLibrary, testTheStripStartsWhereTheOtherTabsStart.
++    func testTheIPadsRecordedPageIsThreeColumnsUnderItsStrip() async throws {
++        try only(.pad)
++        let (screen, _, _) = try await open("recordings")
++        let continuing = try await screen.find("recorded.continue").frame, library = try await screen.find("recorded.library").frame
++        XCTAssertLessThan(continuing.maxY, library.minY + 1, "Continue above the library")
++        for retired in ["recordings.featured", "recordings.pad", "recordings.latest", "recordings.comingUp"] {
++            XCTAssertFalse(screen.exists(retired), retired)
++        }
++        XCTAssertEqual(label(screen, "recorded.filter"), "All · Filter")
++        XCTAssertTrue(screen.exists("recorded.card.c:r:30") && screen.exists("recorded.card.c:r:29"), "the partly watched recordings")
++        XCTAssertTrue(label(screen, "recorded.counts").hasPrefix("Newest first · "), label(screen, "recorded.counts"))
++        let cards = screen.identifiers(startingWith: "recorded.card.l:").compactMap { screen.element($0)?.frame }
++        XCTAssertGreaterThan(cards.count, 3)
++        for card in cards.prefix(3) {
++            XCTAssertEqual(card.minY, cards[0].minY, accuracy: 1, "three on the first row")
++            XCTAssertEqual(card.width, cards[0].width, accuracy: 1, "one width")
++            XCTAssertLessThanOrEqual(card.maxX, screen.window.bounds.maxX, "on screen")
++        }
++        if cards.count > 3 { XCTAssertGreaterThan(cards[3].minY, cards[0].maxY, "the fourth starts the next row") }
++        for section in ["recorded", "scheduled", "recurring"] {
++            let pill = "recordings.section.\(section)"
++            try await press(screen, pill)
++            let pillShown = try await screen.find(pill)
++            XCTAssertEqual(pillShown.frame.minY, 100, accuracy: 1, "\(section): the strip at y 100")
++        }
++    }
++
++    /// IPadRecordingsUITests.testTappingAPartlyWatchedCardAsksResumeOrStartAgain,
++    /// IPadPopUpMotionUITests.testThePlayChoiceOnAPartWatchedCardIsANarrowPopUp (without the motion and the keys).
++    func testAPartlyWatchedCardAsksResumeOrStartAgainOnTheIPad() async throws {
++        try only(.pad)
++        let (screen, _, _) = try await open("recordings")
++        try await press(screen, "recorded.card.c:r:30")
++        let resume = try await screen.find("recorded.choice.resume")
++        XCTAssertTrue(resume.label.hasPrefix("Resume from "), resume.label)
++        let again = try await screen.find("recorded.choice.startAgain")
++        XCTAssertLessThan(resume.frame.minY, again.frame.minY, "Resume first")
++        XCTAssertFalse(screen.exists("recorded.choice.watchFromLive"))
++    }
++
++    /// IPadRecordingsUITests.testScheduledAndRecurringActAtOnceWithUndo, IPadPopUpMotionUITests.testTheBookingOptionsPopUpGrowsFrom94Percent
++    /// (without the motion).
++    func testSkippingABookingOnTheIPadActsAtOnceWithUndo() async throws {
++        try only(.pad)
++        let (screen, _, _) = try await open("recordings")
++        try await press(screen, "recordings.section.scheduled")
++        let row = try await screen.find("scheduled.row.90", "the series booking")
++        XCTAssertTrue(row.label.contains("Series · New episodes"), row.label)
++        XCTAssertTrue(row.press())
++        let skipShown = try await screen.find("scheduled.option.skip")
++        XCTAssertEqual(skipShown.label, "Skip this episode")
++        try await press(screen, "scheduled.option.skip")
++        try await screen.find("undo.toast")
++        try await screen.until("the booking goes at once") { !screen.exists("scheduled.row.90") }
++        try await press(screen, "undo.toast.undo")
++        try await screen.find("scheduled.row.90", "Undo brings it back")
++    }
++
++    /// TouchColumnsUITests.testTheRecordingCardAndComingUpShareOneWidth, testTheIPhoneRecordingCardOffersDownload.
++    func testTheIPhonesRecordingCardAndComingUpShareTheHeadersEdges() async throws {
++        try only(.phone)
++        let (screen, _, _) = try await open("recordings")
++        let card = try await screen.find("recordings.stack.card").frame, coming = try await screen.find("recordings.comingUp.card").frame
++        XCTAssertEqual(card.minX, coming.minX, accuracy: 1)
++        XCTAssertEqual(card.maxX, coming.maxX, accuracy: 1)
++        XCTAssertEqual(card.minX, 16, accuracy: 1, "the header's edge")
++        try await screen.find("recording.download", "Download on the card")
++    }
++
++    // MARK: Guide
++
++    /// IPadGuideUITests.testTheGuidePage, without tomorrow's chip.
++    func testTheIPadsGuideIsOneBandOverTheGrid() async throws {
++        try only(.pad)
++        let (screen, _, _) = try await open("guide")
++        try await screen.find("guide.pad")
++        for gone in ["guide.jump", "guide.strip.details"] { XCTAssertFalse(screen.exists(gone), gone) }
++        let category = try await screen.find("guide.category").frame
++        XCTAssertEqual(category.minY, 100, accuracy: 1, "the band at y 100")
++        XCTAssertEqual(category.height, 44, accuracy: 1, "one line, 44 high")
++        for chip in screen.elements where chip.identifier.hasPrefix("guide.day.") {
++            XCTAssertEqual(chip.frame.minY, category.minY, accuracy: 1, "the chips on the band's line: \(chip)")
++        }
++        XCTAssertTrue(screen.exists("guide.day.Now"))
++    }
++
++    // MARK: Sport
++
++    /// IPadParityUITests.testSportHomeIsOneScreen, IPadSportHomeUITests.testPortraitStacksTheSectionsAndLandscapePutsThemSideBySide
++    /// both ways round.
++    func testTheIPadsSportHomeIsOneScreen() async throws {
++        try only(.pad)
++        for way in HostedScreen.Way.allCases {
++            HostedScreen.way = way
++            let screen = try await openSportPages()
++            try await screen.find("sport.home.liveNow")
++            try await screen.find("sport.home.comingUp")
++            for retired in ["sport.home.catchUp", "sport.front.banners", "sport.front.row", "sport.front.allGames"] {
++                XCTAssertFalse(screen.exists(retired), retired)
++            }
++            XCTAssertTrue(screen.identifiers(startingWith: "sport.chip.").isEmpty, "no sport buttons")
++            let cards = screen.elements.filter { $0.identifier.hasPrefix("sport.front.game.") }
++            XCTAssertFalse(cards.isEmpty)
++            for card in cards {
++                XCTAssertLessThanOrEqual(card.frame.maxY, screen.window.bounds.maxY, "on screen: \(card)")
++                XCTAssertLessThanOrEqual(card.frame.maxX, screen.window.bounds.maxX, "inside the window: \(card)")
++            }
++            let live = try await screen.find("sport.home.liveNow").frame, coming = try await screen.find("sport.home.comingUp").frame
++            if way == .portrait {
++                XCTAssertGreaterThan(coming.minY, live.minY, "upright: Coming up under Live now")
++            } else {
++                XCTAssertGreaterThan(coming.minX, live.minX, "sideways: Coming up beside Live now")
++            }
++            screen.close()
++        }
++    }
++
++    /// SportPhoneFrontUITests.testTheCarouselAndOneCardPerSport.
++    func testTheIPhonesSportHomeHasItsFollowsAndACardPerSport() async throws {
++        try only(.phone)
++        let screen = try await openSportPages()
++                XCTAssertTrue(screen.exists("sport.front.follow.0"), "the first follow's card")
++        XCTAssertFalse(screen.exists("sport.front.scores"), "D7: no Scores chip")
++        XCTAssertFalse(screen.exists("sport.pad.pig") || screen.exists("sport.front.allGames"), "nothing of the iPad's")
++        XCTAssertGreaterThanOrEqual(screen.identifiers(startingWith: "sport.front.group.").count, 2, "a card per sport")
++        let header = try XCTUnwrap(screen.elements.first { $0.identifier.hasPrefix("sport.rail.header.") && $0.isButton })
++        XCTAssertTrue(header.press())
++        try await screen.find("sport.page.\(header.identifier.dropFirst("sport.rail.header.".count))", "the header opens its page")
++    }
++
++    /// SportPhoneFrontUITests.testASportPageShowsItsLeaguesRoundAndTableInline.
++    func testAnIPhoneSportPageHasItsRoundThenItsTable() async throws {
++        try only(.phone)
++        let screen = try await openSportPages()
++        try await press(screen, "sport.rail.header.Australian football")
++        try await screen.find("sport.page.Australian football")
++        for retired in ["sport.page.phone.carousel", "sport.page.more"] { XCTAssertFalse(screen.exists(retired), retired) }
++        try await screen.until("the round and the table inline") {
++            !screen.identifiers(startingWith: "sport.fixture.grid.").isEmpty && !screen.identifiers(startingWith: "sport.fixture.table.").isEmpty
++        }
++        let grid = try XCTUnwrap(screen.elements.first { $0.identifier.hasPrefix("sport.fixture.grid.") })
++        let table = try XCTUnwrap(screen.elements.first { $0.identifier.hasPrefix("sport.fixture.table.") })
++        XCTAssertGreaterThan(table.frame.minY, grid.frame.maxY - 1, "under the round's games")
++        try await press(screen, "sport.page.back")
++        try await screen.until("back on the front page") { !screen.exists("sport.page.Australian football") }
++    }
++}
++#endif
+diff --git a/PigTVTests/TouchPagesJourneyRulesTests.swift b/PigTVTests/TouchPagesJourneyRulesTests.swift
+new file mode 100644
+index 00000000..55bb03d5
+--- /dev/null
++++ b/PigTVTests/TouchPagesJourneyRulesTests.swift
+@@ -0,0 +1,378 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import PigBase
++@testable import PigKit
++@testable import PigShared
++@testable import PigState
++@testable import SportCore
++
++#if os(iOS)
++/// The rest of the iPad's and iPhone's pages in the hosted tabs: the Guide's and Recordings' cards, Settings, the Record
++/// pop-up and the sport pages. Each test names the UI test whose checks it repeats and skips on the other device. A tap
++/// outside, drags, typing and turning the device stay in PigTVUITests.
++@MainActor
++final class TouchPagesJourneyRulesTests: XCTestCase {
++    private var screen: HostedScreen?
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++        HostedScreen.way = nil
++    }
++
++    /// Runs `body` upright and sideways, on a new screen each time.
++    private func bothWays(_ body: (String) async throws -> Void) async throws {
++        for way in HostedScreen.Way.allCases {
++            HostedScreen.way = way
++            try await body(way.rawValue)
++            screen?.close()
++            screen = nil
++        }
++    }
++
++    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
++
++    private func only(_ idiom: UIUserInterfaceIdiom) throws {
++        guard UIDevice.current.userInterfaceIdiom == idiom else { throw XCTSkip("\(idiom == .pad ? "iPad" : "iPhone") only") }
++    }
++
++    /// The app's tabs, open on `tab`, on the Home fixture.
++    private func open(_ tab: String, sportFollows: Bool = false) async throws -> (HostedScreen, AppModel, BrowseModel) {
++        let app = AppModel()
++        app.injectHomeFixture(sportFollows: sportFollows)
++        let browse = try XCTUnwrap(app.browse)
++        if sportFollows { SportFollowFixtures.apply(to: browse.sportFollows) }
++        GuideFixtures.addSchedules(to: browse)
++        browse.sportFront.setFixture(try JSONDecoder().decode(SportFront.self, from: Fixture.data("sport-front-0381.json")))
++        let screen = try HostedScreen(LibraryView(model: app, initialTab: tab)
++            .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) })
++        self.screen = screen
++        return (screen, app, browse)
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    private func label(_ screen: HostedScreen, _ identifier: String) -> String { screen.element(identifier)?.label ?? "" }
++
++    /// Waits until the element reads `text` somewhere in its label.
++    private func reads(_ screen: HostedScreen, _ identifier: String, _ text: String, file: StaticString = #filePath,
++                       line: UInt = #line) async throws {
++        try await screen.until("\(identifier) reads \(text), not \(label(screen, identifier))", file: file, line: line) {
++            label(screen, identifier).contains(text)
++        }
++    }
++
++    // MARK: Guide
++
++    /// IPadGuideUITests.testTheCategoryList, without the tap outside.
++    func testTheIPadsCategoryListOpensUnderItsButton() async throws {
++        try only(.pad)
++        try await bothWays { way in
++            let (screen, _, _) = try await open("guide")
++            let button = try await screen.find("guide.category").frame // hidden from VoiceOver while the list is up
++            try await press(screen, "guide.category")
++            try await screen.find("guide.categories", "the list card")
++            try await screen.until("\(way): the card grows to its button's left edge") { // it grows from 94 %
++                abs((screen.element("guide.categories")?.frame.minX ?? .infinity) - button.minX) <= 1
++            }
++            let list = try await screen.find("guide.categories").frame
++            XCTAssertGreaterThanOrEqual(list.minY, button.maxY, "\(way): under its button")
++            XCTAssertTrue(screen.exists("guide.filter.all") && screen.exists("guide.filter.favourites"), "All and Favourites")
++        }
++    }
++
++    /// IPadGuideUITests.testTheProgrammeAndChannelCards, without the hold and the tap outside.
++    func testTheIPadsProgrammeCardSwapsForTheChannelCard() async throws {
++        try only(.pad)
++        try await bothWays { way in
++            let (screen, app, browse) = try await open("guide")
++            try await screen.find("guide.pad")
++            let channel = browse.guide[2]
++            let live = try XCTUnwrap(channel.programmes.first { $0.isLive(at: Date()) })
++            app.presenter.present(.programmeCard(channel, live, origin: "test"))
++            try await screen.find("card.programme.status", "the programme card")
++            try await screen.until("the programme card is 520 wide") { abs((screen.element("pad.card")?.frame.width ?? 0) - 520) < 1 }
++            XCTAssertEqual(try XCTUnwrap(screen.element("pad.card")).frame.midX, screen.window.bounds.midX, accuracy: 1, "centred")
++            try await press(screen, "card.channel")
++            try await screen.find("card.channel.row", "the channel card")
++            try await screen.until("cards never stack") { !screen.exists("card.programme.status") }
++            try await screen.until("the channel card is 560 wide") { abs((screen.element("pad.card")?.frame.width ?? 0) - 560) < 1 }
++            XCTAssertEqual(try XCTUnwrap(screen.element("pad.card")).frame.height, (screen.window.bounds.height * 0.7).rounded(),
++                           accuracy: 2, "\(way): about 70 % high")
++        }
++    }
++
++    /// TouchLayoutUITests.testPhoneGuideSearchIsIconOnly.
++    func testTheIPhonesGuideSearchIsAnIcon() async throws {
++        try only(.phone)
++        let (screen, _, _) = try await open("guide")
++        try await screen.until("the Guide's Search button") { screen.button("Search") != nil }
++        let frame = try XCTUnwrap(screen.button("Search")).frame
++        XCTAssertLessThan(frame.width, frame.height * 1.6, "Search is \(frame.width) x \(frame.height): it still carries its text")
++    }
++
++    // MARK: Recordings
++
++    /// IPadRecordingsUITests.testACardWithNothingToPlayOpensTheRecordingCard, without the tap outside.
++    func testARecordingBeingMadeOpensItsCardWithDeleteAndNoWatch() async throws {
++        try only(.pad)
++        try await bothWays { way in
++            let (screen, _, _) = try await open("recordings")
++            try await press(screen, "recorded.card.l:r:31")
++            try await screen.find("recording.card", "the recording card")
++            let delete = try await screen.find("recording.card.delete")
++            XCTAssertFalse(screen.exists("recording.card.watch"), "\(way): nothing to watch yet")
++            XCTAssertLessThanOrEqual(delete.frame.maxX, screen.window.bounds.maxX, "on screen")
++        }
++    }
++
++    // MARK: Settings
++
++    private func openSettings() async throws -> HostedScreen {
++        let (screen, app, _) = try await open("settings", sportFollows: true)
++        app.requestedSettingsPage = .sport
++        try await screen.find("settings.sport.delay.value", "Score delay is on the Sport page itself")
++        try await screen.find("settings.sport.favourite.Football.Arsenal", "the fixture's follows")
++        return screen
++    }
++
++    /// IPadSettingsUITests.testTheSportPageIsEditedInPlace.
++    func testTheIPadsSportSettingsAreEditedInPlace() async throws {
++        try only(.pad)
++        let screen = try await openSettings()
++        try await reads(screen, "settings.sport.delay.value", "30 seconds")
++        for (id, line) in [("sport", "2 sports"), ("tvGuide", "categories shown"), ("appearance", ""), ("labs", ""), ("about", "App ")] {
++            let row = label(screen, "settings.menu.\(id)")
++            XCTAssertTrue(row.contains(", ") && (line.isEmpty || row.contains(line)), "\(id): its value line under the name: \(row)")
++        }
++        XCTAssertFalse(screen.exists("settings.menu.diagnostics"), "Diagnostics is on the Apple TV only")
++        let sports = try await screen.find("settings.sport.heading.competitions").frame
++        let favourites = try await screen.find("settings.sport.heading.favourites").frame
++        let scores = try await screen.find("settings.sport.heading.scores").frame
++        XCTAssertLessThan(sports.maxY, favourites.minY, "My sports first, then My favourites")
++        XCTAssertLessThan(favourites.maxY, scores.minY, "Scores at the bottom")
++        try await press(screen, "settings.sport.delay.more")
++        try await reads(screen, "settings.sport.delay.value", "40 seconds")
++        XCTAssertFalse(screen.exists("settings.back"), "no other page opened")
++    }
++
++    /// IPadSettingsUITests.testTheSportPageFillsTheLandscapeWidth and TouchColumnsUITests.testIPadSettingsColumnsShareATopLine,
++    /// both ways round.
++    func testTheIPadsSportSettingsTilesAreFourAcrossFromTheMenusLine() async throws {
++        try only(.pad)
++        try await bothWays { way in
++            let screen = try await openSettings()
++            let football = try await screen.find("settings.sport.tile.Football").frame
++            let tennis = try await screen.find("settings.sport.tile.Tennis").frame
++            XCTAssertEqual(tennis.minY, football.minY, accuracy: 2, "\(way): the tiles stay four to a row")
++            XCTAssertLessThanOrEqual(tennis.maxX, screen.window.bounds.maxX, "inside the window")
++            let arsenal = try await screen.find("settings.sport.favourite.Football.Arsenal").frame
++            let add = try await screen.find("settings.sport.favourite.add").frame
++            let large = min(screen.window.bounds.width, screen.window.bounds.height) >= 1000
++            if large, way == "landscape" {
++                XCTAssertEqual(add.minY, arsenal.minY, accuracy: 2, "the 13-inch sideways: My favourites is four across")
++                XCTAssertGreaterThan(tennis.maxX - football.minX, 900, "the tiles fill the landscape column")
++            } else if !large, way == "portrait" {
++                XCTAssertGreaterThan(add.minY, arsenal.maxY, "upright on the 11-inch: three across")
++            }
++            let menu = try await screen.find("settings.menu.sport").frame
++            let heading = try await screen.find("settings.sport.heading.competitions").frame
++            XCTAssertEqual(heading.midY, menu.midY, accuracy: 14, "the menu and the page start on one line: \(menu) \(heading)")
++        }
++    }
++
++    // MARK: Record
++
++    private enum Kind { case programme, scheduled, game }
++
++    private func openRecord(_ kind: Kind) async throws -> HostedScreen {
++        let (screen, app, browse) = try await open("guide", sportFollows: true)
++        let request: RecordRequest
++        switch kind {
++        case .programme:
++            let channel = browse.guide[2]
++            let live = try XCTUnwrap(channel.programmes.first { $0.isLive(at: Date()) } ?? channel.programmes.first)
++            request = browse.recordRequest(channel: channel, programme: live)
++        case .scheduled:
++            let later = GuideFixtures.scheduledProgramme(in: browse.guide)
++            request = browse.recordRequest(channel: later.channel, programme: later.programme)
++        case .game:
++            let event = try XCTUnwrap(browse.sport.soon.first { $0.channels.count > 2 })
++            var game = try XCTUnwrap(browse.recordRequest(event: event))
++            game.gameId = "fixture:\(event.id)"
++            request = game
++        }
++        app.presenter.present(.record(request))
++        try await screen.find("record.schedule", "no record page")
++        try await Task.sleep(for: .milliseconds(500)) // the pop-up's or the sheet's opening
++        return screen
++    }
++
++    /// TouchLayoutUITests.testPhoneRecordSheetStacksItsActionsAndSaysItsExtraTime.
++    func testTheIPhonesRecordSheetStacksItsActionsAndSaysItsExtraTime() async throws {
++        try only(.phone)
++        for (kind, second, words) in [(Kind.scheduled, "record.cancelRecording", "2 min early, 15 min late"), (.programme, "record.close", "Usual")] {
++            let screen = try await openRecord(kind)
++            let width = screen.window.bounds.width
++            let primary = try await screen.find("record.schedule").frame, other = try await screen.find(second).frame
++            XCTAssertGreaterThan(primary.width, width * 0.7, "\(kind): the primary is \(primary.width) wide of \(width)")
++            XCTAssertGreaterThan(other.minY, primary.maxY - 1, "\(kind): the actions are stacked")
++            XCTAssertLessThan(other.height, primary.height * 1.5, "\(kind): the second action wraps")
++            let extra = try await screen.find("record.row.extra")
++            XCTAssertLessThanOrEqual(extra.frame.maxX, width + 1, "\(kind): Extra time runs off the sheet")
++            XCTAssertTrue(extra.label.hasSuffix(words), extra.label)
++            screen.close()
++        }
++    }
++
++    /// TouchLayoutUITests.testTouchRecordSheetPages: a game's card, its feeds and its extra time.
++    func testAGamesRecordPagesOnTouch() async throws {
++        let screen = try await openRecord(.game)
++        if isPad {
++            XCTAssertTrue(screen.exists("record.row.quality"), "Quality, not Channel")
++            XCTAssertFalse(screen.exists("record.what.this"), "a game has no plan pills")
++            XCTAssertFalse(screen.exists("record.close"), "no Cancel: a tap outside closes it")
++            XCTAssertEqual(label(screen, "record.schedule"), "Record game")
++        }
++        try await press(screen, "record.row.extra")
++        try await screen.find("record.after.value")
++        XCTAssertEqual(label(screen, "record.after.value"), "0 min", "a game ESPN follows: Finish late 0")
++        XCTAssertEqual(screen.element("record.after.less")?.isEnabled, false, "no − under 0")
++        try await press(screen, "record.after.more")
++        try await reads(screen, "record.after.value", "1 min")
++        try await press(screen, "record.after.more")
++        try await reads(screen, "record.after.value", "2 min")
++        try await press(screen, "record.back")
++        try await reads(screen, "record.row.extra", "1 min early, 2 min late")
++    }
++
++    // MARK: Sport pages
++
++    private static func shifted(_ value: Any, by delta: Double) -> Any {
++        if let dict = value as? [String: Any] {
++            return dict.mapValues { inner -> Any in
++                if let number = inner as? Double, number > 1e12 { return number + delta }
++                return shifted(inner, by: delta)
++            }
++        }
++        if let list = value as? [Any] { return list.map { shifted($0, by: delta) } }
++        return value
++    }
++
++    private static func json(_ name: String) throws -> [String: Any] {
++        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Fixture.data(name)) as? [String: Any], name)
++        let delta = Date().timeIntervalSince1970 * 1000 - (json["now"] as? Double ?? 0)
++        return try XCTUnwrap(shifted(json, by: delta) as? [String: Any], name)
++    }
++
++    private static func decode<T: Decodable>(_ value: Any?) throws -> T {
++        try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: XCTUnwrap(value)))
++    }
++
++    /// The Sport tab on sport-pages-d43.json; `sport`'s page when given, with that `league`'s own page over it.
++    private func openSport(_ sport: String? = nil, league: String? = nil, spoilerFree: Bool = false,
++                           type: DynamicTypeSize? = nil) async throws -> HostedScreen {
++        let pages = try Self.json("sport-pages-d43.json")
++        var sent = try XCTUnwrap(pages["front"] as? [String: Any])
++        if spoilerFree { sent["spoilerFree"] = true }
++        let leagues = pages["leagues"] as? [String: Any] ?? [:], events = pages["events"] as? [String: Any] ?? [:]
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true, cricket: true, pageLeagues: leagues.keys.sorted(), events: true)
++        let browse = try XCTUnwrap(app.browse)
++        browse.sportFront.setFixture(try Self.decode(sent))
++        for (name, value) in leagues { browse.leaguePages.setFixture(try Self.decode(value), league: name) }
++        for (name, value) in events { browse.eventPages.setFixture(try Self.decode(value), league: name) }
++        browse.cricketPage.setFixture(try Self.decode(pages["cricket"]))
++        browse.f1Page.setFixture(F1PageFixtures.page(live: false, guide: browse.guide))
++        browse.nflPage.setFixture(try Self.decode(Self.json("nfl-page-0379.json")))
++        if let sport {
++            browse.sportNavigation.path = [SportRoute(sport: sport)]
++            if let league { browse.sportNavigation.path.append(SportRoute(sport: sport, league: league)) }
++        }
++        let library = LibraryView(model: app)
++        let screen: HostedScreen
++        if let type { screen = try HostedScreen(library.dynamicTypeSize(type)) } else { screen = try HostedScreen(library) }
++        self.screen = screen
++        // The iPhone pushes the league's own page; the iPad opens the sport's page on that league.
++        let page = if let league, !isPad { "sport.page.more.\(league)" } else if let sport { "sport.page.\(sport)" } else { "sport.front" }
++        try await screen.find(page, "the page")
++        return screen
++    }
++
++    /// SportTouchSkeletonUITests.testTheIPhoneSportPagesAreOneColumnWithEveryGame.
++    func testTheIPhonesSportPagesAreOneColumnWithEveryGame() async throws {
++        try only(.phone)
++        let screen = try await openSport("Football")
++        try await screen.until("every game") { screen.identifiers(startingWith: "sport.fixture.game.").count == 10 }
++        let games = screen.elements.filter { $0.identifier.hasPrefix("sport.fixture.game.") }
++        XCTAssertEqual(Set(games.map { Int($0.frame.minX.rounded()) }).count, 1, "one column")
++        for chip in screen.elements where chip.identifier.hasPrefix("sport.strip.chip.") {
++            XCTAssertGreaterThanOrEqual(chip.frame.width, 123.5, "\(chip.identifier) at least 124 pt")
++        }
++        try await screen.find("sport.fixture.table.all")
++        XCTAssertTrue(screen.says("All 20 teams"))
++    }
++
++    /// SportFitUITests.testTheIPhoneSportHeaderAtTheLargestTextSize.
++    func testTheIPhonesSportHeadersEndOnScreenAtTheLargestTextSize() async throws {
++        try only(.phone)
++        let screen = try await openSport(type: .accessibility5)
++        try await screen.find("sport.front.follow.0")
++        let titles = screen.elements.filter { $0.identifier == "page.header.title" || $0.identifier.hasPrefix("sport.rail.header.") }
++        XCTAssertGreaterThan(titles.count, 1, "the page's title and the sports'")
++        for title in titles { XCTAssertLessThanOrEqual(title.frame.maxX, screen.window.bounds.maxX + 0.5, "ends on screen: \(title)") }
++    }
++
++    /// SportPhoneFrontUITests.testSpoilerFreeSaysSoAndDrawsNoScore.
++    func testASpoilerFreeSportHomeDrawsNoScore() async throws {
++        let screen = try await openSport(spoilerFree: true)
++        try await screen.find(isPad ? "sport.home.liveNow" : "sport.front.follow.0")
++        XCTAssertFalse(screen.exists("sport.front.scores"), "D7: no Scores chip")
++        let scored = screen.words.filter { $0.range(of: "[0-9]+–[0-9]+", options: .regularExpression) != nil }
++        XCTAssertEqual(scored, [], "no score anywhere")
++    }
++
++    /// SportPhoneFrontUITests.testLeaguePagesHideScoresWhenTheAnswerIsSpoilerFree.
++    func testEachLeaguePageHidesItsScoresWhenSpoilerFree() async throws {
++        for (sport, league, shown, hidden) in [
++            ("Australian football", "AFL", "Geelong Cats", ["101", "137.0"]),
++            ("Cricket", "Cricket", "Australia in South Africa", ["294/5", "329"]),
++            ("Golf", "PGA Tour", "Leaderboard", ["-23", "−23"]),
++            ("Combat", "UFC", "Main card", ["R3 2:11"]),
++        ] {
++            let screen = try await openSport(sport, league: league, spoilerFree: true)
++            try await screen.until("\(league)'s content") { screen.says(shown) }
++            if !isPad { XCTAssertEqual(label(screen, "sport.page.scores"), "Scores hidden", league) }
++            let words = screen.elements.flatMap { [$0.label, $0.value] }
++            for token in hidden { XCTAssertEqual(words.filter { $0.contains(token) }, [], "\(league) shows \(token)") }
++            screen.close()
++        }
++    }
++
++    /// SportTouchSkeletonUITests.testEveryIPadSportPageIsOneScreen and SportFitUITests.testTheFormula1PageFitsTheScreen, as
++    /// the device stands, without the drag.
++    func testEveryIPadSportPageEndsOnTheScreen() async throws {
++        try only(.pad)
++        try await bothWays { way in
++            for sport in ["Motorsport", "Australian football", "Cricket", "Combat", "Tennis", "Golf", "Football", "American football"] {
++                let screen = try await openSport(sport)
++                let title = try await screen.find("sport.page.title", sport)
++                try await Task.sleep(for: .milliseconds(300)) // so a part that arrives late is looked at too
++                let bounds = screen.window.bounds
++                XCTAssertGreaterThanOrEqual(title.frame.minX, -0.5, "\(sport): the title starts on screen")
++                try await screen.until("\(sport) \(way): a part is past the foot of the screen") {
++                    screen.elements.allSatisfy {
++                        !$0.identifier.hasPrefix("sport.") || $0.frame.height == 0 || $0.frame.height >= bounds.height
++                            || $0.frame.maxY <= bounds.maxY + 1
++                    }
++                }
++                screen.close()
++            }
++        }
++    }
++}
++#endif
+-- 
+2.43.0
+

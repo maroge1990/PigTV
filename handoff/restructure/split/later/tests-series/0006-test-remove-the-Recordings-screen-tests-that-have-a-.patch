@@ -1,0 +1,696 @@
+From a82c10fb3e5e342c6937e4970eed41f74f525bbe Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:22:11 +0000
+Subject: [PATCH 06/11] test: remove the Recordings screen tests that have a
+ quicker replacement
+
+Each removed test's checks are held by unit tests or a journey that passed on the MacBook and caught its planted fault.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
+---
+ PigTVUITests/RecordingsUITests.swift | 647 ---------------------------
+ TESTING.md                           |   4 +-
+ 2 files changed, 2 insertions(+), 649 deletions(-)
+ delete mode 100644 PigTVUITests/RecordingsUITests.swift
+
+diff --git a/PigTVUITests/RecordingsUITests.swift b/PigTVUITests/RecordingsUITests.swift
+deleted file mode 100644
+index f2563a88..00000000
+--- a/PigTVUITests/RecordingsUITests.swift
++++ /dev/null
+@@ -1,647 +0,0 @@
+-import XCTest
+-
+-#if os(tvOS)
+-// The Recordings tab on the offline fixture (PIGTV_UI_TEST_SCREEN=tab-recordings). 1.17.0 (BRIEF-1.17.0, Mocks 12-18):
+-// the tab is Recordings › Recorded (`RecordedPage`): the header (Recorded / Scheduled N / Recurring N and the filter
+-// pill), Continue watching and the library grid. A press plays by its context (the play choice for a partly watched
+-// one, Watch from start / from live while it records, a group's panel), a hold (a long Select) opens the menu, Delete
+-// and Select several delete at once with one Undo. The fixture's shelf (GuideFixtures.recordings, newest first): 31
+-// Grand Final Replay (recording, nothing to play yet), 26 Weekend Special (scheduled), 30 The Headlines (10 of 30 min
+-// watched), 24 AFL: Collingwood v Carlton (not started), 29 Feature Film (partly watched), 28 Documentary (watched), 27
+-// Classic Replay (not started); 25 Late Movie failed and is not on it. Extra rows come in PIGTV_UI_TEST_RECORDINGS_JSON.
+-final class RecordingsUITests: XCTestCase {
+-    private func focused(_ app: XCUIApplication) -> XCUIElement {
+-        // Focus can be between two targets for a moment while it moves: wait for it to land.
+-        let match = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+-        _ = match.waitForExistence(timeout: 2)
+-        return match
+-    }
+-
+-    private func attach(_ app: XCUIApplication, _ name: String) {
+-        let shot = XCTAttachment(screenshot: app.screenshot())
+-        shot.name = name
+-        shot.lifetime = .keepAlways
+-        add(shot)
+-    }
+-
+-    // MARK: Recorded (1.17.0) helpers
+-
+-    /// The Recorded page on the fixture, with `rows` (the server's `GET /api/recordings` rows) added.
+-    private func launchRecorded(rows: [[String: Any]] = [], state: String? = nil) throws -> XCUIApplication {
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "tab-recordings"
+-        app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
+-        if !rows.isEmpty {
+-            app.launchEnvironment["PIGTV_UI_TEST_RECORDINGS_JSON"] = try JSONSerialization.data(withJSONObject: rows).base64EncodedString()
+-        }
+-        if let state { app.launchEnvironment["PIGTV_UI_TEST_RECORDINGS_STATE"] = state }
+-        app.launch()
+-        XCTAssertTrue(app.descendants(matching: .any)["recorded"].waitForExistence(timeout: 15), "the Recorded page")
+-        return app
+-    }
+-
+-    /// Two parts of one game (one `gameId`): one library card, an event, whose panel lists Qualifying and Race.
+-    private static let eventKey = "uitest:f1:1"
+-    private static func eventRows() -> [[String: Any]] {
+-        let now = Date().timeIntervalSince1970 * 1000, hour = 3_600_000.0
+-        return [
+-            ["id": 960, "title": "F1: Test Grand Prix · Qualifying", "channel_name": "Sky Sports F1", "status": "completed",
+-             "started_at": now - 50 * hour, "duration_sec": 5400, "gameId": eventKey],
+-            ["id": 961, "title": "F1: Test Grand Prix · Race", "channel_name": "Sky Sports F1", "status": "completed",
+-             "started_at": now - 48 * hour, "duration_sec": 7200, "gameId": eventKey],
+-        ]
+-    }
+-
+-    /// A recording being made that can be played from its start (`watch_live`).
+-    private static func liveRow() -> [[String: Any]] {
+-        let now = Date().timeIntervalSince1970 * 1000
+-        return [["id": 950, "title": "Evening News Live", "channel_name": "ABC TV", "status": "recording",
+-                 "started_at": now - 0.3 * 3_600_000, "duration_sec": 1080, "watch_live": true]]
+-    }
+-
+-    private func card(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.buttons["recorded.card.\(id)"] }
+-
+-    /// Anything of the Recorded page, its pop-ups and panels, and the Undo toast (not the tab bar).
+-    private static func onPage(_ id: String) -> Bool {
+-        id.hasPrefix("recorded") || id.hasPrefix("recordings.section") || id.hasPrefix("undo.toast")
+-    }
+-
+-    /// Moves focus onto `target` with the remote, steering by the frames (up or down a column first, then along the row).
+-    /// From the tab bar it goes down first (left and right there would change the tab).
+-    private func walk(_ app: XCUIApplication, to target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+-        XCTAssertTrue(target.waitForExistence(timeout: 10), "no \(target.identifier)", file: file, line: line)
+-        var last = "", verticalStuck = false
+-        for _ in 0..<30 where !target.hasFocus {
+-            let at = focused(app)
+-            // A press up or down that moved nothing (a short last row has no card under this one): go along first.
+-            verticalStuck = !verticalStuck && !last.isEmpty && at.identifier == last
+-            last = at.identifier
+-            if !at.exists || !Self.onPage(at.identifier) {
+-                XCUIRemote.shared.press(.down)
+-            } else {
+-                let a = at.frame, b = target.frame
+-                if abs(a.midY - b.midY) > max(30, b.height / 2), !verticalStuck {
+-                    XCUIRemote.shared.press(a.midY < b.midY ? .down : .up)
+-                } else {
+-                    XCUIRemote.shared.press(a.midX < b.midX ? .right : .left)
+-                }
+-            }
+-            for _ in 0..<10 where !target.hasFocus { Thread.sleep(forTimeInterval: 0.1) }
+-        }
+-        XCTAssertTrue(target.hasFocus, "focus on \(target.identifier): \(focused(app).identifier)", file: file, line: line)
+-    }
+-
+-    /// Focus onto the button and Select.
+-    private func pick(_ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line) {
+-        walk(app, to: app.buttons[id], file: file, line: line)
+-        XCUIRemote.shared.press(.select)
+-    }
+-
+-    /// A hold on the card (a long Select, past the 0.5 s hold) opens its menu.
+-    @discardableResult
+-    private func hold(_ app: XCUIApplication, _ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+-        walk(app, to: target, file: file, line: line)
+-        XCUIRemote.shared.press(.select, forDuration: 1.5)
+-        let menu = app.descendants(matching: .any)["recorded.hold"]
+-        XCTAssertTrue(menu.waitForExistence(timeout: 5), "a hold on \(target.identifier) opened no menu", file: file, line: line)
+-        return menu
+-    }
+-
+-    /// The Undo toast's button, once it has focus (the TV gives it focus when it appears).
+-    private func undoWithFocus(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+-        let undo = app.buttons["undo.toast.undo"]
+-        XCTAssertTrue(undo.waitForExistence(timeout: 5), "no Undo toast", file: file, line: line)
+-        // CI's runner is slow: the focus engine first leaves the removed card, then the toast claims focus.
+-        for _ in 0..<50 where !undo.hasFocus { Thread.sleep(forTimeInterval: 0.1) }
+-        XCTAssertTrue(undo.hasFocus, "the toast's Undo has focus", file: file, line: line)
+-        return undo
+-    }
+-
+-    // MARK: Recorded (1.17.0)
+-
+-    /// The cards are reachable with the remote: down from the tab bar into Continue watching and the library.
+-    /// (Before 1.17.0: the hero banner and Latest's poster rows.)
+-    @MainActor
+-    func testPosterGridIsReachableWithTheRemote() throws {
+-        let app = try launchRecorded()
+-        XCTAssertTrue(card(app, "l:r:24").waitForExistence(timeout: 10), "no library card")
+-        attach(app, "recordings-initial")
+-        var seen = Set<String>()
+-        for _ in 0..<8 {
+-            XCUIRemote.shared.press(.down)
+-            seen.insert(focused(app).identifier)
+-        }
+-        attach(app, "recordings-after-down")
+-        XCTAssertTrue(seen.contains { $0.hasPrefix("recorded.card.") }, "focus never reached a card: \(seen)")
+-        XCUIRemote.shared.press(.right)
+-        XCTAssertTrue(focused(app).identifier.hasPrefix("recorded.card."), "right from a card: \(focused(app).identifier)")
+-    }
+-
+-    /// Mock 12: the header (Recorded / Scheduled N / Recurring N, "All · Filter"), Continue watching (The Headlines
+-    /// first, partly watched, newest first) above the library and its counts line; the failed recording is not on the
+-    /// page. The Scheduled pill opens Scheduled. (Before 1.17.0: the featured recording, Latest and Coming up's All ›.)
+-    @MainActor
+-    func testRecordedPageHeaderContinueLibraryAndScheduledPill() throws {
+-        let app = try launchRecorded()
+-        let any = app.descendants(matching: .any)
+-        XCTAssertFalse(any["recordings.featured"].exists, "no banner")
+-        XCTAssertTrue(app.buttons["recordings.section.recorded"].waitForExistence(timeout: 10), "the Recorded pill")
+-        XCTAssertTrue(app.buttons["recordings.section.scheduled"].label.hasPrefix("Scheduled"), app.buttons["recordings.section.scheduled"].label)
+-        XCTAssertTrue(app.buttons["recordings.section.recurring"].label.hasPrefix("Recurring"), app.buttons["recordings.section.recurring"].label)
+-        XCTAssertEqual(app.buttons["recorded.filter"].label, "All · Filter")
+-        let continueRow = any["recorded.continue"], library = any["recorded.library"]
+-        XCTAssertTrue(continueRow.exists && library.exists, "Continue watching and the library")
+-        XCTAssertLessThan(continueRow.frame.minY, library.frame.minY, "Continue watching above the library")
+-        let first = continueRow.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'recorded.card.c:'")).firstMatch
+-        XCTAssertEqual(first.identifier, "recorded.card.c:r:30", "The Headlines (the newest partly watched) first")
+-        XCTAssertTrue(card(app, "c:r:29").exists, "the other partly watched recording")
+-        XCTAssertFalse(card(app, "c:r:24").exists, "a recording not started is not in Continue watching")
+-        XCTAssertTrue(card(app, "l:r:30").exists, "a Continue watching recording is in the library too")
+-        let counts = any["recorded.counts"].label
+-        XCTAssertTrue(counts.hasPrefix("Newest first · ") && counts.contains("titles") && counts.contains("recordings"), counts)
+-        XCTAssertFalse(card(app, "l:r:25").exists, "a failed recording is not on the tab")
+-        attach(app, "recorded-page")
+-        pick(app, "recordings.section.scheduled")
+-        // 1.18.0 (Mock 20): the pill shows Scheduled in the page's own place (no page pushed, no card).
+-        XCTAssertTrue(any["scheduled.section"].waitForExistence(timeout: 5), "the Scheduled pill did not show Scheduled")
+-        XCTAssertTrue(app.buttons["scheduled.row.90"].waitForExistence(timeout: 5), "the series booking")
+-        XCTAssertTrue(app.buttons["recordings.section.scheduled"].isSelected, "the Scheduled pill is the selected one")
+-        XCTAssertFalse(app.buttons["recorded.filter"].exists, "the filter is Recorded's alone")
+-        attach(app, "recordings-scheduled")
+-    }
+-
+-    /// 1.17.0 (item 9): with nothing recorded the header stays (the Scheduled pill reaches what is scheduled), the empty
+-    /// page is under it without its hint line, and there is no filter pill. (Before: #311's Coming up strip under the
+-    /// empty message; the page has no Coming up any more.)
+-    @MainActor
+-    func testNothingRecordedShowsTheEmptyPageUnderTheHeader() throws {
+-        let app = try launchRecorded(state: "no-recordings")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["recordings.empty"].waitForExistence(timeout: 10), "no empty state")
+-        XCTAssertTrue(app.buttons["recordings.section.scheduled"].exists, "the section pills stay")
+-        XCTAssertFalse(app.buttons["recorded.filter"].exists, "no filter with nothing to filter")
+-        XCTAssertFalse(any["recorded.library"].exists, "no library")
+-        XCTAssertFalse(any["recordings.comingUp"].exists, "no Coming up strip")
+-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Record a programme from the TV Guide'")).firstMatch.exists,
+-                       "item 9: no hint line on the TV")
+-        XCTAssertTrue(any["recordings.empty"].frame.minY > app.buttons["recordings.section.scheduled"].frame.maxY, "under the header")
+-        attach(app, "recordings-empty")
+-    }
+-
+-    // MARK: Scheduled and Recurring (1.18.0, Mocks 20-22)
+-
+-    /// The Recordings tab opened on `section` (scheduled or recurring), with `schedules` (PIGTV_UI_TEST_SCHEDULES:
+-    /// "team" adds the Collingwood rule's booking 94 tomorrow, "none" leaves nothing) and the clash fixture if asked.
+-    private func launchSection(_ section: String, schedules: String? = nil, clash: Bool = false) -> XCUIApplication {
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "tab-recordings"
+-        app.launchEnvironment["PIGTV_UI_TEST_RECORDINGS_SECTION"] = section
+-        app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
+-        if let schedules { app.launchEnvironment["PIGTV_UI_TEST_SCHEDULES"] = schedules }
+-        if clash { app.launchEnvironment["PIGTV_UI_TEST_CLASH"] = "1" }
+-        app.launch()
+-        XCTAssertTrue(app.descendants(matching: .any)["\(section).section"].waitForExistence(timeout: 15), "the \(section) section")
+-        return app
+-    }
+-
+-    /// The number on a section pill ("Scheduled 2" → 2).
+-    private func count(_ app: XCUIApplication, _ section: String) -> Int? {
+-        app.buttons["recordings.section.\(section)"].label.split(separator: " ").last.flatMap { Int($0) }
+-    }
+-
+-    /// The row's pop-up: focus onto the row, Select, and the pop-up is up.
+-    @discardableResult
+-    private func open(_ app: XCUIApplication, row: String, popUp: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+-        pick(app, row, file: file, line: line)
+-        let card = app.descendants(matching: .any)[popUp]
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "\(row) opened no pop-up", file: file, line: line)
+-        return card
+-    }
+-
+-    /// Mock 20: bookings under day headings in start order, each saying what scheduled it; no Manage buttons.
+-    @MainActor
+-    func testScheduledListsBookingsUnderDayHeadingsWithWhoScheduledThem() throws {
+-        let app = launchSection("scheduled", schedules: "team")
+-        let any = app.descendants(matching: .any)
+-        let series = app.buttons["scheduled.row.90"], team = app.buttons["scheduled.row.94"]
+-        XCTAssertTrue(series.waitForExistence(timeout: 10) && team.exists, "both bookings")
+-        XCTAssertTrue(series.label.contains("Series · New episodes"), series.label)
+-        XCTAssertTrue(team.label.contains("Team · Collingwood"), team.label)
+-        XCTAssertLessThan(series.frame.minY, team.frame.minY, "in start order")
+-        let days = any.matching(NSPredicate(format: "identifier BEGINSWITH 'scheduled.day.'"))
+-        XCTAssertGreaterThanOrEqual(days.count, 1, "day headings")
+-        XCTAssertTrue(any.matching(NSPredicate(format: "label == 'Tomorrow'")).firstMatch.exists, "tomorrow's heading")
+-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Manage'")).firstMatch.exists, "no Manage buttons")
+-        XCTAssertFalse(app.buttons["scheduled.row.91"].exists, "a failed booking is not scheduled")
+-        XCTAssertEqual(count(app, "scheduled"), 2)
+-        attach(app, "1180-scheduled")
+-    }
+-
+-    /// Mock 21: Skip this game acts at once (no confirmation), the Undo toast takes focus, the count drops; Undo brings
+-    /// the booking back with its count.
+-    @MainActor
+-    func testSkippingATeamBookingActsAtOnceAndUndoBringsItBack() throws {
+-        let app = launchSection("scheduled", schedules: "team")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(app.buttons["scheduled.row.94"].waitForExistence(timeout: 10))
+-        open(app, row: "scheduled.row.94", popUp: "scheduled.options")
+-        let skip = app.buttons["scheduled.option.skip"]
+-        XCTAssertEqual(skip.label, "Skip this game")
+-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'scheduled.option.'")).count, 1, "one action")
+-        attach(app, "1180-booking-options")
+-        for _ in 0..<20 where !skip.hasFocus { Thread.sleep(forTimeInterval: 0.1) }
+-        XCTAssertTrue(skip.hasFocus, "the pop-up's one action has focus")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(any["undo.toast"].waitForExistence(timeout: 3), "no Undo toast")
+-        XCTAssertFalse(app.alerts.firstMatch.exists, "it asked first")
+-        XCTAssertTrue(any["undo.toast"].label.contains("AFL: Collingwood v Carlton skipped") ||
+-                      any.matching(NSPredicate(format: "label CONTAINS 'Collingwood v Carlton skipped'")).firstMatch.exists, "the toast's words")
+-        XCTAssertTrue(app.buttons["scheduled.row.94"].waitForNonExistence(timeout: 3), "the booking did not go at once")
+-        XCTAssertEqual(count(app, "scheduled"), 1, "the count drops")
+-        _ = undoWithFocus(app)
+-        attach(app, "1180-skip-undo")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(app.buttons["scheduled.row.94"].waitForExistence(timeout: 3), "Undo did not bring the booking back")
+-        XCTAssertEqual(count(app, "scheduled"), 2, "and its count")
+-    }
+-
+-    /// Mock 21: a one-off offers Cancel recording; once the toast has gone, focus is on the row that was next to it.
+-    @MainActor
+-    func testCancellingAOneOffMovesFocusToTheNextRow() throws {
+-        let app = launchSection("scheduled", schedules: "team", clash: true)
+-        XCTAssertTrue(app.buttons["scheduled.row.92"].waitForExistence(timeout: 10))
+-        // The rows in their order on screen: focus goes to the one after 92, else the one before.
+-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'scheduled.row.'")).allElementsBoundByIndex
+-            .sorted { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }.map(\.identifier)
+-        let index = try XCTUnwrap(rows.firstIndex(of: "scheduled.row.92"))
+-        let expected = try XCTUnwrap(index + 1 < rows.count ? rows[index + 1] : index > 0 ? rows[index - 1] : nil, "\(rows)")
+-        open(app, row: "scheduled.row.92", popUp: "scheduled.options")
+-        let cancel = app.buttons["scheduled.option.cancel"]
+-        XCTAssertEqual(cancel.label, "Cancel recording")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(app.buttons["scheduled.row.92"].waitForNonExistence(timeout: 3), "the booking did not go")
+-        // Mac gate (Codex check of 660): the toast takes focus; it holds the request back for 10 s, then goes with no
+-        // press; focus comes back to the next row, never the tab bar.
+-        _ = undoWithFocus(app)
+-        XCTAssertTrue(app.descendants(matching: .any)["undo.toast"].waitForNonExistence(timeout: 15), "the toast stayed")
+-        XCTAssertTrue(waitUntil(3) { app.buttons[expected].hasFocus }, "focus after removal: \(focused(app).identifier), not \(expected)")
+-    }
+-
+-    /// Mark (SPEC Q4, 18 Dec): Stop on a recording in progress asks first ("Stop recording X?", Stop recording / Keep
+-    /// recording); Keep recording (or Menu) changes nothing; once answered it stops at once, with no Undo toast.
+-    @MainActor
+-    func testStoppingARecordingInProgressAsksFirst() throws {
+-        let app = launchSection("scheduled", schedules: "recording")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(app.buttons["scheduled.row.95"].waitForExistence(timeout: 10))
+-        open(app, row: "scheduled.row.95", popUp: "scheduled.options")
+-        let stop = app.buttons["scheduled.option.stop"]
+-        XCTAssertEqual(stop.label, "Stop recording")
+-        for _ in 0..<20 where !stop.hasFocus { Thread.sleep(forTimeInterval: 0.1) }
+-        XCUIRemote.shared.press(.select)
+-        let question = any["scheduled.stop.question"]
+-        XCTAssertTrue(question.waitForExistence(timeout: 3), "it asks first")
+-        XCTAssertTrue(question.label.contains("Stop recording Evening News?"), question.label)
+-        XCTAssertTrue(app.buttons["scheduled.stop.keep"].exists, "Keep recording")
+-        let confirm = app.buttons["scheduled.stop.confirm"]
+-        for _ in 0..<20 where !confirm.hasFocus { Thread.sleep(forTimeInterval: 0.1) }
+-        XCTAssertTrue(confirm.hasFocus, "Stop recording has focus")
+-        XCTAssertFalse(any["undo.toast"].exists, "nothing done yet")
+-        attach(app, "1180-stop-question")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(any["scheduled.options"].waitForNonExistence(timeout: 5), "Menu keeps it recording")
+-        XCTAssertTrue(app.buttons["scheduled.row.95"].exists)
+-        XCTAssertFalse(any["undo.toast"].exists)
+-        let cancels = any["fixture.cancels"]
+-        XCTAssertEqual(cancels.label, "none", "asking and Back sent nothing")
+-        open(app, row: "scheduled.row.95", popUp: "scheduled.options")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+-        for _ in 0..<20 where !confirm.hasFocus { Thread.sleep(forTimeInterval: 0.1) }
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(any["scheduled.options"].waitForNonExistence(timeout: 5), "answered: the pop-up goes")
+-        XCTAssertFalse(any["undo.toast"].waitForExistence(timeout: 2), "stopped at once, no Undo")
+-        XCTAssertEqual(cancels.label, "95", "exactly one cancel, of this booking")
+-        XCTAssertTrue(app.buttons["scheduled.row.95"].waitForNonExistence(timeout: 3), "and it goes")
+-    }
+-
+-    /// Mock 20 / #12 (D-42): a booking that loses its clash still says so, and its press still reaches "Record this one
+-    /// instead", which asks first (PIGTV_UI_TEST_CLASH=1: 92 wins, 93 loses).
+-    @MainActor
+-    func testALosingBookingStillOffersRecordThisOneInstead() throws {
+-        let app = launchSection("scheduled", clash: true)
+-        let loser = app.buttons["scheduled.row.93"]
+-        XCTAssertTrue(loser.waitForExistence(timeout: 10))
+-        XCTAssertTrue(loser.label.contains("Clashes with \u{201C}Evening Match\u{201D}, which was scheduled first."), loser.label)
+-        XCTAssertTrue(app.buttons["scheduled.row.92"].label.contains("this one records; Late Movie waits"), app.buttons["scheduled.row.92"].label)
+-        open(app, row: "scheduled.row.93", popUp: "scheduled.options")
+-        XCTAssertTrue(app.buttons["scheduled.option.cancel"].exists, "the pop-up's own action")
+-        let choose = app.buttons["scheduled.option.chooseInstead"]
+-        XCTAssertTrue(choose.exists, "Record this one instead")
+-        attach(app, "1180-clash-options")
+-        walk(app, to: choose)
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(app.buttons["Record this one"].waitForExistence(timeout: 5), "the choice is confirmed first")
+-        XCTAssertTrue(app.alerts["Record Late Movie instead?"].exists || app.descendants(matching: .any)["Record Late Movie instead?"].exists)
+-        attach(app, "1180-clash-confirm")
+-    }
+-
+-    /// Mock 22: Recurring groups the rules (Sports teams, TV series) with their coverage and next recording; a rule
+-    /// that is off is not listed; no Manage buttons.
+-    @MainActor
+-    func testRecurringGroupsTheRulesWithCoverageAndNextRecording() throws {
+-        let app = launchSection("recurring", schedules: "team")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(app.buttons["recurring.row.8"].waitForExistence(timeout: 10), "the team rule")
+-        XCTAssertTrue(app.buttons["recurring.row.7"].exists, "the series rule")
+-        XCTAssertFalse(app.buttons["recurring.row.9"].exists, "a rule that is off is not recurring")
+-        XCTAssertTrue(any["recurring.group.teams"].exists && any["recurring.group.series"].exists, "both groups")
+-        XCTAssertLessThan(any["recurring.group.teams"].frame.minY, any["recurring.group.series"].frame.minY, "Sports teams first")
+-        XCTAssertTrue(app.buttons["recurring.row.8"].label.contains("Your Australian Football competitions"), app.buttons["recurring.row.8"].label)
+-        XCTAssertFalse(app.buttons["recurring.row.8"].label.contains("All competitions"))
+-        XCTAssertTrue(app.buttons["recurring.row.7"].label.contains("New episodes"), app.buttons["recurring.row.7"].label)
+-        XCTAssertTrue(app.buttons["recurring.row.8"].label.contains("Tomorrow"), "the next recording")
+-        XCTAssertEqual(count(app, "recurring"), 2)
+-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Manage'")).firstMatch.exists, "no Manage buttons")
+-        attach(app, "1180-recurring")
+-    }
+-
+-    /// Mock 22: Stop recording acts at once with an Undo toast (no Keep, no confirmation); the count drops and the
+-    /// rule's bookings go with it; Undo brings both back.
+-    @MainActor
+-    func testStoppingARuleActsAtOnceAndUndoBringsItBack() throws {
+-        let app = launchSection("recurring", schedules: "team")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(app.buttons["recurring.row.8"].waitForExistence(timeout: 10))
+-        open(app, row: "recurring.row.8", popUp: "recurring.options")
+-        let stop = app.buttons["recurring.option.stop"]
+-        XCTAssertEqual(stop.label, "Stop recording Collingwood games")
+-        XCTAssertFalse(app.buttons["Keep"].exists, "no Keep button")
+-        attach(app, "1180-rule-options")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(any["undo.toast"].waitForExistence(timeout: 3), "no Undo toast")
+-        XCTAssertFalse(app.alerts.firstMatch.exists, "it asked first")
+-        XCTAssertTrue(any.matching(NSPredicate(format: "label CONTAINS 'Stopped recording Collingwood games'")).firstMatch.exists, "the toast's words")
+-        XCTAssertTrue(app.buttons["recurring.row.8"].waitForNonExistence(timeout: 3), "the rule did not go at once")
+-        XCTAssertEqual(count(app, "recurring"), 1)
+-        XCTAssertEqual(count(app, "scheduled"), 1, "its booking (94) goes with it")
+-        _ = undoWithFocus(app)
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(app.buttons["recurring.row.8"].waitForExistence(timeout: 3), "Undo did not bring the rule back")
+-        // Mac gate (Codex check of 660): focus goes to the rule Undo brought back, not the tab bar.
+-        XCTAssertTrue(waitUntil(3) { app.buttons["recurring.row.8"].hasFocus }, "focus after Undo: \(focused(app).identifier)")
+-        XCTAssertEqual(count(app, "recurring"), 2)
+-        XCTAssertEqual(count(app, "scheduled"), 2)
+-    }
+-
+-    /// Item 4: the empty sections are words only.
+-    @MainActor
+-    func testEmptySectionsAreWordsOnly() throws {
+-        let app = launchSection("scheduled", schedules: "none")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["scheduled.empty"].waitForExistence(timeout: 10))
+-        XCTAssertEqual(any["scheduled.empty"].label, "Nothing scheduled")
+-        XCTAssertEqual(count(app, "scheduled"), 0)
+-        XCTAssertFalse(app.buttons["Open the TV Guide"].exists, "no button")
+-        attach(app, "1180-scheduled-empty")
+-        pick(app, "recordings.section.recurring")
+-        XCTAssertTrue(any["recurring.empty"].waitForExistence(timeout: 5))
+-        XCTAssertEqual(any["recurring.empty"].label, "No recurring recordings")
+-        attach(app, "1180-recurring-empty")
+-    }
+-
+-    /// D-44 (Apple 121, R5-View), 1.17.0: a card with nothing to play yet (31, recording without a start to play from)
+-    /// opens View recording on the tab's own stack; Menu goes back to the page, focus on the card. (Before 1.17.0 any
+-    /// card opened it, with Watch · Watched · Delete one width; a finished card now plays, so that check went with it.)
+-    @MainActor
+-    func testACardOpensViewRecordingAndMenuGoesBack() throws {
+-        let app = try launchRecorded()
+-        let target = card(app, "l:r:31")
+-        walk(app, to: target)
+-        XCUIRemote.shared.press(.select)
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["recording.facts"].waitForExistence(timeout: 5), "View recording did not open")
+-        attach(app, "recording-view")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(any["recorded"].waitForExistence(timeout: 5), "Menu did not go back to the tab")
+-        XCTAssertTrue(waitUntil(5) { target.hasFocus }, "focus is not back on the card: \(focused(app).identifier)")
+-    }
+-
+-    /// Item 3, Mock 14: a press on a partly watched card opens the play choice with Resume focused ("Resume from …") and
+-    /// Start again; Back closes it and focus is on the card again. (Replaces 1.5.0's banner Watch test.)
+-    @MainActor
+-    func testPressingAPartlyWatchedCardAsksWithResumeFocused() throws {
+-        let app = try launchRecorded()
+-        let target = card(app, "c:r:30")
+-        walk(app, to: target)
+-        XCUIRemote.shared.press(.select)
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["recorded.choice"].waitForExistence(timeout: 5), "a press on a partly watched card did not ask")
+-        let resume = app.buttons["recorded.choice.resume"]
+-        XCTAssertTrue(resume.exists && app.buttons["recorded.choice.startAgain"].exists, "Resume and Start again")
+-        XCTAssertFalse(app.buttons["recorded.choice.watchFromLive"].exists, "no live row on a finished recording")
+-        XCTAssertTrue(resume.label.hasPrefix("Resume from "), resume.label)
+-        XCTAssertTrue(waitUntil { resume.hasFocus }, "Resume is not focused: \(focused(app).identifier)")
+-        attach(app, "recorded-choice")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(any["recorded.choice"].waitForNonExistence(timeout: 5), "Back did not close the choice")
+-        XCTAssertTrue(waitUntil(5) { target.hasFocus }, "focus did not go back to the card: \(focused(app).identifier)")
+-    }
+-
+-    /// Item 3, Mock 14: a recording still being made that plays from its start asks Watch from start (focused) or Watch
+-    /// from live.
+-    @MainActor
+-    func testPressingARecordingBeingMadeOffersWatchFromStartOrLive() throws {
+-        let app = try launchRecorded(rows: Self.liveRow())
+-        walk(app, to: card(app, "l:r:950"))
+-        XCUIRemote.shared.press(.select)
+-        let start = app.buttons["recorded.choice.watchFromStart"]
+-        XCTAssertTrue(start.waitForExistence(timeout: 5), "no Watch from start")
+-        XCTAssertTrue(app.buttons["recorded.choice.watchFromLive"].exists, "Watch from live")
+-        XCTAssertFalse(app.buttons["recorded.choice.resume"].exists, "no Resume while it records")
+-        XCTAssertTrue(waitUntil { start.hasFocus }, "Watch from start is not focused: \(focused(app).identifier)")
+-        attach(app, "recorded-choice-live")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(app.descendants(matching: .any)["recorded.choice"].waitForNonExistence(timeout: 5), "Back closes it")
+-    }
+-
+-    /// Item 6, Mock 17: a hold opens the menu: Start again, Watched (Unwatched once watched), Delete, Select several (no
+-    /// download row on the TV). Watched marks it watched, so it leaves Continue watching.
+-    @MainActor
+-    func testHoldOpensTheMenuAndWatchedLeavesContinueWatching() throws {
+-        let app = try launchRecorded()
+-        let any = app.descendants(matching: .any)
+-        // A watched one offers Unwatched.
+-        hold(app, card(app, "l:r:28"))
+-        XCTAssertTrue(app.buttons["recorded.hold.unwatched"].exists, "a watched recording offers Unwatched")
+-        XCTAssertFalse(app.buttons["recorded.hold.watched"].exists)
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(any["recorded.hold"].waitForNonExistence(timeout: 5), "Back closes the menu")
+-        // A partly watched one.
+-        let target = card(app, "c:r:30")
+-        hold(app, target)
+-        for id in ["startAgain", "watched", "delete", "selectSeveral"] {
+-            XCTAssertTrue(app.buttons["recorded.hold.\(id)"].exists, "the menu has \(id)")
+-        }
+-        XCTAssertFalse(app.buttons["recorded.hold.unwatched"].exists)
+-        XCTAssertFalse(app.buttons["recorded.hold.download"].exists, "no download on the TV")
+-        XCTAssertTrue(waitUntil { app.buttons["recorded.hold.startAgain"].hasFocus }, "the first row is focused")
+-        attach(app, "recorded-hold")
+-        pick(app, "recorded.hold.watched")
+-        XCTAssertTrue(any["recorded.hold"].waitForNonExistence(timeout: 5), "the menu closes")
+-        XCTAssertTrue(target.waitForNonExistence(timeout: 5), "a recording marked watched stays in Continue watching")
+-        XCTAssertTrue(card(app, "l:r:30").exists, "it stays in the library")
+-    }
+-
+-    /// Item 6: Delete deletes at once (no question), the Undo toast takes focus, and Undo brings the card back.
+-    @MainActor
+-    func testHoldDeleteActsAtOnceAndUndoBringsItBack() throws {
+-        let app = try launchRecorded()
+-        let any = app.descendants(matching: .any)
+-        let target = card(app, "l:r:24")
+-        hold(app, target)
+-        pick(app, "recorded.hold.delete")
+-        XCTAssertTrue(any["undo.toast"].waitForExistence(timeout: 5), "no Undo toast")
+-        XCTAssertFalse(app.alerts.firstMatch.exists, "it asked first")
+-        XCTAssertTrue(target.waitForNonExistence(timeout: 3), "the card did not go at once")
+-        let undo = undoWithFocus(app)
+-        XCTAssertTrue(undo.label.contains("AFL: Collingwood v Carlton"), undo.label)
+-        attach(app, "recorded-delete-undo")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(target.waitForExistence(timeout: 3), "Undo did not bring the card back")
+-        XCTAssertTrue(any["undo.toast"].waitForNonExistence(timeout: 3), "the toast stays after Undo")
+-    }
+-
+-    /// Item 8 (default in the brief): after a delete focus goes to the next card (24 → 29, the next in the library's
+-    /// order), else the previous one. The Undo toast also takes focus when it appears, so the next card is either focused
+-    /// at once or once the toast has gone (10 s).
+-    @MainActor
+-    func testFocusGoesToTheNextCardAfterADelete() throws {
+-        let app = try launchRecorded()
+-        let any = app.descendants(matching: .any)
+-        let target = card(app, "l:r:24"), next = card(app, "l:r:29")
+-        XCTAssertTrue(next.waitForExistence(timeout: 10), "no next card")
+-        hold(app, target)
+-        pick(app, "recorded.hold.delete")
+-        XCTAssertTrue(target.waitForNonExistence(timeout: 3), "the card did not go")
+-        // Mac gate (Codex check of 660): the toast takes focus; when it goes, with no press, focus is on the next card.
+-        _ = undoWithFocus(app)
+-        XCTAssertTrue(any["undo.toast"].waitForNonExistence(timeout: 14), "the toast never went")
+-        let reached = waitUntil(3) { next.hasFocus }
+-        attach(app, "recorded-focus-after-delete")
+-        XCTAssertTrue(reached, "focus is not on the next card: \(focused(app).identifier)")
+-    }
+-
+-    /// Item 7, Mock 18: Select several from the hold menu chooses that card ("1 selected"); a press chooses another
+-    /// ("2 selected", "Delete 2"); Delete 2 deletes both at once with one toast ("2 recordings deleted") whose Undo brings
+-    /// both back.
+-    @MainActor
+-    func testSelectSeveralDeletesTwoWithOneUndo() throws {
+-        let app = try launchRecorded()
+-        let any = app.descendants(matching: .any)
+-        let first = card(app, "l:r:24"), second = card(app, "l:r:29")
+-        hold(app, first)
+-        pick(app, "recorded.hold.selectSeveral")
+-        let heading = any["recorded.selected"]
+-        XCTAssertTrue(heading.waitForExistence(timeout: 5), "no select mode")
+-        XCTAssertEqual(heading.label, "1 selected")
+-        XCTAssertTrue(first.isSelected || first.label.hasSuffix("Selected"), "the held card is chosen: \(first.label)")
+-        XCTAssertTrue(app.buttons["recorded.select.cancel"].exists, "Cancel")
+-        XCTAssertFalse(app.buttons["recorded.filter"].exists, "no filter pill while selecting")
+-        Thread.sleep(forTimeInterval: 1.6) // past the hold's release window (RecordedRules.HoldGate)
+-        walk(app, to: second)
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(waitUntil { heading.label == "2 selected" }, "a press did not choose the second card: \(heading.label)")
+-        let delete = app.buttons["recorded.select.delete"]
+-        XCTAssertEqual(delete.label, "Delete 2")
+-        attach(app, "recorded-select-several")
+-        pick(app, "recorded.select.delete")
+-        let undo = undoWithFocus(app)
+-        XCTAssertTrue(undo.label.contains("2 recordings deleted"), undo.label)
+-        XCTAssertFalse(app.alerts.firstMatch.exists, "it asked first")
+-        XCTAssertFalse(first.exists || second.exists, "both cards go at once")
+-        XCTAssertFalse(heading.exists, "select mode ends")
+-        attach(app, "recorded-select-several-undo")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(first.waitForExistence(timeout: 3) && second.waitForExistence(timeout: 3), "Undo did not bring both back")
+-    }
+-
+-    /// Items 4, 5, Mock 13: two parts of one game are one library card; a press opens its panel at the right with one row
+-    /// per part (Qualifying, Race, oldest first); Back closes it.
+-    @MainActor
+-    func testAGroupCardOpensItsPanelWithItsParts() throws {
+-        let app = try launchRecorded(rows: Self.eventRows())
+-        let any = app.descendants(matching: .any)
+-        let group = card(app, "l:e:g:\(Self.eventKey)")
+-        XCTAssertTrue(group.waitForExistence(timeout: 10), "the two parts are not one card")
+-        XCTAssertFalse(card(app, "l:r:960").exists || card(app, "l:r:961").exists, "a part has a card of its own")
+-        XCTAssertTrue(group.label.contains("2 parts"), group.label)
+-        walk(app, to: group)
+-        XCUIRemote.shared.press(.select)
+-        let panel = any["recorded.panel"]
+-        XCTAssertTrue(panel.waitForExistence(timeout: 5), "no panel")
+-        let qualifying = app.buttons["recorded.panel.part.0"], race = app.buttons["recorded.panel.part.1"]
+-        XCTAssertTrue(qualifying.exists && race.exists, "a row per part")
+-        XCTAssertFalse(app.buttons["recorded.panel.part.2"].exists, "two parts only")
+-        XCTAssertTrue(qualifying.label.hasPrefix("Qualifying"), qualifying.label)
+-        XCTAssertTrue(race.label.hasPrefix("Race"), race.label)
+-        XCTAssertGreaterThan(panel.frame.midX, app.windows.firstMatch.frame.midX, "the panel is at the right")
+-        XCTAssertTrue(waitUntil { qualifying.hasFocus }, "focus is not in the panel: \(focused(app).identifier)")
+-        attach(app, "recorded-group-panel")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "Back did not close the panel")
+-    }
+-
+-    /// Mock 16: the filter pill opens the filter panel; Watch status › Unwatched applies at once (no Show button): the
+-    /// library keeps the unwatched cards, the counts line says "matches" and the pill names the choice. Reset filters
+-    /// puts it back to All.
+-    @MainActor
+-    func testTheFilterAppliesLiveAndResetFiltersClearsIt() throws {
+-        let app = try launchRecorded()
+-        let any = app.descendants(matching: .any)
+-        let pill = app.buttons["recorded.filter"]
+-        XCTAssertTrue(pill.waitForExistence(timeout: 10))
+-        XCTAssertEqual(pill.label, "All · Filter")
+-        pick(app, "recorded.filter")
+-        let panel = any["recorded.filter.panel"]
+-        XCTAssertTrue(panel.waitForExistence(timeout: 5), "no filter panel")
+-        XCTAssertTrue(any["recorded.filter.matches"].label.hasPrefix("Library · "), any["recorded.filter.matches"].label)
+-        for row in ["content", "watch", "sort"] {
+-            XCTAssertTrue(app.buttons["recorded.filter.row.\(row)"].exists, "the \(row) row")
+-        }
+-        XCTAssertFalse(app.buttons["recorded.filter.reset"].isEnabled, "nothing to reset yet")
+-        pick(app, "recorded.filter.row.watch")
+-        let unwatched = app.buttons["recorded.filter.option.Unwatched"]
+-        XCTAssertTrue(unwatched.waitForExistence(timeout: 5), "Watch status's options")
+-        XCTAssertTrue(app.buttons["recorded.filter.option.All"].isSelected, "All is chosen")
+-        attach(app, "recorded-filter-options")
+-        pick(app, "recorded.filter.option.Unwatched")
+-        // The choice applies and the panel goes back to its rows.
+-        XCTAssertTrue(app.buttons["recorded.filter.row.watch"].waitForExistence(timeout: 5), "back to the rows")
+-        XCTAssertTrue(app.buttons["recorded.filter.row.watch"].label.hasSuffix("Unwatched"), app.buttons["recorded.filter.row.watch"].label)
+-        XCTAssertTrue(any["recorded.filter.matches"].label.hasSuffix("matches") || any["recorded.filter.matches"].label.hasSuffix("match"),
+-                      any["recorded.filter.matches"].label)
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "Back did not close the panel")
+-        XCTAssertNotEqual(pill.label, "All · Filter", "the pill still says All")
+-        XCTAssertEqual(pill.label, "Unwatched · Filter")
+-        let counts = any["recorded.counts"].label
+-        XCTAssertTrue(counts.contains("match"), counts)
+-        XCTAssertTrue(card(app, "l:r:24").exists, "an unwatched card stays")
+-        XCTAssertFalse(card(app, "l:r:28").exists, "a watched card goes")
+-        XCTAssertFalse(card(app, "l:r:30").exists, "a partly watched card goes")
+-        XCTAssertFalse(any["recorded.continue"].exists, "no Continue watching while filtered")
+-        attach(app, "recorded-filtered")
+-        // Reset filters.
+-        pick(app, "recorded.filter")
+-        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+-        pick(app, "recorded.filter.reset")
+-        XCTAssertTrue(waitUntil { app.buttons["recorded.filter.row.watch"].label.hasSuffix("All") }, "Reset filters left Unwatched")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+-        XCTAssertEqual(pill.label, "All · Filter")
+-        XCTAssertTrue(any["recorded.counts"].label.contains("titles"), any["recorded.counts"].label)
+-        XCTAssertTrue(card(app, "l:r:28").exists, "the watched card is back")
+-    }
+-}
+-#endif
+diff --git a/TESTING.md b/TESTING.md
+index 0ab7e00e..c977924c 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -70,7 +70,7 @@ simulator pass is not a device pass, and nothing becomes *Verified* until Mark r
+   anything the system draws cannot be checked there and stay UI tests. **A new check starts here; it is a UI test only if it needs the remote's focus or a gesture.**
+ 
+ **UI tests (`PigTVUITests`, tvOS).** Two tiers in `Tools/test.sh`: **push** (regression: `GuideGridNavigationUITests`,
+-`RecordingsUITests`, `TabSwitchUITests`, and any new suite) and **visual** (screenshots and
++`RecordingsJourneysUITests`, `TabSwitchUITests`, and any new suite) and **visual** (screenshots and
+ appearance: `BrandDepthUITests`, `TabFlashUITests`, `BrandSplashUITests`, `TopShelfCardsUITests`, `PigTVUITests`,
+ `PigTVUITestsLaunchTests`, `SportLiveGridShotsUITests`: All live games on the Apple TV and the 13- and 11-inch iPad, its
+ tiles' parts as frames in points with `PIGTV_UI_TEST_FRAME_PROBE=1`). `BrandDepthUITests`' two player checks need `Tools/generate-brand-review-media.sh` (ffmpeg); the
+@@ -124,7 +124,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+   Cancelling… and the lost-cancel reconciliation against a local server, binding by channel identity, a name-only row only
+   once the guide has loaded), `CardSlotsCancellingTests` (`slots`, `recordingCancelling`, `guideEnd`, the bound airing),
+   `ScheduleReadAfterWriteTests` and `ScheduleTicketsTests` (the scheduled list's reads after a write and their order).
+-- `RecordingsUITests` (push tier; D-44 batch 5, Apple 119–122): the Recordings tab's featured recording, cards and Coming
++- `RecordingsJourneysUITests` (push tier) and `RecordingsJourneyRulesTests` (unit), before Dec 2026 `RecordingsUITests` (D-44 batch 5, Apple 119–122): the Recordings tab's featured recording, cards and Coming
+   up, whose All › opens Scheduled; Scheduled's rules and Needs attention beside Coming up and the clash choice (#12); a
+   card opening View recording on the tab's stack; Remove acting at once with the Undo toast (focus on Undo, Select puts
+   it back). `RecordingsHomeTests` (unit) covers what the tab, Scheduled and View recording list and say, and the team
+-- 
+2.43.0
+

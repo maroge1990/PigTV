@@ -1,0 +1,985 @@
+From 40cfbda2b2d2d13c7ec7e6495f640e1d94a56cda Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:22:12 +0000
+Subject: [PATCH 07/11] test: remove the Guide screen tests that have a quicker
+ replacement
+
+Each removed test's checks are held by unit tests or a journey that passed on the MacBook and caught its planted fault.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
+---
+ PigTVUITests/GuideCategoriesUITests.swift     | 237 --------------
+ PigTVUITests/GuideGridNavigationUITests.swift | 309 ------------------
+ PigTVUITests/GuidePagesUITests.swift          | 297 -----------------
+ TESTING.md                                    |   8 +-
+ docs/ARCHITECTURE.md                          |  12 +-
+ 5 files changed, 10 insertions(+), 853 deletions(-)
+ delete mode 100644 PigTVUITests/GuideCategoriesUITests.swift
+ delete mode 100644 PigTVUITests/GuideGridNavigationUITests.swift
+ delete mode 100644 PigTVUITests/GuidePagesUITests.swift
+
+diff --git a/PigTVUITests/GuideCategoriesUITests.swift b/PigTVUITests/GuideCategoriesUITests.swift
+deleted file mode 100644
+index 5aa3ce77..00000000
+--- a/PigTVUITests/GuideCategoriesUITests.swift
++++ /dev/null
+@@ -1,237 +0,0 @@
+-import XCTest
+-
+-#if os(tvOS)
+-/// TV Guide categories (1.2.0, spec of 12 Dec 2026; server C-AB): the Guide's band leads with the Category button over the
+-/// day chips. Select opens the list card on the chosen row (All, Favourites, Sport, then the shown categories); Select on a
+-/// row chooses it and closes the card onto the button; Menu closes it with no change; "Edit categories…" opens Settings ›
+-/// TV Guide. There, Select shows or hides a category and the Guide's list follows at once. On the offline fixture
+-/// (PIGTV_UI_TEST_SCREEN=home, or settings-sport with PIGTV_UI_TEST_SETTINGS_PAGE=tvGuide). The replacement for the
+-/// one-line pill strip's tests (A17), which this redesign removes.
+-final class GuideCategoriesUITests: XCTestCase {
+-    override func setUp() { continueAfterFailure = false }
+-
+-    /// The Guide's filter is stored on the simulator (pigtv.guide.filter): a test here that chose Favourites left the
+-    /// next suites' Guide on it. Each test ends by launching once on All.
+-    override func tearDown() {
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "home"
+-        app.launchEnvironment["PIGTV_UI_TEST_GUIDE_FILTER"] = "all"
+-        app.launch()
+-        _ = app.tabBars.firstMatch.waitForExistence(timeout: 10)
+-        app.terminate()
+-        super.tearDown()
+-    }
+-
+-    private func focused(_ app: XCUIApplication) -> XCUIElement {
+-        app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+-    }
+-
+-    private func focusedID(_ app: XCUIApplication) -> String {
+-        let element = focused(app)
+-        return element.exists ? element.identifier : "<none>"
+-    }
+-
+-    /// A screenshot to the test's attachments and, with TEST_RUNNER_PIGTV_SCREENSHOT_DIR, to that folder (mac-gate --shots).
+-    private func attach(_ app: XCUIApplication, _ name: String) {
+-        let screenshot = app.screenshot()
+-        let shot = XCTAttachment(screenshot: screenshot)
+-        shot.name = name
+-        shot.lifetime = .keepAlways
+-        add(shot)
+-        if let dir = ProcessInfo.processInfo.environment["PIGTV_SCREENSHOT_DIR"], !dir.isEmpty {
+-            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+-            try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+-        }
+-    }
+-
+-    /// The Guide tab on the Home fixture, focus on the Category button.
+-    private func launchGuide(filter: String = "all", many: Bool = false) -> XCUIApplication {
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "home"
+-        app.launchEnvironment["PIGTV_UI_TEST_GUIDE_FILTER"] = filter
+-        if many {
+-            app.launchEnvironment["PIGTV_UI_TEST_LONG_CATEGORIES"] = "1"
+-            app.launchEnvironment["PIGTV_UI_TEST_VERY_LONG_CATEGORY"] = "1" // the fixture adds the sixty extra after it
+-            app.launchEnvironment["PIGTV_UI_TEST_MANY_CATEGORIES"] = "1"
+-        }
+-        app.launch()
+-        XCTAssertTrue(app.tabBars.buttons["TV Guide"].waitForExistence(timeout: 15))
+-        for _ in 0..<3 where !app.tabBars.buttons["TV Guide"].hasFocus {
+-            XCUIRemote.shared.press(.right)
+-            _ = waitUntil(2) { app.tabBars.buttons["TV Guide"].hasFocus }
+-        }
+-        XCTAssertTrue(app.tabBars.buttons["TV Guide"].hasFocus, "could not reach the TV Guide tab")
+-        let button = app.buttons["guide.category"]
+-        XCTAssertTrue(button.waitForExistence(timeout: 15), "no Category button")
+-        for _ in 0..<6 where !button.hasFocus { XCUIRemote.shared.press(.down); _ = waitUntil(2) { button.hasFocus } }
+-        XCTAssertTrue(button.hasFocus, "Down from the tab bar did not reach the Category button: \(focusedID(app))")
+-        return app
+-    }
+-
+-    private func openCard(_ app: XCUIApplication) {
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(app.descendants(matching: .any)["guide.categories"].waitForExistence(timeout: 5), "the card did not open")
+-    }
+-
+-    /// C8: the band is the page's first row under the tab bar: the button (872 wide) over the day chips, the panel beside.
+-    @MainActor
+-    func testTheBandLeadsWithTheCategoryButtonOverTheDays() {
+-        let app = launchGuide()
+-        let button = app.buttons["guide.category"]
+-        XCTAssertEqual(button.label, "All")
+-        XCTAssertGreaterThan(button.frame.minY, app.tabBars.firstMatch.frame.maxY - 12, "the button is under the tab bar")
+-        XCTAssertEqual(button.frame.width, 872, accuracy: 16, "C8: half the band (the frame takes in the focus lift)")
+-        let now = app.buttons["guide.day.Now"]
+-        XCTAssertTrue(now.exists)
+-        XCTAssertGreaterThan(now.frame.minY, button.frame.maxY - 12, "the days sit under the button")
+-        XCTAssertEqual(now.frame.minX, button.frame.minX, accuracy: 12, "lined up on the left")
+-        XCTAssertFalse(app.descendants(matching: .any)["guide.days.heading"].exists, "no day heading")
+-        XCTAssertFalse(app.buttons["guide.filter.all"].exists, "no pill strip: the categories are in the card")
+-        XCUIRemote.shared.press(.down)
+-        XCTAssertTrue(waitUntil(2) { self.focusedID(app).hasPrefix("guide.day.") }, "Down from the button: \(focusedID(app))")
+-        XCUIRemote.shared.press(.up)
+-        XCTAssertTrue(waitUntil(2) { button.hasFocus }, "Up from the days: \(focusedID(app))")
+-        attach(app, "guide-categories-band")
+-    }
+-
+-    /// 1.6.1 (A4, #377): Up from the band's first row reaches the tab bar, and on any filter (Favourites included) Up
+-    /// from the button never sticks on the page. The old pill line's dead ends (build 2 D2) must not come back.
+-    @MainActor
+-    func testUpFromTheBandReachesTheTabBar() {
+-        for filter in ["all", "favourites"] {
+-            let app = launchGuide(filter: filter)
+-            let button = app.buttons["guide.category"]
+-            XCUIRemote.shared.press(.up)
+-            XCTAssertTrue(waitUntil(3) { app.tabBars.buttons["TV Guide"].hasFocus },
+-                          "\(filter): Up from the button: \(focusedID(app))")
+-            // Down from the tab bar lands by the tab's place (it can be the band's calendar first), as in launchGuide.
+-            for _ in 0..<6 where !button.hasFocus { XCUIRemote.shared.press(.down); _ = waitUntil(2) { button.hasFocus } }
+-            XCTAssertTrue(button.hasFocus, "\(filter): back down to the button: \(focusedID(app))")
+-            XCUIRemote.shared.press(.down)
+-            XCTAssertTrue(waitUntil(2) { self.focusedID(app).hasPrefix("guide.day.") }, "\(filter): Down to the days: \(focusedID(app))")
+-            XCUIRemote.shared.press(.up)
+-            XCTAssertTrue(waitUntil(2) { button.hasFocus }, "\(filter): Up from the days: \(focusedID(app))")
+-            XCUIRemote.shared.press(.up)
+-            XCTAssertTrue(waitUntil(3) { app.tabBars.buttons["TV Guide"].hasFocus },
+-                          "\(filter): Up again from the button: \(focusedID(app))")
+-            app.terminate()
+-        }
+-    }
+-
+-    /// C4: the card opens on the chosen row; Down then Select chooses Favourites and closes onto the button, which says it.
+-    @MainActor
+-    func testTheCardChoosesACategoryAndClosesOntoTheButton() {
+-        let app = launchGuide()
+-        openCard(app)
+-        XCTAssertTrue(waitUntil(3) { self.focusedID(app) == "guide.filter.all" }, "the card opened on \(focusedID(app))")
+-        XCTAssertTrue(app.buttons["guide.filter.all"].isSelected, "the chosen row is marked")
+-        XCTAssertTrue(app.buttons["guide.filter.sport"].exists, "the Sport row")
+-        XCTAssertFalse(app.buttons["guide.filter.1:sports"].exists, "a sport category is the Sport row, not listed again")
+-        XCTAssertTrue(app.buttons["guide.filter.1:movies"].exists)
+-        XCTAssertTrue(app.buttons["guide.categories.edit"].exists, "Edit categories… at the foot")
+-        attach(app, "guide-categories-card")
+-        XCUIRemote.shared.press(.down)
+-        XCTAssertTrue(waitUntil(2) { self.focusedID(app) == "guide.filter.favourites" }, "Down: \(focusedID(app))")
+-        XCUIRemote.shared.press(.select)
+-        let button = app.buttons["guide.category"]
+-        XCTAssertTrue(waitUntil(3) { !app.descendants(matching: .any)["guide.categories"].exists }, "the card stayed open")
+-        XCTAssertTrue(waitUntil(3) { button.hasFocus }, "focus did not return to the button: \(focusedID(app))")
+-        XCTAssertEqual(button.label, "Favourites")
+-    }
+-
+-    /// C4: Menu closes the card with no change; the next open starts on the chosen row, scrolled to it.
+-    @MainActor
+-    func testMenuClosesTheCardWithNoChange() {
+-        let app = launchGuide(filter: "1:extra-40", many: true)
+-        let button = app.buttons["guide.category"]
+-        XCTAssertEqual(button.label, "Extra Category 40")
+-        openCard(app)
+-        XCTAssertTrue(waitUntil(3) { self.focusedID(app) == "guide.filter.1:extra-40" }, "opened on \(focusedID(app))")
+-        let row = focused(app).frame, card = app.descendants(matching: .any)["guide.categories"].frame
+-        XCTAssertTrue(app.windows.firstMatch.frame.contains(CGPoint(x: row.midX, y: row.midY)), "the chosen row is on screen")
+-        XCTAssertGreaterThan(card.height, 0)
+-        XCUIRemote.shared.press(.down)
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil(3) { button.hasFocus }, "Menu did not close onto the button: \(focusedID(app))")
+-        XCTAssertEqual(button.label, "Extra Category 40", "Menu changes nothing")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil(3) { app.tabBars.buttons["TV Guide"].hasFocus }, "Menu from the button goes to the tab bar")
+-    }
+-
+-    /// C5, C6: Edit categories… opens Settings › TV Guide; Select hides a category, which leaves the Guide's card at once.
+-    @MainActor
+-    func testEditCategoriesHidesOneAndTheGuideFollows() {
+-        let app = launchGuide()
+-        openCard(app)
+-        let edit = app.buttons["guide.categories.edit"]
+-        for _ in 0..<12 where !edit.hasFocus { XCUIRemote.shared.press(.down); _ = waitUntil(1) { edit.hasFocus } }
+-        XCTAssertTrue(edit.hasFocus, "could not reach Edit categories…: \(focusedID(app))")
+-        XCUIRemote.shared.press(.select)
+-        let movies = app.buttons["settings.categories.row.1:movies"]
+-        XCTAssertTrue(movies.waitForExistence(timeout: 8), "Settings › TV Guide did not open")
+-        XCTAssertTrue(app.staticTexts["Categories"].exists, "the page's heading")
+-        XCTAssertEqual(movies.value as? String, "On")
+-        for _ in 0..<8 where !movies.hasFocus { XCUIRemote.shared.press(.down); _ = waitUntil(1) { movies.hasFocus } }
+-        XCTAssertTrue(movies.hasFocus, "could not reach Movies: \(focusedID(app))")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(waitUntil(3) { (movies.value as? String) == "Off" }, "Select did not hide Movies")
+-        XCTAssertTrue(waitUntil(3) { !(movies.label.first?.isNumber ?? false) }, "a hidden row has no number: \(movies.label)")
+-        attach(app, "settings-tv-guide-categories")
+-        // Back to the tab bar (Menu), then Left along it to the TV Guide.
+-        let tabs = app.tabBars.firstMatch
+-        let onTabBar = { tabs.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch.exists }
+-        for _ in 0..<4 where !onTabBar() { XCUIRemote.shared.press(.menu); _ = waitUntil(1) { onTabBar() } }
+-        XCTAssertTrue(onTabBar(), "Menu did not reach the tab bar: \(focusedID(app))")
+-        for _ in 0..<6 where !app.tabBars.buttons["TV Guide"].hasFocus {
+-            XCUIRemote.shared.press(.left); _ = waitUntil(1) { app.tabBars.buttons["TV Guide"].hasFocus }
+-        }
+-        let button = app.buttons["guide.category"]
+-        for _ in 0..<6 where !button.hasFocus { XCUIRemote.shared.press(.down); _ = waitUntil(2) { button.hasFocus } }
+-        XCTAssertTrue(button.hasFocus, "back on the Guide: \(focusedID(app))")
+-        openCard(app)
+-        XCTAssertFalse(app.buttons["guide.filter.1:movies"].exists, "a hidden category leaves the card")
+-        XCTAssertTrue(app.buttons["guide.filter.1:news"].exists)
+-    }
+-
+-    /// C6, D14: hold Select lifts a shown row; Down moves it; Select drops it there.
+-    @MainActor
+-    func testHoldMovesACategory() {
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "settings-sport"
+-        app.launchEnvironment["PIGTV_UI_TEST_SETTINGS_PAGE"] = "tvGuide"
+-        app.launch()
+-        let movies = app.buttons["settings.categories.row.1:movies"]
+-        XCTAssertTrue(movies.waitForExistence(timeout: 10), app.debugDescription)
+-        let news = app.buttons["settings.categories.row.1:news"]
+-        XCTAssertTrue(movies.label.hasPrefix("2, "), movies.label)
+-        for _ in 0..<14 where !movies.hasFocus {
+-            XCUIRemote.shared.press(focusedID(app) == "settings.menu.tvGuide" ? .select : .down)
+-            _ = waitUntil(1) { movies.hasFocus }
+-        }
+-        XCTAssertTrue(movies.hasFocus, "could not reach Movies: \(focusedID(app))")
+-        XCUIRemote.shared.press(.select, forDuration: 1.2)
+-        XCUIRemote.shared.press(.down)
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(waitUntil(3) { movies.label.hasPrefix("3, ") && news.label.hasPrefix("2, ") },
+-                      "the move did not land: \(movies.label) / \(news.label)")
+-        attach(app, "settings-tv-guide-moved")
+-        // Kept: back to the menu and in again, the order holds (the model's list, not the move's drawing).
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil(3) { self.focusedID(app) == "settings.menu.tvGuide" }, "Menu: \(focusedID(app))")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(waitUntil(5) { movies.exists && movies.label.hasPrefix("3, ") && news.label.hasPrefix("2, ") },
+-                      "the move was not kept: \(movies.label) / \(news.label)")
+-        // Menu during a move puts the row back.
+-        // The page opens on its first row (Sports), above News.
+-        XCTAssertTrue(waitUntil(3) { self.focusedID(app).hasPrefix("settings.categories.row.") }, "focus: \(focusedID(app))")
+-        for _ in 0..<4 where !news.hasFocus { XCUIRemote.shared.press(.down); _ = waitUntil(1) { news.hasFocus } }
+-        XCTAssertTrue(news.hasFocus, "could not reach News: \(focusedID(app))")
+-        XCUIRemote.shared.press(.select, forDuration: 1.2)
+-        XCUIRemote.shared.press(.down)
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil(3) { news.label.hasPrefix("2, ") && movies.label.hasPrefix("3, ") },
+-                      "Menu did not put the row back: \(news.label) / \(movies.label)")
+-        XCTAssertTrue(news.exists, "Menu during a move stays on the page")
+-    }
+-}
+-#endif
+diff --git a/PigTVUITests/GuideGridNavigationUITests.swift b/PigTVUITests/GuideGridNavigationUITests.swift
+deleted file mode 100644
+index a1d02646..00000000
+--- a/PigTVUITests/GuideGridNavigationUITests.swift
++++ /dev/null
+@@ -1,309 +0,0 @@
+-import XCTest
+-
+-#if os(tvOS)
+-// A2.1: remote navigation across the UIKit guide grid (the only tvOS grid since build 27),
+-// on the offline guide fixture (PIGTV_UI_TEST_SCREEN=guide; no server).
+-// Covers Left/Right through the day and the Up/Down time-column check.
+-final class GuideGridNavigationUITests: XCTestCase {
+-    private let tile = "Sky Sports Main Event"
+-    /// The channel tile's own label: its number, then its name (`GuideGridCells`), as a current server's guide reads; the
+-    /// fixture numbers it 501. Programme cells read "<channel>, <title>".
+-    private let tileLabel = "501 Sky Sports Main Event"
+-
+-    private func focused(_ app: XCUIApplication) -> XCUIElement {
+-        app.descendants(matching: .any).element(matching: NSPredicate(format: "hasFocus == true"))
+-    }
+-
+-    private func focusedLabel(_ app: XCUIApplication) -> String {
+-        let element = focused(app)
+-        return element.exists ? element.label : "<none>"
+-    }
+-
+-    /// The grid's committed viewport (ISO time), published as its
+-    /// accessibility value.
+-    private func viewport(_ app: XCUIApplication) -> String {
+-        (app.collectionViews["guide.grid"].value as? String) ?? "<none>"
+-    }
+-
+-    /// Waits out the next half hour when it is nearer than `margin` (the longest this suite's sweep takes, with room).
+-    private func startClearOfTheHalfHour(margin: TimeInterval = 120) {
+-        let now = Date().timeIntervalSince1970
+-        let next = (floor(now / 1800) + 1) * 1800
+-        if next - now < margin { Thread.sleep(forTimeInterval: next - now + 3) }
+-    }
+-
+-    private func launch() -> XCUIApplication {
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "guide"
+-        app.launch()
+-        XCTAssertTrue(app.collectionViews["guide.grid"].waitForExistence(timeout: 10), "new guide grid not shown")
+-        return app
+-    }
+-
+-    /// Down from the tab bar into the grid, then Right onto a programme in
+-    /// the first row.
+-    private func enterFirstRow(_ app: XCUIApplication) {
+-        for _ in 0..<8 where focusedLabel(app) != tileLabel && !focusedLabel(app).contains(", ") {
+-            XCUIRemote.shared.press(.down)
+-        }
+-        if focusedLabel(app) == tileLabel { XCUIRemote.shared.press(.right) }
+-    }
+-
+-    private func focusedID(_ app: XCUIApplication) -> String {
+-        let element = focused(app)
+-        return element.exists ? element.identifier : "<none>"
+-    }
+-
+-    private func attach(_ app: XCUIApplication, _ name: String) {
+-        let shot = XCTAttachment(screenshot: app.screenshot())
+-        shot.name = name
+-        shot.lifetime = .keepAlways
+-        add(shot)
+-        if let dir = ProcessInfo.processInfo.environment["PIGTV_SCREENapp.screenshot()_DIR"], !dir.isEmpty {
+-            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+-        }
+-    }
+-
+-    @MainActor
+-    func testRightThroughTheDayAndLeftBackToTheTile() throws {
+-        // 1.6.1 (B1): the live baseline moves on at each :00 and :30, so a run that crossed one expected 02:00 and found
+-        // 02:30 (tf/509, the full gate on 533). The run starts clear of the next one.
+-        startClearOfTheHalfHour()
+-        let app = launch()
+-        enterFirstRow(app)
+-        let start = focusedLabel(app)
+-        XCTAssertTrue(start.hasPrefix("\(tile), "), "no first-row programme focused: \(start)")
+-        let startViewport = viewport(app)
+-        var labels = [start]
+-        for _ in 0..<12 {
+-            XCUIRemote.shared.press(.right)
+-            labels.append(focusedLabel(app))
+-        }
+-        print("New guide Right sequence: \(labels) viewport \(startViewport) → \(viewport(app))")
+-        attach(app, "New guide after 12 × Right")
+-        XCTAssertGreaterThanOrEqual(Set(labels).count, 8, "focus stalled: \(labels)")
+-        XCTAssertTrue(labels.allSatisfy { $0.hasPrefix("\(tile), ") }, "Right left the row: \(labels)")
+-        XCTAssertNotEqual(viewport(app), startViewport, "the grid did not scroll")
+-        var back: [String] = []
+-        for _ in 0..<20 {
+-            XCUIRemote.shared.press(.left)
+-            back.append(focusedLabel(app))
+-            if !back.last!.contains(", ") { break }
+-        }
+-        print("New guide Left sequence: \(back) viewport \(viewport(app))")
+-        XCTAssertEqual(back.last, tileLabel, "Left did not reach the channel tile: \(back)")
+-        XCTAssertEqual(viewport(app), startViewport, "Left did not return to the live baseline")
+-    }
+-
+-    @MainActor
+-    func testUpAndDownKeepTheTimeColumn() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        for _ in 0..<3 { XCUIRemote.shared.press(.right) }
+-        let startLabel = focusedLabel(app)
+-        let startFrame = focused(app).frame
+-        let startViewport = viewport(app)
+-        XCTAssertTrue(startLabel.contains(", "), "no programme focused: \(startLabel)")
+-        var labels = [startLabel]
+-        for direction in [XCUIRemote.Button.down, .down, .down, .up, .up, .up] {
+-            XCUIRemote.shared.press(direction)
+-            let label = focusedLabel(app)
+-            let frame = focused(app).frame
+-            labels.append(label)
+-            XCTAssertTrue(label.contains(", "), "Up/Down left the programmes: \(labels)")
+-            // The new cell lies under the same time: the frames overlap
+-            // horizontally, and the grid did not move sideways.
+-            XCTAssertTrue(frame.maxX > startFrame.minX && frame.minX < startFrame.maxX,
+-                          "\(label) \(frame) is not in the column of \(startLabel) \(startFrame)")
+-            XCTAssertEqual(viewport(app), startViewport, "Up/Down moved the grid sideways")
+-        }
+-        print("New guide Up/Down sequence: \(labels)")
+-        attach(app, "New guide after Down/Up")
+-        XCTAssertEqual(labels.last, startLabel, "Up did not return to the starting programme: \(labels)")
+-        XCTAssertNotEqual(labels[1], startLabel, "Down did not move: \(labels)")
+-        // Further down the grid scrolls vertically only, and the focused row
+-        // stays wholly inside the grid (below the time header).
+-        let grid = app.collectionViews["guide.grid"].frame
+-        for _ in 0..<10 {
+-            XCUIRemote.shared.press(.down)
+-            let frame = focused(app).frame
+-            XCTAssertGreaterThanOrEqual(frame.minY, grid.minY - 1, "\(focusedLabel(app)) is under the time header")
+-            XCTAssertLessThanOrEqual(frame.maxY, grid.maxY + 1, "\(focusedLabel(app)) is below the grid")
+-            XCTAssertEqual(viewport(app), startViewport, "Down moved the grid sideways")
+-        }
+-        attach(app, "New guide after 10 more × Down")
+-        for _ in 0..<10 { XCUIRemote.shared.press(.up) }
+-        let top = focused(app).frame
+-        XCTAssertEqual(focusedLabel(app), startLabel, "Up did not return to the first row")
+-        XCTAssertGreaterThanOrEqual(top.minY, grid.minY - 1, "\(focusedLabel(app)) is under the time header")
+-    }
+-
+-    /// A2.1 follow-up: Now after moving right returns the grid to the live
+-    /// baseline and focus to what is on now in the same row.
+-    @MainActor
+-    func testNowAfterMovingRight() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        XCTAssertTrue(focusedLabel(app).hasPrefix("\(tile), "), "no first-row programme focused: \(focusedLabel(app))")
+-        let baseline = viewport(app)
+-        for _ in 0..<6 { XCUIRemote.shared.press(.right) }
+-        let later = focusedLabel(app)
+-        XCTAssertNotEqual(viewport(app), baseline, "the grid did not scroll")
+-        // Build 22: Now sits in the header next to Earlier/Later, and Up
+-        // from the grid's top row lands on it.
+-        XCUIRemote.shared.press(.up)
+-        let deadlineUp = Date().addingTimeInterval(2)
+-        while focusedLabel(app) != "Now" && Date() < deadlineUp { usleep(100_000) }
+-        attach(app, "New guide after Up from the top row")
+-        XCTAssertEqual(focusedLabel(app), "Now", "Up from the top row did not reach Now")
+-        XCUIRemote.shared.press(.select)
+-        let deadline = Date().addingTimeInterval(3)
+-        while !focusedLabel(app).hasPrefix("\(tile), ") && Date() < deadline { usleep(200_000) }
+-        attach(app, "New guide after Now")
+-        // The live baseline (the current half hour; it may have moved on
+-        // during the test).
+-        XCTAssertTrue([baseline, currentHalfHour()].contains(viewport(app)), "Now did not return to the live baseline: \(viewport(app))")
+-        let now = focusedLabel(app)
+-        XCTAssertTrue(now.hasPrefix("\(tile), ") && now != later, "focus did not follow the grid to the first row: \(now)")
+-        // It is the programme on now: everything left of it has finished,
+-        // so Left goes straight to the tile without moving the grid.
+-        let atNow = viewport(app)
+-        XCUIRemote.shared.press(.left)
+-        XCTAssertEqual(focusedLabel(app), tileLabel, "focus after Now was not on the live programme (\(now))")
+-        XCTAssertEqual(viewport(app), atNow)
+-    }
+-
+-    /// The half hour on now, as `viewport` gives the grid's start.
+-    private func currentHalfHour() -> String {
+-        let half = (Date().timeIntervalSince1970 / 1800).rounded(.down) * 1800
+-        return ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: half))
+-    }
+-
+-    /// Round 53, F3 B (was build 22's Earlier/Later): Up from the grid's first row lands on the day strip's Now chip; a
+-    /// day chip moves the grid to that day and keeps focus, so the next chip can be chosen; Play/Pause returns to Now.
+-    @MainActor
+-    func testTheDayStripMovesTheGridAndPlayPauseReturnsToNow() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        let baseline = viewport(app)
+-        XCUIRemote.shared.press(.up)
+-        XCTAssertTrue(waitUntil(2) { self.focusedID(app) == "guide.day.Now" }, "Up did not reach Now: \(focusedID(app))")
+-        XCTAssertFalse(app.buttons["Earlier"].exists || app.buttons["Later"].exists || app.buttons["Jump to…"].exists,
+-                       "F3 B: the tools are gone")
+-        var seen: [String] = [baseline]
+-        for _ in 0..<2 {
+-            XCUIRemote.shared.press(.right)
+-            let chip = focusedID(app)
+-            XCTAssertTrue(chip.hasPrefix("guide.day."), "Right left the strip: \(chip)")
+-            let before = viewport(app)
+-            XCUIRemote.shared.press(.select)
+-            XCTAssertTrue(waitUntil(5) { self.viewport(app) != before }, "\(chip) did not move the grid")
+-            XCTAssertEqual(focusedID(app), chip, "a chip took focus away")
+-            seen.append(viewport(app))
+-        }
+-        attach(app, "Guide after two day chips")
+-        XCTAssertEqual(Set(seen).count, 3, "each chip moved the grid: \(seen)")
+-        XCUIRemote.shared.press(.playPause)
+-        // Now is the half hour at the press: Xcode Cloud run 413 crossed 19:00 in this test (baseline 18:30, back at 19:00).
+-        XCTAssertTrue(waitUntil(5) { [baseline, self.currentHalfHour()].contains(self.viewport(app)) }, "Play/Pause did not return to now: \(viewport(app))")
+-        // Down returns to the grid.
+-        XCUIRemote.shared.press(.down)
+-        for _ in 0..<4 where !focusedLabel(app).contains(", ") && focusedLabel(app) != tileLabel { XCUIRemote.shared.press(.down) }
+-        XCTAssertTrue(focusedLabel(app).contains(", ") || focusedLabel(app) == tileLabel, "Down did not reach the grid")
+-    }
+-
+-    /// Build 33 ("the guide hits a wall moving forward in time"): the fixture's
+-    /// synthetic programmes reach `GuideFixtures.forwardHorizon` (26 h) past
+-    /// now, well past the old hard-coded 24 h grid width. Moving right must
+-    /// reach past the 24 h mark and land on real next-day programmes, not
+-    /// stall at the old boundary.
+-    @MainActor
+-    func testMovingRightPast24HoursReachesTheNextDaysProgrammes() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        XCTAssertTrue(focusedLabel(app).hasPrefix("\(tile), "), "no first-row programme focused: \(focusedLabel(app))")
+-        let startViewport = viewport(app)
+-        guard let start = ISO8601DateFormatter().date(from: startViewport) else {
+-            return XCTFail("could not parse the starting viewport: \(startViewport)")
+-        }
+-        let past24Hours = start.addingTimeInterval(24 * 3600)
+-        var labels: [String] = []
+-        var reachedNextDay = false
+-        for _ in 0..<60 {
+-            XCUIRemote.shared.press(.right)
+-            let label = focusedLabel(app)
+-            labels.append(label)
+-            XCTAssertTrue(label.hasPrefix("\(tile), "), "focus left the row or stalled: \(labels.suffix(5))")
+-            if let now = ISO8601DateFormatter().date(from: viewport(app)), now >= past24Hours {
+-                reachedNextDay = true
+-                break
+-            }
+-        }
+-        attach(app, "New guide after moving right past 24 h")
+-        XCTAssertTrue(reachedNextDay, "the grid never reached 24 h ahead of the start — still hits the old wall: \(labels.suffix(10))")
+-        XCTAssertTrue(focusedLabel(app).hasPrefix("\(tile), "), "no programme focused once past 24 h: \(focusedLabel(app))")
+-        XCTAssertGreaterThanOrEqual(Set(labels.suffix(20)).count, 4,
+-                                    "focus stalled repeating the same cells near the boundary: \(labels.suffix(20))")
+-    }
+-
+-    /// A long press on a programme offers the old grid's menu; after the
+-    /// programme card (1.12.0: was the details cover) closes, focus is back on that programme.
+-    @MainActor
+-    func testLongPressMenuAndFocusAfterDetails() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        XCUIRemote.shared.press(.right)
+-        let programme = focusedLabel(app)
+-        XCTAssertTrue(programme.hasPrefix("\(tile), "), "no programme focused: \(programme)")
+-        XCUIRemote.shared.press(.select, forDuration: 1.5)
+-        // D-44 (Apple 107): PigTV's menu card; Programme details is after the RECORD section.
+-        let details = app.buttons["menu.details"]
+-        XCTAssertTrue(details.waitForExistence(timeout: 3), "no menu card")
+-        XCTAssertFalse(app.otherElements["Channel and favourites"].exists, "the old system menu is back")
+-        attach(app, "New guide long-press menu")
+-        for _ in 0..<6 where !details.hasFocus { XCUIRemote.shared.press(.down) }
+-        XCTAssertTrue(details.hasFocus, "could not reach Programme details: \(focusedLabel(app))")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(waitUntil { !details.exists }, "the menu did not close")
+-        // 1.12.0 (item 8, Q1 B): Programme details opens the programme card, a pop-up over the grid (no longer a page),
+-        // with focus on its first button. The menu closes a moment before the card takes focus, and the card takes
+-        // focus while it is still appearing (a Menu press then is ignored): wait until it has settled.
+-        let card = app.descendants(matching: .any)["guide.card.programme"]
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "no programme card opened")
+-        XCTAssertTrue(waitUntil { self.focusedID(app).hasPrefix("card.") }, "focus is not on the card's first button: \(focusedID(app))")
+-        Thread.sleep(forTimeInterval: 0.5) // the end of the appearance, which focus does not report
+-        attach(app, "Programme card")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil { !card.exists }, "Menu did not close the card")
+-        let deadline = Date().addingTimeInterval(4)
+-        while focusedLabel(app) != programme && Date() < deadline { usleep(200_000) }
+-        XCTAssertEqual(focusedLabel(app), programme, "focus did not return to the programme after its card")
+-    }
+-
+-    /// R6.14, round 53: Jump to… has left the TV Guide (F3 B: the day strip moves through the week). Tomorrow's chip
+-    /// moves the grid a day on and Down gives the grid focus back.
+-    @MainActor
+-    func testTomorrowsChipMovesTheGridAndDownReturnsToIt() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        let before = viewport(app)
+-        XCUIRemote.shared.press(.up)
+-        XCTAssertTrue(waitUntil(2) { self.focusedID(app) == "guide.day.Now" })
+-        for _ in 0..<3 where focusedID(app) != "guide.day.Tomorrow" { XCUIRemote.shared.press(.right) }
+-        XCTAssertEqual(focusedID(app), "guide.day.Tomorrow")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(waitUntil(5) { self.viewport(app) != before }, "Tomorrow did not move the grid")
+-        let iso = ISO8601DateFormatter()
+-        if let a = iso.date(from: before), let b = iso.date(from: viewport(app)) {
+-            XCTAssertGreaterThan(b.timeIntervalSince(a), 6 * 3600, "the grid is not on tomorrow")
+-        }
+-        attach(app, "Guide on tomorrow")
+-        let deadline = Date().addingTimeInterval(5)
+-        while !(focusedLabel(app).contains(", ") || focusedLabel(app) == tileLabel) && Date() < deadline {
+-            XCUIRemote.shared.press(.down); usleep(400_000)
+-        }
+-        XCTAssertTrue(focusedLabel(app).contains(", ") || focusedLabel(app) == tileLabel,
+-                      "focus did not return to the grid: \(focusedLabel(app))")
+-    }
+-}
+-#endif
+diff --git a/PigTVUITests/GuidePagesUITests.swift b/PigTVUITests/GuidePagesUITests.swift
+deleted file mode 100644
+index a0de0db9..00000000
+--- a/PigTVUITests/GuidePagesUITests.swift
++++ /dev/null
+@@ -1,297 +0,0 @@
+-import XCTest
+-
+-#if os(tvOS)
+-// D-44 batch 4 (Apple 106–110): the TV Guide's strip, chips and tools, its long-press menu, and its pages (programme
+-// details, the channel page; 1.12.0: no Jump to), on the offline guide fixture (PIGTV_UI_TEST_SCREEN=guide; no server).
+-final class GuidePagesUITests: XCTestCase {
+-    private let tile = "Sky Sports Main Event"
+-    /// The channel tile's own label: its number, then its name, as a current server's guide reads (the fixture numbers it 501).
+-    private let tileLabel = "501 Sky Sports Main Event"
+-
+-    override func setUp() { continueAfterFailure = false }
+-
+-    private func focused(_ app: XCUIApplication) -> XCUIElement {
+-        app.descendants(matching: .any).element(matching: NSPredicate(format: "hasFocus == true"))
+-    }
+-
+-    private func focusedLabel(_ app: XCUIApplication) -> String {
+-        let element = focused(app)
+-        return element.exists ? element.label : "<none>"
+-    }
+-
+-    private func attach(_ app: XCUIApplication, _ name: String) {
+-        let shot = XCTAttachment(screenshot: app.screenshot())
+-        shot.name = name
+-        shot.lifetime = .keepAlways
+-        add(shot)
+-    }
+-
+-    private func launch(_ screen: String = "guide", search: String? = nil) -> XCUIApplication {
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = screen
+-        if let search { app.launchEnvironment["PIGTV_UI_TEST_SEARCH"] = search }
+-        app.launch()
+-        XCTAssertTrue(app.collectionViews["guide.grid"].waitForExistence(timeout: 10), "guide grid not shown")
+-        return app
+-    }
+-
+-    /// Down into the grid, then Right onto a later programme in the first row.
+-    private func enterFirstRow(_ app: XCUIApplication) {
+-        for _ in 0..<8 where focusedLabel(app) != tileLabel && !focusedLabel(app).contains(", ") {
+-            XCUIRemote.shared.press(.down)
+-        }
+-        if focusedLabel(app) == tileLabel { XCUIRemote.shared.press(.right) }
+-    }
+-
+-    /// Round 53, F2 A: the focused programme's display-only panel (it was the strip).
+-    private func strip(_ app: XCUIApplication) -> XCUIElement {
+-        app.descendants(matching: .any)["guide.panel"]
+-    }
+-
+-    private func focusedID(_ app: XCUIApplication) -> String {
+-        let element = focused(app)
+-        return element.exists ? element.identifier : "<none>"
+-    }
+-
+-    /// 106: the slim strip reads the focused programme (title, then times, channel, status, description), says how to
+-    /// reach the options, and the chips and tools share one row.
+-    @MainActor
+-    func testTheStripReadsTheFocusedProgramme() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        XCUIRemote.shared.press(.right)
+-        let programme = focusedLabel(app)
+-        XCTAssertTrue(programme.hasPrefix("\(tile), "), "no programme focused: \(programme)")
+-        let title = String(programme.dropFirst(tile.count + 2))
+-        XCTAssertTrue(waitUntil { self.strip(app).exists && self.strip(app).label == title },
+-                      "the strip does not read the focused programme: \(strip(app).exists ? strip(app).label : "<no strip>") vs \(title)")
+-        XCTAssertTrue((strip(app).value as? String)?.contains(tile) == true, "the strip names no channel: \(strip(app).value ?? "")")
+-        XCTAssertFalse(app.staticTexts["Long press for options"].exists, "#341: no hint under the strip")
+-        // 1.2.0 (C-AB): the band starts with the Category button (the categories are in its card, no pills); the day
+-        // strip replaces Now / Earlier / Later / Jump to… (F3 B); the panel has no button and is never focused (F2 A).
+-        XCTAssertTrue(app.buttons["guide.category"].exists, "no Category button")
+-        for name in ["Favourites", "Sport", "Movies", "Sports"] { XCTAssertFalse(app.buttons[name].exists, "a \(name) pill is drawn") }
+-        for name in ["Earlier", "Later", "Jump to…", "Details"] { XCTAssertFalse(app.buttons[name].exists, "\(name) is still drawn") }
+-        XCTAssertTrue(app.buttons["guide.day.Now"].exists, "no day strip")
+-        // Build 2 (D2): no header and no Search pill; the band starts at y 140 under the tab bar.
+-        XCTAssertFalse(app.buttons["page.header.search"].exists, "the header's Search pill is still drawn")
+-        // (XCUITest's frame takes in the clear focus ring, 4 pt outside the button.)
+-        XCTAssertEqual(app.buttons["guide.category"].frame.minY, 140 - 4, accuracy: 4, "the band does not start at y 140")
+-        XCTAssertGreaterThan(strip(app).frame.minX, app.buttons["guide.day.Now"].frame.maxX, "the panel is right of the strip")
+-        XCUIRemote.shared.press(.down)
+-        let below = focusedLabel(app)
+-        let belowTitle = below.components(separatedBy: ", ").dropFirst().joined(separator: ", ")
+-        XCTAssertTrue(waitUntil { self.strip(app).label == belowTitle },
+-                      "the strip did not follow focus down: \(strip(app).label) vs \(below)")
+-        attach(app, "Guide strip")
+-    }
+-
+-    /// 107: a long press opens PigTV's menu card beside the programme (not the system menu), RECORD first with focus on
+-    /// Record this programme; Back closes it and focus is on the programme again.
+-    @MainActor
+-    func testLongPressOpensTheMenuCardBesideTheProgramme() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        XCUIRemote.shared.press(.right)
+-        let programme = focusedLabel(app)
+-        let cell = focused(app).frame
+-        XCTAssertTrue(programme.hasPrefix("\(tile), "), "no programme focused: \(programme)")
+-        XCUIRemote.shared.press(.select, forDuration: 1.5)
+-        let record = app.buttons["menu.recordThis"]
+-        XCTAssertTrue(record.waitForExistence(timeout: 3), "no menu card")
+-        XCTAssertTrue(waitUntil { record.hasFocus }, "focus is not on Record this programme: \(focusedLabel(app))")
+-        let order = ["menu.recordThis", "menu.moreOptions", "menu.details", "menu.schedule", "menu.favourite"]
+-        let tops = order.map { app.buttons[$0].frame.minY }
+-        XCTAssertEqual(tops, tops.sorted(), "the menu is out of order: \(order) at \(tops)")
+-        XCTAssertFalse(record.frame.intersects(cell), "the card covers the programme")
+-        XCTAssertTrue(app.staticTexts["Record"].exists)
+-        attach(app, "Guide menu card")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil { !record.exists }, "Back did not close the card")
+-        XCTAssertTrue(waitUntil { self.focusedLabel(app) == programme }, "focus did not return to the programme: \(focusedLabel(app))")
+-    }
+-
+-    /// 114: the menu's More options… opens the record page (not the old Record sheet): What, When it stops, focus on
+-    /// Record programme; Back closes it.
+-    @MainActor
+-    func testMoreOptionsOpensTheRecordPage() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        XCUIRemote.shared.press(.right)
+-        XCUIRemote.shared.press(.select, forDuration: 1.5)
+-        let more = app.buttons["menu.moreOptions"]
+-        XCTAssertTrue(more.waitForExistence(timeout: 3), "no menu card")
+-        for _ in 0..<4 where !more.hasFocus { XCUIRemote.shared.press(.down) }
+-        XCTAssertTrue(more.hasFocus, "focus: \(focusedLabel(app))")
+-        XCUIRemote.shared.press(.select)
+-        let page = app.descendants(matching: .any)["record.page"]
+-        XCTAssertTrue(page.waitForExistence(timeout: 5), "no record page")
+-        XCTAssertTrue(app.buttons["record.what.this"].exists && app.buttons["record.row.extra"].exists)
+-        XCTAssertTrue(waitUntil { app.buttons["record.schedule"].hasFocus }, "focus: \(focusedLabel(app))")
+-        attach(app, "Guide record page")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil { !page.exists }, "Back did not close the page")
+-    }
+-
+-    /// 108 (#49), 1.12.0 (item 8, Q1 B): Select on a later programme opens its card over the grid, not a page: the 1120
+-    /// #398 item 2: one width, measured with each button unfocused (the focus lift is 6 %, none under Reduce Motion, and
+-    /// capped per edge), so the check never divides by the lift. `first` is focused; focus ends on it again.
+-    private func assertOneWidth(_ first: XCUIElement, _ second: XCUIElement, _ row: String) {
+-        let secondWidth = second.frame.width
+-        XCUIRemote.shared.press(.right)
+-        XCTAssertTrue(waitUntil { second.hasFocus }, "\(row): Right did not move focus to the second button")
+-        Thread.sleep(forTimeInterval: 0.5) // the lift settling
+-        XCTAssertEqual(first.frame.width, secondWidth, accuracy: 1, "\(row): one width")
+-        XCUIRemote.shared.press(.left)
+-        XCTAssertTrue(waitUntil { first.hasFocus }, "\(row): Left did not move focus back")
+-        Thread.sleep(forTimeInterval: 0.5)
+-    }
+-
+-    /// Record pop-up family, Record · Channel in one row of one width, centred, focus on the first; Menu closes it and
+-    /// focus is on the programme again.
+-    @MainActor
+-    func testSelectOnALaterProgrammeOpensItsCardAndMenuReturnsFocus() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        XCUIRemote.shared.press(.right)
+-        let programme = focusedLabel(app)
+-        XCTAssertTrue(programme.hasPrefix("\(tile), "), "no programme focused: \(programme)")
+-        XCUIRemote.shared.press(.select)
+-        let card = app.descendants(matching: .any)["guide.card.programme"]
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "no programme card")
+-        let record = app.buttons["card.record"], channel = app.buttons["card.channel"]
+-        XCTAssertTrue(waitUntil { record.hasFocus }, "Record, the first button, is not focused: \(focusedID(app))")
+-        Thread.sleep(forTimeInterval: 0.5) // the card's appearance
+-        XCTAssertFalse(app.buttons["card.watch"].exists, "a programme to come has no Watch")
+-        XCTAssertFalse(app.buttons["details.record"].exists, "the programme page is gone")
+-        XCTAssertEqual(card.frame.width, 1120, accuracy: 2, "the Record pop-up family's width")
+-        XCTAssertEqual(record.frame.midY, channel.frame.midY, accuracy: 1, "one row")
+-        XCTAssertEqual((record.frame.minX + channel.frame.maxX) / 2, card.frame.midX, accuracy: 4, "centred under the story")
+-        assertOneWidth(record, channel, "Record · Channel")
+-        attach(app, "Programme card")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil { !card.exists }, "Menu did not close the card")
+-        XCTAssertTrue(waitUntil { self.focusedLabel(app) == programme }, "focus did not return to the programme: \(focusedLabel(app))")
+-    }
+-
+-    /// 109, 1.12.0 (item 8, T3 = Q1 B): the menu's Channel schedule opens the channel card over the grid, not a page: a
+-    /// fixed height, Watch live · Favourite one width right of the name (focus on Watch live), the tinted block on now,
+-    /// rows 64 high under day headings; Menu closes it and focus is on the programme again.
+-    @MainActor
+-    func testChannelScheduleOpensTheChannelCard() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        let programme = focusedLabel(app)
+-        XCUIRemote.shared.press(.select, forDuration: 1.5)
+-        let schedule = app.buttons["menu.schedule"]
+-        XCTAssertTrue(schedule.waitForExistence(timeout: 3), "no menu card")
+-        for _ in 0..<6 where !schedule.hasFocus { XCUIRemote.shared.press(.down) }
+-        XCUIRemote.shared.press(.select)
+-        let card = app.descendants(matching: .any)["guide.card.channel"]
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "no channel card")
+-        let watch = app.buttons["card.watch"], favourite = app.buttons["details.favourite"]
+-        XCTAssertTrue(waitUntil { watch.hasFocus }, "Watch live is not focused: \(focusedID(app))")
+-        Thread.sleep(forTimeInterval: 0.5) // the card's appearance
+-        XCTAssertFalse(app.buttons["channel.watch"].exists, "the channel page is gone")
+-        XCTAssertEqual(card.frame.width, 1120, accuracy: 2, "the Record pop-up family's width")
+-        XCTAssertEqual(card.frame.height, 900, accuracy: 2, "a fixed height")
+-        XCTAssertEqual(watch.frame.midY, favourite.frame.midY, accuracy: 1, "one row")
+-        assertOneWidth(watch, favourite, "Watch live · Favourite")
+-        let row = app.buttons.matching(identifier: "card.channel.row").firstMatch
+-        XCTAssertTrue(row.exists, "no rows to come")
+-        XCTAssertEqual(row.frame.height, 64, accuracy: 1, "rows are 64 high")
+-        XCTAssertTrue(app.staticTexts.matching(identifier: "card.channel.day").firstMatch.exists, "no day heading")
+-        attach(app, "Channel card")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil { !card.exists }, "Menu did not close the card")
+-        XCTAssertTrue(waitUntil { self.focusedLabel(app) == programme }, "focus did not return to the programme: \(focusedLabel(app))")
+-    }
+-
+-    /// #398 item 1 (Codex 1.12.1 R1: on the real Guide, not the card fixture): Channel on a programme card opened from the
+-    /// grid swaps it for the channel card, and the grid never takes focus back during the swap (the presenter is not idle
+-    /// until the channel card is up); Menu then closes it and focus is on the programme again.
+-    @MainActor
+-    func testTheGridKeepsOffFocusWhileTheProgrammeCardSwapsForTheChannelCard() throws {
+-        let app = launch()
+-        enterFirstRow(app)
+-        XCUIRemote.shared.press(.right)
+-        let programme = focusedLabel(app)
+-        XCTAssertTrue(programme.hasPrefix("\(tile), "), "no programme focused: \(programme)")
+-        XCUIRemote.shared.press(.select)
+-        let programmeCard = app.descendants(matching: .any)["guide.card.programme"]
+-        let channelCard = app.descendants(matching: .any)["guide.card.channel"]
+-        XCTAssertTrue(programmeCard.waitForExistence(timeout: 5), "no programme card")
+-        let channel = app.buttons["card.channel"]
+-        for _ in 0..<4 where !channel.hasFocus { XCUIRemote.shared.press(.right); Thread.sleep(forTimeInterval: 0.3) }
+-        XCTAssertTrue(channel.hasFocus, "could not focus Channel: \(focusedID(app))")
+-        XCUIRemote.shared.press(.select)
+-        // Sampled from the press: focus is on the cards (or nowhere, mid-swap), never on a grid cell
+-        var seen: [String] = []
+-        let until = Date().addingTimeInterval(3)
+-        while Date() < until { seen.append(focusedID(app)); Thread.sleep(forTimeInterval: 0.1) }
+-        let offCards = seen.filter { !($0.hasPrefix("card.") || $0.hasPrefix("details.") || $0 == "<none>") }
+-        XCTAssertTrue(offCards.isEmpty, "focus went off the cards during the swap: \(seen)")
+-        XCTAssertTrue(channelCard.exists, "Channel did not open the channel card")
+-        XCTAssertTrue(app.buttons["card.watch"].hasFocus, "Watch live is not focused: \(focusedID(app))")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil { !channelCard.exists }, "Menu did not close the card")
+-        XCTAssertTrue(waitUntil { self.focusedLabel(app) == programme }, "focus did not return to the programme: \(focusedLabel(app))")
+-    }
+-
+-    /// 1.12.0 (item 8): Channel on the programme card swaps it for the channel card (never both up); a row there swaps
+-    /// back to that programme's card.
+-    @MainActor
+-    func testChannelOnTheProgrammeCardSwapsTheCard() throws {
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "programme"
+-        app.launch()
+-        let programmeCard = app.descendants(matching: .any)["guide.card.programme"]
+-        let channelCard = app.descendants(matching: .any)["guide.card.channel"]
+-        XCTAssertTrue(programmeCard.waitForExistence(timeout: 15), "no programme card")
+-        let channel = app.buttons["card.channel"]
+-        for _ in 0..<4 where !channel.hasFocus { XCUIRemote.shared.press(.right); Thread.sleep(forTimeInterval: 0.3) }
+-        XCTAssertTrue(channel.hasFocus, "could not focus Channel: \(focusedID(app))")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(channelCard.waitForExistence(timeout: 5), "Channel did not open the channel card")
+-        XCTAssertFalse(programmeCard.exists, "the programme card is still up under it (stacked)")
+-        let row = app.buttons.matching(identifier: "card.channel.row").firstMatch
+-        moveFocus(app, to: row, "the first row to come")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(programmeCard.waitForExistence(timeout: 5), "a row did not open its programme's card")
+-        XCTAssertFalse(channelCard.exists, "the channel card is still up under it (stacked)")
+-    }
+-
+-    /// 1.12.0 (item 11, Mark 15 Dec 10:50Z): the day strip ends on its last day; Jump to is gone and no Search chip
+-    /// takes its place (the TV Guide has no way into Search in 1.12.0). Walking right along the strip from the grid
+-    /// never reaches a Search or Jump to chip.
+-    @MainActor
+-    func testTheStripHasNoJumpToAndNoSearchChip() throws {
+-        let app = launch(search: "Highlights")
+-        enterFirstRow(app)
+-        var path: [String] = [focusedID(app)]
+-        for _ in 0..<4 where !focusedID(app).hasPrefix("guide.day.") {
+-            XCUIRemote.shared.press(.up); path.append(focusedID(app))
+-        }
+-        XCTAssertTrue(focusedID(app).hasPrefix("guide.day."), "could not reach the day strip: \(path)")
+-        for _ in 0..<30 { XCUIRemote.shared.press(.right); path.append(focusedID(app)) }
+-        XCTAssertFalse(path.contains("guide.search"), "a Search chip in the strip: \(path)")
+-        XCTAssertFalse(app.buttons["guide.search"].exists, "a Search chip in the strip")
+-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Jump to")).firstMatch.exists,
+-                       "Jump to is still in the strip")
+-    }
+-
+-    /// Moves focus onto `target` by its frame (as BrandDepthUITests does).
+-    private func moveFocus(_ app: XCUIApplication, to target: XCUIElement, _ name: String) {
+-        XCTAssertTrue(target.waitForExistence(timeout: 5), "no \(name)")
+-        for _ in 0..<20 {
+-            if target.hasFocus { return }
+-            let a = focused(app).frame, b = target.frame
+-            if abs(a.midY - b.midY) > max(25, b.height / 2) {
+-                XCUIRemote.shared.press(a.midY < b.midY ? .down : .up)
+-            } else { XCUIRemote.shared.press(a.midX < b.midX ? .right : .left) }
+-            for _ in 0..<15 where !target.hasFocus { Thread.sleep(forTimeInterval: 0.1) }
+-        }
+-        XCTAssertTrue(target.hasFocus, "could not focus \(name) (focus on \(focusedID(app)) \(focusedLabel(app)))")
+-    }
+-}
+-#endif
+diff --git a/TESTING.md b/TESTING.md
+index c977924c..451a4b0c 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -69,7 +69,7 @@ simulator pass is not a device pass, and nothing becomes *Verified* until Mark r
+   under a second instead of a launch). They replace UI tests that checked content and presses. Focus, holds, drags, Menu and
+   anything the system draws cannot be checked there and stay UI tests. **A new check starts here; it is a UI test only if it needs the remote's focus or a gesture.**
+ 
+-**UI tests (`PigTVUITests`, tvOS).** Two tiers in `Tools/test.sh`: **push** (regression: `GuideGridNavigationUITests`,
++**UI tests (`PigTVUITests`, tvOS).** Two tiers in `Tools/test.sh`: **push** (regression: `GuideJourneysUITests`,
+ `RecordingsJourneysUITests`, `TabSwitchUITests`, and any new suite) and **visual** (screenshots and
+ appearance: `BrandDepthUITests`, `TabFlashUITests`, `BrandSplashUITests`, `TopShelfCardsUITests`, `PigTVUITests`,
+ `PigTVUITestsLaunchTests`, `SportLiveGridShotsUITests`: All live games on the Apple TV and the 13- and 11-inch iPad, its
+@@ -110,7 +110,7 @@ Home (Release excludes it), and the PigTVTests "Golden answers" build phase copi
+ To check a change against the cloud runner: build for testing, copy `Build/Products` elsewhere, move the source tree away, and run
+ `xcodebuild test-without-building -xctestrun Products/PigTV_XcodeCloud_<platform>.xctestrun`.
+ - `PigTVUITests`: Settings › Appearance switching. `PigTVUITestsLaunchTests`: launch screenshot.
+-- `GuideGridNavigationUITests`: the UIKit guide's remote navigation, Now/Earlier/Later, long-press menu, focus after details;
++- `GuideJourneysUITests`: the UIKit guide's remote navigation, Now/Earlier/Later, long-press menu, focus after details;
+   build 33: moving right past 24 h reaches real next-day programmes instead of stalling (`GuideFixtures.forwardHorizon`, 26 h
+   of offline fixture data, no server needed).
+ - `GuideJourneysUITests`, `RecordingsJourneysUITests`, `SportJourneysUITests` (Dec 2026, shared steps in `TVJourney.swift`):
+@@ -198,7 +198,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+ - `TabFlashUITests`: switches tabs in dark and light, failing if a screenshot is over half the wrong colour (the build 32 flash).
+ - `BrandRulesTests` (unit): no typed-in colours, system red/yellow, greys, sub-82 % playback panels or literal radii in the app's code
+   (allowlist: files of a build under review, each with its reason), and the kit's lockups in the catalog (#190).
+-- `BrandSplashUITests`: the 1.7 splash (launch pig, then the stacked lockup) draws in light and dark and stays up through a breathing half-cycle (`PIGTV_UI_TEST_SCREEN=splash`, `PIGTV_UI_TEST_APPEARANCE`). The Apple TV Guide has no Jump to since 1.12.0: `GuidePagesUITests` checks the day strip has no Jump to or Search chip, and `GuideNoJumpTests` (unit) that the tvOS build has no Jump to while touch keeps it.
++- `BrandSplashUITests`: the 1.7 splash (launch pig, then the stacked lockup) draws in light and dark and stays up through a breathing half-cycle (`PIGTV_UI_TEST_SCREEN=splash`, `PIGTV_UI_TEST_APPEARANCE`). The Apple TV Guide has no Jump to since 1.12.0: `GuideDayStripTests` (unit) checks the day strip has no Jump to or Search chip, and `GuideNoJumpTests` (unit) that the tvOS build has no Jump to while touch keeps it.
+ - `SportSettingsUITests` (#200; 1.16.0 Mock 8; 1.19.0 #436 Board D2; 1.20.0 #438 D1): Settings › Sport shows Hide
+   scores, My sports as tiles (one per catalogue sport, four to a row: the followed in the account's order, then the rest
+   in the catalogue's; followed ones On with their competitions), My favourites and + Add favourite; pressing a followed
+@@ -233,7 +233,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+   and `SettingsSportRecordOnTests` (a taken-over rule answered off is switched on first, by the answered id, even when the
+   list read after it fails, in the same change before the list is read again; a dormant answer is not saved).
+   Unit: `SportReorderTests` (the move state: Menu restores, Select saves, the ends clamp, the hold's release is not the drop).
+-- `GuideCategoriesUITests` (1.2.0, C-AB): the Guide band leads with the Category button over the day chips; its list card
++- `GuideJourneysUITests`' category list and Edit categories (1.2.0, C-AB): the Guide band leads with the Category button over the day chips; its list card
+   opens on the chosen row, Select chooses and closes onto the button, Menu closes with no change; Edit categories… opens
+   Settings › TV Guide, where Select hides a category (it leaves the card) and hold, Down, Select moves one. Unit:
+   `GuideCategoriesTests` (order, show/hide, the save body, the filter fallback, All without hidden ones, the panel words).
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 9370359b..5c3bc4fd 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -82,7 +82,7 @@ controls are not used for live play.
+   grid's top row lands (Now). The iPhone keeps the On now list upright and the slim bar sideways. The Apple TV's band is
+   the Category button over the day strip (C8, `GuideDayStrip`); since 1.12.0 (item 11, Mark) it has no Jump to chip and
+   no way into Search (`GuideNoJumpTests`); Jump to… is touch only. Tests:
+-  `GuideChromeTests`, `GuidePagesUITests`; screenshots `GuideScreensUITests` (visual tier).
++  `GuideChromeTests`, `GuideJourneyRulesTests`; screenshots `GuideScreensUITests` (visual tier).
+   **One long-press menu (Apple 107, `ProgrammeMenu.swift`):** the system context menu is gone from the grid. A
+   `UILongPressGestureRecognizer` (Select held on the TV, touch and hold on the iPad; recognising it cancels the press,
+   so the cell is not also selected) reports the programme and its visible frame (`GuideGridActions.menu`); GuideView
+@@ -139,7 +139,7 @@ controls are not used for live play.
+   (`SportRecordFlow.holdMenuOffersTeamRule`: that rule is the team's row in Settings › Sport). A game the guide does not list yet (#234) opens it with no airings (`RecordRequest.listing`):
+   "This game" is Record when it's listed (a C-M `game` rule) or Don't record it, the team and league rules as usual. The channel picker's Record closes the picker first, then opens the record
+   page. Fixtures `record`, `record-sport`, `record-change` (`DesignTestScreen`, with the Undo toast;
+-  `PIGTV_UI_TEST_RECORD_PAGE=channel|quality|extra` opens a page of the sheet); tests `RecordPageUITests`, `GuidePagesUITests`,
++  `PIGTV_UI_TEST_RECORD_PAGE=channel|quality|extra` opens a page of the sheet); tests `RecordPageUITests`, `GuideJourneyRulesTests`,
+   `SportHomeJourneyRulesTests`, `TouchLayoutUITests`.
+   **Airings, guide bounds and Cancelling… (#347, D-72; C-R `slots`, `recordingCancelling`, `guideEnd` since server
+   0862, all optional).** A card's Record offers its `slots` when sent (a Test's day two on day one's channel), else its
+@@ -219,7 +219,7 @@ controls are not used for live play.
+   (`GuideJump`), then Show guide pops to the grid and moves it there. The rows are no longer filtered by channel name,
+   and the server's search is not used. With every Guide page pushed, GuideView has no covers, and `claimGridFocus`
+   moves SwiftUI focus into the grid once, with no timed retries; after Show guide that happens when the pop has put
+-  focus back on the tool that opened the page. Tests: `GuidePagesTests`, `GuidePagesUITests`, `GuideNoJumpTests`.
++  focus back on the tool that opened the page. Tests: `GuidePagesTests`, `GuideJourneyRulesTests`, `GuideNoJumpTests`.
+   **Programme and channel cards on the Apple TV (1.12.0 item 8, T2/T3, Q1 B; `GuideTVCards.swift`,
+   `GuideTVCardRules.swift`)** replace the programme and channel pages there, as pop-ups in the Record card's family
+   (1120 wide) presented through `AppPresenter`'s pop-up slot. `GuideTVProgrammeCard`: art 384 × 216, channel · series,
+@@ -229,7 +229,7 @@ controls are not used for live play.
+   (`GuideTVChannelCardList`), scrolling inside. Channel and a channel card's programme swap one card for the other,
+   never stacked; Menu closes with focus back on what opened it. Every TV entry point opens them: the grid's Select and
+   long press, and the Search tab. Tests `GuideTVCardTests`, `GuideTVChannelCardTests`,
+-  `GuideTVCardPresentationTests`, `GuidePagesUITests`; the record fixtures keep the programme page.
++  `GuideTVCardPresentationTests`, `GuideJourneyRulesTests`; the record fixtures keep the programme page.
+   **Watch on…** (the Guide's choice of a sport event's feeds, `WatchOn`) is a pop-up card since 1.12.0
+   (`GuideWatchOnCard`, S17): the shared ✓-list rows, quality over the channel's name, no numbers, the feed list
+   scrolling inside; the choice is checked again at the press and plays once the card has gone.
+@@ -246,7 +246,7 @@ controls are not used for live play.
+ 
+ ## Guide grid and focus model
+ 
+-- **UIKit guide grid (A2.1, build 20; the only tvOS grid since build 27, and the iPad's since build 29):** `GuideView` shows `GuideGridView` on tvOS and on iPad (regular width; the SwiftUI grid — `timelineGrid`, `GuideTimelineRow` — was **deleted in build 29**, so there is one grid) (`UIViewControllerRepresentable` → `GuideGridViewController`), keeping its header, filters, summary area and all sheets/covers; the Now button sits in the header next to Earlier/Later (build 22). One `UICollectionView` with a custom `GuideGridLayout`: section = channel row, item 0 = the channel tile (pinned left via the content offset), items 1…n = programmes at `x = (start − model.window) × pointsPerSecond` over the whole loaded 24 h (2 h = the timeline width), or one day-wide "no programme information" placeholder; a now-line decoration; cells clipped at the channel column with the clipped amount passed to the cell (`GuideGridAttributes.leadingClip`) so titles stay visible. The time header is a separate strip view above the rows that follows `contentOffset.x` (so rows never scroll under it). Horizontal position is owned by the grid: `GuideGridCollectionView` locks `bounds.origin.x`, so the focus engine's own scroll-into-view cannot move it sideways; the grid moves by whole half-hour columns with its own 0.2 s ease-in-out display-link animation (none with Reduce Motion). Focus is the collection view's own: `canFocusItemAt` makes finished programmes unfocusable and, in rows other than the focused one, only the Up/Down target (the programme under the time anchor) focusable; `shouldUpdateFocus` plans the column move for Left/Right and redirects Left-onto-the-tile ahead of the live baseline (step back / return to live) via `indexPathForPreferredFocusedView`. Pure maths (positions, clipping, sticky tile, column reveal, vertical target, left step) is in `GuideGridMath.swift`; the row filter is `GuideRowFilter` (shared with the SwiftUI grid). Rows are applied with a plain data source (append → `insertSections`, anything else → `reloadData` + focus restored by identity), not diffable snapshots, because the real guide has ~18 000 channels × ~30 programmes. Files: `GuideGridMath.swift`, `GuideGridLayout.swift`, `GuideGridCells.swift`, `GuideGridView.swift`; tests `GuideGridMathTests`, `GuideGridNavigationUITests` (no launch argument since build 27; `GuideNavigationUITests`, the SwiftUI grid's test, was deleted).
++- **UIKit guide grid (A2.1, build 20; the only tvOS grid since build 27, and the iPad's since build 29):** `GuideView` shows `GuideGridView` on tvOS and on iPad (regular width; the SwiftUI grid — `timelineGrid`, `GuideTimelineRow` — was **deleted in build 29**, so there is one grid) (`UIViewControllerRepresentable` → `GuideGridViewController`), keeping its header, filters, summary area and all sheets/covers; the Now button sits in the header next to Earlier/Later (build 22). One `UICollectionView` with a custom `GuideGridLayout`: section = channel row, item 0 = the channel tile (pinned left via the content offset), items 1…n = programmes at `x = (start − model.window) × pointsPerSecond` over the whole loaded 24 h (2 h = the timeline width), or one day-wide "no programme information" placeholder; a now-line decoration; cells clipped at the channel column with the clipped amount passed to the cell (`GuideGridAttributes.leadingClip`) so titles stay visible. The time header is a separate strip view above the rows that follows `contentOffset.x` (so rows never scroll under it). Horizontal position is owned by the grid: `GuideGridCollectionView` locks `bounds.origin.x`, so the focus engine's own scroll-into-view cannot move it sideways; the grid moves by whole half-hour columns with its own 0.2 s ease-in-out display-link animation (none with Reduce Motion). Focus is the collection view's own: `canFocusItemAt` makes finished programmes unfocusable and, in rows other than the focused one, only the Up/Down target (the programme under the time anchor) focusable; `shouldUpdateFocus` plans the column move for Left/Right and redirects Left-onto-the-tile ahead of the live baseline (step back / return to live) via `indexPathForPreferredFocusedView`. Pure maths (positions, clipping, sticky tile, column reveal, vertical target, left step) is in `GuideGridMath.swift`; the row filter is `GuideRowFilter` (shared with the SwiftUI grid). Rows are applied with a plain data source (append → `insertSections`, anything else → `reloadData` + focus restored by identity), not diffable snapshots, because the real guide has ~18 000 channels × ~30 programmes. Files: `GuideGridMath.swift`, `GuideGridLayout.swift`, `GuideGridCells.swift`, `GuideGridView.swift`; tests `GuideGridMathTests`, `GuideJourneysUITests` (no launch argument since build 27; `GuideNavigationUITests`, the SwiftUI grid's test, was deleted).
+   **Build 21 follow-ups:** (a) when the player or a details cover closes, GuideView bumps `focusRestoreToken` and the grid refocuses its last programme or tile (what is on now in that row if the programme finished meanwhile); (b) Now, Earlier, Later and Jump to move focus with the grid, to the programme under the new anchor in the last focused row (else the first visible row). In both, the grid makes the target its preferred focus (`claimFocus`) and GuideView moves SwiftUI focus into the representable (`.focused($gridHasFocus)`, `claimGridFocus`, retried at 0/0.4/0.8 s while a cover dismisses) — **`UIFocusSystem.requestFocusUpdate` is refused while a SwiftUI control holds focus**, so this must go through SwiftUI. (c) The long-press menu (`contextMenuConfigurationForItemsAt`) already offered the old grid's items; now covered by a UI test (menu items are exposed as `otherElements`). (d) Programme cells rebuild their SwiftUI content only when `GuideGridMath.clipAppearance` (clipped or not, the title's whole-point shift) changes, not on every frame the clipped amount changes; off-screen/unclipped cells get no `apply` during a slide (their attributes are unchanged). Rasterising was not needed. UI tests: Now after moving right; long-press menu and focus back after details. (Superseded in build 22:) on the remote, Up from the grid goes to the header's right-hand buttons (Details, Jump to…), so Now is only reached via the category chips (All → Down).
+   **Build 22:** Now moved into the header's button row (before Earlier/Later, new guide only). Up from the grid's top row lands on it: the grid's `shouldUpdateFocus` refuses the engine's move out of the top (no next index path, heading up) and calls `GuideGridActions.leaveUp`, which sets GuideView's `headerNowFocused`. Only Now and Jump to… pull focus into the grid (`GuideGridRequest.focus`); Earlier/Later leave focus on their button so repeated presses work, and claim no grid target. UI tests: `testNowAfterMovingRight` (Up → Now → Select), `testLaterAndEarlierKeepFocusOnTheHeader`.
+   **Build 33 — the guide no longer hits a wall moving forward (Mark, live testing: "as if it hasn't loaded any further").**
+@@ -277,7 +277,7 @@ controls are not used for live play.
+   load's paging finishes, before any extension, so it stays about one day). Measured on 1 000 channels (offline fixture,
+   `PIGTV_UI_TEST_CHANNELS=1000`): merging one 24 h slice into every row took **~200 ms** end to end (network round trip +
+   JSON decode + the single rebuilt-array `guide` assignment), well under the UI's stall budget; tab-switch and grid-navigation
+-  perf tests (`TabSwitchUITests`, `GuideGridNavigationUITests`) show no regression. Pure functions and tests:
++  perf tests (`TabSwitchUITests`, `GuideJourneysUITests`) show no regression. Pure functions and tests:
+   `GuideNavigation.needsExtension`/`mergeProgrammes`/`trimmed`/`needsReload(until:)`/`guidePageRetryDelays` (`ContractChecks.
+   swift`); `BrowseModel.extendGuideForward`/`retryGuide` against a fake paged/flaky guide endpoint, including the 1 000-channel
+   timing (`GuideModelTests.swift`); a UI test on the offline fixture (`GuideFixtures.forwardHorizon`, 26 h, so there is real
+-- 
+2.43.0
+

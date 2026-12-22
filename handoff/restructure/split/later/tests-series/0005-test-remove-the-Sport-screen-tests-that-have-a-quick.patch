@@ -1,0 +1,1410 @@
+From b3f21b3313a6a395ee4d799efe17ffefe336b948 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:22:11 +0000
+Subject: [PATCH 05/11] test: remove the Sport screen tests that have a quicker
+ replacement
+
+Each removed test's checks are held by unit tests or a journey that passed on the MacBook and caught its planted fault.
+
+Refs maroge1990/PigTV#443
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
+---
+ PigTVUITests/SearchTabUITests.swift          |   2 +-
+ PigTVUITests/SportBannerUITests.swift        | 169 -----------
+ PigTVUITests/SportFitUITests.swift           | 148 ---------
+ PigTVUITests/SportFrontUITests.swift         | 188 ------------
+ PigTVUITests/SportHeaderPinUITests.swift     |   4 +-
+ PigTVUITests/SportHomeUITests.swift          | 299 -------------------
+ PigTVUITests/SportPagesUITests.swift         | 238 ---------------
+ PigTVUITests/SportUpcomingPagedUITests.swift |  39 ---
+ PigTVUITests/SportUpcomingUITests.swift      |  97 ------
+ TESTING.md                                   |   2 +-
+ Tools/test_impact_test.py                    |   4 +-
+ docs/ARCHITECTURE.md                         |   4 +-
+ 12 files changed, 8 insertions(+), 1186 deletions(-)
+ delete mode 100644 PigTVUITests/SportBannerUITests.swift
+ delete mode 100644 PigTVUITests/SportFitUITests.swift
+ delete mode 100644 PigTVUITests/SportFrontUITests.swift
+
+diff --git a/PigTVUITests/SearchTabUITests.swift b/PigTVUITests/SearchTabUITests.swift
+index 138c5ca7..5df1a24f 100644
+--- a/PigTVUITests/SearchTabUITests.swift
++++ b/PigTVUITests/SearchTabUITests.swift
+@@ -38,7 +38,7 @@ final class SearchTabUITests: XCTestCase {
+         for _ in 0..<4 where !(focused(app).exists && focused(app).frame.maxY <= bar.frame.maxY + 1) {
+             XCUIRemote.shared.press(.up)
+         }
+-        // A tvOS tab item does not always report isSelected (as SportFrontUITests): focus on it counts too.
++        // A tvOS tab item does not always report isSelected: focus on it counts too.
+         for _ in 0..<6 where !(search.isSelected || search.hasFocus) {
+             XCUIRemote.shared.press(.right)
+             _ = waitUntil(1) { search.isSelected || search.hasFocus }
+diff --git a/PigTVUITests/SportBannerUITests.swift b/PigTVUITests/SportBannerUITests.swift
+deleted file mode 100644
+index 9d6bd847..00000000
+--- a/PigTVUITests/SportBannerUITests.swift
++++ /dev/null
+@@ -1,169 +0,0 @@
+-import XCTest
+-
+-#if os(tvOS)
+-// D-43 (1 Nov) and B2 (8 Dec 2026): the sport pages (sport-followed-redesign: the front page's D-43 banner list and rail
+-// headers are gone; B2: the sport pages' banner is gone too, a title and league pills in its place, and its tests with
+-// it), on PigTVTests/Fixtures/sport-front-0427.json (read from the source tree: simulator runs are on the Mac) with its
+-// times moved to the real clock: Football (EPL with the followed Liverpool live, Champions League), Motorsport (F1 only),
+-// Basketball (NBA, NBL, nothing on for the account), Tennis (nothing in 72 hours); seven follows. No server.
+-// 1.14.0 (SPEC-sport-home.md): the Apple TV Sport home has no sport chips any more, so each test opens its sport page with
+-// PIGTV_UI_TEST_OPEN_SPORT (as SportPagesUITests does); the chip's own focus return after Menu went with the chips.
+-// Screenshots go to the test's attachments and, with TEST_RUNNER_PIGTV_SCREENSHOT_DIR, to that folder (T3).
+-final class SportBannerUITests: XCTestCase {
+-    override func setUp() { continueAfterFailure = false }
+-
+-    private func focused(_ app: XCUIApplication) -> XCUIElement {
+-        // Build 2 (D9/D12): mid-glide of the banner strip nothing may hold focus for a moment; wait for it to land.
+-        let match = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+-        _ = match.waitForExistence(timeout: 2)
+-        return match
+-    }
+-
+-    private func attach(_ app: XCUIApplication, _ name: String) {
+-        let screenshot = app.screenshot()
+-        let shot = XCTAttachment(screenshot: screenshot)
+-        shot.name = name
+-        shot.lifetime = .keepAlways
+-        add(shot)
+-        if let dir = ProcessInfo.processInfo.environment["PIGTV_SCREENSHOT_DIR"], !dir.isEmpty {
+-            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+-            try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+-        }
+-    }
+-
+-    /// Every time in the answer moved by the same amount, so "now" is the real clock.
+-    private static func shifted(_ value: Any, by delta: Double) -> Any {
+-        if var dict = value as? [String: Any] {
+-            for (key, inner) in dict {
+-                if ["now", "start", "end", "observedAt"].contains(key), let number = inner as? Double {
+-                    dict[key] = number + delta
+-                } else {
+-                    dict[key] = shifted(inner, by: delta)
+-                }
+-            }
+-            return dict
+-        }
+-        if let list = value as? [Any] { return list.map { shifted($0, by: delta) } }
+-        return value
+-    }
+-
+-    /// The front page, then (PIGTV_UI_TEST_OPEN_SPORT, once a launch) `sport`'s page pushed over it.
+-    private func launch(sport: String) throws -> XCUIApplication {
+-        let fixture = try UIFixture.url("sport-front-0427.json")
+-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+-        let delta = Date().timeIntervalSince1970 * 1000 - (json["now"] as? Double ?? 0)
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "front"
+-        app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
+-        app.launchEnvironment["PIGTV_UI_TEST_FRONT_F1"] = "1"
+-        app.launchEnvironment["PIGTV_UI_TEST_OPEN_SPORT"] = sport
+-        app.launchEnvironment["PIGTV_UI_TEST_FRONT_JSON"] = try JSONSerialization.data(withJSONObject: Self.shifted(json, by: delta))
+-            .base64EncodedString()
+-        app.launch()
+-        // PIGTV_UI_TEST_OPEN_SPORT pushes the sport page 0.8 s after the home is up (the home has no chips).
+-        _ = app.descendants(matching: .any)["sport.front"].waitForExistence(timeout: 15)
+-        return app
+-    }
+-
+-    /// 1.14.0: the test hook pushes the sport page while focus may still be in the tab bar; down into the page (as a
+-    /// viewer arriving there would be), so Up reaches the pills and Menu goes back.
+-    private func enterPage(_ app: XCUIApplication) {
+-        for _ in 0..<3 {
+-            let at = focused(app)
+-            guard !at.exists || at.frame.maxY <= 140 else { return }
+-            XCUIRemote.shared.press(.down)
+-            usleep(400_000)
+-        }
+-    }
+-
+-    @MainActor
+-    func testASportPageOpensWithItsLeaguePills() throws {
+-        let app = try launch(sport: "Football")
+-        let any = app.descendants(matching: .any)
+-        let page = any["sport.page.Football"]
+-        XCTAssertTrue(page.waitForExistence(timeout: 10), "Football's sport page")
+-        enterPage(app)
+-        // B2 (8 Dec 2026): no banner; the sport's title with its leagues as pills, in the order sent.
+-        XCTAssertFalse(any["sport.banner"].exists, "no banner")
+-        XCTAssertEqual(any["sport.page.title"].label, "Football")
+-        XCTAssertTrue(any["sport.page.pill.0"].label.hasPrefix("EPL"), any["sport.page.pill.0"].label)
+-        XCTAssertTrue(any["sport.page.pill.0"].label.hasSuffix("live"), "a league playing now: \(any["sport.page.pill.0"].label)")
+-        XCTAssertTrue(any["sport.page.pill.1"].label.hasPrefix("Champions League"))
+-        XCTAssertFalse(any["sport.page.pill.2"].exists)
+-        XCTAssertTrue(any["sport.page.league.EPL"].waitForExistence(timeout: 5), "opens on the league of the follow live")
+-        // Round 50 (rule 11): focus opens on the live game, not the pills.
+-        XCTAssertTrue(waitUntil(5) { !self.focused(app).identifier.hasPrefix("sport.page.pill.") }, focused(app).identifier)
+-        attach(app, "b2-sport-two-leagues")
+-
+-        // The other pill flips the content below.
+-        for _ in 0..<8 where !focused(app).identifier.hasPrefix("sport.page.pill.") { XCUIRemote.shared.press(.up) }
+-        for _ in 0..<3 where focused(app).identifier != "sport.page.pill.1" { XCUIRemote.shared.press(.right) }
+-        XCTAssertEqual(focused(app).identifier, "sport.page.pill.1")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(any["sport.page.league.Champions League"].waitForExistence(timeout: 5), "the league flipped")
+-        XCTAssertFalse(any["sport.page.league.EPL"].exists)
+-        XCTAssertTrue(any["sport.front.game.espn:soccer/uefa.champions:1"].exists, "its games as cards")
+-        attach(app, "b2-sport-league-flipped")
+-
+-        // Back to the Sport home.
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil(5) { !page.exists }, "back on the Sport home")
+-    }
+-
+-    @MainActor
+-    func testAOneLeagueSportHasItsTitleAndNoPills() throws {
+-        let app = try launch(sport: "Motorsport")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.page.Motorsport"].waitForExistence(timeout: 10), "Motorsport's sport page")
+-        // Round 50 (Mark): the catalogue has five motorsport leagues, so the sport's name even with F1 alone.
+-        XCTAssertEqual(any["sport.page.title"].label, "Motorsport")
+-        XCTAssertTrue(any["sport.page.pill.0"].exists, "round 50: one league, one pill")
+-        XCTAssertFalse(any["sport.page.pill.1"].exists)
+-        XCTAssertFalse(any["sport.banner"].exists, "no banner")
+-        XCTAssertTrue(any["sport.page.league.F1"].exists, "the F1 page under the title")
+-        XCTAssertTrue(any["f1.standings.drivers"].waitForExistence(timeout: 5), "the F1 page's standings (D-43: drivers and constructors apart)")
+-        XCTAssertTrue(any["f1.weekend"].exists, "the weekend's name heads its sessions")
+-        XCTAssertFalse(any["f1.following"].exists, "without its own header")
+-        attach(app, "b2-sport-one-league")
+-    }
+-
+-    @MainActor
+-    func testAQuietSportShowsItsGamesAndATennisPageItsOwnContent() throws {
+-        var app = try launch(sport: "Basketball")
+-        var any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.page.Basketball"].waitForExistence(timeout: 10))
+-        enterPage(app)
+-        XCTAssertTrue(any["sport.page.league.NBA"].waitForExistence(timeout: 5), "opens on the league with the next game")
+-        XCTAssertTrue(any["sport.front.game.espn:basketball/nba:2"].exists, "the league's next game, as a card")
+-        attach(app, "b2-sport-quiet")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(waitUntil(5) { !any["sport.page.Basketball"].exists })
+-
+-        // PIGTV_UI_TEST_OPEN_SPORT opens one page a launch: Tennis in a second one.
+-        app.terminate()
+-        app = try launch(sport: "Tennis")
+-        any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.page.Tennis"].waitForExistence(timeout: 10), "a sport with nothing on has its page too")
+-        enterPage(app)
+-        // The page draws the league's own content (C-V's events, `sport.events.*`, or its games), or the off-season words
+-        // when the sport has nothing; never a blank page. Which of them is SportPageTests' (unit).
+-        let own = NSPredicate(format: "identifier BEGINSWITH 'sport.events.' OR identifier BEGINSWITH 'sport.page.league.' OR identifier == 'sport.page.offSeason' OR identifier == 'sport.league.empty'")
+-        let found = any.matching(own).firstMatch.waitForExistence(timeout: 10)
+-        if !found {
+-            let tree = XCTAttachment(string: app.debugDescription)
+-            tree.name = "tennis-page-tree"
+-            tree.lifetime = .keepAlways
+-            add(tree)
+-        }
+-        XCTAssertTrue(found, "the tennis page's own content")
+-        attach(app, "b2-sport-events")
+-        // 1.14.0: the test hook pushes the page with focus in the tab bar, and a page with nothing focusable keeps it
+-        // there (Menu from the tab bar leaves the app, it does not pop the page); the way back is checked when focus
+-        // reached the page. On Apple TV and iPad no control opens a sport page since 1.14.0 (pack decision).
+-        if focused(app).frame.maxY > 140 {
+-            XCUIRemote.shared.press(.menu)
+-            XCTAssertTrue(waitUntil(5) { !any["sport.page.Tennis"].exists }, "back on the front page")
+-        }
+-    }
+-}
+-#endif
+diff --git a/PigTVUITests/SportFitUITests.swift b/PigTVUITests/SportFitUITests.swift
+deleted file mode 100644
+index 22904769..00000000
+--- a/PigTVUITests/SportFitUITests.swift
++++ /dev/null
+@@ -1,148 +0,0 @@
+-import XCTest
+-
+-// #298 (batch L, 11 Nov 2026): Sport pages laid out at the Apple TV's fixed widths on screens that have less room. An
+-// 11-inch iPad in landscape: the Formula 1 page's session tiles needed about 1,330 pt of 1,146, so the page was wider
+-// than the screen and the banner's back button went off the left. The Apple TV: the tiles ran about 40 pt past the page's
+-// right edge. An iPad in portrait: the banner's buttons broke inside their words ("Watc/h"; 1.14.0: no banner). An iPhone at the largest
+-// text size: the Sport header cut "Sport" to "S…". On PigTVTests/Fixtures/sport-pages-d43.json (times moved to the
+-// clock), no server. Screenshots go to the attachments (T3).
+-final class SportFitUITests: XCTestCase {
+-    override func setUp() { continueAfterFailure = false }
+-
+-    private static func shifted(_ value: Any, by delta: Double) -> Any {
+-        if var dict = value as? [String: Any] {
+-            for (key, inner) in dict {
+-                if let number = inner as? Double, number > 1e12, !(inner is Bool) { dict[key] = number + delta } else { dict[key] = shifted(inner, by: delta) }
+-            }
+-            return dict
+-        }
+-        if let list = value as? [Any] { return list.map { shifted($0, by: delta) } }
+-        return value
+-    }
+-
+-    private func launch(_ environment: [String: String] = [:], arguments: [String] = []) throws -> XCUIApplication {
+-        let fixture = try UIFixture.url("sport-pages-d43.json")
+-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+-        let delta = Date().timeIntervalSince1970 * 1000 - (json["now"] as? Double ?? 0)
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "front"
+-        app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
+-        for (key, value) in environment { app.launchEnvironment[key] = value }
+-        app.launchEnvironment["PIGTV_UI_TEST_PAGES_JSON"] = try JSONSerialization.data(withJSONObject: Self.shifted(json, by: delta))
+-            .base64EncodedString()
+-        app.launchArguments += arguments
+-        app.launch()
+-        return app
+-    }
+-
+-    private func attach(_ app: XCUIApplication, _ name: String) {
+-        let shot = XCTAttachment(screenshot: app.screenshot())
+-        shot.name = name
+-        shot.lifetime = .keepAlways
+-        add(shot)
+-    }
+-
+-    #if os(iOS)
+-    private var device: String { min(UIScreen.main.bounds.width, UIScreen.main.bounds.height) > 800 ? "ipad-11" : "ipad-mini" }
+-    #endif
+-
+-    /// The Formula 1 page: every session tile and the circuit end inside the page (the standings' right edge) and the
+-    /// banner's back button starts on screen. Apple TV, and an iPad in both orientations (in portrait the row scrolls
+-    /// sideways, so only the banner is checked there).
+-    @MainActor
+-    func testTheFormula1PageFitsTheScreen() throws {
+-        #if os(iOS)
+-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
+-        let orientations: [(UIDeviceOrientation, String)] = [(.landscapeLeft, "landscape"), (.portrait, "portrait")]
+-        #else
+-        let orientations: [(Int, String)] = [(0, "tv")]
+-        #endif
+-        #if os(tvOS)
+-        let isTV = true
+-        #else
+-        let isTV = false
+-        #endif
+-        for (orientation, name) in orientations {
+-            #if os(iOS)
+-            XCUIDevice.shared.orientation = orientation
+-            #else
+-            _ = orientation
+-            #endif
+-            let app = try launch(["PIGTV_UI_TEST_OPEN_SPORT": "Motorsport", "PIGTV_UI_TEST_FRONT_F1": "1"])
+-            let any = app.descendants(matching: .any)
+-            // Round 50 (phase 3): the F1 strip, sessions as chips, on every screen. 1.4.2: the iPad looked for the old
+-            // session tiles (f1.session.*), gone since phase 3, so it failed on 1.4.0 and 1.4.1.
+-            XCTAssertTrue(any["sport.strip.chip.race"].waitForExistence(timeout: 15), "\(name): the session chips")
+-            Thread.sleep(forTimeInterval: 1)
+-            #if os(iOS)
+-            attach(app, "298-f1-\(device)-\(name)")
+-            #else
+-            attach(app, "298-f1-tv")
+-            #endif
+-            let window = app.windows.firstMatch.frame
+-            // B2: the back control (iPad) and the sport's title in the window (no banner).
+-            let back = any["sport.page.back"]
+-            if back.exists {
+-                XCTAssertGreaterThanOrEqual(back.frame.minX, window.minX - 0.5, "\(name): the back button is off the left: \(back.frame)")
+-            }
+-            let title = any["sport.page.title"].frame
+-            XCTAssertGreaterThanOrEqual(title.minX, window.minX - 0.5, "\(name): the title starts off screen: \(title)")
+-            XCTAssertLessThanOrEqual(title.maxX, window.maxX + 0.5, "\(name): the title ends off screen: \(title)")
+-            // In portrait, and on an iPad mini in landscape (1,085 pt: less than five tiles at their narrowest and the
+-            // circuit), the row keeps its full tiles and scrolls sideways; elsewhere it fits the page.
+-            #if os(iOS)
+-            let fits = name != "portrait" && device != "ipad-mini"
+-            #else
+-            let fits = true
+-            #endif
+-            // Round 50: where the page fits, the strip's chips and the side column end inside the window (elsewhere the
+-            // strip scrolls sideways).
+-            if fits {
+-                let chips = any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.strip.chip.'")).allElementsBoundByIndex
+-                XCTAssertGreaterThanOrEqual(chips.count, 5, "\(name): the weekend's sessions")
+-                for chip in chips {
+-                    XCTAssertLessThanOrEqual(chip.frame.maxX, window.maxX + 0.5, "\(name): \(chip.identifier) runs off screen: \(chip.frame)")
+-                }
+-                let side = any["f1.standings.constructors"].firstMatch.frame
+-                XCTAssertLessThanOrEqual(side.maxX, window.maxX + 0.5, "\(name): the side column runs off screen: \(side)")
+-                if isTV { XCTAssertLessThanOrEqual(side.maxY, window.maxY + 0.5, "the side column fits") }
+-            }
+-            app.terminate()
+-        }
+-    }
+-
+-    #if os(iOS)
+-    // 1.14.0: the iPad Sport home has no banner, so its buttons' fit test went with it (IPadSportHomeUITests is the page's).
+-
+-    /// An iPhone at the largest text size: the Sport header's title and date and the sports' titles stay whole and on
+-    /// screen (before, "S… We… Sc…"). Build 2 (D7): the header has no Scores chip.
+-    @MainActor
+-    func testTheIPhoneSportHeaderAtTheLargestTextSize() throws {
+-        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone layout only") }
+-        XCUIDevice.shared.orientation = .portrait
+-        let app = try launch(arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+-        let any = app.descendants(matching: .any)
+-        let title = app.staticTexts.matching(identifier: "page.header.title").firstMatch
+-        XCTAssertTrue(title.waitForExistence(timeout: 15), "the header")
+-        XCTAssertTrue(any["sport.front.carousel"].waitForExistence(timeout: 15), "the page")
+-        Thread.sleep(forTimeInterval: 1)
+-        attach(app, "298-iphone-ax5-header")
+-        let window = app.windows.firstMatch.frame
+-        print("WIDTH298 header title \(title.frame) window \(window)")
+-        XCTAssertLessThanOrEqual(title.frame.maxX, window.maxX + 0.5, "the title ends on screen")
+-        XCTAssertFalse(any["sport.front.scores"].exists, "build 2 (D7): no Scores chip")
+-        // The sports' titles further down.
+-        let page = app.scrollViews.containing(.any, identifier: "sport.front").firstMatch
+-        for step in 0..<3 {
+-            page.swipeUp(velocity: .slow)
+-            Thread.sleep(forTimeInterval: 1)
+-            attach(app, "298-iphone-ax5-sections-\(step)")
+-        }
+-        for header in app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.rail.header.'")).allElementsBoundByIndex
+-        where header.isHittable {
+-            print("WIDTH298 section \(header.identifier) \(header.frame)")
+-            XCTAssertLessThanOrEqual(header.frame.maxX, window.maxX + 0.5, "\(header.identifier) ends on screen")
+-        }
+-    }
+-    #endif
+-}
+diff --git a/PigTVUITests/SportFrontUITests.swift b/PigTVUITests/SportFrontUITests.swift
+deleted file mode 100644
+index 7f739206..00000000
+--- a/PigTVUITests/SportFrontUITests.swift
++++ /dev/null
+@@ -1,188 +0,0 @@
+-import XCTest
+-
+-#if os(tvOS)
+-// C-R (#21, D-39, Apple 89): the Sport front page on the server's own answer (PigTVTests/Fixtures/sport-front-0381.json,
+-// read from the source tree: simulator runs are on the Mac), inside the app's tab bar with no server. The app opens on
+-// Sport; the tab bar reads Sport · TV Guide · Recordings · Search · Settings (#216, D-44: no TV tab; build 2 D5: Search).
+-// Screenshots are attached for review (T3). 1.14.0 (SPEC-sport-home.md, Mock 4): the page is the three-column Sport
+-// home, Catch up, Live now and Coming up, one screen with no scrolling; the banners, the live row and the sport chips
+-// went (and their tile-opening and banner-panel tests with them). SportHomeUITests has the home's own behaviour.
+-final class SportFrontUITests: XCTestCase {
+-    override func setUp() { continueAfterFailure = false }
+-
+-    private func focused(_ app: XCUIApplication) -> XCUIElement {
+-        // Focus can be between two targets for a moment while it moves: wait for it to land.
+-        let match = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+-        _ = match.waitForExistence(timeout: 2)
+-        return match
+-    }
+-
+-    private func attach(_ app: XCUIApplication, _ name: String) {
+-        let shot = XCTAttachment(screenshot: app.screenshot())
+-        shot.name = name
+-        shot.lifetime = .keepAlways
+-        add(shot)
+-    }
+-
+-    private func launch(_ change: (inout [String: Any]) -> Void = { _ in }) throws -> XCUIApplication {
+-        let fixture = try UIFixture.url("sport-front-0381.json")
+-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+-        change(&json)
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "front"
+-        app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
+-        app.launchEnvironment["PIGTV_UI_TEST_FRONT_JSON"] = try JSONSerialization.data(withJSONObject: json).base64EncodedString()
+-        app.launch()
+-        return app
+-    }
+-
+-    /// Moves focus onto `card` with the remote, steering by the frames (along a row first, then up or down a column).
+-    private func walk(_ app: XCUIApplication, to card: XCUIElement) {
+-        for _ in 0..<30 where !card.hasFocus {
+-            let at = focused(app)
+-            // 1.14.0: at launch focus may still be in the tab bar (y under 140): down into the page first, never sideways
+-            // along the tabs.
+-            guard at.exists, at.frame.maxY > 140 else { XCUIRemote.shared.press(.down); usleep(300_000); continue }
+-            if abs(at.frame.midX - card.frame.midX) > 20 {
+-                XCUIRemote.shared.press(at.frame.midX < card.frame.midX ? .right : .left)
+-            } else {
+-                XCUIRemote.shared.press(at.frame.midY < card.frame.midY ? .down : .up)
+-            }
+-            usleep(300_000)
+-        }
+-    }
+-
+-    @MainActor
+-    func testTheAppOpensOnTheSportHomeAndItsThreeColumns() throws {
+-        let app = try launch()
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.front"].waitForExistence(timeout: 15), "the app did not open on the Sport front page")
+-        // Build 2 (D5): Search is a tab of its own on the Apple TV.
+-        XCTAssertEqual(app.tabBars.buttons.allElementsBoundByIndex.map(\.label), ["Sport", "TV Guide", "Recordings", "Search", "Settings"])
+-        // The Sport tab is the one shown. A tvOS tab item does not always report isSelected, so focus counts too.
+-        let sportTab = app.tabBars.buttons["Sport"]
+-        XCTAssertTrue(waitUntil(5) { sportTab.isSelected || sportTab.hasFocus }, "Sport is the selected tab")
+-
+-        // The columns, nothing of the page before them. 1.19.0 (#426, the sparse home): the fixture has nothing to catch up
+-        // on, so Catch up has no lane and Live now and Coming up share the page.
+-        let columns = ["liveNow", "comingUp"].map { any["sport.home.\($0)"] }
+-        for column in columns { XCTAssertTrue(column.waitForExistence(timeout: 5), "the \(column.identifier) column") }
+-        XCTAssertFalse(any["sport.home.catchUp"].exists, "#426: no Catch up lane with nothing to catch up on")
+-        XCTAssertFalse(any["sport.front.banners"].exists, "no banners")
+-        XCTAssertFalse(any["sport.front.row"].exists, "no Live and starting soon row")
+-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.chip.'")).firstMatch.exists, "no sport chips")
+-        XCTAssertFalse(app.staticTexts.matching(identifier: "page.header.title")
+-            .matching(NSPredicate(format: "label == 'Sport'")).firstMatch.exists, "no header row")
+-
+-        // Live now: the two live games, the followed Packers first; Coming up: the Chiefs and the Mexico City Grand Prix.
+-        let live = any["sport.home.liveNow"]
+-        let packers = live.buttons["sport.front.game.espn:football/nfl:401"]
+-        let nba = live.buttons["sport.front.game.espn:basketball/nba:1"]
+-        XCTAssertTrue(packers.exists, "the Packers, live, in Live now")
+-        XCTAssertTrue(nba.exists, "the NBA game, live, in Live now")
+-        XCTAssertLessThan(packers.frame.minY, nba.frame.minY, "the followed Packers come first (the NBA game started later)")
+-        let comingUp = any["sport.home.comingUp"]
+-        XCTAssertTrue(comingUp.buttons["sport.front.game.espn:football/nfl:406"].exists, "the Chiefs, to come, in Coming up")
+-        XCTAssertTrue(comingUp.buttons["sport.front.game.espn:racing/f1:1"].exists, "the Grand Prix, to come, in Coming up")
+-
+-        // Focus first lands on the first live game (from the tab bar, the first press down).
+-        if !waitUntil(3, { packers.hasFocus }) { XCUIRemote.shared.press(.down) }
+-        XCTAssertTrue(waitUntil(5) { packers.hasFocus }, "first focus on the Packers: \(focused(app).identifier)")
+-        attach(app, "sport-front")
+-
+-        // One screen: the columns from under the tab bar (y 140), every card above the bottom safe margin, no scroll
+-        // view, and moving focus down every column leaves the page where it was.
+-        for column in columns {
+-            XCTAssertGreaterThanOrEqual(column.frame.minY, 140 - 1, "\(column.identifier) starts under the tab bar: \(column.frame)")
+-        }
+-        XCTAssertEqual(any["sport.front"].scrollViews.count, 0, "nothing on the page scrolls")
+-        let cards = { app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.front.game.' OR identifier BEGINSWITH 'sport.home.recording.'"))
+-            .allElementsBoundByIndex }
+-        XCTAssertFalse(cards().isEmpty)
+-        for card in cards() {
+-            XCTAssertLessThanOrEqual(card.frame.maxY, 1040, "\(card.identifier) on one screen: \(card.frame)")
+-        }
+-        let top = packers.frame.minY
+-        for _ in 0..<4 { XCUIRemote.shared.press(.down); usleep(300_000) }
+-        XCUIRemote.shared.press(.right); usleep(300_000)
+-        for _ in 0..<4 { XCUIRemote.shared.press(.down); usleep(300_000) }
+-        sleep(1)
+-        XCTAssertEqual(packers.frame.minY, top, accuracy: 12, "the page did not scroll (a focus lift aside)")
+-        attach(app, "sport-front-moved-down")
+-
+-        // 1.14.0 (Q5 C): the clock, top right on the tab bar, shown with it.
+-        let clock = any["page.clock"]
+-        XCTAssertTrue(clock.waitForExistence(timeout: 5), "the tab bar's clock")
+-        for _ in 0..<8 where !app.tabBars.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch.exists {
+-            XCUIRemote.shared.press(.up); usleep(300_000)
+-        }
+-        XCTAssertTrue(waitUntil(5) { clock.value as? String == "shown" }, "the clock shows with the tab bar: \(String(describing: clock.value))")
+-        XCTAssertGreaterThan(clock.frame.minX, 1600, "the clock at the right: \(clock.frame)")
+-    }
+-
+-    /// Apple 115 (D-44 point 4; 1.12.1 E/F, Codex R2): a long press on a Sport card offers Record first (no header, no
+-    /// More options…); Record opens the Record pop-up on that game.
+-    @MainActor
+-    func testALongPressOnACardOffersTheRecordMenu() throws {
+-        let now = Date().timeIntervalSince1970 * 1000
+-        let id = "espn:football/nfl:401"
+-        let app = try launch { json in
+-            var games = json["games"] as? [[String: Any]] ?? []
+-            for index in games.indices where games[index]["id"] as? String == id {
+-                games[index]["channels"] = [
+-                    ["sourceId": 1, "id": "espn-hd", "name": "ESPN HD", "start": now + 3_600_000, "end": now + 4 * 3_600_000],
+-                    ["sourceId": 2, "id": "fox-footy", "name": "Fox Footy", "start": now + 3_600_000, "end": now + 4 * 3_600_000],
+-                ]
+-            }
+-            json["games"] = games
+-        }
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.front"].waitForExistence(timeout: 15), "the Sport front page")
+-        let card = app.buttons["sport.front.game.\(id)"]
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "the Packers card")
+-        walk(app, to: card)
+-        XCTAssertTrue(card.hasFocus, "focus: \(focused(app).identifier)")
+-        XCUIRemote.shared.press(.select, forDuration: 1.5)
+-        // 1.12.1 (FIXES E/F): two rows, no header: Record (it opens the Record pop-up), then Remind me (this game has no
+-        // Choose quality: its feeds start in an hour). tvOS 27 draws this short system menu outside the app's accessibility
+-        // tree, so its rows are checked by what Select does (SportHoldMenuTests covers which rows show) and by the screenshot.
+-        Thread.sleep(forTimeInterval: 1) // the menu's appearance
+-        attach(app, "sport-card-record-menu")
+-        // The system menu starts on its first item (Record) and does not report focus.
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(any["record.page"].waitForExistence(timeout: 5), "Record did not open the Record pop-up")
+-        // 1.12.0 (item 12, S17): Quality, not Channel; a game has no plan pills.
+-        XCTAssertTrue(app.buttons["record.row.quality"].exists, "both feeds: Quality opens their list")
+-        XCTAssertFalse(app.buttons["record.what.team"].exists, "no Every <team> game")
+-        attach(app, "sport-card-record-page")
+-    }
+-
+-    /// C-R since 0415 (#198; maroge1990/PigTV#200): a card with a recording that loses its clash shows "Set to record"
+-    /// and "Clashes with …" (the Chiefs game, with spoilers shown or not: it is not a score). 1.14.0: the home card draws
+-    /// the mark and says it in its label (no mark element of its own).
+-    @MainActor
+-    func testACardShowsItsRecordingAndTheClash() throws {
+-        let id = "espn:football/nfl:406"
+-        let app = try launch { json in
+-            var games = json["games"] as? [[String: Any]] ?? []
+-            for index in games.indices where games[index]["id"] as? String == id {
+-                games[index]["recording"] = ["scheduleId": 93, "status": "scheduled", "ruleId": 4, "clashesWith": ["Evening Match"]]
+-            }
+-            json["games"] = games
+-        }
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.front"].waitForExistence(timeout: 15), "the Sport front page")
+-        let card = app.buttons["sport.front.game.\(id)"]
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "the Chiefs card")
+-        XCTAssertTrue(card.label.contains("Set to record") && card.label.contains("Clashes with Evening Match"),
+-                      "the card's recording: \(card.label)")
+-        XCTAssertFalse(app.buttons["sport.front.game.espn:football/nfl:401"].label.contains("Set to record"), "only the recorded game")
+-        // Codex 1.4.0 round 2: focused, the card still says its recording and the clash.
+-        walk(app, to: card)
+-        XCTAssertTrue(card.hasFocus, "focus: \(focused(app).identifier)")
+-        XCTAssertTrue(card.label.contains("Set to record") && card.label.contains("Clashes with Evening Match"),
+-                      "the focused card: \(card.label)")
+-        attach(app, "sport-front-recording-clash")
+-    }
+-}
+-#endif
+diff --git a/PigTVUITests/SportHeaderPinUITests.swift b/PigTVUITests/SportHeaderPinUITests.swift
+index 8b7db4b6..dc68e148 100644
+--- a/PigTVUITests/SportHeaderPinUITests.swift
++++ b/PigTVUITests/SportHeaderPinUITests.swift
+@@ -7,7 +7,7 @@ import XCTest
+ // over it: its frame is unchanged and the screen's pixels across the header's row are the same before and after.
+ // #264's strip (the iPhone banner shrunk under the header) went with the redesign (D-84): no page shows it.
+ // Runs on iPad and iPhone (portrait) on the offline fixtures. Build 2 (D2): the Apple TV Sport home has no header row;
+-// 1.14.0: its banners went with the three-column home, whose no-scroll check is SportFrontUITests'.
++// 1.14.0: its banners went with the three-column home, whose no-scroll check is SportHomeJourneyRulesTests'.
+ final class SportHeaderPinUITests: XCTestCase {
+     override func setUp() { continueAfterFailure = false }
+ 
+@@ -62,7 +62,7 @@ final class SportHeaderPinUITests: XCTestCase {
+     @MainActor
+     func testTheHeaderStaysPutAndUncoveredWhileThePageScrolls() throws {
+         #if os(tvOS)
+-        // 1.14.0: the one-screen, no-scroll Sport home is SportFrontUITests.testTheAppOpensOnTheSportHomeAndItsThreeColumns'.
++        // 1.14.0: the one-screen, no-scroll Sport home is SportHomeJourneyRulesTests'.
+         throw XCTSkip("build 2 (D2): the television's Sport home has no header row")
+         #else
+         // 1.8.0 (A3): the iPad Sport home has no header row and does not scroll (IPadParityUITests.testSportHomeIsOneScreen).
+diff --git a/PigTVUITests/SportHomeUITests.swift b/PigTVUITests/SportHomeUITests.swift
+index 084643f2..925195bf 100644
+--- a/PigTVUITests/SportHomeUITests.swift
++++ b/PigTVUITests/SportHomeUITests.swift
+@@ -13,9 +13,6 @@ import XCTest
+ final class SportHomeUITests: XCTestCase {
+     override func setUp() { continueAfterFailure = false }
+ 
+-    private static let packers = "espn:football/nfl:401"
+-    private static let chiefs = "espn:football/nfl:406"
+-
+     private func focused(_ app: XCUIApplication) -> XCUIElement {
+         // Focus can be between two targets for a moment while it moves: wait for it to land.
+         let match = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+@@ -60,168 +57,6 @@ final class SportHomeUITests: XCTestCase {
+         return app
+     }
+ 
+-    /// The Chiefs game on two feeds an hour from now (the real clock: a press records, the game has not started).
+-    private func chiefsToCome(_ json: inout [String: Any]) {
+-        let now = Date().timeIntervalSince1970 * 1000
+-        var games = json["games"] as? [[String: Any]] ?? []
+-        for index in games.indices where games[index]["id"] as? String == Self.chiefs {
+-            games[index]["channels"] = [
+-                ["sourceId": 1, "id": "espn-hd", "name": "ESPN HD", "start": now + 3_600_000, "end": now + 4 * 3_600_000],
+-                ["sourceId": 2, "id": "fox-footy", "name": "Fox Footy", "start": now + 3_600_000, "end": now + 4 * 3_600_000],
+-            ]
+-        }
+-        json["games"] = games
+-    }
+-
+-    /// Focus onto the first live game (it is first focus; from the tab bar, the first press down).
+-    private func toFirstLive(_ app: XCUIApplication) -> XCUIElement {
+-        let packers = app.buttons["sport.front.game.\(Self.packers)"]
+-        if !waitUntil(3, { packers.hasFocus }) { XCUIRemote.shared.press(.down) }
+-        XCTAssertTrue(waitUntil(5) { packers.hasFocus }, "focus on the Packers: \(focused(app).identifier)")
+-        return packers
+-    }
+-
+-    /// Moves focus onto `card` with the remote, steering by the frames (along a row first, then up or down a column).
+-    private func walk(_ app: XCUIApplication, to card: XCUIElement) {
+-        for _ in 0..<30 where !card.hasFocus {
+-            let at = focused(app)
+-            guard at.exists else { XCUIRemote.shared.press(.down); continue }
+-            if abs(at.frame.midX - card.frame.midX) > 20 {
+-                XCUIRemote.shared.press(at.frame.midX < card.frame.midX ? .right : .left)
+-            } else {
+-                XCUIRemote.shared.press(at.frame.midY < card.frame.midY ? .down : .up)
+-            }
+-            usleep(300_000)
+-        }
+-        XCTAssertTrue(card.hasFocus, "focus on \(card.identifier): \(focused(app).identifier)")
+-    }
+-
+-    /// All live games: SportTVListCard (`sport.list.card`).
+-    private func listCard(_ app: XCUIApplication) -> XCUIElement {
+-        app.descendants(matching: .any).matching(NSPredicate(
+-            format: "identifier == 'sport.list.card'")).firstMatch
+-    }
+-
+-    /// Q2: focus first lands on the first live game (the followed Packers), not on Catch up's first card.
+-    @MainActor
+-    func testFocusArrivesOnTheFirstLiveGame() throws {
+-        let app = try launch()
+-        let packers = toFirstLive(app)
+-        XCTAssertTrue(app.descendants(matching: .any)["sport.home.liveNow"].buttons[packers.identifier].exists,
+-                      "the focused card is in Live now")
+-        attach(app, "sport-home-first-focus")
+-    }
+-
+-    /// Catch up: both recordings, newest first; an unwatched one says "Unwatched", a part-watched one the time left.
+-    @MainActor
+-    func testCatchUpShowsTheRecordingsNewestFirst() throws {
+-        let app = try launch()
+-        let any = app.descendants(matching: .any)
+-        let catchUp = any["sport.home.catchUp"]
+-        let newer = catchUp.buttons["sport.home.recording.901"]
+-        let older = catchUp.buttons["sport.home.recording.902"]
+-        XCTAssertTrue(newer.waitForExistence(timeout: 5), "the Packers v Bears recording in Catch up")
+-        XCTAssertTrue(older.exists, "the cricket recording in Catch up (its game gone from the answer)")
+-        XCTAssertLessThan(newer.frame.minY, older.frame.minY, "newest first: 901 above 902")
+-        XCTAssertTrue(newer.label.contains("Unwatched"), "901 is unwatched: \(newer.label)")
+-        XCTAssertTrue(newer.label.contains("Packers v Bears"), "901's two sides: \(newer.label)")
+-        XCTAssertTrue(older.label.contains("min left"), "902 is part watched, its time left: \(older.label)")
+-        XCTAssertTrue(older.label.contains("Cricket: Australia v England"), "902's own title: \(older.label)")
+-        XCTAssertEqual(any["sport.home.heading.catchUp"].label, "Catch up, 2", "the heading's count")
+-        attach(app, "sport-home-catch-up")
+-    }
+-
+-    /// Mock 5 B, #432 A2: Live now's "All live games" button (under its cards) opens All live games (its two games); the
+-    /// heading is no longer a focus target; focus stays inside the card whatever is pressed, and Menu closes it with
+-    /// focus back on the button.
+-    @MainActor
+-    func testTheAllLiveGamesButtonOpensItsListAndMenuReturnsToIt() throws {
+-        let app = try launch()
+-        let any = app.descendants(matching: .any)
+-        _ = toFirstLive(app)
+-        let heading = any["sport.home.heading.liveNow"].firstMatch
+-        XCTAssertTrue(heading.exists, "the Live now heading")
+-        XCTAssertEqual(heading.label, "Live now, 2", "the heading's count")
+-        // A2: the heading is no longer a button (one way into each list: cards -> button).
+-        XCTAssertFalse(app.buttons["sport.home.heading.liveNow"].exists, "the heading is not a focus target")
+-        let button = any["sport.home.button.liveNow"].firstMatch
+-        XCTAssertTrue(button.exists, "the All live games button")
+-        XCTAssertEqual(button.label, "All live games", "A2: no count on the button")
+-        let onHeading = { self.focused(app).identifier == "sport.home.button.liveNow" || button.hasFocus }
+-        for _ in 0..<4 where !onHeading() { XCUIRemote.shared.press(.down); usleep(400_000) }
+-        XCTAssertTrue(waitUntil(3, onHeading), "Down from the live games reaches the button: \(focused(app).identifier)")
+-        attach(app, "sport-home-button-focused")
+-        XCUIRemote.shared.press(.select)
+-
+-        let card = listCard(app)
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "All live games opened")
+-        let title = any["sport.list.heading"]
+-        XCTAssertTrue(title.waitForExistence(timeout: 5), "the list's heading")
+-        XCTAssertTrue(title.label.contains("Live now") && title.label.contains("2 games"), "the list's heading: \(title.label)")
+-        XCTAssertTrue(any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.home.list.game.'")).firstMatch.exists,
+-                      "the list's game tiles")
+-        sleep(1)
+-        attach(app, "sport-home-live-list")
+-
+-        // Focus is held by the card: nothing on the page under it (its cards, headings, the tab bar) takes it.
+-        let bounds = card.frame.insetBy(dx: -24, dy: -24)
+-        var presses = [XCUIRemote.Button](repeating: .left, count: 4)
+-        presses += [XCUIRemote.Button](repeating: .right, count: 6)
+-        presses += [XCUIRemote.Button](repeating: .down, count: 6)
+-        presses += [XCUIRemote.Button](repeating: .left, count: 4)
+-        for (step, button) in presses.enumerated() {
+-            XCUIRemote.shared.press(button)
+-            usleep(300_000)
+-            let at = focused(app)
+-            XCTAssertTrue(at.exists, "step \(step): something holds focus")
+-            XCTAssertFalse(at.identifier.hasPrefix("sport.front.game.") || at.identifier.hasPrefix("sport.home.button.")
+-                           || at.identifier.hasPrefix("sport.home.recording."), "step \(step): focus left the card for \(at.identifier)")
+-            XCTAssertFalse(app.tabBars.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch.exists,
+-                           "step \(step): focus left the card for the tab bar")
+-            XCTAssertTrue(bounds.contains(at.frame), "step \(step): \(at.identifier) \(at.frame) outside the card \(card.frame)")
+-        }
+-        attach(app, "sport-home-live-list-moved")
+-
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(card.waitForNonExistence(timeout: 5), "Menu closes All live games")
+-        XCTAssertTrue(waitUntil(5, onHeading), "focus back on the All live games button: \(focused(app).identifier)")
+-        XCTAssertTrue(any["sport.front"].exists, "still on the Sport home")
+-        attach(app, "sport-home-live-list-closed")
+-    }
+-
+-    /// A card is one target: a hold opens its menu (Record first: it opens the Record pop-up); a press acts by the
+-    /// game's context, for a game to come with a listing the Record pop-up at once.
+-    @MainActor
+-    func testAHoldOnAComingUpCardOpensItsMenuAndAPressRecords() throws {
+-        var app = try launch(chiefsToCome)
+-        var chiefs = app.descendants(matching: .any)["sport.home.comingUp"].buttons["sport.front.game.\(Self.chiefs)"]
+-        XCTAssertTrue(chiefs.waitForExistence(timeout: 5), "the Chiefs in Coming up")
+-        _ = toFirstLive(app)
+-        walk(app, to: chiefs)
+-        XCUIRemote.shared.press(.select, forDuration: 1.5)
+-        // tvOS 27 draws the short system menu outside the app's accessibility tree: its first row (Record) is judged by
+-        // what Select does, and by the screenshot.
+-        Thread.sleep(forTimeInterval: 1)
+-        attach(app, "sport-home-hold-menu")
+-        XCTAssertFalse(app.descendants(matching: .any)["record.page"].exists, "a hold opens the menu, not Record itself")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(app.descendants(matching: .any)["record.page"].waitForExistence(timeout: 5),
+-                      "the menu's Record opened the Record pop-up")
+-        attach(app, "sport-home-hold-record")
+-        app.terminate()
+-
+-        // A short press: the Record pop-up directly.
+-        app = try launch(chiefsToCome)
+-        chiefs = app.descendants(matching: .any)["sport.home.comingUp"].buttons["sport.front.game.\(Self.chiefs)"]
+-        XCTAssertTrue(chiefs.waitForExistence(timeout: 5), "the Chiefs in Coming up")
+-        _ = toFirstLive(app)
+-        walk(app, to: chiefs)
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(app.descendants(matching: .any)["record.page"].waitForExistence(timeout: 5),
+-                      "a press on a game to come opened the Record pop-up")
+-        attach(app, "sport-home-press-record")
+-    }
+-
+     /// Q5 C: the clock is the tab bar's, so it shows on Sport and still on the TV Guide.
+     @MainActor
+     func testTheClockShowsOnSportAndOnTheGuide() throws {
+@@ -243,139 +78,5 @@ final class SportHomeUITests: XCTestCase {
+         XCTAssertGreaterThan(clock.frame.minX, 1600, "still top right: \(clock.frame)")
+         attach(app, "sport-home-clock-guide")
+     }
+-
+-    // MARK: Top Shelf links (maroge1990/PigTV#412)
+-
+-    private static let nba = "espn:basketball/nba:1"
+-
+-    /// The extra live games `moreLive` adds, in Live now's order after the fixture's two (the followed Packers, then the
+-    /// NBA game): index 0 is the third live game, 1 the fourth.
+-    private static func extraLive(_ index: Int) -> String { "espn:basketball/nba:\(100 + index)" }
+-
+-    /// `count` more live games: copies of the fixture's NBA game, unfollowed, each a minute earlier than the one before,
+-    /// so Live now (followed first, then the latest start first) lists them after it in `extraLive` order.
+-    private static func moreLive(_ count: Int) -> (inout [String: Any]) -> Void {
+-        { json in
+-            var games = json["games"] as? [[String: Any]] ?? []
+-            guard let nba = games.first(where: { $0["id"] as? String == SportHomeUITests.nba }),
+-                  let start = (nba["start"] as? NSNumber)?.doubleValue else { return }
+-            for index in 0..<count {
+-                var game = nba
+-                game["id"] = SportHomeUITests.extraLive(index)
+-                game["start"] = start - Double(index + 1) * 60_000
+-                game["followed"] = false
+-                games.append(game)
+-            }
+-            json["games"] = games
+-        }
+-    }
+-
+-    /// The Top Shelf link the app was launched with (`launch(link:)`), delivered now as the carousel's game button does
+-    /// (`UITestGameLink`, a Darwin notification the app's DEBUG build observes).
+-    private func sendGameLink() {
+-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+-                                             CFNotificationName("au.markrogers.PigTV.uiTest.gameLink" as CFString), nil, nil, true)
+-    }
+-
+-    /// Down from a card of `column` to its button under the cards (focus can report on the button or its label).
+-    private func toLaneButton(_ app: XCUIApplication, _ column: String) {
+-        let button = app.descendants(matching: .any)["sport.home.button.\(column)"].firstMatch
+-        let onButton = { self.focused(app).identifier == "sport.home.button.\(column)" || button.hasFocus }
+-        for _ in 0..<6 where !onButton() { XCUIRemote.shared.press(.down); usleep(400_000) }
+-        XCTAssertTrue(waitUntil(3, onButton), "focus on the \(column) button: \(focused(app).identifier)")
+-    }
+-
+-    /// The All live games list is showing, focused on `game`'s tile, which is inside the card (scrolled into view).
+-    private func assertLiveListFocused(on game: String, _ app: XCUIApplication, _ why: String) {
+-        let card = listCard(app)
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "\(why): All live games opened")
+-        let heading = app.descendants(matching: .any)["sport.list.heading"].firstMatch
+-        XCTAssertTrue(heading.waitForExistence(timeout: 5), "\(why): the list's heading")
+-        XCTAssertTrue(heading.label.contains("Live now"), "\(why): the Live now list: \(heading.label)")
+-        let tile = app.buttons["sport.home.list.game.\(game)"]
+-        XCTAssertTrue(waitUntil(8) { tile.hasFocus }, "\(why): focus on \(game): \(focused(app).identifier)")
+-        XCTAssertTrue(card.frame.insetBy(dx: -24, dy: -24).contains(tile.frame),
+-                      "\(why): the tile \(tile.frame) is on screen inside the card \(card.frame)")
+-    }
+-
+-    /// #412 (1): a link to Live now's second card, sent while the TV Guide is up: Sport comes back with focus on that
+-    /// card. The link outranks the first arrival's move to the first live game (SportHomeRules.arrivalFocus).
+-    @MainActor
+-    func testATopShelfLinkToTheSecondLiveCardFromAnotherTabFocusesIt() throws {
+-        let app = try launch(link: Self.nba)
+-        let any = app.descendants(matching: .any)
+-        let card = any["sport.home.liveNow"].buttons["sport.front.game.\(Self.nba)"]
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "the NBA game is a Live now card")
+-        let packers = toFirstLive(app)
+-        XCTAssertLessThan(packers.frame.minY, card.frame.minY, "the NBA game is the second live card")
+-        let barFocus = app.tabBars.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch
+-        for _ in 0..<8 where !barFocus.exists { XCUIRemote.shared.press(.up); usleep(300_000) }
+-        XCTAssertTrue(barFocus.exists, "focus in the tab bar: \(focused(app).identifier)")
+-        XCUIRemote.shared.press(.right)
+-        XCTAssertTrue(any["page.top.guide"].waitForExistence(timeout: 10), "the TV Guide")
+-
+-        sendGameLink()
+-        XCTAssertTrue(waitUntil(10) { card.hasFocus }, "back on Sport, focus on the linked card: \(focused(app).identifier)")
+-        XCTAssertFalse(packers.hasFocus, "not moved on to the first live game")
+-        XCTAssertFalse(listCard(app).exists, "no list opened for a card the home shows")
+-        attach(app, "sport-home-link-card")
+-    }
+-
+-    /// #412 (2): a link to the fourth live game (past Live now's three cards): All live games opens, focused on it.
+-    @MainActor
+-    func testATopShelfLinkToTheFourthLiveGameOpensAllLiveGamesOnIt() throws {
+-        let fourth = Self.extraLive(1)
+-        let app = try launch(link: fourth, Self.moreLive(2))
+-        _ = toFirstLive(app)
+-        let liveNow = app.descendants(matching: .any)["sport.home.liveNow"]
+-        XCTAssertTrue(liveNow.buttons["sport.front.game.\(Self.extraLive(0))"].exists, "the third live game is a card")
+-        XCTAssertFalse(app.buttons["sport.front.game.\(fourth)"].exists, "the fourth live game has no card on the home")
+-
+-        sendGameLink()
+-        assertLiveListFocused(on: fourth, app, "a link to the fourth live game")
+-        attach(app, "sport-home-link-list")
+-    }
+-
+-    /// #412 (3): a link to a Live now game while Coming up's list (Upcoming) is open: that list is replaced by All live
+-    /// games, focused on the game.
+-    @MainActor
+-    func testATopShelfLinkWhileComingUpIsOpenReplacesItWithAllLiveGames() throws {
+-        let fourth = Self.extraLive(1)
+-        let app = try launch(link: fourth, Self.moreLive(2))
+-        let any = app.descendants(matching: .any)
+-        _ = toFirstLive(app)
+-        let chiefs = any["sport.home.comingUp"].buttons["sport.front.game.\(Self.chiefs)"]
+-        XCTAssertTrue(chiefs.waitForExistence(timeout: 5), "the Chiefs in Coming up")
+-        walk(app, to: chiefs)
+-        toLaneButton(app, "comingUp")
+-        XCUIRemote.shared.press(.select)
+-        let upcoming = any["sport.upcoming"].firstMatch
+-        XCTAssertTrue(upcoming.waitForExistence(timeout: 5), "Coming up's list is open")
+-
+-        sendGameLink()
+-        XCTAssertTrue(upcoming.waitForNonExistence(timeout: 5), "the Coming up list was replaced")
+-        assertLiveListFocused(on: fourth, app, "a link while Coming up is open")
+-        attach(app, "sport-home-link-replaces-list")
+-    }
+-
+-    /// #412 (4): a link to a Live now game off screen in All live games while that list is already open: focus moves
+-    /// to it, scrolled into view.
+-    @MainActor
+-    func testATopShelfLinkToAnOffScreenGameWhileAllLiveGamesIsOpenFocusesIt() throws {
+-        let last = Self.extraLive(29)
+-        let app = try launch(link: last, Self.moreLive(30))
+-        _ = toFirstLive(app)
+-        toLaneButton(app, "liveNow")
+-        XCUIRemote.shared.press(.select)
+-        let card = listCard(app)
+-        XCTAssertTrue(card.waitForExistence(timeout: 5), "All live games opened")
+-        sleep(1)
+-        let tile = app.buttons["sport.home.list.game.\(last)"]
+-        XCTAssertFalse(tile.exists && card.frame.contains(tile.frame), "the last live game starts off screen: \(tile.frame)")
+-
+-        sendGameLink()
+-        assertLiveListFocused(on: last, app, "a link while All live games is open")
+-        attach(app, "sport-home-link-open-list")
+-    }
+ }
+ #endif
+diff --git a/PigTVUITests/SportPagesUITests.swift b/PigTVUITests/SportPagesUITests.swift
+index 34a07070..08117d4b 100644
+--- a/PigTVUITests/SportPagesUITests.swift
++++ b/PigTVUITests/SportPagesUITests.swift
+@@ -142,77 +142,11 @@ final class SportPagesUITests: XCTestCase {
+         return app
+     }
+ 
+-    /// Focus onto league pill `index` (B2), then select it.
+-    private func selectLeague(_ app: XCUIApplication, _ index: Int) {
+-        let target = "sport.page.pill.\(index)"
+-        let pill = app.descendants(matching: .any)[target]
+-        XCTAssertTrue(pill.waitForExistence(timeout: 5), target)
+-        for _ in 0..<14 where focused(app).identifier != target {
+-            let id = focused(app).identifier
+-            if id.hasPrefix("sport.page.pill."), let current = Int(id.dropFirst("sport.page.pill.".count)) {
+-                XCUIRemote.shared.press(current < index ? .right : .left)
+-            } else {
+-                // Above the pills (the tab bar): down; below them: up.
+-                XCUIRemote.shared.press(focused(app).frame.maxY < pill.frame.minY ? .down : .up)
+-            }
+-        }
+-        XCTAssertEqual(focused(app).identifier, target)
+-        XCUIRemote.shared.press(.select)
+-    }
+-
+     /// Down from the pills until `identifier` has focus (or `presses` run out).
+     private func moveDown(_ app: XCUIApplication, to identifier: String, presses: Int = 10) {
+         for _ in 0..<presses where !focused(app).identifier.hasPrefix(identifier) { XCUIRemote.shared.press(.down) }
+     }
+ 
+-    @MainActor
+-    func testMotorsportShowsF1sWeekendAndNASCARsRace() throws {
+-        let app = try launch(sport: "Motorsport", f1: true)
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.page.league.F1"].waitForExistence(timeout: 5))
+-        XCTAssertTrue(any["sport.page.pill.0"].label.hasPrefix("Formula 1"), "the catalogue's label: \(any["sport.page.pill.0"].label)")
+-        XCTAssertFalse(any["sport.banner"].exists, "B2: no banner")
+-        // Round 50: the sessions are the strip's chips; the result in the main area, both standings at the side.
+-        XCTAssertTrue(any["sport.strip.chip.race"].waitForExistence(timeout: 5), "the session chips")
+-        XCTAssertEqual(any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.strip.chip.'")).count, 5)
+-        XCTAssertTrue(any["f1.results"].exists && any["f1.standings.drivers"].exists && any["f1.standings.constructors"].exists,
+-                      "the result and both standings")
+-        attach(app, "r50-tv-f1")
+-        selectLeague(app, 1)
+-        XCTAssertTrue(any["sport.page.league.NASCAR"].waitForExistence(timeout: 5), "NASCAR")
+-        XCTAssertTrue(any["sport.race.entries"].waitForExistence(timeout: 5), "the entry list")
+-        XCTAssertTrue(any["sport.race.last"].exists && any["sport.race.next"].exists)
+-        XCTAssertFalse(any["sport.race.standings"].exists, "1.4.2 (item 11): no Standings card that only explained their absence")
+-        XCTAssertFalse(any["sport.strip.chip.race"].exists)
+-        attach(app, "d43-motorsport-nascar")
+-    }
+-
+-    /// #243 (Apple 168): spoiler-free hides the result and both standings; a race on now is its chip's red "Live" (S1: no
+-    /// LIVE badge).
+-    @MainActor
+-    func testF1SpoilerFreeAndALiveRace() throws {
+-        var app = try launch(sport: "Motorsport", spoilers: true, f1: true)
+-        var any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.strip.chip.race"].waitForExistence(timeout: 5), "the session chips")
+-        XCTAssertTrue(app.staticTexts["Scores hidden"].exists, "spoiler-free hides the results")
+-        XCTAssertFalse(app.staticTexts["Kimi Antonelli"].exists, "no driver's name is left on screen")
+-        attach(app, "r50-tv-f1-spoiler-free")
+-        app.terminate()
+-        app = try launch(sport: "Motorsport", f1Live: true)
+-        any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.strip.chip.race"].waitForExistence(timeout: 5))
+-        let live = any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.strip.chip.' AND label CONTAINS 'Live'"))
+-        XCTAssertEqual(live.count, 1, "the session on now is Live")
+-        // S1: no all-caps badge; the word "Live" only beside the dot, inside the session's own chip.
+-        XCTAssertFalse(app.staticTexts["LIVE"].exists, "S1: no LIVE badge")
+-        let chip = live.firstMatch.frame
+-        for word in app.staticTexts.matching(NSPredicate(format: "label == %@", "Live")).allElementsBoundByIndex {
+-            XCTAssertTrue(chip.contains(word.frame), "S1: \"Live\" outside the live session's chip at \(word.frame)")
+-        }
+-        XCTAssertTrue(app.staticTexts["Kimi Antonelli"].exists, "results and standings shown")
+-        attach(app, "r50-tv-f1-live")
+-    }
+-
+     /// Focus up to the strip, then along it to chip `key`.
+     private func toChip(_ app: XCUIApplication, _ key: String) {
+         let target = "sport.strip.chip.\(key)"
+@@ -260,34 +194,6 @@ final class SportPagesUITests: XCTestCase {
+         XCTAssertFalse(any["sport.fixture.heading"].label.contains("finished"), any["sport.fixture.heading"].label)
+     }
+ 
+-    /// Round 50 (R52bTvNFL): the NFL's weeks in the strip; a sixteen-game week shows nine games and "All 16 games";
+-    /// the side has one conference by seed and the other one row away.
+-    @MainActor
+-    func testTheNFLWeekShowsNineAndAllAndAConference() throws {
+-        var app = try launch(sport: "American football", nfl: true, nflSixteen: true)
+-        var any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.fixture.grid.8"].waitForExistence(timeout: 8), "opens on week 8")
+-        XCTAssertEqual(any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.fixture.game.'")).count, 9, "nine games")
+-        XCTAssertTrue(any["sport.fixture.all"].label.contains("All 16 games"), any["sport.fixture.all"].label)
+-        XCTAssertTrue(any["sport.fixture.conference.NFC"].exists, "NFC by seed")
+-        XCTAssertTrue(any["sport.fixture.group.AFC"].exists, "AFC one row away")
+-        XCTAssertTrue(any["sport.strip.chip.7"].exists, "week 7 to switch to")
+-        // N4: no live game: a game row (the followed team's next, else the first), never a chip.
+-        XCTAssertTrue(waitUntil(5) { self.focused(app).identifier.hasPrefix("sport.fixture.game.") }, "arrival on a row: \(focused(app).identifier)")
+-        attach(app, "r50-tv-nfl")
+-        toChip(app, "7")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(any["sport.fixture.grid.7"].waitForExistence(timeout: 5), "week 7")
+-        XCTAssertTrue(waitUntil(5) { app.staticTexts["24"].exists }, "week 7's finals")
+-        app.terminate()
+-
+-        app = try launch(sport: "American football", spoilers: true, nfl: true)
+-        any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.fixture.standings.hidden"].waitForExistence(timeout: 8), "standings hidden")
+-        XCTAssertFalse(app.staticTexts["27"].exists, "no score with spoiler-free on")
+-        attach(app, "r50-tv-nfl-spoiler-free")
+-    }
+-
+     /// 1.12.0 (item 9, Q3 A with Mark's change; was round 50 rule 51's pushed page): "All 16 games" stays the full-size
+     /// row slot, and Select opens the week as a centred card: the league kicker above "All 16 games", three columns at
+     /// 1680 (16 games: it scrolls inside past 3 x 5), focus on a game in the card (the next to start: no game is live);
+@@ -320,38 +226,6 @@ final class SportPagesUITests: XCTestCase {
+         XCTAssertTrue(waitUntil(5) { self.focused(app).identifier == "sport.fixture.all" }, "focus back on All: \(focused(app).identifier)")
+     }
+ 
+-    @MainActor
+-    func testAFixtureLeagueShowsItsRoundAndStandings() throws {
+-        let app = try launch(sport: "Australian football")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.fixture.grid.1:21"].waitForExistence(timeout: 8), "opens on the current round")
+-        XCTAssertTrue(any["sport.fixture.game.1134005"].exists, "Collingwood's live game")
+-        XCTAssertTrue(any["sport.fixture.table.all"].exists, "one table")
+-        XCTAssertTrue(waitUntil(5) { self.focused(app).identifier == "sport.fixture.game.1134005" }, "focus on the live game")
+-        attach(app, "r50-tv-afl")
+-        toChip(app, "1:20")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(any["sport.fixture.grid.1:20"].waitForExistence(timeout: 5), "the last round")
+-        XCTAssertFalse(any["sport.fixture.grid.1:21"].exists)
+-    }
+-
+-    /// Round 50 §3: a league loading draws its skeleton's blocks under the real title and pills; one that failed, the
+-    /// pig and one "Try again".
+-    @MainActor
+-    func testALeagueLoadingAndFailedKeepTheHeader() throws {
+-        var app = try launch(sport: "Football", leagueState: "loading")
+-        var any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.league.loading"].waitForExistence(timeout: 8), "the skeleton's blocks")
+-        XCTAssertTrue(any["sport.page.title"].exists, "the title stays real")
+-        attach(app, "r50-tv-loading")
+-        app.terminate()
+-        app = try launch(sport: "Football", leagueState: "failed")
+-        any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.fixture.error.message"].waitForExistence(timeout: 8), "the error")
+-        XCTAssertTrue(app.buttons["Try again"].exists, "one Try again")
+-        attach(app, "r50-tv-error")
+-    }
+-
+     /// Codex round 2 M5: a 24-team group does not fit the side: the group switch stays on screen (above the table) and
+     /// the table scrolls in its bounds, the remote reaching its last row on screen.
+     @MainActor
+@@ -375,117 +249,5 @@ final class SportPagesUITests: XCTestCase {
+         XCTAssertLessThanOrEqual(focused(app).frame.maxY, window.maxY, "on screen")
+         attach(app, "r50-tv-24-teams-last")
+     }
+-
+-    /// Codex round 2 M6: a league or F1 page whose refresh failed after a populated (live) answer keeps it with its age
+-    /// and Try again, never silently stale.
+-    @MainActor
+-    func testAFailedRefreshShowsItsAgeAndTryAgain() throws {
+-        var app = try launch(sport: "Football", leagueState: "stale")
+-        var any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.fixture.stale"].waitForExistence(timeout: 8), "the stale notice")
+-        XCTAssertTrue(any["sport.strip"].exists, "the page stays")
+-        attach(app, "r50-tv-league-stale")
+-        app.terminate()
+-        // Validation: a failed refresh after an empty answer keeps the off-season with its notice and Try again.
+-        app = try launch(sport: "Football", leagueState: "emptyStale")
+-        any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.fixture.stale"].waitForExistence(timeout: 8), "the empty page's stale notice")
+-        XCTAssertTrue(any["sport.fixture.empty"].exists, "the off-season stays")
+-        XCTAssertTrue(app.buttons["Try again"].exists)
+-        attach(app, "r50-tv-league-empty-stale")
+-        app.terminate()
+-        app = try launch(sport: "Motorsport", f1Live: true, leagueState: "stale")
+-        any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["f1.stale"].waitForExistence(timeout: 8), "the F1 weekend's stale notice")
+-        attach(app, "r50-tv-f1-stale")
+-    }
+-
+-    @MainActor
+-    func testCricketsTwoLeaguesShowTheirOwnMatches() throws {
+-        let app = try launch(sport: "Cricket")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.page.league.Cricket"].waitForExistence(timeout: 5))
+-        XCTAssertTrue(any["sport.page.pill.0"].label.hasPrefix("International (men)"), any["sport.page.pill.0"].label)
+-        XCTAssertTrue(any["cricket.lead.1525661"].waitForExistence(timeout: 5), "the Test leads the internationals")
+-        attach(app, "d43-cricket-international")
+-        selectLeague(app, 1)
+-        XCTAssertTrue(any["sport.page.league.WBBL"].waitForExistence(timeout: 5), "WBBL")
+-        XCTAssertFalse(any["cricket.lead.1525661"].exists, "the Test is not the WBBL's lead")
+-        XCTAssertTrue(any["cricket.other.1543947"].waitForExistence(timeout: 5), "the WBBL's matches")
+-        attach(app, "d43-cricket-wbbl")
+-    }
+-
+-    @MainActor
+-    func testUFCShowsTheMainCardAndThePrelims() throws {
+-        let app = try launch(sport: "Combat")
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.fight.main"].waitForExistence(timeout: 5))
+-        XCTAssertTrue(any["sport.fight.prelims"].exists)
+-        // Round 50: a bout row's status column has the round and clock; the live bout has focus.
+-        XCTAssertTrue(any["sport.bout.401914101"].label.contains("R3 3:20"), any["sport.bout.401914101"].label)
+-        XCTAssertTrue(any["sport.fight.facts"].exists, "the event's facts at the side")
+-        XCTAssertEqual(any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.strip.chip.'")).count, 2, "the week's two events")
+-        XCTAssertTrue(waitUntil(5) { self.focused(app).identifier == "sport.bout.401914105" }, "focus on the live bout")
+-        // Round 2 M7: a bout row only shows the bout: focusable, not a button with nothing to do.
+-        XCTAssertFalse(app.buttons["sport.bout.401914101"].exists, "a display-only row is not a button")
+-        attach(app, "r50-tv-ufc")
+-    }
+-
+-    @MainActor
+-    func testUFCHidesResultsWhenSpoilerFree() throws {
+-        let app = try launch(sport: "Combat", spoilers: true)
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.fight.main"].waitForExistence(timeout: 5))
+-        XCTAssertFalse(any["sport.bout.401914101"].label.contains("R3"), any["sport.bout.401914101"].label)
+-        XCTAssertTrue(any["sport.bout.401914101"].label.contains("–"), any["sport.bout.401914101"].label)
+-        attach(app, "r50-tv-ufc-spoiler-free")
+-    }
+-
+-    /// Round 50 (R50TvTennis): the event's rounds as chips (short labels), the selected round and the one before it, the
+-    /// draw at the side.
+-    @MainActor
+-    func testTennisRoundsAndTheDraw() throws {
+-        var app = try launch(sport: "Tennis")
+-        var any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.tennis.heading"].waitForExistence(timeout: 5))
+-        XCTAssertTrue(any["sport.tennis.round.current"].exists, "the selected round")
+-        XCTAssertTrue(any["sport.tennis.draw"].exists, "the draw")
+-        let chips = any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.strip.chip.'")).allElementsBoundByIndex
+-        XCTAssertGreaterThanOrEqual(chips.count, 2)
+-        for chip in chips { XCTAssertFalse(chip.label.contains("…"), "a chip label is never cut: \(chip.label)") }
+-        attach(app, "r50-tv-tennis")
+-        app.terminate()
+-        app = try launch(sport: "Tennis", spoilers: true)
+-        any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.tennis.draw"].waitForExistence(timeout: 5))
+-        XCTAssertTrue(any["sport.tennis.draw.hidden"].exists, "spoiler-free hides the draw")
+-        attach(app, "r50-tv-tennis-spoiler-free")
+-    }
+-
+-    /// Round 50 (R50TvGolf): R1–R4, one wide board of nine and "All 78 players", This week at the side; the All row
+-    /// opens the whole field (it scrolls there), Menu goes back.
+-    @MainActor
+-    func testGolfLeaderboardNineAndAllPlayers() throws {
+-        let app = try launch(sport: "Golf", golfField: 78)
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.golf.leaderboard"].waitForExistence(timeout: 5))
+-        XCTAssertEqual(any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.strip.chip.r'")).count, 4, "R1–R4")
+-        XCTAssertTrue(any["sport.golf.player.Min Woo Lee"].exists, "the followed player is in the nine")
+-        XCTAssertEqual(any.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.golf.player.'")).count, 9)
+-        XCTAssertTrue(any["sport.golf.all"].label.contains("All 78 players"), any["sport.golf.all"].label)
+-        XCTAssertTrue(any["sport.alsoThisWeek"].exists)
+-        attach(app, "r50-tv-golf")
+-        XCTAssertTrue(waitUntil(5) { self.focused(app).identifier.hasPrefix("sport.") })
+-        reach(app, "sport.golf.all")
+-        XCTAssertEqual(focused(app).identifier, "sport.golf.all")
+-        XCUIRemote.shared.press(.select)
+-        let heading = any["sport.list.heading"]
+-        XCTAssertTrue(heading.waitForExistence(timeout: 5), "the whole field")
+-        XCTAssertFalse(heading.label.contains("all 78 players"), "1.4.2 (item 11): no full-list note: \(heading.label)")
+-        attach(app, "r50-tv-golf-all")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(any["sport.golf.all"].waitForExistence(timeout: 5), "back on the page")
+-    }
+-
+ }
+ #endif
+diff --git a/PigTVUITests/SportUpcomingPagedUITests.swift b/PigTVUITests/SportUpcomingPagedUITests.swift
+index 24432f13..3a4ffd5e 100644
+--- a/PigTVUITests/SportUpcomingPagedUITests.swift
++++ b/PigTVUITests/SportUpcomingPagedUITests.swift
+@@ -169,45 +169,6 @@ final class SportUpcomingPagedUITests: XCTestCase {
+         sleep(1)
+         attach(app, "sport-upcoming-paged-f1")
+     }
+-
+-    /// The team filter asks the server for the team's own pages: every remaining game, nine weeks ahead included (only
+-    /// the team's pages hold it), and nothing of another team's.
+-    @MainActor
+-    func testTheTeamFilterShowsEveryRemainingGameOfTheTeam() throws {
+-        let app = try launch(team: "Packers")
+-        openUpcoming(app)
+-        let nine = row(app, UpcomingPagesFixture.nineWeeks)
+-        for _ in 0..<8 where !nine.exists { XCUIRemote.shared.press(.down); usleep(400_000) }
+-        XCTAssertTrue(nine.waitForExistence(timeout: 10), "the team's game nine weeks ahead")
+-        XCTAssertTrue(row(app, UpcomingPagesFixture.twoWeeks).exists, "and two weeks ahead")
+-        XCTAssertFalse(row(app, UpcomingPagesFixture.chiefs).exists, "no other team's game")
+-        // The pill's words: the text inside it (in the heading, not a row), or, since #451 (1.21.0) made the TV pill a
+-        // plain button, the button's own label.
+-        let heading = app.descendants(matching: .any)["sport.upcoming.heading"]
+-        let chosen = heading.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Packers'"))
+-        let pill = app.descendants(matching: .any)["sport.upcoming.filter.team"]
+-        XCTAssertTrue(pill.exists && (chosen.count > 0 || pill.label.contains("Packers")),
+-                      "the team filter shows the team: \(heading.staticTexts.allElementsBoundByIndex.map(\.label)), \(pill.label)")
+-        sleep(1)
+-        attach(app, "sport-upcoming-paged-team")
+-    }
+-
+-    /// #437 (Codex R1, high): nothing coming up in the near window (between race weekends) but games later in the season:
+-    /// Coming up stays, with its empty words and its button, and the button opens Upcoming on the season's games.
+-    @MainActor
+-    func testAnEmptyNearWindowStillOpensUpcoming() throws {
+-        let app = try launch(nothingComingUp: true)
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["sport.home.comingUp.empty"].firstMatch.waitForExistence(timeout: 5), "the lane's empty words")
+-        let button = any["sport.home.button.comingUp"].firstMatch
+-        XCTAssertTrue(button.waitForExistence(timeout: 5), "the All coming up button")
+-        walk(app, to: button) { button.hasFocus || self.focused(app).identifier == "sport.home.button.comingUp" }
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(any["sport.upcoming"].firstMatch.waitForExistence(timeout: 5), "Upcoming opened")
+-        XCTAssertTrue(row(app, UpcomingPagesFixture.twoWeeks).waitForExistence(timeout: 5), "a game two weeks ahead")
+-        sleep(1)
+-        attach(app, "sport-upcoming-paged-empty-window")
+-    }
+ }
+ #endif
+ 
+diff --git a/PigTVUITests/SportUpcomingUITests.swift b/PigTVUITests/SportUpcomingUITests.swift
+index 95f61a52..13d2f0c7 100644
+--- a/PigTVUITests/SportUpcomingUITests.swift
++++ b/PigTVUITests/SportUpcomingUITests.swift
+@@ -123,62 +123,6 @@ final class SportUpcomingUITests: XCTestCase {
+         app.descendants(matching: .any)["sport.upcoming.row.\(id)"].firstMatch
+     }
+ 
+-    /// Mock 6: the header's real range and zone, the filters, and focus on the first row (the Chiefs, soonest).
+-    @MainActor
+-    func testUpcomingOpensWithItsRangeFiltersAndFocusOnTheFirstRow() throws {
+-        let app = try launch()
+-        _ = openUpcoming(app)
+-        let any = app.descendants(matching: .any)
+-        let range = any["sport.upcoming.range"]
+-        XCTAssertTrue(range.waitForExistence(timeout: 5), "the range label")
+-        XCTAssertTrue(range.label.hasSuffix(" time"), "the account's zone in words: \(range.label)")
+-        XCTAssertFalse(range.label.contains("14 days"), "the real range, never a promised fortnight")
+-        for id in ["scope.following", "scope.all", "filter.sport", "filter.league", "filter.team"] {
+-            XCTAssertTrue(any["sport.upcoming.\(id)"].exists, "the \(id) control")
+-        }
+-        let chiefs = row(app, Self.chiefs)
+-        XCTAssertTrue(waitUntil(5) { chiefs.hasFocus }, "focus arrives on the first row: \(focused(app).identifier)")
+-        XCTAssertTrue(row(app, Self.f1).exists, "the F1 weekend's row")
+-        XCTAssertFalse(row(app, Self.qualifying).exists, "the weekend is one row, not one per session")
+-        sleep(1)
+-        attach(app, "sport-upcoming-dense")
+-    }
+-
+-    /// Press vs hold: a single game's press opens the Record pop-up; a hold opens its menu. #452 (1.20.1): Record opens
+-    /// over Upcoming, which stays: Menu on Record goes back to Upcoming with focus on the same row. Fails on 1.20.0:
+-    /// Upcoming closed first and a press never brought it back (Menu left the Sport home).
+-    @MainActor
+-    func testAPressOnASingleGameRecordsAndAHoldOpensTheMenu() throws {
+-        var app = try launch()
+-        _ = openUpcoming(app)
+-        let chiefs = row(app, Self.chiefs)
+-        XCTAssertTrue(waitUntil(5) { chiefs.hasFocus }, "on the Chiefs: \(focused(app).identifier)")
+-        XCUIRemote.shared.press(.select, forDuration: 1.5)
+-        Thread.sleep(forTimeInterval: 1)
+-        attach(app, "sport-upcoming-hold-menu")
+-        XCTAssertFalse(app.descendants(matching: .any)["record.page"].exists, "a hold opens the menu, not Record itself")
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(app.descendants(matching: .any)["record.page"].waitForExistence(timeout: 5),
+-                      "the menu's Record opened the Record pop-up")
+-        app.terminate()
+-
+-        app = try launch()
+-        _ = openUpcoming(app)
+-        XCTAssertTrue(waitUntil(5) { self.row(app, Self.chiefs).hasFocus }, "on the Chiefs")
+-        XCUIRemote.shared.press(.select)
+-        let any = app.descendants(matching: .any)
+-        XCTAssertTrue(any["record.page"].waitForExistence(timeout: 5), "a press on a single game opened the Record pop-up")
+-        sleep(1)
+-        attach(app, "sport-upcoming-press-record")
+-        // #452 (1.20.1): Record's Menu (as Cancel) goes back to Upcoming, still up under it, on the same row.
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(any["record.page"].waitForNonExistence(timeout: 5), "Menu closes Record")
+-        XCTAssertTrue(any["sport.upcoming"].waitForExistence(timeout: 3), "Upcoming stayed up under Record")
+-        XCTAssertTrue(waitUntil(5) { self.row(app, Self.chiefs).hasFocus },
+-                      "focus back on the Chiefs' row: \(focused(app).identifier)")
+-        attach(app, "452-sport-upcoming-after-record")
+-    }
+-
+     /// The split by area (Codex, 22 Dec): Record over the list keeps what was chosen in it. Its page is drawn by the app's
+     /// root through a hook the list's cover calls (`AppPopUpPages`), so a redraw of the page under it must not start it again:
+     /// the feed chosen stays through a minute's clock change, Back returns inside Record first, then to the list's row.
+@@ -215,47 +159,6 @@ final class SportUpcomingUITests: XCTestCase {
+         XCTAssertTrue(any["record.page"].waitForNonExistence(timeout: 5), "Menu closes Record")
+         XCTAssertTrue(waitUntil(5) { self.row(app, Self.chiefs).hasFocus }, "back on the Chiefs' row: \(focused(app).identifier)")
+     }
+-
+-    /// Mock 7: a press on the weekend opens the sessions panel (focus inside it); Menu closes the panel only, with
+-    /// focus back on the weekend's row.
+-    @MainActor
+-    func testTheWeekendOpensTheSessionsPanelAndMenuReturnsToItsRow() throws {
+-        let app = try launch()
+-        _ = openUpcoming(app)
+-        let any = app.descendants(matching: .any)
+-        let weekend = row(app, Self.f1)
+-        XCTAssertTrue(waitUntil(5) { self.row(app, Self.chiefs).hasFocus }, "on the first row")
+-        XCUIRemote.shared.press(.down)
+-        XCTAssertTrue(waitUntil(5) { weekend.hasFocus }, "on the weekend: \(focused(app).identifier)")
+-        XCUIRemote.shared.press(.select)
+-        let panel = any["sport.upcoming.sessions"]
+-        XCTAssertTrue(panel.waitForExistence(timeout: 5), "the sessions panel")
+-        let first = any["sport.upcoming.session.\(Self.f1)"].firstMatch
+-        let second = any["sport.upcoming.session.\(Self.qualifying)"].firstMatch
+-        XCTAssertTrue(first.exists && second.exists, "one row per session")
+-        XCTAssertTrue(waitUntil(5) { first.hasFocus }, "focus in the panel: \(focused(app).identifier)")
+-        XCTAssertFalse(any.staticTexts["Done"].exists, "no Done")
+-        sleep(1)
+-        attach(app, "sport-upcoming-sessions")
+-        XCUIRemote.shared.press(.menu)
+-        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "Menu closes the panel")
+-        XCTAssertTrue(any["sport.upcoming"].exists, "Upcoming stays")
+-        XCTAssertTrue(waitUntil(5) { weekend.hasFocus }, "focus back on the weekend's row: \(focused(app).identifier)")
+-    }
+-
+-    /// Following / All events: the scope switch works and the list still has its first row focusable.
+-    @MainActor
+-    func testAllEventsAndBackKeepTheList() throws {
+-        let app = try launch()
+-        _ = openUpcoming(app)
+-        let any = app.descendants(matching: .any)
+-        let all = any["sport.upcoming.scope.all"].firstMatch
+-        walk(app, to: all) { all.hasFocus }
+-        XCUIRemote.shared.press(.select)
+-        XCTAssertTrue(waitUntil(5) { all.isSelected }, "All events chosen")
+-        attach(app, "sport-upcoming-all-events")
+-        XCTAssertTrue(row(app, Self.chiefs).exists, "the cards are in All events too")
+-    }
+ }
+ 
+ /// Q3 A: Search's game rows are the Upcoming row, with no Watch or Record word.
+diff --git a/TESTING.md b/TESTING.md
+index 764c4657..0ab7e00e 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -250,7 +250,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+   `SportFrontPhoneTests` (the page's layout by size, the card's progress words and boxes, the sports and More sports).
+   It also opens a sport's page (B2: the league's round and table inline, no carousel) and, on the iPad Pro 13-inch simulator, checks that portrait stacks the AFL standings inside the page
+   (`testAnIPadInPortraitStacksTheStandingsInsideThePage`).
+-- `SportBannerUITests` (D-43, build 97; B2 8 Dec 2026; `front` on `sport-front-0427.json`, times moved to the clock): a
++- `SportPagesJourneyRulesTests` (unit; was `SportBannerUITests`; D-43, build 97; B2 8 Dec 2026; `front` on `sport-front-0427.json`, times moved to the clock): a
+   sport chip opens a sport page with its title and league pills (no banner), a pill flips the content, Menu restores
+   focus, a one-league sport has no pills, a quiet sport shows its games and a sport with nothing on the off-season
+   words with See all sports.
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index 561b7b26..20ac268c 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -154,7 +154,7 @@ class SelectTests(unittest.TestCase):
+         except Exception:
+             self.skipTest("not a git checkout")
+         self.assertEqual(set(ti.ui_suites(rev=head)), set(ti.ui_suites()) | set(ti.ui_suites(rev=head)))
+-        self.assertIn("SportFrontUITests", ti.ui_suites(rev=head))
++        self.assertIn("SportHomeUITests", ti.ui_suites(rev=head))
+ 
+     def test_a_suite_the_platforms_plan_skips_whole_is_never_selected_there(self):
+         r = run(["PigTV/App.swift"], excluded={"iphone": {"SplashUITests"}})
+@@ -171,7 +171,7 @@ class SelectTests(unittest.TestCase):
+ 
+     def test_the_real_suites_parse_by_platform(self):
+         s = ti.ui_suites()
+-        self.assertEqual(s["SportFrontUITests"]["os"], {"tvOS"})
++        self.assertEqual(s["SportHomeUITests"]["os"], {"tvOS"})
+         self.assertEqual(s["PadPlayerShotsUITests"]["os"], {"iOS"})
+         self.assertEqual(s["IPadSettingsSportPopUpsUITests"]["os"], {"tvOS", "iOS"})
+         self.assertEqual(s["SettingsSportPopUpsUITests"]["os"], {"tvOS"})
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 7d7c2412..9370359b 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -140,7 +140,7 @@ controls are not used for live play.
+   "This game" is Record when it's listed (a C-M `game` rule) or Don't record it, the team and league rules as usual. The channel picker's Record closes the picker first, then opens the record
+   page. Fixtures `record`, `record-sport`, `record-change` (`DesignTestScreen`, with the Undo toast;
+   `PIGTV_UI_TEST_RECORD_PAGE=channel|quality|extra` opens a page of the sheet); tests `RecordPageUITests`, `GuidePagesUITests`,
+-  `SportFrontUITests`, `TouchLayoutUITests`.
++  `SportHomeJourneyRulesTests`, `TouchLayoutUITests`.
+   **Airings, guide bounds and Cancelling… (#347, D-72; C-R `slots`, `recordingCancelling`, `guideEnd` since server
+   0862, all optional).** A card's Record offers its `slots` when sent (a Test's day two on day one's channel), else its
+   channels; an airing is its channel plus guide start (`RecordRequest.Airing.id`), and a channel with several airings
+@@ -634,7 +634,7 @@ controls are not used for live play.
+   name leads the session strip in a fixed 300 pt column (item 6, T1, `SportSkeletonMetrics.stripTitleWidth`); a plain
+   single table has no Table heading (item 7, T9, `SportShape.showsTableHeading`; group names keep theirs). Fixture: `PIGTV_UI_TEST_SCREEN=front`
+   with `PigTVTests/Fixtures/sport-front-0427.json` (`PIGTV_UI_TEST_FRONT_F1=1` embeds the F1 fixture); tests
+-  `SportPageTests`, `SportFixtureTests`, `SportBannerUITests` (the sport page's pills and off-season), `SportPagesUITests`.
++  `SportPageTests`, `SportFixtureTests`, `SportPagesJourneyRulesTests` (the sport page's pills and off-season), `SportPagesUITests`.
+ 
+ ### Settings, Sign in and Offline (D-44 batch 6, Apple 129–133, R5-Settings/SetSport/Account/SignIn/Offline)
+ 
+-- 
+2.43.0
+

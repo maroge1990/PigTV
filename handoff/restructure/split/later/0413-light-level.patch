@@ -1,0 +1,1751 @@
+From 55bbe08afc0547c1cc6815f7a7d688da5233fabe Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:42:23 +0000
+Subject: [PATCH] tools: a lighter level for a fix-only TestFlight
+
+mac-gate.sh light runs every unit test, the UI suites of the areas changed since the last full run that passed (a shared file:
+the areas that name what it declares) and nine smoke tests that must pass. It refuses a feature version, a change that needs
+everything, and any run after a full one that failed. Tools/test-areas.json names each suite's areas (Mark, 23 Dec 2026).
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ AGENTS.md                       |   4 +-
+ Tools/mac-gate.sh               |  69 ++--
+ Tools/release-evidence.py       |   6 +-
+ Tools/test-areas.json           | 550 ++++++++++++++++++++++++++++++++
+ Tools/test-impact.py            | 282 ++++++++++++++--
+ Tools/test.sh                   |  52 ++-
+ Tools/test_impact_test.py       | 233 ++++++++++++++
+ Tools/test_release_gate_test.sh |  68 +++-
+ Tools/testflight.sh             |   9 +-
+ 9 files changed, 1201 insertions(+), 72 deletions(-)
+ create mode 100644 Tools/test-areas.json
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 05bdc230..4ed5ad2a 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -37,6 +37,7 @@ sh Tools/mac-gate.sh changed  # THE push gate (Mark, 19 Dec): contracts, every u
+ sh Tools/mac-gate.sh record   # record the test impact map (Tools/test-impact-map.json; hours, in a free Mac slot); commit it (test-only)
+ sh Tools/test.sh visual    # screenshot/appearance UI tests: before a release or a brand change
+ sh Tools/mac-gate.sh release  # the one full run before a TestFlight (Mark, 23 Dec): every suite and unit test on all three devices, nothing reused, then the Apple TV screenshot suites (~2 h 15); the only run that unlocks Tools/testflight.sh
++sh Tools/mac-gate.sh light  # before a fix-only TestFlight (x.y.z, z above 0): unit tests, the changed areas' UI suites and the smoke tests; refuses anything that needs `release` and says why
+ sh Tools/test.sh all       # fast, regression and visual, on the Apple TV only
+ sh Tools/test.sh cloud     # the Xcode Cloud plan on an iPhone, as Cloud's Test - iOS: once before every tf tag (1.16.0)
+ python3 Tools/upgrade-check.py <old> <new>  # the new build installed over the old keeps the sign-in and settings (Apple TV, iPhone, iPad)
+@@ -117,7 +118,8 @@ code and change what it does in one commit.
+    once on the tagged commit (Xcode Cloud's iPhone plan; the full Apple TV run caught none of Cloud's failures, which were
+    all iPhone). A Mac upload
+    (`Tools/testflight.sh`) needs `sh Tools/mac-gate.sh release` instead, once, on the commit: it replaces `changed`, `push` and `all` there,
+-   and the upload is refused unless the clone's files have the fingerprint that run tested.
++   and the upload is refused unless the clone's files have the fingerprint that run tested. A fix-only version may take `light` instead,
++   on top of the last `release` run that passed; `release` runs on `main` every night and finds what `light` left out.
+    Re-record the map (`mac-gate.sh record`) when `select` says it is too old (60 commits) or a big change lands.
+ 2. A commit that changes app code runs `sh Tools/bump-build.sh` (`CURRENT_PROJECT_VERSION`, both app targets) and its
+    subject starts with the build number (`63: what changed`); Settings → Version identifies the installed copy.
+diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
+index 79475156..ac3b906a 100644
+--- a/Tools/mac-gate.sh
++++ b/Tools/mac-gate.sh
+@@ -1,7 +1,7 @@
+ #!/bin/sh
+ # Push gate for the Apple client (D-77), run on the MacBook from here: Tools/test.sh <tier> there, then clean up.
+ #
+-#   sh Tools/mac-gate.sh [tier]              tier = fast | push (default) | changed | release | visual | all | perf | profile | ios | cloud | record;
++#   sh Tools/mac-gate.sh [tier]              tier = fast | push (default) | changed | light | release | visual | all | perf | profile | ios | cloud | record;
+ #                                            tests the commit (HEAD, via git archive)
+ #   sh Tools/mac-gate.sh changed [--worktree]  the changed-area gate before every push (Mark, 19 Dec 2026): the selection
+ #                                    comes from Tools/test-impact.py here (printed into the log), the Mac runs Tools/test.sh
+@@ -11,6 +11,11 @@
+ #                                    commit. The Mac first checks that the files it received are the commit's (git's
+ #                                    fingerprint, Tools/tree-id.sh), checks again after the tests, and only then writes
+ #                                    ~/pigtv-build/release-passed (commit, fingerprint, Xcode, time), which Tools/testflight.sh needs.
++#   sh Tools/mac-gate.sh light        before a 0.0.1 TestFlight (Mark, 23 Dec 2026): Tools/test.sh light on the commit, with the UI
++#                                    suites of every area changed since the last full run that passed (test-impact.py select
++#                                    --areas --light). It refuses a change that needs everything, a version that is not a
++#                                    fix on top of that run's (x.y.z, z above 0, the same x.y), and a last full run that did
++#                                    not pass. It leaves ~/pigtv-build/light-passed, made and withdrawn as release-passed is.
+ #   sh Tools/mac-gate.sh record       record the test impact map at HEAD (hours; every UI suite alone with coverage on the
+ #                                    Apple TV, the iPhone and the iPad) into Tools/test-impact-map.json, to commit.
+ #   sh Tools/mac-gate.sh [tier] --worktree   test the working tree (tracked + untracked) for a pre-commit run
+@@ -32,13 +37,14 @@ while [ $# -gt 0 ]; do
+         --only) ONLY="${2:-}"; shift ;;
+         --shots) SHOTS="${2:-}"; shift; [ -n "$SHOTS" ] || { echo "mac-gate: --shots needs a folder" >&2; exit 2; } ;;
+         --dest) DEST="${2:-}"; shift ;;
+-        fast|push|changed|release|visual|all|perf|profile|ios|cloud|record) TIER="$1" ;;
+-        *) echo "usage: sh Tools/mac-gate.sh [fast|push|changed|release|visual|all|perf|profile|ios|cloud|record] [--worktree] [--only \"Target/Suite ...\"] [--shots <dir>] [--dest \"<destination>\"]" >&2; exit 2 ;;
++        fast|push|changed|light|release|visual|all|perf|profile|ios|cloud|record) TIER="$1" ;;
++        *) echo "usage: sh Tools/mac-gate.sh [fast|push|changed|light|release|visual|all|perf|profile|ios|cloud|record] [--worktree] [--only \"Target/Suite ...\"] [--shots <dir>] [--dest \"<destination>\"]" >&2; exit 2 ;;
+     esac
+     shift
+ done
+-if [ "$TIER" = release ] && [ "$MODE$ONLY$DEST" != commit ]; then
+-    echo "mac-gate: release tests a whole commit on its three devices: no --worktree, --only or --dest" >&2; exit 2
++STRICT=0; case "$TIER" in release|light) STRICT=1 ;; esac
++if [ $STRICT = 1 ] && [ "$MODE$ONLY$DEST" != commit ]; then
++    echo "mac-gate: $TIER tests a whole commit on its three devices: no --worktree, --only or --dest" >&2; exit 2
+ fi
+ HOST="${PIGTV_MAC_HOST:-mac}"
+ SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=10 ${PIGTV_MAC_SSH_OPTS:-}"
+@@ -50,7 +56,7 @@ if ! mac true 2>/dev/null; then echo "mac-gate: cannot reach the Mac (host '$HOS
+ # Codex round 1 (high): one commit for the whole run. The selection, the export, the recorded map and the resume state all
+ # name SHA, read once here, so a commit made while the Mac tests cannot take this run's results.
+ SHA="$(git rev-parse HEAD)"
+-TREE=""; [ "$TIER" = release ] && TREE="$(git rev-parse "$SHA^{tree}")"
++TREE=""; [ $STRICT = 1 ] && TREE="$(git rev-parse "$SHA^{tree}")"
+ if [ "$MODE" = worktree ]; then WHAT="worktree (dirty)"; else WHAT="$(git rev-parse --short "$SHA")"; fi
+ [ "$TIER" = record ] && [ "$MODE" = worktree ] && { echo "mac-gate: record maps a commit: commit first (no --worktree)" >&2; exit 2; }
+ # changed: the selection, made here where the git history is; the state of the last commit run lets this one resume.
+@@ -85,6 +91,25 @@ if [ "$TIER" = changed ] && [ -z "$ONLY" ]; then
+     [ $SEL_OK = 1 ] && [ -s "$SELDIR/select.env" ] && SEL_ENV="$(tr '\n' ' ' < "$SELDIR/select.env")"
+     printf '%s\n' "$SEL_TEXT"
+ fi
++if [ "$TIER" = light ]; then
++    no() { echo "mac-gate: no light run: $1. Run: sh Tools/mac-gate.sh release" >&2; exit 2; }
++    version() { git show "$1:PigTV.xcodeproj/project.pbxproj" | sed -n 's/.*MARKETING_VERSION = \([0-9.]*\);.*/\1/p' | sort -u; }
++    BASE="$(mac "cat ~/pigtv-build/last-full 2>/dev/null")"
++    [ -n "$BASE" ] || no "the last full run did not pass, or there was none"
++    git merge-base --is-ancestor "$BASE" "$SHA" 2>/dev/null || no "the last full run's commit ($BASE) is not before this one"
++    NOW="$(version "$SHA")"; WAS="$(version "$BASE")"
++    case "$NOW" in *.*.0|*.*.*.*) no "version $NOW is not a fix-only version" ;; [0-9]*.[0-9]*.[0-9]*) ;; *) no "the version cannot be read ($NOW)" ;; esac
++    [ "${NOW%.*}" = "${WAS%.*}" ] || no "version $NOW is not a fix on top of $WAS, the last fully tested one"
++    SELDIR="$(mktemp -d "${TMPDIR:-/tmp}/pigtv-select.XXXXXX")" || { echo "mac-gate: no temporary folder" >&2; exit 1; }
++    trap 'rm -rf "$SELDIR"' EXIT
++    git show "$SHA:Tools/test-impact.py" > "$SELDIR/impact-select.py" || no "the commit has no selector"
++    SEL_TEXT="$(PIGTV_REPO_ROOT="$(pwd)" python3 "$SELDIR/impact-select.py" select --areas --light --base "$BASE" --head "$SHA" \
++        --format text --env-out "$SELDIR/select.env" 2>&1)" || no "the selection failed ($SEL_TEXT)"
++    printf 'since the last full run, %s:\n%s\n' "$BASE" "$SEL_TEXT"
++    grep -q "='\*'" "$SELDIR/select.env" && no "this change needs every suite"
++    [ "$(grep -c '^PIGTV_SEL_' "$SELDIR/select.env")" = 3 ] || no "the selection is not complete"
++    SEL_ENV="$(tr '\n' ' ' < "$SELDIR/select.env")"
++fi
+ [ -n "$ONLY" ] && TIER="$TIER+only"
+ mkdir -p .gate-logs
+ LOG=".gate-logs/$(date -u +%Y%m%dT%H%M%SZ)-$REPO-${TIER%%+*}.log"
+@@ -100,8 +125,10 @@ if ! mac "mkdir -p $B && mkdir $B/gate.lock 2>/dev/null && echo \"$REPO \$(date
+     fi
+     exit 4
+ fi
+-# An earlier pass is withdrawn before anything else: a release run that stops anywhere leaves none.
+-if [ "$TIER" = release ] && ! mac "rm -f $B/release-passed && test ! -e $B/release-passed"; then
++# An earlier pass is withdrawn before anything else: a run that stops anywhere leaves none. A full run also takes back the
++# word that the last one passed, so after one that failed there is no light run until a full one passes.
++GONE="$B/release-passed $B/light-passed"; [ "$TIER" = release ] && GONE="$GONE $B/last-full"
++if [ $STRICT = 1 ] && ! mac "rm -f $GONE && ! ls $GONE >/dev/null 2>&1"; then
+     mac "rm -rf $B/gate.lock"; echo "mac-gate: the last release pass could not be withdrawn: nothing tested" >&2; exit 1
+ fi
+ KEEP_BUILD=0
+@@ -139,20 +166,21 @@ cd "$REPO_G/src" || exit 1
+ if [ -n "$SHOTS_G" ]; then rm -rf "$SHOTS_G"; mkdir -p "$SHOTS_G"; export TEST_RUNNER_PIGTV_SCREENSHOT_DIR="$SHOTS_G"; fi
+ [ -n "$DEST_G" ] && export PIGTV_TEST_DESTINATION="$DEST_G"
+ RC=0
+-# release: the files here must be the commit's before the tests and after them, and none may have been added where Xcode
++# release and light: the files here must be the commit's before the tests and after them, and none may have been added where Xcode
+ # builds what it finds (a run leaves only build output behind: checked on the Mac, 23 Dec).
+-RECORD="$HOME/pigtv-build/release-passed"
++RECORD="$HOME/pigtv-build/$T-passed"
++STRICT=0; case "$T" in release|light) STRICT=1 ;; esac
+ list_files() {
+     find . \( -path ./build -o -path ./DerivedData \) -prune \
+         -o \( -type f -o -type l \) -print0
+ }
+ same_files() { [ "$(sh Tools/tree-id.sh < "$REPO_G/files.list")" = "$TREE" ]; }
+-if [ "$T" = release ]; then
++if [ $STRICT = 1 ]; then
+     list_files > "$REPO_G/files.list" || TREE=""
+     if [ -z "$TREE" ] || ! same_files; then
+-        echo "== release: the files on the Mac are not the commit's: nothing tested"; echo "GATE-RESULT FAIL"; exit 1
++        echo "== $T: the files on the Mac are not the commit's: nothing tested"; echo "GATE-RESULT FAIL"; exit 1
+     fi
+-    echo "== release: the files on the Mac are the commit's ($TREE)"
++    echo "== $T: the files on the Mac are the commit's ($TREE)"
+     # An edit put back before the end, or a file added and removed, leaves the same fingerprint; the file's or folder's
+     # change time still tells. (Only the top folder itself is out: build/ is made in it.)
+     sleep 1; touch "$REPO_G/tests-began"
+@@ -183,18 +211,19 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
+ else
+     sh Tools/test.sh "$T" || RC=1
+ fi
+-if [ "$T" = release ] && [ $RC = 0 ]; then
++if [ $STRICT = 1 ] && [ $RC = 0 ]; then
+     # The second list is made afresh, so an added file changes the fingerprint as an edited one does.
+     TOUCHED="$(find . \( -path ./build -o -path ./DerivedData \) -prune \
+         -o -newercm "$REPO_G/tests-began" ! -path . -print)" || TOUCHED="(the files could not be read)"
+     if [ -z "$XCODE" ] || [ "$(xcode)" != "$XCODE" ]; then
+-        echo "== release: Xcode changed during the run ($XCODE, now $(xcode)): no pass"; RC=1
++        echo "== $T: Xcode changed during the run ($XCODE, now $(xcode)): no pass"; RC=1
+     elif [ -n "$TOUCHED" ]; then
+-        echo "== release: files were changed during the run: no pass"; echo "$TOUCHED" | head -20; RC=1
++        echo "== $T: files were changed during the run: no pass"; echo "$TOUCHED" | head -20; RC=1
+     elif list_files > "$REPO_G/files.list" && same_files; then
+         echo "$PIGTV_COMMIT $TREE $XCODE $(date -u +%FT%TZ)" > "$RECORD.new" && mv "$RECORD.new" "$RECORD" || RC=1
++        if [ "$T" = release ] && [ $RC = 0 ]; then echo "$PIGTV_COMMIT" > "$HOME/pigtv-build/last-full"; fi
+     else
+-        echo "== release: a file changed during the run: no pass"; RC=1
++        echo "== $T: a file changed during the run: no pass"; RC=1
+     fi
+ fi
+ [ $RC = 0 ] && echo "GATE-RESULT PASS" || echo "GATE-RESULT FAIL"
+@@ -270,14 +299,14 @@ fi
+ # #444: a failed changed run's result bundles (the timed steps, the screenshots at the failure) outlive the cleanup, on the
+ # Mac: ~/pigtv-build/failed-results/<log's name>/. The two newest runs are kept. Before, a random failure left no evidence.
+ FAILED_NOTE=""
+-if { [ "${TIER%%+*}" = changed ] || [ "$TIER" = release ]; } && [ -z "$ONLY" ] && [ "$RC" != 0 ]; then
++if { [ "${TIER%%+*}" = changed ] || [ $STRICT = 1 ]; } && [ -z "$ONLY" ] && [ "$RC" != 0 ]; then
+     PARTS="tvos iphone ipad"
+-    if [ "$TIER" = release ]; then  # any part may be the one that is not proven, so all five are kept
++    if [ $STRICT = 1 ]; then  # any part may be the one that is not proven, so all five are kept
+         PARTS="$PARTS unit visual"
+         mac "cd $G/src/build && for R in unit visual; do test -d \$R.xcresult && mv \$R.xcresult changed-\$R.xcresult; done" 2>/dev/null
+     fi
+     for P in $PARTS; do
+-        [ "$TIER" = release ] || grep -Eq "^IMPACT-RESULT $P (fail|unverified|unknown)" "$LOG" || continue
++        [ $STRICT = 1 ] || grep -Eq "^IMPACT-RESULT $P (fail|unverified|unknown)" "$LOG" || continue
+         KEPT="$B/failed-results/$(basename "${LOG%.log}")"
+         mac "test -d $G/src/build/changed-$P.xcresult && mkdir -p $KEPT && mv $G/src/build/changed-$P.xcresult $KEPT/" 2>/dev/null \
+             && FAILED_NOTE="result bundles: $HOST:$(echo "$KEPT" | sed 's|^\$HOME|~|')"
+diff --git a/Tools/release-evidence.py b/Tools/release-evidence.py
+index 619809f5..54e1080a 100644
+--- a/Tools/release-evidence.py
++++ b/Tools/release-evidence.py
+@@ -90,7 +90,7 @@ def list_problems(expected, suites, targets):
+     return out + ["no %s test is listed" % t for t in targets if not any(n.startswith(t + "/") for n in expected)]
+ 
+ 
+-def problems(data, device, suites, targets, expected):
++def problems(data, device, suites, targets, expected, must=()):
+     out = []
+     names = [str(d.get("deviceName", "")) + " " + str(d.get("modelName", "")) for d in data.get("devices") or []]
+     if len(names) != 1 or device not in names[0]:
+@@ -113,6 +113,7 @@ def problems(data, device, suites, targets, expected):
+     out += ["%s has no result" % name for name in sorted(expected - seen)]
+     out += list_problems(expected, suites, targets)
+     out += ["no %s test passed" % t for t in targets if not any(n.startswith(t + "/") for n in passed)]
++    out += ["%s must pass here and did not" % t for t in must if "PigTVUITests/" + t not in passed]
+     return out, len(passed), len(seen)
+ 
+ 
+@@ -136,7 +137,7 @@ def cmd_check(a):
+     except (OSError, ValueError, KeyError, TypeError) as e:
+         print("NOT PROVEN %s: no readable result bundle or list of tests (%s)" % (a.device, e))
+         return 1
+-    found, passed, total = problems(data, a.device, a.suites.split(), a.targets.split(), expected)
++    found, passed, total = problems(data, a.device, a.suites.split(), a.targets.split(), expected, a.must.split())
+     for line in found:
+         print("NOT PROVEN %s: %s" % (a.device, line))
+     print("%s: %d of %d tests passed%s" % (a.device, passed, total, "" if found else ", the rest belong elsewhere"))
+@@ -166,6 +167,7 @@ def main():
+         c.add_argument("--device", required=True, choices=[TV, PHONE, PAD])
+         for option in ("--expected", "--suites", "--targets"):
+             c.add_argument(option, required=True)
++        c.add_argument("--must", default="", help="UI tests (Suite/test) that must pass, not skip: the smoke tests")
+     s.add_parser("skips")
+     a = p.parse_args()
+     return {"check": cmd_check, "list": cmd_list, "skips": cmd_skips}[a.cmd](a)
+diff --git a/Tools/test-areas.json b/Tools/test-areas.json
+new file mode 100644
+index 00000000..e1153c88
+--- /dev/null
++++ b/Tools/test-areas.json
+@@ -0,0 +1,550 @@
++{
++ "version": 1,
++ "about": "The split by area: which areas' behaviour each UI suite asserts, not merely runs through (Tools/test-impact.py --areas). A change in a file runs every suite that names its area or an area that uses something the file declares; a change in a shared area runs every suite. A new suite always runs until it is named here. skips: the suites that skip themselves whole on a device.",
++ "shared": {
++  "PigShared": "the Top Shelf's data, in the extension too",
++  "PigBase": "shared looks, words and the server's models",
++  "PigState": "the app's state, which every screen reads",
++  "PigKit": "the root: tabs, pop-ups, links"
++ },
++ "areas": [
++  "GuideCore",
++  "GuideUI",
++  "PlayerCore",
++  "PlayerUI",
++  "RecordingsCore",
++  "RecordingsUI",
++  "SearchCore",
++  "SearchUI",
++  "SettingsUI",
++  "SportCore",
++  "SportUI"
++ ],
++ "skips": {
++  "ipad": [
++   "PhoneGuideFilterUITests",
++   "PhoneGuideOrientationUITests",
++   "SportHeaderPinUITests",
++   "StagingF1UITests"
++  ],
++  "iphone": [
++   "IPadGuideUITests",
++   "IPadPopUpMotionUITests",
++   "IPadRecordingsUITests",
++   "IPadSearchUITests",
++   "IPadSettingsSportPopUpsUITests",
++   "IPadSettingsUITests",
++   "IPadSportCardsUITests",
++   "IPadSportHomeUITests",
++   "IPadSportUpcomingPagedUITests",
++   "IPadSportUpcomingUITests",
++   "PadPlayerShotsUITests",
++   "PadPlayerUITests",
++   "StagingF1UITests"
++  ],
++  "tvos": [
++   "IPadGuideUITests",
++   "IPadParityUITests",
++   "IPadPopUpMotionUITests",
++   "IPadRecordingsUITests",
++   "IPadSearchUITests",
++   "IPadSettingsSportPopUpsUITests",
++   "IPadSettingsUITests",
++   "IPadSportCardsUITests",
++   "SportHeaderPinUITests",
++   "StagingSportTVUITests"
++  ]
++ },
++ "suites": {
++  "CricketPageUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "the cricket page; Watch live plays the game"
++  },
++  "GuideFastScrollUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "grid focus"
++  },
++  "GuideHeadingsUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "grid headings"
++  },
++  "GuideJourneysUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "SettingsUI"
++   ],
++   "asserts": "grid focus, the day strip, the cards and hold menu give the focus back (the Record page too), the category list, Edit categories in Settings and the Guide following it"
++  },
++  "IPadGuideUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "the iPad Guide, its category list and cards, a recording's mark"
++  },
++  "IPadParityUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "the iPad and wide iPhone Sport home"
++  },
++  "IPadPopUpMotionUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "GuideCore",
++    "GuideUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "pop-ups over Recordings, the Guide and a sport channel card"
++  },
++  "IPadRecordingsUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "SportCore",
++    "SportUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "the iPad Recordings pages, their game cards, the resume question"
++  },
++  "IPadSearchUITests": {
++   "areas": [
++    "SearchCore",
++    "SearchUI",
++    "GuideCore",
++    "GuideUI",
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "results from the Guide, Sport and Recordings"
++  },
++  "IPadSettingsSportPopUpsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Settings › Sport pop-ups on the iPad"
++  },
++  "IPadSettingsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "Settings pages; Sport edited in place, the Guide's categories"
++  },
++  "IPadSportCardsUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "a game's card with its recording"
++  },
++  "IPadSportHomeUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "the iPad Sport home, Catch up included"
++  },
++  "IPadSportUpcomingPagedUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Upcoming's later pages"
++  },
++  "IPadSportUpcomingUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "SearchCore",
++    "SearchUI"
++   ],
++   "asserts": "Upcoming; Record opens over it; Search's game rows"
++  },
++  "OfflineUITests": {
++   "areas": [
++    "SettingsUI"
++   ],
++   "asserts": "no server: countdown, then sign-in"
++  },
++  "OutsidePlayUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "a play link closes the Guide's page and opens the player"
++  },
++  "PadPlayerShotsUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "the iPad player with a game"
++  },
++  "PadPlayerUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "the iPad player; Sport's lists in it"
++  },
++  "PageHeaderPlacementUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "PlayerCore",
++    "PlayerUI",
++    "GuideCore",
++    "GuideUI",
++    "SearchCore",
++    "SearchUI",
++    "SettingsUI"
++   ],
++   "asserts": "every tab's header"
++  },
++  "PhoneGuideFilterUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "On now, its category and its menu's failed recording action"
++  },
++  "PhoneGuideOrientationUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "SettingsUI"
++   ],
++   "asserts": "the sideways Guide, then Settings upright"
++  },
++  "PlayerButtonsUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI",
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "live, sport and recording players' rows and cards"
++  },
++  "PlayerSlowStartUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "the tuning card"
++  },
++  "PlayerTuningUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "the tuning card"
++  },
++  "RecordPageUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "the Record page for a programme and for a game"
++  },
++  "RecordingsJourneysUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "SportCore"
++   ],
++   "asserts": "Recordings' focus: the hold menu, Select several, Undo, the next card or row after a removal, Menu back to the card (RecordedRules sits in SportCore)"
++  },
++  "ReturnFromBackgroundUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI",
++    "SettingsUI"
++   ],
++   "asserts": "the page kept behind the background"
++  },
++  "SearchGameRowUITests": {
++   "areas": [
++    "SearchCore",
++    "SearchUI",
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "a game row in Search"
++  },
++  "SearchTabUITests": {
++   "areas": [
++    "SearchCore",
++    "SearchUI",
++    "GuideCore",
++    "GuideUI",
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "results from the Guide, Sport and Recordings"
++  },
++  "SettingsSportPopUpsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Settings › Sport pop-ups"
++  },
++  "SettingsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "Settings' menu and pages, the Guide's speed line"
++  },
++  "SignInUITests": {
++   "areas": [
++    "SettingsUI"
++   ],
++   "asserts": "sign-in steps"
++  },
++  "SplashLaunchFrameUITests": {
++   "areas": [],
++   "asserts": "the splash (shared parts only)"
++  },
++  "SplashPageReadyUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "the splash hands over to the opening page"
++  },
++  "SportHeaderPinUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "the pinned header"
++  },
++  "SportHomeUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "the Sport home, Catch up, Record by a press, the clock on Sport and the Guide"
++  },
++  "SportJourneysUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "the Sport home's focus, All live games, Upcoming and its sessions, Top Shelf links, Record over each by hold and by press"
++  },
++  "SportPagesUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "every sport's page"
++  },
++  "SportPhoneFrontUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "the iPhone's front page and a card's recording mark"
++  },
++  "SportSettingsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Settings › Sport"
++  },
++  "SportTabReturnUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "back to Sport from another tab"
++  },
++  "SportTouchSkeletonUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "sport pages by touch"
++  },
++  "SportUpcomingPagedUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Upcoming's later pages"
++  },
++  "SportUpcomingUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "Upcoming; a press records; Menu returns to the row"
++  },
++  "StagingF1UITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "F1 against the rig"
++  },
++  "StagingSportTVUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "SettingsUI"
++   ],
++   "asserts": "sport pages against the rig"
++  },
++  "TabPushUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "PlayerCore",
++    "PlayerUI",
++    "GuideCore",
++    "GuideUI",
++    "SearchCore",
++    "SearchUI",
++    "SettingsUI"
++   ],
++   "asserts": "every tab's page"
++  },
++  "TabSwitchUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "PlayerCore",
++    "PlayerUI",
++    "GuideCore",
++    "GuideUI",
++    "SearchCore",
++    "SearchUI",
++    "SettingsUI"
++   ],
++   "asserts": "every tab's page, timed"
++  },
++  "TouchColumnsUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "SportCore",
++    "SportUI",
++    "SettingsUI"
++   ],
++   "asserts": "column widths in Recordings, Sport and Settings"
++  },
++  "TouchLayoutUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "PlayerCore",
++    "PlayerUI",
++    "GuideCore",
++    "GuideUI",
++    "SearchCore",
++    "SearchUI",
++    "SettingsUI"
++   ],
++   "asserts": "one layout check or more in every tab"
++  },
++  "TouchPlayerButtonsUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "touch players, live and recording"
++  },
++  "UIFixtureTests": {
++   "areas": [],
++   "asserts": "the UI tests' own helper"
++  }
++ }
++}
+diff --git a/Tools/test-impact.py b/Tools/test-impact.py
+index 35ff59fa..18a18f02 100644
+--- a/Tools/test-impact.py
++++ b/Tools/test-impact.py
+@@ -4,6 +4,8 @@
+     python3 Tools/test-impact.py select [--map F] [--base SHA | --worktree] [--state F] [--format text|env]
+     python3 Tools/test-impact.py merge  --platform tvos|iphone|ipad --dir build/impact/<platform> [--map F] [--commit SHA]
+     python3 Tools/test-impact.py suites --platform tvos|iphone|ipad
++    python3 Tools/test-impact.py select --areas [the options above]    choose by area instead of by the map
++    python3 Tools/test-impact.py compare --base SHA --head SHA         what the map runs and the areas would not
+ 
+ The map (Tools/test-impact-map.json, committed) says, per platform, which app source files each UI test suite ran
+ (code coverage, one suite at a time: `sh Tools/test.sh record <platform>`) and which files the app was built from there.
+@@ -17,21 +19,32 @@ the UI tests' shared helpers). A suite the map does not know (new) always runs w
+ failed always runs. It never decides for a release: before every tf tag the cloud tier runs Xcode Cloud's whole iPhone
+ plan.
+ 
++--areas (the split by area, not the gate's choice until it is proven): Tools/test-areas.json names, per UI suite, the areas
++whose behaviour it asserts. A change in PigKit/Sources/<area>/ runs the suites that name the area; one in a shared area
++(everything reads it), in a folder the table does not know, or a table that disagrees with the package's own list of areas,
++runs every suite. It reads the repository's own paths, both sides of a move, never the map's old names.
++
+ --state F (resume): F is the state the last changed run on an ancestor commit left (build/impact-state.json, written
+ by Tools/mac-gate.sh). A suite that passed there and that no change since that run touches is not run again; a suite
+ that failed there runs again. Without a map nothing is reused (any change could touch any suite).
+ """
+ import argparse
++import io
+ import json
+ import os
+ import re
+ import subprocess
+ import sys
++import tarfile
+ 
+ # mac-gate.sh runs the commit's own copy of this file from a temporary folder and names the checkout.
+ ROOT = os.environ.get("PIGTV_REPO_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+ DEFAULT_MAP = os.path.join(ROOT, "Tools", "test-impact-map.json")
+ MAP_VERSION = 1
++DEFAULT_AREAS = os.path.join(ROOT, "Tools", "test-areas.json")
++AREAS_VERSION = 1
++# A shared area's key in the area selection: never in a map, so it always runs every suite.
++SHARED = "PigTV/@shared:"
+ PLATFORMS = ("tvos", "iphone", "ipad")
+ # The compile condition each platform builds under.
+ PLATFORM_OS = {"tvos": "tvOS", "iphone": "iOS", "ipad": "iOS"}
+@@ -47,7 +60,7 @@ IGNORED = [r"^docs/", r"\.md$", r"^PigTVTests/(?!Fixtures/)", r"^\.github/", r"^
+            r"^Tools/test-impact-map\.json$"]
+ # Changed files that run every UI suite: what every UI test runs on, or the selection itself.
+ FULL = [r"^PigTVUITests/(?!.*UITests\.swift$)", r"\.xctestplan$", r"^Tools/(test\.sh|mac-gate\.sh|test-impact\.py|"
+-        r"test-contracts\.sh|RunContractChecks\.swift)$", r"^PigTV/Assets\.xcassets/", r"^PigTV\.xcodeproj/xcshareddata/",
++        r"test-contracts\.sh|RunContractChecks\.swift|test-areas\.json)$", r"^PigTV/Assets\.xcassets/", r"^PigTV\.xcodeproj/xcshareddata/",
+         r"\.plist$", r"\.entitlements$", r"^Shared/", r"^PigTVTopShelf/", r"^PigKit/(?!Sources/)"]
+ # Speed suites: only the perf tier runs them (Tools/test.sh PERF).
+ PERF_SUITES = {"GuidePerfUITests"}
+@@ -275,6 +288,8 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+             return full("fixture %s changed (UI suites read fixtures through shared helpers)" % os.path.basename(f))
+         if any(re.search(r, f) for r in IGNORED):
+             continue
++        if f.startswith(SHARED):
++            return full("%s changed (every screen uses it)" % f[len(SHARED):])
+         if re.match(r"^PigTV/.*\.swift$", f):
+             if f in known_here:
+                 for s, files in pm["suites"].items():
+@@ -295,7 +310,7 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+         elif pm["suites"][s] is None:
+             why.setdefault(s, []).append("(its recording failed)")
+     run = sorted(why)
+-    return {"mode": "selected" if run else "none", "reason": "from the map at %s" % mapping.get("commit", "?")[:9],
++    return {"mode": "selected" if run else "none", "reason": "by area" if mapping.get("commit") == "areas" else "from the map at %s" % mapping.get("commit", "?")[:9],
+             "run": run, "why": why}
+ 
+ 
+@@ -326,12 +341,173 @@ def _resume(entry, p, allp, since, mapping, suites, last):
+     entry["mode"] = "selected" if keep else "none"
+ 
+ 
+-def changed_files(base, worktree, head="HEAD"):
+-    files = set(x for x in git("diff", "--name-only", "%s..%s" % (base, head)).splitlines() if x)
++def changed_files(base, worktree, head="HEAD", name=None):
++    """--no-renames: a moved file is a change where it was and where it is."""
++    files = set(x for x in git("diff", "--name-only", "--no-renames", "%s..%s" % (base, head)).splitlines() if x)
+     if worktree:
+-        files.update(x for x in git("diff", "--name-only", "HEAD").splitlines() if x)
++        files.update(x for x in git("diff", "--name-only", "--no-renames", "HEAD").splitlines() if x)
+         files.update(x for x in git("ls-files", "--others", "--exclude-standard").splitlines() if x)
+-    return sorted(set(canonical(x) for x in files))
++    keys = [(name or canonical)(x) for x in files]
++    return sorted(set(k for x in keys for k in ([x] if isinstance(x, str) else x)))
++
++
++def load_areas(path, rev=None):
++    """(the area table, None) or (None, why it can't be used)."""
++    def text(p):
++        if rev:
++            return git("show", "%s:%s" % (rev, os.path.relpath(os.path.abspath(p), ROOT)))
++        with open(p, encoding="utf-8") as f:
++            return f.read()
++    try:
++        table = json.loads(text(path))
++        manifest = text(os.path.join(ROOT, "PigKit", "Package.swift"))
++    except (OSError, ValueError, subprocess.CalledProcessError):
++        return None, "the area table or the package's manifest cannot be read"
++    problem = areas_problem(table, manifest)
++    if problem:
++        return None, problem
++    table["uses"] = manifest_areas(manifest)
++    return table, None
++
++
++def manifest_areas(text):
++    """{area: [areas it uses]} from PigKit/Package.swift's own list."""
++    m = re.search(r"(?ms)^let areas: .*?= \[\n(.*?)^\]", text)
++    return {} if not m else {a: re.findall(r'"(\w+)"', uses) for a, uses in re.findall(r'\("(\w+)", \[([^\]]*)\]\)', m.group(1))}
++
++
++def areas_problem(table, manifest):
++    """Why this table can't choose suites for this package; None when it can."""
++    if not isinstance(table, dict) or table.get("version") != AREAS_VERSION:
++        return "the area table has another version"
++    if any(not isinstance(table.get(k), t) for k, t in (("suites", dict), ("shared", dict), ("skips", dict), ("areas", list))):
++        return "the area table is damaged"
++    areas, shared = set(table["areas"]), set(table["shared"])
++    built = set(manifest_areas(manifest))
++    if areas & shared or built != areas | shared:
++        return "the area table's areas are not the package's: %s" % " ".join(sorted(built ^ (areas | shared)) or sorted(areas & shared))
++    for suite, v in table["suites"].items():
++        if not isinstance(v, dict) or not isinstance(v.get("areas"), list) or not set(v["areas"]) <= areas:
++            return "%s names an area the package does not have" % suite
++    for p, skipped in table["skips"].items():
++        if p not in PLATFORMS or not set(skipped) <= set(table["suites"]):
++            return "skips name a device or a suite that is not there"
++    return None
++
++
++def package_sources(rev=None):
++    """{path: text} of the package's Swift files, in the working tree or at rev."""
++    if rev is None:
++        out = {}
++        for folder, _, names in os.walk(os.path.join(ROOT, "PigKit", "Sources")):
++            for n in names:
++                if n.endswith(".swift"):
++                    with open(os.path.join(folder, n), encoding="utf-8") as f:
++                        out[os.path.relpath(os.path.join(folder, n), ROOT)] = f.read()
++        return out
++    packed = subprocess.run(["git", "-C", ROOT, "archive", "--format=tar", rev, "PigKit/Sources"], check=True, stdout=subprocess.PIPE).stdout
++    with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
++        return {m.name: tar.extractfile(m).read().decode("utf-8") for m in tar if m.isfile() and m.name.endswith(".swift")}
++
++
++# Names every type has; a match on them says nothing.
++EVERYWHERE = {"body", "id", "init", "title", "label"}
++DECLARED = r"(?m)^%s(?:[\w@()]+ )*?(?:struct|class|enum|protocol|actor|typealias|func|let|var|case) (\w+)"
++
++
++MEMBER = r"(?m)^\s*(?:@\w+(?:\([^)]*\))? )*package (?:\w+(?:\(set\))? )*?(?:func|var|let|case) (\w+)"
++
++
++def area_users(sources, uses, shared=()):
++    """{path: [areas with a file that names something this file declares]}: the screens a view, a word or a rule is used on,
++    wherever its file lives (Opus review, 22 Dec 2026: sign-in's text field is in SportUI). By name, so it may add an area
++    that uses another thing of that name; only areas that can import the file's area. A type's own members count where no other
++    area's file declares that name: `browse.record(...)` names no type, and BrowseModel, in a shared area, only passes it on. What
++    BrowseModel declares too counts for every file that declares it, where it is asked of `browse` or `model`. Another member whose name
++    several files declare is not followed; `--with-map` covers that while the choice is proven."""
++    code = {p: re.sub(r"//.*", "", t) for p, t in sources.items()}
++    words = {p: set(re.findall(r"\b[A-Za-z_]\w*", t)) for p, t in code.items()}
++    area = lambda p: p.split("/")[2]
++    reached = {p: set(re.findall(r"\.(\w+)", t)) for p, t in code.items()}
++    asked = {p: set(re.findall(r"\b(?:browse|model)[?!]?\.(\w+)", t)) for p, t in code.items()}
++    declared, passed_on = {}, set()
++    for p, t in code.items():
++        if area(p) in shared and os.path.basename(p).startswith("BrowseModel"):
++            passed_on |= set(re.findall(MEMBER, t))
++        if area(p) not in shared:
++            for n in set(re.findall(r"\b(?:func|var|let|case) (\w+)", t)):
++                declared.setdefault(n, set()).add(p)
++    out = {}
++    for p, t in code.items():
++        names = set(re.findall(DECLARED % "", t))
++        for m in re.finditer(r"(?ms)^(?:[\w@()]+ )*?extension [\w.]+.*?^\}", t):
++            names |= set(re.findall(DECLARED % " {4}", m.group(0)))
++        names -= EVERYWHERE
++        own = set(re.findall(MEMBER, t)) - EVERYWHERE
++        members, forwarded = set(n for n in own if declared.get(n) == {p}), own & passed_on
++        out[p] = sorted(set(area(q) for q in code if area(p) in uses.get(area(q), []) and (names & words[q] or members & reached[q] or forwarded & asked[q])))
++    return out
++
++
++def direct_users(sources, uses, shared):
++    """{path: [areas]}: for the lighter choice (`--light`), the areas that themselves name what a shared file declares, a type or
++    a member. A file no area names is left out, and so runs every suite. A use through another shared file, or by the
++    root, is NOT followed: that is what makes it lighter. Following those (measured 22 Dec 2026) leaves 1 shared file of 97 with fewer than
++    every area, so the full choice keeps running everything for a shared file."""
++    code = {p: re.sub(r"//.*", "", t) for p, t in sources.items()}
++    area = lambda p: p.split("/")[2]
++    words = {p: set(re.findall(r"\b[A-Za-z_]\w*", t)) for p, t in code.items()}
++    reached = {p: set(re.findall(r"\.(\w+)", t)) for p, t in code.items()}
++    out = {}
++    for p, t in code.items():
++        if area(p) not in shared:
++            continue
++        names = set(re.findall(DECLARED % "", t)) - EVERYWHERE
++        members = set(re.findall(MEMBER, t)) - EVERYWHERE
++        found = set(area(q) for q in code if area(q) not in shared and area(p) in uses.get(area(q), []) and (names & words[q] or members & reached[q]))
++        if found:
++            out[p] = sorted(found)
++    return out
++
++
++def area_name(table, users=None, shared_by=None):
++    """A repository path -> its key, or keys, in the area selection (`area_map`): its own area and those that use it. `shared_by`
++    (`direct_users`, the lighter choice): the areas a shared file counts for; one it does not name runs every suite."""
++    def name(path):
++        m = re.match(r"^PigKit/Sources/(\w+)/.*\.swift$", path)
++        if not m:
++            return path  # anything else in the package runs every suite, as it does with the map
++        area = m.group(1)
++        if area not in table["areas"]:
++            return ["PigTV/@%s.swift" % a for a in (shared_by or {}).get(path, []) if a in table["areas"]] or SHARED + area
++        return ["PigTV/@%s.swift" % a for a in [area] + (users or {}).get(path, []) if a in table["areas"]]
++    return name
++
++
++def area_map(table):
++    """The table in the map's form, so both selections share one set of rules (fail open, new suites, resume). `skips`: the
++    suites that skip themselves whole on a device."""
++    files = ["PigTV/@%s.swift" % a for a in table["areas"]]
++    out = {"version": MAP_VERSION, "commit": "areas", "platforms": {}}
++    for p in PLATFORMS:
++        out["platforms"][p] = {"files": files, "suites": {
++            s: "skip" if s in table["skips"].get(p, []) else ["PigTV/@%s.swift" % a for a in v["areas"]] for s, v in table["suites"].items()}}
++    return out
++
++
++def both(a, b):
++    """The union of two selections; every suite when either says so."""
++    out = {}
++    for p in PLATFORMS:
++        x, y = a[p], b[p]
++        if x["mode"] == "full" or y["mode"] == "full":
++            out[p] = dict(x if x["mode"] == "full" else y)
++            continue
++        why = {s: x["why"].get(s, []) + y["why"].get(s, []) for s in set(x["run"]) | set(y["run"])}
++        out[p] = {"mode": "selected" if why else "none", "reason": "by area, and %s" % x["reason"], "run": sorted(why), "why": why,
++                  "skip_ok": sorted(set(x["skip_ok"]) & set(y["skip_ok"])),
++                  "reused": sorted((set(x.get("reused") or []) | set(y.get("reused") or [])) - set(why))}
++    return out
+ 
+ 
+ def project_ok(base, worktree, head="HEAD"):
+@@ -341,13 +517,13 @@ def project_ok(base, worktree, head="HEAD"):
+     return project_change_is_harmless(d)
+ 
+ 
+-def read_state(path, head, worktree):
++def read_state(path, head, worktree, name=None):
+     """(state, files changed since its run or None, bad): bad when the file exists but cannot be placed before head."""
+     try:
+         with open(path, encoding="utf-8") as f:
+             state = json.load(f)
+         git("merge-base", "--is-ancestor", state["commit"], head)
+-        since = changed_files(state["commit"], worktree, head)
++        since = changed_files(state["commit"], worktree, head, name)
+         if not project_ok(state["commit"], worktree, head):
+             since = None
+         return state, since, False
+@@ -365,24 +541,48 @@ def cmd_select(a):
+         suites = ui_suites(rev=rev)
+     except subprocess.CalledProcessError:
+         sys.exit("select: cannot read the UI tests at %s" % head)
+-    changed, ok, since, state, state_bad = None, True, None, None, False
+-    base = a.base or (mapping or {}).get("commit")
+-    try:
+-        if base:
+-            git("merge-base", "--is-ancestor", base, head)
+-            age = int(git("rev-list", "--count", "%s..%s" % (base, head)).strip())
+-            if mapping and not a.base and age > MAX_MAP_AGE:
+-                mapping = None  # too old: record again
+-            else:
+-                changed = changed_files(base, a.worktree, head)
+-                ok = project_ok(base, a.worktree, head)
+-    except (subprocess.CalledProcessError, ValueError):
+-        changed = None
+-    if a.state and os.path.exists(a.state):
+-        state, since, state_bad = read_state(a.state, head, a.worktree)
+     excluded = plan_skipped_suites(suites, rev)
+     never = never_suites(rev)
+-    result = plan(changed, mapping, suites, ok, state, since, excluded, never)
++
++    def choose(mapping, base, name=None):
++        """(the selection against base, the last run could not be placed)."""
++        changed, ok, since, state, bad = None, True, None, None, False
++        try:
++            if base:
++                git("merge-base", "--is-ancestor", base, head)
++                changed = changed_files(base, a.worktree, head, name)
++                ok = project_ok(base, a.worktree, head)
++        except (subprocess.CalledProcessError, ValueError):
++            changed = None
++        if a.state and os.path.exists(a.state):
++            state, since, bad = read_state(a.state, head, a.worktree, name)
++        return plan(changed, mapping, suites, ok, state, since, excluded, never), bad
++
++    try:
++        if mapping and not a.base and int(git("rev-list", "--count", "%s..%s" % (mapping["commit"], head)).strip()) > MAX_MAP_AGE:
++            mapping = None  # too old: record again
++    except (subprocess.CalledProcessError, ValueError):
++        pass  # not an ancestor: choose() finds no usable list of changed files
++    no_table = None
++    if a.areas:
++        table, no_table = load_areas(a.areas_file, rev)
++        if table and not a.base:
++            table, no_table = None, "an area selection needs --base, the last commit whose gate passed"
++    if a.areas and table:
++        sources = package_sources(rev)
++        with_users = area_name(table, None, direct_users(sources, table["uses"], table["shared"])) if a.light \
++            else area_name(table, area_users(sources, table["uses"], table["shared"]))
++        result, state_bad = choose(area_map(table), a.base, with_users)
++        if a.with_map:
++            by_map, bad = choose(mapping, a.base)
++            result, state_bad = both(by_map, result), state_bad or bad
++    elif a.areas:
++        result, state_bad = choose(None, None)
++    else:
++        result, state_bad = choose(mapping, a.base or (mapping or {}).get("commit"))
++    if no_table:
++        for p in PLATFORMS:
++            result[p]["reason"] = no_table
+     if state_bad:
+         # Codex fix check (high): a state file whose run cannot be placed before this commit (history rewritten, a
+         # damaged file) may hold failures this selection would drop: run everything rather than guess.
+@@ -408,6 +608,29 @@ def cmd_select(a):
+                 print("  reused from the last run: %s" % " ".join(r["reused"]))
+ 
+ 
++def compare(base, head, mapping, table, suites, excluded=None, never=None):
++    """{platform: (suites the map runs, suites the areas run)} for the push base..head; None for a side that runs every suite."""
++    ok = project_ok(base, False, head)
++    by_map = plan(changed_files(base, False, head), mapping, suites, ok, excluded=excluded, never=never)
++    by_area = plan(changed_files(base, False, head, area_name(table, area_users(package_sources(head), table["uses"], table["shared"]))), area_map(table), suites, ok, excluded=excluded, never=never)
++    side = lambda r: None if r["mode"] == "full" else set(r["run"])
++    return {p: (side(by_map[p]), side(by_area[p])) for p in PLATFORMS}
++
++
++def cmd_compare(a):
++    table, problem = load_areas(a.areas_file, a.head)
++    if not table:
++        sys.exit("compare: %s" % problem)
++    suites = ui_suites(rev=a.head)
++    result = compare(a.base, a.head, load_map(a.map, a.head), table, suites, plan_skipped_suites(suites, a.head), never_suites(a.head))
++    for p, (by_map, by_area) in result.items():
++        count = lambda side: "all" if side is None else str(len(side))
++        print("%s: the map runs %s, the areas %s" % (p, count(by_map), count(by_area)))
++        every = set(platform_suites(p, suites, plan_skipped_suites(suites, a.head), never_suites(a.head)))
++        for s in sorted((every if by_map is None else by_map) - (every if by_area is None else by_area)):
++            print("  not run by area: %s (%s)" % (s, (table["suites"].get(s) or {}).get("asserts", "?")))
++
++
+ def env_lines(result):
+     out = []
+     for p in PLATFORMS:
+@@ -501,6 +724,11 @@ def main(argv=None):
+     s.add_argument("--worktree", action="store_true")
+     s.add_argument("--head", default="HEAD", help="the commit to select for (mac-gate.sh passes the one it tests)")
+     s.add_argument("--state")
++    s.add_argument("--areas", action="store_true", help="choose by area (Tools/test-areas.json) instead of by the map")
++    s.add_argument("--with-map", action="store_true", help="with --areas: also every suite the map chooses (while the area choice is being proven)")
++    s.add_argument("--light", action="store_true", help="with --areas: a change runs its own area's suites (a shared file: the areas that name what it "
++                   "declares), not the suites of every area that uses it. Tools/mac-gate.sh light passes it, for a fix-only version")
++    s.add_argument("--areas-file", default=DEFAULT_AREAS)
+     s.add_argument("--format", default="text", choices=["text", "env", "json"])
+     s.add_argument("--env-out", help="also write the env lines of this same selection to this file")
+     s.set_defaults(fn=cmd_select)
+@@ -510,6 +738,12 @@ def main(argv=None):
+     m.add_argument("--map", default=DEFAULT_MAP)
+     m.add_argument("--commit")
+     m.set_defaults(fn=cmd_merge)
++    c = sub.add_parser("compare")
++    c.add_argument("--base", required=True)
++    c.add_argument("--head", default="HEAD")
++    c.add_argument("--map", default=DEFAULT_MAP)
++    c.add_argument("--areas-file", default=DEFAULT_AREAS)
++    c.set_defaults(fn=cmd_compare)
+     u = sub.add_parser("suites")
+     u.add_argument("--platform", required=True, choices=PLATFORMS)
+     u.set_defaults(fn=cmd_suites)
+diff --git a/Tools/test.sh b/Tools/test.sh
+index dd0cf629..611633d5 100755
+--- a/Tools/test.sh
++++ b/Tools/test.sh
+@@ -24,6 +24,9 @@
+ #                             unit tests, on the Apple TV, the iPhone and the iPad, with no selection and nothing reused, then `visual` (the
+ #                             Apple TV, as always), and every part must be proven by its results (Tools/release-evidence.py). It
+ #                             unlocks an upload only through Tools/mac-gate.sh release, which checks the files and keeps the record
++#   sh Tools/test.sh light    before a 0.0.1 TestFlight (Mark, 23 Dec 2026): the contract checks, every unit test on the Apple TV,
++#                             the UI suites Tools/mac-gate.sh light names, and the smoke tests below on each device, proven as
++#                             in `release`. What it leaves out, the full run each night covers.
+ #   sh Tools/test.sh perf     the speed tests only (#362): GuidePerfUITests and the 1,000-channel tab switch; prints their
+ #                             GUIDE-SCROLL / TABSWITCH lines and the host's facts. In no other tier.
+ #   sh Tools/test.sh profile  #360 (E1): a Time Profiler trace of the app while GuidePerfUITests.testProfileScenarios presses
+@@ -49,6 +52,11 @@ VISUAL="SportRedesignShotsUITests SportLiveGridShotsUITests SportReorderShotsUIT
+ # Speed suites (#362): minutes long and a record, not a gate; only the perf tier runs them.
+ PERF="GuidePerfUITests"
+ 
++# The app opens, every tab, sign-in, play and record: single tests, always in the light tier, which must pass, not skip.
++SMOKE_TVOS="SplashPageReadyUITests/testTheSplashHandsOverOnlyOnceTheOpeningPageHasItsContent PageHeaderPlacementUITests/testThePigAndTitleStayPutAcrossTabs SignInUITests/testEachStepChangeFocusesItsFirstControl OutsidePlayUITests/testAPlayLinkClosesAnOpenGuidePageAndThePlayerAppears RecordPageUITests/testAProgrammeOffersWhatAndTwoRows"
++SMOKE_IPHONE="TouchLayoutUITests/testPhoneRecordSheetStacksItsActionsAndSaysItsExtraTime TouchPlayerButtonsUITests/testLiveTVHasStartOverAtTheBarsStartAndGoToLiveAtItsEnd"
++SMOKE_IPAD="IPadSportUpcomingUITests/testRecordFromARowOpensOverUpcomingAndClosingItLeavesUpcomingOpen PadPlayerUITests/testOneTapShowsCardPillsAndTransportAndASecondHidesThem"
++
+ # The contract checks run once, in the standalone step below; the unit-test wrapper that runs them again is skipped.
+ UNIT="-only-testing:PigTVTests -skip-testing:PigTVTests/PigTVTests/testServerContracts"
+ 
+@@ -97,8 +105,9 @@ regression_ui() {
+ # follows skips, or no tests at all). First, before the part's time is spent, xcodebuild lists the tests it is about to run:
+ # $1 the part's name, $2 device, $3 the suites the sources say must be there, $4 the test targets that must be there; the
+ # rest = the run's own xcodebuild arguments. Then proven, with the same first four.
++strict() { [ "$TIER" = release ] || [ "$TIER" = light ]; }
+ listed() {
+-    [ "$TIER" = release ] || return 0
++    strict || return 0
+     PART="$1"; DEVICE="$2"; SUITES="$3"; TARGETS="$4"; shift 4
+     mkdir -p build; rm -rf "build/expected-$PART.json"
+     xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV "$@" test-without-building -enumerate-tests -test-enumeration-style flat \
+@@ -107,10 +116,10 @@ listed() {
+     /usr/bin/python3 Tools/release-evidence.py list --device "$DEVICE" --expected "build/expected-$PART.json" --suites "$SUITES" --targets "$TARGETS"
+ }
+ proven() {
+-    [ "$TIER" = release ] || return 0
++    strict || return 0
+     [ -d "build/$1.xcresult" ] || { echo "NOT PROVEN $2: no result bundle (build/$1.xcresult)"; return 1; }
+     xcrun xcresulttool get test-results tests --path "build/$1.xcresult" 2>/dev/null \
+-        | /usr/bin/python3 Tools/release-evidence.py check --device "$2" --expected "build/expected-$1.json" --suites "$3" --targets "$4"
++        | /usr/bin/python3 Tools/release-evidence.py check --device "$2" --expected "build/expected-$1.json" --suites "$3" --targets "$4" --must "${5:-}"
+ }
+ visual_ui() {
+     # BrandDepthUITests' player checks need a local review movie; make it when ffmpeg is here, else they skip.
+@@ -239,7 +248,11 @@ for suite, rs in sorted(res.items()):
+ # bundle; one that only skipped (unless the map says it skips here), or that has no result, fails the gate. The whole set
+ # ("*") is judged by xcodebuild's exit code, as the push tier always was.
+ changed_ui() {
+-    [ -n "$4" ] || { echo "== $1: no UI suite touched"; return 0; }
++    SMOKE=""
++    if [ "$TIER" = light ]; then
++        case "$1" in tvos) SMOKE="$SMOKE_TVOS" ;; iphone) SMOKE="$SMOKE_IPHONE" ;; ipad) SMOKE="$SMOKE_IPAD" ;; esac
++    fi
++    [ -n "$4$SMOKE" ] || { echo "== $1: no UI suite touched"; return 0; }
+     rm -rf "build/changed-$1.xcresult"
+     if [ "$4" = "*" ]; then
+         echo "== $1: every UI suite (the selection could not judge)"
+@@ -252,16 +265,18 @@ changed_ui() {
+             case " $PERF $VISUAL " in *" $s "*) echo "== $1: the selection names $s, a speed/screenshot suite this runner never runs here: the gate fails"; return 1 ;; esac
+         done
+         echo "== $1 UI suites: $4"
+-        ARGS=""; for s in $4; do ARGS="$ARGS -only-testing:PigTVUITests/$s"; done
++        [ -z "$SMOKE" ] || echo "== $1 smoke tests: $SMOKE"
++        ARGS=""; for s in $4 $SMOKE; do ARGS="$ARGS -only-testing:PigTVUITests/$s"; done
+         # shellcheck disable=SC2086
+         set -- "$1" "$2" "$3" "$4" "$6" $ARGS
+     fi
+     P="$1"; D="$2"; PLAN="$3"; SEL="$4"; SKIPOK="$5"; shift 5
+     RC=0
+-    if [ "$TIER" = release ]; then
++    if strict; then
+         TARGETS="PigTVUITests PigTVTests"
+         case "$P" in tvos) ON="Apple TV"; TARGETS=PigTVUITests ;; iphone) ON=iPhone ;; *) ON=iPad ;; esac
+         SOURCES="$(/usr/bin/python3 Tools/test-impact.py suites --platform "$P" || echo unknown)"
++        if [ "$TIER" = light ]; then TARGETS=PigTVUITests; SOURCES="$SEL"; fi
+         xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan "$PLAN" -destination "$D" build-for-testing || return 1
+         listed "changed-$P" "$ON" "$SOURCES" "$TARGETS" -testPlan "$PLAN" -destination "$D" "$@" || return 1
+     fi
+@@ -269,7 +284,7 @@ changed_ui() {
+         -resultBundlePath "build/changed-$P.xcresult" test "$@" || RC=$?
+     RES="$(impact_results "$P" "build/changed-$P.xcresult" "$RC")"
+     printf '%s\n' "$RES"
+-    if [ "$TIER" = release ]; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" || RC=1; fi
++    if strict; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" "$SMOKE" || RC=1; fi
+     # how long each screen test took, one TIME line each (a report only, never a reason to fail)
+     /usr/bin/python3 Tools/test-times.py "$P" "build/changed-$P.xcresult" 2>/dev/null | grep "^TIME" || true
+     xcrun simctl shutdown all >/dev/null 2>&1 || true
+@@ -297,7 +312,7 @@ review_media() {
+ # A release run that can no longer pass stops here: the long parts are still to come, and all of it has to run again.
+ # Not used between the devices' parts: once those have begun, the run goes on so that one run shows every failure.
+ release_can_pass() {
+-    [ "$TIER" != release ] || [ $FAILED = 0 ] || { echo "== release: failed already, so the rest is not run"; exit 1; }
++    ! strict || [ $FAILED = 0 ] || { echo "== $TIER: failed already, so the rest is not run"; exit 1; }
+ }
+ changed_tier() {
+     FAILED=0
+@@ -306,7 +321,7 @@ changed_tier() {
+     echo "== contract checks"
+     sh Tools/test-contracts.sh || FAILED=1
+     sh Tools/test_contracts_test.sh || FAILED=1
+-    if [ "$TIER" = release ]; then
++    if strict; then
+         echo "== release gate tests"
+         sh Tools/test_release_gate_test.sh || FAILED=1
+         release_can_pass
+@@ -335,7 +350,7 @@ changed_tier() {
+     # build is still proven: by a selected iOS suite, or else one iPhone build for testing; the cloud tier runs the
+     # iOS unit tests before every tf tag, and GitHub CI builds both.
+     # A release run leaves nothing out: there the iPhone has the full plan too, and both have the unit tests.
+-    IPHONE_PLAN=XcodeCloud
++    IPHONE_PLAN=XcodeCloud; [ "$TIER" != light ] || IPHONE_PLAN=PigTV
+     if [ "$TIER" = release ]; then IPHONE_PLAN=PigTV; ALL="$ALL $UNIT"; fi
+     changed_ui iphone "$(IPHONE_DEST)" "$IPHONE_PLAN" "${PIGTV_SEL_IPHONE-*}" "$ALL" "${PIGTV_SKIPOK_IPHONE-}" || FAILED=1
+     changed_ui ipad "$(IPAD_DEST)" PigTV "${PIGTV_SEL_IPAD-*}" "$ALL" "${PIGTV_SKIPOK_IPAD-}" || FAILED=1
+@@ -424,12 +439,21 @@ if [ "$TIER" = cloud ]; then
+     echo "== cloud: passed (without the source tree, as on Xcode Cloud)"; exit 0
+ fi
+ if [ "$TIER" = changed ]; then changed_tier; exit $?; fi
++if [ "$TIER" = light ]; then
++    # The selection comes from Tools/mac-gate.sh; one that says "everything" is a release run's work.
++    for v in "${PIGTV_SEL_TVOS-*}" "${PIGTV_SEL_IPHONE-*}" "${PIGTV_SEL_IPAD-*}"; do
++        [ "$v" != "*" ] || { echo "light: no selection for a device: run sh Tools/mac-gate.sh light, or release" >&2; exit 2; }
++    done
++fi
++if strict; then
++    [ -z "${PIGTV_TEST_DESTINATION:-}${PIGTV_IPHONE_SIM:-}${PIGTV_IPAD_SIM:-}" ] \
++        || { echo "$TIER: runs on the usual three simulators: unset PIGTV_TEST_DESTINATION, PIGTV_IPHONE_SIM and PIGTV_IPAD_SIM" >&2; exit 2; }
++    review_media || { echo "$TIER: the review movie could not be made, so the player checks would only skip" >&2; exit 1; }
++fi
++if [ "$TIER" = light ]; then changed_tier || exit 1; echo "== light: passed"; exit 0; fi
+ if [ "$TIER" = release ]; then
+     # Nothing from outside may narrow this run: no selection, no other device.
+     unset PIGTV_SEL_TVOS PIGTV_SEL_IPHONE PIGTV_SEL_IPAD PIGTV_SKIPOK_TVOS PIGTV_SKIPOK_IPHONE PIGTV_SKIPOK_IPAD
+-    [ -z "${PIGTV_TEST_DESTINATION:-}${PIGTV_IPHONE_SIM:-}${PIGTV_IPAD_SIM:-}" ] \
+-        || { echo "release: runs on the usual three simulators: unset PIGTV_TEST_DESTINATION, PIGTV_IPHONE_SIM and PIGTV_IPAD_SIM" >&2; exit 2; }
+-    review_media || { echo "release: the review movie could not be made, so the player checks would only skip" >&2; exit 1; }
+     RELEASE_RC=0
+     changed_tier || RELEASE_RC=1
+     visual_ui || RELEASE_RC=1
+@@ -446,6 +470,6 @@ case "$TIER" in
+     all)    fast; regression_ui; visual_ui ;;
+     perf)   perf_ui ;;
+     profile) profile_ui ;;
+-    *)      echo "usage: sh Tools/test.sh fast|push|changed|release|visual|all|perf|profile|ios|cloud|record" >&2; exit 2 ;;
++    *)      echo "usage: sh Tools/test.sh fast|push|changed|light|release|visual|all|perf|profile|ios|cloud|record" >&2; exit 2 ;;
+ esac
+ echo "== $TIER: passed"
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index 20ac268c..c62a3bb3 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -4,6 +4,7 @@ sys.dont_write_bytecode = True
+ """Tests for Tools/test-impact.py (python3 Tools/test_impact_test.py; the fast tier runs them)."""
+ import importlib.util
+ import os
++import re
+ import unittest
+ 
+ HERE = os.path.dirname(os.path.abspath(__file__))
+@@ -326,5 +327,237 @@ class MergeTests(unittest.TestCase):
+             self.assertIn("PigTV/Guide.swift", m["files"])
+ 
+ 
++
++TABLE = {
++    "version": 1, "shared": {"PigBase": "", "PigKit": ""}, "areas": ["GuideUI", "SportCore", "SportUI"],
++    "suites": {"GuideUITests": {"areas": ["GuideUI", "SportCore"], "asserts": "the Guide, its game marks"},
++               "SportUITests": {"areas": ["SportCore", "SportUI"], "asserts": "Sport"},
++               "IPadSportUITests": {"areas": ["SportCore", "SportUI"], "asserts": "Sport on the iPad"},
++               "SplashUITests": {"areas": [], "asserts": "the splash"}},
++    "skips": {"tvos": [], "iphone": [], "ipad": []},
++}
++MANIFEST = """let areas: [(name: String, uses: [String])] = [
++    ("PigBase", []),
++    ("SportCore", ["PigBase"]),
++    ("SportUI", ["PigBase", "SportCore"]),
++    ("GuideUI", ["PigBase", "SportCore"]),
++    ("PigKit", ["PigBase", "SportUI", "GuideUI"]),
++]
++"""
++
++
++def by_area(raw, table=TABLE, suites=SUITES, **kw):
++    name = ti.area_name(table)
++    since = kw.pop("since_state", None)
++    keys = lambda files: None if files is None else [k for x in map(name, files) for k in ([x] if isinstance(x, str) else x)]
++    return ti.plan(keys(raw), ti.area_map(table), suites, since_state=keys(since), **kw)
++
++
++class AreaTests(unittest.TestCase):
++    """The split by area: a change runs the suites that assert that area's behaviour, and anything unclear runs them all."""
++
++    def test_a_screens_change_runs_its_own_suites_only(self):
++        r = by_area(["PigKit/Sources/SportUI/SportHomePage.swift"])
++        self.assertEqual(r["tvos"]["run"], ["SportUITests"])
++        self.assertEqual(r["ipad"]["run"], ["IPadSportUITests"])
++
++    def test_a_crossing_suite_runs_for_each_area_it_asserts(self):
++        for f in ("PigKit/Sources/SportCore/SportHomeRules.swift", "PigKit/Sources/SportCore/BrowseModel+SportCore.swift"):
++            self.assertEqual(by_area([f])["tvos"]["run"], ["GuideUITests", "SportUITests"], f)
++
++    def test_a_shared_area_or_the_package_or_an_unknown_folder_runs_everything(self):
++        for f in ("PigKit/Sources/PigBase/PigFocus.swift", "PigKit/Sources/PigBase/SportModels+PigBase.swift", "PigKit/Sources/PigKit/LibraryView.swift",
++                  "PigKit/Sources/NewArea/X.swift", "PigKit/Sources/SportUI/art.json", "PigKit/Package.swift", "PigTV/PigTVMain.swift",
++                  "Shared/X.swift", "PigTVTopShelf/ContentProvider.swift", "Tools/test-areas.json", "PigTVUITests/UIFixture.swift",
++                  "PigTVTests/Fixtures/x.json", "PigTV.xctestplan"):
++            r = by_area([f, "PigKit/Sources/SportUI/SportHomePage.swift"])
++            for p in ti.PLATFORMS:
++                self.assertEqual(r[p]["mode"], "full", "%s %s" % (p, f))
++
++    def test_two_parts_of_one_file_are_two_areas(self):
++        self.assertEqual(by_area(["PigKit/Sources/SportUI/SettingsPad+SportUI.swift"])["tvos"]["run"], ["SportUITests"])
++        self.assertEqual(by_area(["PigKit/Sources/GuideUI/SettingsPad+GuideUI.swift"])["tvos"]["run"], ["GuideUITests"])
++
++    def test_a_push_of_several_areas_runs_the_union_and_a_changed_suite(self):
++        r = by_area(["PigKit/Sources/GuideUI/GuideView.swift", "PigTVUITests/SportUITests.swift", "docs/x.md", "PigTVTests/A.swift"])
++        self.assertEqual(r["tvos"]["run"], ["GuideUITests", "SportUITests"])
++
++    def test_a_suite_the_table_does_not_name_always_runs(self):
++        t = dict(TABLE, suites={k: v for k, v in TABLE["suites"].items() if k != "SportUITests"})
++        self.assertEqual(by_area(["PigKit/Sources/GuideUI/GuideView.swift"], t)["tvos"]["run"], ["GuideUITests", "SportUITests"])
++
++    def test_the_last_runs_failure_runs_again_and_a_pass_after_a_change_is_not_reused(self):
++        change = ["PigKit/Sources/GuideUI/GuideView.swift"]
++        state = {"tvos": {"passed": ["GuideUITests"], "failed": ["SportUITests"]}}
++        r = by_area(change, state=state, since_state=[])
++        self.assertEqual((r["tvos"]["run"], r["tvos"]["reused"]), (["SportUITests"], ["GuideUITests"]))
++        self.assertEqual(by_area(change, state=state, since_state=change)["tvos"]["run"], ["GuideUITests", "SportUITests"])
++        self.assertEqual(by_area(change, state=state)["tvos"]["mode"], "full", "an unknown change since")
++        self.assertEqual(by_area(change, state=state, since_state=["PigKit/Sources/PigBase/X.swift"])["tvos"]["mode"], "full")
++
++    def test_a_table_that_disagrees_with_the_package_is_refused(self):
++        self.assertIsNone(ti.areas_problem(TABLE, MANIFEST))
++        for bad, why in ((dict(TABLE, version=2), "version"), (dict(TABLE, areas=["SportUI", "GuideUI"]), "SportCore"),
++                         (dict(TABLE, areas=TABLE["areas"] + ["Old"]), "Old"), (dict(TABLE, suites=None), "damaged"),
++                         (dict(TABLE, suites={"A": {"areas": ["PigBase"]}}), "A names")):
++            self.assertIn(why, ti.areas_problem(bad, MANIFEST))
++        self.assertIn("SportUI", ti.areas_problem(TABLE, "no list here"))
++
++    def test_the_real_table_names_every_suite_and_every_crossing_has_one(self):
++        table, problem = ti.load_areas(ti.DEFAULT_AREAS)
++        if not os.path.isdir(os.path.join(ti.ROOT, "PigKit", "Sources", "SportUI")):
++            self.skipTest("the package is not split yet")
++        self.assertIsNone(problem)
++        suites = ti.ui_suites()
++        gate = {p: set(ti.platform_suites(p, suites, ti.plan_skipped_suites(suites))) for p in ti.PLATFORMS}
++        every = set().union(*gate.values())
++        self.assertEqual(sorted(every - set(table["suites"])), [], "name the suite's areas in Tools/test-areas.json")
++        self.assertEqual(sorted(set(table["suites"]) - every), [], "no such suite in the gate")
++        with open(os.path.join(ti.ROOT, "PigKit", "Package.swift"), encoding="utf-8") as f:
++            uses = ti.manifest_areas(f.read())
++        for area, used in uses.items():
++            for low in set(used) & set(table["areas"]) if area in table["areas"] else ():
++                for p in ("tvos", "ipad"):
++                    self.assertTrue([s for s in gate[p] if {area, low} <= set(table["suites"][s]["areas"])],
++                                    "%s uses %s, and no %s suite asserts both" % (area, low, p))
++
++    def real(self):
++        if not os.path.isdir(os.path.join(ti.ROOT, "PigKit", "Sources", "SportUI")):
++            self.skipTest("the package is not split yet")
++        table, problem = ti.load_areas(ti.DEFAULT_AREAS)
++        self.assertIsNone(problem)
++        sources = ti.package_sources()
++        return table, sources, ti.area_users(sources, table["uses"], table["shared"])
++
++    def test_a_file_used_on_another_areas_screen_runs_that_areas_suites(self):
++        sources = {"PigKit/Sources/SportUI/Field.swift": "import PigBase\nextension View {\n    package func pigField() -> some View { self }\n}\n",
++                   "PigKit/Sources/SportUI/Card.swift": "struct Card: View {\n    var body: some View { x } // pigThing\n}\n",
++                   "PigKit/Sources/SportCore/Low.swift": "let low = pigField\n",
++                   "PigKit/Sources/GuideUI/SignIn.swift": "struct SignIn: View {\n    var body: some View { name.pigField() }\n}\n"}
++        users = ti.area_users(sources, {"GuideUI": ["SportCore", "SportUI"], "SportUI": ["SportCore"], "SportCore": []})
++        self.assertEqual(users["PigKit/Sources/SportUI/Field.swift"], ["GuideUI"], "not SportCore, which cannot import it")
++        self.assertEqual(users["PigKit/Sources/SportUI/Card.swift"], [])
++        name = ti.area_name(TABLE, users)
++        self.assertEqual(ti.plan(name("PigKit/Sources/SportUI/Field.swift"), ti.area_map(TABLE), SUITES)["tvos"]["run"], ["GuideUITests", "SportUITests"])
++
++    def test_a_member_reached_through_a_shared_forward_counts_for_its_owner(self):
++        sources = {"PigKit/Sources/SportCore/SportData.swift": "package final class SportData {\n    package func quickRecord() {}\n    package var count = 0\n}\n",
++                   "PigKit/Sources/PigBase/Browse.swift": "extension Browse {\n    package func quickRecord() { sport.quickRecord() }\n}\n",
++                   "PigKit/Sources/GuideUI/Page.swift": "struct Page { func press() { browse.quickRecord() } }\n",
++                   "PigKit/Sources/SportUI/List.swift": "struct List { let n = games.count }\nlet count = 1\n"}
++        users = ti.area_users(sources, {"GuideUI": ["PigBase", "SportCore"], "SportUI": ["PigBase", "SportCore"], "PigBase": []}, ["PigBase"])
++        self.assertEqual(users["PigKit/Sources/SportCore/SportData.swift"], ["GuideUI"], "a common name alone is no use of it")
++        sources["PigKit/Sources/PigBase/BrowseModel.swift"] = "package final class BrowseModel {\n    package var count: Int { sport.count }\n}\n"
++        sources["PigKit/Sources/SportUI/List.swift"] += "let n = browse?.count\n"
++        users = ti.area_users(sources, {"GuideUI": ["PigBase", "SportCore"], "SportUI": ["PigBase", "SportCore"], "PigBase": []}, ["PigBase"])
++        self.assertEqual(users["PigKit/Sources/SportCore/SportData.swift"], ["GuideUI", "SportUI"], "asked of browse, whoever else has the name")
++
++    def test_the_reviews_faults_choose_the_suites_that_assert_them(self):
++        """Opus review, 22 Dec 2026: each was skipped while a file counted for its own area only."""
++        table, _, users = self.real()
++        suites = ti.ui_suites()
++        for f, p, wanted in (("SportUI/DetailComponents+SportUI", "tvos", ["SignInUITests", "OfflineUITests"]),
++                             ("PlayerUI/SportSkeletonViews+PlayerUI", "tvos", ["SportJourneysUITests", "SportPagesUITests"]),
++                             ("PlayerUI/SportSkeletonViews+PlayerUI", "ipad", ["SportTouchSkeletonUITests"]),
++                             ("SportUI/ProgrammeMenu+SportUI", "tvos", ["GuideJourneysUITests"]),
++                             ("SportUI/ProgrammeMenu+SportUI", "iphone", ["PhoneGuideFilterUITests"]),
++                             ("SettingsUI/SettingsView", "iphone", ["ReturnFromBackgroundUITests"])):
++            keys = ti.area_name(table, users)("PigKit/Sources/%s.swift" % f)
++            r = ti.plan(keys, ti.area_map(table), suites, excluded=ti.plan_skipped_suites(suites))[p]
++            self.assertEqual([s for s in wanted if s not in r["run"]], [], "%s on %s" % (f, p))
++
++    def test_a_suite_names_the_area_of_every_identifier_it_looks_for(self):
++        """The area whose file gives a control its name, or one that uses that file: a suite that looks for Settings' menu asserts
++        Settings. A name given in several areas is satisfied by any of them; shared areas run every suite anyway."""
++        table, sources, users = self.real()
++        given = {}
++        for path, text in sources.items():
++            for line in text.splitlines():
++                if "dentifier" in line and not line.lstrip().startswith("//"):
++                    for word in re.findall(r'"([a-z]\w*(?:\.\w+)+)"', line):
++                        given.setdefault(word, set()).update([path.split("/")[2]] + users[path])
++        self.assertGreater(len(given), 150)
++        missing = []
++        for suite, v in ti.ui_suites().items():
++            if suite not in table["suites"]:
++                continue
++            with open(os.path.join(ti.ROOT, v["file"]), encoding="utf-8") as f:
++                body = re.split(r"\bclass (\w+): XCTestCase", f.read())
++            text = dict(zip(body[1::2], body[2::2])).get(suite, "")
++            named = set(table["suites"][suite]["areas"]) | set(table["shared"])
++            missing += ["%s: %s is in %s" % (suite, w, " ".join(sorted(given[w]))) for w in sorted(set(re.findall(r'"([a-z]\w*(?:\.\w+)+)"', text)))
++                        if w in given and not given[w] & named]
++        self.assertEqual(missing, [], "add the area in Tools/test-areas.json")
++
++    def test_a_suite_said_to_skip_a_device_still_can(self):
++        table, _, _ = self.real()
++        suites = ti.ui_suites()
++        for p, skipped in table["skips"].items():
++            for s in skipped:
++                with open(os.path.join(ti.ROOT, suites[s]["file"]), encoding="utf-8") as f:
++                    self.assertRegex(f.read(), r"XCTSkip|func setUp", "%s no longer skips: take it out of skips.%s" % (s, p))
++
++    def test_the_lighter_choice_runs_the_area_the_named_users_of_a_shared_file(self):
++        sources = {"PigKit/Sources/PigBase/Look.swift": "package struct Look {\n    package var glow = 1\n}\n",
++                   "PigKit/Sources/PigBase/Hidden.swift": "extension Notification {}\n",
++                   "PigKit/Sources/SportUI/Card.swift": "let look = Look()\n",
++                   "PigKit/Sources/GuideUI/Row.swift": "// Look\nlet row = 1\n"}
++        shared_by = ti.direct_users(sources, {"GuideUI": ["PigBase"], "SportUI": ["PigBase"], "PigBase": []}, ["PigBase"])
++        self.assertEqual(shared_by, {"PigKit/Sources/PigBase/Look.swift": ["SportUI"]})
++        def light(f):
++            keys = ti.area_name(TABLE, None, shared_by)(f)
++            return ti.plan([keys] if isinstance(keys, str) else keys, ti.area_map(TABLE), SUITES)["tvos"]
++        self.assertEqual(light("PigKit/Sources/PigBase/Look.swift")["run"], ["SportUITests"])
++        self.assertEqual(light("PigKit/Sources/PigBase/Hidden.swift")["mode"], "full", "nothing names it")
++        self.assertEqual(light("PigKit/Sources/PigBase/New.swift")["mode"], "full")
++        self.assertEqual(light("docs/x.md")["run"], [], "the smoke tests are test.sh's own")
++
++    def test_the_smoke_tests_are_real_and_every_device_has_a_play_and_a_record_test(self):
++        with open(os.path.join(ti.ROOT, "Tools", "test.sh"), encoding="utf-8") as f:
++            text = f.read()
++        suites = ti.ui_suites()
++        for p in ti.PLATFORMS:
++            names = re.search(r'(?m)^SMOKE_%s="(.*)"$' % p.upper(), text).group(1).split()
++            for suite, test in (n.split("/") for n in names):
++                self.assertIn(test, suites[suite]["tests"])
++                self.assertIn(ti.PLATFORM_OS[p], suites[suite]["os"])
++                self.assertNotIn(suite, ti.never_suites())
++            self.assertTrue(any("Play" in n or "LiveTV" in n or "Player" in n for n in names) and any("Record" in n for n in names), p)
++
++    def test_both_choices_run_every_suite_either_names(self):
++        a = by_area(["PigKit/Sources/SportUI/SportHomePage.swift"])
++        b = by_area(["PigKit/Sources/GuideUI/GuideView.swift"])
++        self.assertEqual(ti.both(a, b)["tvos"]["run"], ["GuideUITests", "SportUITests"])
++        self.assertEqual(ti.both(a, by_area(["PigKit/Package.swift"]))["tvos"]["mode"], "full")
++        self.assertEqual(ti.both(by_area(None), a)["tvos"]["mode"], "full")
++
++    def test_an_area_choice_without_a_tested_base_runs_everything_and_says_so(self):
++        import subprocess
++        self.real()
++        for extra in ([], ["--base", "0000000"]):
++            out = subprocess.run([sys.executable, os.path.join(ti.ROOT, "Tools", "test-impact.py"), "select", "--areas", *extra],
++                                 cwd=ti.ROOT, capture_output=True, text=True, check=True).stdout
++            self.assertIn("tvos: full (%s" % ("no usable list of changed files" if extra else "an area selection needs --base"), out)
++
++    def test_a_moved_file_is_a_change_in_both_areas(self):
++        import subprocess, tempfile
++        with tempfile.TemporaryDirectory() as root:
++            run_git = lambda *a: subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
++            os.makedirs(os.path.join(root, "PigKit/Sources/SportUI"))
++            os.makedirs(os.path.join(root, "PigKit/Sources/GuideUI"))
++            with open(os.path.join(root, "PigKit/Sources/SportUI/Card.swift"), "w") as f:
++                f.write("struct Card {}\n" * 30)
++            run_git("init", "-q")
++            run_git("add", "-A")
++            run_git("commit", "-qm", "a")
++            run_git("mv", "PigKit/Sources/SportUI/Card.swift", "PigKit/Sources/GuideUI/Card.swift")
++            run_git("commit", "-qm", "b")
++            saved, ti.ROOT = ti.ROOT, root
++            try:
++                self.assertEqual(ti.changed_files("HEAD~1", False, name=ti.area_name(TABLE)), ["PigTV/@GuideUI.swift", "PigTV/@SportUI.swift"])
++            finally:
++                ti.ROOT = saved
++
++
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/Tools/test_release_gate_test.sh b/Tools/test_release_gate_test.sh
+index e91620d9..458b99da 100644
+--- a/Tools/test_release_gate_test.sh
++++ b/Tools/test_release_gate_test.sh
+@@ -1,6 +1,6 @@
+ #!/bin/sh
+-# What must unlock a TestFlight upload, and what must not: the real Tools/mac-gate.sh, test.sh, testflight.sh, tree-id.sh and
+-# release-evidence.py, with stand-ins for the Mac, Xcode and App Store Connect: sh Tools/test_release_gate_test.sh.
++# What must unlock a TestFlight upload, and what must not: the real Tools/mac-gate.sh, test.sh, testflight.sh, tree-id.sh,
++# test-impact.py and release-evidence.py, with stand-ins for the Mac, Xcode and App Store Connect: sh Tools/test_release_gate_test.sh.
+ # Nothing is built, booted or sent.
+ set -u
+ cd "$(dirname "$0")/.."
+@@ -11,11 +11,11 @@ FAILS=0
+ ok() { echo "ok   $1"; }
+ bad() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
+ 
+-mkdir -p "$S/bin" "$S/home" "$S/tmp" "$S/repo/Tools" "$S/repo/PigTV" "$S/repo/PigTV.xcodeproj" "$S/repo/PigTVUITests" "$S/repo/PigTVTests"
++mkdir -p "$S/repo/PigKit/Sources/PigBase" "$S/repo/PigKit/Sources/SportUI" "$S/repo/PigKit/Sources/GuideUI" "$S/bin" "$S/home" "$S/tmp" "$S/repo/Tools" "$S/repo/PigTV" "$S/repo/PigTV.xcodeproj" "$S/repo/PigTVUITests" "$S/repo/PigTVTests"
+ export HOME="$S/home" PATH="$S/bin:$PATH" TMPDIR="$S/tmp" UPLOADS="$S/uploads" HOOK="$S/hook" CALLS="$S/calls" CLONE_DIR="$S/repo"
+ export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+ unset PIGTV_MAC_HOST PIGTV_MAC_SSH_OPTS PIGTV_TEST_DESTINATION PIGTV_IPHONE_SIM PIGTV_IPAD_SIM PIGTV_REPO_ROOT TREE ONLY T REPO_G PIGTV_COMMIT
+-RECORD="$HOME/pigtv-build/release-passed"; GSRC="$HOME/pigtv-build/gate-apple/src"
++RECORD="$HOME/pigtv-build/release-passed"; LIGHT="$HOME/pigtv-build/light-passed"; FULL="$HOME/pigtv-build/last-full"; GSRC="$HOME/pigtv-build/gate-apple/src"
+ : > "$UPLOADS"
+ # $HOOK.<name> files tell the stand-ins what goes wrong; hook clears them all, then sets the ones named.
+ hook() { rm -f "$HOOK".*; for h in "$@"; do touch "$HOOK.$h"; done; }
+@@ -81,10 +81,11 @@ listing = "-enumerate-tests" in a
+ if not listing:
+     with open(os.environ["CALLS"], "a") as f:
+         f.write("%s|%s|%s\n" % (device, value("-testPlan"), "unit" if unit else ("unit and " if ios else "") + "all but " + " ".join(sorted(skip)) if only == ["PigTVUITests"] else " ".join(o.split("/")[-1] for o in only)))
+-suites = ["RulesTests"] if unit else [o.split("/")[-1] for o in only]
++suites = ["RulesTests"] if unit else list(dict.fromkeys(o.split("/")[1] for o in only if "/" in o))
+ if only == ["PigTVUITests"]:
+     suites = [s for s in re.findall(r"class (\w+): XCTestCase", "".join(open(p).read() for p in glob.glob("PigTVUITests/*.swift"))) if s not in skip]
+ if ios: suites.append("RulesTests")
++single = {o.split("/")[1]: o.split("/")[2] for o in only if o.count("/") == 2 and o.rsplit("/", 1)[0] not in only}
+ part = "unit" if unit else "visual" if "BrandDepthUITests" in suites else device.replace(" ", "")
+ case = lambda s, result, why="": {"nodeType": "Test Suite", "name": s, "children": [
+     {"nodeType": "Test Case", "name": "testA()", "result": result, "children": [{"nodeType": "Skip Message", "name": why}] if why else []},
+@@ -93,9 +94,15 @@ if listing:
+     if hook("nolist-" + part): sys.exit(1)
+     if hook("nounits-" + part): suites.remove("RulesTests")
+     json.dump({"errors": [], "values": [{"testPlan": "PigTV", "disabledTests": [], "enabledTests":
+-        [{"identifier": "%s/%s/%s" % ("PigTVTests" if s == "RulesTests" else "PigTVUITests", s, t)} for s in suites for t in ("testA", "testB()")]}]}, open(value("-test-enumeration-output-path"), "w"))
++        [{"identifier": "%s/%s/%s" % ("PigTVTests" if s == "RulesTests" else "PigTVUITests", s, t)} for s in suites for t in ([single[s]] if s in single else ["testA", "testB()"])]}]}, open(value("-test-enumeration-output-path"), "w"))
+     sys.exit(0)
+ nodes = []
++for s in [x for x in suites if x in single]:
++    why = "Test skipped - Apple TV and iPad only" if hook("smokeskip-" + part) and s == sorted(single)[0] else ""
++    if hook("smokelost-" + part) and s == sorted(single)[0]: continue
++    nodes.append({"nodeType": "Test Suite", "name": s, "children": [{"nodeType": "Test Case", "name": single[s] + "()", "result": "Skipped" if why else "Passed",
++        "children": [{"nodeType": "Skip Message", "name": why}] if why else []}]})
++suites = [x for x in suites if x not in single]
+ for s in suites:
+     if hook("lost-" + part) and s == suites[0]: continue
+     if hook("needs-" + part) and s == suites[0]: nodes.append(case(s, "Skipped", "Test skipped - Generate local review media first."))
+@@ -136,11 +143,26 @@ for f in test-contracts.sh test_contracts_test.sh test_release_gate_test.sh; do
+ echo 'pass' > Tools/test_impact_test.py
+ cp "$SRC/.gitignore" "$SRC/PigTV.xctestplan" "$SRC/XcodeCloud.xctestplan" .
+ echo '<plist/>' > Tools/ExportOptions-AppStore.plist
+-echo 'CURRENT_PROJECT_VERSION = 789;' > PigTV.xcodeproj/project.pbxproj
++project() { printf 'CURRENT_PROJECT_VERSION = 789;\n\t\t\t\tMARKETING_VERSION = %s;\n' "$1" > PigTV.xcodeproj/project.pbxproj; }
++project 1.24.0
++# a package of three areas, one of them shared: SportUI names what PigBase/Look declares, nothing names PigBase/Quiet
++printf 'let areas: [(String, [String])] = [\n    ("PigBase", []),\n    ("SportUI", ["PigBase"]),\n    ("GuideUI", ["PigBase"])\n]\n' > PigKit/Package.swift
++printf 'package struct Look {\n}\n' > PigKit/Sources/PigBase/Look.swift
++printf 'package struct Quiet {\n}\n' > PigKit/Sources/PigBase/Quiet.swift
++printf 'struct Card { let look = Look() }\n' > PigKit/Sources/SportUI/Card.swift
++printf 'struct Row {}\n' > PigKit/Sources/GuideUI/Row.swift
+ echo 'let a = 1' > PigTV/App.swift
+ echo 'let b = 1' > 'PigTV/Name with space.swift'
+ VISUAL="$(sed -n 's/^VISUAL="\(.*\)"$/\1/p' Tools/test.sh)"
+-{ for c in $VISUAL GuidePerfUITests HomeUITests SearchUITests; do printf 'class %s: XCTestCase {\nfunc testA() {}\n}\n' "$c"; done
++SMOKE="$(sed -n 's/^SMOKE_[A-Z]*="\(.*\)"$/\1/p' Tools/test.sh)"
++SMOKED="$(for t in $SMOKE; do echo "${t%/*}"; done | sort -u)"
++/usr/bin/python3 - $SMOKED > Tools/test-areas.json <<'X'
++import json, sys
++suites = {"HomeUITests": ["SportUI"], "SearchUITests": ["GuideUI"], "RemoteUITests": ["GuideUI"], **{s: [] for s in sys.argv[1:]}}
++print(json.dumps({"version": 1, "areas": ["GuideUI", "SportUI"], "shared": {"PigBase": "x"}, "skips": {},
++                  "suites": {s: {"areas": a, "asserts": "x"} for s, a in suites.items()}}))
++X
++{ for c in $VISUAL GuidePerfUITests HomeUITests SearchUITests $SMOKED; do printf 'class %s: XCTestCase {\nfunc testA() {}\n}\n' "$c"; done
+   printf '#if os(tvOS)\nclass RemoteUITests: XCTestCase {\nfunc testA() {}\n}\n#endif\n'; } > PigTVUITests/All.swift
+ git init -q . && git add -A && git commit -qm one
+ touch "$S/key.p8"; mkdir "$HOOK-media"
+@@ -238,4 +260,34 @@ gate release; hook rerun; accepted "a release run started while sending"
+ mkdir "$HOME/pigtv-build/gate.lock"; refused "a gate run has the Mac" "a gate run has the Mac"; [ -d "$HOME/pigtv-build/gate.lock" ] && ok "its lock is left alone" || bad "its lock was taken"; rm -r "$HOME/pigtv-build/gate.lock"
+ gate release && accepted "a clean run after all that" || bad "a clean run after all that"
+ 
++# --- light: a fix-only version on top of a full run that passed
++fix() { git reset -q --hard "$FULLY"; project "$2"; echo "// $1" >> "$1"; git add -A; git commit -qm "fix $1"; } # $1 = the file changed, $2 = the version
++FULLY="$(git rev-parse HEAD)"; UI=PigKit/Sources
++[ "$(cat "$FULL")" = "$FULLY" ] && ok "a full pass is remembered" || bad "a full pass is not remembered"
++names() { for t in $1; do echo "${t#*/}"; done | tr '\n' ' ' | sed 's/ $//'; }
++smoke() { names "$(sed -n "s/^SMOKE_$1=\"\(.*\)\"$/\1/p" Tools/test.sh)"; }
++fix $UI/SportUI/Card.swift 1.24.1; refused "a fix before its light run" "$NOPASS"
++gate light && ok "light: a fix in one area" || { bad "light: a fix in one area"; tail -5 "$S/gate.out"; tail -30 .gate-logs/*light.log; }
++printf 'Apple TV|PigTV|unit\nApple TV|PigTV|HomeUITests %s\niPhone|PigTV|HomeUITests %s\niPad|PigTV|HomeUITests %s\n' "$(smoke TVOS)" "$(smoke IPHONE)" "$(smoke IPAD)" > "$S/want"
++cmp -s "$S/want" "$CALLS" && ok "light runs the unit tests, the area's suite and the smoke tests" || { bad "light ran something else"; diff "$S/want" "$CALLS"; }
++[ -f "$LIGHT" ] && [ ! -f "$RECORD" ] && [ "$(cat "$FULL")" = "$FULLY" ] && ok "light leaves its own record" || bad "light's records are wrong"
++accepted "a fix after its light run"
++for hooks in fail-unit fail-iPhone nobundle-iPad short-AppleTV smokeskip-iPhone smokelost-AppleTV edit; do
++    gate light >/dev/null; hook $hooks
++    if gate light; then bad "light with $hooks passed"; else refused "light with $hooks" "$NOPASS"; fi; hook
++done
++fix $UI/PigBase/Look.swift 1.24.2; gate light && grep -q 'Apple TV|PigTV|HomeUITests ' "$CALLS" && ! grep -q SearchUITests "$CALLS" && ok "light: a shared file runs the area that uses it" || bad "light: a shared file"
++fix docs.md 1.24.1; gate light && grep -q "iPad|PigTV|$(smoke IPAD)" "$CALLS" && ok "light: the smoke tests run whatever changed" || bad "light without an area"
++no_light() { # $1 = what, $2 = the words
++    : > "$CALLS"; gate light; [ $? = 2 ] && grep -q "$2" "$S/gate.out" && [ ! -s "$CALLS" ] && ok "light, $1: sent to a full run" || { bad "light, $1"; tail -3 "$S/gate.out"; }
++}
++fix $UI/PigBase/Quiet.swift 1.24.1; no_light "a shared file nobody names" "needs every suite"
++fix PigKit/Package.swift 1.24.1; no_light "the package's own file" "needs every suite"
++fix Tools/test.sh 1.24.1; no_light "a gate file" "needs every suite"
++fix $UI/SportUI/Card.swift 1.25.0; no_light "a feature version" "not a fix-only version"
++fix $UI/SportUI/Card.swift 1.25.1; no_light "a fix on a version never fully tested" "not a fix on top of"
++fix $UI/SportUI/Card.swift 1.24.1; gate light; hook fail-visual; gate release && bad "the full run passed"; hook
++refused "a light pass after a full run that failed" "$NOPASS"; no_light "after a full run that failed" "did not pass"
++git reset -q --hard "$FULLY"; gate release; git checkout -q --orphan other; git commit -qm other; project 1.24.1; git commit -qam x; no_light "another history" "is not before this one"
++
+ [ $FAILS = 0 ] && echo "release gate: all as it should be" || { echo "release gate: $FAILS wrong"; exit 1; }
+diff --git a/Tools/testflight.sh b/Tools/testflight.sh
+index d11db3fb..e7d65520 100644
+--- a/Tools/testflight.sh
++++ b/Tools/testflight.sh
+@@ -12,7 +12,8 @@
+ # error"), from the environment or ~/.pigtv-testflight.env (chmod 600); the names are in .env.example. The .p8 stays in
+ # ~/.appstoreconnect/private_keys/ on the Mac: never in the repository or a chat.
+ # An upload refuses unless the full run (`sh Tools/mac-gate.sh release`, all three devices) passed for exactly this commit
+-# and these files: it leaves ~/pigtv-build/release-passed. The app is built from a private copy of the commit, made for this
++# and these files: it leaves ~/pigtv-build/release-passed. For a fix-only version (x.y.z, z above 0) `mac-gate.sh light` does
++# too: it leaves light-passed, and itself refuses any other version or a change that needs everything. The app is built from a private copy of the commit, made for this
+ # upload and checked against the fingerprint that run tested, so nothing done in the clone meanwhile can get in, and two
+ # runs of this script share nothing. The pass must still stand when the archive is sent. There is no bypass.
+ # --archive and --export upload nothing, so they need only a clean tree.
+@@ -22,7 +23,7 @@ cd "$(dirname "$0")/.."
+ WHICH="${1:-both}"
+ MODE="${2:-}"
+ case "$MODE" in ""|--archive|--export) ;; *) echo "usage: sh Tools/testflight.sh tvos|ios|both [--archive|--export]" >&2; exit 2 ;; esac
+-need="run 'sh Tools/mac-gate.sh release' on a clean, committed tree, then try again"
++need="run 'sh Tools/mac-gate.sh release' (or 'light' for a fix-only version) on a clean, committed tree, then try again"
+ command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1 \
+     || { echo "testflight: this is not a git checkout, so the tested commit cannot be known: use the Mac's clone, then $need" >&2; exit 1; }
+ [ -z "$(git status --porcelain --untracked-files=no)" ] \
+@@ -34,7 +35,9 @@ TREE="$(git rev-parse "$COMMIT^{tree}")"
+ passed() {
+     [ -n "$MODE" ] && return 0
+     P_COMMIT=""; P_TREE=""; P_XCODE=""
+-    if [ -f "$HOME/pigtv-build/release-passed" ]; then read -r P_COMMIT P_TREE P_XCODE _ < "$HOME/pigtv-build/release-passed" || true; fi
++    for P_RECORD in light-passed release-passed; do
++        if [ -f "$HOME/pigtv-build/$P_RECORD" ]; then read -r P_COMMIT P_TREE P_XCODE _ < "$HOME/pigtv-build/$P_RECORD" || true; fi
++    done
+     [ "$P_COMMIT" = "$COMMIT" ] && [ "$P_TREE" = "$TREE" ] \
+         || { echo "testflight: the full run has not passed for this commit: $need" >&2; exit 1; }
+     [ "$P_XCODE" = "$(xcodebuild -version | tr ' \n' '__')" ] \
+-- 
+2.43.0
+
