@@ -367,7 +367,7 @@ test('Providers: a lineup still moving is given up only when the person says so'
     const { context } = harness({});
     const panel = new context.ProvidersSettings();
     const sent = [];
-    const send = async (abandon) => { sent.push(abandon); if (!abandon) throw Object.assign(new Error('Still waiting to move.'), { status: 409, code: 'lineup-moving' }); return { success: true }; };
+    const send = async (abandon) => { sent.push(abandon); if (!abandon) throw Object.assign(new Error('Still waiting to move.'), { code: 'lineup-moving' }); return { success: true }; };
     context.confirm = () => false;
     assert.equal(await panel.unlessMoving(send), null);
     assert.deepEqual(sent, [false], 'kept waiting: nothing more is sent');
