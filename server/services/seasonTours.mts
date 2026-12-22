@@ -22,7 +22,6 @@ import type { CollectorGame } from './sportsScoresEspn.mts';
 const PANEL = 'cricket/scorepanel';
 /** ESPN's limit; and, should it lower it: a list this long that stops days before its month does is taken for cut too. */
 const PANEL_MOST = 300, PANEL_LONG = 200, DAY = 86400e3;
-const EASTERN = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const CRICKET = [...CRICKET_GROUPS, OTHER_CRICKET];
 
 /**
@@ -73,18 +72,9 @@ function restOf(source: string, dates: string, json: Raw): string[] {
     return out;
 }
 
-/**
- * A race or a fight night whose time is not set: ESPN says so, or it stands at midnight US Eastern (36 of NASCAR's 40 races
- * of 2027 do, called valid). A night starts with its first bout, as its card does; one bout without a time may be that one. A tournament's start is a day, never an hour, so it is always known.
- */
-function unset(json: Raw, league: string, source: string, games: CollectorGame[]): Set<string> {
-    const out = new Set(individual.LEAGUES[league]!.dated ? games.filter(g => EASTERN.format(g.start) === '00:00').map(g => g.id) : []);
-    if (individual.LEAGUES[league]!.dated) for (const e of json.events as Raw[]) for (const c of (Array.isArray(e?.competitions) && e.competitions.length ? e.competitions : [e]) as Raw[]) {
-        const type = (c?.status ?? e?.status)?.type;
-        if ((c?.timeValid ?? e?.timeValid) === false || /\bTB[ACD]\b/.test(`${type?.detail ?? ''} ${type?.shortDetail ?? ''}`)) out.add(`espn:${source}:${e?.id}`);
-    }
-    return out;
-}
+/** The races and fight nights whose time is not set: ESPN says so, or only the day is known (36 of NASCAR's 40 races of 2027, called valid). */
+const unset = (json: Raw, league: string, source: string, games: CollectorGame[]): Set<string> =>
+    new Set([...individual.openIds(json, league, source), ...games.filter(g => individual.noHour(league, g.start)).map(g => g.id)]);
 
 /** What an answer says, for each of the competitions it was asked for. */
 function answersOf(source: string, leagues: string[], json: Raw): Answer[] {

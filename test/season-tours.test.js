@@ -131,11 +131,11 @@ test('lists that keep failing hold nothing up, and the nearest month comes first
     assert.ok([...good.values()].every(n => n >= 2), 'and each that answers is read again the next day');
 });
 
-test('a fight night is not settled while any bout has no time, or the first one is a stand-in', async () => {
+test('a fight night is not settled while its first bout has no time, or stands at midnight; a later bout does not matter', async () => {
     const day = Date.parse(`${iso(NOW + 90 * DAY).slice(0, 10)}T00:00Z`), midnight = [4, 5].map(h => day + h * H).find(t => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' }).format(t) === '00');
     const bout = (id, at, timeValid = true) => ({ id, date: iso(at), timeValid, status: { type: { name: 'STATUS_SCHEDULED', state: 'pre' } }, competitors: [] });
     const night = (id, ...bouts) => ({ id, name: `UFC ${id}`, date: bouts[0].date, status: { type: { name: 'STATUS_SCHEDULED', state: 'pre' } }, competitions: bouts });
-    await read(['UFC'], { [`mma/ufc|${ym(midnight)}`]: { events: [night('1', bout('11', midnight + 20 * H), bout('12', midnight)), night('2', bout('21', midnight + 20 * H), bout('22', midnight + 21 * H, false)), night('3', bout('31', midnight + 20 * H), bout('32', midnight + 24 * H))] } }, { passes: 30 });
+    await read(['UFC'], { [`mma/ufc|${ym(midnight)}`]: { events: [night('1', bout('11', midnight + 20 * H), bout('12', midnight)), night('2', bout('21', midnight + 20 * H), bout('22', midnight + 19 * H, false)), night('3', bout('31', midnight + 20 * H), bout('32', midnight + 24 * H, false))] } }, { passes: 30 });
     assert.deepEqual(stored().map(g => [g[1].slice(-1), g[2]]).sort(), [['1', false], ['2', false], ['3', true]]);
 });
 
