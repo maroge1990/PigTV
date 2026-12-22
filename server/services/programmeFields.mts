@@ -7,7 +7,7 @@
  *   subtitle  its <sub-title> (the episode's own title)
  *   episode   "S2 E5" (or "E5" with no season) read from its <episode-num> when that names an episode
  *   image     its <icon> through the logo cache (/api/logo/<key>), never the provider's address
- * Each field is absent when unknown. Reads epg_live's `flags` and `data` (syncService.programmeData: sub, ep, img).
+ * Each field is absent when unknown. Reads epg_live's `flags` and `data` (guideWrite.programmeData: sub, ep, img).
  */
 import { PROGRAMME_FLAGS } from './epgParser.mts';
 import * as logoCache from './logoCache.mts';

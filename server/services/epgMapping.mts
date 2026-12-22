@@ -9,7 +9,7 @@
  * programmes, now/next on channel rows, and the EPG logo fallback.
  *
  * Applied at query time rather than written into playlist_items.tvg_id: every
- * sync rewrites that column from the playlist (syncService's upsert sets
+ * sync rewrites that column from the playlist (channelWrite's upsert sets
  * `tvg_id = excluded.tvg_id`, on both the M3U and Xtream paths), so an
  * "effective" column would have to be re-derived after every sync and by every
  * future ingest path, and one missed call would silently lose the admin's

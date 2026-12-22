@@ -12,6 +12,7 @@ const sandbox = serverSandbox('tvgid-col');
 process.chdir(sandbox);
 const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
 const sync = require(path.join(sandbox, 'server/services/syncService.mts')).default;
+const { saveStreams } = require(path.join(sandbox, 'server/services/channelWrite.mts'));
 
 after(() => {
     process.chdir(os.tmpdir());
@@ -35,6 +36,6 @@ test('an M3U sync fills tvg_id at ingest', async () => {
 });
 
 test('an Xtream sync fills tvg_id at ingest from epg_channel_id', async () => {
-    await sync.saveStreams(8, 'live', [{ stream_id: 501, name: 'Five', category_id: '1', epg_channel_id: 'five.uk' }], { skipPurge: true });
+    await saveStreams(8, 'live', [{ stream_id: 501, name: 'Five', category_id: '1', epg_channel_id: 'five.uk' }], { skipPurge: true });
     assert.equal(sqlite.getDb().prepare(`SELECT tvg_id FROM playlist_items WHERE id = '8:501'`).get().tvg_id, 'five.uk');
 });
