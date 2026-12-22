@@ -281,6 +281,39 @@ test('a guide load begun before a provider was disabled is not taken for the new
     assert.deepEqual([...epg.rows.map(r => r.id)], ['v4']);
 });
 
+test('Live TV, left while it loads, overtakes the Guide\'s first load: the Guide still draws, or says it failed', async () => {
+    for (const works of [true, false]) {
+        const { epg, calls, server, c } = guideWithServer({ page: 'live' });
+        vm.runInContext(js('pages/Guide.js') + '\n' + js('pages/LivePage.js'), c);
+        const answers = [], states = [];
+        vm.runInContext('UI', c).setState = (el, kind) => states.push(kind);
+        c.API.library.guide = () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); });
+        Object.assign(epg, { setNowIndicatorActive() {}, startBackgroundRefresh() {}, loadSchedules: async () => false });
+        const settled = () => new Promise(resolve => setImmediate(resolve));
+        let channelsIn;
+        const app = { epgGuide: epg, channelList: { channels: [], setEpgRefreshActive() {}, clearProgramInfoCache() {},
+            loadSources: async () => {}, loadChannels: () => new Promise(resolve => { channelsIn = resolve; }) } };
+        const livePage = new c.window.LivePage(app);
+        livePage.updateProgramInfo = () => {};
+        const live = livePage.show();                    // Live TV loads its channels...
+        await settled();
+        c.window.app.currentPage = 'guide';              // ...the Guide is opened and starts its first load...
+        const guide = new c.window.GuidePage(app).show();
+        await settled();
+        server.version = 'v2';                           // ...the guide changes, and Live TV's channels arrive
+        channelsIn();
+        await settled();
+        assert.equal(answers.length, 2, 'Live TV asks for the new guide');
+        answers[0].resolve({ channels: [], nextCursor: null });
+        await guide;
+        assert.ok(!calls.includes('render'));
+        if (works) answers[1].resolve({ channels: [], nextCursor: null }); else answers[1].reject(new Error('no answer'));
+        await live;
+        await settled();
+        assert.deepEqual([calls.filter(x => x === 'render').length, states], works ? [1, ['loading']] : [0, ['loading', 'error']], `the newer load ${works ? 'works' : 'fails'}`);
+    }
+});
+
 test('new guide data under somebody scrolling leaves the grid where it was; opening the Guide starts at the top', async () => {
     const { epg, server, c } = guideWithServer();
     delete epg.render; // the real one

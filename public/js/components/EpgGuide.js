@@ -237,8 +237,8 @@ class EpgGuide {
             UI.setState(this.container, 'loading', 'Loading the TV Guide…');
             const published = await this.refreshIfChanged({ force: true });
             await this.loadSchedules();
-            // Overtaken by a newer load before anything was there: that one draws, "Loading" stays until it does.
             if (published || this.loaded) this.render();
+            else this.drawWhenLoaded(); // overtaken by a newer load, which may be Live TV's: that one never draws
 
             // The channel list's "now" line can use the loaded window from here on
             if (window.app?.channelList) {
@@ -249,8 +249,23 @@ class EpgGuide {
             // Keep the data fresh while the app is open
             this.startBackgroundRefresh();
         } catch (err) {
-            console.error('Error loading EPG:', err);
-            UI.setState(this.container, 'error', 'The TV Guide could not be loaded.', { run: () => this.loadEpg() });
+            this.showLoadError(err);
+        }
+    }
+
+    showLoadError(err) {
+        console.error('Error loading EPG:', err);
+        UI.setState(this.container, 'error', 'The TV Guide could not be loaded.', { run: () => this.loadEpg() });
+    }
+
+    /** "Loading" is on screen and another load took over: draw what it brings, or say that it failed. */
+    async drawWhenLoaded() {
+        try {
+            while (!this.loaded && this._guideLoad) await this._guideLoad.promise;
+            if (!this.loaded) throw new Error('the load that took over brought nothing');
+            this.render();
+        } catch (err) {
+            this.showLoadError(err);
         }
     }
 
