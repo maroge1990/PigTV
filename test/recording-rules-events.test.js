@@ -112,6 +112,44 @@ test('F4: a pending recording follows its match when the guide moves it (no seco
     assert.deepEqual([s.program_start, s.program_end, s.status], [NOW + 5 * H, NOW + 8 * H, 'scheduled']);
 });
 
+test('F4: a recording the viewer moves while the rules look at the guide stays where they put it', async () => {
+    const r = rule();
+    sqlite.getDb().prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
+        VALUES (?, ?, 'pos_2', 'live', 'Fox League', 'Sport', 2, 'fl', 'http://provider.invalid/2.ts')`).run(`${source.id}:pos_2`, source.id);
+    events = [ev(NOW + 30 * H)];
+    const [made] = await rules.evaluate({ now: NOW });
+    events = [ev(NOW + 4 * H), ev(NOW + 33 * H)]; // a new one is booked first; meanwhile the viewer moves the other
+    const settings = db.settings.get;
+    let moved = null;
+    db.settings.get = async () => {
+        if (!moved) moved = engine.moveScheduled(made.scheduleId, { sourceId: source.id, channelItemId: 'pos_2', channelName: 'Fox League', programStart: NOW + 31 * H, programEnd: NOW + 34 * H });
+        return settings.call(db.settings);
+    };
+    try { await rules.evaluate({ now: NOW }); } finally { db.settings.get = settings; }
+    sqlite.getDb().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_2'").run();
+    assert.ok(moved?.row, moved?.error);
+    const s = scheduled.getById(made.scheduleId);
+    assert.deepEqual([s.program_start, s.channel_stable_id, s.rule_id], [NOW + 31 * H, 'fl', null]);
+    assert.deepEqual(ofRule(r.id).map(x => x.program_start), [NOW + 4 * H]);
+});
+
+test('F4: a day of a Test called off while the rules look at the guide is recorded once it is on again', async () => {
+    const r = rule();
+    events = [ev(NOW + 30 * H)];
+    const [made] = await rules.evaluate({ now: NOW });
+    events = [ev(NOW + 4 * H), ev(NOW + 30 * H)];
+    const settings = db.settings.get;
+    let off = null;
+    db.settings.get = async () => {
+        if (off === null) off = engine.cancelOffBooking(made.scheduleId, r.id);
+        return settings.call(db.settings);
+    };
+    try { await rules.evaluate({ now: NOW }); } finally { db.settings.get = settings; }
+    assert.equal(off, true);
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(ofRule(r.id).map(x => [x.program_start, x.status]), [[NOW + 4 * H, 'scheduled'], [NOW + 30 * H, 'scheduled']]);
+});
+
 test('F4: a match that has already happened is not taken for one that moved - the next game is recorded', async () => {
     const r = rule();
     events = [ev(NOW + 2 * H)];

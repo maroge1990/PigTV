@@ -701,13 +701,13 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 // D3 (0253): an existing schedule is reconciled first, so a correction back to a time
                 // seen before (A -> B -> A, its identity already a hit) still moves it; the hit only
                 // stops a second schedule being made.
-                const existing = paired(c) ? events.get(c) || null : episodes.resolved.get(c) || null;
-                if (existing) {
+                const known = paired(c) ? events.get(c) || null : episodes.resolved.get(c) || null;
+                if (known) {
+                    // As it is now: a viewer may have moved or cancelled it since this pass read it, and one they moved is theirs.
+                    const existing = scheduledDb.getById(known.id);
+                    if (!existing) continue;
                     // #377: cancelled since this pass paired it, its game being off (cancelOffBooking): no hit, so the new date is booked
-                    if (c.gameId && existing.rule_id && existing.status !== 'cancelled') {
-                        const live = scheduledDb.getById(existing.id);
-                        if (!live || (live.status === 'cancelled' && !live.rule_id)) continue;
-                    }
+                    if (known.rule_id && known.status !== 'cancelled' && existing.status === 'cancelled' && !existing.rule_id) continue;
                     // F4: a moved programme's pending schedule follows it (the viewer's cancel just holds).
                     // #329 (Codex round 1, high): only this rule's own schedule: one it found already set (a viewer's, or
                     // another rule's, by game or programme) is never changed by it.
