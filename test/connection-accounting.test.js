@@ -600,7 +600,7 @@ async function forcedDuringAStart(during, { pausedOpen = false } = {}) {
         replaceExport(transcodeSession, 'removeSession', async (id) => {
             const call = ++calls;
             if (call === 1) { it = forcedPlay(tokenFor('phone'), 'pos_4'); await recorder; } // the recording's
-            if (call === 2) await during({ it, rec, recorderGoesOn: async () => { recorderFree(); if (!pausedOpen) await ticked; else await until(() => open['/2.ts'] === 1, 'its feed is open'); } });
+            if (call === 2) await during({ it, rec, recorderGoesOn: async () => { recorderFree(); if (!pausedOpen) await new Promise(r => setTimeout(r, 400)); else await until(() => open['/2.ts'] === 1, 'its feed is open'); } });
             return real.remove(id);
         });
         if (pausedOpen) replaceExport(ingest, 'subscribe', async (ask) => { const feed = await real.subscribe(ask); if (ask.purpose === 'recording') await held; return feed; });
@@ -625,13 +625,17 @@ test('#519: a viewer who takes the place of a starting recording and leaves befo
     assert.equal(peak, 1);
 });
 
-test('#519: one who stays gets the connection: the recording that started meanwhile is stopped, and its feed closed', async () => {
-    const { it, rec } = await forcedDuringAStart(async ({ rec: due, recorderGoesOn }) => { await recorderGoesOn(); assert.ok(running(due)); });
+test('#519: one who stays gets the connection: the recording opens nothing meanwhile, waits, and records once it is free', async () => {
+    const { it, rec } = await forcedDuringAStart(async ({ rec: due, recorderGoesOn }) => { await recorderGoesOn(); assert.ok(!running(due)); });
     assert.equal(it.status, 200);
-    assert.ok(!running(rec));
-    assert.equal(open['/2.ts'], 0);
+    assert.equal(scheduled.getById(rec.id).status, 'waiting');
+    assert.equal(recordings.listBySchedule(rec.id).length, 0, 'it never started');
+    assert.equal(connections['/2.ts'] || 0, 0);
     assert.equal(open['/4.ts'], 1);
     assert.equal(peak, 1, 'never two connections at a limit of 1');
+    for (const s of sessionsNow()) await transcodeSession.removeSession(s.id);
+    await engine.tick();
+    await until(() => running(rec), 'it records');
 });
 
 test('#519: so does one whose recording had opened its feed but not started to capture', async () => {

@@ -19,7 +19,7 @@ export interface Coordinator {
     requestForRecording(schedule: ScheduledRow, settings: Settings, providerId?: number): Promise<Verdict>;
     clearPrompt(scheduleId: number, onlyFor?: ScheduledRow): void; announceUpcoming(schedule: ScheduledRow, settings: Settings, providerId: number): void;
     pausePrompt(scheduleId: number): void;
-    releaseLease(lease: Lease | null | undefined): void; leaseAlive(lease: Lease): boolean; bindLeaseToRecording(lease: Lease, recordingId: number): void;
+    releaseLease(lease: Lease | null | undefined): void; leaseAlive(lease: Lease): boolean; takeoverDecided(lease: Lease | null): Promise<void>; bindLeaseToRecording(lease: Lease, recordingId: number): void;
     setRecordingsSource(list: () => unknown[]): void; DEFAULT_PROMPT_LEAD_MIN: number;
 }
 /** Provider routing (providerRouting.js), as the recordings use it. */

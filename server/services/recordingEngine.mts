@@ -399,8 +399,11 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
     }
 
     const candidate = route.candidates[index]!;
+    // #519: a viewer being let in may take this connection: nothing is opened, nor captured, before that is decided.
+    await coordinator.takeoverDecided(lease);
     if (!startStillWanted(schedule, owner)) return false;
     const feed = await feedFor(settings, candidate, route, schedule, joinId); // Wave 5
+    await coordinator.takeoverDecided(lease);
     if (!startStillWanted(schedule, owner)) return abandonStart(schedule, feed);
     // Let in to join a feed that has gone since: it has no connection of its own, so the next tick asks for one.
     if (joinId !== null && !feed) {

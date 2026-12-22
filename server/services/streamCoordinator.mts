@@ -105,6 +105,8 @@ export interface Lease {
     reclaimed: boolean;
     /** What reads the provider on this lease now, before a session exists (beginReading), else null. */
     reading: { abort: AbortController; ended: Promise<void>; feedKey: string | null } | null;
+    /** A starting recording's, while a viewer who may take it is being let in (admitViewer): over once that is decided. */
+    contested?: Promise<void> | null;
 }
 /** A read under way on a lease: stop when `signal` aborts, and say `done` once nothing is open any more. */
 export interface LeaseReading { signal: AbortSignal; done: () => void }
@@ -146,10 +148,10 @@ export interface ViewerRequest {
 interface Prompt { issuedAt: number; dueSince: number | null; declinedAt: number | null; paused?: boolean; schedule: ScheduleRow; providerId: number | string | null; key: string }
 interface Directory {
     multi: boolean; primary: Source | null; backups: Map<Pool, Source>; poolOf?: Map<number, Pool>; merged?: Map<Pool, Source[]>;
-}
-/** `ordered`: every provider but the primary, in the order they claim an account. */
     /** The providers switched off. */
     disabled?: Set<Pool>;
+}
+/** `ordered`: every provider but the primary, in the order they claim an account. */
 interface DirectoryRows { list: Source[]; multi: boolean; primary: Source | null; backups: Map<Pool, Source>; ordered: readonly Source[] }
 
 // A session that has not asked for a segment in this long is assumed dead.
@@ -1312,9 +1314,9 @@ const ADMIT_TRIES = 3;
 
 /**
  * The recordings a viewer takes the place of that had not started when that was decided. #519: called once the viewers in
- * the way are gone, so a recording keeps its place when the viewer it is for leaves meanwhile. One still starting must not
- * start after all (its engine checks the lease); one that has started is stopped by the caller, like any running one, and
- * the feed either of them reads by now is closed with the rest (`closeIngests`).
+ * the way are gone, so a recording keeps its place when the viewer it is for leaves meanwhile. Its engine waits for that
+ * (takeoverDecided) before it opens or captures anything, then finds its lease gone and waits its turn; a feed it had
+ * opened by then is closed with the rest (`closeIngests`).
  */
 function giveUpStarting(verdict: Verdict): void {
     const ids = new Set((verdict.sacrificed || []).map(Number));
@@ -1322,6 +1324,24 @@ function giveUpStarting(verdict: Verdict): void {
     const feeds = recordingsNow().filter(r => ids.has(Number(r.id)) && r.ingestKey).map(r => r.ingestKey!);
     if (feeds.length) verdict.closeIngests = [...new Set([...(verdict.closeIngests || []), ...feeds])];
     for (const l of leases.values()) if (l.purpose === 'recording' && ids.has(l.scheduleId!) && !isBound(l)) releaseLease(l);
+}
+
+/** Once no viewer is being let in who may take this starting recording's connection: whether it still has it is then settled. */
+async function takeoverDecided(lease: Lease | null | undefined): Promise<void> {
+    while (lease?.contested) await lease.contested;
+}
+
+/** The starting recordings a viewer may take the place of are held (takeoverDecided) until the returned function is called. */
+function contest(verdict: Verdict): () => void {
+    const ids = new Set((verdict.sacrificed || []).map(Number));
+    let decided = () => {};
+    const over = new Promise<void>(resolve => { decided = resolve; });
+    for (const l of ids.size ? leases.values() : []) {
+        if (l.purpose !== 'recording' || !ids.has(l.scheduleId!) || isBound(l)) continue;
+        const mine: Promise<void> = Promise.all([l.contested, over]).then(() => { if (l.contested === mine) l.contested = null; });
+        l.contested = mine;
+    }
+    return decided;
 }
 
 /**
@@ -1354,36 +1374,39 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
             return lost || opts.cancelled?.() === true;
         };
         const causes = new Map(verdict.release.map(r => [r.stream, r.cause]));
-        const freed = await releasedFor(verdict.lease, [...causes.keys()], {
-            giveUpRecordings: (verdict.sacrificed || []).length > 0,
-            cancelled: gone,
-            before: (stream) => {
-                console.log(`[Coordinator] Releasing ${stream.id} (${causes.get(stream)}, ${idleText(stream)}) to admit a new viewer`);
-                // Before the release, while the owner is still known. Everything
-                // admitViewer releases is released to admit somebody else - including
-                // a stream picked for being idle, because a client paused longer than
-                // the idle timeout is exactly the one that would otherwise resume,
-                // fail, recover, and take the connection straight back.
-                //
-                // The releases that must NOT leave a note do not come through here:
-                // an explicit DELETE goes to transcodeSession.removeSession, the idle
-                // sweep and the stall watchdog end sessions on their own, and a
-                // recording reclaims streams via requestForRecording.
-                // A warm session or a lease is not a stream anybody could be told was taken over.
-                if (stream.type !== 'ingest' && !stream.warm && !stream.lease) noteReplaced(stream);
-            },
-            // A shared feed's viewers one by one: one who is spared after all was not taken over.
-            member: (viewer) => { if (!viewer.warm) noteReplaced(viewer); }
-        });
-        verdict.release = [...released, ...verdict.release];
-        if (freed && !gone()) {
-            try { giveUpStarting(verdict); } catch (err) { if (verdict.lease) releaseLease(verdict.lease); throw err; }
-            return verdict;
-        }
-        if (freed && verdict.lease) releaseLease(verdict.lease);
-        if (lost || opts.cancelled?.()) return left();
-        released.push(...verdict.release.slice(released.length));
-        console.log('[Coordinator] No connection came free (a recording keeps the feed); the viewer is asked about again');
+        const decided = contest(verdict);
+        try {
+            const freed = await releasedFor(verdict.lease, [...causes.keys()], {
+                giveUpRecordings: (verdict.sacrificed || []).length > 0,
+                cancelled: gone,
+                before: (stream) => {
+                    console.log(`[Coordinator] Releasing ${stream.id} (${causes.get(stream)}, ${idleText(stream)}) to admit a new viewer`);
+                    // Before the release, while the owner is still known. Everything
+                    // admitViewer releases is released to admit somebody else - including
+                    // a stream picked for being idle, because a client paused longer than
+                    // the idle timeout is exactly the one that would otherwise resume,
+                    // fail, recover, and take the connection straight back.
+                    //
+                    // The releases that must NOT leave a note do not come through here:
+                    // an explicit DELETE goes to transcodeSession.removeSession, the idle
+                    // sweep and the stall watchdog end sessions on their own, and a
+                    // recording reclaims streams via requestForRecording.
+                    // A warm session or a lease is not a stream anybody could be told was taken over.
+                    if (stream.type !== 'ingest' && !stream.warm && !stream.lease) noteReplaced(stream);
+                },
+                // A shared feed's viewers one by one: one who is spared after all was not taken over.
+                member: (viewer) => { if (!viewer.warm) noteReplaced(viewer); }
+            });
+            verdict.release = [...released, ...verdict.release];
+            if (freed && !gone()) {
+                try { giveUpStarting(verdict); } catch (err) { if (verdict.lease) releaseLease(verdict.lease); throw err; }
+                return verdict;
+            }
+            if (freed && verdict.lease) releaseLease(verdict.lease);
+            if (lost || opts.cancelled?.()) return left();
+            released.push(...verdict.release.slice(released.length));
+            console.log('[Coordinator] No connection came free (a recording keeps the feed); the viewer is asked about again');
+        } finally { decided(); }
     }
     const last = released.at(-1)!.stream;
     return { allowed: false, release: [], conflict: { type: 'viewer-in-progress', streamId: last.id, lastActiveSec: 0,
@@ -1408,6 +1431,7 @@ export {
     releaseUnbound,
     convertLease,
     leaseAlive,
+    takeoverDecided,
     beginReading,
     listLeases,
     LEASE_TTL_MS,
