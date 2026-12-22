@@ -810,6 +810,14 @@ test('#547: deleting a rule leaves the games another rule wants, cancels the res
     assert.deepEqual(await call('DELETE', `/${team.id}`), { success: true, cancelled: 1 }, 'and one nobody else wants goes');
     await rules.evaluate({ fresh: true });
     assert.deepEqual(games.map(g => scheduled.findActiveByGame(g.id)), [null, null, null]);
+
+    // the route has the rules look again by itself: one that had not found the booking yet books the game at once
+    const first = await call('POST', '', { kind: 'game', gameId: games[0].id }), second = await call('POST', '', { kind: 'team', match: 'Sturt', sport: 'Australian football' });
+    assert.equal(scheduled.findActiveByGame(games[0].id)?.rule_id, first.id);
+    d.prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(second.id);
+    assert.deepEqual(await call('DELETE', `/${first.id}`), { success: true, cancelled: 1 });
+    for (let i = 0; i < 250 && !scheduled.findActiveByGame(games[0].id); i++) await new Promise(r => setTimeout(r, 20));
+    assert.equal(scheduled.findActiveByGame(games[0].id)?.rule_id, second.id);
 });
 
 // Codex round 2 on 1.4.3 (medium): a team schedule check the deadline cut short refused the rule as unknown (400). Now a
