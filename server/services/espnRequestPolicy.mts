@@ -1,20 +1,64 @@
-/** Shared cooldown for ESPN's public host. Legacy fixtures opt in only while the dashboard is enabled. */
-let until = 0, failures = 0;
-function blocked(now = Date.now()): boolean { return now < until; }
-function observe(status: number | undefined, retryAfter?: string | null, now = Date.now()): void {
+/**
+ * When ESPN may be asked, and at which of its addresses. Its scoreboards answer at two hosts with the same paths and ids
+ * (#531: some networks get HTTP 403 from the first); sportFetch.mts asks, and tells this what came back.
+ *
+ * - A 429 is a request to slow down: all of ESPN rests, whichever host said it. Another address is no way round it.
+ * - A 5xx rests the host that gave it: 1 minute, doubling to 15, or as long as it asks.
+ * - The first host failing in any other way (a refusal, no connection, a page that is not JSON) is only passed over while
+ *   the second answers, for the same growing time, then tried first again. When neither answers nothing is marked: the
+ *   fault may be this server's own connection.
+ *
+ * `observe` and `blocked` without a host speak of ESPN as a whole: what a caller with a fetch of its own (a test) can say.
+ */
+export const FIRST = 'site.api.espn.com', SECOND = 'site.web.api.espn.com';
+const ALL = 'espn', MAX_MS = 15 * 60000;
+
+interface Rest { until: number; failures: number }
+const rests = new Map<string, Rest>();
+let passed: Rest = { until: 0, failures: 0 }; // the first host, passed over for the second
+
+const waitFor = (failures: number): number => Math.min(MAX_MS, 60000 * 2 ** (failures - 1));
+const until = (key: string): number => rests.get(key)?.until ?? 0;
+
+/** When ESPN (or `host`) may next be asked; in the past when it may be now. */
+const freeAt = (host?: string): number => Math.max(until(ALL), host ? until(host) : Math.min(until(FIRST), until(SECOND)));
+/** No request may go to `host`; without one: to neither of the two. */
+function blocked(now = Date.now(), host?: string): boolean { return now < freeAt(host); }
+function retryAt(now = Date.now()): number | null { return blocked(now) ? freeAt() : null; }
+
+function observe(status: number | undefined, retryAfter?: string | null, now = Date.now(), host?: string): void {
     if (status === 429 || status! >= 500) {
-        failures = Math.min(failures + 1, 5);
+        const key = status === 429 || !host ? ALL : host;
+        const failures = Math.min((rests.get(key)?.failures ?? 0) + 1, 5);
         const seconds = Number(retryAfter);
         const requested = retryAfter && Number.isFinite(seconds) ? seconds * 1000
             : retryAfter ? Math.max(0, Date.parse(retryAfter) - now) : 0;
-        const cooldown = Math.min(15 * 60000, Math.max(60000 * 2 ** (failures - 1), Number.isFinite(requested) ? requested : 0));
-        until = Math.max(until, now + cooldown);
-    } else if (status! >= 200 && status! < 300 && !blocked(now)) {
-        failures = 0;
+        const cooldown = Math.min(MAX_MS, Math.max(waitFor(failures), Number.isFinite(requested) ? requested : 0));
+        rests.set(key, { until: Math.max(until(key), now + cooldown), failures });
+    } else if (status! >= 200 && status! < 300) {
+        for (const key of host ? [ALL, host] : [ALL, FIRST, SECOND]) if (now >= until(key)) rests.delete(key);
     }
 }
-function retryAt(now = Date.now()): number | null { return blocked(now) ? until : null; }
-function reset() { until = 0; failures = 0; }
+
+/** The hosts to ask for a URL of `host`, in order. Only the first has another address. */
+function hostsFor(host: string, now = Date.now()): string[] {
+    return host !== FIRST ? [host] : now < passed.until ? [SECOND, FIRST] : [FIRST, SECOND];
+}
+/** The second host answered what the first did not. -> true when that is news (for one line in the log). */
+function passOver(now = Date.now()): boolean {
+    if (now < passed.until) return false;
+    const failures = Math.min(passed.failures + 1, 5);
+    passed = { until: now + waitFor(failures), failures };
+    return failures === 1;
+}
+/** The first host answered. -> true when it had been passed over. */
+function firstAnswered(): boolean {
+    const was = passed.failures > 0;
+    passed = { until: 0, failures: 0 };
+    return was;
+}
+
+function reset() { rests.clear(); firstAnswered(); }
 export {
-    blocked, observe, retryAt, reset
+    blocked, observe, retryAt, hostsFor, passOver, firstAnswered, reset
 };

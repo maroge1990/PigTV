@@ -1,0 +1,61 @@
+const { test, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
+
+// #531: with ESPN's first address refusing, the score collector still fills the fixtures and scores from the second, under
+// the same game ids; only when both fail are the fixtures out of reach (what fixtureWatch tells the owner). The real fetch
+// (sportFetch.mts) over a stubbed network. Before, one address refusing stopped every score and fixture.
+delete process.env.PIGTV_SPORT_FIXTURES;
+const sandbox = serverSandbox('espn-second-address');
+const load = p => require(path.join(sandbox, 'server', p));
+const sqlite = load('db/sqlite.mts'), dashboard = load('services/sportsDashboard.mts');
+const official = load('services/officialGames.mts'), policy = load('services/espnRequestPolicy.mts');
+load('db/recordingsDb.mts').initSchema();
+
+const H = 3600e3, NOW = Date.UTC(2026, 11, 22, 3), FIRST = 'site.api.espn.com', SECOND = 'site.web.api.espn.com';
+const realFetch = global.fetch, realWarn = console.warn;
+console.warn = () => {};
+after(() => {
+    global.fetch = realFetch; console.warn = realWarn;
+    try { sqlite.getDb().close(); } catch { /* closed */ }
+    removeSandbox(sandbox);
+});
+beforeEach(() => policy.reset());
+
+const side = (id, displayName, homeAway, score) => ({ id, homeAway, score, team: { id, displayName, abbreviation: displayName.slice(0, 3).toUpperCase() } });
+const event = (id, start, state, name) => ({ id, name: 'Melbourne v Geelong', date: new Date(start).toISOString(), status: { type: { state, name } },
+    competitions: [{ id, date: new Date(start).toISOString(), timeValid: true, status: { type: { state, name } }, competitors: [side('1', 'Melbourne', 'home', '40'), side('2', 'Geelong', 'away', '31')] }] });
+
+/** One pass of the collector with each host answering as `status` says; -> its last read of the AFL's days ahead. */
+async function pass(status, now, events = []) {
+    global.fetch = async (url) => {
+        const s = status[new URL(String(url)).host] ?? 599;
+        return new Response(s === 200 ? JSON.stringify({ events }) : '{}', { status: s });
+    };
+    let reads;
+    const c = dashboard.createCollector({ store: dashboard.store(), clock: () => now, enabled: () => true, leagues: () => new Set(['AFL']), followed: () => new Map(),
+        windowDemand: () => false, busy: () => false, onReads: r => { reads = r; } });
+    await c.refresh(); c.stop();
+    return reads.get('AFL');
+}
+const id = n => `espn:australian-football/afl:${n}`;
+
+test('the first address refusing: fixtures and scores come from the second, for the same games', async () => {
+    assert.equal(await pass({ [FIRST]: 200, [SECOND]: 200 }, NOW, [event('1', NOW - H, 'in', 'STATUS_IN_PROGRESS'), event('2', NOW + 30 * H, 'pre', 'STATUS_SCHEDULED')]), NOW);
+    policy.reset();
+    const later = NOW + H; // ESPN has moved the second game since, and its first address now refuses
+    assert.equal(await pass({ [FIRST]: 403, [SECOND]: 200 }, later, [event('1', NOW - H, 'post', 'STATUS_FINAL'), event('2', NOW + 33 * H, 'pre', 'STATUS_SCHEDULED')]), later);
+    assert.equal(official.game(id(2)).start, NOW + 33 * H);
+    assert.equal(dashboard.store().latest(id(1)).data.state, 'finished');
+    assert.deepEqual(dashboard.store().latest(id(1)).data.scores !== null, true);
+    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM sport_games').get().n, 2, 'no game twice');
+});
+
+test('both addresses failing is an outage, whatever each says', async () => {
+    for (const status of [{ [FIRST]: 403, [SECOND]: 403 }, { [FIRST]: 503, [SECOND]: 403 }, { [FIRST]: 403, [SECOND]: 500 }]) {
+        policy.reset();
+        assert.equal(await pass(status, NOW + 2 * H), null, JSON.stringify(status));
+        assert.equal(official.game(id(2)).start, NOW + 33 * H, 'what was stored stays');
+    }
+});

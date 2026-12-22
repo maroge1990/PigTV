@@ -10,6 +10,8 @@
  * - a timeout (10 s unless the caller says);
  * - ESPN's shared 429/5xx cooldown (espnRequestPolicy) is honoured and recorded for ESPN's hosts while the score
  *   collector is on (sportsDashboard.collectorEnabled, the rule 0542 settled); the other feeds' hosts have none;
+ * - (#531) what ESPN's first host refuses or fails is asked once more at its second, same path; espnRequestPolicy says
+ *   which goes first. An answer about the thing asked for (a 404, a body too large) is an answer, and a 429 is heeded;
  * - never throws: `{ ok: true, json }` (or `{ ok: true, text }` with `as: 'text'`), else `{ ok: false, error }`, where
  *   an HTTP failure also carries `status`, `retryAfter` and `recorded` (the cooldown saw it). No URL, header or body
  *   is ever put in an error or a log.
@@ -22,6 +24,8 @@ const ALLOWED = Object.freeze({
     // scoreboards, teams, team schedules, cricket scorepanel and summary, golf leaderboard (every caller); standings
     // (the NFL, F1 and League pages)
     'site.api.espn.com': ['/apis/site/v2/sports/', '/apis/v2/sports/'],
+    // the same paths and ids at ESPN's other address: only fetchFeed turns to it (#531)
+    'site.web.api.espn.com': ['/apis/site/v2/sports/', '/apis/v2/sports/'],
     // the F1 page's event, circuit and competitor lookups
     'sports.core.api.espn.com': ['/v2/sports/racing/leagues/f1/'],
     'aflapi.afl.com.au': ['/afl/v2/'],                 // AFLW
@@ -29,7 +33,7 @@ const ALLOWED = Object.freeze({
     'api.motogp.pulselive.com': ['/motogp/v1/results/'], // MotoGP
     'www.supercars.com': ['/calendar']                 // Supercars
 });
-const ESPN_HOSTS = new Set(['site.api.espn.com', 'sports.core.api.espn.com']);
+const ESPN_HOSTS = new Set([requestPolicy.FIRST, requestPolicy.SECOND, 'sports.core.api.espn.com']);
 export type Raw = any; // an untrusted feed's JSON, checked where it is read
 export interface FetchOptions {
     as?: 'json' | 'text'; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal | undefined;
@@ -42,6 +46,8 @@ export interface FetchResult {
 type Body = { bytes: number; text?: string; json?: Raw };
 const TIMEOUT_MS = 10000;
 const MAX_BYTES = 6 * 1024 * 1024; // the largest cap in use before 0547 (a Grand Slam's scoreboard is ~1.9 MB)
+/** Statuses that refuse the asker, not the thing asked for (a 404 is ESPN's answer: it has no such list). */
+const REFUSED = new Set([401, 403, 407, 408, 421, 451]);
 const COOLING = 'Score host cooling down';
 
 /** Is `url` (a URL) on the list? */
@@ -81,49 +87,71 @@ async function readBody(res: Response, maxBytes: number, controller: AbortContro
     return { text: '', bytes: 0 };
 }
 
-/**
- * Ask a sport feed. Options: `as` ('json' | 'text'), `timeoutMs`, `maxBytes`, `signal` (the caller's own abort),
- * `headers`, `onParsed(bytes, ms)` (the JSON parse's cost, sportCollectorCost).
- */
-async function fetchFeed(url: unknown, { as = 'json', timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES, signal, headers, onParsed }: FetchOptions = {}): Promise<FetchResult> {
-    let u: URL;
-    try { u = new URL(String(url)); } catch { return { ok: false, error: 'bad URL' }; }
-    if (!allowed(u)) return { ok: false, error: 'host not allowed' };
-    const shared = ESPN_HOSTS.has(u.host) && sharedCooldown();
-    if (shared && requestPolicy.blocked()) return { ok: false, error: COOLING };
-    if (signal?.aborted) return { ok: false, error: 'aborted' };
+type Asked = FetchResult & { /** no answer about what was asked for: another address may have one */ failed?: boolean };
+
+/** One request to one host. */
+async function ask(u: URL, shared: boolean, { as = 'json', timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES, signal, headers, onParsed }: FetchOptions): Promise<Asked> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onAbort = () => controller.abort();
     signal?.addEventListener?.('abort', onAbort, { once: true });
     try {
-        const res = await fetch(String(url), { signal: controller.signal, redirect: 'manual', ...(headers ? { headers } : {}) });
-        if (!res) return { ok: false, error: 'request failed' };
+        const res = await fetch(u.href, { signal: controller.signal, redirect: 'manual', ...(headers ? { headers } : {}) });
+        if (!res) return { ok: false, error: 'request failed', failed: true };
         const status = res.status;
         const retryAfter = res.headers?.get?.('retry-after') ?? null;
-        if (shared) requestPolicy.observe(status, retryAfter);
-        if (status >= 300 && status < 400) return { ok: false, error: 'redirected' };
-        if (!res.ok) return { ok: false, error: `HTTP ${status ?? '?'}`, status, retryAfter, recorded: shared };
+        if (shared) requestPolicy.observe(status, retryAfter, Date.now(), u.host);
+        if (status >= 300 && status < 400) return { ok: false, error: 'redirected', failed: true };
+        if (!res.ok) return { ok: false, error: `HTTP ${status ?? '?'}`, status, retryAfter, recorded: shared, failed: REFUSED.has(status) || status >= 500 };
         let body: Body | null;
         try { body = await readBody(res, maxBytes, controller); } catch (err) {
             if (controller.signal.aborted) throw err;
-            return { ok: false, error: 'not JSON' }; // a test double's json() that throws
+            return { ok: false, error: 'not JSON', failed: true }; // a test double's json() that throws
         }
         if (body === null) return { ok: false, error: 'answer too large' };
         if (as === 'text') return { ok: true, text: body.text ?? JSON.stringify(body.json) };
         if ('json' in body) return { ok: true, json: body.json };
         const started = performance.now();
         let json;
-        try { json = JSON.parse(body.text!); } catch { return { ok: false, error: 'not JSON' }; }
+        try { json = JSON.parse(body.text!); } catch { return { ok: false, error: 'not JSON', failed: true }; }
         onParsed?.(body.bytes, performance.now() - started);
         return { ok: true, json };
     } catch (err) {
         if (signal?.aborted) return { ok: false, error: 'aborted' };
-        return { ok: false, error: (err as Error | undefined)?.name === 'AbortError' || controller.signal.aborted ? 'timed out' : 'request failed' };
+        return { ok: false, error: (err as Error | undefined)?.name === 'AbortError' || controller.signal.aborted ? 'timed out' : 'request failed', failed: true };
     } finally {
         clearTimeout(timer);
         signal?.removeEventListener?.('abort', onAbort);
     }
+}
+
+/**
+ * Ask a sport feed. Options: `as` ('json' | 'text'), `timeoutMs` (each host's own), `maxBytes`, `signal` (the caller's own
+ * abort), `headers`, `onParsed(bytes, ms)` (the JSON parse's cost, sportCollectorCost).
+ */
+async function fetchFeed(url: unknown, options: FetchOptions = {}): Promise<FetchResult> {
+    let u: URL;
+    try { u = new URL(String(url)); } catch { return { ok: false, error: 'bad URL' }; }
+    if (!allowed(u)) return { ok: false, error: 'host not allowed' };
+    if (options.signal?.aborted) return { ok: false, error: 'aborted' };
+    const espn = ESPN_HOSTS.has(u.host), shared = espn && sharedCooldown();
+    const hosts = espn ? requestPolicy.hostsFor(u.host) : [u.host];
+    let last: Asked = { ok: false, error: COOLING };
+    for (const host of hosts) {
+        if (shared && requestPolicy.blocked(Date.now(), host)) continue; // it rests
+        const at = new URL(u);
+        at.host = host;
+        const { failed, ...result } = await ask(at, shared, options);
+        if (!failed) {
+            if (host === requestPolicy.FIRST && result.ok && requestPolicy.firstAnswered()) console.log("[Sports] ESPN's first address answers again.");
+            if (host === requestPolicy.SECOND && result.ok && last.failed && requestPolicy.passOver()) console.warn(`[Sports] ESPN's first address failed (${last.error}); using its second address.`);
+            return result;
+        }
+        if (!last.failed) last = // the failure to tell of when neither answers
+            { ...result, failed };
+    }
+    const { failed: _, ...result } = last;
+    return result;
 }
 
 const allowedUrl = (url: unknown) => { try { return allowed(new URL(String(url))); } catch { return false; } };

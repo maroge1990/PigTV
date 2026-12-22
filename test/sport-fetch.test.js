@@ -34,6 +34,7 @@ const CALLERS = {
     'league feeds (getUrl, ESPN AFL badges)': () => feeds.getUrl(`${SITE}/australian-football/afl/teams`)
 };
 
+const FIRST = 'site.api.espn.com', SECOND = 'site.web.api.espn.com', CORE = 'sports.core.api.espn.com';
 function counting(answer) {
     const seen = [];
     global.fetch = async (url, opts) => { seen.push({ url: String(url), opts }); return answer(String(url)); };
@@ -81,8 +82,8 @@ test('a redirect is never followed, for every caller', async () => {
         const seen = counting(() => new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/latest' } }));
         const r = await ask();
         assert.equal(r.ok, false, name);
-        assert.equal(seen.length, 1, name);
-        assert.equal(seen[0].opts?.redirect, 'manual', `${name}: fetch told not to follow`);
+        assert.deepEqual(seen.map(s => new URL(s.url).host), name === 'F1 page' ? [CORE] : [FIRST, SECOND], `${name}: each ESPN address once, never the redirect's`);
+        assert.ok(seen.every(s => s.opts?.redirect === 'manual'), `${name}: fetch told not to follow`);
     }
 });
 
@@ -200,4 +201,83 @@ test('a 5xx is recorded like a 429; with the collector off (PIGTV_SPORT_FIXTURES
         assert.equal((await realGet.events(`${SITE}/golf/pga/scoreboard`)).ok, true);
         assert.equal(seen.length, 1);
     } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
+});
+
+// #531: ESPN's second address. `hosts(answers)`: a stub that answers by host, and what was asked of it.
+function hosts(answers) {
+    const seen = [];
+    global.fetch = async (url) => {
+        const u = new URL(String(url));
+        seen.push(u.host);
+        const a = answers[u.host];
+        if (a instanceof Error) throw a;
+        return typeof a === 'number' ? new Response('{}', { status: a }) : new Response(a ?? `{"events":[],"path":${JSON.stringify(u.pathname + u.search)}}`, { status: 200 });
+    };
+    return seen;
+}
+
+test('what the first ESPN address refuses or fails, every caller gets from the second under the same path', async () => {
+    const down = Object.assign(new Error('getaddrinfo ENOTFOUND'), { name: 'TypeError' });
+    for (const [what, answer] of [['403', 403], ['503', 503], ['no connection', down], ['a block page', '<html>Access denied</html>'], ['a redirect', 302]]) {
+        for (const [name, ask] of Object.entries(CALLERS)) {
+            if (name === 'F1 page') continue; // the core host has no second address
+            policy.reset();
+            const seen = hosts({ [FIRST]: answer });
+            const r = await ask();
+            assert.equal(r.ok, true, `${name}, ${what}`);
+            assert.deepEqual(seen, [FIRST, SECOND], `${name}, ${what}`);
+            if (r.json) assert.match(r.json.path, /^\/apis\/(?:site\/)?v2\/sports\//, `${name}: the same path`);
+            assert.equal(policy.blocked(), false, `${name}, ${what}: ESPN as a whole is not resting`);
+        }
+    }
+});
+
+test('an answer about what was asked is not asked again elsewhere, and a 429 is heeded at both addresses', async () => {
+    const ask = CALLERS['League page'];
+    for (const status of [404, 400]) {
+        const seen = hosts({ [FIRST]: status });
+        assert.equal((await ask()).status, status);
+        assert.deepEqual(seen, [FIRST], String(status));
+    }
+    const seen = hosts({ [FIRST]: 429 });
+    assert.equal((await ask()).status, 429);
+    assert.deepEqual([seen, policy.blocked()], [[FIRST], true]);
+});
+
+test('the first address is passed over while the second works, tried again after a growing time, and taken back', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-23T00:00:00Z') });
+    const ask = CALLERS['NFL page'], M = 60000;
+    let seen = hosts({ [FIRST]: 403 });
+    await ask(); await ask();
+    assert.deepEqual(seen, [FIRST, SECOND, SECOND]);
+    t.mock.timers.tick(M + 1);
+    seen.length = 0; await ask(); // tried again: still refused, so passed over for two minutes
+    t.mock.timers.tick(M + 1);
+    await ask();
+    assert.deepEqual(seen, [FIRST, SECOND, SECOND]);
+    // passed over, it is still asked when the second fails
+    seen = hosts({ [SECOND]: new Error('down') });
+    assert.equal((await ask()).ok, true);
+    assert.deepEqual(seen, [SECOND, FIRST]);
+    seen.length = 0; await ask();
+    assert.deepEqual(seen, [FIRST], 'and it leads again once it answers');
+});
+
+test('both addresses failing: the first failure is told, 5xx rests both, and nothing is marked for a lost connection', async () => {
+    const ask = CALLERS['NFL page'];
+    let seen = hosts({ [FIRST]: 503, [SECOND]: 502 });
+    assert.deepEqual([(await ask()).error, seen, policy.blocked()], ['HTTP 503', [FIRST, SECOND], true]);
+    assert.ok(policy.retryAt() > Date.now());
+    assert.equal((await ask()).error, 'Score host cooling down');
+    assert.equal(seen.length, 2, 'neither is asked while both rest');
+    policy.reset();
+    seen = hosts({ [FIRST]: new Error('down'), [SECOND]: new Error('down') });
+    await ask(); await ask();
+    assert.deepEqual([seen, policy.blocked()], [[FIRST, SECOND, FIRST, SECOND], false]);
+});
+
+test("the F1 lookups' host failing never stops the scoreboards", async () => {
+    hosts({ [CORE]: 503 });
+    assert.equal((await CALLERS['F1 page']()).ok, false);
+    assert.equal((await CALLERS['NFL page']()).ok, true);
 });
