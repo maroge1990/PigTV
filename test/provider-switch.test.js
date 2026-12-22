@@ -1079,3 +1079,19 @@ test('what an older version reads of the guide matches is saved with the move, o
     assert.deepEqual([promotion.currentPrimary(), mirrored()], [backup.id, ['B.uk']]);
     assert.equal(guideOf(backup.id, 's9101'), 'B.uk');
 });
+
+test('a running recording goes on with the old provider when the new one drops its channel, and with the new one once it is back', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const engine = load('services/recordingEngine.mts');
+    sqlite.getDb().prepare(`UPDATE scheduled_recordings SET status = 'recording'`).run();
+    const goesOn = async () => (await engine._routeFor(q('SELECT * FROM scheduled_recordings')[0])).candidates[0].url.split('/').pop();
+    await putFirst(backup);
+    await replaced(primary.id);
+    assert.equal(await goesOn(), '9100.ts');
+    spare = list(entry(9101, 'Second', 'Intl'), entry(9200, 'Something else', 'Other'));
+    await sync.syncSource(backup.id);
+    assert.equal(await goesOn(), '100.ts');
+    spare = null;
+    await sync.syncSource(backup.id);
+    assert.equal(await goesOn(), '9100.ts');
+});
