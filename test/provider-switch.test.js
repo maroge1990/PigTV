@@ -1357,3 +1357,29 @@ test('a series rule moves to a channel with any copy on screen, whichever comes 
         assert.deepEqual(q('SELECT source_id AS s, channel_stable_id AS k FROM recording_rules'), [{ s: backup.id, k: 's9101' }]);
     } finally { spare = real; }
 });
+
+test('an airing recorded or cancelled on the old provider is not booked again when the new guide knows its episode', async () => {
+    for (const status of ['recording', 'cancelled', 'cancelled after the move']) {
+        const { primary, backup } = await lineup([['s101', '9101']]);
+        const rules = load('services/recordingRules.mts'), d = sqlite.getDb();
+        d.prepare('DELETE FROM scheduled_recordings').run();
+        d.prepare(`UPDATE recording_rules SET match = 'Up next'`).run();
+        await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+        await sync.syncSource(primary.id);
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(bookings().map(b => [b.s, b.title]), [[primary.id, 'Up next']]);
+        d.prepare('UPDATE scheduled_recordings SET status = ?').run(status === 'cancelled' ? status : 'recording');
+        episodes = '<episode-num system="onscreen">S1E2</episode-num>';
+        await putFirst(backup);
+        await until('it has moved', () => promotion.currentPrimary() === backup.id && !sync.isSyncingAny());
+        assert.match(q('SELECT data FROM epg_live WHERE title = ? LIMIT 1', 'Up next')[0].data, /S1E2/);
+        if (status === 'cancelled after the move') d.prepare(`UPDATE scheduled_recordings SET status = 'cancelled'`).run();
+        await sync.syncSource(backup.id);
+        d.prepare('DELETE FROM recording_rule_hits').run(); // only the booking itself says so
+        await rules.evaluate({ fresh: true });
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(bookings().map(b => [b.title, b.status]), [['Up next', status.split(' ')[0]]], status);
+        episodes = '';
+        await clean();
+    }
+});

@@ -164,7 +164,8 @@ const LEFT_KEPT_MS = 30 * 24 * 60 * 60 * 1000; // as long as a channel number is
  * - lineup_left: matched channels the new primary did not list yet, and (`user_id`) one person's star that found its
  *   place taken, or (RULES, kept for as long as it takes) the series rules on a channel that is hidden there. `show`: the
  *   channel is put on screen when it comes.
- * - recording_moves: where a recording that was running at the move can carry on.
+ * - recording_moves: where a recording that was running at the move can carry on, and until its programme ends what a
+ *   series rule goes by, so that it is not booked again there.
  * - provider_promotions: written by versions before this one, for a primary that has not imported yet; only read here.
  */
 function ensure(db: Db) {
@@ -331,14 +332,23 @@ function forget(db: Db, sourceId: number) {
     })();
 }
 
-/** The channel a running recording goes on with once its feed ends: where its channel moved to, or the schedule as it is. */
-function followMove<T extends { id: number; source_id: number; channel_item_id: string; channel_stable_id?: string | null }>(schedule: T): T {
+type OnChannel = { id: number; source_id: number; channel_item_id: string; channel_stable_id?: string | null };
+
+/** The schedule on the channel its own moved to while it recorded (also when it has ended since), or as it is. */
+function onNewChannel<T extends OnChannel>(schedule: T): T {
     try {
         const db = getDb();
         if (!tableExists(db, 'recording_moves')) return schedule;
         const m = db.prepare<[number], { source_id: number; stable_id: string; item_id: string }>(`SELECT m.source_id, m.stable_id, m.item_id FROM recording_moves m
-            JOIN scheduled_recordings s ON s.id = m.schedule_id AND s.status = 'recording' JOIN app_sources p ON p.id = m.source_id WHERE m.schedule_id = ?`).get(schedule.id);
+            JOIN app_sources p ON p.id = m.source_id WHERE m.schedule_id = ?`).get(schedule.id);
         return m ? { ...schedule, source_id: m.source_id, channel_item_id: m.item_id, channel_stable_id: m.stable_id } : schedule;
+    } catch (e) { return schedule; }
+}
+
+/** The channel a running recording goes on with once its feed ends: where its channel moved to, or the schedule as it is. */
+function followMove<T extends OnChannel>(schedule: T): T {
+    try {
+        return getDb().prepare(`SELECT 1 FROM scheduled_recordings WHERE id = ? AND status = 'recording'`).get(schedule.id) ? onNewChannel(schedule) : schedule;
     } catch (e) { return schedule; }
 }
 
@@ -401,11 +411,12 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
     if (tableExists(db, 'scheduled_recordings')) {
         // A recording under way keeps its own channel; if its feed ends, it goes on with the new one (followMove).
         const goOn = db.prepare('INSERT OR REPLACE INTO recording_moves (schedule_id, source_id, stable_id, item_id) VALUES (?, ?, ?, ?)');
-        for (const r of db.prepare<[number], { id: number; k: string }>(`SELECT s.id, COALESCE(m.stable_id, s.channel_stable_id, s.channel_item_id) AS k FROM scheduled_recordings s
-                LEFT JOIN recording_moves m ON m.schedule_id = s.id WHERE s.status = 'recording' AND COALESCE(m.source_id, s.source_id) = ?`).all(fromId)) {
+        for (const r of db.prepare<[number], { id: number; status: string; k: string }>(`SELECT s.id, s.status, COALESCE(m.stable_id, s.channel_stable_id, s.channel_item_id) AS k FROM scheduled_recordings s
+                LEFT JOIN recording_moves m ON m.schedule_id = s.id WHERE (s.status = 'recording' OR m.schedule_id IS NOT NULL) AND COALESCE(m.source_id, s.source_id) = ?`).all(fromId)) {
             const to = mapping.get(r.k);
             if (!to) continue;
             goOn.run(r.id, toId, to, itemOf.get(to));
+            if (r.status !== 'recording') continue;
             // The same airing, set to record on the new channel as well, is this recording.
             const [running] = bookingsOn(db, 'id = ?', r.id), same = sameAiring(running!, bookingsOn(db, `${ON_CHANNEL} AND status IN ('scheduled', 'waiting')`, toId, to));
             if (same) merge(db, same, running!);
@@ -578,7 +589,7 @@ function arrived(db: Db, sourceId: number | string) {
     let fromId = (change || old)?.fromId;
     try { db.transaction(() => {
         dropLeft(db, 'created_at < ? AND user_id <> ?', Date.now() - LEFT_KEPT_MS, RULES);
-        if (tableExists(db, 'scheduled_recordings')) db.prepare(`DELETE FROM recording_moves WHERE schedule_id NOT IN (SELECT id FROM scheduled_recordings WHERE status = 'recording')`).run();
+        if (tableExists(db, 'scheduled_recordings')) db.prepare(`DELETE FROM recording_moves WHERE schedule_id NOT IN (SELECT id FROM scheduled_recordings WHERE status = 'recording' OR program_end > ?)`).run(Date.now());
         if (change) become(db, change.fromId, change.places, own || !pairs.length);
         db.prepare('DELETE FROM provider_promotions').run();
         // It has a lineup of its own from now on, for when it is put first again.
@@ -604,4 +615,4 @@ function arrived(db: Db, sourceId: number | string) {
     return { fromSourceId: fromId, switched: !!change, ...moved };
 }
 
-export { plan, preview, ensure, keyOf, currentPrimary, request, clear, pending, keeping, arriving, arrived, remember, forget, followMove, bookingWaits };
+export { plan, preview, ensure, keyOf, currentPrimary, request, clear, pending, keeping, arriving, arrived, remember, forget, followMove, onNewChannel, bookingWaits };
