@@ -232,8 +232,6 @@ class TranscodeSession extends EventEmitter {
     declare feed: Subscription | null;
     declare ingestKey: string | null;
     declare feedLost: EndReason | null;
-    /** Never set: the owner is `options.owner`. */
-    declare owner?: string | null;
     /** Never set either: the Status page asks for it, and falls back to warm, standby or viewer. */
     declare purpose?: string;
     declare plannedRestart?: ReconnectInfo;
@@ -340,7 +338,7 @@ class TranscodeSession extends EventEmitter {
             let settled!: () => void;
             this._pendingSubscribe = new Promise<void>((resolve) => { settled = resolve; });
             try {
-                feed = await ingest.subscribe({ ...src, purpose: this.options.standby ? 'standby' : this.options.warm ? 'warm' : 'viewer', owner: this.owner || null,
+                feed = await ingest.subscribe({ ...src, purpose: this.options.standby ? 'standby' : this.options.warm ? 'warm' : 'viewer', owner: this.options.owner || null,
                     height: this.options.height || null, signal: abort.signal,
                     // Codex (#348): a resolve's start (a cached analysis or a profile: no probe went first) waits on the
                     // ingest no longer than the resolve's deadline; a later restart is not bound by it.

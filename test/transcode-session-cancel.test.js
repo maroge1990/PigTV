@@ -136,6 +136,16 @@ test('PB1: stopped while the folder is made - nothing spawns, and a later start 
     assert.equal(starts(), 0);
 });
 
+test('the shared ingest is told whose stream it feeds, so a repeating clip is judged for that viewer', async () => {
+    let asked = null;
+    replaceExport(ingest, 'subscribe', async (request) => { asked = request; return fakeFeed(); });
+    const s = newSession();
+    s.options.owner = 'device:tv';
+    await s.start();
+    assert.equal(asked.purpose, 'viewer');
+    assert.equal(asked.owner, 'device:tv');
+});
+
 test('PB1: the ordinary start still reads its subscription and spawns once', async () => {
     deferSubscribe(); pending = null;
     const s = newSession();
