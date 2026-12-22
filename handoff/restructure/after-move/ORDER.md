@@ -20,3 +20,7 @@ Order proposed by the app thread, not yet confirmed by Mark; nothing here is dat
 To split before they go in: 0301 touches the shared recording actions as well as Recordings; 0302 the iPhone's orientation as well as Sport;
 527567bc the Top Shelf (shared) as well as Sport; 9de4d329 Settings, Search and setup. Small builds may ship together when the second
 is ready before the first is on TestFlight, but each keeps its own commits and gate.
+
+Look fixes: the 16 patches in /mnt/project-files/app-review/look-fixes/ replace the look commits named above, one area each with shared code
+in its own; their order is in /mnt/project-files/app-review/LOOK-FIXES-STATUS.md. Its patch 0001 is already in the split (0404). Unit tests
+still to run on them: Apple TV all, iPad again after six fixes.
