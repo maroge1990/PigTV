@@ -651,8 +651,10 @@ class ProvidersSettings {
     async remove(p, button) {
         const ordered = ProviderFormat.order(this.providers);
         const next = ordered[0].id === p.id ? ordered[1] : null;
-        if (!confirm(`Delete ${p.name}? Its channels, guide and backup links are removed, with the favourites, channel numbers and scheduled recordings on its channels.`
-            + (next ? `\n\n${next.name} becomes the primary provider.` : ''))) return;
+        // What of the lineup moves to the next provider (the server's dry run), before anything is deleted.
+        let report = null;
+        if (next) try { report = await API.sources.promotionPreview(next.id); } catch (e) { /* the general wording */ }
+        if (!confirm(ProvidersSettings.deleteText(p.name, next?.name, report))) return;
         button.disabled = true;
         try {
             await API.sources.delete(p.id);
@@ -752,12 +754,31 @@ ProvidersSettings.promotionText = (next, first, r) => {
         lines.push(`${n(r.missing.count)} have no usable match${r.missing.withPendingMatch ? ` (${n(r.missing.withPendingMatch)} have one waiting for approval under Backup links)` : ''}`
             + `${r.missing.names && r.missing.names.length ? `, for example: ${r.missing.names.slice(0, 8).join(', ')}` : ''}.`);
     }
+    const carried = ProvidersSettings.carriedText(r);
+    if (carried) lines.push(carried);
+    if (r.listingUnknown) lines.push(`${next} has not synced since this update, so a few of these may turn out not to be in its channel list.`);
+    return lines.join('\n');
+};
+
+/** The report's "Carried over: 6 of 7 favourites, ..." line, or '' when there is nothing to carry. */
+ProvidersSettings.carriedText = (r) => {
+    const n = (v) => Number(v || 0).toLocaleString();
     const part = (label, x) => (x && x.total ? `${n(x.carried)} of ${n(x.total)} ${label}` : null);
     const carried = [part('channel numbers', r.numbers), part('favourites', r.favourites), part('guide matches', r.guideMatches),
         part('series rules', r.seriesRules), part('scheduled recordings', r.schedules)].filter(Boolean);
-    if (carried.length) lines.push(`Carried over: ${carried.join(', ')}.`);
-    if (r.listingUnknown) lines.push(`${next} has not synced since this update, so a few of these may turn out not to be in its channel list.`);
-    return lines.join('\n');
+    return carried.length ? `Carried over: ${carried.join(', ')}.` : '';
+};
+
+/** The question before a provider is deleted. `next`: the backup that becomes the primary, when the primary goes. */
+ProvidersSettings.deleteText = (name, next, r) => {
+    if (!next) return `Delete ${name}? Its channels, guide and backup links are removed, with the favourites, channel numbers and scheduled recordings on its channels.`;
+    const head = `Delete ${name}? Its channels, guide and backup links are removed, and ${next} becomes the primary provider.`;
+    if (!r || !r.shown) return `${head}\n\nFavourites, channel numbers and scheduled recordings move to ${next} only where its channels are matched.`;
+    if (!r.shown.carried) {
+        return `${head}\n\nNo channel on ${next} is matched yet, so the favourites, channel numbers, series rules and scheduled recordings do not move to it. `
+            + `If you have just added ${next}, wait until it has synced and its matches are listed under Backup links.`;
+    }
+    return [head, '', ProvidersSettings.carriedText(r), `Anything without a match on ${next} is not kept.`].filter((l, i) => i === 1 || l).join('\n');
 };
 
 window.ProvidersSettings = ProvidersSettings;
