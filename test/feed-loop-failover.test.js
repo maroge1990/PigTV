@@ -406,7 +406,7 @@ test('a start that fails on a feed just found repeating is held against the chan
     routing.noteStartFailure(candB, 'fox-footy');
     assert.equal(routing._breakers.get(B.id)?.failures.length ?? 0, 1, 'any other start failure still counts');
     // The play route's two start paths and the relay's legs note start failures this way.
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/services/playbackResolve.mts'), 'utf8');
     const relaySrc = fs.readFileSync(path.join(sandbox, 'server/services/streamRelay.mts'), 'utf8');
     assert.equal((route.match(/providerRouting\.noteStartFailure\(/g) || []).length, 2);
     assert.ok(!/providerRouting\.noteFailure\((candidate|first), routing\.primaryKey\)/.test(route));

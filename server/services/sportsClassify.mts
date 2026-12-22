@@ -967,7 +967,12 @@ const aliasHit = (aliases: Side[], side: Side) => aliases.some(alias => teamMatc
 const fixtureTeamsMatch = (aliasesA: Side[], aliasesB: Side[], teams: Pair) =>
     (aliasHit(aliasesA, teams[0]) && aliasHit(aliasesB, teams[1])) || (aliasHit(aliasesA, teams[1]) && aliasHit(aliasesB, teams[0]));
 /** #22: the same name, word for word (in any order): "South Africa" is ESPN's "South Africa", "RSA" its alias "RSA". */
-const sideWords = (side: Side) => side.tokens.slice().sort().join(' ');
+const sortedWords = new WeakMap<string[], string>(); // a league's names are asked again for every airing; a side's words never change
+function sideWords(side: Side): string {
+    let words = sortedWords.get(side.tokens);
+    if (words === undefined) sortedWords.set(side.tokens, words = side.tokens.slice().sort().join(' '));
+    return words;
+}
 const aliasExact = (aliases: Side[], side: Side) => aliases.some(alias => sideWords(alias) === sideWords(side));
 const fixtureTeamsExact = (aliasesA: Side[], aliasesB: Side[], teams: Pair) =>
     (aliasExact(aliasesA, teams[0]) && aliasExact(aliasesB, teams[1])) || (aliasExact(aliasesA, teams[1]) && aliasExact(aliasesB, teams[0]));
@@ -1275,7 +1280,7 @@ function finishItem<A extends Airing>(item: MergedItem<A>): MergedItem<A> {
 }
 
 export {
-    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup, titleSquad,
+    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup,
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,

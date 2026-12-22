@@ -253,6 +253,6 @@ test('a blank play fails its health row with reason "blank", and Status flags it
 });
 
 test('the resolve route listens for a blank picture', () => {
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/services/playbackResolve.mts'), 'utf8');
     assert.match(route, /played\.once\('blank', \(\) => channelHealth\.sessionBlank\(owner\)\)/);
 });

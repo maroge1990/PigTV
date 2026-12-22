@@ -595,9 +595,6 @@ test('resolve: 200 on the fake provider, a C-B provider error, and the 409 anoth
 // ---- #57 (C-Y): search ------------------------------------------------------------------------------------------
 
 test('search: channels, programmes, events, teams and recordings for one query', async () => {
-    // #458: its games are the official fixtures': the Test the fake guide lists by the day (Day 2 is its first here)
-    const day2 = sqlite.getDb().prepare("SELECT MIN(start_time) AS at FROM epg_programs WHERE title LIKE 'Australia v India%Day 2'").get().at;
-    load('services/sportsDashboard.mts').store().ingest([game('espn:cricket/1:1', 'Cricket', day2 - 24 * H, [team('2', 'Australia'), team('6', 'India')], liveSnap(null), { format: 'test' })], Date.now() - 100000);
     const body = await get('library-search', '/api/library/search?q=australia');
     assert.ok(body.programmes.length && body.events.length, 'the fake guide has Australia playing');
     assert.doesNotMatch(JSON.stringify(body), /https?:\/\//, 'no provider address');

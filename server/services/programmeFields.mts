@@ -24,8 +24,8 @@ const PREVIOUSLY_SHOWN = PROGRAMME_FLAGS['previously-shown'];
 
 /** A channel as the sport index is asked about it. */
 interface Channel { sourceId: number; id: string; stableId?: string | null }
-/** sportsEvents.liveAirings(): each channel's sport airings, and whether each is a game played live. */
-type LiveIndex = Map<string, [number, number, boolean][]> | null | undefined;
+/** sportsEvents.liveAirings(): each channel's live spans. */
+type LiveIndex = Map<string, [number, number][]> | null | undefined;
 
 /** "S2 E5" / "E5" from an <episode-num> text (on-screen "S02E05", "S2 E5", xmltv_ns "1.4.0/1"), else null. */
 function episodeText(raw: unknown) {
@@ -58,8 +58,7 @@ function parseData(data: string | null | undefined) {
 function extras(row: any, channel: Channel | null | undefined, liveIndex: LiveIndex) {
     const out: { live?: boolean; new?: boolean; subtitle?: string; episode?: string; _img?: string } = {};
     const flags = row.flags | 0;
-    // #458: for a game or its replay the event list decides (the official fixtures), else the guide's own flag
-    if (sportLive(row, channel, liveIndex) ?? Boolean(flags & LIVE)) out.live = true;
+    if ((flags & LIVE) || sportLive(row, channel, liveIndex)) out.live = true;
     if (flags & NEW) out.new = true;
     else if (flags & PREVIOUSLY_SHOWN) out.new = false;
     const data = parseData(row.data);
@@ -70,13 +69,12 @@ function extras(row: any, channel: Channel | null | undefined, liveIndex: LiveIn
     return out;
 }
 
-/** Whether the event list says this airing is a game played live: true, false, or null when it does not hold it. */
-function sportLive(row: any, channel: Channel | null | undefined, liveIndex: LiveIndex): boolean | null {
-    if (!liveIndex || !channel) return null;
+function sportLive(row: any, channel: Channel | null | undefined, liveIndex: LiveIndex) {
+    if (!liveIndex || !channel) return false;
     const spans = liveIndex.get(`${channel.sourceId}:${channel.stableId || channel.id}`);
-    let found: boolean | null = null;
-    for (const [from, to, live] of spans || []) if (row.start_time >= from && row.start_time < to) { if (live) return true; found = false; }
-    return found;
+    if (!spans) return false;
+    for (const [from, to] of spans) if (row.start_time >= from && row.start_time < to) return true;
+    return false;
 }
 
 /** Each programme's `_img` becomes `image` (/api/logo/<key>), one transaction for the lot; `_img` is removed. */

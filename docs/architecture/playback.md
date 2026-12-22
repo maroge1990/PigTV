@@ -8,7 +8,7 @@ ingest that sessions read through is [`ingest.md`](ingest.md); the Apple player'
 
 ## HLS sessions
 
-**HLS sessions** (`transcodeSession.mts`, `playbackStrategy.mts`)
+A play is worked out in `playbackResolve.mts` (the route only reads the request and answers). **HLS sessions** (`transcodeSession.mts`, its command in `ffmpegArgs.mts`, `playbackStrategy.mts`)
 - 4 s segments; the playlist keeps 90 plus 12 spare (`hls_delete_threshold`), with
   `independent_segments+delete_segments+temp_file` and no `append_list`. The directory is on a **2 GB tmpfs** (verified).
 - fMP4 when copying HEVC or when the codecs are fine (hls.js can't demux HEVC from TS). HEVC gets `-tag:v hvc1`; copied AAC gets
