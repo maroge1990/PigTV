@@ -69,6 +69,7 @@ const RULES = [
     at('near', String.raw`body(\.channels)?\[\]\.now\.progress`, 0.01),
     at('near', String.raw`media(\.variant)*\.playlist\.(longest|typical|each\[\])`, 1), // seconds; the two sides' windows are a moment apart
     at('near', String.raw`media(\.variant)*\.playlist\.total`, 2),
+    at('near', String.raw`body\.conflict\.lastActiveSec`, 1),
     at('near', String.raw`body\.ms`, 2000) // how long a relink took
 ];
 
@@ -545,12 +546,15 @@ const JOBS = {
     },
     async sport(t) {
         await t.call('follow', 'PUT', '/api/sports/follows', { as: 'viewer', body: { sports: [
-            { sport: 'Australian football', leagues: ['AFL'], teams: ['Sydney Swans'] }, { sport: 'American football', leagues: ['NFL'], teams: ['Green Bay Packers'] },
+            { sport: 'Australian football', leagues: ['AFL'], teams: ['Brisbane Lions'] }, { sport: 'American football', leagues: ['NFL'], teams: ['Green Bay Packers'] },
             { sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] } });
         await t.each(side => side.request('GET', '/api/sports/front', { as: 'viewer' })); // scores are collected while somebody looks
         await t.until('today\'s games are in, with their scores', async side => { const { db } = await side.state(); return db.sports_score_history.length > 0 && db.sports_dashboard_coverage.length >= 3; });
         // An answer without the games (the page's own fallback) would compare as equal and prove nothing.
-        const games = (side, r) => { if (r.body.scores === 'unavailable' || !/Sydney Swans/.test(JSON.stringify(r.body.games || []))) throw new Error('today\'s games are not in it'); };
+        const games = (side, r) => {
+            const today = (r.body.games || []).find(g => /Brisbane Lions/.test(JSON.stringify(g)) && Math.abs(toMs(g.start) - Date.now()) < 24 * 3600e3);
+            if (r.body.scores === 'unavailable' || !today) throw new Error('today\'s followed game is not in it');
+        };
         const scored = (side, r) => { if (!/"score":"?\d/.test(JSON.stringify(r.body))) throw new Error('no score in it'); };
         for (const url of ['/api/sports/front', '/api/sports/front/banners', '/api/sports/upcoming', '/api/sports/events?hours=48', '/api/sports/names?league=AFL', '/api/sports/names/search?q=sydney',
             '/api/sports/suggestions', '/api/sports/pages/nfl', '/api/sports/pages/f1', '/api/sports/pages/cricket', '/api/sports/pages/league/AFL', '/api/sports/pages/league/EPL',
