@@ -184,6 +184,8 @@ class View {
             locale: 'en-AU', timezoneId: 'Australia/Melbourne', permissions: ['clipboard-read', 'clipboard-write'], acceptDownloads: true });
         await this.context.addInitScript(token => { if (token && !sessionStorage.getItem('compare-set')) { localStorage.setItem('authToken', token); sessionStorage.setItem('compare-set', '1'); } }, who ? this.front.server.token[who] : null);
         await this.context.addInitScript(() => { let n = 1; Math.random = () => { n = (n * 48271) % 2147483647; return n / 2147483647; }; });
+        // The browser's own "Please fill out this field" fades in on the browser's clock, not the page's: only its focus is kept.
+        await this.context.addInitScript(() => addEventListener('invalid', e => { e.preventDefault(); if (e.target === e.target.form?.querySelector(':invalid')) e.target.focus(); }, true));
         this.context.setDefaultTimeout(2500);
         this.page = await this.context.newPage();
         this.real = !!real; // a play needs real timers
