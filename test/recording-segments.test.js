@@ -1592,6 +1592,33 @@ for (const [label, fail] of [
     });
 }
 
+test('#522: a full share still holding an earlier copy of the recording is said to, until the call that never answered has ended', async () => {
+    const shareFs = load('services/shareFs.mts'), hide = shareFs.hideStereo;
+    const { rec, workDir, mp4 } = finishingRow();
+    let free = 1e9, settle;
+    const settled = new Promise(r => { settle = r; }), restore = [recordingsDisk(), shareHasRoom(() => free)], partials = [], from = logLines.length;
+    const said = () => logLines.slice(from).filter(l => l.includes(`#${rec.id} waits to be finished`));
+    replaceExport(shareFs, 'hideStereo', async () => { throw Object.assign(new Error('did not answer'), { code: 'SHARE_UNRESPONSIVE', sent: true, settled }); });
+    try {
+        await withTools({ codecs: DOLBY, ffmpeg: async (args) => { partials.push(args.at(-1)); fs.writeFileSync(args.at(-1), 'an MP4'); return { code: 0, tail: [] }; } }, async () => {
+            await segments.finishOne(recordings.getById(rec.id));
+            free = 100; // the first copy took the rest
+            await segments.finishOne(recordings.getById(rec.id));
+            assert.equal(recordings.getById(rec.id).segment_state, 'finishing');
+            assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')), 'its pieces are kept');
+            assert.match(said().at(-1), /too little free space for it, and an earlier copy of it stays there until a call the recordings folder never answered has ended;/);
+            settle();
+            await until(() => !fs.existsSync(partials[0]), 'the first copy goes', 5000);
+            await sleep(20);
+            await segments.finishOne(recordings.getById(rec.id));
+            assert.doesNotMatch(said().at(-1), /earlier copy/);
+            free = 1e9;
+            await segments.finishOne(recordings.getById(rec.id));
+        });
+        assert.equal(recordings.getById(rec.id).file_path, mp4);
+    } finally { settle(); for (const r of restore) r(); replaceExport(shareFs, 'hideStereo', hide); }
+});
+
 // #514, Codex's check of round 2 (high): the default Compose folders are one disk, and the stereo track took the captures' space.
 for (const [label, answer] of [
     ["the captures' own disk", null],
