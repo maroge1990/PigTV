@@ -443,7 +443,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   400 `{error}` when invalid.
   - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; any word). The games
     of the official fixtures (C-R's) it follows by competition, side or title in the next 8 days (a Test's days: 72 h), once the guide lists them,
-    never a listing no fixture has (#458). A sport the server reads no fixtures for (darts), or has not read yet, goes by the guide's listings, in the next 72 h. A match played in a day is recorded once, as a `team` rule's (its rows carry the
+    never a listing no fixture has (#458). A sport the server reads no fixtures for (darts), or has not read for that day, goes by the guide's listings, in the next 72 h. A match played in a day is recorded once, as a `team` rule's (its rows carry the
     game); a Test, tour event or race weekend on each of its listings until it is over. Before, every Sport event (C-I).
   - `series`: `match` is the programme title, on the channel `sourceId` + `channelId` (bare or composite id; since 1154
     an optional `stableId`, the channel as the client listed it, decides instead of `channelId`; 400 when it is gone). Every airing
@@ -453,7 +453,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     sport (required; 400 otherwise). Records the team's games from the fixture (never guide titles, never a replay),
     in the leagues of that sport the rule's maker follows (since 1.16.0 none while they follow none: the rule waits
     until they follow one again; every league for a rule with no maker), each on the channel the guide airs it
-    on, once it appears in the next 8 days (72 h before #458). Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
+    on (since #458 also when the guide uses a nickname, starts it hours early with the pre-game, or lists the only game on
+    then without its teams, "AFL: Grand Final"; `game` rules too), once it appears in the next 8 days (72 h before #458). Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
     `createdByName` (who set it, for Recordings). Unfollowing a team does not remove its rule: ask whether to keep it,
     then `DELETE` it if not. Since #409 (no flag), when an account stops following a competition or a whole sport
     (C-U, C-P), the not-yet-started bookings its own team rules made there are cancelled (as Cancel only: never a
@@ -1557,7 +1558,7 @@ be 2–100 characters, else 400 `{ error }`; `limit` 1–50, default 20, applies
   out. `subtitle`, `episode`, `live`, `new` and `image` are the #56 fields (§2, `library/guide` programmes), each absent
   when unknown; `image` is always `/api/logo/<key>`.
 - `events`: C-I event objects (the `GET /api/sports/events` shape, channels best first) of kind `event` (no replays) that
-  an official fixture has (#458; a listing alone is only in `programmes`, unless its competition's fixtures are not read), in the next 72 h and not yet over, whose `title` or one of its `aliases` has every word of `q`; soonest `start` first.
+  an official fixture has (#458; a listing alone is only in `programmes`, unless its competition's fixtures are not read for that day), in the next 72 h and not yet over, whose `title` or one of its `aliases` has every word of `q`; soonest `start` first.
 - `teams`: `[{ id, name, league, logo?, followed }]` from the leagues' rosters the server keeps (C-U `names`' teams):
   `id` the roster's id (a string), `name` its display name, `league` the canonical league, `logo` `/api/logo/<key>` when
   it has one, `followed` whether the asking account follows that name in the league's sport (C-U). Followed first, then

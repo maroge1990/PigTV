@@ -47,6 +47,7 @@ import * as sportCategories from './sportCategories.mts';
 import { OVERRUN_MAX, overrunEnd } from './sportOverrun.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
+import * as officialGames from './officialGames.mts';
 import * as sportDemand from './sportDemand.mts';
 import * as channelQuality from './channelQuality.mts';
 import * as sqlite from '../db/sqlite.mts';
@@ -140,7 +141,7 @@ interface Pending {
     channels: Map<string, EventChannel>; events: WireEvent[];
 }
 interface Job {
-    key: string; bucket: number; generation: number; off: string; promise: Promise<Built>;
+    key: string; gens: string; bucket: number; generation: number; off: string; promise: Promise<Built>;
     resolve: (built: Built | PromiseLike<Built>) => void; reject: (err: unknown) => void;
 }
 
@@ -159,6 +160,8 @@ export interface EventsOptions {
     decorateChannels?: Decorate; pastSlot?: boolean;
     /** Also games to come that ESPN does not list (offList): the recording rules' reading. */
     unlisted?: boolean;
+    /** From the guide and the fixtures as they are now. */
+    current?: boolean;
 }
 export interface ResponseOptions {
     hours?: unknown; userId?: UserId; now?: number; include?: string | undefined; decorateChannels?: Decorate;
@@ -801,7 +804,7 @@ const stats = {
 
 function buildKeyFor(now: number) {
     const bucket = Math.floor(now / BUILD_EVERY_MS) * BUILD_EVERY_MS;
-    return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}|${providersOff()}` };
+    return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}|${providersOff()}|${officialGames.revision()}` };
 }
 
 /** Which providers are switched off, as one string: a list built with another set shows channels it must not, or lacks some. */
@@ -934,7 +937,7 @@ async function runJob(job: Job) {
     loopDelay.reset();
     loopDelay.enable();
     try {
-        const { built, buildMs } = await computeBuild(job.bucket, getFollow().slice());
+        const { built, buildMs } = await stubs.computeBuild(job.bucket, getFollow().slice());
         await decorateBuilt(built, lastDecorateChannels);
         await prepareBuilt(built); // after the logos: the serialised channels carry them
         await indexLive(built);
@@ -946,8 +949,10 @@ async function runJob(job: Job) {
             stats.lastBuildMs = buildMs;
             stats.lastTotalMs = Number(process.hrtime.bigint() - t0) / 1e6;
             if (job.key === wantedKey) staleSince = 0;
+            listedGens = job.gens;
         }
         job.resolve(built);
+        guideListed();
     } catch (err) {
         job.reject(err);
     } finally {
@@ -979,7 +984,7 @@ function buildFor(now: number): Promise<Built> {
     if (cache && cache.key === key) return Promise.resolve(cache.built);
     if (running && running.key === key && running.generation === generation) return running.promise;
     if (queued && queued.key === key) return queued.promise;
-    const job = { key, bucket, generation, off: providersOff() } as Job;
+    const job = { key, bucket, generation, off: providersOff(), gens: epgGenerations() } as Job;
     job.promise = new Promise<Built>((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
     if (queued) queued.resolve(job.promise);
     queued = job;
@@ -1047,6 +1052,43 @@ function scheduleRebuild(now = Date.now(), decorateChannels: Decorate | null = l
 }
 
 /**
+ * `then` is called once the published list is made from the guide that has just landed, or a newer one (syncService: the
+ * rule pass). Codex on 4.4.0 (round 2, high): a rebuild that failed counted as made. One caller waits at a time, the
+ * latest: another sync before it replaces it. A failed rebuild is tried again for a few minutes, and any other that
+ * publishes counts; after the last try, or one that never answers, it is called all the same (a series rule reads the
+ * guide itself), as it is on the first failure.
+ */
+const RETRY_LIST_MS = [15e3, 60e3, 180e3];
+let listedGens: string | null = null; // the guide the published list is made from
+let onListed: { then: () => void; timer: NodeJS.Timeout | null } | null = null;
+function guideListed(): void {
+    if (!onListed || !cache || listedGens !== epgGenerations()) return;
+    const { then, timer } = onListed;
+    if (timer) clearTimeout(timer);
+    onListed = null;
+    then();
+}
+function afterGuide(then: () => void): void {
+    if (onListed?.timer) clearTimeout(onListed.timer);
+    const mine: NonNullable<typeof onListed> = onListed = { then, timer: null };
+    const attempt = (tries: number): void => {
+        void scheduleRebuild().then(() => {
+            if (onListed !== mine) return;
+            guideListed();
+            if (onListed === mine && tries === 0) then();
+        }).catch((err: Error) => console.warn('[Sport] The list from the new guide was not looked at:', err.message));
+        mine.timer = setTimeout(() => {
+            if (onListed !== mine) return;
+            if (tries + 1 < RETRY_LIST_MS.length) return attempt(tries + 1);
+            onListed = null;
+            then();
+        }, stubs.retryList[tries]);
+        mine.timer.unref?.();
+    };
+    attempt(0);
+}
+
+/**
  * #56: where each game airs, and whether it is played live there, from the last built list; it never builds one.
  * Map `${sourceId}:${stableId || id}` -> [[start, end, live], ...] (each channel's own airing, #20), or null when nothing
  * is built yet. Worked out once per build, with it. #458: a replay is not live, whatever its channel flags, and neither is
@@ -1064,8 +1106,9 @@ async function indexLive(built: Built): Promise<void> {
         const read = sportsFixtures.snapshot(new Set(games.map(ev => ev.league)));
         const asked = games.filter(ev => { const c = read.get(ev.league)?.coverage; return Boolean(c && ev.start >= c.from && ev.start < c.to); });
         if (asked.length) {
-            const { joined, loose } = await fixtureListings.listingsOf(sportsDashboard.store().catalog(), asked);
-            const real = new Set([...joined.values()].flat());
+            // (a fixture changed since this build read them gives the list another key: it is built again)
+            const ahead = officialGames.games(built.from, REACH_HOURS * 3600e3), { joined, loose } = await fixtureListings.listingsOf(ahead, asked);
+            const real = new Set(ahead.filter(g => !officialGames.isOff(g.state)).flatMap(g => joined.get(g.id)!));
             for (const ev of asked) if (!real.has(ev) && !loose.has(ev)) unknown.add(ev);
         }
     } catch { /* the collector's store cannot be read: as listed */ }
@@ -1313,11 +1356,12 @@ async function endedEvents({ leagues, userId, now = Date.now(), decorateChannels
  * Events and replays (0150), or every kind with `include: 'all'`. Ordered by kind
  * (events, replays, shows, placeholders), each live first, then by start. `withRule`
  * adds `rule` and `match` (how it was recognised) and `kindRule` (why it is that kind;
- * the admin preview).
+ * the admin preview). `current`: made from the guide and the fixtures as they are now, however long that takes (the
+ * recording rules: a pass follows a new guide or a moved game, and must not read the list from before it).
  */
-async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, reach = false, unlisted = false }: EventsOptions = {}) {
+async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, reach = false, unlisted = false, current = false }: EventsOptions = {}) {
     const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS; // `reach`: the server's own readers, never a query
-    const built = await cachedEvents(now, decorateChannels);
+    const built = await (current ? currentBuild(now) : cachedEvents(now, decorateChannels));
     const isFav = favouriteTest(userId);
 
     const events: EventOut[] = [];
@@ -1347,7 +1391,7 @@ let dvrCache: { key: string; promise: Promise<Built> } | null = null; // { key, 
 async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false }: { hours?: unknown; now?: number; leagues?: string[]; reach?: boolean } = {}) {
     const follow = getFollow();
     const extra = [...new Set(leagues)].filter(l => typeof l === 'string' && l && !follow.includes(l)).sort();
-    if (!extra.length) return eventsFor({ hours, now, reach, unlisted: true });
+    if (!extra.length) return eventsFor({ hours, now, reach, unlisted: true, current: true });
     const { bucket, key } = buildKeyFor(now);
     const wanted = `${key}|${extra.join('\u0001')}`;
     if (!dvrCache || dvrCache.key !== wanted) {
@@ -1603,21 +1647,25 @@ function reset() {
     queued = null;
     staleSince = 0;
     wantedKey = null;
+    listedGens = null;
+    if (onListed?.timer) clearTimeout(onListed.timer);
+    onListed = null;
 }
 
 export const responseCacheSize = () => ({ entries: responses.size, bytes: responseBytes });
 export const clearResponses = () => { responses.clear(); responseBytes = 0; };
 /** What a test replaces (a module's own exports cannot be replaced): the exported names call through it. */
-export const stubs = { eventsResponse, eventsFor, followsChanged, endedEvents, leagueEvents };
+export const stubs = { eventsResponse, eventsFor, dvrEvents, followsChanged, endedEvents, leagueEvents, retryList: RETRY_LIST_MS, computeBuild };
 const eventsResponseExport = (...args: Parameters<typeof eventsResponse>) => stubs.eventsResponse(...args);
 const eventsForExport = (...args: Parameters<typeof eventsFor>) => stubs.eventsFor(...args);
+const dvrEventsExport = (...args: Parameters<typeof dvrEvents>) => stubs.dvrEvents(...args);
 const followsChangedExport = (...args: Parameters<typeof followsChanged>) => stubs.followsChanged(...args);
 const endedEventsExport = (...args: Parameters<typeof endedEvents>) => stubs.endedEvents(...args);
 const leagueEventsExport = (...args: Parameters<typeof leagueEvents>) => stubs.leagueEvents(...args);
 export {
     categoryCounts, epgGenerations, CATEGORY_LIMIT, classify, compileFollow, followedKeyword, normaliseTitle,
     qualityLabel as qualityFromName, leagueFromCategories, visibleChannels, liveAirings, liveEventFor, _useBuilt,
-    getFollow, followsChangedExport as followsChanged, eventsForExport as eventsFor, dvrEvents, leagueEventsExport as leagueEvents, endedEventsExport as endedEvents, buildEvents, clampHours, stats,
-    eventsResponseExport as eventsResponse, eventsFromProgrammes, DEFAULT_HOURS, MAX_HOURS, REACH_HOURS, reset, scheduleRebuild,
+    getFollow, followsChangedExport as followsChanged, eventsForExport as eventsFor, dvrEventsExport as dvrEvents, leagueEventsExport as leagueEvents, endedEventsExport as endedEvents, buildEvents, clampHours, stats,
+    eventsResponseExport as eventsResponse, eventsFromProgrammes, DEFAULT_HOURS, MAX_HOURS, REACH_HOURS, reset, scheduleRebuild, afterGuide,
     startBackgroundRebuilds, stopBackgroundRebuilds, rebuildPass, status, idle, shutdown, stopWorker, _buildInline
 };

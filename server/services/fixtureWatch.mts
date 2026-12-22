@@ -71,7 +71,7 @@ async function check(now: number, send: Send = lazyRequire('./notify.mts').send)
     const res = await send('fixtures-stale', { key: 'fixtures-stale', now, title: "PigTV: sport fixtures can't be read",
         message: `PigTV has not been able to read the official fixtures for ${names(leagues)} for ${hours} hours. `
             + (late.every(r => !r.answered) ? 'They have never been read, so recording rules go by the TV guide until they are.'
-                : 'Recording rules still go by the season as last read, so a game moved or added since then may be missed.') });
+                : 'Recording rules go by the season as last read, and by the TV guide for a listing it has no game for: a game moved since then may be missed, and a repeat may be recorded.') });
     // The outage may be this server's own connection: a notice that did not get out is tried again (at most hourly).
     if (res.sent) for (const league of leagues) mark.run(now, league);
 }

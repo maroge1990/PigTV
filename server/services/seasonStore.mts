@@ -1,8 +1,8 @@
 /**
  * #458 (Mark, 22 Dec 2026: "store the whole season"): every game still to come of each competition the score collector
- * reads from ESPN, read about once a day. The collector's catalogue stays as it was (the next 72 hours, read often, what
- * every page reads); this is a table of its own, which recording rules read beside it (withSeason), so a long ESPN
- * outage or a listing more than three days ahead still finds its game, and no page pays for a season's rows.
+ * reads from ESPN, read about once a day into the official games (officialGames.mts). The collector's catalogue stays as it
+ * was (the next 72 hours, read often, what every page reads), so a long ESPN outage or a listing more than three days ahead
+ * still finds its game, and no page pays for a season's rows. Kept here: when each answer was last read.
  *
  * How ESPN answers (measured 22 Dec 2026): `dates=2027` gives a calendar year, at most 1,000 events, `dates=202703` a
  * month; date ranges answer HTTP 400. NBA, MLB and NHL pass 1,000 a year, so they are read by month. A month's answer
@@ -12,33 +12,22 @@
  * IndyCar and NASCAR (sportIndividual.mts), which keep the collector's reach.
  */
 import * as sqlite from '../db/sqlite.mts';
+import * as officialGames from './officialGames.mts';
+import { offIds, openIds } from './sportsScoresEspn.mts';
 import type { Raw } from './sportFetch.mts';
-import type { CollectorGame, Competitor } from './sportsScoresEspn.mts';
+import type { CollectorGame } from './sportsScoresEspn.mts';
 
 const HOUR = 3600e3, DAY = 24 * HOUR;
 /** An answer is kept this long, and one that failed is asked for again after this. */
 const READ_EVERY_MS = DAY, RETRY_MS = HOUR;
-/** ESPN's most events in one answer: one this long may have been cut, so nothing is removed on its word. */
-const MOST = 1000;
 /** The largest answer allowed: an NHL month was 6.1 MB and an MLS year 6.3 MB. */
 const MAX_BYTES = 12 * 1024 * 1024;
 const BY_MONTH = new Set(['basketball/nba', 'baseball/mlb', 'hockey/nhl']);
 const MONTHS_AHEAD = 10;
 /** From July the next calendar year is read too: seasons that cross it are out, and the next ones start to appear. */
 const NEXT_YEAR_FROM = 6;
-/** How far ahead the collector itself reads often: past it, only the season says whether a game's time is set. */
-const OFTEN_MS = 72 * HOUR;
 
-/** SET: a time to go by. OPEN: listed, its time or a side not settled. OFF: postponed or cancelled. */
-const SET = 1, OPEN = 0, OFF = -1;
-
-/** What the guide join and a recording rule read of a game. */
-export interface SeasonGame {
-    id: string; league: string; start: number; end: number | null; title: string; competitors: Pick<Competitor, 'id' | 'name' | 'aliases'>[];
-    session: string | null; circuit: CollectorGame['circuit']; format: string | null; observedAt: number;
-}
 export interface Part { league: string; source: string; dates: string }
-interface Row { id: string; league: string; start: number; settled: number; data: string; read_at: number }
 
 const attempted = new Map<string, number>(); // part -> the last time this run asked for it
 const partKey = (p: Part) => `${p.league}|${p.source}|${p.dates}`;
@@ -66,105 +55,52 @@ function nextPart(sources: [string, string][], now: number): Part | null {
     return best;
 }
 
-const undecided = (name: unknown) => /^(?:TB[ACD]|to be (?:announced|confirmed|decided|determined))\b/i.test(String(name ?? '').trim());
-
 /**
- * The competitions of an answer whose time is not settled. ESPN flags most (timeValid false, "TBD"). AFL rounds not yet
+ * The games of an answer whose time is not settled (full ids). ESPN flags most (openIds). AFL rounds not yet
  * scheduled are not flagged: the whole round stands on one day at two or three shared times, where a scheduled round
  * spreads over several days. A real round played all at once (the EPL's last day) reads the same and is left to the
  * collector's own reads, which see it three days ahead.
  */
-function openGames(json: Raw): Set<string> {
-    const open = new Set<string>(), rounds = new Map<string, { ids: string[]; starts: Set<string>; days: Set<string> }>();
+function openGames(json: Raw, league: string, source: string): Set<string> {
+    const open = openIds(json, league, source), rounds = new Map<string, { ids: string[]; starts: Set<string>; days: Set<string> }>();
     for (const e of json.events as Raw[]) for (const c of (Array.isArray(e?.competitions) ? e.competitions : []) as Raw[]) {
-        const id = String(c?.id), type = c?.status?.type;
-        const sides = (Array.isArray(c?.competitors) ? c.competitors : []) as Raw[];
-        if (c?.timeValid === false || /\bTB[ACD]\b/.test(`${type?.detail ?? ''} ${type?.shortDetail ?? ''}`)
-            || sides.some(s => s?.team && undecided(s.team.displayName ?? s.team.name))) open.add(id);
         const week = e?.week?.number, date = String(c?.date || e?.date || '');
         if (!Number.isInteger(week)) continue;
         const key = `${e?.season?.year}|${e?.season?.type}|${week}`;
         const round = rounds.get(key) || { ids: [], starts: new Set<string>(), days: new Set<string>() };
-        round.ids.push(id); round.starts.add(date); round.days.add(date.slice(0, 10));
+        round.ids.push(`espn:${source}:${c?.id}`); round.starts.add(date); round.days.add(date.slice(0, 10));
         rounds.set(key, round);
     }
     for (const r of rounds.values()) if (r.ids.length >= 5 && r.days.size === 1 && r.starts.size <= 3) for (const id of r.ids) open.add(id);
     return open;
 }
 
-/** Keep the games to come of one answer (`games`: the same answer as sportsScoresEspn.normalize reads it). */
-const save = (part: Part, json: Raw, games: CollectorGame[], now: number): void => sqlite.getDb().transaction(() => {
-    const db = sqlite.getDb(), open = openGames(json), listed = new Set<string>();
-    const held = new Map(db.prepare<[string, string], Pick<Row, 'id' | 'start' | 'settled' | 'data'> & { dates: string }>(
-        'SELECT id, start, settled, data, dates FROM sport_season_games WHERE league = ? AND source = ?').all(part.league, part.source).map(r => [r.id, r]));
-    const put = db.prepare('INSERT OR REPLACE INTO sport_season_games (id, league, source, dates, start, settled, data) VALUES (?, ?, ?, ?, ?, ?, ?)');
-    for (const g of games) {
-        const state = g.snapshot.state;
-        if (g.start <= now - DAY || !['scheduled', 'unknown', 'postponed', 'cancelled'].includes(state)) continue;
-        listed.add(g.id);
-        const settled = state === 'postponed' || state === 'cancelled' ? OFF : open.has(g.id.slice(g.id.lastIndexOf(':') + 1)) ? OPEN : SET;
-        const data = JSON.stringify({ end: g.end, title: g.title, competitors: g.competitors.map(({ id, name, aliases }) => ({ id, name, aliases })),
-            session: g.session, circuit: g.circuit, format: g.format });
-        const old = held.get(g.id);
-        if (!old || old.dates !== part.dates || old.start !== g.start || old.settled !== settled || old.data !== data)
-            put.run(g.id, part.league, part.source, part.dates, g.start, settled, data);
-    }
-    // gone from the season (moved to another part, or dropped); a cut or empty answer says nothing about what it leaves out
-    if (json.events.length && json.events.length < MOST) {
-        const drop = db.prepare('DELETE FROM sport_season_games WHERE id = ?');
-        for (const r of held.values()) if (r.dates === part.dates && !listed.has(r.id)) drop.run(r.id);
-    }
-    db.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)').run(part.league, part.source, part.dates, now);
-})();
+/**
+ * Keep what one answer says (`games`: the same answer as sportsScoresEspn.normalize reads it; `now` and `asked`: when it
+ * was asked for, and that request's number). A game it leaves out stays as it was, whatever the answer looks like: only
+ * what ESPN says of a game changes it, never its absence (Codex on 4.4.0, round 2). One it really deleted books nothing
+ * unless the guide lists those two sides then, and goes a week after its day.
+ */
+function save(part: Part, json: Raw, games: CollectorGame[], now: number, asked: number): void {
+    const db = sqlite.getDb(), open = openGames(json, part.league, part.source), read = new Set(games.map(g => g.id));
+    const facts = games.map(g => officialGames.factOf(g, asked, !open.has(g.id)));
+    for (const [id, state] of offIds(json, part.league, part.source)) if (!read.has(id)) facts.push({ id, league: part.league, asked, state }); // off, though its date or a side cannot be read
+    const news = db.transaction(() => {
+        db.prepare('INSERT OR REPLACE INTO sport_season_reads (league, source, dates, read_at) VALUES (?, ?, ?, ?)').run(part.league, part.source, part.dates, now);
+        return officialGames.take(db, facts, now);
+    })();
+    officialGames.tell(news);
+}
 
 /** Forget what is over, and the competitions nobody needs any more. */
 function prune(leagues: Set<string>, now: number): void {
     const db = sqlite.getDb();
-    db.prepare('DELETE FROM sport_season_games WHERE start < ?').run(now - 7 * DAY);
-    for (const table of ['sport_season_games', 'sport_season_reads']) {
-        for (const { league } of db.prepare<[], { league: string }>(`SELECT DISTINCT league FROM ${table}`).all()) {
-            if (!leagues.has(league)) db.prepare(`DELETE FROM ${table} WHERE league = ?`).run(league);
-        }
+    officialGames.prune(db, now, leagues);
+    for (const { league } of db.prepare<[], { league: string }>('SELECT DISTINCT league FROM sport_season_reads').all()) {
+        if (!leagues.has(league)) db.prepare('DELETE FROM sport_season_reads WHERE league = ?').run(league);
     }
-}
-
-interface Held { id: string; start: number; observedAt?: number | undefined }
-/**
- * The collector's catalogue with the season's games up to `aheadMs` ahead: what a recording rule books from. Of a game
- * both hold, the one read last counts. Never from the season: a game whose time is not settled or that is off, nor one
- * the collector has looked for since, on its day, and not found.
- */
-function withSeason<G extends Held>(catalogue: G[], now: number, aheadMs: number): (G | SeasonGame)[] {
-    const db = sqlite.getDb();
-    let rows: Row[];
-    try {
-        rows = db.prepare<[number, number], Row>(`SELECT g.id, g.league, g.start, g.settled, g.data, r.read_at FROM sport_season_games g
-            JOIN sport_season_reads r ON r.league = g.league AND r.source = g.source AND r.dates = g.dates WHERE g.start > ? AND g.start < ?`).all(now - 12 * HOUR, now + aheadMs);
-    } catch { return catalogue; }
-    const season = new Map(rows.map(r => [r.id, r])), out: (G | SeasonGame)[] = [];
-    const known = new Set<string>(), elsewhere = db.prepare<[string], Pick<Row, 'start' | 'settled' | 'read_at'>>(`SELECT g.start, g.settled, r.read_at FROM sport_season_games g
-        JOIN sport_season_reads r ON r.league = g.league AND r.source = g.source AND r.dates = g.dates WHERE g.id = ?`);
-    for (const g of catalogue) {
-        known.add(g.id);
-        const s = g.start > now - 12 * HOUR && g.id.startsWith('espn:') ? season.get(g.id) ?? elsewhere.get(g.id) : undefined;
-        const newer = s && s.read_at > (g.observedAt ?? 0);
-        if (!s || (!newer && g.start <= now + OFTEN_MS)) out.push(g);
-        else if (s.settled === OFF && newer) continue;
-        else if (s.start === g.start) { if (s.settled !== OPEN || g.start <= now + OFTEN_MS) out.push(g); }
-        else if (!newer) out.push(g);
-        else if (s.settled === SET) out.push({ ...g, start: s.start });
-    }
-    const looked = new Map(db.prepare<[], { league: string; covered_from: number; covered_to: number; observed_at: number }>(
-        'SELECT league, covered_from, covered_to, observed_at FROM sports_dashboard_coverage').all().map(c => [c.league, c]));
-    for (const r of rows) {
-        if (known.has(r.id) || r.settled !== SET) continue;
-        const c = looked.get(r.league);
-        if (c && c.observed_at > r.read_at && r.start >= c.covered_from && r.start < c.covered_to) continue;
-        out.push({ id: r.id, league: r.league, start: r.start, observedAt: r.read_at, ...JSON.parse(r.data) } as SeasonGame);
-    }
-    return out;
 }
 
 function _reset(): void { attempted.clear(); }
 
-export { nextPart, partsOf, save, prune, withSeason, MAX_BYTES, _reset };
+export { nextPart, partsOf, save, prune, MAX_BYTES, _reset };
