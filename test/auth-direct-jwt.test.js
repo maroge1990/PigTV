@@ -76,7 +76,7 @@ test('passport is gone: not a dependency, not exported', () => {
 test('requireAuth: a valid bearer token passes, with the user as the store has it', async () => {
     const r = await getWith(`${bare.base}/me`, `Bearer ${auth.generateToken(owner)}`);
     assert.equal(r.status, 200);
-    assert.deepEqual(await r.json(), { id: owner.id, username: 'owner', role: 'admin', deviceId: null });
+    assert.deepEqual(await r.json(), { id: owner.id, username: 'owner', role: 'admin', deviceId: null, sessionEpoch: 0 });
 
     const lower = await getWith(`${bare.base}/me`, `bearer ${auth.generateToken(owner)}`);
     assert.equal(lower.status, 200, 'the scheme is case-insensitive, as passport-jwt had it');

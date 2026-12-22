@@ -117,3 +117,39 @@ test('pending schedules are backfilled at startup; finished ones are left alone'
     assert.equal(finished.channel_stable_id, null,
         'a finished one does not - rewriting it would be dishonest about what was recorded');
 });
+
+// #377: "already booked" went by list position alone, so once the provider reordered its list a request for the channel
+// now at A's old position was answered with A's booking (nothing made), and A, asked for again, was booked twice.
+test('#377: after a reorder a booking is found by its channel, never by the position it was booked at', async () => {
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+    const start = Math.ceil(Date.now() / 3600000) * 3600000 + 24 * 3600000;
+    const book = (channelItemId, channelName) => engine.scheduleFromProgram({ sourceId: 2, channelItemId, channelName,
+        title: `News on ${channelName}`, programStart: start, programEnd: start + 3600000 });
+    channel('pos_3001', 'Alpha', URL_505, 'sAlpha', 3001);
+    channel('pos_3002', 'Beta', URL_SHOP, 'sBeta', 3002);
+    const alpha = await book('pos_3001', 'Alpha');
+    // the provider swaps the two
+    channel('pos_3001', 'Beta', URL_SHOP, 'sBeta', 3001);
+    channel('pos_3002', 'Alpha', URL_505, 'sAlpha', 3002);
+    const beta = await book('pos_3001', 'Beta');
+    assert.notEqual(beta.id, alpha.id, 'Beta is booked, not answered with Alpha\'s booking');
+    assert.equal(beta.channel_stable_id, 'sBeta');
+    const again = await book('pos_3002', 'Alpha');
+    assert.equal(again.id, alpha.id, 'Alpha at its new position is the booking it has');
+    assert.equal(again.reused, true);
+    // moving a third booking onto either channel sees the booking that is really there
+    channel('pos_3003', 'Gamma', URL_SHOP, 'sGamma', 3003);
+    const gamma = await book('pos_3003', 'Gamma');
+    const moved = await engine.moveScheduled(gamma.id, { sourceId: 2, channelItemId: 'pos_3002', channelName: 'Alpha', programStart: start, programEnd: start + 3600000 });
+    assert.equal(moved.status, 409);
+    assert.match(moved.error, /already set to record on Alpha/);
+});
+
+test('#377: a booking made before identities existed is still found at its position', async () => {
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+    channel('pos_3010', 'Delta', URL_505, 'sDelta', 3010);
+    const old = schedule('pos_3010', null);
+    const found = await engine.scheduleFromProgram({ sourceId: 2, channelItemId: 'pos_3010', channelName: 'Delta', title: 'The Match',
+        programStart: old.program_start, programEnd: old.program_end });
+    assert.equal(found.id, old.id);
+});

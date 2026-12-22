@@ -1423,6 +1423,45 @@ test('1.6.1: a read whose wait runs out a little early is still a cut-short chec
         (err) => err.code === 'SCHEDULE_PENDING');
 });
 
+// #377: a read ESPN failed at once (no deadline involved) was taken as "answered, not listed", so Record on a game weeks
+// ahead was refused as unknown (400). It is retryable, as is a football read that came without its games ahead.
+test('#377: a schedule ESPN fails to answer, or answers without the games ahead, is retryable, never "not listed"', async () => {
+    const mod = load('services/sportFrontBanners'), fixtures = load('services/sportsFixtures');
+    const saved = { enabled: fixtures.enabled, teamsOf: fixtures.teamsOf, get: mod.fetcher.get };
+    fixtures.enabled = () => true;
+    fixtures.teamsOf = (league) => (league === 'EPL' ? [{ id: '359', displayName: 'Arsenal', name: 'Arsenal' }] : []);
+    const far = schedEvent(8, NOW + 20 * DAY, { state: 'pre' });
+    far.id = '7408';
+    far.competitions[0].id = '7408';
+    far.league = { slug: 'eng.1' };
+    const farId = 'espn:soccer/eng.1:7408';
+    const { schedule, ...rest } = sources(); // the real team schedule source, over the fetcher seam
+    const follows = (teams) => () => ({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams }] });
+    const ask = (gameId, now = NOW, teams = ['Arsenal']) => mod.scheduleGame({ userId: 1, gameId, now, sources: { ...rest, follows: follows(teams) } });
+    const pending = (err) => err.code === 'SCHEDULE_PENDING';
+    try {
+        mod.reset();
+        mod.fetcher.get = async () => ({ ok: false, error: 'HTTP 503' });
+        await assert.rejects(ask(farId), pending, 'ESPN failed at once');
+        mod.fetcher.get = async (url) => (url.includes('fixture=true') ? { ok: false, error: 'HTTP 503' } : { ok: true, json: { events: [] } });
+        await assert.rejects(ask(farId), pending, 'the games ahead unread');
+        // ESPN is back: found soon after, not once the partial read is an hour old (a stale entry answers once more
+        // while its refresh lands)
+        mod.fetcher.get = async (url) => ({ ok: true, json: { events: url.includes('fixture=true') ? [far] : [] } });
+        const soon = NOW + 2 * 60000;
+        await ask(farId, soon).catch(() => null);
+        await new Promise(r => setTimeout(r, 20));
+        assert.equal((await ask(farId, soon))?.id, farId);
+        // Codex round 1: an hour on, ESPN fails again: the old answer still finds what it lists, and refuses nothing
+        mod.fetcher.get = async () => ({ ok: false, error: 'HTTP 503' });
+        const late = soon + 2 * 3600000;
+        assert.equal((await ask(farId, late))?.id, farId);
+        await assert.rejects(ask('espn:soccer/eng.1:7499', late), pending, 'a stale answer is no "not listed"');
+        // everything read in full: not listed is not listed, also beside a follow no roster holds
+        assert.equal(await ask('espn:soccer/eng.1:7499', soon, ['Arsenal', 'Nobody Rovers']), null);
+    } finally { Object.assign(fixtures, { enabled: saved.enabled, teamsOf: saved.teamsOf }); mod.fetcher.get = saved.get; mod.reset(); }
+});
+
 // #380 (1043, Codex round 1 high on Apple 1.4.2): a game ahead with no recording says whether Record can make its rule
 // (the catalogue holds it) and the rule it has; any other event carries neither.
 test('#380: a game ahead says whether Record can save its rule, and the rule it has', () => {

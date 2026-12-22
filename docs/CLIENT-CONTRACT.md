@@ -128,6 +128,8 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   position the server resolves for it). A `POST` answers 200 only once the favourite exists; another favourite still
   recorded at that position from before a reorder is moved to where its own channel is now. Without `stableId` (the
   Apple apps today) the bare id is used exactly as before.
+- `POST /api/playback/resolve` names a channel, `sourceId` + `channelId`; without both it answers **400** `{error}`. Since
+  1136 a `url` in the body is not read (no client sent one).
 - `POST /api/playback/resolve` may also carry the channel's `stableId` (Codex r8, #377; optional, additive) next to
   `sourceId` + `channelId`. With it the server plays the channel that has that identity in its own lineup **now** (the
   client's `channelId` may be a position from before a reorder), or answers **404**
@@ -180,6 +182,8 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - `POST /api/devices/pair/start` stores `name` and `platform` as a single-line label: control characters removed,
   whitespace collapsed and trimmed, at most 64 and 32 characters; a non-string or empty value takes the default label.
   The Apple client's `"PigTV tvOS"`/`"PigTV iOS"` and `"tvOS"`/`"iOS"` are kept as sent.
+- **A new password ends that user's sign-ins** (1137): every browser token and paired device of theirs gets **401** from the
+  next request (its devices show as revoked), as for a revoked device. Tokens are opaque: the claim behind this is the server's.
 - **`X-PigTV-Client`** (0363, #19; Apple 84 sends it on every API request, pairing included):
   `PigTV/<CFBundleVersion> (<OS name> <OS version>; <model identifier>)`, e.g. `PigTV/84 (tvOS 26.1; AppleTV14,1)`. No flag:
   a server that does not read it ignores it. The server keeps it (as a single-line label of at most 80 characters) on the
@@ -449,7 +453,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     the game's title from the catalogue (what older clients show; a sent `match` is ignored); the rule carries `gameId`
     and its game's `sport`. One rule per game: a second POST for it answers 200 with the same rule. Its listing is
     judged against the league's whole catalogue (0467). It removes itself 36 h after the game's start (its recording
-    stays). Since 1042 (#380, additive, no flag) a `game` rule also carries `gameStart` and `gameEnd`: its game's start
+    stays); since 1147 not while the game is postponed: it waits for the new date, at most 90 days. Since 1042 (#380, additive, no flag) a `game` rule also carries `gameStart` and `gameEnd`: its game's start
     and end (ms) from the catalogue, each null when not known (an end often is), so a client can list a game waiting
     for its listing (`upcoming` 0) at the game's time (Apple 1.4.2's Coming up: "Waiting for a channel"). Since 1043
     (additive) it also carries `waiting` (Bool): true only while the rule is on, has nothing scheduled, has never acted
@@ -462,7 +466,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     `match` is then its sides ("Crystal Palace v Arsenal"), `gameStart` the schedule's start until the catalogue holds
     the game, and the rule waits (`waiting` true) and fills in, as any `game` rule, once the catalogue and guide reach
     it; it removes itself 36 h after that start. When those schedules do not all answer within the server's deadline
-    (a cold read), the POST answers 503 with `Retry-After` and `{ error }` and saves no rule: try again.
+    (a cold read), or since 1146 any of them fails to (an ESPN error, or a football schedule without its games ahead;
+    before, 400), the POST answers 503 with `Retry-After` and `{ error }` and saves no rule: try again.
 - `PUT /api/recordings/rules/:id` `{enabled?, newOnly?, preBufferMin?, postBufferMin?}` → the rule; 404 unknown.
 - `DELETE /api/recordings/rules/:id` → `{success, cancelled}`: its schedules that have not started are cancelled; one
   recording now, and everything recorded, stays.
@@ -554,7 +559,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   <channel_name>". **Web, and the Apple client from 1.6.2** (#329, "Record on B instead": in the Record pop-up a
   different channel or quality for a game already scheduled moves the schedule): `POST
   /api/recordings/scheduled/:id/move` `{sourceId, channelItemId, stableId?, channelName?, channelLogo?, programStart, programEnd}`
-  (as the schedule route takes them; any signed-in user, as cancelling) moves a schedule that has not started to
+  (as the schedule route takes them; since 1138 `channelLogo`, there and here, is kept only when it is a logo this server
+  has listed, else `channel_logo` is null; any signed-in user, as cancelling) moves a schedule that has not started to
   another channel or airing in one step, keeping its id, game and padding; it becomes a one-off (`rule_id` null) →
   200 the row as `GET /recordings/scheduled` lists it; 400 a bad target; 404 unknown; 409 with `{error}` when it is
   recording ("It is already recording on <channel>; stop it first to record on another channel."), finished, or

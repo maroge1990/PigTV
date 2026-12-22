@@ -131,7 +131,7 @@ export function pollPairing(code: unknown): { status: string; token?: string; de
 /**
  * Called by a signed-in user to approve a code the device is displaying.
  */
-export function approvePairing(code: unknown, user: Pick<User, 'id' | 'username' | 'role'>, { name, platform }: Labels = {}): { deviceId: string; name: string; platform: string } {
+export function approvePairing(code: unknown, user: Pick<User, 'id' | 'username' | 'role' | 'sessionEpoch'>, { name, platform }: Labels = {}): { deviceId: string; name: string; platform: string } {
     const db: Db = getDb();
     pruneExpired();
 
@@ -151,7 +151,7 @@ export function approvePairing(code: unknown, user: Pick<User, 'id' | 'username'
     `).run(deviceId, String(user.id), deviceName, devicePlatform, now, now, row.app_client || null);
 
     const token = jwt.sign(
-        { id: user.id, username: user.username, role: user.role, deviceId },
+        { id: user.id, username: user.username, role: user.role, deviceId, epoch: user.sessionEpoch || 0 },
         JWT_SECRET,
         { expiresIn: DEVICE_TOKEN_EXPIRY }
     );
@@ -191,6 +191,17 @@ export function revokeDevice(userId: number | string, deviceId: string): boolean
     `).run(Date.now(), deviceId, String(userId));
     touches.delete(deviceId);
     return result.changes > 0;
+}
+
+/** 1137: every device of the user is revoked (their password changed), and an approved code not yet collected is gone
+ * (its device is told `expired`). Runs inside db.users.update's transaction. */
+export function revokeUserDevices(userId: number | string): number {
+    flushPending(); // the rows keep each device's true last request
+    const revoked = getDb().prepare<[number, string], { id: string }>('UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL RETURNING id')
+        .all(Date.now(), String(userId));
+    for (const { id } of revoked) touches.delete(id);
+    getDb().prepare('DELETE FROM pairing_codes WHERE token IS NOT NULL AND device_id IN (SELECT id FROM devices WHERE user_id = ?)').run(String(userId));
+    return revoked.length;
 }
 
 /**

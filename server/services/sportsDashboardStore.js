@@ -71,7 +71,7 @@ function aliasesOf(id, competitors) {
     return [...out].map(a => [prefix, a]);
 }
 const hasConfirmed = (db) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sports_score_confirmed'").get();
-function createStore(db, { readOnly = false } = {}) {
+function createStore(db, { readOnly = false, onOff = null } = {}) {
     if (!readOnly) {
         initSchema(db);
         // Upgrade 0309 history once. A final's retention timestamp belongs to that observed
@@ -185,7 +185,9 @@ function createStore(db, { readOnly = false } = {}) {
         updatePref.run(String(userId), Number(next.avoidSpoilers), next.scoreDelaySeconds, next.revision);
         return next;
     });
-    result.ingestBatch = db.transaction(entries => {
+    const OFF = ['postponed', 'cancelled'];
+    const ingestAll = db.transaction(entries => {
+        let resumed = false; // a game that was off is on again
         for (const { game, observedAt: at } of entries) {
             if (!Number.isSafeInteger(at) || at < 0) throw new Error('Invalid score observation');
             const previous = previousStmt.get(game.id);
@@ -193,6 +195,7 @@ function createStore(db, { readOnly = false } = {}) {
             const old = latest(game.id);
             // Unknown/partial status cannot revive a completed or cancelled event.
             if (game.snapshot.state === 'unknown' && old && old.data.state !== 'unknown') continue;
+            if (old && OFF.includes(old.data.state) && !OFF.includes(game.snapshot.state)) resumed = true;
             const finishedAt = game.snapshot.state === 'finished'
                 ? previous?.finished_at ?? (old && old.data.state !== 'finished' ? at : null) : null;
             const { snapshot, ...metadata } = keptLogo(game, previous);
@@ -207,6 +210,7 @@ function createStore(db, { readOnly = false } = {}) {
             putCatalog.run(game.id, game.league, game.start, JSON.stringify(metadata), at, finishedAt);
             for (const [prefix, alias] of aliasesOf(game.id, game.competitors)) putAlias.run(prefix, alias, at);
         }
+        return resumed;
     });
     // #272 (D-1): a league's last complete scoreboard window (every day of it answered): the span it covers, its oldest
     // answer's time and the games it listed. What the guide's classifier reads as "ESPN checked and found..." (sportsFixtures
@@ -217,6 +221,12 @@ function createStore(db, { readOnly = false } = {}) {
     // `teams`: every team those answers name (sportsFixturesEspn.teamsFromScoreboard), a league's roster where ESPN's /teams
     // has none (cricket) or does not answer, as the fixture refresh used its own scoreboards' (sportsFixtures.refreshRoster).
     result.putCoverage = (league, { from, to, at, listed, teams = [] }) => putCoverage.run(league, from, to, at, JSON.stringify(listed), JSON.stringify(teams));
+    // `onOff({ resumed })`: called once a batch that says a game is postponed or cancelled, or on again, is written
+    result.ingestBatch = entries => {
+        const resumed = ingestAll(entries);
+        if (!onOff || !(resumed || entries.some(e => OFF.includes(e.game.snapshot.state)))) return;
+        try { onOff({ resumed }); } catch (err) { console.warn('[Sports] called-off games not passed to the recorder:', err.message); }
+    };
     result.ingest = (games, at) => result.ingestBatch(games.map(game => ({ game, observedAt: at })));
     // #212: cards that turned out not to be their league's (sportsDashboard's collector), with their history.
     const forgetHistory = db.prepare('DELETE FROM sports_score_history WHERE game_id=?');

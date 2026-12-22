@@ -537,7 +537,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:1236"
+        "public/js/components/VideoPlayer.js:1233"
       ]
     },
     {
@@ -548,7 +548,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:1949"
+        "public/js/components/VideoPlayer.js:1946"
       ]
     },
     {
@@ -559,7 +559,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:919"
+        "public/js/components/VideoPlayer.js:916"
       ]
     },
     {
@@ -570,7 +570,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:894"
+        "public/js/components/VideoPlayer.js:891"
       ]
     },
     {
@@ -581,7 +581,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:797"
+        "public/js/components/VideoPlayer.js:794"
       ]
     },
     {
@@ -1321,8 +1321,8 @@
       ],
       "sites": [
         "public/js/api.js:244",
-        "public/js/components/VideoPlayer.js:868",
-        "public/js/components/VideoPlayer.js:1072"
+        "public/js/components/VideoPlayer.js:865",
+        "public/js/components/VideoPlayer.js:1069"
       ]
     },
     {

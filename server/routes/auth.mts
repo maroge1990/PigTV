@@ -164,7 +164,7 @@ router.get('/users', auth.requireAuth, auth.requireAdmin, async (req, res) => {
 
         // Remove password hashes
         const users = allUsers.map(u => {
-            const { passwordHash, ...userWithoutPassword } = u;
+            const { passwordHash, sessionEpoch, ...userWithoutPassword } = u;
             return userWithoutPassword;
         });
 
@@ -210,7 +210,7 @@ router.post('/users', auth.requireAuth, auth.requireAdmin, async (req, res) => {
 });
 
 /**
- * Update a user (admin only)
+ * Update a user (admin only). A new password signs that user out everywhere (db.users.update).
  * PUT /api/auth/users/:id
  */
 router.put('/users/:id', auth.requireAuth, auth.requireAdmin, async (req, res) => {

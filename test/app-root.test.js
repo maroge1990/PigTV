@@ -116,7 +116,7 @@ test('the database stays at data/content.db when db/sqlite.mts moves', () => {
 });
 
 test('db.js keeps data/ when it moves', () => {
-    const seen = pathsTouched(() => loadMoved('db.js'));
+    const seen = pathsTouched(() => loadMoved('db.mts'));
     assert.ok(seen.includes(DATA), 'db.js ensures data/ exists');
     assertNotUnderMoved(seen);
 });

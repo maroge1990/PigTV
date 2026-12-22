@@ -165,11 +165,13 @@ test('a failed probe never hands its stderr (and so the stream URL) to the clien
         [`${STREAM}: Invalid data found when processing input\n`, /^This channel is not available right now/]
     ];
     const { probeCache } = load('services/streamProbe');
+    load('db/sqlite').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
+        VALUES (?, ?, 'pos_1', 'live', 'One', 'Sport', 1, 'sOne', ?)`).run(`${source.id}:pos_1`, source.id, STREAM);
     let i = 0;
     for (const [stderr, want] of cases) {
         probeCache.clear(); // earlier tests primed it; this one must really probe
         fakeProbe.locals.ffprobePath = fakeFfprobe(`ffprobe-${i++}`, stderr);
-        const r = await resolve({ url: STREAM });
+        const r = await resolve({ sourceId: source.id, channelId: 'pos_1' });
         assert.equal(r.status, 500);
         assert.match(r.body.error, want);
         assertShowable(r.body.error, stderr.trim());

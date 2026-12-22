@@ -70,8 +70,10 @@ export interface Source {
 /** A signed-in account's row. */
 export interface User {
   id: number; username: string; passwordHash: string | null; role: string; email?: string | null; createdAt?: string; updatedAt?: string;
+  /** Raised by a new password: a token issued under another epoch is refused (absent = 0). */
+  sessionEpoch?: number;
 }
-export type PublicUser = Omit<User, 'passwordHash'>;
+export type PublicUser = Omit<User, 'passwordHash' | 'sessionEpoch'>;
 type Id = number | string;
 interface DataRow { data: string }
 
@@ -383,7 +385,11 @@ export const settings = {
 
 // ------------------------------------------------------------------ users --
 
-const withoutHash = ({ passwordHash, ...rest }: User): PublicUser => rest;
+/** Late: loading it reads (and on a first start creates) the token-signing secret. */
+const deviceAuth = () => lazyRequire('./services/deviceAuth.mts') as typeof import('./services/deviceAuth.mts');
+
+/** A user as answered: no password hash, no sign-in epoch. */
+const withoutHash = ({ passwordHash, sessionEpoch, ...rest }: User): PublicUser => rest;
 
 // I-1 (#273): every authenticated request looks its user up, so that statement is prepared once
 // per database handle (a re-opened handle gets its own). Still a live read every time.
@@ -430,6 +436,10 @@ export const users = {
     });
   },
 
+  /**
+   * 1137: a new password signs the user out everywhere, in the same write: `sessionEpoch` (absent = 0) goes up, so every
+   * token issued before it is refused (auth.mts), and their paired devices are revoked.
+   */
   async update(id: Id, updates: Partial<User>): Promise<PublicUser> {
     const key = parseInt(id as string);
     return write((db) => {
@@ -440,7 +450,11 @@ export const users = {
           db.prepare('SELECT 1 FROM app_users WHERE username = ?').get(String(updates.username))) {
         throw refuse('Username already exists');
       }
-      const updated = { ...current, ...updates, id: current.id, updatedAt: new Date().toISOString() };
+      const updated: User = { ...current, ...updates, id: current.id, updatedAt: new Date().toISOString() };
+      if (updates.passwordHash) {
+        updated.sessionEpoch = (current.sessionEpoch || 0) + 1;
+        deviceAuth().revokeUserDevices(key);
+      }
       db.prepare('UPDATE app_users SET username = ?, data = ? WHERE id = ?')
         .run(String(updated.username), JSON.stringify(updated), key);
       // Return user without password hash
@@ -460,7 +474,7 @@ export const users = {
       }
       db.prepare('DELETE FROM app_users WHERE id = ?').run(key);
       // #300: their paired devices go too (rows and pending last-seen entries), so no token of theirs outlives them.
-      (lazyRequire('./services/deviceAuth.mts') as typeof import('./services/deviceAuth.mts')).removeUserDevices(key);
+      deviceAuth().removeUserDevices(key);
       return true;
     });
   },

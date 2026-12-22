@@ -146,13 +146,15 @@ async function scheduleFromProgram({
 
         // One schedule per programme - unless the caller says that one is not this programme's
         // (`exclude`: recordingRules, another episode's schedule in the same slot; 0269).
-        const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart);
+        // By the channel's identity: its list position may hold another channel's booking since a reorder (#377).
+        const stableId = channelIdentity(sourceId, channelItemId);
+        const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart, stableId);
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
         if (existing && !(exclude && exclude.has(existing.id))) return reused(linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
         // has stopped (a replacement made now would race the stop)
         const going = scheduledDb.findCancellingFor({ gameId: validGameId(gameId) ? gameId : null, start: programStart, end: programEnd,
-            sourceId, channelItemId: String(channelItemId), stableId: channelIdentity(sourceId, channelItemId) });
+            sourceId, channelItemId: String(channelItemId), stableId });
         if (going) throw refusal('cancelling', going, 'That recording is still being cancelled. Try again in a moment.');
 
         const created = scheduledDb.create({
@@ -162,7 +164,7 @@ async function scheduleFromProgram({
             channel_item_id: String(channelItemId),
             // What the schedule is FOR. Resolved now, while the playlist still says
             // where this channel is; by the time it records, the position may not.
-            channel_stable_id: channelIdentity(sourceId, channelItemId),
+            channel_stable_id: stableId,
             channel_name: channelName || null,
             channel_logo: channelLogo(channelLogoUrl),
             program_start: programStart,
@@ -360,7 +362,7 @@ function moveScheduled(id, target = {}, { settings = null } = {}) {
         const sameFeed = Number(row.source_id) === sourceId
             && (row.channel_stable_id ? row.channel_stable_id === identity : String(row.channel_item_id) === channelItemId);
         if (sameFeed && Number(row.program_start) === programStart) return { same: row };
-        const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart);
+        const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart, identity);
         if (there && there.id !== id) return { status: 409, error: `Something else is already set to record on ${there.channel_name || 'that channel'} at that time.` };
         // #347 (Codex sign-off): one game, one active schedule per airing, as POST /recordings/schedule: never moved onto an
         // airing another active schedule of the same game overlaps
@@ -509,6 +511,27 @@ async function cancelScheduled(id, { cancelOnly = false } = {}) {
         if (marked) scheduledDb.setCancelling(id, false);
     }
 }
+
+/**
+ * #377: a rule's booking, not started, whose game is off (recordingRules): cancelled, no longer the rule's, and every rule's
+ * hit on it cleared (no viewer cancelled it), so the new date is booked afresh. One transaction (Codex round 1): a
+ * restart between a cancel and its clean-up would leave it looking like a viewer's no to the game. -> whether it was
+ */
+function cancelOffBooking(id, ruleId) {
+    const row = getDb().transaction(() => {
+        const live = stillPending(id);
+        if (!live || live.rule_id !== ruleId) return null;
+        getDb().prepare("UPDATE scheduled_recordings SET status = 'cancelled', rule_id = NULL WHERE id = ?").run(id);
+        getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
+        getDb().prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(id);
+        return live;
+    })();
+    if (!row) return false;
+    coordinator.clearPrompt(id);
+    console.log(`[Recordings] Schedule #${id} "${row.title}" (${row.channel_name || '?'}): ${row.status} -> cancelled: rule #${ruleId}'s game is off`);
+    return true;
+}
+
 async function cancelMarked(id, schedule) {
 
     if (schedule.status === 'recording' && active.has(id)) {
@@ -723,6 +746,12 @@ function startStillWanted(schedule, owner) {
     // The stable identity too (Codex sign-off, high): a sync can hand A's pos_N to B, so a move to B can keep the item.
     if (movedFrom(now, schedule)) {
         console.log(`[Recordings] Schedule #${schedule.id}: moved while it got ready; started again from the new channel`);
+        return false;
+    }
+    // #377 (Codex round 1, high): its game was postponed while it got ready: cancelled here and now (round 2, high)
+    if (require('./recordingRules').offBooking(now)) {
+        try { cancelOffBooking(now.id, now.rule_id); } catch (err) { console.warn(`[Recordings] Schedule #${now.id} not cancelled:`, err.message); }
+        console.log(`[Recordings] Schedule #${schedule.id}: its game was called off while it got ready; not started`);
         return false;
     }
     // 0445 (Codex 0444 round 1, high): its start-early was cut while it got ready (editScheduled), so it is not due yet.
@@ -1436,6 +1465,10 @@ async function tick() {
     try {
         const now = Date.now();
 
+        // #377: a rule's booking of a game now postponed or cancelled goes first: never started at the old time, nor
+        // holding back a recording it clashes with
+        try { require('./recordingRules').checkOffGames(); } catch (err) { console.warn('[Recordings] Called-off games not checked:', err.message); }
+
         const due = scheduledDb.findDueToStart(now);
         // #12 (D-42): who wins each clash, once per tick (only when something is due).
         let outcome = null;
@@ -1666,6 +1699,7 @@ module.exports = {
     chooseScheduled,
     editScheduled,
     moveScheduled,
+    cancelOffBooking,
     listActive,
     withChannelLogo,
     withImage,
