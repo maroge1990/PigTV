@@ -308,7 +308,6 @@ async function followsStopped(userId: number | null | undefined, now = Date.now(
                 continue;
             }
             if (!db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id).changes) continue;
-            db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(s.id);
             // no viewer cancelled it: every team rule's hit on it goes, so one that wants the game again books it afresh
             db().prepare(`DELETE FROM recording_rule_hits WHERE schedule_id = ? AND rule_id IN (SELECT id FROM recording_rules WHERE kind = 'team')`).run(s.id);
             cancelled++;
@@ -601,7 +600,6 @@ function remove(id: number | string): { cancelled: number } | null {
     for (const s of pending) engine.cancelScheduled(s.id).catch(() => {});
     // Cancelled by deleting the rule, not by the viewer: no longer the rule's, so a later rule may record them.
     db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'cancelled')`).run(rule.id);
-    db().prepare('DELETE FROM schedule_rule_made WHERE rule_id = ? AND schedule_id NOT IN (SELECT id FROM scheduled_recordings WHERE rule_id = ?)').run(rule.id, rule.id);
     db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(rule.id);
     dropRule(rule);
     console.log(`[Rules] Rule #${rule.id} deleted; ${pending.length} upcoming schedule(s) cancelled`);
