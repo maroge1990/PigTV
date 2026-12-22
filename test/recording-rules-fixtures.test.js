@@ -245,7 +245,7 @@ test('not taken for a game: other teams, a women\'s side, a show, the same sides
     try {
         assert.deepEqual(await booking('EPL', [listing('Premier League: Everton v Arsenal', T, { league: 'EPL' }), listing('Premier League: Spurs v Arsenal [W]', T, { league: 'EPL' }),
             { ...listing('Premier League: Goal Rush', T, { league: 'EPL' }), kind: 'show' }, listing('Premier League: Tottenham v Arsenal', T + 24 * H, { league: 'EPL' })]), []);
-        assert.match(said.find(l => /\(EPL\)/.test(l)) || '', /3 listing\(s\) not recorded.*Everton v Arsenal/, 'and the log says so');
+        assert.match(said.find(l => /not recorded/.test(l)) || '', /: 3 listing\(s\) not recorded/, 'and the log says so');
         assert.deepEqual(await booking('AFL', [listing('AFL: Collingwood v Carlton', NOW + 2 * H)]), []);
     } finally { console.log = log; }
 });
@@ -367,6 +367,15 @@ test('a game that changes channel onto a slot booked for another game, or a chan
     assert.deepEqual([booked(r.id).map(s => s.id), hits()], [[first.id], before], 'the channel is gone');
     await rules.evaluate({ now: NOW });
     assert.deepEqual(booked(r.id).map(s => [s.channel_item_id, s.sport_game_id]), [['pos_2', AFL]], 'free again: moved');
+});
+
+test('what a rule leaves out is logged by rule, count and time', async () => {
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const r = every(), lines = [], start = NOW + 21 * H;
+    events = [listing('AFL: Sydney v Richmond', start)];
+    console.log = (...a) => lines.push(a.join(' '));
+    try { await rules.evaluate({ now: NOW }); await rules.evaluate({ now: NOW }); } finally { console.log = () => {}; }
+    assert.deepEqual(lines.filter(l => l.includes('not recorded')), [`[Rules] Rule #${r.id}: 1 listing(s) not recorded, no official game of their own, starting ${new Date(start).toISOString().slice(0, 16)}Z`]);
 });
 
 test('two teams meet twice: a booked game missing from the guide for a while never gives its booking to the other', async () => {

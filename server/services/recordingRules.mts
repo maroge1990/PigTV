@@ -712,8 +712,8 @@ function sayLeftOut(rule: Rule, events: SportEvent[]): void {
     const fresh = events.filter(ev => !leftOut.has(`${rule.id}|${ev.id}`));
     if (!fresh.length) return;
     for (const ev of fresh) leftOut.set(`${rule.id}|${ev.id}`, ev.start);
-    const some = fresh.slice(0, 10).map(ev => `"${ev.title}" ${new Date(ev.start).toISOString().slice(0, 16)}Z`).join('; ');
-    console.log(`[Rules] Rule #${rule.id} (${rule.match}): ${fresh.length} listing(s) not recorded, no official game of their own: ${some}${fresh.length > 10 ? '; ...' : ''}`);
+    const some = fresh.slice(0, 10).map(ev => `${new Date(ev.start).toISOString().slice(0, 16)}Z`).join(', ');
+    console.log(`[Rules] Rule #${rule.id}: ${fresh.length} listing(s) not recorded, no official game of their own, starting ${some}${fresh.length > 10 ? ', ...' : ''}`);
 }
 
 /**
