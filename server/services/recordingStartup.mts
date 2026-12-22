@@ -164,15 +164,18 @@ function reconcileJobsOnStartup(): Promise<void> {
     const oldPrepared = recordingsDb.findOldPreparedWithOriginal();
     const removals = (async () => {
         for (const rec of interrupted) {
-            if (!rec.file_path) continue;
-            const target = compressionTargetPath(rec.file_path);
-            for (const file of [target, `${target}.partial`]) {
+            const target = rec.file_path ? compressionTargetPath(rec.file_path) : null;
+            let cleared = true;
+            for (const file of target ? [target, `${target}.partial`] : []) {
                 try {
                     if (await shareFs.unlink(file)) console.warn(`[Recordings] Removed ${path.basename(file)}, left by an interrupted compression`);
                 } catch (err) {
-                    if ((err as ShareError).code === 'SHARE_UNRESPONSIVE') console.warn(`[Recordings] Could not remove ${path.basename(file)}, left by an interrupted compression: the recordings folder is not responding`);
+                    cleared = false; // still marked, so the next start tries again
+                    console.warn(`[Recordings] Could not remove ${path.basename(file)}, left by an interrupted compression: ` +
+                        ((err as ShareError).code === 'SHARE_UNRESPONSIVE' ? 'the recordings folder is not responding' : (err as ShareError).code || 'it failed'));
                 }
             }
+            if (cleared) recordingsDb.compressionCleared(rec.id);
         }
         // 0203: an MP4 made the old way (audio copied, never decode-checked) beside an .mkv that
         // still exists is made again; one whose .mkv is already gone can only be left as it is.

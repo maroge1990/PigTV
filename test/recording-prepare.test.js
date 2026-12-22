@@ -182,6 +182,23 @@ test('deleting a prepared recording removes the MP4 and any original that was ke
 
 // ---- restart ------------------------------------------------------------------
 
+// Codex round 1 on the Recording conversion (medium): the mark went before the file, so a share that was down at the first
+// start kept the leftover for good.
+test('a cut-short encode the share would not remove at one start is removed at the next', async () => {
+    const shareFs = load('services/shareFs.mts');
+    const r = makeRecording();
+    getDb().prepare("UPDATE recordings SET compress_status = 'running' WHERE id = ?").run(r.id);
+    for (const f of [r.compressed, `${r.compressed}.partial`]) fs.writeFileSync(f, 'cut short');
+    const real = shareFs.unlink;
+    replaceExport(shareFs, 'unlink', async () => { throw Object.assign(new Error('not responding'), { code: 'SHARE_UNRESPONSIVE' }); });
+    try { await engine._reconcileJobsOnStartup(); } finally { replaceExport(shareFs, 'unlink', real); }
+    assert.ok(fs.existsSync(r.compressed));
+    await engine._reconcileJobsOnStartup(); // the next start, the share back
+    for (const f of [r.compressed, `${r.compressed}.partial`]) assert.ok(!fs.existsSync(f), 'removed');
+    assert.equal(row(r.id).compress_status, null);
+    assert.ok(fs.existsSync(r.file), 'the recording itself stays');
+});
+
 test('on startup, interrupted jobs are requeued, a cut-short encode is cleared, and the library is queued', async () => {
     const compressing = makeRecording();
     const preparing = makeRecording();

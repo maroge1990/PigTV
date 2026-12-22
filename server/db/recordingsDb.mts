@@ -755,16 +755,21 @@ const recordings = {
 
     /**
      * After a restart nothing is preparing any more: what was mid-way goes back in the queue. Compression was removed
-     * (22 Dec 2026): a row an older version left waiting or mid-way is no longer waiting for anything. Returns the rows
-     * whose compression was cut short, so the caller can clear away what that encode left behind.
+     * (22 Dec 2026): a row an older version left waiting is no longer waiting for anything. Returns the rows whose
+     * compression was cut short: they stay 'running' until what that encode left behind is gone (compressionCleared).
      */
     requeueInterrupted(): RecordingRow[] {
         const db = getDb();
         initSchema();
         const compressing = db.prepare<unknown[], RecordingRow>(`SELECT * FROM recordings WHERE compress_status = 'running'`).all();
-        db.prepare(`UPDATE recordings SET compress_status = NULL WHERE compress_status IN ('pending', 'running')`).run();
+        db.prepare(`UPDATE recordings SET compress_status = NULL WHERE compress_status = 'pending'`).run();
         db.prepare(`UPDATE recordings SET native_status = 'pending' WHERE native_status = 'preparing'`).run();
         return compressing;
+    },
+
+    /** Nothing of a compression that was cut short is left on disk. */
+    compressionCleared(id: number): void {
+        getDb().prepare(`UPDATE recordings SET compress_status = NULL WHERE id = ? AND compress_status = 'running'`).run(id);
     },
 
     create(data: NewRecording): RecordingRow {
