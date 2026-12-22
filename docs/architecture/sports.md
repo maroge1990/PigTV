@@ -320,6 +320,9 @@ recorder's start, Search, the Guide's live marks and which listing is a replay (
 - A game an answer or a team's schedule leaves out stays as it was: rows go by age, 8 days after the end (at most 30 after the start: a Grand Slam runs over two weeks). So the table says which games there are,
   never that there is no other: whether a listing without a game may be dropped from Search is asked per listing of the collector's
   window alone (`sportsFixtures.covered`). A recording rule never books one, whatever has been read.
+- Coming up's All events lists them past the collector's days (`sportUpcoming.addSeason`, #544) by `seasonStore.coming`, which leaves
+  out a game the last reads of its answers (`sport_season_reads`; a feed's last good read) no longer name. The International groups'
+  nations rule judges there who is a nation by the stored games' sides too: cricket's roster is only who plays in the next three days.
 - `take()` is where a change is seen: one in the next 8 days is told to the recording rules once written and gives the event
   list another key (`revision`).
 - An upgrade fills it from the catalogue, as the oldest word. A catalogue row this build did not write (`sport_cards`: an

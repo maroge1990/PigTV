@@ -170,7 +170,7 @@ export function followMatchesFor(g: Followable,teams: FollowedTeams | null | und
     return out;
 }
 // #197: which motorsport series list each driver or rider (by personKey) in the catalogue's entry lists.
-function driversListed(catalog: GameMeta[]) {
+export function driversListed(catalog: Pick<GameMeta, 'league' | 'players'>[]) {
     const out=new Map<string, Set<string>>();
     for(const g of catalog) if(MOTOR.has(g.league) && Array.isArray(g.players)) for(const name of g.players) {
         const key=individual.personKey(name);

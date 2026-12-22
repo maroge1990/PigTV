@@ -30,6 +30,8 @@ export interface GameMeta {
     session?: string | null | undefined; circuit?: { name?: string | null | undefined; city?: string | null | undefined } | null | undefined;
     venue?: { name?: unknown; city?: unknown } | null | undefined; format?: string | null | undefined; stage?: string | null | undefined;
     competitionLogo?: string | null | undefined; competitors: Competitor[];
+    /** Cricket's groups and "Other cricket": the series' name (sportGroups.isTournament). */
+    competition?: string | null | undefined;
     players?: string[] | undefined; safePlayers?: string[] | undefined;
 }
 /** A game's observed state (the collector's snapshot): what a history row stores (with its final time). */
