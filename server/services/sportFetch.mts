@@ -28,10 +28,12 @@ const ALLOWED = Object.freeze({
     'site.web.api.espn.com': ['/apis/site/v2/sports/', '/apis/v2/sports/'],
     // the F1 page's event, circuit and competitor lookups
     'sports.core.api.espn.com': ['/v2/sports/racing/leagues/f1/'],
-    'aflapi.afl.com.au': ['/afl/v2/'],                 // AFLW
+    'aflapi.afl.com.au': ['/afl/v2/'],                 // AFLW, and the AFL's (#532)
     'mc.championdata.com': ['/data/'],                 // NRLW, Super Netball
     'api.motogp.pulselive.com': ['/motogp/v1/results/'], // MotoGP
-    'www.supercars.com': ['/calendar']                 // Supercars
+    'www.supercars.com': ['/calendar'],                // Supercars
+    'fixturedownload.com': ['/feed/json/'],            // #532: fixtureBackup.mts, while ESPN is out of reach
+    'statsapi.mlb.com': ['/api/v1/schedule']           // (the same)
 });
 const ESPN_HOSTS = new Set([requestPolicy.FIRST, requestPolicy.SECOND, 'sports.core.api.espn.com']);
 export type Raw = any; // an untrusted feed's JSON, checked where it is read

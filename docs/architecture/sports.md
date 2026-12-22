@@ -325,6 +325,16 @@ recorder's start, Search, the Guide's live marks and which listing is a replay (
 
 `fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for 24 hours, a critical one at 72 hours, and one when it is.
 
+**A second fixture list while ESPN is silent (`fixtureBackup.mts`, #532).** AFL (the league's feed), EPL, Championship, Champions
+League, Europa League, NFL, NBA (fixturedownload.com) and MLB (statsapi.mlb.com, ten days ahead: its terms bar bulk use), each once
+a day while a rule records from it, every six hours in an outage. It only moves a stored game (Mark, 23 Dec 2026): never adds,
+cancels or renames one.
+- A list can lag behind ESPN by days, so only a change it makes after ESPN's last word on the game counts, and only if both had
+  the game alike before. Each is paired with ESPN's game while ESPN still answers; a pair in doubt is left alone.
+- A wrong time would drop the game's real listing, so the guide must show both sides at the new time and not at the old.
+- `officialGames.correct` keeps the row's request number, so whatever ESPN says next wins.
+- Left out: cricket (cricket.com.au's terms bar it; the months above cover it), F1 (no two sides to confirm by), FA Cup (no free list).
+
 ## Live now dashboard (C-O)
 
 Retired in 1161: the opt-in route (`GET /api/sports/dashboard`) is gone and `sportsDashboard` is always false. The

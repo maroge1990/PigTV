@@ -155,6 +155,29 @@ function take(db: Db, facts: Fact[], now: number): News {
     })();
 }
 
+/** A game as stored, with what an answer must be newer than: `asked`, its start's request; `seenAt`, when anything newer was last said of it. */
+export interface Held { game: OfficialGame; asked: number; seenAt: number }
+const held = (db: Db, league: string): Held[] => db.prepare<[string], Row>('SELECT * FROM sport_games WHERE league = ? AND start IS NOT NULL AND data IS NOT NULL').all(league)
+    .map(r => ({ game: gameOf(r), asked: r.start_asked, seenAt: r.seen_at }));
+
+/**
+ * #532: another list's time for a game while its own fixtures are out of reach (fixtureBackup.mts), unless they have
+ * answered since (`asked` is no longer the row's). The row keeps its number and its age, so whatever they say next wins,
+ * even an answer to a request already on its way. null: nothing changed.
+ */
+function correct(db: Db, { id, asked, start }: { id: string; asked: number; start: number }, now: number): News | null {
+    return db.transaction((): News | null => {
+        const row = db.prepare<[string], Row>('SELECT * FROM sport_games WHERE id = ?').get(id);
+        if (!row || row.start === null || row.start_asked !== asked || isOff(row.state) || isPlayed(row.state)) return null;
+        const was = JSON.parse(row.was) as number[], moved = Math.abs(row.start - start) >= SAME_MS;
+        if (moved && row.settled && !was.some(w => Math.abs(w - row.start!) < WAS_MS)) was.push(row.start);
+        db.prepare('UPDATE sport_games SET start = ?, settled = 1, was = ? WHERE id = ?').run(start, JSON.stringify(was), id);
+        const near = Math.min(row.start, start) < now + NEAR_MS;
+        if (near) count(db, 'revision');
+        return { on: near, off: false, appeared: [] };
+    })();
+}
+
 let listener: ((news: News) => void) | null = null;
 /** `heard(news)`, once written: recordingRules acts on it then, not only at the recorder's next look (one listener). */
 function onChange(heard: ((news: News) => void) | null): void { listener = heard; }
@@ -218,4 +241,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { WAS_MS, getDb, game, stateOf, games, settledGames, isOff, undecided, revision, onChange, tell, take, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
+export { WAS_MS, getDb, game, stateOf, games, settledGames, isOff, undecided, revision, onChange, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
