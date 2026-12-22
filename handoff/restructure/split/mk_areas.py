@@ -33,7 +33,7 @@ X={
 "PlayerTuningUITests":(P,"the tuning card"),
 "RecordPageUITests":(R+S+G,"the Record page for a programme and for a game"),
 "RecordingsUITests":(R+S+P,"the Recordings pages, their game cards, the resume question"),
-"ReturnFromBackgroundUITests":(S+G,"the page kept behind the background"),
+"ReturnFromBackgroundUITests":(S+G+T,"the page kept behind the background"),
 "SearchGameRowUITests":(Q+S+R,"a game row in Search"),
 "SearchTabUITests":(Q+G+S+R,"results from the Guide, Sport and Recordings"),
 "SettingsSportPopUpsUITests":(T+S,"Settings › Sport pop-ups"),
@@ -54,7 +54,7 @@ X={
 "SportUpcomingPagedUITests":(S,"Upcoming's later pages"),
 "SportUpcomingUITests":(S+R,"Upcoming; a press records; Menu returns to the row"),
 "StagingF1UITests":(S,"F1 against the rig"),
-"StagingSportTVUITests":(S,"sport pages against the rig"),
+"StagingSportTVUITests":(S+T,"sport pages against the rig"),
 "TabPushUITests":(A,"every tab's page"),
 "TabSwitchUITests":(A,"every tab's page, timed"),
 "TouchColumnsUITests":(R+S+T,"column widths in Recordings, Sport and Settings"),
@@ -62,8 +62,10 @@ X={
 "TouchPlayerButtonsUITests":(P+R,"touch players, live and recording"),
 "UIFixtureTests":([],"the UI tests' own helper"),
 }
+SK=json.load(open("/tmp/an/skips.json"))
 SH={"PigShared":"the Top Shelf's data, in the extension too","PigBase":"shared looks, words and the server's models","PigState":"the app's state, which every screen reads","PigKit":"the root: tabs, pop-ups, links"}
 json.dump({"version":1,
-"about":"The split by area: which areas' behaviour each UI suite asserts, not merely runs through (Tools/test-impact.py --areas). A change in an area runs every suite that names it; a change in a shared area runs every suite. A new suite always runs until it is named here.",
+"about":"The split by area: which areas' behaviour each UI suite asserts, not merely runs through (Tools/test-impact.py --areas). A change in a file runs every suite that names its area or an area that uses something the file declares; a change in a shared area runs every suite. A new suite always runs until it is named here. skips: the suites that skip themselves whole on a device.",
 "shared":SH,"areas":sorted(A),
+"skips":{p:sorted(x for x in v if x in X) for p,v in SK.items()},
 "suites":{k:{"areas":v[0],"asserts":v[1]} for k,v in sorted(X.items())}},open(sys.argv[1],"w"),indent=1,ensure_ascii=False); open(sys.argv[1],"a").write("\n")

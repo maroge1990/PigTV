@@ -88,3 +88,13 @@ AppModel/BrowseModel -> GuideFixtures, BrowseModel->GuidePerf. The pop-up hosts 
   narrow; PigBase (38) and PigState (28) are why the rest are not.
 - Kept against Codex's advice: four-device screenshots for 1.23.0 (promised to Mark).
 - To add before 1.23.0: one Apple TV journey over the pop-up seam (edit a Record draft over Upcoming, Undo over the list).
+
+## After the independent Opus review (22 Dec 08:30Z, stands in for Codex; OPUS-REVIEW-*.md)
+- The split itself: nothing found that changes how the app behaves. One tool fix (sync-brand.sh), taken in 0409.
+- The area picker: two highs, both taken in 0409. A file now also counts for each area that uses it (`area_users`), and
+  ReturnFromBackgroundUITests names Settings. While it is proven, use `--areas --with-map` (the union). Codex looks at it second.
+- What it costs: replay of 160 past commits, safe picker: 88 narrow, median 61 of 104 suite runs, the same as the map. So choosing by area
+  saves no time by itself. The time comes from (1) the test thread's quick tests replacing suites, (2) fewer changes in PigBase and PigState
+  (66 of the 160: BrowseModel split, then PigBase by user), (3) no more recording of the map (about 3.7 h each time).
+- Not caught by the table's tests: 210 of 244 single entries can be removed without a test failing (it checks identifiers only).
+- iPad: no release tier runs its whole UI set; the full run before a TestFlight must include it (`mac-gate.sh changed` with every suite did for 784).

@@ -5,7 +5,8 @@ sys.dont_write_bytecode=True; R='/tmp/sp3'
 sp=importlib.util.spec_from_file_location('t',R+'/Tools/test-impact.py'); T=importlib.util.module_from_spec(sp); sp.loader.exec_module(T)
 g=lambda *a:subprocess.run(['git','-C','/tmp/swift',*a],capture_output=True,text=True).stdout
 table,pr=T.load_areas(T.DEFAULT_AREAS); assert table,pr
-M=T.load_map(T.DEFAULT_MAP); U=T.ui_suites(); EX=T.plan_skipped_suites(U); name=T.area_name(table)
+M=T.load_map(T.DEFAULT_MAP); U=T.ui_suites(); EX=T.plan_skipped_suites(U); _n=T.area_name(table,T.area_users(T.package_sources(),table['uses']))
+name=lambda x:(lambda k:[k] if isinstance(k,str) else k)(_n(x))
 item={}
 for p in glob.glob(R+'/PigKit/Sources/*/*.swift'):
     a=p.split('/')[-2]; f=os.path.basename(p)[:-6]
@@ -28,7 +29,7 @@ def raw(rng):
 def one(label,rng):
     r=raw(rng)
     if not any(x.startswith('PigKit/') for x in r): return
-    A=T.plan([name(x) for x in r],T.area_map(table,M),U,excluded=EX); B=T.plan(sorted(r),M,U,excluded=EX)
+    A=T.plan([k for x in r for k in name(x)],T.area_map(table),U,excluded=EX); B=T.plan(sorted(r),M,U,excluded=EX)
     n=lambda P:sum(len(P[p]['run']) for p in T.PLATFORMS)
     return label,n(A),n(B),'full' if A['tvos']['mode']=='full' else 'narrow',A['tvos']['reason'][:60],{(p,s) for p in T.PLATFORMS for s in set(B[p]['run'])-set(A[p]['run'])},r
 tot=sum(len(T.platform_suites(p,U,EX)) for p in T.PLATFORMS)
@@ -47,5 +48,5 @@ for r in rows:
         ar={x.split('/')[2] for x in r[6] if x.startswith('PigKit/')}
         for x in r[5]: by[x[1]]|=ar
 json=__import__('json'); json.dump({k:sorted(v) for k,v in by.items()},open('/tmp/split/omitted.json','w'),indent=0)
-print({a:sum(len(T.plan([name('PigKit/Sources/%s/x.swift'%a)],T.area_map(table,M),U,excluded=EX)[p]['run']) for p in T.PLATFORMS) for a in table['areas']})
+print({a:sum(len(T.plan(name('PigKit/Sources/%s/x.swift'%a),T.area_map(table),U,excluded=EX)[p]['run']) for p in T.PLATFORMS) for a in table['areas']})
 print(collections.Counter(tuple(sorted({x.split('/')[2] for x in r[6] if x.startswith('PigKit/')})) for r in rows if r[3]=='narrow').most_common(12))
