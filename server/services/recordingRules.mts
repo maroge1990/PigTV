@@ -607,7 +607,7 @@ function remove(id: number | string): { cancelled: number } | null {
     return { cancelled: pending.length };
 }
 
-// ---- what a rule would record ------------------------------------------------------------
+// ---- the pass ----------------------------------------------------------------------------
 
 let running: Promise<Made[]> | null = null;
 let lastRun = 0, retries = 0;
