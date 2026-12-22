@@ -317,7 +317,7 @@ router.get('/favourites', (req, res) => {
     try {
         const db = getDb();
         // Joined on the channel's identity, falling back to the stored item_id for
-        // rows that predate identities. GROUP BY that identity because 845 of this
+        // rows that predate identities. One row per identity because 845 of this
         // provider's 18 000 channels are listed in more than one category: without
         // it, favouriting one of them would show the same channel several times in
         // the favourites list. The row kept is the earliest in provider order, which
@@ -326,10 +326,11 @@ router.get('/favourites', (req, res) => {
             SELECT p.item_id, p.source_id, p.name, p.stream_icon, p.category_id, p.sort_order, p.data, p.stable_id,
                    n.number AS channel_number
             FROM favorites f
-            JOIN playlist_items p ON p.id IN (
-                SELECT id FROM playlist_items WHERE source_id = f.source_id AND type = 'live' AND stable_id = f.stable_id
+            JOIN playlist_items p ON p.id = (SELECT id FROM (
+                SELECT id, sort_order FROM playlist_items WHERE source_id = f.source_id AND type = 'live' AND stable_id = f.stable_id
                 UNION ALL
-                SELECT id FROM playlist_items WHERE f.stable_id IS NULL AND source_id = f.source_id AND type = 'live' AND item_id = f.item_id)
+                SELECT id, sort_order FROM playlist_items WHERE f.stable_id IS NULL AND source_id = f.source_id AND type = 'live' AND item_id = f.item_id
+            ) ORDER BY sort_order IS NULL, sort_order, id LIMIT 1)
             ${NUMBER_JOIN}
             WHERE f.user_id = ? AND f.item_type = 'channel' AND ${channelNumbers.PROVIDER_ON_SQL}
             GROUP BY COALESCE(p.stable_id, p.item_id), p.source_id
