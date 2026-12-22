@@ -25,5 +25,8 @@
 ],
 "PigTVTests/OnNowMenuChoiceTests.swift": [
 "SportUI"
+],
+"PigTVTests/WatchedToggleLayoutTests.swift": [
+"SportCore"
 ]
 }
