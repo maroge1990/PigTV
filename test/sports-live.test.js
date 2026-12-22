@@ -490,7 +490,7 @@ test('off season, a round or final only the guide\'s flag calls live is a game E
     const read = (title, fixtures = [], flags = FLAGS.LIVE) => { const a = airing(title, at, { league: 'AFL', flags }); classify.resolveLive([a], data(fixtures), at); return [a.kind, a.unlisted === true]; };
     assert.deepEqual(read('AFL : Round 23, Sydney v Richmond'), ['event', true]);
     assert.deepEqual(read('AFL : Grand Final, Sydney v Richmond'), ['event', true], 'a final moved is not lost');
-    assert.equal(read('AFL : Round 23, Sydney v Richmond', [], 0)[0], 'replay', 'no flag');
+    assert.deepEqual(read('AFL : Round 23, Sydney v Richmond', [], 0), ['replay', false], 'no flag: a repeat, listed as one');
     assert.deepEqual(read('AFL : Sydney v Richmond'), ['event', false], 'a practice match ESPN may not list');
     assert.deepEqual(read('AFL : Round 23, Sydney v Richmond', [{ start: at + 24 * H, end: null, teamsAliases: [cats, blues] }]), ['event', false], 'in season the live flag stands');
 });
@@ -530,6 +530,10 @@ test('a one-day match resumed on its reserve day is live while it is not finishe
     assert.equal(kind(null, FLAGS.LIVE), 'event');
     assert.equal(kind(null, 0), 'replay', 'the guide does not say it is live');
     assert.equal(kind(start + 8 * H, FLAGS.LIVE), 'replay', 'finished on its day');
+    assert.equal(kind(null, FLAGS.LIVE | FLAGS.PREVIOUSLY_SHOWN), 'replay', 'shown before, says the guide');
+    const evening = kindOf('Australia v New Zealand', start + 10 * H, 'Cricket', new Map([['Cricket', { fixtures: [cardFixture({ ...card, format: 'odi' }, null)],
+        teamsAliases: [], coverage: { from: start - 48 * H, to: at, at } }]]), start + 10 * H, FLAGS.LIVE);
+    assert.equal(evening, 'replay', 'the same evening: a repeat');
 });
 
 test('a club the roster and the fixture name differently is one team by its ESPN id', () => {

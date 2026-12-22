@@ -716,8 +716,8 @@ async function gameCandidates(rule: Rule, now: number, { games = null, events = 
     const game: Game | null = all.find(g => g.id === rule.game_id)!;
     if (!game || game.start <= now - 12 * 3600 * 1000) return [];
     // Codex round 1 on 1.4.3 (medium): a game the collector now says is postponed, cancelled or over is never scheduled,
-    // whatever listing the guide still carries for its old time
-    if (gameClosed(game.id)) return [];
+    // whatever listing the guide still carries for its old time (over: once a second answer says so, sportsFixtures.seenOver)
+    if (calledOff(game.id) || sportsFixtures.seenOver(game.id)) return [];
     // 0467 (0465 Codex round 1, high): joined against its league's whole catalogue (the matcher rejects ambiguous joins
     // and gives a listing to the nearest game only when it sees the others), then only this game is kept.
     const airings = events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events;
