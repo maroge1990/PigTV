@@ -1,4 +1,4 @@
-const { test, after } = require('node:test');
+const { test, after, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -17,7 +17,8 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 const transcodeSession = require(path.join(sandbox, 'server/services/transcodeSession.mts'));
 const ingest = require(path.join(sandbox, 'server/services/ingest.mts'));
-const { pacedServer, copySessionArgs, runFed, firstSegmentStarts } = require('./helpers/ingestJoin');
+const { until } = require('./helpers/wait');
+const { drivenServer, copySessionArgs, runFed, firstSegmentStarts } = require('./helpers/ingestJoin');
 
 after(() => {
     ingest.closeAll('test over');
@@ -27,7 +28,6 @@ after(() => {
 });
 
 const haveFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 /**
  * Join an 8 s H.264 + AAC feed (a key frame every 2 s exactly, no scene cuts) 3.0 s in - one second
@@ -45,22 +45,31 @@ async function joinedStarts(mux, port, { seconds = 8, gop = 50, joinMs = 3000 } 
         '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', ...mux, '-f', 'mpegts', source], { encoding: 'utf8' });
     assert.equal(made.status, 0, made.stderr);
 
-    ingest.tuning.reconnectMs = 1000; // the file ends: every reader ends soon after
-    const { server, base, started } = await pacedServer(source, SECONDS);
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const feed = await drivenServer(source, SECONDS, mock);
+    const { server } = feed;
     try {
-        const url = `${base}/feed.ts`;
+        const url = `${feed.base}/feed.ts`;
         const opener = await ingest.subscribe({ pool: port, url, userAgent: 'test', purpose: 'viewer' });
         opener.resume();
-        while (!started.get('/feed.ts') || Date.now() - started.get('/feed.ts') < joinMs) await sleep(20);
+        const running = [...ingest._registry.values()].find(i => !i.closed);
+        const taken = () => running.bytesIn >= feed.sent();
+        await feed.sendTo(joinMs, taken);
         const viewer = await ingest.subscribe({ pool: port, url, userAgent: 'test', purpose: 'viewer' });
         const outDir = fs.mkdtempSync(path.join(work, 'joined-'));
-        const stderr = await runFed(viewer, await copySessionArgs(transcodeSession, outDir), outDir);
+        const fed = runFed(viewer, await copySessionArgs(transcodeSession, outDir), outDir);
+        // The rest as fast as the session reads it: how fast it comes has no part in where its first segment starts.
+        await feed.sendTo(SECONDS * 1000, () => taken() && viewer.readableLength < 1024 * 1024);
+        await until(() => viewer.readableLength === 0, 'the session to have read it all');
+        ingest.closeAll('the feed is over');
+        const stderr = await fed;
         opener.leave();
         assert.ok(fs.existsSync(path.join(outDir, 'seg0000.m4s')), `a first segment was written\n${stderr}`);
         const starts = firstSegmentStarts(outDir);
         assert.ok(starts.audio !== null && starts.video !== null, `both streams in the first segment (audio ${starts.audio}, video ${starts.video})`);
         return { ...starts, stderr, backlog: viewer.backlogBytes };
     } finally {
+        mock.timers.reset();
         server.closeAllConnections?.();
         server.close();
         fs.rmSync(work, { recursive: true, force: true });

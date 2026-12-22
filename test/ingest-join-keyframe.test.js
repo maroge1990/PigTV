@@ -1,4 +1,4 @@
-const { test, before, after, afterEach } = require('node:test');
+const { test, before, after, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once } = require('node:events');
@@ -10,22 +10,25 @@ const { once } = require('node:events');
 // PAT, mid-GOP; 0578 at the PAT before the key frame, with whatever lay between them.
 const ingest = require('../server/services/ingest.mts');
 const ts = require('./helpers/fakeTs');
+const { until, sleep } = require('./helpers/wait');
 const T = ingest.tuning;
 const TUNING = { ...T };
 
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const GOP = 50; // 2 s at 25 frames a second
 const FRAME_MS = 40;
 
-// A live provider, one access unit every 40 ms from frame 0 (a key frame: a new connection starts on
+// A provider that sends when the test tells it to: `play` sends the next access units, moving the clock the feed reads
+// (Date) by 40 ms for each, so seconds of feed take milliseconds and a reader joins at exactly the frame a test chose. From
+// frame 0 (a key frame: a new connection starts on
 // one, as the real feed does); PAT + PMT before every 5th frame (every 7th on `/offbeat`, out of step
 // with the GOP). `/nopmt` sends no PMT.
-const feeds = new Map(); // path -> { frame }
+const feeds = new Map(); // path -> { frame, sent, send }: the next frame, the bytes sent so far
 let server, base;
 before(async () => {
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
     server = http.createServer((req, res) => {
         const path = req.url.split('?')[0];
-        const feed = { frame: 0 };
+        const feed = { frame: 0, sent: 0 };
         feeds.set(path, feed);
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
         const send = () => {
@@ -38,12 +41,13 @@ before(async () => {
             const more = sparse ? 400 : path === '/bigkey' ? (key ? 300 : 1) : 2;
             if (f % (path === '/offbeat' ? 7 : sparse ? 50 : 5) === 0) { parts.push(ts.pat()); if (path !== '/nopmt') parts.push(ts.pmt()); }
             parts.push(ts.videoFrame(f, { key, rai: true, more }), ts.audio());
-            res.write(Buffer.concat(parts));
+            const bytes = Buffer.concat(parts);
+            res.write(bytes);
+            feed.sent += bytes.length;
             feed.frame++;
         };
+        feed.send = send;
         send();
-        const timer = setInterval(() => { if (res.destroyed) return clearInterval(timer); send(); }, FRAME_MS);
-        res.on('close', () => clearInterval(timer));
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -52,18 +56,23 @@ before(async () => {
 afterEach(() => { ingest.closeAll('test over'); Object.assign(T, TUNING); });
 after(() => { server.closeAllConnections?.(); server.close(); });
 
-async function until(cond, label, ms = 15000) {
-    const end = Date.now() + ms;
-    while (Date.now() < end) { if (cond()) return; await sleep(10); }
-    assert.fail(`timed out waiting for: ${label}`);
+const running = () => [...ingest._registry.values()].find(i => !i.closed);
+/** Send the feed's next frames, one at a time, until `cond()` (looked at before each); every byte sent has reached the ingest. */
+async function play(path, cond, label) {
+    const feed = feeds.get(path);
+    for (let n = 0; !cond(); n++) {
+        assert.ok(n < 1000, `40 s of feed went by without: ${label}`);
+        mock.timers.setTime(Date.now() + FRAME_MS);
+        feed.send();
+        await until(() => running().bytesIn >= feed.sent, 'the frame to reach the ingest', 15000, 0);
+    }
 }
-/** Open the feed (the opener drains it) and wait until the provider is `phase` frames into a GOP, after `minFrame`. */
-async function openAndWait(path, { minFrame = GOP, phase = [20, 30] } = {}) {
+/** Open the feed (the opener drains it) and play it until the provider is `phase` frames into a GOP, after `minFrame`. */
+async function openAndWait(path, { minFrame = GOP, phase = 22 } = {}) {
     const opener = await ingest.subscribe({ pool: 'j', url: `${base}${path}`, purpose: 'viewer' });
     const first = [];
     opener.on('data', d => first.push(d));
-    await until(() => { const f = feeds.get(path)?.frame ?? 0; return f >= minFrame && f % GOP >= phase[0] && f % GOP <= phase[1]; }, 'mid-GOP');
-    await sleep(60); // the frame just sent reaches the ingest
+    await play(path, () => { const f = feeds.get(path).frame; return f >= minFrame && f % GOP === phase; }, 'mid-GOP');
     return { opener, openerBytes: () => Buffer.concat(first) };
 }
 /** What a new reader is handed at once (the backlog), as packets. */
@@ -103,7 +112,8 @@ test('PATs out of step with key frames: nothing of the feed from before the key 
         assert.equal(packets[first].frame % GOP, 0, `the first video packet is a key frame (frame ${packets[first].frame})`);
         const before = packets.slice(0, first).map(p => p.pid);
         assert.deepEqual(before, [0, ts.PMT_PID], `only the PAT and PMT come before it (pids ${before.join(',')})`);
-        await sleep(100);
+        const { frame } = feeds.get('/offbeat');
+        await play('/offbeat', () => feeds.get('/offbeat').frame === frame + 3, 'three more frames');
     }
 });
 
@@ -113,7 +123,7 @@ test('a key-frame backlog over the slow-reader limit takes the old join, so the 
     console.log = (...a) => { lines.push(a.join(' ')); };
     try {
         await openAndWait('/rai', { minFrame: GOP + 20 });
-        const keyJoin = await joinRaw('/rai'); // 20-30 frames into the GOP: about 20 KB from the key frame
+        const keyJoin = await joinRaw('/rai'); // 22 frames into the GOP: about 20 KB from the key frame
         const size = keyJoin.backlog.length;
         assert.equal(videoStarts(ts.readPackets(keyJoin.backlog))[0].frame % GOP, 0, 'the key-frame join');
         // A limit just under that backlog: 0578 handed it over anyway and ended the reader at once.
@@ -147,7 +157,7 @@ test('#309: a key-frame backlog over half the slow-reader limit but within it ge
         // still ended, once it is a whole limit behind beyond the backlog.
         const sub2 = await ingest.subscribe({ pool: 'j', url: `${base}/bigkey`, purpose: 'viewer' });
         const first = sub2.readableLength;
-        await until(() => sub2.endReason, 'the reader that never reads is ended', 15000);
+        await play('/bigkey', () => sub2.endReason, 'the reader that never reads is ended');
         assert.equal(sub2.endReason.reason, 'slow-consumer');
         assert.ok(sub2.bytesOut > first + T.slowBytes, `ended only past the backlog and a limit (${sub2.bytesOut} B out, backlog ${first} B)`);
         assert.ok(sub2.bytesOut <= first + T.slowBytes + 64 * 1024, `and soon after (${sub2.bytesOut} B out)`);
@@ -157,7 +167,7 @@ test('#309: a key-frame backlog over half the slow-reader limit but within it ge
 
 test('the join looks back no further than joinLookbackMs: an older key frame is not used and the joiner starts at the newest PAT, as before', async () => {
     T.joinLookbackMs = 1000;
-    await openAndWait('/rai', { phase: [35, 42] }); // the newest key frame is 1.4-1.7 s old
+    await openAndWait('/rai', { phase: 37 }); // the newest key frame is 1.5 s old
     let packets = await join('/rai');
     assert.equal(packets[0].pid, 0);
     assert.ok(packets.slice(1).every(p => p.pid !== 0), 'the newest PAT: no other PAT after it');
@@ -193,15 +203,15 @@ test('#309: a fallback backlog over the budget is not handed over (it would end 
     const log = console.log;
     console.log = (...a) => { lines.push(a.join(' ')); };
     try {
-        // 18-22 frames after a PAT (1.35-1.7 MB), over 1 s before the next one (every 50 frames).
-        await openAndWait('/sparse', { phase: [18, 22] });
+        // 20 frames after a PAT (1.5 MB), over 1 s before the next one (every 50 frames).
+        await openAndWait('/sparse', { phase: 20 });
         T.slowBytes = 1024 * 1024;
         const sub = await ingest.subscribe({ pool: 'j', url: `${base}/sparse`, purpose: 'viewer' });
         assert.equal(sub.endReason, null, `the reader is still subscribed (ended: ${JSON.stringify(sub.endReason)})`);
         assert.ok(sub.readableLength <= T.slowBytes / 2, `nothing over the budget was handed over (${sub.readableLength} B)`);
         const got = [];
         sub.on('data', d => got.push(d));
-        await until(() => Buffer.concat(got).length >= 188 * 4, 'the next PAT and what follows');
+        await play('/sparse', () => Buffer.concat(got).length >= 188 * 4, 'the next PAT and what follows');
         const packets = ts.readPackets(Buffer.concat(got));
         assert.deepEqual([packets[0].pid, packets[0].pusi, packets[1].pid], [0, true, ts.PMT_PID], 'it starts at a PAT, then the PMT');
         assert.equal(sub.endReason, null);
@@ -294,7 +304,7 @@ test('#309 review: a joiner\'s backlog is its own copy, so it does not keep the 
 test('#309 review: the opener\'s start-of-connection backlog has the same budget; over it, it joins like any other reader', async () => {
     // Opus review of #309, low 6: the opener was handed everything since the connection's first PAT
     // with no budget, so a slow start ended it as a slow consumer inside subscribe().
-    await openAndWait('/rai', { minFrame: 0, phase: [30, 40] }); // 1.2-1.6 s of feed, about 30 KB
+    await openAndWait('/rai', { minFrame: 0, phase: 32 }); // 1.3 s of feed, about 30 KB
     const feed = [...ingest._registry.values()].find(i => !i.closed);
     assert.equal(feed.bytes, feed.bytesIn, 'nothing has been dropped: an opener would start at the first PAT');
     T.slowBytes = 8 * 1024;
@@ -308,7 +318,7 @@ test('#309 review: the opener\'s start-of-connection backlog has the same budget
 test('the buffer keeps the look-back window even when bufferMs is shorter, and no more than that', async () => {
     T.bufferMs = 500;
     T.joinLookbackMs = 3000;
-    await openAndWait('/rai', { minFrame: 100, phase: [20, 30] }); // 4 s in
+    await openAndWait('/rai', { minFrame: 100, phase: 22 }); // nearly 5 s in
     const feed = [...ingest._registry.values()].find(i => !i.closed);
     const oldest = Date.now() - feed.chunks[0].at;
     assert.ok(oldest >= 2500, `it holds about the look-back (${oldest} ms)`);

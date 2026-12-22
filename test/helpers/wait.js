@@ -4,13 +4,16 @@
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-/** Resolve with the first truthy value of `cond()` (it may be async); fail naming `label` after `ms`, 15 s by default. */
+/**
+ * Resolve with the first truthy value of `cond()` (it may be async); fail naming `label` after `ms`, 15 s by default. Timed on
+ * the monotonic clock, so a test that mocks Date can use it.
+ */
 async function until(cond, label, ms = 15000, every = 5) {
-    const end = Date.now() + ms;
+    const end = performance.now() + ms;
     for (;;) {
         const value = await cond();
         if (value) return value;
-        if (Date.now() >= end) throw new Error(`timed out after ${ms} ms waiting for: ${label}`);
+        if (performance.now() >= end) throw new Error(`timed out after ${ms} ms waiting for: ${label}`);
         await sleep(every);
     }
 }

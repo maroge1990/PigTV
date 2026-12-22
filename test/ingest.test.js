@@ -113,7 +113,8 @@ test('a dropped connection is reconnected and the subscribers carry on', async (
 });
 
 test('a provider that cannot be had back: every subscriber ends with upstream-lost, the provider to blame', async () => {
-    T.reconnectMs = 1500;
+    T.reconnectMs = 400;
+    T.backoffMs = [50, 100, 200];
     const sub = await ingest.subscribe({ pool: 'p', url: `${base}/dead` });
     collect(sub);
     const [end] = await once(sub, 'ingest-end');
@@ -137,15 +138,17 @@ test('a subscriber that does not read is evicted; the others are not slowed', as
 });
 
 test('the last subscriber leaving lingers; a rejoin in time reuses the connection, then it closes', async () => {
-    T.lingerMs = 2000;
+    T.lingerMs = 60000;
     const first = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
     first.leave();
-    await sleep(200);
+    await sleep(50);
+    assert.equal(ingest.list().length, 1, 'still lingering');
     const again = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
     assert.equal(connections['/ts'], 1, 'rejoined within the linger');
+    T.lingerMs = 100; // from the next time it is left
+    await sleep(200);
+    assert.equal(ingest.list().length, 1, 'the rejoin stopped the first linger, and a reader keeps it open');
     again.leave();
-    await sleep(500);
-    assert.equal(ingest.list().length, 1, 'still lingering');
     await until(() => ingest.list().length === 0, 'closed after the linger');
 });
 
@@ -178,7 +181,7 @@ const settles = (promise) => promise.then(() => ({ ok: true }), (err) => ({ ok: 
 
 for (const [label, path] of [['headers and then nothing', '/headers'], ['two packets and then nothing', '/partial']]) {
     test(`I1: ${label} - the caller settles at the first-bytes deadline, refused for the provider, nothing left open`, async () => {
-        T.firstBytesMs = 1000;
+        T.firstBytesMs = 200;
         const started = Date.now();
         const result = await settles(ingest.subscribe({ pool: 'p', url: `${base}${path}`, purpose: 'probe' }));
         assert.equal(result.ok, false);
@@ -191,7 +194,8 @@ for (const [label, path] of [['headers and then nothing', '/headers'], ['two pac
 }
 
 test('I1: a reconnect that gets headers but no MPEG-TS gives up at the reconnect bound; subscribers end upstream-lost', async () => {
-    T.reconnectMs = 1500;
+    T.reconnectMs = 400;
+    T.backoffMs = [50, 100, 200];
     const sub = await ingest.subscribe({ pool: 'p', url: `${base}/reheaders` });
     collect(sub);
     const started = Date.now();

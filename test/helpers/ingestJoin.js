@@ -7,34 +7,40 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const { until } = require('./wait');
 
 /**
- * Serve `file` once per path at the pace of `seconds` of media (bytes spread evenly over 40 ms
- * ticks), then end; a second connection to a path is refused (the feed ended).
+ * Serve `file`, `seconds` of media, once per path; a second connection to a path is refused (the feed ended). It is sent
+ * when the test says so: `sendTo(ms, ready)` sends up to that far into the feed in 40 ms steps, moving `mock`'s Date with
+ * it (the clock the ingest reads) and waiting for `ready()` after each, then `end()` ends it. So a reader joins at exactly
+ * the point asked for, and nobody waits for the media to play.
  */
-async function pacedServer(file, seconds) {
+async function drivenServer(file, seconds, mock) {
     const data = fs.readFileSync(file);
-    const perTick = Math.ceil(data.length / (seconds * 1000 / 40));
+    const step = Math.ceil(data.length / (seconds * 1000 / 40));
+    let res = null, at = 0, sent = 0;
     const served = new Set();
-    const started = new Map(); // path -> when its first byte went out
-    const server = http.createServer((req, res) => {
-        if (served.has(req.url)) { res.writeHead(404); return res.end(); }
+    const send = () => { res.write(data.subarray(at, at + step)); at = Math.min(data.length, at + step); sent += 40; };
+    const server = http.createServer((req, answer) => {
+        if (served.has(req.url)) { answer.writeHead(404); return answer.end(); }
         served.add(req.url);
-        started.set(req.url, Date.now());
+        res = answer;
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
-        let at = 0;
-        const send = () => {
-            if (res.destroyed) return clearInterval(timer);
-            res.write(data.subarray(at, at + perTick));
-            at += perTick;
-            if (at >= data.length) { clearInterval(timer); res.end(); }
-        };
-        const timer = setInterval(send, 40);
         send();
-        res.on('close', () => clearInterval(timer));
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
-    return { server, base: `http://127.0.0.1:${server.address().port}`, started };
+    return {
+        server, base: `http://127.0.0.1:${server.address().port}`,
+        sent: () => at,
+        async sendTo(ms, ready) {
+            while (sent < ms && at < data.length) {
+                mock.timers.setTime(Date.now() + 40);
+                send();
+                await until(ready, 'the feed to be taken', 15000, 0);
+            }
+        },
+        end: () => res.end()
+    };
 }
 
 /** A copy session's arguments (fMP4 HLS, copy A/V), reading pipe:0 and writing into `outDir`. */
@@ -83,4 +89,4 @@ function firstSegmentStarts(outDir) {
     return { audio: first.audio ?? null, video: first.video ?? null };
 }
 
-module.exports = { pacedServer, copySessionArgs, runFed, firstSegmentStarts };
+module.exports = { drivenServer, copySessionArgs, runFed, firstSegmentStarts };
