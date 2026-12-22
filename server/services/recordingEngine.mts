@@ -42,14 +42,14 @@ import sharedIngest from './ingest.js'; // Wave 5: shared ingest (docs/SHARED-IN
 import { channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
     announceProviderFor, finiteAnswers } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
-    checkFastRead, closeCapture, exitHandled } from './recordingCapture.mts';
+    checkFastRead, closeCapture, exitHandled,
+    captureEndWhy, heldAgainst, dropFileTail, slatePart } from './recordingCapture.mts';
 import * as startup from './recordingStartup.mts';
 import { reconcileOnStartup, reconcileJobsOnStartup } from './recordingStartup.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as notify from './notify.mts';
 import * as recordingThumbs from './recordingThumbs.mts';
 import * as recordingRules from './recordingRules.mts';
-import feedPlaceholder from './feedPlaceholder.js';
 import * as recordingGuideEnd from './recordingGuideEnd.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import type { ShareError } from './shareFs.mts';
@@ -1070,71 +1070,6 @@ function currentStopTime(scheduleOrId: ScheduledRow | number): number {
 // outage at most once per backoffEveryMs), until its stop time
 // (continuePart ends it there); `resumes` only counts them for the log.
 // #260 (0499): how long an epoch must have run to be continued at once is failoverTuning.resumeAtOnceAfterMs (1 min).
-
-/** #260 (0499): why a capture ended, for the log: the feed's reason, the exit, ffmpeg's last line (redacted). */
-function captureEndWhy(entry: CaptureEntry, exitCode: number | null | undefined): string {
-    const parts: string[] = [];
-    if (entry.stalled) parts.push('no data');
-    if (entry.fastRead) parts.push(`the provider sent a file, not the live channel (${entry.fastRead.mediaSec} s of media in ${entry.fastRead.wallSec} s)`);
-    if (entry.feedLost?.reason) parts.push(`the shared feed ended: ${entry.feedLost.reason}`);
-    parts.push(exitCode === null || exitCode === undefined ? 'ffmpeg was stopped' : `ffmpeg exit ${exitCode}`);
-    const last = (entry.stderrTail || []).filter(l => l.trim()).slice(-1)[0];
-    if (last) parts.push(`"${stripUrls(last.trim(), [entry.inputUrl]).slice(0, 160)}"`);
-    return parts.join('; ');
-}
-
-/**
- * What a capture that ended early is held against (#304, #288, #324): 'channel' (quarantined on its provider only),
- * 'provider' (quarantined and counted toward the provider's breaker) or null. A stall on a channel's only provider and
- * a feed repeating the same clip (#324: one channel's feed, the provider is up) are the channel's alone.
- */
-function heldAgainst(entry: CaptureEntry, { failover, ranLong }: { failover: boolean; ranLong: boolean }): 'channel' | 'provider' | null {
-    // #332: the provider's placeholder is one channel's feed on a provider that is up, like a loop; so is its file (#333).
-    const repeating = entry.feedLost?.reason === 'repeating' || entry.feedLost?.reason === 'placeholder' || !!entry.fastRead;
-    if (failover && (repeating || (entry.route.oneProvider && entry.stalled))) return 'channel';
-    if (failover) return 'provider';
-    if (entry.route.multi && !ranLong) return 'channel';
-    return null;
-}
-
-/**
- * #333 (Codex high): a part read as the provider's placeholder file loses only the trailing run of segments each
- * measured on its own under feedPlaceholder.destructiveKbps (at most 250 kbps): the programme before the file always
- * stays, and a segment that cannot be measured, or is at a programme's rate, ends the run (fail closed). Every segment
- * in the run: the part is emptied like #332's (discardEpoch). True when nothing of the part is left.
- */
-function dropFileTail(entry: CaptureEntry): boolean {
-    const { trailing, total } = segments.trailingLowRate(entry.outputPath, feedPlaceholder.destructiveKbps());
-    const part = `#${entry.recordingId}: part ${entry.segmented.epoch}`;
-    if (trailing === 0) {
-        console.log(`[Recordings] ${part} read as a file, but no segment at its end is at the placeholder's rate; all of it is kept`);
-        return false;
-    }
-    if (trailing === total) {
-        if (!segments.discardEpoch(entry.recordingId, entry.outputPath)) return false;
-        console.log(`[Recordings] ${part} held only the provider's placeholder (a file); not kept`);
-        return true;
-    }
-    if (segments.trimEpoch(entry.outputPath, trailing)) {
-        console.log(`[Recordings] ${part}: its last ${trailing} of ${total} segments were the provider's placeholder (a file); the programme before them is kept`);
-    }
-    return false;
-}
-
-/**
- * #332 (Codex high): did this part record nothing but the provider's placeholder? Its feed ended as one with every
- * connection of the part in the placeholder's run, and its recorded rate is under feedPlaceholder.destructiveKbps (at most 250 kbps, whatever PIGTV_BLANK_KBPS says).
- */
-function slatePart(entry: CaptureEntry): boolean {
-    // #333 (Codex high): a part read as a file is not emptied whole here: its segments are judged one by one
-    // (fileTail in onCaptureExit).
-    if (entry.fastRead) return false;
-    if (entry.feedLost?.reason !== 'placeholder' || entry.feedLost.onlyPlaceholder !== true) return false;
-    // Codex sign-off (high): fail closed - only a finite measured rate deletes; one that could not be measured (no
-    // playlist, no duration, a stat error) keeps the part.
-    const kbps = segments.epochKbps(entry.outputPath);
-    return Number.isFinite(kbps) && kbps! < feedPlaceholder.destructiveKbps();
-}
 
 /**
  * R3: an epoch's ffmpeg has exited. Not asked for and before the end (#260, 0499: for any reason, with or without a
