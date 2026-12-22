@@ -113,6 +113,28 @@ test('the collector reports when each league was last read: never while ESPN fai
     c.stop();
 });
 
+// Codex on 4.4.0, round 1 (medium)
+test('one day, path or series list that answers never hides another that does not', async () => {
+    const day = (n) => new Date(T0 + n * 24 * H).toISOString().slice(0, 10).replaceAll('-', '');
+    let down = () => false, now = T0;
+    const last = {}, series = { scores: [{ leagues: [{ id: '777' }], events: [{ competitions: [{ id: '9', class: { internationalClassId: '1', generalClassCard: 'Test' } }] }] }] };
+    const c = dashboard.createCollector({ store: dashboard.store(), clock: () => now, enabled: () => true, leagues: () => new Set(['NBA', 'Cricket']), recordFeed: () => {}, followed: () => new Map(),
+        fetchJson: async (url) => { if (down(url)) throw new Error('down'); return url.includes('scorepanel') ? series : { events: [] }; },
+        busy: () => false, windowDemand: () => false, onReads: (m) => { for (const [l, at] of m) if (at !== null) last[l] = at; } });
+    const run = async (hours) => { for (const end = now + hours * H; now < end; now += 10 * 60e3) await c.refresh(); };
+    await run(1);
+    assert.ok(last.NBA >= T0 && last.Cricket >= T0, 'all answered');
+    const from = now;
+    down = (url) => url.includes('/nba/') ? url.includes(`dates=${day(2)}`) : url.includes('cricket/777/');
+    await run(12);
+    assert.ok(last.NBA <= from, 'one NBA day has not answered since');
+    assert.ok(last.Cricket <= from, 'nor a series, though the daily lists have');
+    down = () => false;
+    await run(3);
+    assert.ok(last.NBA > from + 12 * H && last.Cricket > from + 12 * H, 'and back');
+    c.stop();
+});
+
 test('a league never answered: not counted as read, and the notice says rules go by the guide', async () => {
     rule('NBA');
     const read = (at = T0 + 2 * H) => load('services/sportsFixtures.mts').covered()('NBA', at);

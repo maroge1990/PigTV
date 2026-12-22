@@ -1177,15 +1177,17 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
         await lookAhead();
         // #223: a followed team with nothing ahead: its own next game, from its schedule
         await teamsAhead();
-        // #458: when each league's days ahead were last answered; a cricket group's by the daily series lists
+        // #458: when all of each league's days ahead were last answered: its oldest answer, and none (null) while one is
+        // missing, so a day or a path that answers never hides one that does not (Codex on 4.4.0). A cricket group needs the
+        // daily series lists and its series' own days.
         const reads = new Map<string, number | null>([...wanted].map(league => [league, null]));
-        const readOf = (league: string, urls: string[]) => {
-            const at = Math.max(...urls.map(url => cache.get(url)?.data?.observedAt ?? -Infinity));
+        const panels = days.slice(1).map(date => `${espn.BASE}cricket/scorepanel?dates=${date}`);
+        for (const league of wanted) {
+            const urls = jobs.filter(j => j.league === league && (j.date === 'current' || j.date > days[0]!)).map(j => j.url)
+                .concat(CRICKET_GROUPS.includes(league) || league === OTHER_CRICKET ? panels : []);
+            const at = Math.min(...urls.map(url => cache.get(url)?.data?.observedAt ?? -Infinity));
             if (Number.isFinite(at)) reads.set(league, at);
-        };
-        for (const league of wanted) readOf(league, CRICKET_GROUPS.includes(league) || league === OTHER_CRICKET
-            ? days.slice(1).map(date => `${espn.BASE}cricket/scorepanel?dates=${date}`)
-            : jobs.filter(j => j.league === league && (j.date === 'current' || j.date > days[0]!)).map(j => j.url));
+        }
         // #196 (D-41): the leagues ESPN does not cover, from their own feeds (sportFeeds.mts keeps each answer a while).
         for (const league of wanted) {
             if (!feeds.has(league) || stopped) continue;
