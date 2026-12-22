@@ -56,6 +56,8 @@ import * as sportPagePrefs from './sportPagePrefs.mts';
 import * as eventChannels from './eventChannels.mts';
 import * as epgLogoFallback from './epgLogoFallback.mts';
 import * as logoCache from './logoCache.mts';
+import * as sportCards from './sportCards.mts';
+import * as gameJoin from './gameJoin.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as fixtureListings from './fixtureListings.mts';
 import * as sportIndividual from './sportIndividual.mts';
@@ -1235,7 +1237,7 @@ function scoreDelayOf(userId: UserId): number | null {
 }
 
 const ONGOING = new Set<string | undefined>(['live', 'break', 'suspended']);
-const FRESH_ALLOWANCE_MS = 120000; // sportsDashboard.buildDashboard's
+const FRESH_ALLOWANCE_MS = 120000; // sportCards.buildDashboard's
 const GAME_SPAN_MS = 5 * 24 * HOUR_MS; // a Test's five days: a game started earlier is not looked for
 /**
  * #297 item 3: C-I is built from the guide, so a game left /events when its guide slot ended although it was still being
@@ -1244,7 +1246,7 @@ const GAME_SPAN_MS = 5 * 24 * HOUR_MS; // a Test's five days: a game started ear
  * ongoing for this account as the front page reads it (live, a break or suspended; this account's score delay; fresh by
  * the front's rule, a tournament's break for BREAK_POLL longer): `live`, its `end` and each of its channels' `end`
  * rolled on to the minute + OVERRUN_STEP (sportOverrun.overrunEnd), its channels those of the slots it was in. The game
- * is joined as the front joins it (sportsDashboard.matchBroadcasts over the league's games of the last five days, so an
+ * is joined as the front joins it (gameJoin.matchBroadcasts over the league's games of the last five days, so an
  * airing that fits two games joins neither); a game that still has an airing on now is not listed twice.
  * -> Map(event -> its projected end) for `minute`, kept on the build per (minute, delay). Never throws.
  */
@@ -1269,11 +1271,11 @@ function overrunning(built: Built, minute: number, delay: number | null | undefi
             try { seen = store.delayed(g.id, minute, delay); } catch { return false; }
             const state = seen?.data?.state;
             if (!ONGOING.has(state)) return false;
-            const allowance = individual.has(g.league) && state === 'break' ? dashboard.BREAK_POLL + FRESH_ALLOWANCE_MS : FRESH_ALLOWANCE_MS;
+            const allowance = individual.has(g.league) && state === 'break' ? sportCards.BREAK_POLL + FRESH_ALLOWANCE_MS : FRESH_ALLOWANCE_MS;
             return minute - seen!.observedAt <= delay * 1000 + allowance;
         }).map(g => g.id));
         if (!ongoing.size) return out;
-        const joined = dashboard.matchForPages(games, [...ended, ...current]);
+        const joined = gameJoin.matchForPages(games, [...ended, ...current]);
         const end = overrunEnd(minute, true, minute);
         for (const id of ongoing) {
             const airings = joined.get(id) || [];

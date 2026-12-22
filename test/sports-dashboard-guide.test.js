@@ -2,7 +2,7 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
-const { buildDashboard } = require('../server/services/sportsDashboard.mts');
+const { buildDashboard } = require('../server/services/sportCards.mts');
 const db = new Database(':memory:'), store = createStore(db);
 after(() => db.close());
 const H = 3600000, now = Date.parse('2026-10-29T01:00Z');

@@ -23,7 +23,7 @@ const db = load('db.mts');
 const auth = load('auth.mts');
 const sqlite = load('db/sqlite.mts');
 const sportsEvents = load('services/sportsEvents.mts');
-const dashboard = load('services/sportsDashboard.mts');
+const dashboard = load('services/sportsDashboard.mts'), sportCards = load('services/sportCards.mts');
 const prefs = load('services/sportPagePrefs.mts');
 const teamIds = load('services/sportTeamIds.mts');
 const { scheduled, initSchema } = load('db/recordingsDb.mts');
@@ -267,7 +267,7 @@ test('GET /names/search: people after teams, capped at 40; tennis players withhe
     const p = await call('GET', '/api/sports/names/search?q=zverev');
     assert.deepEqual(p.body.results.map(x => [x.name, x.kind]), [['Alexander Zverev', 'person']]);
     // the same spoiler rule as /names: who a tennis card lists is only what was known before any result (playersFor)
-    const withheld = dashboard.playersFor(t1, true) || [];
+    const withheld = sportCards.playersFor(t1, true) || [];
     const shown = (await call('GET', '/api/sports/names/search?q=sinner')).body.results.map(x => x.name);
     for (const n of shown) assert.ok(t1.competitors.some(c => c.name === n) || withheld.includes(n), 'never a name /names would withhold');
 });

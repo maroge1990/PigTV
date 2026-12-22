@@ -31,6 +31,7 @@ import * as overrun from './sportOverrun.mts';
 import { floorOf, stopOf, recordingWindow } from './recordingWindow.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as individual from './sportIndividual.mts';
+import * as gameJoin from './gameJoin.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import type { Db } from '../db/types.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
@@ -147,7 +148,7 @@ function gameFor(schedule: ScheduledRow | null | undefined, catalog: Game[] | nu
         && !SESSION_LEAGUES.has(g.league) && Number.isFinite(g.start) && Math.abs(g.start - schedule.program_start) <= JOIN_WINDOW_MS
         && (!league || g.league === league));
     if (!near.length) return null;
-    const { matchBroadcasts } = sportsDashboard;
+    const { matchBroadcasts } = gameJoin;
     const hits: Set<string> = new Set();
     for (const league of new Set(near.map(g => g.league))) {
         const airing = { id: `schedule:${schedule.id}`, kind: 'event', league, title: schedule.title,

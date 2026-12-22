@@ -41,7 +41,7 @@ const id: (v: unknown) => string | null = v => /^(?:[A-Za-z0-9_-]{1,80})$/.test(
  */
 const cardId = (source: string | null | undefined, competitionId: unknown) => (source && id(competitionId) ? `espn:${source}:${id(competitionId)}` : null);
 const number: (v: unknown) => number | undefined = v => Number.isFinite(v) && (v as number) >= 0 ? v as number : undefined;
-// A team's names as the dashboard's game↔guide join reads them (sportsDashboard.matchBroadcasts); a bare location is
+// A team's names as the dashboard's game↔guide join reads them (gameJoin.matchBroadcasts); a bare location is
 // not a name unless it is the display name. 0388: also the league page's join (sportPageLeague.mts).
 const teamAliases: (team: Raw) => string[] = team => [...new Set(['displayName','shortDisplayName','name','abbreviation'].map(k => text(team?.[k])).filter(a => a && (a.toLowerCase() !== text(team?.location).toLowerCase() || a === text(team?.displayName))))];
 function logo(v: Raw) {
@@ -185,7 +185,7 @@ function normalize(json: Raw, league: string, source: string): CollectorGame[] {
                 }
             }
             // #197: an F1 session's entry list by name (never its order: a result), what a followed driver is found by
-            // (sportsDashboard.followMatchesFor)
+            // (sportCards.followMatchesFor)
             const players = league === 'F1' ? [...new Set(raw.map(t => text(t?.athlete?.displayName, 80)).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b)) : [];
             // #272 (D-1): what the guide's live/replay classifier reads of a game (sportsFixtures.snapshot), which the card's
             // own fields leave out: ESPN's end as given (a cricket match's days, an F1 weekend's end), each side's town and an F1

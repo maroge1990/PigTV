@@ -921,8 +921,8 @@ function f1OtherPlace(grandPrix: string | null | undefined, title: unknown, seas
     return !placeJoin('F1', at(grandPrix), location) && season.some(race => placeJoin('F1', at(race), location));
 }
 /**
- * #377 (Codex round 11): THE session join's place test (sportsDashboard.sameGame, and the F1 season guard through
- * sportsDashboard.placeJoinTitles): both sides name a place once cleaned (F1: sponsors dropped), and samePlace joins them.
+ * #377 (Codex round 11): THE session join's place test (gameJoin.sameGame, and the F1 season guard through
+ * gameJoin.placeJoinTitles): both sides name a place once cleaned (F1: sponsors dropped), and samePlace joins them.
  */
 function placeJoin(league: string, a: string[], b: string[]): boolean {
     const clean = league === 'F1' ? f1PlaceWords : placeWords;
@@ -1049,7 +1049,7 @@ function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerd
  */
 /**
  * #377 (1041): an ESPN fixture of exactly these two teams (fixtureTeamsExact) that an airing from start to end covers live:
- * starting from 90 minutes before kick-off (sportsDashboard.sameGame's own limit) to a quarter of an hour after it, and
+ * starting from 90 minutes before kick-off (gameJoin.sameGame's own limit) to a quarter of an hour after it, and
  * still on at kick-off. Null when none.
  */
 const FIXTURE_LEAD_MS = 90 * 60000;

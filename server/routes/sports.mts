@@ -35,6 +35,7 @@ import type { EventChannel } from '../services/sportsEvents.mts';
 import type { Follows } from '../services/sportPagePrefs.mts';
 import * as sportsEvents from '../services/sportsEvents.mts';
 import * as channelNumbers from '../services/channelNumbers.mts';
+import * as sportCards from '../services/sportCards.mts';
 import * as dashboard from '../services/sportsDashboard.mts';
 import * as auth from '../auth.mts';
 import * as logoCache from '../services/logoCache.mts';
@@ -393,7 +394,7 @@ router.get('/names', async (req, res) => {
             } catch (err: any) { console.warn('[Sports] F1 grid for the names:', err.message); }
         }
         // 0999 (Codex round 2 on 0998, M2): with results withheld from this account (spoilers hidden or a score delay) a
-        // tennis card adds only the names known before any result (sportsDashboard.playersFor: its `safePlayers`), never
+        // tennis card adds only the names known before any result (sportCards.playersFor: its `safePlayers`), never
         // who is still in the draw
         let spoilerFree = true;
         try { spoilerFree = sportPagePrefs.follows(req.user!.id).spoilerFree === true; } catch { spoilerFree = true; }
@@ -401,7 +402,7 @@ router.get('/names', async (req, res) => {
         for (const g of dashboard.store().catalog()) {
             if (g.league !== league) continue;
             for (const c of g.competitors || []) if (c.name) names.add(c.name);
-            for (const p of dashboard.playersFor(g, withheld) || []) names.add(p);
+            for (const p of sportCards.playersFor(g, withheld) || []) names.add(p);
         }
         res.json({ league, kind: catalog.followsOf(sport), names: [...names].filter(n => n && n !== 'TBD').sort((a, b) => a.localeCompare(b)).slice(0, 2000) });
     } catch (err: any) {
@@ -478,7 +479,7 @@ router.get('/names/search', async (req, res) => {
                 if (espnGame && dropped.has(`${g.league}\n${c.id}\n${personKey(String(c.name))}`)) continue;
                 add(g.league, c.name, espnGame ? c.id : null, c.logo, Array.isArray(c.aliases) ? c.aliases : []);
             }
-            for (const p of dashboard.playersFor(g, withheld) || []) add(g.league, p, null, null);
+            for (const p of sportCards.playersFor(g, withheld) || []) add(g.league, p, null, null);
         }
         const order = new Map(leagues.map((l, i) => [l, i]));
         const results = [...found.values()].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'team' ? -1 : 1)

@@ -12,7 +12,7 @@
  *   IndyCar, NASCAR  by date, one card per race, RACE_LENGTH long
  *
  * A card's `players` are the names in its draw, field, card or entry list, what a followed player, fighter or driver is
- * found by (sportsDashboard.followMatchesFor); they never reach a client. Tennis and golf ask for this week's events
+ * found by (sportCards.followMatchesFor); they never reach a client. Tennis and golf ask for this week's events
  * (no date): a tournament spans days, and its feed is large (a Grand Slam's is ~1.9 MB), so MAX_BYTES is its own.
  */
 export interface LeagueSpec { path: string; kind: 'tennis' | 'golf' | 'fight' | 'race'; major?: boolean; dated?: boolean }
@@ -90,7 +90,7 @@ function playersOf(competitions: Raw[]) {
 /**
  * #377 (Codex round 1 on 0997): while results are withheld (a score delay, spoilers hidden) a tennis name is shown, or a
  * follow matched by it, only when it was known before any result of the event. The one rule, for the events page
- * (sportPageEvents) and the front page's follows (sportsDashboard, through a card's `safePlayers`):
+ * (sportPageEvents) and the front page's follows (sportCards, through a card's `safePlayers`):
  *  - a round is an opening round by ESPN's round id (1 the main draw's first, 11 qualifying's first); by its name only
  *    when there is no id ("Round 1", "1st Round", "First Round", "Qualifying 1st Round", "Round Robin"); an id and a
  *    name that disagree (an opening id with a later round's name, or the reverse) are not an opening round (fail closed);

@@ -1,4 +1,4 @@
-// #296: the shared game↔guide join (sportsDashboard.matchBroadcasts, used by the Sport front page, the League pages, the
+// #296: the shared game↔guide join (gameJoin.matchBroadcasts, used by the Sport front page, the League pages, the
 // recording rules and a recording's game link) found no channel for a game whose guide title is only in another language
 // ("Packers de Green Bay c. Bears de Chicago", as RDS lists a game), where the NFL page's own matcher did. The shared join
 // now also accepts a title naming both teams by a nickname of theirs. Since Mark's decision of 22 Dec (both teams named, on
@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const espn = require('../server/services/sportsScoresEspn.mts');
 const nfl = require('../server/services/sportPageNFL.mts');
-const { matchBroadcasts } = require('../server/services/sportsDashboard.mts');
+const { matchBroadcasts } = require('../server/services/gameJoin.mts');
 
 const M = 60000;
 // The NFL fixtures' 28 games (weeks 7 and 8), read by both: the collector's catalogue for the shared join, the NFL page's

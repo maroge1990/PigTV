@@ -17,7 +17,7 @@
  * one is entirely over, the next (ESPN's calendar names them). Elsewhere games are grouped by the server's local day:
  * the day with games before the current one, the current one (today, or the next day with games) and, once it is
  * over, the next. Channels are joined per request with the dashboard's conservative game↔guide join
- * (sportsDashboard.matchBroadcasts), never kept with the page.
+ * (gameJoin.matchBroadcasts), never kept with the page.
  */
 import { createPageCache } from './sportPageCache.mts';
 import * as espn from './sportsFixturesEspn.mts';
@@ -28,8 +28,8 @@ import { espnState, edgeKey } from './espnState.mts';
 import { period as periodOf, stateOf as periodState, countsOf, strip as stripWindow, NO_COUNTS } from './sportPeriods.mts';
 import * as sportCatalog from './sportCatalog.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
-import * as sportsDashboard from './sportsDashboard.mts';
-import type { GuideChannel, GuideEvent, JoinCandidate } from './sportsDashboard.mts';
+import * as gameJoin from './gameJoin.mts';
+import type { GuideChannel, GuideEvent, JoinCandidate } from './gameJoin.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
 import * as sportGroups from './sportGroups.mts';
 import * as sportPageState from './sportPageState.mts';
@@ -608,7 +608,7 @@ function followingOf(teams: Record<string, Team | undefined> | null | undefined,
 }
 
 /**
- * C-I channels for each game, by the dashboard's join (sportsDashboard.matchBroadcasts: both teams named, start within
+ * C-I channels for each game, by the dashboard's join (gameJoin.matchBroadcasts: both teams named, start within
  * 90 min; an airing that fits two games joins neither). Best channels first, as C-I orders them; #191's overrun rule
  * with the page's `updatedAt` as observedAt. The NFL, Cricket and F1 pages' too (Mark, 22 Dec: one rule on every page),
  * which pass `known` (matchBroadcasts') and `airs`, whether a joined event's channel is for the time the page shows.
@@ -616,7 +616,7 @@ function followingOf(teams: Record<string, Team | undefined> | null | undefined,
 function channelsForGames<G extends JoinCandidate & { status?: string }>(joinGames: G[], events: Raw[] | null | undefined, { now, observedAt, known, airs = () => true }: {
     now?: number | undefined; observedAt?: number | undefined; known?: JoinCandidate[]; airs?: (game: G, event: GuideEvent, channel: GuideChannel) => boolean;
 } = {}) {
-    const { matchForPages } = sportsDashboard;
+    const { matchForPages } = gameJoin;
     const out = new Map<string, Raw[]>();
     const matched = matchForPages(joinGames, (events || []) as GuideEvent[], undefined, undefined, undefined, known);
     for (const g of joinGames) {

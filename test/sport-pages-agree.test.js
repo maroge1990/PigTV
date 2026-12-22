@@ -18,7 +18,7 @@ process.env.TZ = 'UTC';
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite.mts');
-const dashboard = load('services/sportsDashboard.mts');
+const dashboard = load('services/sportsDashboard.mts'), sportCards = load('services/sportCards.mts');
 const requestPolicy = load('services/espnRequestPolicy.mts');
 const { scriptedGame, scoreboard } = require('../scripts/fake-scores');
 /** What the page routes hand a page for this account (sportPageState, from 0557), or nothing before it existed. */
@@ -35,9 +35,9 @@ const K = Date.parse('2026-11-04T09:00:00Z');
 const C_T = { scheduled: 'scheduled', live: 'live', break: 'break', finished: 'done', postponed: 'postponed', cancelled: 'cancelled' };
 const ACCOUNTS = { delayed: 1, instant: 2 };
 
-/** The front's card for the game (sportsDashboard.buildDashboard with the front page's options, as its worker runs it). */
+/** The front's card for the game (sportCards.buildDashboard with the front page's options, as its worker runs it). */
 function frontCard(league, cardId, userId, now, spoilerFree) {
-    const r = dashboard.buildDashboard(dashboard.store(), { now, userId, leagues: new Set([league]), timezone: 'UTC', keepFinishedToday: true,
+    const r = sportCards.buildDashboard(dashboard.store(), { now, userId, leagues: new Set([league]), timezone: 'UTC', keepFinishedToday: true,
         teams: null, spoilerFree, channelTimes: true, upcomingHours: 72, guideCards: false });
     return r.games.find(g => g.id === cardId);
 }

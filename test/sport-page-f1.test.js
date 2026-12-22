@@ -251,7 +251,7 @@ test('the season guard never drifts from the guide join: the built calendar agai
     assert.equal(calendar.length, 25);
     assert.ok(calendar.some(c => c.title === 'MSC Cruises Barcelona-Catalunya Grand Prix' && c.name === 'Barcelona-Catalunya Grand Prix'), 'ESPN\'s own title kept');
     const { f1TitleFits } = require('../server/services/sportDue.mts');
-    const { matchBroadcasts } = require('../server/services/sportsDashboard.mts');
+    const { matchBroadcasts } = require('../server/services/gameJoin.mts');
     const C = require('../server/services/sportsClassify.mts');
     const titles = [...calendar.flatMap(c => [c.title, c.name, `${C.parseTitle(c.name).location.join(' ')} GP`]),
         'Brazil Grand Prix', 'Interlagos GP', 'Barcelona GP', 'MSC Cruises Barcelona GP', 'Catalunya Grand Prix', 'Melbourne GP',

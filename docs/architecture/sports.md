@@ -368,7 +368,7 @@ per-account revision settings and revalidated actions. Required Apple gates/revi
    the NFL page passes every team it knows, so a title naming a team on a bye joins no game; Cricket passes each
    match's own league, so a women's match never takes the men's programme, and keeps only the airings of the day it shows (the join takes a Test's every day). F1 has no two sides, so its page
    matches by session name and airing time, and refuses a title naming another Grand Prix's place (`sportsClassify.f1OtherPlace`: a place list and the season's
-   calendar). The pages' guide joins (`sportsDashboard.matchForPages`: front, C-I overrun, the sport pages) add cricket
+   calendar). The pages' guide joins (`gameJoin.matchForPages`: front, C-I overrun, the sport pages) add cricket
    sides' nicknames and drop a title's closing "Day 5"; a team's or one game's recording rule does neither.
    "Record every game", Search and the Guide's live marks must not lose a game to its wording, so there a game that join
    leaves without a listing takes a likely one (`fixtureListings.mts`, whose header has the cases): both sides within 8
@@ -588,5 +588,5 @@ one is over, the next, from the scoreboard's calendar; everywhere else (soccer, 
 hockey, Super Rugby) games are grouped by the server's local day. ESPN's date ranges (`dates=A-B`) answer HTTP 400, so a
 day league asks for each US-Eastern scoreboard day overlapping local yesterday, today and tomorrow (three or four
 requests from Melbourne, the default scoreboard's day reused). Standings are fetched at most hourly. Channels come from
-the dashboard's join (`sportsDashboard.matchBroadcasts`, with `sportsScoresEspn.teamAliases`), so an airing that fits
+the dashboard's join (`gameJoin.matchBroadcasts`, with `sportsScoresEspn.teamAliases`), so an airing that fits
 two games joins neither. UEFA merges the Champions and Europa League paths, tagging each game's `competition`.

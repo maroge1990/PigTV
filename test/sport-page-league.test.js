@@ -153,7 +153,7 @@ test('statuses and details: live clock by sport, breaks, postponed and cancelled
     assert.equal(lp.gameOf({ id: 1, date: 'x', competitions: [{}] }, { family: 'soccer' }), null);
 });
 
-// The dashboard's join (sportsDashboard.matchBroadcasts): both teams named, start within 90 min; one airing fitting two
+// The dashboard's join (gameJoin.matchBroadcasts): both teams named, start within 90 min; one airing fitting two
 // games joins neither.
 test('channels come from the dashboard\'s game-guide join; an airing two games fit gives []', async () => {
     const built = await lp.build('NBA', NOW, { zone: ZONE });

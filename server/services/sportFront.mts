@@ -1,6 +1,6 @@
 /**
  * 0381 (D-39): the Sport front page's answer (GET /api/sports/front; the "Blend 1" mock-up). Built on the dashboard's
- * projection (sportsDashboard.buildDashboard, on its worker) for the account's followed sports, leagues and teams
+ * projection (sportCards.buildDashboard, on its worker) for the account's followed sports, leagues and teams
  * (sportPagePrefs; the household's before 0391), then arranged here into what the page draws:
  *
  *   sports  one row per followed league, in the account's order with those playing now first (D-43): how many are
@@ -23,6 +23,7 @@ import { bareChannelId } from './channelIds.mts';
 import * as sportCatalog from './sportCatalog.mts';
 import * as sportPageCricket from './sportPageCricket.mts';
 import * as sportGroups from './sportGroups.mts';
+import * as sportCards from './sportCards.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as sportPagePrefs from './sportPagePrefs.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
@@ -451,7 +452,7 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
     const store = sportPagePrefs;
     const prefs = store.follows(userId) as Prefs;
     const leagues = new Set(prefs.sports.flatMap(s => s.leagues));
-    const timezone = dashboard.timezone();
+    const timezone = sportCards.timezone();
     if (!leagues.size) return emptyFront({ now, timezone, spoilerFree: prefs.spoilerFree });
     // #195: the International groups in which a followed name is one of the group's nations.
     const groups = sportGroups;
@@ -485,7 +486,7 @@ function withheld(g: Card) {
     delete g.scores; delete g.situation;
     // O4: a side's record counts this game once it is over: withheld with the score
     for (const c of Array.isArray(g.competitors) ? g.competitors : []) if (c && typeof c === 'object') delete c.record;
-    if (g.progress && typeof g.progress === 'object') g.progress = sportsDashboard.progressFor(g, g.progress as Record<string, string | number>, true);
+    if (g.progress && typeof g.progress === 'object') g.progress = sportCards.progressFor(g, g.progress as Record<string, string | number>, true);
 }
 
 /**
@@ -493,7 +494,7 @@ function withheld(g: Card) {
  * a result withheld here (a card held for a recording not fully watched) has no record on any card, not only that one.
  */
 function heldRecords(games: Card[], { rows = [], schedules = [], now = Date.now() }: { rows?: WatchRow[]; schedules?: ScheduleRow[]; now?: number } = {}) {
-    const { teamKey } = sportsDashboard;
+    const { teamKey } = sportCards;
     const sportOf = (id: string | null | undefined, league: string | null | undefined) => /^espn:([a-z-]+)\//.exec(id || '')?.[1] || league;
     const nameKey = (id: string | null | undefined, league: string | null | undefined, name: unknown) => `${sportOf(id, league)}|name:${String(name || '').trim().toLowerCase()}`;
     const held = new Set<string>();
@@ -554,7 +555,7 @@ function heldRecords(games: Card[], { rows = [], schedules = [], now = Date.now(
  * 0999 (Codex round 2 on 0998, H3): a tennis card whose result is withheld here (an unwatched or partial recording, or
  * the recordings unreadable), spoilers shown and no delay, still tied a followed player to the tournament by every name
  * in its current draw (`followed`, the follow's card and the banners' matches). Such a card is followed only by the
- * names known before any result (sportsDashboard.followMatchesFor withheld: its catalogue card's `safePlayers`), before
+ * names known before any result (sportCards.followMatchesFor withheld: its catalogue card's `safePlayers`), before
  * the page is arranged and the matches reach the banners.
  */
 function safeFollows(response: DashboardResponse, teams: ReturnType<typeof sportPagePrefs.view>['teams']) {
@@ -568,7 +569,7 @@ function safeFollows(response: DashboardResponse, teams: ReturnType<typeof sport
     response.followMatches = response.followMatches || {};
     for (const g of held) {
         const card = byId.get(g.id);
-        const found = card ? dashboard.followMatchesFor(card, teams as Record<string, string[]>, new Map(), true) : []; // no card: none (fail closed)
+        const found = card ? sportCards.followMatchesFor(card, teams as Record<string, string[]>, new Map(), true) : []; // no card: none (fail closed)
         if (found.length) response.followMatches[g.id] = found; else delete response.followMatches[g.id];
         if ('followed' in g) g.followed = found.length > 0;
     }

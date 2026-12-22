@@ -8,7 +8,7 @@ const Database = require('better-sqlite3');
 // Open, in both), PGA Tour's this week and at the Masters, LPGA's, UFC's night of 31 Oct and NASCAR's Martinsville race.
 // The old code has none of these leagues.
 const individual = require('../server/services/sportIndividual.mts');
-const dashboard = require('../server/services/sportsDashboard.mts');
+const dashboard = require('../server/services/sportsDashboard.mts'), sportCards = require('../server/services/sportCards.mts'), gameJoin = require('../server/services/gameJoin.mts');
 const classify = require('../server/services/sportsClassify.mts');
 const catalog = require('../server/services/sportCatalog.mts');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
@@ -79,7 +79,7 @@ test('#197: a guide airing joins its tournament, night or race by name, never an
         ...individual.normalize(json('nascar-2026-11-01.json'), 'NASCAR', 'racing/nascar-premier')];
     const ev = (id, league, title, start, hours = 3) => ({ id, league, kind: 'event', title, start, end: start + hours * H, channels: [] });
     const day = Date.parse('2026-11-01T10:00Z');
-    const found = dashboard.matchBroadcasts(cards, [
+    const found = gameJoin.matchBroadcasts(cards, [
         ev('paris', 'ATP Tour', 'ATP Tennis: Rolex Paris Masters - Day 2', day),
         ev('basel', 'ATP Tour', 'Swiss Indoors Basel: Final', day),
         ev('tennis', 'ATP Tour', 'ATP Tennis', day),
@@ -106,7 +106,7 @@ test('#197: a followed player, fighter or driver marks only the events they are 
     const someone = vienna.players.find(p => !paris.players.includes(p));
     s.updatePreferences('1', { revision: 0, scoreDelaySeconds: 0 }); // #377: an account with no delay and spoilers shown: every name in the draw
     const motor = ['Lewis Hamilton', 'Denny Hamlin', 'Marc Márquez'];
-    const r = dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events: [], upcomingHours: 72, guideCards: false,
+    const r = sportCards.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events: [], upcomingHours: 72, guideCards: false,
         leagues: new Set(['ATP Tour', 'NASCAR', 'F1', 'MotoGP']),
         teams: { 'ATP Tour': [someone.toUpperCase().normalize('NFD').replace(/\p{M}/gu, '')], NASCAR: motor, F1: motor, MotoGP: motor } });
     const card = (id) => r.games.find(g => g.id === id);
@@ -148,7 +148,7 @@ test('#197: the collector asks tennis and golf for this week (one answer serving
 test('0407: a UFC airing never joins by the city, nor when it names other fighters, nor as a replay', () => {
     const [night] = individual.normalize(json('ufc-2026-10-31.json'), 'UFC', 'mma/ufc');
     const ev = (id, title) => ({ id, league: 'UFC', kind: 'event', title, start: night.start + H, end: night.start + 3 * H, channels: [] });
-    const found = dashboard.matchBroadcasts([night], [ev('vegas', 'UFC Fight Night: Other vs Different - Las Vegas'),
+    const found = gameJoin.matchBroadcasts([night], [ev('vegas', 'UFC Fight Night: Other vs Different - Las Vegas'),
         ev('other', 'UFC Fight Night: Moicano vs Different'), ev('replay', 'UFC Fight Night: Moicano vs Nolan Replay'),
         ev('right', 'UFC Fight Night: Moicano vs Nolan - Main Card')]);
     assert.deepEqual(found.get(night.id).map(e => e.id), ['right']);
@@ -162,7 +162,7 @@ test('0407: a tournament between rounds is asked again every 5 minutes and its b
         feedGames: async () => ({ ok: true, games: [] }), fetchJson: async (url) => { calls.push(time); return json('golf-pga-2026-11-01.json'); } });
     await c.refresh();
     const [card] = s.catalog();
-    const view = (at) => dashboard.buildDashboard(s, { now: at, userId: '1', timezone: 'Australia/Melbourne', events: [], league: 'PGA Tour' }).games[0];
+    const view = (at) => sportCards.buildDashboard(s, { now: at, userId: '1', timezone: 'Australia/Melbourne', events: [], league: 'PGA Tour' }).games[0];
     for (const minutes of [2, 4]) {
         time = NOW + minutes * 60000;
         await c.refresh();
@@ -179,9 +179,9 @@ test('0407: a tournament between rounds is asked again every 5 minutes and its b
 test('0408: an IndyCar or NASCAR airing that names another session never joins the race, however it overlaps', () => {
     const [race] = individual.normalize(json('nascar-2026-11-01.json'), 'NASCAR', 'racing/nascar-premier');
     const ev = (id, title) => ({ id, league: 'NASCAR', kind: 'event', title, start: race.start - H, end: race.start + 10 * 60000, channels: [] });
-    const found = dashboard.matchBroadcasts([race], [ev('q', 'NASCAR Cup Series: Martinsville Qualifying'), ev('p', 'NASCAR Cup Series: Martinsville Practice 1')]);
+    const found = gameJoin.matchBroadcasts([race], [ev('q', 'NASCAR Cup Series: Martinsville Qualifying'), ev('p', 'NASCAR Cup Series: Martinsville Practice 1')]);
     assert.deepEqual(found.get(race.id), []);
-    const ok = dashboard.matchBroadcasts([race], [ev('r', 'NASCAR Cup Series: Martinsville Race')]);
+    const ok = gameJoin.matchBroadcasts([race], [ev('r', 'NASCAR Cup Series: Martinsville Race')]);
     assert.deepEqual(ok.get(race.id).map(e => e.id), ['r']);
 });
 
@@ -216,7 +216,7 @@ test('#377 H2: with results withheld a tennis follow matches only names known be
     const semi = vienna.players.find(p => !paris.players.includes(p));
     const followed = ({ delay, spoilerFree }) => {
         s.updatePreferences('1', { revision: s.preferences('1').revision, scoreDelaySeconds: delay });
-        const r = dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events: [], guideCards: false, spoilerFree,
+        const r = sportCards.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events: [], guideCards: false, spoilerFree,
             leagues: new Set(['ATP Tour']), teams: { 'ATP Tour': [semi, 'Tommy Paul'] } }); // 0999: Paris has qualifying, so its Round 1 by direct-entry evidence (Paul's seed)
         return [vienna.id, paris.id].map(id => r.games.find(g => g.id === id).followed);
     };

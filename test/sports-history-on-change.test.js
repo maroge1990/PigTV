@@ -13,7 +13,7 @@ const NOW = Date.parse('2026-10-29T01:00Z'), S = 1000, M = 60 * S;
 const databases = [];
 const open = () => { const db = new Database(':memory:'); databases.push(db); return db; };
 after(() => databases.forEach(db => db.close()));
-const fresh = (r, now, delay) => r !== null && now - r.observedAt <= delay * S + 120 * S; // sportsDashboard.buildDashboard's rule
+const fresh = (r, now, delay) => r !== null && now - r.observedAt <= delay * S + 120 * S; // sportCards.buildDashboard's rule
 
 // A real game's catalogue entry (A-League, from ESPN's stored scoreboard), its snapshot scripted through a match.
 const [base] = espn.normalize(JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/espn/league/aleague-scoreboard.json'), 'utf8')), 'A-League', 'soccer/aus.1');

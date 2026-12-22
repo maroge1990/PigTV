@@ -17,7 +17,7 @@ before(async()=>{
     load('services/sportPagePrefs.mts').setFollows(second.id,{sports:[{sport:'American football',leagues:['NFL']}]});
     load('db/recordingsDb.mts').initSchema(); // the front page reads the schedules for its recording marks
     load('services/sportsEvents.mts').stubs.eventsFor=async()=>{throw new Error('H1: reference eventsFor must not run on the serving loop');};
-    dashboard.stubs.buildDashboard=()=>{throw new Error('H1: projection must run on its worker');};
+    load('services/sportCards.mts').stubs.buildDashboard=()=>{throw new Error('H1: projection must run on its worker');};
     load('services/sportsEvents.mts').stubs.eventsResponse=async()=>({body:Buffer.from(JSON.stringify({events:[{id:'real-join',league:'NFL',title:'Chiefs v Bills',kind:'event',start:now-3600000,end:now+3600000,live:true,channels:[{sourceId:1,id:'pos_7',stableId:'stable7',name:'Sports HD',quality:'HD',providerPassword:'must-not-project'}]}]}))});
     now=Date.now();
     dashboard.store().ingest([{id:'espn:football/nfl:1',league:'NFL',title:'Chiefs v Bills',start:now-3600000,end:null,session:null,circuit:null,

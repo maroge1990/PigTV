@@ -2,7 +2,7 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
-const dashboard = require('../server/services/sportsDashboard.mts');
+const sportCards = require('../server/services/sportCards.mts');
 const overrun = require('../server/services/sportOverrun.mts');
 const f1 = require('../server/services/sportPageF1.mts');
 const nfl = require('../server/services/sportPageNFL.mts');
@@ -49,7 +49,7 @@ const scheduled = { state: 'scheduled', progress: {}, scores: null, situation: n
 // The game's only airing: 3.5 h slot that ended 30 min before NOW (the game is still on).
 const endedAiring = (extra = {}) => ({ id: 'ev-kc', league: 'NFL', title: 'Chiefs v Bills', kind: 'event', start: NOW - 3.5 * H, end: NOW - 30 * MIN,
     live: false, channels: [{ sourceId: 1, id: 'pos_1', stableId: '301', name: 'ESPN', quality: 'HD', start: NOW - 3.5 * H, end: NOW - 30 * MIN }], ...extra });
-const build = (s, extra = {}) => dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events: [],
+const build = (s, extra = {}) => sportCards.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events: [],
     endedEvents: [endedAiring()], channelTimes: true, ...extra }).games.find(g => g.id === 'espn:football/nfl:1');
 
 test('dashboard: a live, fresh game whose only matched airing ended 30 min ago keeps its channel, overrun, and Watch', () => {

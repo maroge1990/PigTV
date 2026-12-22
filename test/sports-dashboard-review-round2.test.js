@@ -2,7 +2,7 @@
 const {test,after,afterEach}=require('node:test');
 const assert=require('node:assert/strict');
 const Database=require('better-sqlite3');
-const dashboard=require('../server/services/sportsDashboard.mts');
+const dashboard=require('../server/services/sportsDashboard.mts'), sportCards = require('../server/services/sportCards.mts');
 const espn=require('../server/services/sportsScoresEspn.mts');
 const {createStore}=require('../server/services/sportsDashboardStore.mts');
 const policy=require('../server/services/espnRequestPolicy.mts');
@@ -23,7 +23,7 @@ test('a live game ESPN lists under the previous Eastern date polls on the 30-sec
     try{for(let i=0;i<40;i++){await c.refresh();now+=30000;}}finally{c.stop();}
     const hits=fetched.filter(u=>u.includes('dates=20261026')).length;
     assert.ok(hits>=38,`the URL carrying the live game was fetched on ${hits} of 40 ticks`);
-    const card=dashboard.buildDashboard(s,{now,userId:'1',league:'NFL',timezone:'Australia/Melbourne'}).games[0];
+    const card=sportCards.buildDashboard(s,{now,userId:'1',league:'NFL',timezone:'Australia/Melbourne'}).games[0];
     assert.equal(card.status,'live');assert.equal(card.freshness,'fresh');
 });
 
@@ -38,7 +38,7 @@ test('hidden football never projects the penalties period, live or final',()=>{
         s.ingest(espn.normalize(shootout('in',false,'STATUS_IN_PROGRESS',NOW),'EPL','soccer/eng.1'),NOW-200000);
         s.ingest(espn.normalize(shootout(state,completed,name,NOW),'EPL','soccer/eng.1'),NOW-60000);
         s.updatePreferences('1',{avoidSpoilers:true,scoreDelaySeconds:0,revision:0});
-        const hidden=dashboard.buildDashboard(s,{now:NOW,userId:'1',league:'EPL',timezone:'UTC'});
+        const hidden=sportCards.buildDashboard(s,{now:NOW,userId:'1',league:'EPL',timezone:'UTC'});
         assert.equal(hidden.games[0].progress.period,undefined,`${name} reveals penalties`);
         assert.equal(hidden.games[0].progress.clock,"120'",'extra time stays visible progress');
         // #323: the web's card says no penalties with scores hidden, even from a period 5 it was sent.
@@ -46,7 +46,7 @@ test('hidden football never projects the penalties period, live or final',()=>{
         assert.doesNotMatch(V.card(g,{front,hide:true,now:NOW}),/Penalties|Pens/);
         assert.match(V.card(g,{front,hide:false,now:NOW}),/Pens|FINAL/,'shown, the card may say it');
         s.updatePreferences('2',{avoidSpoilers:false,scoreDelaySeconds:0,revision:0});
-        assert.equal(dashboard.buildDashboard(s,{now:NOW,userId:'2',league:'EPL',timezone:'UTC'}).games[0].progress.period,5);
+        assert.equal(sportCards.buildDashboard(s,{now:NOW,userId:'2',league:'EPL',timezone:'UTC'}).games[0].progress.period,5);
     }
 });
 
@@ -59,9 +59,9 @@ test('a slowly polled game keeps its delayed-eligible snapshot across pruning',(
     s.ingest([game('live')],t0);s.prune(t0);
     s.ingest([game('live')],NOW);s.prune(NOW);
     // Just after the next cold poll (90 s delay) the t0 snapshot is the only eligible one: honestly stale, not buffering.
-    let card=dashboard.buildDashboard(s,{now:NOW+30000,userId:'1',league:'NFL',timezone:'UTC'}).games[0];
+    let card=sportCards.buildDashboard(s,{now:NOW+30000,userId:'1',league:'NFL',timezone:'UTC'}).games[0];
     assert.deepEqual({freshness:card.freshness,observedAt:card.observedAt},{freshness:'stale',observedAt:t0});
-    card=dashboard.buildDashboard(s,{now:NOW+95000,userId:'1',league:'NFL',timezone:'UTC'}).games[0];
+    card=sportCards.buildDashboard(s,{now:NOW+95000,userId:'1',league:'NFL',timezone:'UTC'}).games[0];
     assert.deepEqual({status:card.status,freshness:card.freshness},{status:'live',freshness:'fresh'});
 });
 test('a slowly polled final with a running guide airing stays unwatchable after pruning',()=>{
@@ -71,6 +71,6 @@ test('a slowly polled final with a running guide airing stays unwatchable after 
     s.ingest([game('live')],t0-15*60000);s.prune(t0-15*60000);
     s.ingest([game('finished')],t0);s.prune(t0);
     s.ingest([game('finished')],NOW);s.prune(NOW);
-    const card=dashboard.buildDashboard(s,{now:NOW+30000,userId:'1',events:[airing],timezone:'UTC'}).games[0];
+    const card=sportCards.buildDashboard(s,{now:NOW+30000,userId:'1',events:[airing],timezone:'UTC'}).games[0];
     assert.equal(card.canWatch,false);assert.deepEqual(card.channels,[]);assert.equal(card.freshness,'fresh'); // #343: a listed final shows its result (was 'stale')
 });

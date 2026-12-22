@@ -483,7 +483,7 @@ test('#222: slash names, folded letters and a trailing kick-off time still read 
 });
 
 test('#222: an event slot "UEFA | 06 - Bodo/Glimt vs Lille 8:00pm" gets its league from the roster and joins the ESPN card', () => {
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     // ESPN's football clubs: name, display name and location are all the club's name (36 of 36 in uefa.europa, 4 Nov).
     const team = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const rosters = new Map([['Europa League', [team('Bodø/Glimt', 'BOD'), team('Lille', 'LIL'), team('Celtic', 'CEL'),
@@ -501,7 +501,7 @@ test('#222: an event slot "UEFA | 06 - Bodo/Glimt vs Lille 8:00pm" gets its leag
         format: null, session: null, competitors: [{ id: 'a', name: 'Bodø/Glimt', aliases: ['Bodø/Glimt', 'BOD'] },
             { id: 'b', name: 'Lille', aliases: ['Lille', 'LIL'] }] };
     const airing = { id: 'slot6', league: rule.league, title, kind: 'event', start: kickOff, end: kickOff + 2 * 3600000 };
-    assert.deepEqual(dashboard.matchBroadcasts([card], [airing]).get(card.id).map(e => e.id), ['slot6']);
+    assert.deepEqual(gameJoin.matchBroadcasts([card], [airing]).get(card.id).map(e => e.id), ['slot6']);
 });
 
 test('#222 (0447 Codex round 1): a football club named by its town never takes a pairing another code\'s towns also make', () => {
@@ -570,7 +570,7 @@ test('504 S6: a club\'s long or short name matches ESPN\'s, and a same-league ne
 });
 
 test('504 S6: "UEFA Europa League Soccer - Olympique Lyonnais vs. Union SG" joins ESPN\'s Lyon v Union St.-Gilloise card and is live', () => {
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     const { teamAliases } = load('services/sportsScoresEspn.mts');
     const { teamAliasSides } = load('services/sportsFixtures.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
@@ -583,11 +583,11 @@ test('504 S6: "UEFA Europa League Soccer - Olympique Lyonnais vs. Union SG" join
             { id: `${id}b`, name: b.displayName, aliases: teamAliases(b) }] });
     const games = [card('espn:soccer/uefa.europa:1', lyon, usg), card('espn:soccer/uefa.europa:2', club('Union Berlin', 'FCU'), club('Real Sociedad', 'RSO'))];
     const airing = { id: 'cbssn', league, title, kind: 'event', start: kickOff, end: kickOff + 2 * 3600000 };
-    const found = dashboard.matchBroadcasts(games, [airing]);
+    const found = gameJoin.matchBroadcasts(games, [airing]);
     assert.deepEqual(found.get('espn:soccer/uefa.europa:1').map(e => e.id), ['cbssn']);
     assert.deepEqual(found.get('espn:soccer/uefa.europa:2'), []);
     for (const other of [`${title} (Replay)`, 'UEFA Europa League Soccer - Olympique Lyonnais Women vs. Union SG Women']) {
-        assert.deepEqual(dashboard.matchBroadcasts(games, [{ ...airing, title: other }]).get('espn:soccer/uefa.europa:1'), [], other);
+        assert.deepEqual(gameJoin.matchBroadcasts(games, [{ ...airing, title: other }]).get('espn:soccer/uefa.europa:1'), [], other);
     }
     // ESPN's live check finds the same fixture (not "no such game").
     const a = { start: kickOff, end: kickOff + 2 * 3600000, league, flags: 0, parsed: classify.parseTitle(title) };
@@ -599,7 +599,7 @@ test('504 S6: "UEFA Europa League Soccer - Olympique Lyonnais vs. Union SG" join
 // Codex 504 round 1 (high): parseSide drops "Womens" (a league word) before the club-name rule saw it, so a women's listing
 // joined the senior card (and a team recording rule could record it under the senior game's id).
 test('504 S6 Codex: a women\'s, youth or reserve listing never joins the first team\'s card by its long or short name', () => {
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     const { teamAliases } = load('services/sportsScoresEspn.mts');
     const side = (n) => classify.parseSide(n);
     for (const [guide, espn] of [['Olympique Lyonnais Womens', 'Lyon'], ['Paris Saint-Germain Womens', 'Paris Saint-Germain'],
@@ -615,12 +615,12 @@ test('504 S6 Codex: a women\'s, youth or reserve listing never joins the first t
         competitors: [{ id: 'a', name: 'Lyon', aliases: teamAliases(club('Lyon', 'LYON')) }, { id: 'b', name: 'Paris Saint-Germain', aliases: teamAliases(club('Paris Saint-Germain', 'PSG')) }] };
     const title = 'Ligue 1: Olympique Lyonnais Womens v Paris Saint-Germain Womens';
     const airing = { id: 'w', league: 'Ligue 1', title, kind: 'event', start: kickOff, end: kickOff + 2 * 3600000 };
-    assert.deepEqual(dashboard.matchBroadcasts([card], [airing]).get(card.id), []);
+    assert.deepEqual(gameJoin.matchBroadcasts([card], [airing]).get(card.id), []);
 });
 
 // Codex 504 round 2 (high): a squad the title names outside the match-up ("[Women]", a "Womens Football:" prefix).
 test('504 S6 Codex round 2: a squad named outside the match-up keeps a women\'s listing off the senior card; Serie B is no squad', () => {
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const kickOff = Date.parse('2026-12-10T20:00Z');
@@ -630,9 +630,9 @@ test('504 S6 Codex round 2: a squad named outside the match-up keeps a women\'s 
     for (const title of ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [Women]', 'Womens Football: Olympique Lyonnais v Paris Saint-Germain',
         'Ligue 1 U19: Olympique Lyonnais v Paris Saint-Germain', 'Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]',
         'Ligue 1: Olympique Lyonnais v Paris Saint-Germain (W)']) {
-        assert.deepEqual(dashboard.matchBroadcasts([card], [airing(title)]).get(card.id), [], title);
+        assert.deepEqual(gameJoin.matchBroadcasts([card], [airing(title)]).get(card.id), [], title);
     }
-    assert.deepEqual(dashboard.matchBroadcasts([card], [airing('Ligue 1: Olympique Lyonnais v Paris Saint-Germain')]).get(card.id).map(e => e.id), ['w']);
+    assert.deepEqual(gameJoin.matchBroadcasts([card], [airing('Ligue 1: Olympique Lyonnais v Paris Saint-Germain')]).get(card.id).map(e => e.id), ['w']);
     const [a] = classify.parseMatchup('Serie B: Sampdoria v Palermo');
     assert.equal(a.squad, '');
 });
@@ -640,7 +640,7 @@ test('504 S6 Codex round 2: a squad named outside the match-up keeps a women\'s 
 // Codex fix check of 1015 (high): through the guide pipeline the merged event's display title drops "[W]", so its
 // unmarked pair joined the senior card by the club-name rule; the squad any listing names is now the event's.
 test('504 S6 Codex fix check: a [W] / (W) listing stays off the senior card through eventsFromProgrammes and matchBroadcasts', () => {
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     const sportsEvents = load('services/sportsEvents.mts');
     const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
@@ -652,7 +652,7 @@ test('504 S6 Codex fix check: a [W] / (W) listing stays off the senior card thro
         const progs = [{ channel_id: 'ch', title, categories: '["Sport","Soccer"]', start_time: kickOff - 5 * 60000, end_time: kickOff + 2 * 3600000 }];
         // the event's league as the guide's league reading gives it with Ligue 1 followed (here: no fixtures, "Soccer")
         const events = sportsEvents.eventsFromProgrammes(channels, progs, []).filter(e => e.kind === 'event').map(e => ({ ...e, league: 'Ligue 1' }));
-        return { events, joined: dashboard.matchBroadcasts([card], events).get(card.id) };
+        return { events, joined: gameJoin.matchBroadcasts([card], events).get(card.id) };
     };
     for (const title of ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]', '(W) Ligue 1: Olympique Lyonnais v Paris Saint-Germain']) {
         const { events, joined } = run(title);
@@ -667,7 +667,7 @@ test('504 S6 Codex fix check: a [W] / (W) listing stays off the senior card thro
 // 1.6.1 A8 (#377): a senior listing and a "[W]" listing of the same clubs at the same time merge into one event; the "[W]"
 // squad was given to every pair, so the senior listing lost its join to the senior card
 test('1.6.1 A8: a senior listing merged with a [W] listing at the same time keeps its join to the senior card', () => {
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const kickOff = Date.parse('2026-12-10T20:00Z');
@@ -677,7 +677,7 @@ test('1.6.1 A8: a senior listing merged with a [W] listing at the same time keep
         const channels = titles.map((t, i) => ({ key: `1:${i}`, tvgId: `ch${i}`, name: `beIN Sports ${i + 1}`, order: i, sportChannel: true, sourceId: 1, id: `1:${i}` }));
         const progs = titles.map((title, i) => ({ channel_id: `ch${i}`, title, categories: '["Sport","Soccer"]', start_time: kickOff - 5 * 60000, end_time: kickOff + 2 * 3600000 }));
         const events = sportsEvents.eventsFromProgrammes(channels, progs, []).filter(e => e.kind === 'event').map(e => ({ ...e, league: 'Ligue 1' }));
-        return { events, joined: dashboard.matchBroadcasts([card], events).get(card.id) };
+        return { events, joined: gameJoin.matchBroadcasts([card], events).get(card.id) };
     };
     for (const titles of [
         ['Ligue 1: Olympique Lyonnais v Paris Saint-Germain', 'Ligue 1: Olympique Lyonnais v Paris Saint-Germain [W]'],
@@ -694,7 +694,7 @@ test('1.6.1 A8: a senior listing merged with a [W] listing at the same time keep
 // 1.6.1 A8 (#377): the exact team-name join never read the title's squad, so "[W] Arsenal v Chelsea" (ESPN's exact names)
 // joined the senior Premier League card at the same time; the game's squad is its league's (WSL: women's) and its names'
 test('1.6.1 A8: the exact-name join keeps a squad\'s listing off another squad\'s card, by the league\'s squad', () => {
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const kickOff = Date.parse('2026-12-10T20:00Z');
@@ -702,7 +702,7 @@ test('1.6.1 A8: the exact-name join keeps a squad\'s listing off another squad\'
         competitors: [{ id: `${id}a`, name: a, aliases: teamAliases(club(a, a.slice(0, 3).toUpperCase())) },
             { id: `${id}b`, name: b, aliases: teamAliases(club(b, b.slice(0, 3).toUpperCase())) }] });
     // `shown`: the merged event's display title (the guide pipeline's, which drops "[W]")
-    const joins = (card, title, shown = title) => dashboard.matchBroadcasts([card], [{ id: 'e1', kind: 'event', league: card.league, title: shown, aliases: [title],
+    const joins = (card, title, shown = title) => gameJoin.matchBroadcasts([card], [{ id: 'e1', kind: 'event', league: card.league, title: shown, aliases: [title],
         start: kickOff - 5 * 60000, end: kickOff + 2 * 3600000, channels: [] }]).get(card.id).length === 1;
     const senior = game('epl1', 'EPL', 'Arsenal', 'Chelsea');
     assert.equal(joins(senior, '[W] Arsenal v Chelsea'), false, 'a [W] listing: not the senior card');
@@ -792,7 +792,7 @@ test('1040 #377: a women\'s or other-code channel never joins the "PL:" game, wh
 // the senior game took both channels and its recording rule could pick the "[W]" one
 test('1.6.1 A8 Codex round 1: a [W] listing at the senior game\'s time never lends its channel to the senior card or its rule', async () => {
     const rules = load('services/recordingRules.mts');
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     const club = (displayName) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName });
     const follow = sportsEvents.compileFollow(['EPL'], new Map([['EPL', [club('Arsenal'), club('Chelsea')]]]));
     const kickOff = Date.parse('2026-12-12T15:00Z');
@@ -806,7 +806,7 @@ test('1.6.1 A8 Codex round 1: a [W] listing at the senior game\'s time never len
         const progs = order.map(([, title], i) => ({ channel_id: `guide${i}`, title, categories: null, start_time: kickOff, end_time: kickOff + 2 * 3600000 }));
         const events = sportsEvents.eventsFromProgrammes(channels, progs, follow, undefined, now);
         const label = `${order[0][0]} first`;
-        const joined = dashboard.matchBroadcasts([game], events).get(id);
+        const joined = gameJoin.matchBroadcasts([game], events).get(id);
         assert.deepEqual(joined.flatMap(e => e.channels.map(c => c.name)), ['Sky Sports Main Event'], `${label}: the card's channels`);
         const picks = await rules.gameCandidates({ kind: 'game', game_id: id, match: game.title, sport: 'Football', created_by: null }, now, { games: [game], events });
         assert.deepEqual(picks.map(p => p.channelName), ['Sky Sports Main Event'], `${label}: the rule's pick`);
@@ -816,7 +816,7 @@ test('1.6.1 A8 Codex round 1: a [W] listing at the senior game\'s time never len
 // 1.6.1 A8 Codex fix check (medium): the senior and "[W]" events split by squad had the same display title and start, so
 // one event id: representing the senior one hid the other, and a rule's hit for one stood for both
 test('1.6.1 A8 Codex fix check: a [W] event split from the senior one has its own id; the senior id is unchanged', () => {
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     const { teamAliases } = load('services/sportsScoresEspn.mts');
     const club = (displayName, abbreviation) => ({ displayName, shortDisplayName: displayName, name: displayName, location: displayName, abbreviation });
     const kickOff = Date.parse('2026-12-10T20:00Z');
@@ -836,7 +836,7 @@ test('1.6.1 A8 Codex fix check: a [W] event split from the senior one has its ow
     assert.equal(senior.id, alone[0].id, 'the senior id is unchanged');
     assert.equal(senior.id, '2835830e43690bc8', 'as pinned before the split');
     const represented = new Set();
-    dashboard.matchBroadcasts([card], events, represented);
+    gameJoin.matchBroadcasts([card], events, represented);
     assert.ok(represented.has(senior.id), 'the senior event joins the card');
     assert.equal(represented.has(women.id), false, 'the [W] event stays unrepresented (its guide card shows)');
 });
@@ -845,7 +845,7 @@ test('1.6.1 A8 Codex fix check: a [W] event split from the senior one has its ow
 // match-up of its session, so the senior card took its channel and the game rule picked it (its start nearer kick-off)
 test('1.6.1 A8 Codex fix check: a [W] session listing with no match-up never joins the senior game\'s event', async () => {
     const rules = load('services/recordingRules.mts');
-    const dashboard = load('services/sportsDashboard.mts');
+    const dashboard = load('services/sportsDashboard.mts'), gameJoin = load('services/gameJoin.mts');
     const follow = sportsEvents.compileFollow(['AFL']);
     const kickOff = Date.parse('2026-09-26T04:30Z');
     const now = kickOff - 5 * 3600000;
@@ -858,7 +858,7 @@ test('1.6.1 A8 Codex fix check: a [W] session listing with no match-up never joi
         const progs = order.map(([, title, start], i) => ({ channel_id: `guide${i}`, title, categories: null, start_time: start, end_time: kickOff + 3 * 3600000 }));
         const events = sportsEvents.eventsFromProgrammes(channels, progs, follow, undefined, now);
         const label = `${order[0][0]} first`;
-        const joined = dashboard.matchBroadcasts([game], events).get(id);
+        const joined = gameJoin.matchBroadcasts([game], events).get(id);
         assert.deepEqual(joined.flatMap(e => e.channels.map(c => c.name)), ['Fox Footy'], `${label}: the card's channels`);
         const picks = await rules.gameCandidates({ kind: 'game', game_id: id, match: game.title, sport: 'AFL', created_by: null }, now, { games: [game], events });
         assert.deepEqual(picks.map(p => p.channelName), ['Fox Footy'], `${label}: the rule's pick`);

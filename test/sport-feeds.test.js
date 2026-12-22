@@ -9,7 +9,7 @@ const Database = require('better-sqlite3');
 // Netball), MotoGP's results API (the Qatar weekend's sessions) and supercars.com's calendar page (its event data).
 // The old code has none of these feeds.
 const feeds = require('../server/services/sportFeeds.mts');
-const dashboard = require('../server/services/sportsDashboard.mts');
+const dashboard = require('../server/services/sportsDashboard.mts'), sportCards = require('../server/services/sportCards.mts'), gameJoin = require('../server/services/gameJoin.mts');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
 const dir = path.join(__dirname, 'fixtures/feeds');
 const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
@@ -136,7 +136,7 @@ test('guide airings join a MotoGP session by session and place, and a Supercars 
     const race = feeds.motogpGames(qatar, json('motogp-sessions-qatar.json')).find(s => s.session === 'Race');
     const [sandown] = feeds.supercarsGames(read('supercars-calendar.html'), NOW).filter(w => /Sandown/.test(w.title));
     const ev = (id, league, title, start, end) => ({ id, league, kind: 'event', title, start, end, channels: [] });
-    const found = dashboard.matchBroadcasts([race, sandown], [
+    const found = gameJoin.matchBroadcasts([race, sandown], [
         ev('e1', 'MotoGP', 'MotoGP: Qatar Grand Prix - Race', race.start - 10 * 60000, race.start + 2 * H),
         ev('e2', 'MotoGP', 'MotoGP: Qatar Grand Prix - Qualifying', race.start - 10 * 60000, race.start + 2 * H),
         ev('e3', 'Supercars', 'Supercars: Sandown 500 - Race 2', sandown.start + 30 * H, sandown.start + 34 * H)]);
@@ -145,7 +145,7 @@ test('guide airings join a MotoGP session by session and place, and a Supercars 
     const db = new Database(':memory:'); databases.push(db);
     const s = createStore(db);
     s.ingest([{ ...race, snapshot: { ...race.snapshot } }], race.start - H);
-    const r = dashboard.buildDashboard(s, { now: race.start - 30 * 60000, userId: '1', timezone: 'Australia/Melbourne', events: [], upcomingHours: 72,
+    const r = sportCards.buildDashboard(s, { now: race.start - 30 * 60000, userId: '1', timezone: 'Australia/Melbourne', events: [], upcomingHours: 72,
         leagues: new Set(['MotoGP']), teams: { MotoGP: ['Jorge Martin'] } });
     assert.equal(r.games[0].followed, true);
 });
@@ -179,16 +179,16 @@ test('0404: a MotoGP airing joins only its own session of the whole weekend: Qua
         ev('spr', 'Sprint', 'MotoGP: Qatar Grand Prix - Tissot Sprint'),
         ev('wup', 'Warm Up', 'MotoGP: Qatar Grand Prix - Warm Up'),
         ev('rac', 'Race', 'MotoGP: Qatar Grand Prix - Race')];
-    const found = dashboard.matchBroadcasts(cards, airings);
+    const found = gameJoin.matchBroadcasts(cards, airings);
     const joined = Object.fromEntries(cards.map(c => [c.session, found.get(c.id).map(e => e.id)]));
     assert.deepEqual(joined, { 'Practice 1': ['fp1'], Practice: ['pr'], 'Practice 2': ['fp2'], 'Qualifying 1': ['q1'], 'Qualifying 2': ['q2'],
         Sprint: ['spr'], 'Warm Up': ['wup'], Race: ['rac'] });
     // a bare "Qualifying" names neither session: it joins none
-    const bare = dashboard.matchBroadcasts(cards, [{ ...ev('q', 'Qualifying 1', 'MotoGP: Qatar Grand Prix - Qualifying') }]);
+    const bare = gameJoin.matchBroadcasts(cards, [{ ...ev('q', 'Qualifying 1', 'MotoGP: Qatar Grand Prix - Qualifying') }]);
     assert.equal([...bare.values()].flat().length, 0);
     // F1 unchanged: its sessions still come from the shared title reader
     const f1 = { id: 'f1q', league: 'F1', start: by('Race').start, end: null, title: 'Qatar Grand Prix · Qualifying', session: 'Qualifying', competitors: [] };
-    const f1found = dashboard.matchBroadcasts([f1], [{ id: 'a', league: 'F1', kind: 'event', title: 'F1: Qatar Grand Prix - Qualifying', start: f1.start, end: f1.start + H, channels: [] }]);
+    const f1found = gameJoin.matchBroadcasts([f1], [{ id: 'a', league: 'F1', kind: 'event', title: 'F1: Qatar Grand Prix - Qualifying', start: f1.start, end: f1.start + H, channels: [] }]);
     assert.deepEqual(f1found.get('f1q').map(e => e.id), ['a']);
 });
 
@@ -214,7 +214,7 @@ test('0403: a redirect is refused, never followed; an answer past the size limit
 test('0403: a Supercars airing joins its weekend only when it names the event\'s track or town', () => {
     const [sandown] = feeds.supercarsGames(read('supercars-calendar.html'), NOW).filter(w => /Sandown/.test(w.title));
     const ev = (id, title) => ({ id, league: 'Supercars', kind: 'event', title, start: sandown.start + 30 * H, end: sandown.start + 33 * H, channels: [] });
-    const found = dashboard.matchBroadcasts([sandown], [ev('own', 'Repco Supercars: Penrite Oil Sandown 500 Race'), ev('replay', 'Repco Supercars Classic: Bathurst 1000'),
+    const found = gameJoin.matchBroadcasts([sandown], [ev('own', 'Repco Supercars: Penrite Oil Sandown 500 Race'), ev('replay', 'Repco Supercars Classic: Bathurst 1000'),
         ev('bare', 'Repco Supercars Championship')]);
     assert.deepEqual(found.get(sandown.id).map(e => e.id), ['own']);
 });
@@ -228,7 +228,7 @@ test('0491: every listing of the Sao Paulo GP race joins it (accents, Brazil, Br
         'Formula 1 Racing - São Paulo Grand Prix', 'Formule 1 - Grand Prix du Brésil', 'Live: Formula 1 - Sao Paulo Grand Prix: Race',
         'Formula 1 Main Race 2026: FORMULA 1 MSC CRUISES GRANDE PREMIO DE SAO PAULO 2026'];
     const ev = (id, title) => ({ id, league: 'F1', kind: 'event', title, start: start - 5 * 60000, end: start + 2 * H, channels: [] });
-    const found = dashboard.matchBroadcasts([race], [...titles.map((t, i) => ev(`e${i}`, t)),
+    const found = gameJoin.matchBroadcasts([race], [...titles.map((t, i) => ev(`e${i}`, t)),
         ev('other', 'Formula 1: Mexico City Grand Prix - Race'), ev('quali', 'Formula 1 : Brazil Qualifying')]);
     assert.deepEqual(found.get(race.id).map(e => e.id).sort(), titles.map((t, i) => `e${i}`).sort());
 });
