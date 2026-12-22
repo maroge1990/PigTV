@@ -838,13 +838,39 @@ class SyncService {
         }
     }
 
+    /**
+     * This generation of a source's guide is the one on screen. The primary's own takes the place of the last primary's in
+     * the same write: with both, every programme is there twice, and a rule books it again. Returns whose guide that ended.
+     */
+    guideGoesLive(sourceId: number, gen: number): number[] {
+        const db: Db = getDb();
+        const show = db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, ?)');
+        return db.transaction(() => {
+            show.run(sourceId, gen);
+            if (!sources.listParsed().some(s => s.id === sourceId && s.type !== 'epg' && s.role !== 'backup')) return [];
+            const old = sources.listParsed().filter(s => s.role === 'backup' && s.type !== 'epg').map(s => s.id)
+                .filter(id => db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(id));
+            for (const id of old) show.run(id, -1);
+            return old;
+        })();
+    }
+
+    /** Whether the last primary's guide has been replaced: the primary's own is on screen, or it has none and a guide source's is. */
+    primaryGuideIsIn(): boolean {
+        const live = new Set(getDb().prepare<[], { id: number }>('SELECT source_id AS id FROM epg_state WHERE active_gen >= 0').all().map(r => r.id));
+        const all = sources.listParsed(), mains = all.filter(s => s.type !== 'epg' && s.role !== 'backup');
+        if (mains.some(s => live.has(s.id))) return true;
+        return !mains.some(s => s.enabled && (s.epgUrl || s.type === 'xtream')) && all.some(s => s.type === 'epg' && live.has(s.id));
+    }
+
     /** 0182: remove a provider's guide (it became a backup, or its guide address was removed). */
     async dropGuide(sourceId: number) {
         const db: Db = getDb();
         const had = db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(sourceId);
         db.prepare(`DELETE FROM sync_status WHERE source_id = ? AND type = 'epg'`).run(sourceId);
         feedCheck.forget(sourceId, 'guide');
-        if (!had) return;
+        if (!had) { db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId); return; }
+        db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, -1)').run(sourceId); // off the lists at once
         const removed = await this.purgeEpgRows(sourceId, '<>', -1);
         db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
         epgMapping.reset();
@@ -904,9 +930,7 @@ class SyncService {
      */
     async syncBackup(source: Source, options: SyncOptions = {}) {
         // 0182: only the primary's guide is shown; the last one's stays while the primary has none yet.
-        const others = getDb().prepare(`SELECT 1 FROM epg_state e JOIN app_sources s ON s.id = e.source_id
-            WHERE e.source_id <> ? AND COALESCE(json_extract(s.data, '$.role'), '') <> 'backup' LIMIT 1`).get(source.id);
-        if (others) await this.dropGuide(source.id);
+        if (this.primaryGuideIsIn()) await this.dropGuide(source.id);
         // Its library rows go once its list as a backup is in: no list shows them, and a recording booked on one finds it.
         const leaveLibrary = () => {
             if (!this.dropLibraryRows(source.id)) return;
@@ -1287,6 +1311,7 @@ class SyncService {
         const feed = await this._fetchFeed({ sourceId, kind: 'guide', url, compare: ifChanged, hasRows });
         if (feed.unchanged) {
             console.log(`[Sync] Guide unchanged (${feed.how}): the current guide is kept, nothing rewritten`);
+            for (const id of this.guideGoesLive(sourceId, activeGen)) await this.dropGuide(id);
             return UNCHANGED;
         }
         try {
@@ -1306,6 +1331,7 @@ class SyncService {
         let batchCount = 0;
         let lastStop = 0; // 0153: how far ahead the feed reaches (the Sport list looks 72 h ahead)
         const newGen = activeGen + 1;
+        let retired: number[] = []; // the backups whose guide this one replaces
         // Anything not live at this point is debris from an interrupted sync.
         await this.purgeEpgRows(sourceId, '<>', activeGen);
 
@@ -1391,12 +1417,9 @@ class SyncService {
                 }
             }
 
-            // The swap: one small statement, so readers see the old guide or
+            // The swap: one small write, so readers see the old guide or
             // the new one and never a mixture or an empty table.
-            db.prepare(`
-                INSERT INTO epg_state (source_id, active_gen) VALUES (?, ?)
-                ON CONFLICT(source_id) DO UPDATE SET active_gen = excluded.active_gen
-            `).run(sourceId, newGen);
+            retired = this.guideGoesLive(sourceId, newGen);
 
             epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
             // 0159: the Sport tab's event list is keyed on the guide version (among
@@ -1425,6 +1448,7 @@ class SyncService {
         // large guide does not hold the event loop (and every stream) hostage.
         const purged = await this.purgeEpgRows(sourceId, '<>', newGen);
         if (purged > 0) console.log(`[Sync] Removed ${purged} superseded programmes`);
+        for (const id of retired) await this.dropGuide(id);
 
         // Save EPG Channels
         if (allChannels.length > 0) {

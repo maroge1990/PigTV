@@ -1163,3 +1163,23 @@ test('no other source syncs from the reading of the new primary to the change', 
     } finally { sync._fetchFeed = real; }
     assert.deepEqual([promotion.currentPrimary(), stars(backup.id)], [backup.id, ['s9100']]);
 });
+
+test('the old guide leaves in the write that puts the new one on screen, also when that one is read only at a later try', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    const guide = await db.sources.create({ type: 'epg', name: 'Guide', url: `${providerBase}/b.xml` });
+    await sync.syncSource(guide.id); // a guide of its own, which says nothing of the primary's
+    await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+    await sync.syncSource(primary.id);
+    await db.sources.update(backup.id, { epgUrl: `${providerBase}/none.xml` });
+    const shows = () => q(`SELECT DISTINCT source_id AS s FROM epg_live WHERE source_id <> ? ORDER BY s`, guide.id).map(r => r.s);
+    await putFirst(backup);
+    await replaced(primary.id);
+    assert.deepEqual(shows(), [primary.id], 'the new one cannot be read: the old one stays');
+    await db.sources.update(backup.id, { epgUrl: `${providerBase}/b.xml` });
+    // The guides on screen at each step of the import.
+    const seen = [], purge = sync.purgeEpgRows;
+    sync.purgeEpgRows = function (id, ...rest) { seen.push(shows()); return purge.call(this, id, ...rest); };
+    try { await stopped(() => sync.syncSource(backup.id)); } finally { sync.purgeEpgRows = purge; }
+    assert.ok(seen.every(s => s.length === 1), `never both, never none: ${JSON.stringify(seen)}`);
+    assert.deepEqual([shows(), q('SELECT COUNT(*) AS n FROM epg_programs WHERE source_id = ?', primary.id)[0].n], [[backup.id], 0]);
+});
