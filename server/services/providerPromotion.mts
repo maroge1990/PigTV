@@ -184,8 +184,8 @@ function arriving(db: Db = getDb()): number | null {
 /** What is matched for the change: as the links are now, and what they were since it was asked for where the new list has lost the channel. */
 function matched(db: Db, { fromId, toId, promised }: Switch): Pairs {
     const { mapping } = plan(fromId, toId, db);
-    const settled = new Set([ // hidden, or the match turned down, since
-        ...db.prepare<[number], { k: string }>(`SELECT p.stable_id AS k FROM playlist_items p WHERE p.source_id = ? AND p.type = 'live' AND p.stable_id IS NOT NULL AND NOT (${LISTED_SQL})`).all(fromId),
+    const settled = new Set([ // hidden (every copy of it), or the match turned down, since
+        ...db.prepare<[number], { k: string }>(`SELECT p.stable_id AS k FROM playlist_items p WHERE p.source_id = ? AND p.type = 'live' AND p.stable_id IS NOT NULL GROUP BY p.stable_id HAVING NOT MAX(${LISTED_SQL})`).all(fromId),
         ...db.prepare<[number, number], { k: string }>(`SELECT primary_key AS k FROM channel_links WHERE primary_source_id = ? AND backup_source_id = ? AND status = 'rejected'`).all(fromId, toId)
     ].map(r => r.k));
     for (const [from, to] of Object.entries(promised)) if (!mapping.has(from) && !settled.has(from)) mapping.set(from, to);
