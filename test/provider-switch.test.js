@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -20,6 +21,8 @@ const db = load('db.mts');
 const auth = load('auth.mts');
 const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
+const guideWrite = load('services/guideWrite.mts');
+const channelWrite = load('services/channelWrite.mts');
 const promotion = load('services/providerPromotion.mts');
 const epgMapping = load('services/epgMapping.mts');
 
@@ -413,7 +416,7 @@ test('a booking due while its channel moves is not failed', async () => {
     await stopped(() => putFirst(backup));
     spare = list(entry(9101, 'Second', 'Intl'));
     await stopped(() => sync.syncSource(backup.id));
-    sync.dropLibraryRows(primary.id);
+    channelWrite.dropLibraryRows(primary.id);
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_start = ?').run(Date.now() - 60e3);
     // Not the space this machine has.
     const share = load('services/shareFs.mts'), real = fs.statfsSync;
@@ -1200,9 +1203,9 @@ test('the old guide leaves in the write that puts the new one on screen, also wh
     assert.deepEqual(shows(), [primary.id], 'the new one cannot be read: the old one stays');
     await db.sources.update(backup.id, { epgUrl: `${providerBase}/b.xml` });
     // The guides on screen at each step of the import.
-    const seen = [], purge = sync.purgeEpgRows;
-    sync.purgeEpgRows = function (id, ...rest) { seen.push(shows()); return purge.call(this, id, ...rest); };
-    try { await stopped(() => sync.syncSource(backup.id)); } finally { sync.purgeEpgRows = purge; }
+    const seen = [], purge = guideWrite.purgeEpgRows;
+    replaceExport(guideWrite, 'purgeEpgRows', (id, ...rest) => { seen.push(shows()); return purge(id, ...rest); });
+    try { await stopped(() => sync.syncSource(backup.id)); } finally { replaceExport(guideWrite, 'purgeEpgRows', purge); }
     assert.ok(seen.every(s => s.length === 1), `never both, never none: ${JSON.stringify(seen)}`);
     assert.deepEqual([shows(), q('SELECT COUNT(*) AS n FROM epg_programs WHERE source_id = ?', primary.id)[0].n], [[backup.id], 0]);
 });
@@ -1431,9 +1434,9 @@ test('a guide source of its own takes the old guide\'s place in one write, when 
     await takesOver(backup, primary);
     const shown = () => q('SELECT DISTINCT source_id AS s FROM epg_live').map(r => r.s);
     assert.deepEqual(shown(), [primary.id], 'the old one stays while there is no other');
-    const real = sync.purgeEpgRows, seen = [];
-    sync.purgeEpgRows = async function (...args) { seen.push(shown()); return real.apply(this, args); };
-    try { await sync.syncSource(guide.id); } finally { sync.purgeEpgRows = real; }
+    const real = guideWrite.purgeEpgRows, seen = [];
+    replaceExport(guideWrite, 'purgeEpgRows', async (...args) => { seen.push(shown()); return real(...args); });
+    try { await sync.syncSource(guide.id); } finally { replaceExport(guideWrite, 'purgeEpgRows', real); }
     assert.ok(seen.length > 1 && seen.every(s => s.length === 1), `never both, never none: ${JSON.stringify(seen)}`);
     assert.deepEqual([shown(), q('SELECT 1 FROM epg_programs WHERE source_id = ?', primary.id)], [[guide.id], []]);
 });
@@ -1598,10 +1601,10 @@ test('the guide matches an older version reads change with an old guide that is 
         sqlite.getDb().prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, 1)').run(primary.id);
         epgMapping.reset(); sync.mirrorGuideMatches();
         assert.deepEqual(inOldTable(), ['B.uk']);
-        const real = sync.purgeEpgRows;
+        const real = guideWrite.purgeEpgRows;
         let then;
-        sync.purgeEpgRows = async function (...args) { then ??= inOldTable(); return real.apply(this, args); }; // stopped right after it is off
-        try { await sync.dropGuide(primary.id); } finally { sync.purgeEpgRows = real; }
+        replaceExport(guideWrite, 'purgeEpgRows', async (...args) => { then ??= inOldTable(); return real(...args); }); // stopped right after it is off
+        try { await guideWrite.dropGuide(primary.id); } finally { replaceExport(guideWrite, 'purgeEpgRows', real); }
         assert.deepEqual(then, ['Second.uk']);
     } finally { delete playlists['/own.xml']; }
 });

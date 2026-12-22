@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -15,6 +16,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 const db = load('db.mts');
 const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
+const channelWrite = load('services/channelWrite.mts');
 
 const streamsOf = (prefix, ids) => ids.map(i => ({ stream_id: i, name: `${prefix} ${i}`, category_id: '1',
     epg_channel_id: `${prefix}${i}.x`, stream_icon: '', tv_archive: 0 }));
@@ -266,7 +268,7 @@ test('I-7: a change in how rows are derived (the fingerprint version) rewrites a
 });
 
 test('I-7: a backup that became a primary forgets its size: back as a backup, a smaller list is not held', async () => {
-    sync.dropBackupRows(backupXt.id);
+    channelWrite.dropBackupRows(backupXt.id);
     assert.equal(d().prepare('SELECT value FROM meta WHERE key = ?').get(`backup_lines:${backupXt.id}`), undefined);
     state.own.xb = streamsOf('Main', range(1, 60));
     await sync.syncSource(backupXt.id, { ifChanged: true });
@@ -357,19 +359,19 @@ test('I-7: the debt sequence never goes down: paid in full, the row stays with n
 
 test('I-7: a channel write that throws part-way stays owed, though a relink ran during it', async () => {
     state.own.main = streamsOf('Main', range(1, 105));
-    const real = sync.saveStreams;
+    const real = channelWrite.saveStreams;
     let ran = false;
-    sync.saveStreams = async function (sourceId, type, ...rest) {
-        if (sourceId !== main.id || type !== 'live' || ran) return real.call(this, sourceId, type, ...rest);
+    replaceExport(channelWrite, 'saveStreams', async (sourceId, type, ...rest) => {
+        if (sourceId !== main.id || type !== 'live' || ran) return real(sourceId, type, ...rest);
         ran = true;
-        await this.relink(null); // a relink starts during the write, reads the old rows, runs to the end and pays
-        await real.call(this, sourceId, type, ...rest); // then the rows change
+        await sync.relink(null); // a relink starts during the write, reads the old rows, runs to the end and pays
+        await real(sourceId, type, ...rest); // then the rows change
         throw new Error('disk I/O error (test)');
-    };
+    });
     lines = [];
     const realError = console.error;
     console.error = (...a) => { lines.push(a.join(' ')); };
-    try { await sync.syncSource(main.id, { ifChanged: true }); } finally { delete sync.saveStreams; console.error = realError; }
+    try { await sync.syncSource(main.id, { ifChanged: true }); } finally { replaceExport(channelWrite, 'saveStreams', real); console.error = realError; }
     assert.ok(ran);
     assert.equal(relinks(), 1, lines.join('\n'));
     assert.ok(owed(), 'the rows written after that relink read the channels are still owed');

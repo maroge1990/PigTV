@@ -14,6 +14,7 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite.mts');
 const syncService = load('services/syncService.mts').default;
+const guideWrite = load('services/guideWrite.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
@@ -59,11 +60,11 @@ test('the primary\'s guide: its card\'s address, else the provider\'s own; a fai
 test('a provider that became a backup keeps no guide', async () => {
     sql().prepare('INSERT INTO epg_state (source_id, active_gen) VALUES (72, 3)').run();
     addProgramme(72, 3); addProgramme(72, 2); addProgramme(73);
-    await syncService.dropGuide(72);
+    await guideWrite.dropGuide(72);
     assert.equal(sql().prepare('SELECT COUNT(*) AS n FROM epg_programs WHERE source_id = 72').get().n, 0);
     assert.equal(sql().prepare('SELECT COUNT(*) AS n FROM epg_state WHERE source_id = 72').get().n, 0);
     assert.equal(liveGuide(73), 1, 'another provider\'s guide is untouched');
-    await syncService.dropGuide(72); // nothing left: a no-op
+    await guideWrite.dropGuide(72); // nothing left: a no-op
     const source = fs.readFileSync(path.join(sandbox, 'server/services/syncService.mts'), 'utf8');
-    assert.match(source, /async syncBackup\([^)]*\) \{[^}]*?if \(this\.primaryGuideIsIn\(\)\) await this\.dropGuide\(source\.id\);/);
+    assert.match(source, /async syncBackup\([^)]*\) \{[^}]*?if \(primaryGuideIsIn\(\)\) await dropGuide\(source\.id\);/);
 });
