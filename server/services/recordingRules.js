@@ -708,15 +708,13 @@ async function pairGames(rule, candidates, priorHit) {
         const s = prior && scheduledDb.getById(prior.schedule_id);
         if (!s) continue;
         if (['scheduled', 'waiting'].includes(s.status) && s.rule_id === rule.id && !sameChannel(c, s)) {
-            await require('./recordingEngine').cancelScheduled(s.id).catch(() => {});
             // #377: made again below, or by a later pass should the game be called off before that: no viewer cancelled it, so
-            // every rule's hit on it as this game goes (a team rule may share a one-game rule's booking)
-            db().transaction(() => {
-                db().prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ?').run(s.id);
-                db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(s.id);
-                db().prepare("DELETE FROM recording_rule_hits WHERE schedule_id = ? AND (rule_id = ? OR identity LIKE 'game:%')").run(s.id, rule.id);
-            })();
-            declined.set(c, new Set([s.id]));
+            // every rule's hit on it goes with it, in one transaction (a team rule may share a one-game rule's booking)
+            if (require('./recordingEngine').cancelOffBooking(s.id, rule.id, 'game moved to another channel')) {
+                declined.set(c, new Set([s.id]));
+                continue;
+            }
+            pairs.set(c, scheduledDb.getById(s.id) || s); // started or being cancelled since it was read: left as it is
             continue;
         }
         pairs.set(c, s);

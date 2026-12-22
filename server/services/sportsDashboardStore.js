@@ -197,7 +197,8 @@ function createStore(db, { readOnly = false, onOff = null } = {}) {
             // Unknown/partial status cannot revive a completed or cancelled event.
             if (game.snapshot.state === 'unknown' && old && old.data.state !== 'unknown') continue;
             if (old && OFF.includes(old.data.state) && !OFF.includes(game.snapshot.state)) resumed = true;
-            if (!old && !OFF.includes(game.snapshot.state)) appeared.push(game.id);
+            // (or known only as `unknown` until now: that look may have been too early to book it)
+            if (!OFF.includes(game.snapshot.state) && (!old || (old.data.state === 'unknown' && game.snapshot.state !== 'unknown'))) appeared.push(game.id);
             const finishedAt = game.snapshot.state === 'finished'
                 ? previous?.finished_at ?? (old && old.data.state !== 'finished' ? at : null) : null;
             const { snapshot, ...metadata } = keptLogo(game, previous);

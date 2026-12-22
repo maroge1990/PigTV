@@ -542,11 +542,12 @@ async function cancelScheduled(id, { cancelOnly = false } = {}) {
 }
 
 /**
- * #377: a rule's booking, not started, whose game is off (recordingRules): cancelled, no longer the rule's, and every rule's
- * hit on it cleared (no viewer cancelled it), so the new date is booked afresh. One transaction (Codex round 1): a
+ * #377: a rule's booking, not started, whose game is off, or that is to be made again on another channel (`why`;
+ * recordingRules): cancelled, no longer the rule's, and every rule's hit on it cleared (no viewer cancelled it), so the
+ * game is booked afresh. One transaction (Codex round 1): a
  * restart between a cancel and its clean-up would leave it looking like a viewer's no to the game. -> whether it was
  */
-function cancelOffBooking(id, ruleId) {
+function cancelOffBooking(id, ruleId, why = 'game is off') {
     const row = getDb().transaction(() => {
         const live = stillPending(id);
         if (!live || live.rule_id !== ruleId) return null;
@@ -557,7 +558,7 @@ function cancelOffBooking(id, ruleId) {
     })();
     if (!row) return false;
     coordinator.clearPrompt(id);
-    console.log(`[Recordings] Schedule #${id} "${row.title}" (${row.channel_name || '?'}): ${row.status} -> cancelled: rule #${ruleId}'s game is off`);
+    console.log(`[Recordings] Schedule #${id} "${row.title}" (${row.channel_name || '?'}): ${row.status} -> cancelled: rule #${ruleId}'s ${why}`);
     return true;
 }
 

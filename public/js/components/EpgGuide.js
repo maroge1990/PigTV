@@ -366,18 +366,18 @@ class EpgGuide {
     getProgrammesFor(channel) {
         if (!channel) return [];
         // Codex r8 fix: a channel with an identity takes guide data ONLY from rows with that identity (source + stableId):
-        // never by position (recycled by reorders), tvg-id or name. Of its rows (a channel can be cross-listed): the one
-        // at its position, else any with its tvg-id, else the populated ones if they share one tvg-id; rows with different
+        // never by position (recycled by reorders), tvg-id or name. Of its rows (a channel can be cross-listed): any with
+        // its tvg-id (two listings may have swapped positions), else the one at its position, else the populated ones if they share one tvg-id; rows with different
         // tvg-ids are ambiguous, and with none populated there is nothing
         // (the caller falls back to the channel's own now).
         if (channel.stableId) {
             const rows = (this.byIdentity && this.byIdentity.get(`${channel.sourceId}:${channel.stableId}`)) || [];
             const filled = rows.filter(r => r.programmes && r.programmes.length);
-            const exact = filled.find(r => String(r.id) === String(channel.id));
-            if (exact) return exact.programmes;
             // rows with the channel's tvg-id share its schedule (the guide supplies programmes by tvg-id): any of them
             const byTvg = channel.tvgId ? filled.find(r => r.tvgId === channel.tvgId) : null;
             if (byTvg) return byTvg.programmes;
+            const exact = filled.find(r => String(r.id) === String(channel.id));
+            if (exact) return exact.programmes;
             // a single populated row is its schedule
             if (filled.length === 1) return filled[0].programmes;
             // several populated rows sharing one tvg-id are one schedule, but only for a channel with no tvg-id of its
@@ -395,6 +395,13 @@ class EpgGuide {
     getCurrentProgramFor(channel) {
         const now = Date.now();
         return this.getProgrammesFor(channel).find(p => p.startMs <= now && p.stopMs > now) || null;
+    }
+
+    /** The guide id of the listing getProgrammesFor(channel) reads, or null. */
+    guideIdFor(channel) {
+        const from = this.getProgrammesFor(channel);
+        const row = from.length ? (this.rows || []).find(r => r.programmes === from) : null;
+        return row ? row.tvgId || null : null;
     }
 
     /**
