@@ -199,7 +199,7 @@ test('both ways: Dream4K as the primary, Strong8K and Trex raw as the backups', 
 });
 
 test('no code path names a provider or needs the primary to be an M3U', () => {
-    for (const f of ['services/channelLinks.mts', 'services/channelMatch.mts', 'services/rawChannels.mts']) {
+    for (const f of ['services/channelLinks.mts', 'services/channelMatch.mts', 'services/channelCopies.mts', 'services/rawChannels.mts']) {
         const src = fs.readFileSync(path.join(sandbox, 'server', f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
         assert.ok(!/strong8k|trex|dream4k|epgenius/i.test(src), f);
     }
