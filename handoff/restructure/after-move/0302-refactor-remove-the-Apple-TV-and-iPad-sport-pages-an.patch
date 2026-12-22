@@ -1,4 +1,4 @@
-From ff145b45e768f6990e54adf0284ce92c03104a3a Mon Sep 17 00:00:00 2001
+From 3548701e18536baaaba05b17a47b2449510eeb20 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:04:08 +0000
 Subject: [PATCH] refactor: remove the Apple TV and iPad sport pages and the
@@ -24,7 +24,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
 ---
  PigKit/Sources/PigKit/CricketPageModels.swift |  196 +--
- PigKit/Sources/PigKit/CricketPageView.swift   |  444 +------
+ PigKit/Sources/PigKit/CricketPageView.swift   |  452 +------
  PigKit/Sources/PigKit/PadLayout.swift         |   89 +-
  PigKit/Sources/PigKit/PigBrandRoles.swift     |    2 -
  PigKit/Sources/PigKit/PigMotion.swift         |    5 -
@@ -60,7 +60,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  PigKit/Sources/PigKit/SportMotorModels.swift  |   43 -
  PigKit/Sources/PigKit/SportMotorViews.swift   |   71 +-
  .../Sources/PigKit/SportPadPageLayout.swift   |  379 ------
- PigKit/Sources/PigKit/SportPageParts.swift    |  384 +-----
+ PigKit/Sources/PigKit/SportPageParts.swift    |  407 +-----
  PigKit/Sources/PigKit/SportPageTopMask.swift  |    5 +-
  PigKit/Sources/PigKit/SportPageView.swift     |  194 +--
  PigKit/Sources/PigKit/SportPhonePage.swift    |    3 +-
@@ -68,7 +68,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  .../Sources/PigKit/SportScheduleViews.swift   |    2 +-
  .../Sources/PigKit/SportSkeletonModels.swift  |  154 +--
  .../Sources/PigKit/SportSkeletonViews.swift   |  780 ++++-------
- PigTVTests/BrandRulesTests.swift              |    1 -
+ PigTVTests/BrandRulesTests.swift              |    5 +-
  PigTVTests/CricketLeagueTests.swift           |   61 -
  PigTVTests/CricketPageTests.swift             |   15 -
  PigTVTests/PadMetricsTests.swift              |   26 +
@@ -77,7 +77,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  PigTVTests/PlaceholderWidthTests.swift        |   22 +-
  PigTVTests/RecordingMarkTests.swift           |    3 -
  PigTVTests/RecordingsHeroHeightTests.swift    |   54 -
- PigTVTests/RecordingsHomeTests.swift          |    4 -
+ PigTVTests/RecordingsHomeTests.swift          |   19 -
  PigTVTests/RecordingsStandardsTests.swift     |    9 -
  PigTVTests/RecordingsTVTests.swift            |   92 --
  PigTVTests/SettingsSportHomeTests.swift       |    1 -
@@ -92,8 +92,9 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  PigTVTests/SportMotorTests.swift              |   15 -
  PigTVTests/SportPadHomeLayoutTests.swift      |  265 ----
  PigTVTests/SportPadPageLayoutTests.swift      |  228 ----
+ PigTVTests/SportPageTests.swift               |   10 -
  PigTVTests/SportPageTopMaskTests.swift        |   13 -
- PigTVTests/SportSkeletonTests.swift           |  154 +--
+ PigTVTests/SportSkeletonTests.swift           |  155 +--
  PigTVTests/SportSpoilersTests.swift           |   32 +-
  PigTVTests/SportStripTitleColumnTests.swift   |   26 -
  PigTVTests/SportTableHeadingTests.swift       |   28 -
@@ -112,7 +113,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  PigTVUITests/StagingSportTVUITests.swift      |  296 -----
  TESTING.md                                    |    8 +-
  docs/ARCHITECTURE.md                          |   77 +-
- 89 files changed, 847 insertions(+), 10284 deletions(-)
+ 90 files changed, 859 insertions(+), 10333 deletions(-)
  delete mode 100644 PigKit/Sources/PigKit/SportBannerPad.swift
  create mode 100644 PigKit/Sources/PigKit/SportEmptyStates.swift
  delete mode 100644 PigKit/Sources/PigKit/SportFrontTVPage.swift
@@ -402,7 +403,7 @@ index 85132aa..d06998f 100644
          if !lead.days.isEmpty {
              let pick = lead.days.firstIndex { $0.state == .live } ?? lead.days.firstIndex { $0.state == .next }
 diff --git a/PigKit/Sources/PigKit/CricketPageView.swift b/PigKit/Sources/PigKit/CricketPageView.swift
-index 8acb38b..b1b35b2 100644
+index 8acb38b..1640018 100644
 --- a/PigKit/Sources/PigKit/CricketPageView.swift
 +++ b/PigKit/Sources/PigKit/CricketPageView.swift
 @@ -10,56 +10,21 @@ import SwiftUI
@@ -507,7 +508,7 @@ index 8acb38b..b1b35b2 100644
          self.scope = scope
          self.fallback = fallback
          self.model = browse.cricketPage
-@@ -116,109 +64,45 @@ struct CricketPageView: View {
+@@ -116,113 +64,49 @@ struct CricketPageView: View {
          self.recordingStore = browse.recordingStore
      }
  
@@ -629,6 +630,11 @@ index 8acb38b..b1b35b2 100644
          let label = SportLabels.label(scope.league, in: scope.labels)
          let periods = page.lead.map { CricketSkeletonRules.periods($0, series: page.series, server: page.periods,
                                                                       chosen: browse.sportNavigation.periods[scope.league]) } ?? []
+-        SportSkeletonLayout {
++        return SportSkeletonLayout {
+             if let lead = page.lead {
+                 SportStrip(title: lead.label ?? lead.competition ?? label, detail: [lead.venue, lead.city].compactMap { $0 }.first,
+                            chipsAct: CricketSkeletonRules.chipsAct(periods),
 @@ -253,41 +137,17 @@ struct CricketPageView: View {
                  .accessibilityIdentifier("cricket.lead.\(lead.id)")
              }
@@ -789,7 +795,15 @@ index 8acb38b..b1b35b2 100644
                              }
                          }
                          .accessibilityElement(children: .combine)
-@@ -479,144 +291,8 @@ struct CricketPageView: View {
+@@ -472,151 +284,15 @@ struct CricketPageView: View {
+ 
+     /// The account's followed cricket names (any of its leagues), exactly as the page spells them.
+     private func isFollowed(_ name: String) -> Bool {
+-        let names = Set(preferences.preferences.teams.filter { scope?.leagues.contains($0.key) ?? ($0.key == "Cricket") }.flatMap(\.value)
++        let names = Set(preferences.preferences.teams.filter { scope.leagues.contains($0.key) }.flatMap(\.value)
+             .map { $0.lowercased() })
+         return names.contains(name.lowercased())
+     }
  
      // MARK: Header
  
@@ -958,7 +972,18 @@ index 8acb38b..b1b35b2 100644
          }
          .tvFocusSection()
      }
-@@ -767,65 +441,12 @@ struct CricketPageView: View {
+@@ -660,9 +334,7 @@ struct CricketPageView: View {
+         // surface): Watch another channel, RECORD and Remind me, as every game card's.
+         .contextMenu { SportCardMenu(flow: flow, game: nil, event: event, card: lead.card) }
+         .accessibilityIdentifier("cricket.action.\(identifier(action))")
+-        if primary && !embedded {
+-            button.pigPrimaryButton().focused($focus, equals: .primary)
+-        } else if primary {
++        if primary {
+             // B2: no rose primary on a sport page (Mark, 8 Dec: fine for now); the first action keeps the focus.
+             button.pigSecondaryButton().focused($focus, equals: .primary)
+         } else {
+@@ -767,65 +439,12 @@ struct CricketPageView: View {
  
      // MARK: Other competitions
  
@@ -1024,7 +1049,7 @@ index 8acb38b..b1b35b2 100644
      /// #345: the game cards' one rule (`SportCardRules`, decided at the press): live plays the best of its channels on
      /// air, before it the record page, once over nothing.
      private func select(_ other: CricketOther) {
-@@ -849,3 +470,4 @@ struct CricketPageView: View {
+@@ -849,3 +468,4 @@ struct CricketPageView: View {
      /// Asks again (the preferences first, as every refresh).
      private func retry() async { await model.refresh(preferences: preferences) }
  }
@@ -7979,7 +8004,7 @@ index a3d2fc2..0000000
 -    }
 -}
 diff --git a/PigKit/Sources/PigKit/SportPageParts.swift b/PigKit/Sources/PigKit/SportPageParts.swift
-index f5c754c..b2f2514 100644
+index f5c754c..e471276 100644
 --- a/PigKit/Sources/PigKit/SportPageParts.swift
 +++ b/PigKit/Sources/PigKit/SportPageParts.swift
 @@ -4,107 +4,18 @@ import SwiftUI
@@ -8038,7 +8063,7 @@ index f5c754c..b2f2514 100644
 -    var identifier: String? = nil
 -    var action: (() -> Void)? = nil
 -    @ViewBuilder let content: () -> Content
- 
+-
 -    var body: some View {
 -        Button { action?() } label: {
 -            VStack(alignment: .leading, spacing: PigSpacing.s) {
@@ -8085,7 +8110,7 @@ index f5c754c..b2f2514 100644
 -            .accessibilityValue(followed ? "Following" : "")
 -    }
 -}
--
+ 
 -/// The star before a followed name.
 -struct SportFollowStar: View {
 -    let followed: Bool
@@ -8096,7 +8121,7 @@ index f5c754c..b2f2514 100644
                  .accessibilityLabel("Following")
          }
      }
-@@ -153,35 +64,60 @@ enum SportCardActions {
+@@ -153,35 +64,69 @@ enum SportCardActions {
      }
  }
  
@@ -8104,8 +8129,14 @@ index f5c754c..b2f2514 100644
 -// where there is not (an iPad in portrait, the iPhone's league page, #177), so nothing runs off the page.
 -private struct SportNarrowKey: EnvironmentKey {
 -    static let defaultValue = false
--}
-+// MARK: The iPhone's sport pages
++/// The page's layout choices. Pure (tests `SportPageTests`).
++nonisolated enum SportPageLayout {
++    /// A table's first `limit` rows and, when a followed team is further down, its row after them, each with its place.
++    static func topRows(_ rows: [FixtureLeague.Row], limit: Int = 10) -> [(place: Int, row: FixtureLeague.Row)] {
++        let placed = rows.enumerated().map { (place: $0.element.rank ?? $0.offset + 1, row: $0.element) }
++        return Array(placed.prefix(limit)) + placed.dropFirst(limit).filter { $0.row.followed }
++    }
+ }
  
 -extension EnvironmentValues {
 -    /// The sport page is too narrow for its panels side by side.
@@ -8113,6 +8144,8 @@ index f5c754c..b2f2514 100644
 -        get { self[SportNarrowKey.self] }
 -        set { self[SportNarrowKey.self] = newValue }
 -    }
++// MARK: The iPhone's sport pages
++
 +#if os(iOS)
 +enum SportPageMetrics {
 +    static let cardTitle: Font = .headline
@@ -8178,7 +8211,7 @@ index f5c754c..b2f2514 100644
      }
  }
  
-@@ -208,58 +144,20 @@ extension EnvironmentValues {
+@@ -208,74 +153,20 @@ extension EnvironmentValues {
  // landscape; an iPad in portrait stacks the columns; the iPhone scrolls.
  
  enum SportB2Metrics {
@@ -8234,10 +8267,26 @@ index f5c754c..b2f2514 100644
 -    #endif
 -    /// The light tint on a followed team's row.
 -    static let followedTint: Double = 0.10
+-}
+-
+-/// The page's layout choices. Pure (tests `SportPageTests`).
+-nonisolated enum SportPageLayout {
+-    /// Game rows split into `columns` columns, top to bottom then the next column (the first columns take the extra).
+-    static func split<T>(_ items: [T], columns: Int) -> [[T]] {
+-        guard columns > 1, items.count > 1 else { return items.isEmpty ? [] : [items] }
+-        let per = (items.count + columns - 1) / columns
+-        return stride(from: 0, to: items.count, by: per).map { Array(items[$0..<min($0 + per, items.count)]) }
+-    }
+-
+-    /// A table's first `limit` rows and, when a followed team is further down, its row after them, each with its place.
+-    static func topRows(_ rows: [FixtureLeague.Row], limit: Int = 10) -> [(place: Int, row: FixtureLeague.Row)] {
+-        let placed = rows.enumerated().map { (place: $0.element.rank ?? $0.offset + 1, row: $0.element) }
+-        return Array(placed.prefix(limit)) + placed.dropFirst(limit).filter { $0.row.followed }
+-    }
  }
  
- /// The page's layout choices. Pure (tests `SportPageTests`).
-@@ -286,48 +184,13 @@ struct SportPageHeader: View {
+ /// B2: the sport's title and its leagues as pills (Apple TV and iPad: beside the title; iPhone: under it, scrolling
+@@ -286,48 +177,13 @@ struct SportPageHeader: View {
      let selected: String?
      var focus: FocusState<String?>.Binding
      let onSelect: (String) -> Void
@@ -8289,7 +8338,7 @@ index f5c754c..b2f2514 100644
              if pills.count > Self.fewestPills {
                  ScrollView(.horizontal) {
                      HStack(spacing: PigSpacing.s) {
-@@ -343,16 +206,12 @@ struct SportPageHeader: View {
+@@ -343,16 +199,12 @@ struct SportPageHeader: View {
              }
          }
          .frame(maxWidth: .infinity, alignment: .leading)
@@ -8308,7 +8357,7 @@ index f5c754c..b2f2514 100644
              .accessibilityAddTraits(.isHeader)
              .accessibilityIdentifier("sport.page.title")
      }
-@@ -370,10 +229,6 @@ struct SportPageHeader: View {
+@@ -370,10 +222,6 @@ struct SportPageHeader: View {
                      .foregroundStyle(on ? Color.pigText : Color.secondary)
              }
              .padding(.horizontal, PigSpacing.s)
@@ -8319,7 +8368,7 @@ index f5c754c..b2f2514 100644
          }
          .buttonStyle(GuideFilterStyle(selected: on))
          .focused(focus, equals: pill.league)
-@@ -398,121 +253,6 @@ struct SportModuleTitle: View {
+@@ -398,121 +246,6 @@ struct SportModuleTitle: View {
      }
  }
  
@@ -8441,7 +8490,7 @@ index f5c754c..b2f2514 100644
  /// A11: a sport row's focus shape: the radius of the card it sits in.
  enum SportRowFocus {
      static let radius: CGFloat = PigRadius.card
-@@ -529,17 +269,8 @@ extension View {
+@@ -529,17 +262,8 @@ extension View {
          modifier(PigDisplayRow(cornerRadius: SportRowFocus.radius, ringInside: true))
      }
  
@@ -8459,7 +8508,7 @@ index f5c754c..b2f2514 100644
      }
  }
  
-@@ -560,3 +291,4 @@ struct SportOffSeason: View {
+@@ -560,3 +284,4 @@ struct SportOffSeason: View {
                        identifier: identifier)
      }
  }
@@ -10131,7 +10180,7 @@ index b075e31..4a49a9a 100644
  }
 +#endif
 diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
-index 25afe07..c516eec 100644
+index 25afe07..442873a 100644
 --- a/PigTVTests/BrandRulesTests.swift
 +++ b/PigTVTests/BrandRulesTests.swift
 @@ -13,7 +13,6 @@ final class BrandRulesTests: XCTestCase {
@@ -10142,6 +10191,17 @@ index 25afe07..c516eec 100644
          "SportEventsViews.swift": "build 99 (D-43 sport pages) is under Codex review",
          "SportMotorViews.swift": "build 99 (D-43 sport pages) is under Codex review",
          "SportPageParts.swift": "build 99 (D-43 sport pages) is under Codex review",
+@@ -726,9 +725,7 @@ final class BrandRulesTests: XCTestCase {
+         ("RecordingTouchChrome.swift", "Text(RecordingTimeline.clock(", 2),
+         ("RecordingTouchChrome.swift", "Text(\"−\" + RecordingTimeline.clock(", 2),
+         ("SportGameCard.swift", "Text(scores[index])", 1), ("SportGameCard.swift", "Text(SportFrontText.cardClock(", 1),
+-        ("CricketPageView.swift", "Text(score)", 1), ("SportPageParts.swift", "Text(score)", 1),
+-        ("SportEventsViews.swift", "Text(games)", 1), ("SportEventsViews.swift", "Text(toPar)", 1),
+-        ("SportMotorViews.swift", "Text(points)", 1), ("SportMotorViews.swift", "Text(String(row.pos))", 1),
++        ("SportSkeletonViews.swift", "Text(score).font(SportSkeletonType.score)", 1),
+         ("DetailComponents.swift", "Text(verbatim: number)", 1), ("OnNowList.swift", "Text(programme.timeRange)", 1),
+         ("ContentView.swift", "RetryCountdown.text(", 2), ("PageStateViews.swift", "Text(countdown(", 2),
+         ("RecordPage.swift", "let valueText = Text(words)", 1), ("RecordPage.swift", "Text(when).font(Metrics.meta)", 1),
 diff --git a/PigTVTests/CricketLeagueTests.swift b/PigTVTests/CricketLeagueTests.swift
 index cffb5ec..61ea570 100644
 --- a/PigTVTests/CricketLeagueTests.swift
@@ -10472,20 +10532,35 @@ index 892838b..0000000
 -}
 -#endif
 diff --git a/PigTVTests/RecordingsHomeTests.swift b/PigTVTests/RecordingsHomeTests.swift
-index 9f46955..83afc0d 100644
+index 9f46955..f1b918a 100644
 --- a/PigTVTests/RecordingsHomeTests.swift
 +++ b/PigTVTests/RecordingsHomeTests.swift
-@@ -34,10 +34,6 @@ final class RecordingsHomeTests: XCTestCase {
-         let c = try recording(#"{"id":1,"title":"C","started_at":1000,"status":"completed","duration_sec":1800}"#)
-         let shelf = RecordingsHome.shelf([a, b, c])
-         let hero = try XCTUnwrap(RecordingsHome.featured(shelf) { _ in .none })
+@@ -25,25 +25,6 @@ final class RecordingsHomeTests: XCTestCase {
+         XCTAssertEqual(RecordingsHome.shelf([new, live], hidden: ["recording:4"]).map(\.id), [5], "one waiting on its Undo is gone")
+     }
+ 
+-    #if os(tvOS)
+-    /// 1.4.2 (TestFlight 1.4.1 item 12): Latest lists every recording, the hero's too, so its rows match "All 3
+-    /// recordings". Before, the Apple TV's Latest got `RecordingsHome.cards` (the shelf less the hero): two rows.
+-    func testLatestListsEveryRecordingTheHerosToo() throws {
+-        let a = try recording(#"{"id":3,"title":"A","started_at":3000,"status":"completed","duration_sec":1800}"#)
+-        let b = try recording(#"{"id":2,"title":"B","started_at":2000,"status":"completed","duration_sec":1800}"#)
+-        let c = try recording(#"{"id":1,"title":"C","started_at":1000,"status":"completed","duration_sec":1800}"#)
+-        let shelf = RecordingsHome.shelf([a, b, c])
+-        let hero = try XCTUnwrap(RecordingsHome.featured(shelf) { _ in .none })
 -        let latest = RecordingsTV.latest(shelf)
 -        XCTAssertEqual(latest.map(\.id), [3, 2, 1], "every recording, newest first")
 -        XCTAssertTrue(latest.contains { $0.id == hero.id }, "the hero's recording is a row too")
 -        XCTAssertEqual(latest.count, shelf.count, "the rows match the count")
-         let source = try SourceFiles.text("RecordingsView.swift")
-         XCTAssertFalse(source.contains("RecordingsHome.cards(tvShelf"), "Latest is not the shelf less the hero")
-         XCTAssertTrue(source.contains("RecordingsTVLatest(items: RecordingsTV.latest(tvShelf)"))
+-        let source = try SourceFiles.text("RecordingsView.swift")
+-        XCTAssertFalse(source.contains("RecordingsHome.cards(tvShelf"), "Latest is not the shelf less the hero")
+-        XCTAssertTrue(source.contains("RecordingsTVLatest(items: RecordingsTV.latest(tvShelf)"))
+-    }
+-    #endif
+-
+     /// 1.4.2 (TestFlight 1.4.1 item 9): a game set to record when it is listed (a game rule, no schedule yet: Arsenal v
+     /// AFC Bournemouth, rule 3) is in Coming up as "Waiting for a channel" at the game's time, and leaves it once its
+     /// schedule exists. Before, Coming up listed schedules only.
 diff --git a/PigTVTests/RecordingsStandardsTests.swift b/PigTVTests/RecordingsStandardsTests.swift
 index 3b06712..bbb4798 100644
 --- a/PigTVTests/RecordingsStandardsTests.swift
@@ -12121,6 +12196,27 @@ index 84c013d..0000000
 -    }
 -}
 -#endif
+diff --git a/PigTVTests/SportPageTests.swift b/PigTVTests/SportPageTests.swift
+index fad2e5f..a149abf 100644
+--- a/PigTVTests/SportPageTests.swift
++++ b/PigTVTests/SportPageTests.swift
+@@ -97,16 +97,6 @@ final class SportPageTests: XCTestCase {
+         XCTAssertEqual(SportPageRules.content(league: "EPL", sport: "Football", f1: true, nfl: true, cricket: true), .games)
+     }
+ 
+-    // B2: the round's games split into two columns (the first takes the extra), one column as it is.
+-    func testGameRowsSplitIntoColumnsTopToBottom() {
+-        XCTAssertEqual(SportPageLayout.split(Array(1...10), columns: 2), [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]])
+-        XCTAssertEqual(SportPageLayout.split(Array(1...9), columns: 2), [[1, 2, 3, 4, 5], [6, 7, 8, 9]])
+-        XCTAssertEqual(SportPageLayout.split(Array(1...5), columns: 3), [[1, 2], [3, 4], [5]])
+-        XCTAssertEqual(SportPageLayout.split(Array(1...4), columns: 1), [[1, 2, 3, 4]])
+-        XCTAssertEqual(SportPageLayout.split([1], columns: 2), [[1]])
+-        XCTAssertEqual(SportPageLayout.split([Int](), columns: 2), [])
+-    }
+-
+     // B2: a table shows its top ten, and a followed team further down after them with its own place.
+     func testTheTableShowsTheTopTenAndAFollowedTeamBelowThem() {
+         func row(_ n: Int, followed: Bool = false) -> FixtureLeague.Row {
 diff --git a/PigTVTests/SportPageTopMaskTests.swift b/PigTVTests/SportPageTopMaskTests.swift
 deleted file mode 100644
 index 07132ba..0000000
@@ -12141,7 +12237,7 @@ index 07132ba..0000000
 -    }
 -}
 diff --git a/PigTVTests/SportSkeletonTests.swift b/PigTVTests/SportSkeletonTests.swift
-index f56aba9..db9ff1e 100644
+index f56aba9..13712b5 100644
 --- a/PigTVTests/SportSkeletonTests.swift
 +++ b/PigTVTests/SportSkeletonTests.swift
 @@ -2,52 +2,14 @@ import SwiftUI
@@ -12221,10 +12317,14 @@ index f56aba9..db9ff1e 100644
          XCTAssertEqual(SportSkeletonMetrics.recDisc, 22)
          XCTAssertEqual(SportSkeletonMetrics.recMark, 12)
          // The page never scrolls: header 1080 minus what is below fits the strip, the heading and five rows.
-@@ -180,21 +140,6 @@ final class SportSkeletonTests: XCTestCase {
-         #endif
-     }
- 
+@@ -176,22 +136,6 @@ final class SportSkeletonTests: XCTestCase {
+             + SportSkeletonMetrics.gapAbove + SportSkeletonMetrics.headingHeight + SportSkeletonMetrics.headingGap
+             + 5 * SportSkeletonMetrics.gameRow
+         XCTAssertLessThanOrEqual(used, 1080 - 260, "from the mock-up strip heading line (y 260) the skeleton fits")
+-        XCTAssertEqual(SportB2Metrics.gameRow, 116)
+-        #endif
+-    }
+-
 -    /// 1.3.1: the TV's "All games" lists (fixture and events) draw three columns of one width with one gap between
 -    /// each, across the main and side columns' width. Before, the main area's halves and the side column measured
 -    /// 551 | 24 | 551 | 64 | 570 on the Apple TV.
@@ -12237,13 +12337,10 @@ index f56aba9..db9ff1e 100644
 -        XCTAssertEqual(SportSkeletonMetrics.fullListWidth, 570)
 -        XCTAssertNotEqual(SportSkeletonMetrics.fullListWidth, (SportSkeletonMetrics.mainWidth - SportSkeletonMetrics.columnGap) / 2,
 -                          "not the main area's half (551)")
--        #endif
--    }
--
-     // MARK: Fixture rules
+         #endif
+     }
  
-     func testTableColumnsPickPlayedDifferenceAndPoints() {
-@@ -307,30 +252,6 @@ final class SportSkeletonTests: XCTestCase {
+@@ -307,30 +251,6 @@ final class SportSkeletonTests: XCTestCase {
          XCTAssertLessThanOrEqual(status.detail?.count ?? 0, 13)
      }
  
@@ -12274,7 +12371,7 @@ index f56aba9..db9ff1e 100644
      /// N4 (Mark, 10 Dec): arrival focus is the live row, else the followed team's next, else the first row.
      func testArrivalFocusIsLiveThenFollowedNextThenFirst() {
          typealias Item = (id: String, start: Double, followed: Bool, phase: SportSkeletonText.Phase)
-@@ -534,10 +455,10 @@ final class SportSkeletonTests: XCTestCase {
+@@ -534,10 +454,10 @@ final class SportSkeletonTests: XCTestCase {
  
      /// M9: the NFL's "All 16 teams" opens the conference shown, not the default (switched away from first).
      func testTheFullTableOpensTheConferenceShown() throws {
@@ -12287,7 +12384,7 @@ index f56aba9..db9ff1e 100644
      }
  
      /// M10: a league of several groups keeps its group choice and every row (a 24-team table is not cut to 20).
-@@ -571,19 +492,6 @@ final class SportSkeletonTests: XCTestCase {
+@@ -571,19 +491,6 @@ final class SportSkeletonTests: XCTestCase {
          XCTAssertEqual(SportSkeletonFields.hiddenText("spoilerFree"), "Scores hidden")
      }
  
@@ -12307,7 +12404,7 @@ index f56aba9..db9ff1e 100644
      /// M3: under `unwatched` only the game's own recording hides it (other scores stay); `spoilerFree`/`unknown` hide
      /// all; a server-redacted played game shows dashes; no scores feed: "Live" with the channel, never a stale clock.
      func testEachRowDecidesItsOwnVisibility() {
-@@ -636,20 +544,6 @@ final class SportSkeletonTests: XCTestCase {
+@@ -636,20 +543,6 @@ final class SportSkeletonTests: XCTestCase {
          XCTAssertEqual(rounds.key, "Quarterfinal")
          XCTAssertFalse(rounds.current.isEmpty)
          XCTAssertEqual(rounds.previousLabel, "R2")
@@ -12328,7 +12425,7 @@ index f56aba9..db9ff1e 100644
      }
  
      /// M11: the TV's game row follows the server's section order within live (Football's one live game before
-@@ -676,11 +570,6 @@ final class SportSkeletonTests: XCTestCase {
+@@ -676,11 +569,6 @@ final class SportSkeletonTests: XCTestCase {
          XCTAssertEqual(periods.first?.rec, .partial, "the marks stay")
          XCTAssertEqual(periods.first(where: \.selected)?.key, "day3")
          XCTAssertTrue(CricketSkeletonRules.periods(lead, series: page.series).allSatisfy { !$0.key.hasPrefix("d") || $0.key.hasPrefix("day") })
@@ -12340,7 +12437,7 @@ index f56aba9..db9ff1e 100644
      }
  
      // MARK: Codex round 2
-@@ -802,21 +691,6 @@ final class SportSkeletonTests: XCTestCase {
+@@ -802,21 +690,6 @@ final class SportSkeletonTests: XCTestCase {
          XCTAssertFalse(hidden.contains("Finished") || hidden.contains("score hidden"), hidden)
      }
  
@@ -12362,7 +12459,7 @@ index f56aba9..db9ff1e 100644
      /// Round 2 M2: a Test's day chips are status (not buttons); a tour's match chip resolves to its front card, so a
      /// live or scheduled match presses as its card (before: no card and no event, so nothing happened).
      func testCricketDayChipsAreStatusAndMatchChipsOpenTheirCard() throws {
-@@ -1021,14 +895,4 @@ final class SportSkeletonTests: XCTestCase {
+@@ -1021,14 +894,4 @@ final class SportSkeletonTests: XCTestCase {
          closed.skeleton.offSeason = .init(startsAt: nil, label: "Back in August")
          XCTAssertEqual(SportFixtureSkeletonRules.main(closed, committed: "w15", empty: false), .offSeason)
      }
