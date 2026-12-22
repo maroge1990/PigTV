@@ -1014,3 +1014,24 @@ test('what a series rule booked is not booked again after the move: cancelled by
         for (const t of ['favorites', 'recording_rules', 'channel_links', 'lineup_left']) d.prepare(`DELETE FROM ${t}`).run();
     }
 });
+
+test('a provider that a running recording would go on with is not deleted under it; deleted at once, the recording keeps its own channel', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const c = await third();
+    await sync.syncSource(c.id);
+    const d = sqlite.getDb(), { followMove } = promotion;
+    d.prepare(`UPDATE scheduled_recordings SET status = 'recording'`).run();
+    const goesOn = () => { const s = followMove(q('SELECT * FROM scheduled_recordings')[0]); return [s.source_id, s.channel_stable_id]; };
+    await stopped(() => api('PUT', '/api/sources/order', { ids: [backup.id, c.id, primary.id] }));
+    await takesOver(backup, primary);
+    assert.deepEqual(goesOn(), [backup.id, 's9100']);
+    await stopped(() => api('DELETE', `/api/sources/${backup.id}`)); // no channel of it is matched on the next one
+    await takesOver(c, backup);
+    sync.finishRemovals();
+    assert.deepEqual(removal.waitsFor(backup.id), ['recording']);
+    assert.ok(await db.sources.getById(backup.id));
+    await db.sources.update(backup.id, { name: 'Kept' }); // a plain backup now
+    assert.deepEqual((await api('DELETE', `/api/sources/${backup.id}`)).body, { success: true, removing: true });
+    await api('DELETE', `/api/sources/${backup.id}?now=1`);
+    assert.deepEqual([goesOn(), q('SELECT * FROM recording_moves')], [[primary.id, 's100'], []]);
+});

@@ -318,6 +318,12 @@ function dropLeft(db: Db, where: string, ...args: (string | number)[]) {
     db.prepare(`DELETE FROM lineup_left WHERE ${where}`).run(...args);
 }
 
+/** Whether a recording under way on another provider goes on with this one if its feed ends. */
+function awaitsRecording(sourceId: number, db: Db = getDb()): boolean {
+    ensure(db);
+    return tableExists(db, 'scheduled_recordings') && !!db.prepare(`SELECT 1 FROM recording_moves m JOIN scheduled_recordings s ON s.id = m.schedule_id AND s.status = 'recording' WHERE m.source_id = ? LIMIT 1`).get(sourceId);
+}
+
 /** Whether nothing is on this provider: no channel, and nothing of a person's. */
 function holdsNothing(sourceId: number, db: Db = getDb()): boolean {
     return !hasChannels(db, sourceId) && ['favorites', 'recording_rules', 'scheduled_recordings', 'epg_mappings']
@@ -331,6 +337,8 @@ function forget(db: Db, sourceId: number) {
     hiddenChannels.restore(db, sourceId, false);
     db.prepare('DELETE FROM meta WHERE key IN (?, ?)').run(wasPrimaryKey(sourceId), firstListKey(sourceId));
     db.prepare('DELETE FROM channel_numbers WHERE source_id = ? AND channel_key NOT IN (SELECT old_key FROM lineup_left WHERE from_source_id = ? AND user_id = 0)').run(sourceId, sourceId);
+    // A recording under way that was to go on there: with its own channel, unless this one's channel moves on in turn.
+    db.prepare('DELETE FROM recording_moves WHERE source_id = ? AND stable_id NOT IN (SELECT old_key FROM lineup_left WHERE from_source_id = ? AND user_id = 0)').run(sourceId, sourceId);
     const change = pending(db);
     if (change && [change.fromId, change.toId].includes(sourceId)) clear(db);
 }
@@ -341,7 +349,7 @@ function followMove<T extends { id: number; source_id: number; channel_item_id: 
         const db = getDb();
         if (!tableExists(db, 'recording_moves')) return schedule;
         const m = db.prepare<[number], { source_id: number; stable_id: string; item_id: string }>(`SELECT m.source_id, m.stable_id, m.item_id FROM recording_moves m
-            JOIN scheduled_recordings s ON s.id = m.schedule_id AND s.status = 'recording' WHERE m.schedule_id = ?`).get(schedule.id);
+            JOIN scheduled_recordings s ON s.id = m.schedule_id AND s.status = 'recording' JOIN app_sources p ON p.id = m.source_id WHERE m.schedule_id = ?`).get(schedule.id);
         return m ? { ...schedule, source_id: m.source_id, channel_item_id: m.item_id, channel_stable_id: m.stable_id } : schedule;
     } catch (e) { return schedule; }
 }
@@ -580,4 +588,4 @@ function arrived(db: Db, sourceId: number | string) {
     return { fromSourceId: fromId, switched: !!change, ...moved };
 }
 
-export { plan, preview, neededBy, holdsNothing, ensure, keyOf, currentPrimary, request, switchNow, clear, pending, arriving, arrived, forget, followMove, bookingWaits };
+export { plan, preview, neededBy, awaitsRecording, holdsNothing, ensure, keyOf, currentPrimary, request, switchNow, clear, pending, arriving, arrived, forget, followMove, bookingWaits };

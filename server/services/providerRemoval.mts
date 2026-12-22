@@ -52,6 +52,7 @@ function guideFailed(db: Db, sourceId: number): boolean {
 function records(db: Db, sourceId: number): boolean {
     const table = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_recordings'`).get();
     if (table && db.prepare(`SELECT 1 FROM scheduled_recordings WHERE source_id = ? AND status = 'recording' LIMIT 1`).get(sourceId)) return true;
+    if (providerPromotion.awaitsRecording(sourceId, db)) return true;
     const { active } = lazyRequire('./recordingCapture.mts') as typeof import('./recordingCapture.mts');
     return [...active.values()].some(e => e.providerId === sourceId); // a recording of another provider's channel can run on it
 }

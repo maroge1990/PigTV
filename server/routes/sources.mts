@@ -395,7 +395,7 @@ router.delete('/:id', async (req, res) => {
             providerRemoval.remove(sourceId);
         } else if (!now && providerRemoval.isRemoving(existing)) {
             removing = true;
-        } else if (!now && providerRemoval.waitsFor(sourceId).includes('lineup')) { // made a backup a moment ago
+        } else if (!now && providerRemoval.waitsFor(sourceId).length) { // a backup with some of the lineup, or a recording, still on it
             sources.setOrder(providerRemoval.placesOf(all.map(s => s.id)), { removing: sourceId });
             removing = true;
         } else {
