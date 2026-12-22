@@ -193,13 +193,13 @@ const lasts = (g: officialGames.OfficialGame): number => (oneMatch(g) ? MOVED_MS
 const fits = (g: officialGames.OfficialGame, start: number, end: number, from = g.start): boolean => end > from && start <= from + lasts(g);
 /**
  * Codex on 4.4.0 (round 3, high): a listing of the time a game had before it was given another date, which the guide still
- * carries: by the start the fixtures had before, or one a booking of it was made from. Never booked: the sides are right
+ * carries: by a start the fixtures had before, or one a booking of it was made from. Never booked: the sides are right
  * and the time is not.
  */
 function oldSlots(): (g: officialGames.OfficialGame, start: number, end: number) => boolean {
     const from = new Map<string, number[]>();
     for (const f of db().prepare<[], { game_id: string; start: number }>('SELECT DISTINCT game_id, start FROM schedule_fixture').all()) from.set(f.game_id, [...(from.get(f.game_id) || []), f.start]);
-    return (g, start, end) => !fits(g, start, end) && [g.was, ...(from.get(g.id) || [])].some(b => b !== null && Math.abs(g.start - b) > MOVED_MS && fits(g, start, end, b));
+    return (g, start, end) => !fits(g, start, end) && [...g.was, ...(from.get(g.id) || [])].some(b => Math.abs(g.start - b) > MOVED_MS && fits(g, start, end, b));
 }
 /**
  * #458 (Codex on 4.4.0): a booking whose game the official fixtures have given another date: a settled start, far from the

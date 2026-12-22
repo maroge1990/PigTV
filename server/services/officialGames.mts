@@ -24,15 +24,17 @@ const KEEP_MS = 8 * DAY, UNDATED_KEEP_MS = 60 * DAY;
 const NEAR_MS = 8 * DAY;
 /** A start moved by less is the same start. */
 const SAME_MS = 60e3;
+/** Former starts this close are kept as one (a delay that creeps). */
+const WAS_MS = 15 * 60e3;
 
-/** `startKnown` false: listed, but its time (or a side) is not settled: nothing new is booked from it. `was`: the settled start it had before this one. */
-export interface OfficialGame extends GameMeta { state: string; startKnown: boolean; was: number | null }
+/** `startKnown` false: listed, but its time (or a side) is not settled: nothing new is booked from it. `was`: the settled starts it had before this one. */
+export interface OfficialGame extends GameMeta { state: string; startKnown: boolean; was: number[] }
 /** What one answer says of a game. `asked`: its request's number; `settled` undefined: it cannot tell (the row's own holds while the start does). */
 export interface Fact { id: string; league: string; asked: number; start?: number; settled?: boolean | undefined; state?: string | undefined; data?: string }
 /** What changed: `on`: a game known before is on again, or has another start, or sides; `off`: one is off now; `appeared`: ids not known before. */
 export interface News { on: boolean; off: boolean; appeared: string[] }
 interface Row {
-    id: string; league: string; start: number | null; settled: number; was: number | null; start_asked: number;
+    id: string; league: string; start: number | null; settled: number; was: string; start_asked: number;
     state: string; state_asked: number; data: string | null; data_asked: number; seen_at: number;
 }
 
@@ -55,7 +57,7 @@ function prepare(db: Db): void {
     db.exec(`CREATE TABLE IF NOT EXISTS sport_counters (name TEXT PRIMARY KEY, n INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sport_games (
             id TEXT PRIMARY KEY, league TEXT NOT NULL,
-            start INTEGER, settled INTEGER NOT NULL, was INTEGER, start_asked INTEGER NOT NULL,
+            start INTEGER, settled INTEGER NOT NULL, was TEXT NOT NULL, start_asked INTEGER NOT NULL,
             state TEXT NOT NULL, state_asked INTEGER NOT NULL,
             data TEXT, data_asked INTEGER NOT NULL, seen_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sport_cards (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
@@ -114,12 +116,15 @@ function take(db: Db, facts: Fact[], now: number): News {
         for (const f of facts) {
             const old = held.get(f.id);
             if (!old && f.start !== undefined && f.start <= now - KEEP_MS) continue; // long over (a season's answer has them all)
-            const row: Row = old ? { ...old } : { id: f.id, league: f.league, start: null, settled: 0, was: null, start_asked: 0, state: 'unknown', state_asked: 0, data: null, data_asked: 0, seen_at: now };
+            const row: Row = old ? { ...old } : { id: f.id, league: f.league, start: null, settled: 0, was: '[]', start_asked: 0, state: 'unknown', state_asked: 0, data: null, data_asked: 0, seen_at: now };
             let newer = false;
             if (f.start !== undefined && (row.start === null || f.asked > row.start_asked)) {
                 newer = true;
                 const same = row.start !== null && Math.abs(row.start - f.start) < SAME_MS;
-                if (row.start !== null && !same && row.settled) row.was = row.start;
+                if (row.start !== null && !same && row.settled) {
+                    const was = JSON.parse(row.was) as number[]; // all of them: a second correction must not make the first slot bookable again
+                    if (!was.some(w => Math.abs(w - row.start!) < WAS_MS)) row.was = JSON.stringify([...was, row.start]);
+                }
                 row.settled = Number(f.settled ?? (same ? Boolean(row.settled) : true));
                 row.start = f.start;
                 row.start_asked = f.asked;
@@ -166,7 +171,7 @@ function prune(db: Db, now: number, wanted: Set<string> | null = null): void {
 /** Cards that turned out not to be their competition's (#212). */
 const forget = (db: Db, ids: string[]): void => { for (const id of ids) db.prepare('DELETE FROM sport_games WHERE id = ?').run(id); };
 
-const gameOf = (r: Row): OfficialGame => ({ ...(JSON.parse(r.data!) as Omit<GameMeta, 'id' | 'league' | 'start'>), id: r.id, league: r.league, start: r.start!, state: r.state, startKnown: r.settled === 1, was: r.was });
+const gameOf = (r: Row): OfficialGame => ({ ...(JSON.parse(r.data!) as Omit<GameMeta, 'id' | 'league' | 'start'>), id: r.id, league: r.league, start: r.start!, state: r.state, startKnown: r.settled === 1, was: JSON.parse(r.was) as number[] });
 
 /** One game by its id, or null when the fixtures do not have it (or not yet when it is, or who plays). */
 function game(id: string | null | undefined): OfficialGame | null {

@@ -757,3 +757,22 @@ test('a one-game rule whose game only the stored season knows to have moved wait
     await rules.evaluate({ now: moved + 37 * H });
     assert.equal(rules.get(r.id), null, 'spent after the new date');
 });
+
+// 4.4.0, independent review
+const clean = () => { forget(); for (const t of ['sport_games', 'schedule_fixture', 'sports_dashboard_catalog', 'sports_score_history']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run(); };
+const everyKind = [['every game', () => every()], ['a team', () => team('Carlton', 'Australian football')], ['one game', () => oneGame(AFL)]];
+
+test('a second correction of a moved start does not make the first slot bookable again', async () => {
+    for (const steps of [[4, 4 + 5 / 60], [1.3, 2.6, 4]]) for (const [what, make] of everyKind) {
+        clean();
+        fixture(AFL, T, 'Collingwood', 'Carlton');
+        for (const h of steps) fixture(AFL, T + h * H, 'Collingwood', 'Carlton');
+        const r = make();
+        events = [listing('AFL: Collingwood v Carlton', T, { hours: 2 })];
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(booked(r.id), [], what);
+        events.push(listing('AFL: Collingwood v Carlton', T + steps.at(-1) * H, { channel: 'two' }));
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [T + steps.at(-1) * H], what);
+    }
+});
