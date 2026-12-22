@@ -8,7 +8,7 @@
  * it rejects with code 'SHARE_UNRESPONSIVE', the child is killed (a new one starts on the next call) and the share
  * counts as unresponsive until a call succeeds again.
  *
- * Calls: exists, stat ({size, mtimeMs} or null), statfs ({freeBytes, totalBytes}), mkdir, writeProbe (write and
+ * Calls: exists, stat ({size, mtimeMs} or null), statfs ({freeBytes, totalBytes}), mkdir, writeProbe (rejects with ENOSPC or EDQUOT on a full disk; write and
  * remove a small file: true or false), identity (which file is there, or null; #141), version (identity and change time: a recording's ETag; #374), protect (a finished recording made read-only; #374), unlink (true, or false when
  * nothing was there; #141), link (a second name, never over an existing file: an errno answer such as EEXIST keeps its
  * code; #287), nlink (how many names a file has, or null; #287) and rename (a file moved to a new name, replacing one already

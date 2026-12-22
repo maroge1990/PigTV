@@ -53,6 +53,19 @@ test('#290: a folder that cannot be listed or a probe that fails never throws', 
     assert.equal(run('writeProbe', path.join(os.tmpdir(), 'pigtv-no-such-folder-290')), false);
 });
 
+// Codex round 3 (high): a full share answered as a read-only one.
+test('the write test says a full disk is full, and leaves no file behind', () => {
+    const { checkRecordingsFolder } = require('../server/services/recordingsFolder.mts');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-probe-'));
+    const real = fs.writeFileSync;
+    fs.writeFileSync = (p) => { real(p, ''); throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); };
+    try {
+        assert.throws(() => run('writeProbe', dir), { code: 'ENOSPC' });
+        assert.equal(checkRecordingsFolder(dir, 0).problem, 'low-space');
+        assert.deepEqual(fs.readdirSync(dir), []);
+    } finally { fs.writeFileSync = real; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // #289, Opus review of Server 3: a copy flushes every `syncBytes`, and reports progress after each flush, so a slow
 // share's flush happens between progress reports instead of all at the close (where it looked like a stall).
 test('#289: a copy into the share is flushed every syncBytes and once at its end, each flush followed by progress', async () => {

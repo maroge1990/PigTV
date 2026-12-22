@@ -1477,6 +1477,24 @@ test('a share without room for the finished file: it waits, others are finished 
     } finally { restore(); }
 });
 
+// Codex round 3 (high): with nothing free at all the write test fails, and the share counted as read-only, not as full.
+test('a last-resort copy waits for a share with nothing free at all, and goes there once there is room', async () => {
+    const { rec, workDir, mp4 } = finishingRow();
+    recordings.setSegmentFields(rec.id, { segment_attempts: 3 });
+    const shareFs = load('services/shareFs.mts');
+    const full = async () => { throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); };
+    for (const op of ['writeProbe', 'mkdir']) {
+        const real = shareFs[op], exists = shareFs.exists;
+        replaceExport(shareFs, op, full);
+        if (op === 'mkdir') replaceExport(shareFs, 'exists', async (f, ...a) => (f === path.dirname(mp4) ? false : exists(f, ...a)));
+        try { await segments.finishOne(recordings.getById(rec.id)); } finally { replaceExport(shareFs, op, real); replaceExport(shareFs, 'exists', exists); }
+        assert.equal(recordings.getById(rec.id).segment_state, 'finishing', `${op}: ${recordings.getById(rec.id).error}`);
+    }
+    assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')));
+    await segments.finishOne(recordings.getById(rec.id));
+    assert.equal(recordings.getById(rec.id).status, 'completed');
+});
+
 test('a share that fills up during the remux, or during the last-resort copy, does not use up the tries', async () => {
     const full = { code: 1, tail: ['av_interleaved_write_frame(): No space left on device', 'Conversion failed!', 'x', 'y', 'z'] };
     const { rec, workDir, mp4 } = finishingRow();

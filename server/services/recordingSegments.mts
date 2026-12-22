@@ -33,7 +33,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import * as media from './recordingMedia.mts';
 import hlsPlaylist from './hlsPlaylist.js';
-import { checkRecordingsFolderAsync } from './recordingsFolder.mts';
+import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
 import * as shareFs from './shareFs.mts'; // #8
 import * as pieces from './recordingPieces.mts';
 import { uniqueFilePathAsync } from './recordingNames.mts';
@@ -636,7 +636,7 @@ const unresponsive = (err: unknown): boolean => Boolean(err && (err as ShareErro
 const FULL = /No space left on device|Disk quota exceeded/i;
 /** `checked`: found before anything was written, so looking again at every tick costs nothing. */
 const noRoom = (message: string, checked = false): Error => Object.assign(new Error(message), { code: 'ENOSPC', checked });
-const isFull = (err: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes((err as ShareError)?.code || '') || FULL.test(String((err as Error)?.message || ''));
+const isFull = (err: unknown): boolean => isDiskFull(err) || FULL.test(String((err as Error)?.message || ''));
 /** Recordings waiting to be finished: when each was last put off, and until when. The queue takes the others first. */
 const finishHeld: Map<number, { at: number; until: number; why: string }> = new Map();
 const FULL_RETRY_MS = 5 * 60 * 1000; // after a remux or copy that ran into the end of the disk
@@ -663,12 +663,12 @@ function piecesSize(rec: RecordingRow): number {
 /** The share's channel folder for this recording ({ dir }), or { dir: null, problem } when the share cannot take it (a file of `need` bytes) now. */
 async function shareFolderCheck(rec: RecordingRow, need = 0): Promise<{ dir: string; problem: null } | { dir: null; problem: string | null }> {
     let root;
-    try { root = await deps.recordingsRoot(); } catch (e) { return { dir: null, problem: shareFs.unresponsive() ? 'unresponsive' : 'missing' }; }
+    try { root = await deps.recordingsRoot(); } catch (e) { return { dir: null, problem: shareFs.unresponsive() ? 'unresponsive' : isDiskFull(e) ? 'no-room' : 'missing' }; }
     const check = await checkRecordingsFolderAsync(root, await deps.minFreeGB()); // #8: never blocks on a hung share
     if (!check.ok) return { dir: null, problem: check.problem };
     if (check.freeBytes !== null && check.freeBytes < need) return { dir: null, problem: 'no-room' };
     const dir = path.join(root, rec.segment_folder || 'Unknown Channel');
-    try { if (!(await shareFs.exists(dir))) await shareFs.mkdir(dir); } catch (e) { return { dir: null, problem: unresponsive(e) ? 'unresponsive' : 'missing' }; }
+    try { if (!(await shareFs.exists(dir))) await shareFs.mkdir(dir); } catch (e) { return { dir: null, problem: unresponsive(e) ? 'unresponsive' : isDiskFull(e) ? 'no-room' : 'missing' }; }
     return { dir, problem: null };
 }
 
