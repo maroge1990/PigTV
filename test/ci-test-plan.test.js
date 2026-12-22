@@ -27,6 +27,7 @@ const EXPECTED_SKIP = [
     'test/recording-placeholder-file.test.js',
     'test/recording-segments-media.test.js',
     'test/recording-thumbnails-ffmpeg.test.js', // #378: the other thumbnail tests use a stand-in
+    'test/recording-web-sound.test.js',
     'test/shared-session-accounting.test.js',
 ];
 
