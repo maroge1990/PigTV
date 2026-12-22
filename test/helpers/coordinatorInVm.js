@@ -10,6 +10,7 @@ function stubIngest(list) {
         idleInPool: () => [],
         pinnedInPool: (pool) => open().filter(i => i.pool === pool && i.subs && i.subs.size > 0
             && [...i.subs].every(s => s.info && s.info.purpose === 'renewal-pin')),
+        openId: (key) => open().find(i => i.key === key)?.id ?? null,
         holdsConnection: (key, pool) => open().some(i => i.key === key && i.pool === pool && i.state !== 'connecting')
     };
 }

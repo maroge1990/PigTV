@@ -943,6 +943,12 @@ function holdsConnection(key: string, pool: Pool): boolean {
     return [...registry.values()].some(i => !i.closed && i.key === key && i.pool === pool && i.state !== 'connecting');
 }
 
+/** The id of the open ingest with this key, or null: what a reader admitted to join it is held to (`joinOnly`). */
+function openId(key: string): number | null {
+    const i = registry.get(key);
+    return i && !i.closed ? i.id : null;
+}
+
 /** Close this feed now if nobody reads it or waits for it (its only reader was cancelled): no linger. */
 function closeIfIdle(key: string, why: string): void {
     const i = registry.get(key);
@@ -965,5 +971,5 @@ function status() { return { ingests: list(), recent: history.slice(0, 5) }; }
 function closeAll(why = 'shutdown'): void { for (const i of [...registry.values()]) i.close(why); }
 
 export type { Ingest, Subscription };
-export { enabled, sourceFor, subscribe, liveFor, idleInPool, pinnedInPool, holdsConnection, closeIfIdle, closeIdleInPool, closeKey, list, status, closeAll, keyOf, looksLikeTs, firstPatOffset, lastPatOffset, tuning,
+export { enabled, sourceFor, subscribe, liveFor, idleInPool, pinnedInPool, holdsConnection, openId, closeIfIdle, closeIdleInPool, closeKey, list, status, closeAll, keyOf, looksLikeTs, firstPatOffset, lastPatOffset, tuning,
     registry as _registry }; // _registry: a test seam only (tests plant and inspect ingests); no module reads it

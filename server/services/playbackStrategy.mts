@@ -176,6 +176,8 @@ async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, dea
             // I1/PB1 (0230): the ingest was closed while it connected (a takeover released it,
             // shutdown): a cancellation - no probe of our own, no provider failure.
             if (err.ingestCancelled) throw supersededError();
+            // Admitted only to join this feed (no lease): never a connection of its own instead.
+            if (ingestSource.joinOnly != null) throw Object.assign(new Error('Shared ingest not used: the feed to join was refused'), { ingestJoinGone: true, providerReason: false });
             // Not MPEG-TS, a file, or refused: today's probe (which meets a refusal itself, with
             // today's C-B text and failover), and the session reads the URL too.
             console.log(`[Playback] shared ingest not used: ${stripUrls(err.message, [url])}`);
@@ -270,10 +272,10 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     //    client handles and both codecs are decodable.
     if (info.compatible) return directDecision(url, info, probeNote, timingNote);
 
-    // #371 (Codex): a relay's renewal reads its pinned feed or nothing: a session that would not read it (a finite
+    // #371 (Codex): a start let in only to join a feed (a relay's renewal, a viewer admitted without a lease) reads it or nothing: a session that would not read it (a finite
     // analysis, cached by another resolve) is never created, so no ffmpeg reads the provider's address for it.
     if (ingestSource && ingestSource.joinOnly != null && (ingestSource.refused || info.finite === true)) {
-        throw Object.assign(new Error('Shared ingest not used: a renewal\'s session would not read its feed'), { ingestJoinGone: true, providerReason: false });
+        throw Object.assign(new Error('Shared ingest not used: the session would not read the feed it was to join'), { ingestJoinGone: true, providerReason: false });
     }
 
     // 2. Everything else is an HLS session.
@@ -312,7 +314,7 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
         await session.start();
     } catch (err: any) {
         if (err.ingestJoinGone) {
-            // #371: the renewal's feed went before its session read it: the session goes, nothing else is opened.
+            // #371: the feed it was to join went before its session read it: the session goes, nothing else is opened.
             try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
             throw err;
         }
@@ -332,6 +334,11 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
         console.log(`[Playback] start superseded: session ${session.id} was stopped on request before it produced a playlist`);
         try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
         throw supersededError();
+    }
+    // A retry inside the session found the feed it was let in to join gone: as when its first start does.
+    if (!ready && session.joinGone) {
+        try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
+        throw session.joinGone;
     }
     await afterStart({ session, ready, info, plan, probeNote, fromProfile, probedAt, cacheKey, sessionStartedAt, note: timingNote, measure,
         placeholderProbe: analysis.placeholderProbe === true || placeholderNoted(ingestSource),

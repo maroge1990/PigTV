@@ -11,7 +11,7 @@ const jwt = require('jsonwebtoken');
 
 // What the provider sees while connections change hands: never more
 // connections than its limit. A warm or standby start whose lease is taken stops its probe, and the lease counts until that
-// has closed.
+// has closed; a viewer let in to join a shared feed holds no lease, so it reads that feed or is asked about again.
 // The real route, relay, strategy, warming, coordinator, engine and ingest over a fake provider that counts what is open;
 // ffmpeg and ffprobe are scripts.
 const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-conn-count-')));
@@ -181,6 +181,7 @@ after(() => {
 
 const settingsNow = () => db.settings.get();
 const openNow = () => Object.values(open).reduce((a, b) => a + b, 0);
+const viewerLeases = () => [...coordinator._leases.values()].filter(l => l.purpose === 'viewer');
 
 // ---- A: a start whose connection is taken -----------------------------------------------------
 
@@ -236,3 +237,82 @@ for (const [who, take] of Object.entries(CONTENDERS)) {
         assert.equal(await started, 'superseded', 'not a provider failure');
     });
 }
+
+// ---- B: a viewer let in to join a feed that has gone --------------------------------------------
+
+/** The TV watches channel 1; the next viewer let in to join its feed finds it closed, `then()` having run meanwhile. */
+async function joinOfAGoneFeed(then = () => {}) {
+    const tv = await play('pos_1', 'tv');
+    assert.equal(tv.status, 200);
+    const admit = coordinator.admitViewer;
+    const verdicts = [];
+    replaceExport(coordinator, 'admitViewer', async (ask) => {
+        const verdict = await admit(ask);
+        verdicts.push(verdict.joining ? 'join' : verdict.allowed ? 'own connection' : 'refused');
+        if (verdicts.length === 1) {
+            assert.equal(verdict.lease, undefined);
+            await transcodeSession.removeSession(tv.body.sessionId);
+            ingest.closeAll('the provider ended it');
+            await until(() => openNow() === 0, 'the feed is closed');
+            await then();
+        }
+        return verdict;
+    });
+    return { verdicts, restore: () => replaceExport(coordinator, 'admitViewer', admit) };
+}
+
+for (const analysis of ['known', 'unknown']) {
+    test(`B: the feed goes before the joining viewer reads it (its analysis ${analysis}): the viewer is admitted again, on a connection that counts`, async () => {
+        const { verdicts, restore } = await joinOfAGoneFeed(() => { if (analysis === 'unknown') probeCache.clear(); });
+        try {
+            const ipad = await play('pos_1', 'ipad');
+            assert.equal(ipad.status, 200, JSON.stringify(ipad.body));
+            assert.deepEqual(verdicts, ['join', 'own connection']);
+            assert.deepEqual(viewerLeases().map(l => l.sessionId).filter(id => id === ipad.body.sessionId), [ipad.body.sessionId], 'reserved, and bound to its session');
+            assert.equal(peak, 1);
+        } finally { restore(); }
+    });
+}
+
+for (const force of [false, true]) {
+    test(`B: somebody else has the connection by then: the joining viewer ${force ? 'that forces its way takes it from them' : 'is asked, and opens nothing'}`, async () => {
+        const { verdicts, restore } = await joinOfAGoneFeed(async () => assert.equal((await play('pos_2', 'phone')).status, 200));
+        try {
+            const ipad = await play('pos_1', 'ipad', { force });
+            assert.equal(ipad.status, force ? 200 : 409, JSON.stringify(ipad.body));
+            assert.equal(peak, 1, 'never two connections at a limit of 1');
+            assert.equal(connections['/1.ts'], force ? 2 : 1);
+            assert.equal(verdicts[0], 'join');
+        } finally { restore(); }
+    });
+}
+
+test('B: a relay\'s cold start is held to the feed it was let in to join, and asks again', async () => {
+    await db.settings.update({ relayEnabled: true });
+    const { verdicts, restore } = await joinOfAGoneFeed();
+    try {
+        const r = await play('pos_1', 'ipad');
+        assert.equal(r.status, 200);
+        const followed = relay.get(r.body.sessionId);
+        verdicts.length = 0;
+        const admit = coordinator.admitViewer;
+        let gone = false;
+        replaceExport(coordinator, 'admitViewer', async (ask) => {
+            const verdict = await admit(ask);
+            if (!gone) {
+                gone = true;
+                assert.equal(verdict.joining, true);
+                await transcodeSession.removeSession(r.body.sessionId);
+                ingest.closeAll('the provider ended it');
+                await until(() => openNow() === 0, 'closed');
+            }
+            return verdict;
+        });
+        verdicts.push('-'); // joinOfAGoneFeed's own step is done
+        const leg = await followed.startCold(null, r.body.sessionId);
+        assert.ok(leg, 'it started');
+        assert.deepEqual(verdicts, ['-', 'join', 'own connection']);
+        assert.ok(viewerLeases().some(l => l.sessionId === leg.session.id), 'on a connection that counts');
+        assert.equal(peak, 1);
+    } finally { restore(); }
+});

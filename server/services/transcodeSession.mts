@@ -241,6 +241,8 @@ class TranscodeSession extends EventEmitter {
     declare outputSeen?: { at: number; media: number | null; spent?: Record<number, number> };
     declare blank?: boolean;
     declare analysisWindowFellBack?: boolean;
+    /** Set when a start let in only to join a shared feed found it gone (ingestJoinGone): the resolve gives it up, and asks again. */
+    declare joinGone?: Error;
     declare retryAllowanceMs?: number;
     declare _subscribeAbort?: AbortController | null;
     declare _pendingSubscribe?: Promise<void>;
@@ -356,10 +358,13 @@ class TranscodeSession extends EventEmitter {
                 // cancellation, never a reason to open a connection of our own.
                 if (this.ended() || err.ingestCancelled) return this.abandonStart(null);
                 // #371: a renewal's feed went: a failed start (the resolve removes the session), never a direct read.
-                if (err.ingestJoinGone) {
+                // Nor when that feed was refused: it was let in to join it, with no connection of its own.
+                if (err.ingestJoinGone || (src.joinOnly != null && !this.timings.playlistReady)) {
                     this.status = 'error';
                     this.error = 'the feed it was to join has gone';
-                    throw err;
+                    this.joinGone = err.ingestJoinGone ? err as Error
+                        : Object.assign(new Error('Shared ingest not used: the feed to join was refused'), { ingestJoinGone: true, providerReason: false });
+                    throw this.joinGone;
                 }
                 console.warn(`[TranscodeSession ${this.id}] Shared ingest not used: ${stripUrls(err.message, [this.url])}`);
                 this.options.ingestSource = null;

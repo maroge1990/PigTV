@@ -55,6 +55,12 @@ feed only that probe read closes without its linger. The lease **counts until th
 at most, logged), so the newcomer never opens a second connection beside it. The start then ends as superseded, never as a provider
 failure. A lease that expires cancels its probe too; one bound to its session meanwhile is released as that session.
 
+**A viewer let in to join a feed** holds no lease, so it reads that very feed (`Verdict.joinId`, passed on as `joinOnly`) or nothing:
+if the feed has gone, or would not take it, the start fails with `ingestJoinGone`, which is no provider failure, and the same
+candidate is asked about again (`startOnFirstFree`, and the play route's forced start): a connection of its own, on a lease, or the
+ordinary refusal. The third ask no longer offers the join. `joinId` is null only while a recording holds the connection with its
+feed between two; the recording is what counts then.
+
 **The ingest in detail**
 
 An **ingest** reads one provider stream once and hands the bytes to any number of **subscribers**.

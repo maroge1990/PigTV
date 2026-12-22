@@ -128,7 +128,9 @@ export interface Conflict {
     streamId?: string; lastActiveSec?: number; providerId?: number | null;
 }
 export interface Verdict {
-    allowed: boolean; release: Release[]; joining?: boolean; conflict?: Conflict; sacrificed?: (number | string | null)[]; closeIngests?: string[]; lease?: Lease;
+    allowed: boolean; release: Release[]; joining?: boolean;
+    /** The feed a joining viewer was let in for (ingest id; null: a recording holds the connection, its feed between two). It holds no lease, so it reads that feed or asks again. */
+    joinId?: number | null; conflict?: Conflict; sacrificed?: (number | string | null)[]; closeIngests?: string[]; lease?: Lease;
 }
 export interface RecordingVerdict { allowed: boolean; reason: string; prompted?: boolean; lease?: Lease }
 /** What a viewer asks for (requestForViewer). */
@@ -1106,7 +1108,7 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
         .sort((a, b) => ((b.warm === true) as unknown as number) - ((a.warm === true) as unknown as number) || ((b.standby === true) as unknown as number) - ((a.standby === true) as unknown as number) || b.idleMs - a.idleMs);
     let need = streams.length + recordings.length + (joining ? 0 : 1) - limit;
     if (joining && need > 0) need = 0; // it costs nothing: nobody need go for it
-    if (need <= 0) return { allowed: true, release: [...ownHere(), ...elsewhere()], ...(joining ? { joining: true } : {}) };
+    if (need <= 0) return { allowed: true, release: [...ownHere(), ...elsewhere()], ...(joining ? { joining: true, joinId: ingest.openId(joinIngest!) } : {}) };
 
     // Entries are { stream, cause }. The cause does not change what happens to
     // the stream - everything released here is released because somebody else

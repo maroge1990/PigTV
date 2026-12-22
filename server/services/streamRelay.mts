@@ -30,7 +30,7 @@ import path from 'node:path';
 import { stripUrls } from '../redact.mts'; // #315: logged error texts carry no host or port
 import { parseFrameRate } from './streamProbe.mts';
 import { parseMediaPlaylist, renderMediaPlaylist } from './hlsPlaylist.mts';
-import { startOnFirstFree, SKIP, STOP } from './playbackStart.mts';
+import { startOnFirstFree, admittedSource, SKIP, STOP } from './playbackStart.mts';
 import * as sessionsModule from './transcodeSession.mts';
 import * as coordinator from './streamCoordinator.mts';
 import * as routing from './providerRouting.mts';
@@ -43,7 +43,7 @@ import type { Settings } from '../db.mts';
 import type { ParsedPlaylist, ParsedSegment } from './hlsPlaylist.mts';
 import type { Ingest, Subscription } from './ingest.mts';
 import type { Candidate, ChannelId, ChannelKey } from './providerRouting.mts';
-import type { Lease, ViewerRequest } from './streamCoordinator.mts';
+import type { Lease, Verdict, ViewerRequest } from './streamCoordinator.mts';
 import type { Capabilities, VideoRange } from './streamProbe.mts';
 import type { ReconnectInfo, SessionOptions, TranscodeSession } from './transcodeSession.mts';
 
@@ -693,8 +693,8 @@ class Relay {
     }
 
     /** Start one candidate as a leg: probe, session, first segment. Null when it cannot be used. */
-    async startLeg(candidate: Candidate, { owner, standby = false, lease = null, deadlineAt = null, renewal = false, renewalOf = null }: {
-        owner?: string | null; standby?: boolean; lease?: Lease | null | undefined; deadlineAt?: number | null; renewal?: boolean; renewalOf?: RenewalOf | null;
+    async startLeg(candidate: Candidate, { owner, standby = false, lease = null, deadlineAt = null, renewal = false, renewalOf = null, verdict = null }: {
+        owner?: string | null; standby?: boolean; lease?: Lease | null | undefined; deadlineAt?: number | null; renewal?: boolean; renewalOf?: RenewalOf | null; verdict?: Verdict | null;
     } = {}): Promise<Leg | null> {
         const { ctx } = this;
         let decision: strategy.Decision;
@@ -716,7 +716,7 @@ class Relay {
                 lease, // R11: bound to the leg's session when it exists
                 // R7: with the shared connection on, a later leg and the standby read through it too, so
                 // their feeds are judged by how far behind real time they are, as the first leg's is.
-                ingestSource: renewalOf && source ? { ...source, joinOnly: renewalOf.ingest.id } : source,
+                ingestSource: renewalOf && source ? { ...source, joinOnly: renewalOf.ingest.id } : admittedSource(source, verdict),
                 refusedRetryDelaysMs: [1000],
                 deadlineAt: Math.min(deadlineAt ?? Infinity, Date.now() + START_DEADLINE_MS),
                 timingNote: `, relay ${this.id} ${standby ? 'standby' : 'takeover'} on ${candidate.providerName}`,
@@ -725,6 +725,8 @@ class Relay {
             });
         } catch (err: any) {
             if (renewalOf && err && err.ingestJoinGone) renewalOf.gone = true;
+            // Admitted without a lease, to join a feed that has gone: the walk asks for this candidate again.
+            else if (err && err.ingestJoinGone) throw err;
             // #4 (0905, Codex high): a planned renewal's attempt is not a start the provider failed. The relay quarantines
             // the channel itself if the renewal cannot land; the provider-wide breaker never hears of it.
             if (routing.isProviderFailure(err) && !renewal) {
@@ -803,7 +805,7 @@ class Relay {
             },
             // R11: the lease taken with the admission is bound to the leg's session, or given back.
             // A leg that cannot be used (null) goes on to the next candidate.
-            start: (candidate, i, lease) => this.startLeg(candidate, { owner: ctx.owner, lease, deadlineAt, renewal, ...(renewalOf ? { renewalOf } : {}) })
+            start: (candidate, i, lease, verdict) => this.startLeg(candidate, { owner: ctx.owner, lease, verdict, deadlineAt, renewal, ...(renewalOf ? { renewalOf } : {}) })
         });
     }
 

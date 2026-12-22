@@ -20,7 +20,7 @@ import { bareChannelId } from '../services/channelIds.mts';
 import { redact, stripUrls } from '../redact.mts';
 import { MESSAGES as FAILURE_TEXT, clientSafe, placeholderError } from '../services/playbackErrors.mts';
 import * as playbackStrategy from '../services/playbackStrategy.mts';
-import { startOnFirstFree, STOP } from '../services/playbackStart.mts';
+import { startOnFirstFree, admittedSource, joinLost, JOIN_TRIES, STOP } from '../services/playbackStart.mts';
 import { streamAuth } from '../auth.mts';
 import { createLimiter } from '../services/rateLimit.mts';
 import * as playbackEvents from '../services/playbackEvents.mts';
@@ -185,7 +185,7 @@ router.post('/resolve', requireToken, async (req, res) => {
         const showProvider = requested.showProvider;
 
         // Start one candidate: probe, session, first segment. Throws what resolve throws.
-        const start = (walk: ChannelWalk, candidate: Candidate, index: number, lease: Lease | undefined) => {
+        const start = (walk: ChannelWalk, candidate: Candidate, index: number, lease: Lease | undefined, verdict: Verdict) => {
             const isLast = index === walk.candidates.length - 1;
             lastTried = candidate;
             return playbackStrategy.resolve({
@@ -200,7 +200,8 @@ router.post('/resolve', requireToken, async (req, res) => {
                 providerId: candidate.providerId,
                 // R11: the connection lease taken when this candidate was admitted.
                 lease,
-                ingestSource: ingestFor(candidate, walk.ref),
+                // Let in to join a feed already open: that one, or this candidate is asked about again (startOnFirstFree).
+                ingestSource: admittedSource(ingestFor(candidate, walk.ref), verdict),
                 // #265 step 2: a channel's own stream (its primary provider) is measured for the clients' badge.
                 measure: measureFor(candidate),
                 // #348: a live channel answered with the provider's placeholder file is refused at once (the next candidate).
@@ -257,6 +258,7 @@ router.post('/resolve', requireToken, async (req, res) => {
             // `placeholderFrom`: the last candidate seen sending the placeholder (Codex #348: health names its provider).
             const out: Walked = { decision: null, chosen: null, failedOver: false, lastError: null, placeholderOnly: true, tried: 0, placeholderFrom: null };
             const plan = walk.routing;
+            const started = new Set<number>(); // a candidate asked about twice (its feed to join had gone) is one
             await startOnFirstFree(walk.candidates, {
                 before: () => {
                     // 0180: the owner's newer request took over while this one was walking.
@@ -268,13 +270,13 @@ router.post('/resolve', requireToken, async (req, res) => {
                     return undefined;
                 },
                 ask: (candidate) => ({ force: false, settings, owner, providerId: candidate.providerId, joinIngest: ingestFor(candidate, walk.ref)?.key || null }),
-                start: async (candidate, i, lease) => {
+                start: async (candidate, i, lease, verdict) => {
                     if (clientGone()) throw playbackStrategy.supersededError();
-                    out.tried++;
+                    out.tried = started.add(i).size;
                     // #332: this feed was sending the provider's placeholder a moment ago (held back 3 min; the plan
                     // gives it only when nothing else can play the channel): no connection for a still slate.
                     if (plan && providerRouting.isPlaceholder(candidate.providerId, candidate.channelKey)) throw placeholderError();
-                    out.decision = await start(walk, candidate, i, lease);
+                    out.decision = await start(walk, candidate, i, lease, verdict);
                     out.chosen = candidate;
                     return true;
                 },
@@ -330,65 +332,69 @@ router.post('/resolve', requireToken, async (req, res) => {
             // None could be admitted without disturbing somebody: today's 409, for the
             // first candidate; `force` acts on that candidate's provider only.
             const first = candidates[0]!;
-            const verdict = await coordinator.admitViewer({
-                force: force === true,
-                settings,
-                owner,
-                providerId: first.providerId,
-                joinIngest: ingestFor(first, requested.ref)?.key || null
-            });
-            if (!verdict.allowed) {
-                return sendConflict(res, verdict, { everyProvider: !!routing && routing.providerCount > 1 });
-            }
+            for (let attempt = 1; !decision; attempt++) {
+                const verdict = await coordinator.admitViewer({
+                    force: force === true,
+                    settings,
+                    owner,
+                    providerId: first.providerId,
+                    // Let in to join a feed that then went: asked again, the last time for a connection of its own.
+                    joinIngest: attempt < JOIN_TRIES ? ingestFor(first, requested.ref)?.key || null : null
+                });
+                if (!verdict.allowed) {
+                    return sendConflict(res, verdict, { everyProvider: !!routing && routing.providerCount > 1 });
+                }
 
-            if (verdict.sacrificed && verdict.sacrificed.length) {
-                // Finalise rather than discard: what was captured is kept, and the
-                // recording is marked partial so the list explains itself.
-                for (const scheduleId of verdict.sacrificed) {
-                    try {
-                        await recordingEngine.stopForViewer(scheduleId);
-                    } catch (err: any) {
-                        console.error('[Playback] Could not stop recording for viewer:', err.message);
+                if (verdict.sacrificed && verdict.sacrificed.length) {
+                    // Finalise rather than discard: what was captured is kept, and the
+                    // recording is marked partial so the list explains itself.
+                    for (const scheduleId of verdict.sacrificed) {
+                        try {
+                            await recordingEngine.stopForViewer(scheduleId);
+                        } catch (err: any) {
+                            console.error('[Playback] Could not stop recording for viewer:', err.message);
+                        }
                     }
                 }
-            }
-            // PB2 (0233): the shared connection those recordings (and any viewer on it) read is
-            // closed now, not left to linger beside the one this play opens.
-            for (const key of verdict.closeIngests || []) {
-                try { ingest.closeKey(key, 'its connection was taken over'); } catch (e) { /* gone */ }
-            }
-            // Forced onto the first candidate: nothing else to fall to, so it is
-            // started as the last one (the full retries).
-            lastTried = first;
-            try {
-                if (clientGone()) throw playbackStrategy.supersededError();
-                if (routing && providerRouting.isPlaceholder(first.providerId, first.channelKey)) throw placeholderError(); // #332
-                decision = await playbackStrategy.resolve({
-                    url: first.url,
-                    capabilities: capabilities || {},
-                    settings,
-                    ffprobePath: req.app.locals.ffprobePath,
-                    upscale: upscale === true,
-                    audioEncode: audioEncode === true,
-                    owner,
-                    live,
-                    providerId: first.providerId,
-                    lease: verdict.lease,
-                    ingestSource: ingestFor(first, requested.ref),
-                    measure: measureFor(first),
-                    liveChannel: routing && live ? first : null, // #348
-                    ...(failoverPossible ? { deadlineAt } : {}),
-                    ...(showProvider ? { timingNote: `, provider ${first.providerName} (${first.via})` } : {})
-                });
-            } catch (err: any) {
-                if (!err.superseded && routing && providerRouting.isProviderFailure(err)) providerRouting.noteStartFailure(first, routing.primaryKey);
-                const placeholder = !err.superseded && routing && (err.placeholder || providerRouting.isPlaceholder(first.providerId, first.channelKey));
-                // Codex (#348): the forced start tries the first copy only: a channel-wide verdict only when it is the only one.
-                if (placeholder) requestedVerdict = { complete: candidates.length === 1, from: first };
-                if (!err.superseded && !err.placeholder && routing && providerRouting.isPlaceholder(first.providerId, first.channelKey)) throw placeholderError();
-                throw err;
-            } finally {
-                coordinator.releaseUnbound(verdict.lease);
+                // PB2 (0233): the shared connection those recordings (and any viewer on it) read is
+                // closed now, not left to linger beside the one this play opens.
+                for (const key of verdict.closeIngests || []) {
+                    try { ingest.closeKey(key, 'its connection was taken over'); } catch (e) { /* gone */ }
+                }
+                // Forced onto the first candidate: nothing else to fall to, so it is
+                // started as the last one (the full retries).
+                lastTried = first;
+                try {
+                    if (clientGone()) throw playbackStrategy.supersededError();
+                    if (routing && providerRouting.isPlaceholder(first.providerId, first.channelKey)) throw placeholderError(); // #332
+                    decision = await playbackStrategy.resolve({
+                        url: first.url,
+                        capabilities: capabilities || {},
+                        settings,
+                        ffprobePath: req.app.locals.ffprobePath,
+                        upscale: upscale === true,
+                        audioEncode: audioEncode === true,
+                        owner,
+                        live,
+                        providerId: first.providerId,
+                        lease: verdict.lease,
+                        ingestSource: admittedSource(ingestFor(first, requested.ref), verdict),
+                        measure: measureFor(first),
+                        liveChannel: routing && live ? first : null, // #348
+                        ...(failoverPossible ? { deadlineAt } : {}),
+                        ...(showProvider ? { timingNote: `, provider ${first.providerName} (${first.via})` } : {})
+                    });
+                } catch (err: any) {
+                    if (joinLost(err, verdict, attempt)) continue;
+                    if (!err.superseded && routing && providerRouting.isProviderFailure(err)) providerRouting.noteStartFailure(first, routing.primaryKey);
+                    const placeholder = !err.superseded && routing && (err.placeholder || providerRouting.isPlaceholder(first.providerId, first.channelKey));
+                    // Codex (#348): the forced start tries the first copy only: a channel-wide verdict only when it is the only one.
+                    if (placeholder) requestedVerdict = { complete: candidates.length === 1, from: first };
+                    if (!err.superseded && !err.placeholder && routing && providerRouting.isPlaceholder(first.providerId, first.channelKey)) throw placeholderError();
+                    throw err;
+                } finally {
+                    coordinator.releaseUnbound(verdict.lease);
+                }
             }
             chosen = first;
         }
