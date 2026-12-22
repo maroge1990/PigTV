@@ -44,7 +44,7 @@ parentPort!.on('message', ({ id, from, follow }: WorkerRequest) => {
         for (let i = 0; i < built.events.length; i += PART) {
             parentPort!.postMessage({ id, events: built.events.slice(i, i + PART).map(ev => ({ ...ev, channels: ev.channels.map(ch => ch.key) })) });
         }
-        parentPort!.postMessage({ id, done: { from: built.from, channelCount: built.channelCount, programmeCount: built.programmeCount, buildMs } });
+        parentPort!.postMessage({ id, done: { from: built.from, off: built.off, channelCount: built.channelCount, programmeCount: built.programmeCount, buildMs } });
     } catch (err: any) {
         parentPort!.postMessage({ id, error: err && err.message ? err.message : String(err) });
     }
