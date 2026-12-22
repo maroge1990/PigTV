@@ -148,6 +148,8 @@ interface Directory {
     multi: boolean; primary: Source | null; backups: Map<Pool, Source>; poolOf?: Map<number, Pool>; merged?: Map<Pool, Source[]>;
 }
 /** `ordered`: every provider but the primary, in the order they claim an account. */
+    /** The providers switched off. */
+    disabled?: Set<Pool>;
 interface DirectoryRows { list: Source[]; multi: boolean; primary: Source | null; backups: Map<Pool, Source>; ordered: readonly Source[] }
 
 // A session that has not asked for a segment in this long is assumed dead.
@@ -629,7 +631,8 @@ function providerDirectory(): Directory {
         });
         for (const sharers of merged.values()) Object.freeze(sharers);
         // Shared between calls: read only (the Maps are never .set outside this function).
-        const dir = Object.freeze({ multi, primary, backups, poolOf, merged });
+        const disabled = new Set<Pool>(ordered.filter(src => src.enabled === false).map(src => Number(src.id)));
+        const dir = Object.freeze({ multi, primary, backups, poolOf, merged, disabled });
         builtDir = { list, keys, dir };
         return dir;
     } catch (err) {
@@ -761,13 +764,16 @@ function providerLimit(providerId: ProviderId, settings: SomeSettings = {}, dir:
     const account = (id: number) => { try { return accounts.getAccount(id); } catch (e) { return null; } };
     const pool = poolKey(providerId, dir);
     // 0181: sources that are one account are one pool, limited by the lowest of them
-    // (enabled ones; a disabled duplicate only when nothing else is left).
+    // (enabled ones; a disabled duplicate, the pool's owner too, only when nothing else is left).
     const sharers = (dir.merged && dir.merged.get(pool)) || [];
     const lowestShared = (own: number) => {
         const live = sharers.filter(src => src.enabled !== false);
         return Math.min(own, ...(live.length ? live : sharers).map(src => accounts.effectiveLimit(src, account(src.id))));
     };
-    if (pool !== PRIMARY_POOL) return lowestShared(accounts.effectiveLimit(dir.backups.get(pool), account(pool)));
+    if (pool !== PRIMARY_POOL) {
+        const own = dir.disabled?.has(pool) && sharers.some(src => src.enabled !== false) ? Infinity : accounts.effectiveLimit(dir.backups.get(pool), account(pool));
+        return lowestShared(own);
+    }
     const primary = dir.primary;
     if (!primary) return legacy;
     return lowestShared(Math.max(accounts.effectiveLimit(primary, account(primary.id)), legacy));

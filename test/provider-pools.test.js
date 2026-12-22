@@ -430,9 +430,25 @@ test('0181: no twin, no change: the primary and backups keep their own limits an
     assert.equal(coordinator.providerLimit(B.id, S), 4);
 });
 
-test('#484: two main providers are two accounts: a booking on the disabled one never waits for the other', async () => {
-    const old = await db.sources.create({ type: 'xtream', name: 'Old Main', url: 'http://old.invalid', username: 'u', password: 'p', enabled: false });
+test('#484: a disabled main provider that is a backup\'s account does not lower the backup\'s limit', async () => {
+    const b = await db.sources.getById(B.id);
+    await db.sources.update(B.id, { url: 'http://own.invalid', username: 'own' });
+    const old = await db.sources.create({ type: 'xtream', name: 'Old Main', url: 'http://own.invalid', username: 'own', password: 'p' });
     try {
+        await db.sources.update(old.id, { enabled: false });
+        setAccount(B.id, 3);
+        assert.equal(coordinator.samePool(old.id, B.id), true);
+        assert.equal(coordinator.providerLimit(B.id, S), 3);
+        await db.sources.update(old.id, { enabled: true });
+        setAccount(old.id, 2);
+        assert.equal(coordinator.providerLimit(B.id, S), 2, 'one that is on counts');
+    } finally { clearAccounts(); await db.sources.delete(old.id); await db.sources.update(B.id, { url: b.url, username: b.username }); }
+});
+
+test('#484: two main providers are two accounts: a booking on the disabled one never waits for the other', async () => {
+    const old = await db.sources.create({ type: 'xtream', name: 'Old Main', url: 'http://old.invalid', username: 'u', password: 'p' });
+    try {
+        await db.sources.update(old.id, { enabled: false });
         const watching = await session('device:tv', 2, A.id);
         assert.equal(coordinator.poolOf(old.id), old.id);
         assert.equal(coordinator.providerLimit(old.id, S), 1);
