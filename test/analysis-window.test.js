@@ -24,6 +24,7 @@ replaceExport(streamProbe, 'probeStream', async () => { probeCalls++; return JSO
 
 const strategy = load('services/playbackStrategy.mts');
 const transcodeSession = load('services/transcodeSession.mts');
+const { buildSourceArgs } = load('services/ffmpegArgs.mts');
 const { getDb } = load('db/sqlite.mts');
 
 after(() => {
@@ -134,7 +135,7 @@ test('a profiled start that fails with both windows still deletes the profile (0
 // ---- (b) the session: the arguments, and the one retry with the full window ----
 
 test('the short window shortens -analyzeduration only; the byte limit and the default are unchanged', async () => {
-    const args = (o) => new transcodeSession.TranscodeSession(URL_, { videoMode: 'copy', ...o }).buildSourceArgs(); // the input half: the output half names the session folder
+    const args = (o) => buildSourceArgs(new transcodeSession.TranscodeSession(URL_, { videoMode: 'copy', ...o })); // the input half: the output half names the session folder
     const at = (a, flag) => a[a.indexOf(flag) + 1];
     const full = args({});
     assert.equal(at(full, '-probesize'), '5000000');

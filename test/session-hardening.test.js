@@ -14,6 +14,7 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const transcodeSession = load('services/transcodeSession.mts');
+const { addHwAccelInputArgs } = load('services/ffmpegArgs.mts');
 const { isStreamUrl } = load('services/streamUrl.mts');
 const { probeStream } = load('services/streamProbe.mts');
 
@@ -28,7 +29,7 @@ const URL_ = 'http://provider.invalid/live/u/p/1.ts';
 async function fakeSession(script, options = {}, { vaapi = false } = {}) {
     const s = await transcodeSession.createSession(URL_, { ffmpegPath: process.execPath, live: true, stallMs: 60000, startupMs: 60000, ...options });
     s.buildFFmpegArgs = function () {
-        if (vaapi) this.addHwAccelInputArgs([], 'vaapi');
+        if (vaapi) addHwAccelInputArgs(this, [], 'vaapi');
         return ['-e', script];
     };
     return s;

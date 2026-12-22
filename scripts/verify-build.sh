@@ -718,7 +718,7 @@ fi
 
 echo "=== 0073: HLS sessions tolerate audio/video start-time skew ==="
 # It is an input option: it must sit before -i or it would apply to the output.
-if awk '/-dts_delta_threshold/{d=NR} /args.push\(.-i., this\.(url|feed)/{i=NR} END{exit !(d && i && d<i)}' server/services/transcodeSession.mts; then
+if awk '/-dts_delta_threshold/{d=NR} /args.push\(.-i., job\.(url|feed)/{i=NR} END{exit !(d && i && d<i)}' server/services/ffmpegArgs.mts; then
   echo "  ✓ it comes before -i (an input option)"
 else
   echo "  ✗ MISSING: -dts_delta_threshold must come before -i in the session arguments"; FAIL=1
@@ -1014,7 +1014,7 @@ echo "=== 0114: channel profiles - a repeat play skips ffprobe ==="
 check scripts/playback-report.js "profile \\\\(age" "the playback report counts a profiled play as warm"
 
 echo "=== 0115: frame-rate-aware master playlist for every session ==="
-check_absent server/services/transcodeSession.mts "CODECS=" "the master playlist still carries no CODECS"
+check_absent server/services/masterPlaylist.mts "CODECS=" "the master playlist still carries no CODECS"
 
 echo "=== 0117: channel numbers (C-A) ==="
 check_absent server/routes/library.mts "GUIDE_NUMBER_KEY" "dead number-keyed cursor code removed in 0164 (numbers are labels only since 0139)"
