@@ -399,8 +399,11 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
     }
 
     const candidate = route.candidates[index]!;
+    // #519: a viewer being let in may take this connection: nothing is opened, nor captured, before that is decided.
+    await coordinator.takeoverDecided(lease);
     if (!startStillWanted(schedule, owner)) return false;
     const feed = await feedFor(settings, candidate, route, schedule, joinId); // Wave 5
+    await coordinator.takeoverDecided(lease);
     if (!startStillWanted(schedule, owner)) return abandonStart(schedule, feed);
     // Let in to join a feed that has gone since: it has no connection of its own, so the next tick asks for one.
     if (joinId !== null && !feed) {
@@ -425,7 +428,7 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
         if (active.has(schedule.id)) throw err;
         leaveFeed(feed);
         console.error(`[Recordings] Recording #${recording.id} could not start its capture (${(err as Error).message}); tried again next tick`);
-        resumeLater(schedule, { recordingId: recording.id, workDir, resumes: 0, why: 'the capture could not start' }, Date.now(), true);
+        resumeLater(schedule, { recordingId: recording.id, workDir, resumes: 0, why: 'the capture could not start', before: route.candidates }, Date.now(), true);
         return false;
     }
     return true;
@@ -543,7 +546,7 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
             if (active.get(schedule.id) === entry) active.delete(schedule.id);
             if (entry.leaveForRestart || active.has(schedule.id) || continuations.has(schedule.id)) return;
             if (entry.stopRequested) endSegmentCapture(schedule.id, recordingId);
-            else resumeLater(schedule, { recordingId, workDir, resumes: resumes + 1, why: 'the capture ended' }, entry.lastGrowthAt ?? entry.spawnedAt);
+            else resumeLater(schedule, { recordingId, workDir, resumes: resumes + 1, why: 'the capture ended', before: entry.route.candidates }, entry.lastGrowthAt ?? entry.spawnedAt);
         });
     });
 
@@ -677,7 +680,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
             schedule, lostAt, starting: false, waitingLogged: false,
             newGap: grew,
             outageSince: grew ? lostAt : (entry.segmented.outageSince ?? lostAt), lastTryAt: entry.spawnedAt ?? now,
-            resume: { recordingId: entry.recordingId, workDir: entry.segmented.workDir, resumes: entry.segmented.resumes + 1, shortRun,
+            resume: { recordingId: entry.recordingId, workDir: entry.segmented.workDir, resumes: entry.segmented.resumes + 1, shortRun, before: entry.route.candidates,
                 why: failover ? 'the provider dropped out' : `the capture ended (${why})` }
         });
         if (!atOnce) return;
@@ -767,7 +770,7 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
     try {
         const settings = await getSettings();
         let route = null;
-        try { route = await routeFor(schedule); } catch (e) { route = null; }
+        try { route = await routeFor(schedule, cont.resume.before); } catch (e) { route = null; }
         // (Backups removed meanwhile: the route is the primary alone, tried the same way.)
         let index = route ? freeCandidate(route, settings) : -1;
         // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).
@@ -796,8 +799,11 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
             console.error(`[Recordings] #${rec.id} could not continue (${why}); tried again next tick`);
         };
         try { folder = segments.nextEpoch(rec.work_dir!); } catch (err) { return notNow((err as Error).message); }
-        feed = await feedFor(settings, route!.candidates[index]!, route, schedule); // Wave 5
+        let taken = false;
+        feed = await feedFor(settings, route!.candidates[index]!, route, schedule, null, { noteTaken: () => { taken = true; } }); // Wave 5
         if (!ours()) { removeEmpty(folder.dir); return abandonStart(schedule, feed); }
+        // #510: a viewer took its connection while it was opening: never a direct capture beside them.
+        if (taken) { removeEmpty(folder.dir); return notNow('its connection was taken while it opened'); }
         if (mustJoin && !(feed && ingestKeyOf(route!.candidates[index]!) === mustJoin)) { removeEmpty(folder.dir); return notNow('the recording it joins has ended'); }
         // #302 (Codex round 1): the gap ends when the next part is spawned, after the feed is awaited (a shared
         // ingest's subscribe can spend ~10 s timing out): that wait is missing too, and the next part's gap counts

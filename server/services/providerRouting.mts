@@ -677,7 +677,7 @@ export {
     candidatesFor,
     streamUrlFor,
     streamUrlForChannel,
-    channelRow, lists,
+    channelRow, lists, backupUrl, siblingUrl,
     urlOfItem,
     channelIdentity,
     UNRESOLVED,

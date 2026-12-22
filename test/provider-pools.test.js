@@ -430,6 +430,59 @@ test('0181: no twin, no change: the primary and backups keep their own limits an
     assert.equal(coordinator.providerLimit(B.id, S), 4);
 });
 
+test('#484: a disabled main provider that is a backup\'s account does not lower the backup\'s limit', async () => {
+    const a = await db.sources.getById(A.id), b = await db.sources.getById(B.id);
+    await db.sources.update(B.id, { url: 'http://own.invalid', username: 'own' });
+    const old = await db.sources.create({ type: 'xtream', name: 'Old Main', url: 'http://own.invalid', username: 'own', password: 'p' });
+    try {
+        await db.sources.update(old.id, { enabled: false });
+        setAccount(B.id, 3);
+        assert.equal(coordinator.samePool(old.id, B.id), true);
+        assert.equal(coordinator.providerLimit(B.id, S), 3);
+        await db.sources.update(A.id, { enabled: false, url: 'http://own.invalid', username: 'own', password: 'p' });
+        assert.equal(coordinator.samePool(A.id, B.id), true);
+        assert.equal(coordinator.providerLimit(B.id, S), 3, 'nor does the only main one, switched off');
+        await db.sources.update(A.id, { enabled: true, url: a.url, username: a.username, password: a.password });
+        await db.sources.update(old.id, { enabled: true });
+        setAccount(old.id, 2);
+        assert.equal(coordinator.providerLimit(B.id, S), 2, 'one that is on counts');
+    } finally { clearAccounts(); await db.sources.delete(old.id); await db.sources.update(A.id, { enabled: true, url: a.url, username: a.username, password: a.password }); await db.sources.update(B.id, { url: b.url, username: b.username }); }
+});
+
+test('#484: two main providers are two accounts: a booking on the disabled one never waits for the other', async () => {
+    const old = await db.sources.create({ type: 'xtream', name: 'Old Main', url: 'http://old.invalid', username: 'u', password: 'p' });
+    try {
+        await db.sources.update(old.id, { enabled: false });
+        const watching = await session('device:tv', 2, A.id);
+        assert.equal(coordinator.poolOf(old.id), old.id);
+        assert.equal(coordinator.providerLimit(old.id, S), 1);
+        assert.equal(coordinator.canRecordFreely(old.id, S), true);
+        const booked = await coordinator.requestForRecording({ ...due(95), source_id: old.id }, S, old.id);
+        assert.equal(booked.allowed, true, booked.reason);
+        assert.equal(booked.lease.pool, old.id);
+        assert.ok(alive(watching), 'and nobody on the other is asked or stopped');
+        assert.equal(coordinator.pendingPrompt(S, A.id), null);
+        // Nor does the recording count against the other: its one connection is the viewer's own.
+        running = [recordingOn(old.id, 95)];
+        coordinator.releaseLease(booked.lease);
+        assert.equal(coordinator.requestForViewer({ owner: 'device:tv', settings: S, providerId: A.id }).allowed, true);
+        assert.equal(coordinator.canRecordFreely(old.id, S), false, 'its own connection is taken');
+        // Its limit is its own account's.
+        setAccount(old.id, 2);
+        assert.equal(coordinator.providerLimit(old.id, S), 2);
+        assert.equal(coordinator.providerLimit(A.id, S), 1);
+        // The same account again (one login, entered twice) is one pool still.
+        await db.sources.update(old.id, { url: 'http://strong.invalid' });
+        assert.equal(coordinator.poolOf(old.id), 'primary');
+        assert.equal(coordinator.samePool(old.id, A.id), true);
+    } finally {
+        running = [];
+        clearAccounts();
+        await db.sources.delete(old.id);
+    }
+    assert.equal(coordinator.poolOf(old.id), 'primary', 'a provider that has gone, as before');
+});
+
 test('an unidentified viewer admitted on provider B releases no anonymous stream on provider A', async () => {
     const onA = await session(null, 5, A.id);
     const namedOnA = await session('device:other', 5, A.id);

@@ -1744,6 +1744,70 @@ test('a takeover passes over a provider found sending its placeholder a moment a
     await silently(() => r.close('test over'));
 });
 
+test('#497: a standby that is the placeholder is given back, and the next provider is tried in the same attempt', async () => {
+    const C3 = { providerId: 3, providerName: 'Third', role: 'backup', via: 'backup', url: 'http://c.invalid/3.ts', channelKey: '3' };
+    const samePool = coordinator.samePool;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(routing, 'plan', async () => ({ candidates: [A, B, C3], primaryKey: 'k', channelName: 'Fox Footy' }));
+    const start = strategy.resolve, asked = [];
+    let slate = [B];
+    replaceExport(strategy, 'resolve', async (opts) => {
+        asked.push(opts.providerId);
+        const c = slate.find(x => x.providerId === opts.providerId);
+        if (!c) return start(opts);
+        routing.notePlaceholder(c.providerId, c.channelKey);
+        throw Object.assign(new Error('the placeholder'), { placeholder: true });
+    });
+    const begin = async () => {
+        const s = fakeSession(); write(s, 0, 2);
+        const r = await silently(() => relay.adopt(s, ctx({ settings: withStandby })));
+        clearInterval(r.timer);
+        return r;
+    };
+    try {
+        let r = await begin();
+        await silently(() => r.startStandby());
+        assert.deepEqual(asked, [2, 3]);
+        assert.equal(r.standby?.candidate.providerId, 3);
+        assert.ok(!coordinator.listLeases().some(l => l.providerId === 2), 'the placeholder\'s connection was given back');
+        await silently(() => r.close('test over'));
+
+        // The play moves to the third provider while the placeholder is tried: no second connection there.
+        routing.reset(); asked.length = 0;
+        r = await begin();
+        const slated = strategy.resolve;
+        replaceExport(strategy, 'resolve', async (opts) => { r.active.candidate = C3; return slated(opts); });
+        await silently(() => r.startStandby());
+        assert.notEqual(r.standby?.candidate.providerId, 3);
+        assert.ok(!asked.includes(3));
+        await silently(() => r.close('test over'));
+        replaceExport(strategy, 'resolve', slated);
+
+        // Any other failure still waits for the next attempt.
+        routing.reset(); asked.length = 0; slate = [];
+        const works = strategy.resolve;
+        replaceExport(strategy, 'resolve', async (opts) => { asked.push(opts.providerId); throw new Error('no answer'); });
+        r = await begin();
+        await silently(() => r.startStandby());
+        assert.deepEqual([asked, r.standby], [[2], null]);
+        await silently(() => r.close('test over'));
+        replaceExport(strategy, 'resolve', works);
+
+        // One that turns into the placeholder while it stands by: the next look starts another, not one a minute later.
+        routing.reset(); asked.length = 0;
+        r = await begin();
+        await silently(() => r.startStandby());
+        assert.equal(r.standby.candidate.providerId, 2);
+        routing.notePlaceholder(B.providerId, B.channelKey);
+        r.standby.lost = { how: 'exit', providerReason: true };
+        await silently(() => r.tendStandby());
+        await silently(() => r.tendStandby());
+        for (let i = 0; i < 100 && !r.standby; i++) await new Promise(f => setTimeout(f, 20));
+        assert.equal(r.standby?.candidate.providerId, 3);
+        await silently(() => r.close('test over'));
+    } finally { replaceExport(coordinator, 'samePool', samePool); }
+});
+
 test('a standby is never started on a provider found sending its placeholder, nor on its placeholder file', async () => {
     const samePool = coordinator.samePool;
     replaceExport(coordinator, 'samePool', (a, b) => a === b);

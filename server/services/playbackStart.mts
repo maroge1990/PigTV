@@ -68,6 +68,7 @@ export interface Walk<C, R> {
     before?: ((candidate: C, i: number) => unknown) | null;
     admitted?: ((verdict: Verdict, candidate: C, i: number) => void) | null;
     failed?: ((err: any, candidate: C, i: number) => void) | null;
+    cancelled?: (() => void) | null;
     admissionFailed?: ((err: any, candidate: C, i: number) => void) | null;
     coordinator?: WalkCoordinator | null;
 }
@@ -79,7 +80,8 @@ export interface Walk<C, R> {
  *   1. before(candidate, i)          SKIP: next candidate; STOP: the walk ends (null); may throw.
  *   2. ask(candidate, i)             the admission request (force:false is the caller's to set).
  *   3. coordinator.canAdmitWithoutDisturbing(ask)   false: next candidate.
- *   4. await coordinator.admitViewer(ask)           not allowed: next candidate.
+ *   4. await coordinator.admitViewer(ask)           not allowed: next candidate. When its place was given to someone else
+ *      meanwhile, cancelled() is called first and may throw to end the walk.
  *      A throw from 3 or 4 (the running recordings could not be read) goes to
  *      admissionFailed(err) when given, which ends the walk (null); otherwise it propagates.
  *      No lease exists yet at this point.
@@ -95,7 +97,7 @@ export interface Walk<C, R> {
  *
  * @returns {Promise<*>} the first truthy start result, or null.
  */
-async function startOnFirstFree<C, R>(candidates: C[], { ask, start, before = null, admitted = null, failed = null,
+async function startOnFirstFree<C, R>(candidates: C[], { ask, start, before = null, admitted = null, failed = null, cancelled = null,
     admissionFailed = null, coordinator = null }: Walk<C, R> = {} as Walk<C, R>): Promise<R | null> {
     const coord: WalkCoordinator = coordinator || streamCoordinator;
     let asking = -1, attempt = 1;
@@ -118,6 +120,7 @@ async function startOnFirstFree<C, R>(candidates: C[], { ask, start, before = nu
             admissionFailed(err, candidate, i);
             return null;
         }
+        if (verdict.cancelled) cancelled?.();
         if (!verdict.allowed) continue;
         if (admitted) admitted(verdict, candidate, i);
         // R11: the lease is released on every way out that leaves no session to count; once

@@ -132,7 +132,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   `/download` show every player the Dolby track alone, as before. With `?audio=1` (the web) `/playback` adds `audioCodecs`, the
   tracks at `url`, when they could be read, and `stereoUrl` (`/api/recordings/{id}/stereo.mp4`) when there is a copy: the same
   file with AAC-LC stereo in place of the Dolby track, with ranges and an ETag of its own. With `audio=1` it also answers 202 `preparing` for up to about 20 s
-  while a slow share is read, then 503, and 503 at once when the share does not answer. Without `audio=1` the answer is unchanged.
+  (longer when other reads are stuck) while a slow share is read, then 503, and 503 at once when the share does not answer. Without `audio=1` the answer is unchanged.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
   Since #377 (Codex r7) the body may also carry the channel's `stableId` (optional, additive). With it the server writes
   the channel that has that identity **now** (a reorder recycles bare M3U position ids, so the bare id a client holds may
