@@ -499,13 +499,72 @@ test('a replay between two games of a day never takes the second one from the li
         [T + 7.75 * H, 'espn:x/mlb:2']]);
 });
 
-test('five rules over 3,000 listings and 700 games never hold the server for long', { skip: process.env.PIGTV_SKIP_PERF === '1' }, async () => {
+// The same join for "record my team" and "record this game" rules (team rule: no maker, so every competition of its sport).
+const team = (match, sport) => ({ id: Number(sqlite.getDb().prepare("INSERT INTO recording_rules (kind, match, sport, enabled, created_at) VALUES ('team', ?, ?, 1, 1)").run(match, sport).lastInsertRowid) });
+const oneGame = (id) => rules.create({ kind: 'game', gameId: id }).rule;
+const forget = () => { for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run(); };
+for (const [name, league, sport, sides, title, before] of [
+    ['a nickname', 'EPL', 'Football', ['Tottenham Hotspur', 'Arsenal'], 'Premier League: Spurs v Arsenal', 0],
+    ['two hours of pre-game', 'AFL', 'Australian football', ['Collingwood', 'Carlton'], 'AFL: Collingwood v Carlton', 2],
+    ['no sides named', 'AFL', 'Australian football', ['Collingwood', 'Carlton'], 'AFL: Grand Final', 0.5]
+]) test(`a team's rule and a one-game rule record: ${name}`, async () => {
+    real(1, league, T, ...sides);
+    events = [listing(title, T - before * H, { league })];
+    const id = `espn:x/${league.toLowerCase()}:1`;
+    for (const make of [() => team(sides[1], sport), () => oneGame(id)]) {
+        const r = make();
+        await rules.evaluate({ now: NOW });
+        assert.deepEqual(booked(r.id).map(s => [s.program_start, s.sport_game_id]), [[T - before * H, id]]);
+        assert.deepEqual(await rules.evaluate({ now: NOW }), [], 'once');
+        forget();
+    }
+});
+
+test('a team\'s rule and a one-game rule take no listing that may be another game\'s', async () => {
+    real(1, 'AFL', T, 'Collingwood', 'Carlton'); real(2, 'AFL', T + H, 'Sydney', 'Geelong');
+    events = [listing('AFL: Qualifying Final', T - H / 2), listing('AFL: Sydney v Geelong', T + H, { channel: 'two' })];
+    for (const make of [() => team('Collingwood', 'Australian football'), () => oneGame('espn:x/afl:1')]) {
+        const r = make();
+        await rules.evaluate({ now: NOW });
+        assert.deepEqual(booked(r.id), []);
+        forget();
+    }
+});
+
+// Codex on 4.4.0, round 3 (H7)
+test('a team\'s rule and a one-game rule: a replay that runs on into a day\'s second game does not take it', async () => {
+    const mlb = (title, start, channel = 'one') => listing(title, start, { league: 'MLB', channel });
+    real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 8 * H, 'New York Yankees', 'Boston Red Sox');
+    events = [mlb('MLB: Yankees v Red Sox', T), mlb('MLB: Yankees v Red Sox', T + 6.75 * H, 'two'), mlb('MLB: Sunday Night Baseball', T + 7.75 * H)];
+    for (const [make, want] of [[() => team('Boston Red Sox', 'Baseball'), [[0, 'espn:x/mlb:1'], [7.75 * H, 'espn:x/mlb:2']]], [() => oneGame('espn:x/mlb:2'), [[7.75 * H, 'espn:x/mlb:2']]]]) {
+        const r = make();
+        await rules.evaluate({ now: NOW });
+        assert.deepEqual(booked(r.id).map(s => [s.program_start - T, s.sport_game_id]), want);
+        forget();
+    }
+});
+
+test('a team\'s rule on a Test: the days after the first never move or repeat its booking', async () => {
+    real(1, 'Cricket', T, 'Australia', 'South Africa', { format: 'test', end: T + 104 * H });
+    events = [1, 2, 3].map(d => listing(`Test Cricket: Australia v South Africa, Day ${d}`, T + (d - 1) * 24 * H, { league: 'Cricket', hours: 7 }));
+    const r = team('Australia', 'Cricket'), all = () => sqlite.getDb().prepare('SELECT program_start, status FROM scheduled_recordings WHERE rule_id = ?').all(r.id).map(s => [s.program_start, s.status]);
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(all(), [[T, 'scheduled']]);
+    for (const status of ['recording', 'completed']) {
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET status = ?').run(status);
+        await rules.evaluate({ now: T + 8 * H });
+        assert.deepEqual(all(), [[T, status]]);
+    }
+});
+
+test('five rules of each kind over 3,000 listings and 700 games never hold the server for long', { skip: process.env.PIGTV_SKIP_PERF === '1' }, async () => {
     const leagues = ['AFL', 'NRL', 'EPL', 'NFL', 'MLB'], word = (n) => String.fromCharCode(...[n / 676, n / 26, n].map(x => 97 + Math.floor(x) % 26)) + 'ton';
     const teams = (l, i) => [`${l} ${word(i * 2)}`, `${l} ${word(i * 2 + 1)}`];
     leagues.forEach((league, l) => dashboard.store().ingest(Array.from({ length: 140 }, (_, i) => ({ id: `espn:x/${league.toLowerCase()}:${i}`, league, start: NOW + (1 + i % 70) * H, end: null, title: teams(l, i % 20).join(' v '),
         session: null, circuit: null, format: null, competitors: teams(l, i % 20).map(side), snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } })), stamp += 1000));
     events = Array.from({ length: 3000 }, (_, i) => ({ ...listing(`${leagues[i % 5]}: ${i % 3 ? teams(i % 5, i % 20).join(' v ') : `Foo ${word(i)} v Bar`}`, NOW + (1 + i % 100) * H, { league: leagues[i % 5] }), id: `e${i}`, aliases: [`Live ${i}`] }));
     for (const league of leagues) sqlite.getDb().prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', ?, 1, 1)").run(league);
+    for (let i = 0; i < 5; i++) { team(teams(i, 3)[0], ['Australian football', 'Rugby league', 'Football', 'American football', 'Baseball'][i]); oneGame(`espn:x/${leagues[i].toLowerCase()}:9`); }
     const began = performance.now();
     let last = began, worst = 0, on = true;
     const tick = () => { const at = performance.now(); worst = Math.max(worst, at - last); last = at; if (on) setImmediate(tick); };

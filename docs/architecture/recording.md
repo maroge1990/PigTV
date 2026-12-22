@@ -174,8 +174,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   appdata to the share is another file with another ETag: a download resumed across the move starts again.
 
 - **Rules** (R5, 0219, `recordingRules.mts`, tables `recording_rules`, `recording_rule_hits`; C-M): `sport` = a follow
-  keyword over the official fixtures (#458), each game on a listing joined to it or likely to be its (`sportCandidates`, `fixtureListings.mts`; a Test or tour event on every listing), and its competition is read though nobody follows it; a sport no fixtures are read for, a competition whose fixtures have not been read for the listing's time (`sportsFixtures.covered`), or every one with `PIGTV_SPORT_FIXTURES=0`, goes by the guide's listings (72 h). A listing it follows and leaves out is logged once. Its games, a team's and a single game's come from the collector's
-  catalogue and the stored season (`officialGames.games`), 8 days ahead; `series` = a title on one channel (7 days, optionally new
+  keyword over the official fixtures (#458), each game on a listing joined to it or likely to be its (`sportCandidates`, `fixtureListings.mts`; a Test or tour event on every listing; a team's rule and a one-game rule read the same join, but never a listing several games fit), and its competition is read though nobody follows it; a sport no fixtures are read for, a competition whose fixtures have not been read for the listing's time (`sportsFixtures.covered`), or every one with `PIGTV_SPORT_FIXTURES=0`, goes by the guide's listings (72 h). A listing it follows and leaves out is logged once. Its games, a team's and a single game's come from the official
+  games (`officialGames.games`), 8 days ahead; `series` = a title on one channel (7 days, optionally new
   episodes only). De-duplicated by identity (event id; episode number/subtitle, kept at ingest in `epg_programs.data` as
   `{sub, ep}`; else channel + quarter hour), by any schedule of the same programme within 15 min (any channel for sport),
   and by hits: a schedule the viewer cancels never comes back, even when the guide moves it. Evaluated after each EPG sync

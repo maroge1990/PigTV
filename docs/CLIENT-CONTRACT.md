@@ -453,7 +453,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     sport (required; 400 otherwise). Records the team's games from the fixture (never guide titles, never a replay),
     in the leagues of that sport the rule's maker follows (since 1.16.0 none while they follow none: the rule waits
     until they follow one again; every league for a rule with no maker), each on the channel the guide airs it
-    on, once it appears in the next 8 days (72 h before #458). Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
+    on (since #458 also when the guide uses a nickname, starts it hours early with the pre-game, or lists the only game on
+    then without its teams, "AFL: Grand Final"; `game` rules too), once it appears in the next 8 days (72 h before #458). Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
     `createdByName` (who set it, for Recordings). Unfollowing a team does not remove its rule: ask whether to keep it,
     then `DELETE` it if not. Since #409 (no flag), when an account stops following a competition or a whole sport
     (C-U, C-P), the not-yet-started bookings its own team rules made there are cancelled (as Cancel only: never a

@@ -84,7 +84,6 @@ interface EventChannel { id: string | number; sourceId: number; stableId?: strin
 export interface SportEvent { id: string; kind?: string; league?: string | null; title: string; aliases?: string[]; start: number; end: number; channels?: EventChannel[] }
 interface Dashboard {
     store(): ScoreStore;
-    matchBroadcasts(games: Game[], airings: SportEvent[], a: undefined, b: undefined, c: undefined, catalogue: Game[]): Map<string, SportEvent[]>;
 }
 interface Events {
     compileFollow(words: string[]): unknown; followedKeyword(follow: unknown, title: string, aliases: string[], leagues: string[]): unknown;
@@ -678,7 +677,7 @@ async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<Air
     const follow = sportsEvents.compileFollow([rule.match]) as eventList.Follow;
     const follows = (title: string, others: unknown[], league: string | null | undefined): boolean => Boolean(sportsEvents.followedKeyword(follow, title,
         others.filter((x): x is string => typeof x === 'string'), league ? [league] : []));
-    const { events, catalogue, listings } = await (pass.guide ??= guideOf(now));
+    const { events, catalogue, listings } = await (pass.guide ??= guideOf(now, pass));
     const out: AiringCandidate[] = [];
     // by the listing alone: as far as pairEvents looks. #207 (as gameAirings): the best channel whose own airing is still
     // to start, on that airing's times
@@ -714,20 +713,24 @@ async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<Air
 }
 
 /** What every keyword rule of a pass reads: the guide, the games, and which listings are whose (null: no fixtures, the switch is off). */
-interface Guide { events: SportEvent[]; catalogue: officialGames.OfficialGame[]; listings: fixtureListings.Listings<SportEvent> | null }
-/** One evaluate(): worked out once, for the first keyword rule that asks. */
-interface Pass { guide?: Promise<Guide> }
-async function guideOf(now: number): Promise<Guide> {
+interface Guide { events: SportEvent[]; catalogue: officialGames.OfficialGame[]; listings: Joined | null }
+/** One evaluate(): worked out once, for the first rule that asks (`ahead`: the games a rule may book; `games`: one-game rules' listings, by league). */
+interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGame[]; games?: Map<string, Promise<Joined>> }
+type Joined = fixtureListings.Listings<SportEvent>;
+async function guideOf(now: number, pass: Pass): Promise<Guide> {
     const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true });
     if (!sportsFixtures.enabled()) return { events, catalogue: [], listings: null };
-    const catalogue = gamesAhead(now);
-    const listings = await fixtureListings.listingsOf(catalogue, events as (SportEvent & { league: string })[]) as fixtureListings.Listings<SportEvent>;
-    // a listing hours from a game already played is a repeat of it, whatever the channel says
+    const catalogue = pass.ahead ??= gamesAhead(now);
+    return { events, catalogue, listings: await joinOf(catalogue, events) };
+}
+/** The listings of each game (fixtureListings). One starting long after a game already played is a repeat of it, whatever the channel says. */
+async function joinOf(catalogue: officialGames.OfficialGame[], events: SportEvent[]): Promise<Joined> {
+    const listings = await fixtureListings.listingsOf(catalogue, events as (SportEvent & { league: string })[]) as Joined;
     for (const g of catalogue) {
-        const on = listings.joined.get(g.id)!;
-        if (on.length && g.state === 'finished' && oneMatch(g) && on.some(ev => ev.start > g.start + 90 * 60e3) && sportsFixtures.seenOver(g.id)) listings.joined.set(g.id, on.filter(ev => ev.start <= g.start + 90 * 60e3));
+        const on = listings.joined.get(g.id)!, late = (ev: SportEvent): boolean => ev.start > g.start + 90 * 60e3;
+        if (g.state === 'finished' && oneMatch(g) && on.some(late) && sportsFixtures.seenOver(g.id)) listings.joined.set(g.id, on.filter(ev => !late(ev)));
     }
-    return { events, catalogue, listings };
+    return listings;
 }
 
 const leftOut = new Map<string, number>(); // rule and listing -> its start: each is said once
@@ -796,9 +799,9 @@ function gameRuleLeagues(): Set<string> {
     return out;
 }
 
-/** #234: a 'game' rule's one game, joined to its listings exactly as a team rule's games are (teamCandidates). */
-async function gameCandidates(rule: Rule, now: number, { games = null, events = null }: { games?: officialGames.OfficialGame[] | null; events?: SportEvent[] | null } = {}): Promise<AiringCandidate[]> {
-    const all = games || gamesAhead(now);
+/** #234: a 'game' rule's one game, joined to its listings as a team rule's games are (joinOf). */
+async function gameCandidates(rule: Rule, now: number, { games = null, events = null }: { games?: officialGames.OfficialGame[] | null; events?: SportEvent[] | null } = {}, pass: Pass = {}): Promise<AiringCandidate[]> {
+    const all = games || (pass.ahead ??= gamesAhead(now));
     const game = all.find(g => g.id === rule.game_id);
     if (!game || game.start <= now - 12 * 3600 * 1000) return [];
     // Codex round 1 on 1.4.3 (medium): a game the collector now says is postponed, cancelled or over is never scheduled,
@@ -806,8 +809,11 @@ async function gameCandidates(rule: Rule, now: number, { games = null, events = 
     if (calledOff(game.id) || (game.state === 'finished' && sportsFixtures.seenOver(game.id))) return [];
     // 0467 (0465 Codex round 1, high): joined against its league's whole catalogue (the matcher rejects ambiguous joins
     // and gives a listing to the nearest game only when it sees the others), then only this game is kept.
-    const airings = events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events;
-    return teamCandidates(rule, now, { games: all.filter(g => g.league === game.league), events: airings, only: game.id });
+    const own = all.filter(g => g.league === game.league);
+    const read = async (): Promise<Joined> => joinOf(own, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events);
+    const kept = pass.games ??= new Map();
+    if (!kept.has(game.league)) kept.set(game.league, read());
+    return gameAirings([game], (await kept.get(game.league)!).joined, now);
 }
 
 /**
@@ -852,22 +858,22 @@ function teamLeagues(rule: Pick<Rule, 'sport' | 'created_by'>): string[] {
     } catch (e) { return []; }
 }
 
-async function teamCandidates(rule: Rule, now: number, { games = null, events = null, only = null }: { games?: Game[] | null; events?: SportEvent[] | null; only?: string | null } = {}): Promise<AiringCandidate[]> {
-    // (1097 fix check, high) one game asked for by id (gameCandidates) is that game, whatever its asker follows
-    const leagues = only ? [] : teamLeagues(rule);
-    if (!only && !leagues.length) return [];
+async function teamCandidates(rule: Rule, now: number, { games = null, events = null }: { games?: officialGames.OfficialGame[] | null; events?: SportEvent[] | null } = {}, pass: Pass = {}): Promise<AiringCandidate[]> {
+    const leagues = teamLeagues(rule);
+    if (!leagues.length) return [];
     const isTeam = teamMatcher(rule);
-    const catalogue = games || (only ? [] : gamesAhead(now));
-    const mine = only ? catalogue.filter(g => g.start > now - 12 * 3600 * 1000)
-        : catalogue.filter(g => leagues.includes(g.league) && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g)));
+    const given = games || events ? null : await (pass.guide ??= guideOf(now, pass)), catalogue = games || (given?.listings ? given.catalogue : pass.ahead ??= gamesAhead(now));
+    const mine = catalogue.filter(g => leagues.includes(g.league) && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g)));
     if (!mine.length) return [];
-    const airings = events || (await sportsEvents.eventsFor({ reach: true, now, unlisted: true })).events;
-    // Codex review of #296 (high): the nickname join sees the whole catalogue's teams, not only this team's games
-    const joined = dashboard.matchBroadcasts(mine, airings, undefined, undefined, undefined, catalogue);
-    return gameAirings(only ? mine.filter(x => x.id === only) : mine, joined, now);
+    // Codex review of #296 (high): the join sees the whole catalogue's teams, not only this team's games
+    return gameAirings(mine, (given?.listings || await joinOf(catalogue, events || given!.events)).joined, now);
 }
 
-/** Each of `games` still to air, on one of its `joined` listings (teamCandidates, sportCandidates). */
+/**
+ * Each of `games` still to air, on one of its own listings (`joined`: teamCandidates, gameCandidates, sportCandidates). A
+ * team's or one game's rule never takes a `loose` listing: several games fit it, so it may be another team's, or a
+ * round-up of them all.
+ */
 function gameAirings(games: Game[], joined: Map<string, SportEvent[]>, now: number): AiringCandidate[] {
     const out: AiringCandidate[] = [];
     for (const g of games) {
@@ -880,8 +886,8 @@ function gameAirings(games: Game[], joined: Map<string, SportEvent[]>, now: numb
         const pick = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => a.start > now)
             .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start))[0];
         if (!pick) continue;
-        const { e: on, ch } = pick;
-        out.push({ identity: `game:${g.id}`, gameId: g.id, fixture: { id: g.id, start: g.start }, league: g.league || null, title: on.title, titles: [on.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
+        const { e, ch } = pick;
+        out.push({ identity: `game:${g.id}`, gameId: g.id, fixture: { id: g.id, start: g.start }, league: g.league || null, title: e.title, titles: [e.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
             sourceId: ch.sourceId, channelId: bareChannelId(ch.id), stableId: ch.stableId || null,
             channelName: ch.name, channelLogo: ch.logo || null, description: null });
     }
@@ -1193,8 +1199,8 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
             }
             let candidates: AiringCandidate[] = [];
             try {
-                candidates = rule.kind === 'sport' ? await sportCandidates(rule, now, pass) : rule.kind === 'team' ? await teamCandidates(rule, now)
-                    : rule.kind === 'game' ? await gameCandidates(rule, now) : seriesCandidates(rule, now);
+                candidates = rule.kind === 'sport' ? await sportCandidates(rule, now, pass) : rule.kind === 'team' ? await teamCandidates(rule, now, {}, pass)
+                    : rule.kind === 'game' ? await gameCandidates(rule, now, {}, pass) : seriesCandidates(rule, now);
             } catch (err) {
                 console.warn(`[Rules] Rule #${rule.id} could not be evaluated: ${(err as Error).message}`);
                 continue;
