@@ -819,3 +819,18 @@ test('a game moved to another date is booked there though a viewer had recorded 
         assert.equal(sqlite.getDb().prepare('SELECT program_start FROM scheduled_recordings WHERE id = ?').get(mine.id).program_start, T, 'theirs stays');
     }
 });
+
+test('a one-day match booked on its second session by an older build is not taken for a moved one', async () => {
+    const ODI = 'espn:cricket/1:7';
+    fixture(ODI, T, 'Australia', 'New Zealand', { league: 'Cricket', format: 'odi' });
+    const r = every('Cricket');
+    events = [listing('Cricket: Australia v New Zealand', T + 4 * H, { league: 'Cricket', hours: 4 })];
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.equal(booked(r.id).length, 1);
+    sqlite.getDb().prepare('DELETE FROM schedule_fixture').run(); // as the older build leaves it
+    assert.equal(rules.checkOffGames(T + 4 * H), 0);
+    assert.equal(rules.offBooking(booked(r.id)[0]), null);
+    fixture(ODI, T + 48 * H, 'Australia', 'New Zealand', { league: 'Cricket', format: 'odi' });
+    assert.equal(rules.offBooking(booked(r.id)[0]), 'moved', 'one that is');
+    await rules.evaluate({ now: NOW, fresh: true }); // (the pass that change asked for)
+});

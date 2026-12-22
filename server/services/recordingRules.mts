@@ -188,8 +188,8 @@ const pendingMade = (): MadeBooking[] => db().prepare<[], MadeBooking>(`${MADE} 
 
 /** A game's start this far from the one a booking was made from is another date, not a delay (the guide join's own reach). */
 const MOVED_MS = 90 * 60 * 1000;
-/** Until when after its start a listing may still be of a game: a match's own evening, or every day of one played over several. */
-const lasts = (g: officialGames.OfficialGame): number => (oneMatch(g) ? MOVED_MS : Math.max((g.end ?? g.start) - g.start, (MATCH_HOURS[g.format!] || 0) * 3600e3, 4 * 24 * 3600e3));
+/** Until when after its start a listing may still be of a game: a match's own evening (a day's cricket: its later session too), or every day of one played over several. */
+const lasts = (g: officialGames.OfficialGame): number => (oneMatch(g) ? Math.max(MOVED_MS, sportCatalog.isCricket(g.league) ? (MATCH_HOURS[g.format!] || 0) * 3600e3 : 0) : Math.max((g.end ?? g.start) - g.start, (MATCH_HOURS[g.format!] || 0) * 3600e3, 4 * 24 * 3600e3));
 const fits = (g: officialGames.OfficialGame, start: number, end: number, from = g.start): boolean => end > from && start <= from + lasts(g);
 /**
  * Codex on 4.4.0 (round 3, high): a listing of the time a game had before it was given another date, which the guide still
