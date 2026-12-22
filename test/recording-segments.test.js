@@ -1268,6 +1268,26 @@ test('server restart mid-recording: the same recording continues in a new epoch,
     assert.equal(scheduled.getById(s.id).status, 'cancelled');
 });
 
+// 2-RECORDING F4: the recording was marked as ended and its schedule in a write of its own, so a kill between the two
+// left the schedule 'recording' for a recording that was fine, and the next start reported a failure.
+for (const [label, segments_, ends] of [['with segments', true, 'finishing'], ['with nothing recorded', false, 'failed']]) {
+    test(`a recording and its schedule end in one write (${label})`, async () => {
+        tuning.endGraceMs = 0;
+        const { s, rec, workDir } = leftByACrash({ windowMs: -500 });
+        if (!segments_) fs.rmSync(path.join(workDir, 'e1'), { recursive: true });
+        const d = sqlite.getDb();
+        d.exec(`CREATE TRIGGER killed_between BEFORE UPDATE OF status ON scheduled_recordings WHEN OLD.id = ${s.id}
+                BEGIN SELECT RAISE(ABORT, 'killed here'); END`);
+        try {
+            try { await engine._reconcileOnStartup(); } catch (err) { assert.match(err.message, /killed here/); }
+            assert.equal(recordings.getById(rec.id).segment_state, 'capturing', 'the recording is not ended without its schedule');
+        } finally { d.exec('DROP TRIGGER killed_between'); }
+        engine._reconcileOnStartup(); // the next start ends both
+        assert.equal(recordings.getById(rec.id).segment_state, ends);
+        assert.equal(scheduled.getById(s.id).status, segments_ ? 'completed' : 'failed');
+    });
+}
+
 // 2-RECORDING F3: the answer was the work folder's playlist, saved under the recording's name.
 test('a recording that is not finished cannot be downloaded: 409, as /stream answers', async () => {
     const { rec } = leftByACrash({ windowMs: 20000 });

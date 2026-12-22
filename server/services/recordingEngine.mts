@@ -1269,20 +1269,26 @@ function endSegmentCapture(scheduleId: number, recordingId: number, { exitCode =
     segments.sealAll(rec.work_dir!);
     const count = segments.archiveSegmentCount(rec.work_dir!);
     const startedAt = rec.started_at || Date.now();
+    // Both rows or neither: a kill between them left the schedule 'recording', which the restart then called a failure.
+    const together = (write: () => void): void => getDb().transaction(write)();
     if (count > 0) {
-        recordingsDb.setSegmentFields(recordingId, {
-            segment_state: 'finishing', ended_at: Date.now(),
-            duration_sec: Math.round(segments.recordedSeconds(rec.work_dir!))
+        together(() => {
+            recordingsDb.setSegmentFields(recordingId, {
+                segment_state: 'finishing', ended_at: Date.now(),
+                duration_sec: Math.round(segments.recordedSeconds(rec.work_dir!))
+            });
+            setScheduleStatus(scheduleId, 'completed', why ? { error: `Stopped early: ${why}` } : {});
         });
-        setScheduleStatus(scheduleId, 'completed', why ? { error: `Stopped early: ${why}` } : {});
         console.log(`[Recordings] Recording #${recordingId} captured ${count} segments in ${Math.round((Date.now() - startedAt) / 1000)}s; making its MP4`);
         segments.processQueue().catch((err: Error) => console.error('[Recordings] Finishing queue error:', err.message));
         return;
     }
     const error = stripUrls((stderrTail || []).slice(-10).join('\n'), [inputUrl]) || (exitCode === null ? 'Nothing was recorded.' : `ffmpeg exited with code ${exitCode}`);
-    recordingsDb.setSegmentFields(recordingId, { status: 'failed', segment_state: 'failed', ended_at: Date.now(), error });
+    together(() => {
+        recordingsDb.setSegmentFields(recordingId, { status: 'failed', segment_state: 'failed', ended_at: Date.now(), error });
+        setScheduleStatus(scheduleId, 'failed', { error: why ? `Recording failed: ${why}` : `Recording failed (exit code ${exitCode})` });
+    });
     segments.removeWork(rec).catch(() => {});
-    setScheduleStatus(scheduleId, 'failed', { error: why ? `Recording failed: ${why}` : `Recording failed (exit code ${exitCode})` });
     console.log(`[Recordings] Recording #${recordingId} finished (failed), nothing recorded`);
 }
 
