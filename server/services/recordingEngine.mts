@@ -1005,6 +1005,7 @@ function noteLateStart(schedule: ScheduledRow, recordingId: number): void {
  * exit decides what happens next (onCaptureExit).
  */
 function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, workDir, route, index, lease = null, resumes = 0, shortRun = null, feed = null, outageSince = null }: EpochStart): void {
+    const stopsAt = currentStopTime(schedule.id); // read before anything runs: a failure here starts nothing
     const epoch = segments.nextEpoch(workDir);
     const outputPath = epoch.dir;
     const segmented: EpochState = { workDir, epoch: epoch.n, offsetSec: epoch.offsetSec, resumes, shortRun, outageSince };
@@ -1037,6 +1038,7 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
         finiteAnswer: !feed && finiteAnswers.delete(candidate), fastRead: null
     };
     active.set(schedule.id, entry);
+    continuations.delete(schedule.id); // from here on it runs: never queued as well
     watchForStall(entry);
     // Every capture, not only a fed one: "q" written to one whose ffmpeg already exited raises EPIPE here, and with no
     // listener it would be an uncaught exception.
@@ -1073,7 +1075,7 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
     });
 
     // Hard stop at program end + post-buffer, in case something upstream never closes the connection
-    armHardStop(schedule.id, entry);
+    armHardStop(schedule.id, entry, stopsAt);
 }
 
 /**
@@ -1082,9 +1084,9 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
  * database when the timer is armed and again when it fires; a later end re-arms it instead of
  * stopping. followGuide() re-arms it at once when it moves an end.
  */
-function armHardStop(scheduleId: number, entry: CaptureEntry): void {
+function armHardStop(scheduleId: number, entry: CaptureEntry, stopsAt = currentStopTime(scheduleId)): void {
     if (entry.hardStopTimer) clearTimeout(entry.hardStopTimer);
-    const msUntilStop = Math.max(0, currentStopTime(scheduleId) - Date.now());
+    const msUntilStop = Math.max(0, stopsAt - Date.now());
     entry.hardStopTimer = setTimeout(() => {
         entry.hardStopTimer = null;
         followEvent(scheduleId); // #217: a sport event still on keeps it recording
@@ -1334,7 +1336,6 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
             console.error(`[Recordings] #${rec.id} could not continue (${(err as Error).message}); tried again next tick`);
             return;
         }
-        continuations.delete(scheduleId);
         noteSegmentGap(rec.id, gapMs, cont.resume.why || 'the provider dropped out', { newGap: cont.newGap !== false });
         if (route!.candidates[index]!.providerId !== rec.provider_id) recordingsDb.setProvider(rec.id, route!.candidates[index]!.providerId ?? null);
         console.log(`[Recordings] #${rec.id} continues after ${Math.round(gapMs / 1000)}s` +

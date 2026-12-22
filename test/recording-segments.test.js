@@ -1341,6 +1341,26 @@ test('a recording that goes on after an outage stays queued when its next folder
     await engine.cancelScheduled(s.id);
 });
 
+// Codex round 2 (high): the stop time was read after ffmpeg ran, so a failed read left the capture running and queued at once.
+test('a stop time that cannot be read when a part starts: it is never both running and queued', async () => {
+    tuning.endGraceMs = 0;
+    const { s } = leftByACrash({ windowMs: 20000 });
+    engine._reconcileOnStartup();
+    const real = scheduled.getById;
+    let failed = false;
+    scheduled.getById = function (...a) {
+        if (!failed && /spawnEpoch/.test(new Error().stack)) { failed = true; throw new Error('database is locked'); }
+        return real.apply(this, a);
+    };
+    try { await engine.tick(); } finally { scheduled.getById = real; }
+    assert.ok(failed, 'the read failed');
+    assert.ok(!(engine._activeEntry(s.id) && engine._continuations.has(s.id)), 'not both');
+    await until(() => captures().length === 1 && engine._activeEntry(s.id), 'it goes on');
+    assert.ok(engine._activeEntry(s.id).hardStopTimer, 'with its stop armed');
+    assert.ok(!engine._continuations.has(s.id));
+    await engine.cancelScheduled(s.id);
+});
+
 // Codex round 1 (medium): one failed write at the end of a live capture left it unfinished until a restart.
 function refuseWrites(table, column) {
     const d = sqlite.getDb();
