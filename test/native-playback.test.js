@@ -13,8 +13,8 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const engine = load('services/recordingEngine');
-const { recordings } = load('db/recordingsDb');
+const engine = load('services/recordingEngine.mts');
+const { recordings } = load('db/recordingsDb.mts');
 
 const dir = path.join(sandbox, 'recordings');
 fs.mkdirSync(dir, { recursive: true });

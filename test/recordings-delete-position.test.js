@@ -18,7 +18,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const auth = load('auth');
-const { scheduled, recordings } = load('db/recordingsDb');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 
 let server, base, tokenA, tokenB, deviceToken, dir;
 
@@ -49,7 +49,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

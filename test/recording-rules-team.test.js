@@ -16,7 +16,15 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
+let copies = 0;
+/** A module with fresh state, as at the server's start: a loaded .mts can't be forgotten, so its file is copied beside it. */
+function secondCopy(rel) {
+    const copy = rel.replace(/\.mts$/, `-${++copies}.mts`);
+    fs.copyFileSync(path.join(sandbox, 'server', rel), path.join(sandbox, 'server', copy));
+    return load(copy);
+}
 load('services/sportsEvents.mts')._buildInline(true);
 const db = load('db');
 const auth = load('auth');
@@ -24,7 +32,7 @@ const sqlite = load('db/sqlite');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 
 const H = 60 * 60 * 1000;
 const NOW = Date.now();
@@ -63,7 +71,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -106,7 +114,7 @@ test('#198: "Record every game" records the team\'s fixture games on their airin
     // once the maker follows AFLW too, its game is recorded
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL', 'AFLW'], teams: ['Collingwood'] }] });
     sportsEvents.reset(); // the guide's event list is rebuilt in the background after a follow change; here, at once
-    await load('services/recordingRules').evaluate();
+    await load('services/recordingRules.mts').evaluate();
     assert.deepEqual(scheduled.listUpcoming().filter(s => s.rule_id === made.body.id).map(s => s.program_start).sort((a, b) => a - b),
         [NOW + 2 * H, NOW + 40 * H]);
 });
@@ -131,7 +139,7 @@ test('0416: a game of the same name in another league never takes over a schedul
     d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
         .run('ff2', source.id, NOW + 27 * H, NOW + 30 * H, 'AFLW: Sydney v Fremantle', '["Sport"]', 8, null);
     sportsEvents.reset();
-    await load('services/recordingRules').evaluate();
+    await load('services/recordingRules.mts').evaluate();
     assert.deepEqual(rows(), [['Fox Footy', NOW + 26 * H], ['Fox Footy 2', NOW + 27 * H]], 'the AFL schedule stays; the AFLW game gets its own');
 });
 
@@ -171,7 +179,7 @@ test('#217: POST /schedule with gameId links the schedule to its game; listed ro
 // #234 (Mark, 4 Nov): Record on a game the guide does not list yet (Monday's Cardinals game) did nothing. A 'game' rule
 // holds that one game and schedules it once a listing joins it, as "Record every game" does; then it is spent.
 test('#234: a game rule waits for its game\'s listing, then schedules that game alone; spent a day and a half after it', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const id = 'espn:australian-football/afl:2'; // Collingwood v Essendon: no airing in the guide yet
     assert.equal((await call('POST', '/api/recordings/rules', { kind: 'game', gameId: 'espn:x/y:not-a-number' })).status, 400);
     assert.equal((await call('POST', '/api/recordings/rules', { kind: 'game', gameId: 'espn:australian-football/afl:999' })).status, 400, 'an unknown game');
@@ -208,7 +216,7 @@ test('#234: a game rule waits for its game\'s listing, then schedules that game 
 // listing inside its window was taken for it (the full catalogue's matcher gives it to the later game); medium, game
 // rules were told apart by their display text, so one game could gather several rules.
 test('#234: a game rule joins against the whole catalogue (never a later same-team game\'s listing) and is one rule per game', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const d = sqlite.getDb();
     const early = 'espn:australian-football/afl:20', late = 'espn:australian-football/afl:21';
     dashboard.store().ingest([game(early, 'AFL', NOW + 64 * H, 'Hawthorn', 'Sydney'), game(late, 'AFL', NOW + 65 * H, 'Hawthorn', 'Sydney')], NOW);
@@ -230,7 +238,7 @@ test('#234: a game rule joins against the whole catalogue (never a later same-te
 // #380 (1043, Codex round 1 mediums on 1042): `waiting` is the server's word: a game the collector has cancelled, or one
 // whose schedule the viewer cancelled (the rule's hit keeps it from being made again), is not waiting for a channel.
 test('#380: a game rule waits only while its game can still be scheduled (cancelled game, cancelled schedule: not waiting)', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const store = dashboard.store();
     const off = 'espn:australian-football/afl:31', gone = 'espn:australian-football/afl:32';
     store.ingest([game(off, 'AFL', NOW + 55 * H, 'Gold Coast', 'Fremantle'), game(gone, 'AFL', NOW + 56 * H, 'St Kilda', 'Melbourne')], NOW);
@@ -264,7 +272,7 @@ test('#380: a game rule waits only while its game can still be scheduled (cancel
 // its rule too (start and league as the schedule gives them); it waits, survives until its game, and fills in once the
 // catalogue and guide reach the game.
 test('1.4.3 item 19: a game rule from a followed team\'s schedule alone waits, is kept until its game, and records once listed', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const banners = load('services/sportFrontBanners.mts');
     const near = 'espn:australian-football/afl:77', far = 'espn:australian-football/afl:78', done = 'espn:australian-football/afl:79';
     const listed = {
@@ -316,7 +324,7 @@ test('1.4.3 item 19: a game rule from a followed team\'s schedule alone waits, i
 // team schedule, but the collector read only the followed leagues, so the catalogue never got the game and the rule
 // waited until it expired. An enabled schedule-made rule's league is now collected (sportsFixtures.neededLeagues).
 test('1.4.3 item 19 (Codex high): a schedule-made rule\'s cup tie is collected, so the catalogue reaches its game', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const fixtures = load('services/sportsFixtures.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
     const start = NOW + 30 * H, gid = 'espn:soccer/eng.fa:740001';
@@ -343,7 +351,7 @@ test('1.4.3 item 19 (Codex high): a schedule-made rule\'s cup tie is collected, 
 // Codex round 1 on 1.4.3 (medium): a waiting game rule checked only its game's id and start, so a game the collector
 // reports postponed was still scheduled on the listing the guide kept for its old time.
 test('Codex round 1 (medium): a waiting game rule never schedules a game the collector says is postponed', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const gid = 'espn:australian-football/afl:41';
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
     dashboard.store().ingest([game(gid, 'AFL', NOW + 44 * H, 'North Melbourne', 'Adelaide')], Date.now() - 2000);
@@ -367,7 +375,7 @@ test('Codex round 1 (medium): a waiting game rule never schedules a game the col
 // "FA Cup: Arsenal v Crystal Palace" on an unmarked channel for a household that follows only the EPL: the rule waited
 // for a listing it could never see. The DVR now reads the guide for the enabled game rules' leagues too; C-I does not.
 test('Codex round 2 (high): an EPL-only follow\'s FA Cup game rule schedules the tie from raw guide data; the public list is unchanged', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
     const gid = 'espn:soccer/eng.fa:740002', start = NOW + 34 * H;
     dashboard.store().ingest([game(gid, 'FA Cup', start, 'Arsenal', 'Crystal Palace')], Date.now());
@@ -387,7 +395,7 @@ test('Codex round 2 (high): an EPL-only follow\'s FA Cup game rule schedules the
 // slot. Now the rule's pending schedule is cancelled (a viewer's own schedule and a recording under way are left), and a
 // confirmed new slot is scheduled once the collector says the game is on again.
 test('Codex round 2 (medium): a postponed game\'s pending rule schedule is cancelled; a viewer\'s stays; the new slot is scheduled', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
     const gid = 'espn:australian-football/afl:42', old = NOW + 46 * H, moved = NOW + 70 * H;
     const ins = sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -422,7 +430,7 @@ test('Codex round 2 (medium): a postponed game\'s pending rule schedule is cance
 // schedule gave, while evaluate kept the rule by the catalogue's newer start: a kickoff moved later lost its league's
 // reads (and so its catalogue updates) while the rule still waited. Both now use one start and one expiry.
 test('Codex round 2 (medium): a kickoff moved past the original cutoff keeps its league read as long as its rule', async (t) => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const fixtures = load('services/sportsFixtures.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
     const gid = 'espn:soccer/eng.fa:740003', first = NOW + 30 * H, moved = first + 72 * H;
@@ -443,7 +451,7 @@ test('Codex round 2 (medium): a kickoff moved past the original cutoff keeps its
 // #377: a postponed game's rule was spent 36 h after the OLD date, so the game was never recorded when it was played. It
 // waits now, also once the collector has dropped the old date's row (about a week on), and gives up after 90 days.
 test('#377: a postponed game keeps its rule until its new date, which is then booked; a cancelled one still expires', async (t) => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const fixtures = load('services/sportsFixtures.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
     const gid = 'espn:soccer/eng.fa:740010', gone = 'espn:soccer/eng.fa:740011', old = NOW + 30 * H, DAY = 24 * H;
@@ -491,7 +499,7 @@ test('#377: a postponed game keeps its rule until its new date, which is then bo
 // date back for good.
 // Codex rounds 1 and 2: the collector may hear the new date before the rules' or the recorder's next look.
 for (const [n, seen] of [[377, 'the rules\' pass'], [378, 'the collector alone']]) test(`#377: a game postponed after its recording began is booked again for its new date (seen by ${seen})`, async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
     const gid = `espn:australian-football/afl:${n}`, old = NOW + 47 * H, moved = NOW + 69 * H;
     const [a, b] = n === 377 ? ['Norwood', 'Glenelg'] : ['Sturt', 'Woodville'];
@@ -521,7 +529,7 @@ for (const [n, seen] of [[377, 'the rules\' pass'], [378, 'the collector alone']
 // minutes, and never at a team rule's bookings, so a game postponed late (or a team rule's at any time) was recorded at
 // its old time and its new date never booked.
 test('#377: the recorder never starts a rule\'s booking of a postponed game; a viewer\'s own stays; the new date is booked', async () => {
-    const rules = load('services/recordingRules'), engine = load('services/recordingEngine');
+    const rules = load('services/recordingRules.mts'), engine = load('services/recordingEngine.mts');
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Port Melbourne'] }] });
     const one = 'espn:australian-football/afl:3771', team = 'espn:australian-football/afl:3772', own = 'espn:australian-football/afl:3773';
     const soon = Date.now() + 60000, later = NOW + 68 * H;
@@ -557,7 +565,7 @@ test('#377: the recorder never starts a rule\'s booking of a postponed game; a v
 // Codex round 1 on 1148: a postponement heard while a due recording got ready (admission, storage, feed) still let it
 // start; and the cancel and its clean-up were separate writes, so a restart between them left what reads as a viewer's no.
 test('#377: a game called off while its recording gets ready is not started, and its cancel is all or nothing', async () => {
-    const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();
+    const rules = load('services/recordingRules.mts'), engine = load('services/recordingEngine.mts'), d = sqlite.getDb();
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Subiaco'] }] });
     const gid = 'espn:australian-football/afl:3774', start = Date.now() + 60000; // due
     const g = (state) => { const x = game(gid, 'AFL', start, 'Subiaco', 'Claremont'); return { ...x, snapshot: { ...x.snapshot, state } }; };
@@ -586,7 +594,7 @@ test('#377: a game called off while its recording gets ready is not started, and
 // Codex round 2 on 1149: a rule made from the catalogue names no league of its own, so once nobody followed it the new date
 // was never read; and an older build (a rollback) deleted the waiting rule for good.
 test('#377: a postponed game\'s rule keeps its league read, and comes back after a rollback', async (t) => {
-    const rules = load('services/recordingRules'), fixtures = load('services/sportsFixtures.mts'), d = sqlite.getDb(), store = dashboard.store();
+    const rules = load('services/recordingRules.mts'), fixtures = load('services/sportsFixtures.mts'), d = sqlite.getDb(), store = dashboard.store();
     const gid = 'espn:soccer/eng.fa:740020', DAY = 24 * H, old = Date.now() + 30 * H;
     const g = (state) => { const x = game(gid, 'FA Cup', old, 'Luton', 'Wrexham'); return { ...x, snapshot: { ...x.snapshot, state } }; };
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
@@ -599,8 +607,7 @@ test('#377: a postponed game\'s rule keeps its league read, and comes back after
     assert.equal(fixtures.neededLeagues(undefined, { now: old + 10 * DAY }).has('FA Cup'), true, 'the rule alone keeps its league read');
     // the older build: spent by the old date, deleted; then this build starts again
     d.prepare('DELETE FROM recording_rules WHERE id = ?').run(made.id);
-    delete require.cache[path.join(sandbox, 'server/services/recordingRules.js')];
-    const again = load('services/recordingRules');
+    const again = secondCopy('services/recordingRules.mts');
     again.checkOffGames();
     const back = d.prepare('SELECT * FROM recording_rules WHERE game_id = ?').all(gid);
     assert.equal(back.length, 1);
@@ -609,15 +616,14 @@ test('#377: a postponed game\'s rule keeps its league read, and comes back after
     assert.equal(d.prepare('SELECT COUNT(*) AS n FROM recording_rules WHERE game_id = ?').get(gid).n, 1, 'once');
     // removed here, it stays removed
     again.remove(back[0].id);
-    delete require.cache[path.join(sandbox, 'server/services/recordingRules.js')];
-    load('services/recordingRules').checkOffGames();
+    secondCopy('services/recordingRules.mts').checkOffGames();
     assert.equal(d.prepare('SELECT COUNT(*) AS n FROM recording_rules WHERE game_id = ?').get(gid).n, 0);
 });
 
 // Codex's fix check on 1150: a postponement heard between a rule's booking and the pass going on had its cleared hit written
 // back, which then held the new date.
 test('#377: a postponement heard as a rule books the game leaves no hit behind', async () => {
-    const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();
+    const rules = load('services/recordingRules.mts'), engine = load('services/recordingEngine.mts'), d = sqlite.getDb();
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
     const gid = 'espn:australian-football/afl:3775', old = NOW + 28 * H, moved = NOW + 66 * H;
     const g = (state, start) => { const x = game(gid, 'AFL', start, 'Claremont', 'Peel'); return { ...x, snapshot: { ...x.snapshot, state } }; };
@@ -627,8 +633,8 @@ test('#377: a postponement heard as a rule books the game leaves no hit behind',
     list('ff', old);
     const book = engine.scheduleFromProgram;
     let made;
-    engine.scheduleFromProgram = async (...a) => { const s = await book(...a); if (s.sport_game_id === gid) dashboard.store().ingest([g('postponed', old)], Date.now() - 2000); return s; };
-    try { made = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid })).body; } finally { engine.scheduleFromProgram = book; }
+    replaceExport(engine, 'scheduleFromProgram', async (...a) => { const s = await book(...a); if (s.sport_game_id === gid) dashboard.store().ingest([g('postponed', old)], Date.now() - 2000); return s; });
+    try { made = (await call('POST', '/api/recordings/rules', { kind: 'game', gameId: gid })).body; } finally { replaceExport(engine, 'scheduleFromProgram', book); }
     const row = d.prepare('SELECT * FROM scheduled_recordings WHERE sport_game_id = ?').get(gid);
     assert.deepEqual([row?.status, row?.rule_id], ['cancelled', null], 'booked, then cancelled at once');
     dashboard.store().ingest([g('scheduled', moved)], Date.now() - 1000);
@@ -639,7 +645,7 @@ test('#377: a postponement heard as a rule books the game leaves no hit behind',
 });
 
 test('#377: a rule already marked postponed gets its league and its copy; one removed never comes back, even cut off', () => {
-    const rules = load('services/recordingRules'), d = sqlite.getDb(), gid = 'espn:soccer/eng.fa:740021';
+    const rules = load('services/recordingRules.mts'), d = sqlite.getDb(), gid = 'espn:soccer/eng.fa:740021';
     const x = game(gid, 'FA Cup', Date.now() + 30 * H, 'Barnet', 'Yeovil');
     dashboard.store().ingest([x], Date.now() - 2000);
     const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
@@ -658,7 +664,7 @@ test('#377: a rule already marked postponed gets its league and its copy; one re
 // Independent review of 1151: called off and on again before the airing, the game waited for the next 15-minute pass, by
 // when it had begun; and a booking the viewer had moved to another channel held the new date back.
 test('#377: a game on again is booked at once; one whose booking the viewer moved is booked for its new date', async () => {
-    const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();
+    const rules = load('services/recordingRules.mts'), engine = load('services/recordingEngine.mts'), d = sqlite.getDb();
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
     const gid = 'espn:australian-football/afl:3776', old = NOW + 32 * H, moved = NOW + 64 * H;
     let seen = Date.now() - 9000;
@@ -692,7 +698,7 @@ test('#377: a game on again is booked at once; one whose booking the viewer move
 // Codex's check of 1151 and 1152: a postponed game whose old date the collector has pruned still has its league read, and is
 // booked at once when it comes back (its slot may start before the next 15-minute pass).
 test('#377: a postponed game pruned meanwhile keeps its league, and is booked as soon as it is back', async () => {
-    const rules = load('services/recordingRules'), scheduled = load('db/recordingsDb').scheduled, d = sqlite.getDb();
+    const rules = load('services/recordingRules.mts'), scheduled = load('db/recordingsDb.mts').scheduled, d = sqlite.getDb();
     const gid = 'espn:australian-football/afl:740025', start = Date.now() + 40 * 60000;
     let at = Date.now() - 60000;
     const say = (state) => { const x = game(gid, 'AFL', start, 'Sturt', 'Woodville'); x.snapshot.state = state; dashboard.store().ingest([x], at += 10); };
@@ -719,7 +725,7 @@ test('#377: a postponed game pruned meanwhile keeps its league, and is booked as
 });
 
 test('#377: a postponed international pruned meanwhile keeps the cricket groups read: its series is found, not fixed', () => {
-    const rules = load('services/recordingRules'), fixtures = load('services/sportsFixtures'), d = sqlite.getDb();
+    const rules = load('services/recordingRules.mts'), fixtures = load('services/sportsFixtures'), d = sqlite.getDb();
     const gid = 'espn:cricket/1491234:740027', x = game(gid, 'Cricket', Date.now() + 30 * H, 'Nepal', 'Oman');
     dashboard.store().ingest([x], Date.now() - 1000);
     const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
@@ -735,7 +741,7 @@ test('#377: a postponed international pruned meanwhile keeps the cricket groups 
 
 // A one-game rule and a team rule share one booking; it is cancelled to change channel while the game is called off.
 test('#377: a booking cancelled to change channel holds no other rule back from the game', async () => {
-    const rules = load('services/recordingRules'), scheduled = load('db/recordingsDb').scheduled, d = sqlite.getDb();
+    const rules = load('services/recordingRules.mts'), scheduled = load('db/recordingsDb.mts').scheduled, d = sqlite.getDb();
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Glenelg'] }] });
     const gid = 'espn:australian-football/afl:740026', start = Date.now() + 31 * H;
     dashboard.store().ingest([game(gid, 'AFL', start, 'Glenelg', 'Norwood')], Date.now() - 1000);
@@ -758,9 +764,9 @@ test('#377: a booking cancelled to change channel holds no other rule back from 
     d.exec("CREATE TRIGGER stop_hits BEFORE DELETE ON recording_rule_hits BEGIN SELECT RAISE(ABORT, 'cut off'); END");
     try { await rules.evaluate({ fresh: true }).catch(() => {}); } finally { d.exec('DROP TRIGGER stop_hits'); }
     assert.deepEqual([scheduled.getById(first.id).status, hits()], ['scheduled', [one.id, team.id]]);
-    const engine = load('services/recordingEngine'), real = engine.scheduleFromProgram;
-    engine.scheduleFromProgram = async () => ({ refused: true }); // called off before the replacement was made
-    try { await rules.evaluate({ fresh: true }); } finally { engine.scheduleFromProgram = real; }
+    const engine = load('services/recordingEngine.mts'), real = engine.scheduleFromProgram;
+    replaceExport(engine, 'scheduleFromProgram', async () => ({ refused: true })); // called off before the replacement was made
+    try { await rules.evaluate({ fresh: true }); } finally { replaceExport(engine, 'scheduleFromProgram', real); }
     assert.equal(scheduled.getById(first.id).status, 'cancelled');
     assert.deepEqual(hits(), []);
     rules.remove(one.id);
@@ -799,7 +805,7 @@ test('#450: a team rule names its next game, unbooked, then booked by another ru
     assert.deepEqual((await rule()).nextGame, { gameId: 'espn:australian-football/afl:450', start: NOW + 10 * H, booked: false },
         'the AFL game (no airing yet, so nothing booked), never the AFLW one the maker does not follow');
     assert.equal((await rule()).upcoming, 0);
-    const engine = load('services/recordingEngine');
+    const engine = load('services/recordingEngine.mts');
     const s = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_2', channelName: 'Fox Footy 2', title: 'Sydney v Hawthorn',
         programStart: NOW + 10 * H, programEnd: NOW + 13 * H, gameId: 'espn:australian-football/afl:450' });
     assert.deepEqual((await rule()).nextGame, { gameId: 'espn:australian-football/afl:450', start: NOW + 10 * H, booked: true },

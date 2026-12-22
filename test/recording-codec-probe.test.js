@@ -40,7 +40,7 @@ for (const [name, mod] of [['ffmpeg', 'ffmpeg-static'], ['ffprobe', '@ffprobe-in
 process.env.PATH = binDir + path.delimiter + process.env.PATH;
 const skipReason = toolsOk ? false : 'ffmpeg/ffprobe are not available';
 
-const engine = require(path.join(sandbox, 'server/services/recordingEngine'));
+const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
 
 const dir = path.join(sandbox, 'fixtures');
 fs.mkdirSync(dir);

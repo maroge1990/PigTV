@@ -7,7 +7,7 @@ const { once } = require('node:events');
 const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue, until: untilTicked } = require('./helpers/fakeSegmentFfmpeg');
 
 // #8: a hung recordings share must not freeze the server. Its file calls run in a helper process with a deadline
-// (services/shareFs.js), so the event loop that serves every stream keeps going. The hang is simulated twice over:
+// (services/shareFs.mts), so the event loop that serves every stream keeps going. The hang is simulated twice over:
 // the helper waits forever on the share folder (PIGTV_TEST_SHARE_HANG), and any synchronous call this process still
 // makes on it blocks for 3 s, which is what a frozen SMB server does to Node.
 const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-share-hang-')));
@@ -24,15 +24,16 @@ const slowShare = path.join(sandbox, 'slow-share');
 fs.mkdirSync(path.join(slowShare, 'Recordings'), { recursive: true });
 process.env.PIGTV_TEST_SHARE_HANG = share;
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const express = require(path.join(sandbox, 'node_modules', 'express'));
 const db = load('db');
 const auth = load('auth');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false); // no background MP4 preparation of the recordings these tests finish
-const segments = load('services/recordingSegments');
+const segments = load('services/recordingSegments.mts');
 let shareFs = null; // absent before #8: the proof runs this file against the old server too
-try { shareFs = load('services/shareFs'); } catch { /* old server */ }
+try { shareFs = load('services/shareFs.mts'); } catch { /* old server */ }
 
 // Every recording is segmented (D-48): captured into appdata, its MP4 published to the share at the end.
 const fake = createFakeSegmentFfmpeg(sandbox);
@@ -89,7 +90,7 @@ before(async () => {
     if (shareFs) shareFs.tuning.timeoutMs = 1500;
     await db.settings.update({ recordingsPath, minFreeSpaceGB: 0 });
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const app = express();
     app.use(express.json());
     app.use('/api/status', load('routes/status'));
@@ -177,7 +178,7 @@ test('#142: helpers stuck after a kill are bounded; calls then fail at once unti
 
 /** The provider, the channel and a due schedule (the engine runs the segment fake; the tests drive tick() themselves). */
 async function recordingSetup(title) {
-    const { scheduled, recordings } = load('db/recordingsDb');
+    const { scheduled, recordings } = load('db/recordingsDb.mts');
     let source = (await db.sources.getAll()).find(s => s.name === 'Provider');
     if (!source) {
         source = await db.sources.create({ type: 'm3u', name: 'Provider', url: 'http://provider.invalid/list.m3u' });
@@ -199,7 +200,7 @@ async function finishLeftovers() {
     await db.settings.update({ recordingsPath: healthy });
     shareFs.reset();
     bypass = true;
-    try { await drainSegmentQueue(segments, load('db/recordingsDb').recordings); } finally { bypass = false; }
+    try { await drainSegmentQueue(segments, load('db/recordingsDb.mts').recordings); } finally { bypass = false; }
     fake.reset();
     remuxed.length = 0;
     await db.settings.update({ recordingsPath });
@@ -218,7 +219,7 @@ test('#144: a recording starts and its capture ends without a synchronous call o
     const { s, scheduled, recordings } = await recordingSetup('Show');
     // The capture alone: the MP4 (made right after) is the next tests'.
     const realQueue = segments.processQueue;
-    segments.processQueue = async () => {};
+    replaceExport(segments, 'processQueue', async () => {});
     blocked.length = 0;
     try {
         let rec;
@@ -238,7 +239,7 @@ test('#144: a recording starts and its capture ends without a synchronous call o
         assert.deepEqual(blocked, [], 'no synchronous call on the share');
         assert.ok(worst() < 300, `the event loop stalled for ${worst()} ms`);
     } finally {
-        segments.processQueue = realQueue;
+        replaceExport(segments, 'processQueue', realQueue);
         await finishLeftovers();
     }
 });
@@ -331,7 +332,7 @@ test('#144: a share that does not answer when the MP4 is due: it waits in appdat
  */
 function deferringHelper(hold, onHeld = () => {}) {
     const { EventEmitter } = require('node:events');
-    const { run } = load('services/shareFsWorker');
+    const { run } = load('services/shareFsWorker.mts');
     const held = [];
     const fake = Object.assign(new EventEmitter(), {
         connected: true, exitCode: null, signalCode: null, unref() {}, channel: { ref() {}, unref() {} },
@@ -389,7 +390,7 @@ const until = async (fn, ms) => { const end = Date.now() + ms; while (Date.now()
 const cleanupRow = (p) => load('db/sqlite').getDb().prepare('SELECT kind, identity FROM recording_cleanup WHERE path = ?').get(p);
 
 function completedRecording(file, title) {
-    const { recordings } = load('db/recordingsDb');
+    const { recordings } = load('db/recordingsDb.mts');
     real(() => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, Buffer.alloc(4000)); });
     const rec = recordings.create({ scheduled_id: null, title, channel_name: 'Fox Footy', channel_logo: null, source_id: null,
         channel_item_id: null, file_path: file, started_at: Date.now() - 60000 });
@@ -398,8 +399,8 @@ function completedRecording(file, title) {
 }
 
 test('#141: a delete while the share is not answering is refused, and nothing of the recording is touched', async () => {
-    const { recordings } = load('db/recordingsDb');
-    const owners = load('services/recordingOwners');
+    const { recordings } = load('db/recordingsDb.mts');
+    const owners = load('services/recordingOwners.mts');
     const rec = completedRecording(path.join(recordingsPath, 'Hung.ts'), 'Hung');
     blocked.length = 0;
     const { worst } = await loopFreeze(() => assert.rejects(() => engine.deleteRecording(rec.id), /not responding/));
@@ -413,7 +414,7 @@ test('#141: a delete while the share is not answering is refused, and nothing of
 
 test('#141: a file the share stops answering on is listed; the recording goes at once, the file once the share answers', async () => {
     await db.settings.update({ recordingsPath: path.join(slowShare, 'Recordings') });
-    const { recordings } = load('db/recordingsDb');
+    const { recordings } = load('db/recordingsDb.mts');
     const ts = path.join(slowShare, 'Recordings', 'Gone.ts');
     const mp4 = path.join(slowShare, 'Recordings', 'Gone.mp4');
     const rec = completedRecording(ts, 'Gone');
@@ -449,9 +450,9 @@ test('#141: a file the share stops answering on is listed; the recording goes at
 
 test('#141: start-up clean-up of interrupted compressions and old MP4s goes through the helper, before the queues run', async () => {
     await db.settings.update({ recordingsPath: path.join(slowShare, 'Recordings') });
-    const { recordings } = load('db/recordingsDb');
-    const owners = load('services/recordingOwners');
-    const { compressionTargetPath, nativePlaybackTargetPath } = load('services/recordingMedia');
+    const { recordings } = load('db/recordingsDb.mts');
+    const owners = load('services/recordingOwners.mts');
+    const { compressionTargetPath, nativePlaybackTargetPath } = load('services/recordingMedia.mts');
     const sql = load('db/sqlite').getDb();
     const squash = completedRecording(path.join(slowShare, 'Recordings', 'Squash.mkv'), 'Squash');
     const target = compressionTargetPath(squash.file_path);
@@ -501,7 +502,7 @@ test('#141: a recording cut short by a restart is finished with its size read th
 
 test('#151: a second delete of the same recording joins the first, and a path another recording points at is kept', async () => {
     await db.settings.update({ recordingsPath: path.join(slowShare, 'Recordings') });
-    const { recordings } = load('db/recordingsDb');
+    const { recordings } = load('db/recordingsDb.mts');
     const dir = path.join(slowShare, 'Recordings');
     const rec = completedRecording(path.join(dir, 'Twice.ts'), 'Twice');
     // Another recording whose own file has a name in this one's family ("<name>.mp4").
@@ -528,14 +529,14 @@ async function captured(title) {
     await db.settings.update({ recordingsPath: slowRecordings, sharedIngestEnabled: false, maxConcurrentRecordings: 3, maxProviderStreams: 3 });
     const { s, scheduled, recordings } = await recordingSetup(title);
     const realQueue = segments.processQueue;
-    segments.processQueue = async () => {};
+    replaceExport(segments, 'processQueue', async () => {});
     try {
         const rec = await capturing(s, recordings);
         await engine.cancelScheduled(s.id);
         await untilTicked(engine, () => recordings.getById(rec.id).segment_state === 'finishing', 'the capture ended');
         return { rec: recordings.getById(rec.id), s, scheduled, recordings };
     } finally {
-        segments.processQueue = realQueue;
+        replaceExport(segments, 'processQueue', realQueue);
     }
 }
 
@@ -653,7 +654,7 @@ test('#287: a recording deleted while its MP4 is made leaves nothing on the shar
 });
 
 test('#287: a recording deleted just as its MP4 is published takes that copy back without a synchronous call on the share', async () => {
-    const owners = load('services/recordingOwners');
+    const owners = load('services/recordingOwners.mts');
     const { rec, recordings } = await captured('Deleted while published');
     hangMs = 400;
     const published = owners.published;
@@ -661,17 +662,17 @@ test('#287: a recording deleted just as its MP4 is published takes that copy bac
         await leftInAppdata(rec, recordings);
         // The deletion retires it the moment its MP4 has its final name (once the link waits on the share, that is a
         // window a deletion can land in): the move takes that copy back (withdraw).
-        owners.published = (p, id, ...rest) => { const ok = published(p, id, ...rest); if (id === rec.id) owners.retire(id); return ok; };
+        replaceExport(owners, 'published', (p, id, ...rest) => { const ok = published(p, id, ...rest); if (id === rec.id) owners.retire(id); return ok; });
         blocked.length = 0;
         const { worst } = await loopFreeze(() => queueUntil(() => !owners.owned(rec.id) && filesOf(rec).length === 0, 'the move ran and took its copy back', { at: later }));
-        owners.published = published;
+        replaceExport(owners, 'published', published);
         await new Promise(r => setTimeout(r, 100));
         assert.equal(owners.owned(rec.id), false, 'it was retired');
         assert.deepEqual(filesOf(rec), [], 'the published copy is taken back');
         assert.deepEqual([...blocked], [], 'no synchronous call on the share');
         assert.ok(worst() < 300, `the event loop stalled for ${worst()} ms`);
     } finally {
-        owners.published = published;
+        replaceExport(owners, 'published', published);
         hangMs = 3000;
         await engine.deleteRecording(rec.id).catch(() => {});
         await finishLeftovers();
@@ -702,7 +703,7 @@ test('#287: an MP4 that cannot be made: the segments go to the share as a .ts wi
 });
 
 test('#287: the stall watchdog of an ffmpeg writing to the share reads its size without a synchronous call on the share', async () => {
-    const media = load('services/recordingMedia');
+    const media = load('services/recordingMedia.mts');
     engine.init({ ffmpegPath: fake.path, ffprobePath: 'ffprobe' });
     engine.shutdown();
     // The fake (no "-f hls") writes one growing file at its last argument, as the remux writes its MP4 to the share; the
@@ -730,7 +731,7 @@ test('#287: the stall watchdog of an ffmpeg writing to the share reads its size 
 });
 
 test('#287: the stall watchdog runs one size check at a time, and a size it cannot read counts as no growth', async () => {
-    const media = load('services/recordingMedia');
+    const media = load('services/recordingMedia.mts');
     media.setToolPaths({ ffmpegPath: process.execPath });
     try {
         // A check that never answers (a share that hangs) is not stacked up by the next ticks (at 1, 2 and 3 s).
@@ -753,7 +754,7 @@ test('#287: the stall watchdog runs one size check at a time, and a size it cann
 });
 
 test('#287: an ffmpeg job on a local file is never stopped because the share is hung (no size check of its own: read here, as before)', async () => {
-    const media = load('services/recordingMedia');
+    const media = load('services/recordingMedia.mts');
     engine.init({ ffmpegPath: fake.path, ffprobePath: 'ffprobe' });
     engine.shutdown();
     // The share's helpers are stuck: every shareFs call fails at once.
@@ -812,7 +813,7 @@ test('#287: a kept original an earlier build left unproven is checked without a 
  */
 function stallingHelpers(hold, { exitOnRelease = false } = {}) {
     const { EventEmitter } = require('node:events');
-    const { run } = load('services/shareFsWorker');
+    const { run } = load('services/shareFsWorker.mts');
     const held = [];
     const dying = []; // exitOnRelease: killed while stuck in the kernel, they exit only once their held call has run
     const exit = (helper) => { helper.signalCode = 'SIGKILL'; helper.emit('exit', null, 'SIGKILL'); };
@@ -946,7 +947,7 @@ test('#287: a recording deleted while its MP4 waits on the link to the share lea
     try {
         const finishing = segments.processQueue();
         assert.ok(await until(() => helper.heldCount() === 1, 10000), 'the link is out');
-        const owners = load('services/recordingOwners');
+        const owners = load('services/recordingOwners.mts');
         let leftWhenDeleted = null;
         const deleting = engine.deleteRecording(rec.id).then(() => { leftWhenDeleted = filesOf(rec); });
         assert.ok(await until(() => !owners.owned(rec.id), 5000), 'the deletion has begun');
@@ -968,7 +969,7 @@ test('#287: a recording deleted while its MP4 waits on the link to the share lea
 });
 
 test('#287: EEXIST at a name that is the very file (a link that landed late) adopts that name instead of publishing "(2)"', async () => {
-    const owners = load('services/recordingOwners');
+    const owners = load('services/recordingOwners.mts');
     const partial = path.join(foxFooty, 'Adopted.mp4.1-ab.partial');
     const dest = path.join(foxFooty, 'Adopted.mp4');
     real(() => { fs.mkdirSync(foxFooty, { recursive: true }); fs.writeFileSync(partial, Buffer.alloc(1234)); fs.linkSync(partial, dest); });
@@ -988,7 +989,7 @@ test('#287: EEXIST at a name that is the very file (a link that landed late) ado
 });
 
 test('#287: EEXIST at a name another file holds leaves that file and its name alone and publishes the next name', async () => {
-    const owners = load('services/recordingOwners');
+    const owners = load('services/recordingOwners.mts');
     const partial = path.join(foxFooty, 'Foreign.mp4.1-cd.partial');
     const theirs = path.join(foxFooty, 'Foreign.mp4');
     const next = path.join(foxFooty, 'Foreign (2).mp4');
@@ -1011,8 +1012,8 @@ test('#287: EEXIST at a name another file holds leaves that file and its name al
 });
 
 test('#287: take-back never removes a name a publication in this process still holds', async () => {
-    const owners = load('services/recordingOwners');
-    const { identityOfStat } = load('services/shareFsWorker');
+    const owners = load('services/recordingOwners.mts');
+    const { identityOfStat } = load('services/shareFsWorker.mts');
     const file = path.join(foxFooty, 'Held.mp4');
     real(() => { fs.mkdirSync(foxFooty, { recursive: true }); fs.writeFileSync(file, Buffer.alloc(1000)); });
     shareFs.reset();
@@ -1031,7 +1032,7 @@ test('#287: take-back never removes a name a publication in this process still h
 });
 
 test('#287: a link answer that does not prove the link failed (EIO) keeps its name journalled; one that does (EACCES, EOPNOTSUPP) frees it', async () => {
-    const owners = load('services/recordingOwners');
+    const owners = load('services/recordingOwners.mts');
     const realLink = shareFs.link;
     real(() => fs.mkdirSync(foxFooty, { recursive: true }));
     shareFs.reset();
@@ -1040,7 +1041,7 @@ test('#287: a link answer that does not prove the link failed (EIO) keeps its na
             const partial = path.join(foxFooty, `Link ${code}.mp4.1-ef.partial`);
             const dest = path.join(foxFooty, `Link ${code}.mp4`);
             real(() => fs.writeFileSync(partial, Buffer.alloc(100)));
-            shareFs.link = async () => { throw Object.assign(new Error(code), { code }); };
+            replaceExport(shareFs, 'link', async () => { throw Object.assign(new Error(code), { code }); });
             await assert.rejects(() => segments._publishNoReplace(partial, foxFooty, `Link ${code}.mp4`, n => `Link ${code} (${n}).mp4`, id),
                 kept ? { code, keepPartial: true } : { code }); // an errno answer: never a stall
             assert.deepEqual(journalOf(id).map(r => r.path), kept ? [dest] : [], kept ? 'the name may have been made: still journalled' : 'no link was made: not journalled');
@@ -1048,13 +1049,13 @@ test('#287: a link answer that does not prove the link failed (EIO) keeps its na
             real(() => fs.rmSync(partial, { force: true }));
         }
     } finally {
-        shareFs.link = realLink;
+        replaceExport(shareFs, 'link', realLink);
     }
 });
 
 test('#287: a withdrawn copy the share does not let go of stays journalled with its identity, and is taken back later', async () => {
-    const owners = load('services/recordingOwners');
-    const { identityOfStat } = load('services/shareFsWorker');
+    const owners = load('services/recordingOwners.mts');
+    const { identityOfStat } = load('services/shareFsWorker.mts');
     const file = path.join(foxFooty, 'Withdrawn.mp4');
     real(() => { fs.mkdirSync(foxFooty, { recursive: true }); fs.writeFileSync(file, Buffer.alloc(1000)); });
     const identity = real(() => identityOfStat(fs.statSync(file, { bigint: true })));
@@ -1111,7 +1112,7 @@ test('#287: once the remux has failed its last attempt, a share that stalls the 
 });
 
 test('#287: take-back leaves alone a partial that a writer of the recording names while it runs', async () => {
-    const owners = load('services/recordingOwners');
+    const owners = load('services/recordingOwners.mts');
     const id = 900008;
     real(() => fs.mkdirSync(foxFooty, { recursive: true }));
     // An earlier attempt's name, journalled but gone: take-back asks the share about it (held here until the writer has begun).
@@ -1146,8 +1147,8 @@ test('#287: take-back leaves alone a partial that a writer of the recording name
 });
 
 test('#287: a take-back unlink that misses its deadline and lands late never removes a recording published at that name since', async () => {
-    const owners = load('services/recordingOwners');
-    const { identityOfStat } = load('services/shareFsWorker');
+    const owners = load('services/recordingOwners.mts');
+    const { identityOfStat } = load('services/shareFsWorker.mts');
     const name = path.join(foxFooty, 'Late unlink.mp4');
     real(() => { fs.mkdirSync(foxFooty, { recursive: true }); fs.writeFileSync(name, 'an earlier attempt'); });
     owners.published(name, 900010, real(() => identityOfStat(fs.statSync(name, { bigint: true }))));
@@ -1184,8 +1185,8 @@ test('#287: a take-back unlink that misses its deadline and lands late never rem
 });
 
 test('#287: a removal that gets a definite answer frees its name at once: the next publish takes it', async () => {
-    const owners = load('services/recordingOwners');
-    const { identityOfStat } = load('services/shareFsWorker');
+    const owners = load('services/recordingOwners.mts');
+    const { identityOfStat } = load('services/shareFsWorker.mts');
     const name = path.join(foxFooty, 'Freed.mp4');
     real(() => { fs.mkdirSync(foxFooty, { recursive: true }); fs.writeFileSync(name, 'an earlier attempt'); });
     owners.published(name, 900012, real(() => identityOfStat(fs.statSync(name, { bigint: true }))));
@@ -1204,8 +1205,8 @@ test('#287: a removal that gets a definite answer frees its name at once: the ne
 });
 
 test('#287: an unlink cut off because another call\'s deadline killed its helper frees its name once that helper is gone', async () => {
-    const owners = load('services/recordingOwners');
-    const { identityOfStat } = load('services/shareFsWorker');
+    const owners = load('services/recordingOwners.mts');
+    const { identityOfStat } = load('services/shareFsWorker.mts');
     const name = path.join(foxFooty, 'Cut off.mp4');
     const other = path.join(foxFooty, 'Something else.mp4');
     real(() => { fs.mkdirSync(foxFooty, { recursive: true }); fs.writeFileSync(name, 'an earlier attempt'); });
@@ -1244,8 +1245,8 @@ test('#287: an unlink cut off because another call\'s deadline killed its helper
 });
 
 test('#287: a withdraw while the share fails fast leaves no mark: once the share answers, take-back removes the copy', async () => {
-    const owners = load('services/recordingOwners');
-    const { identityOfStat } = load('services/shareFsWorker');
+    const owners = load('services/recordingOwners.mts');
+    const { identityOfStat } = load('services/shareFsWorker.mts');
     const file = path.join(foxFooty, 'Withdrawn fast.mp4');
     real(() => { fs.mkdirSync(foxFooty, { recursive: true }); fs.writeFileSync(file, Buffer.alloc(1000)); });
     // Its publication journalled it with its identity before the link, as publishNoReplace does.
@@ -1271,13 +1272,13 @@ test('#287: a withdraw while the share fails fast leaves no mark: once the share
 function postRecording(dirPath, name) {
     const rec = completedRecording(path.join(dirPath, `${name}.mkv`), name);
     real(() => fs.writeFileSync(rec.file_path, Buffer.alloc(20000)));
-    return load('db/recordingsDb').recordings.getById(rec.id);
+    return load('db/recordingsDb.mts').recordings.getById(rec.id);
 }
 const sqlDb = () => load('db/sqlite').getDb();
 
 test('compression, preparation, the remux and the playback poll make no synchronous call on the share', async () => {
-    const { recordings } = load('db/recordingsDb');
-    const media = load('services/recordingMedia');
+    const { recordings } = load('db/recordingsDb.mts');
+    const media = load('services/recordingMedia.mts');
     hangMs = 400;
     try {
         const kept = postRecording(slowRecordings, 'Squeezed kept');
@@ -1318,8 +1319,8 @@ test('compression, preparation, the remux and the playback poll make no synchron
 });
 
 test('with the share hung, compression, preparation, the remux and the poll end within the deadline and delete nothing', async () => {
-    const media = load('services/recordingMedia');
-    const { recordings } = load('db/recordingsDb');
+    const media = load('services/recordingMedia.mts');
+    const { recordings } = load('db/recordingsDb.mts');
     hangMs = 400;
     shareFs.reset();
     shareFs.tuning.timeoutMs = 600;
@@ -1363,8 +1364,8 @@ test('with the share hung, compression, preparation, the remux and the poll end 
 });
 
 test('a rename the share does not answer leaves the original and the row alone; the next pass finishes the job', async () => {
-    const media = load('services/recordingMedia');
-    const { recordings } = load('db/recordingsDb');
+    const media = load('services/recordingMedia.mts');
+    const { recordings } = load('db/recordingsDb.mts');
     const helpers = stallingHelpers((op) => op === 'rename');
     const realFork = shareFs._spawner.fork;
     shareFs.reset();
@@ -1408,7 +1409,7 @@ test('a rename the share does not answer leaves the original and the row alone; 
 });
 
 test('saving a recordings folder on a hung share answers with an error within the deadline', async () => {
-    const folder = load('services/recordingsFolder');
+    const folder = load('services/recordingsFolder.mts');
     shareFs.reset();
     shareFs.tuning.timeoutMs = 600;
     hangMs = 400;
@@ -1440,7 +1441,7 @@ test('saving a recordings folder on a hung share answers with an error within th
  */
 function answerLateHelper(hold) {
     const { EventEmitter } = require('node:events');
-    const { run } = load('services/shareFsWorker');
+    const { run } = load('services/shareFsWorker.mts');
     const held = [];
     const fake = Object.assign(new EventEmitter(), {
         connected: true, exitCode: null, signalCode: null, unref() {}, channel: { ref() {}, unref() {} },
@@ -1458,11 +1459,11 @@ function answerLateHelper(hold) {
 
 /** What is left of a recording made by postRecording: its files beside it, its row, its journal, a verified name. */
 function leftOf(rec, name) {
-    const media = load('services/recordingMedia');
+    const media = load('services/recordingMedia.mts');
     const dir = path.dirname(rec.file_path);
     return {
         files: real(() => fs.readdirSync(dir)).filter(n => n.startsWith(`${name}.`)).sort(),
-        row: load('db/recordingsDb').recordings.getById(rec.id) || null,
+        row: load('db/recordingsDb.mts').recordings.getById(rec.id) || null,
         journal: journalOf(rec.id),
         verified: [...media.verifiedNativeFiles].filter(p => path.basename(p).startsWith(`${name}.`))
     };
@@ -1470,16 +1471,16 @@ function leftOf(rec, name) {
 
 /** The three jobs that publish by rename, each started on `rec`, and which rename is theirs (the file it moves). */
 const renameJobs = {
-    remux: { run: (rec) => engine.ensureNativePlayback(rec), from: (rec, file) => file.startsWith(load('services/recordingMedia').nativePlaybackTargetPath(rec.file_path) + '.') },
-    adopt: { run: (rec) => engine._prepareRecording(rec), from: (rec, file) => file === load('services/recordingMedia').nativePlaybackTargetPath(rec.file_path) },
-    compress: { run: (rec) => engine._compressRecording(rec, { postRecordKeepOriginal: false }), from: (rec, file) => file.startsWith(load('services/recordingMedia').compressionTargetPath(rec.file_path) + '.') }
+    remux: { run: (rec) => engine.ensureNativePlayback(rec), from: (rec, file) => file.startsWith(load('services/recordingMedia.mts').nativePlaybackTargetPath(rec.file_path) + '.') },
+    adopt: { run: (rec) => engine._prepareRecording(rec), from: (rec, file) => file === load('services/recordingMedia.mts').nativePlaybackTargetPath(rec.file_path) },
+    compress: { run: (rec) => engine._compressRecording(rec, { postRecordKeepOriginal: false }), from: (rec, file) => file.startsWith(load('services/recordingMedia.mts').compressionTargetPath(rec.file_path) + '.') }
 };
 
 for (const [job, { run, from }] of Object.entries(renameJobs)) {
     test(`a recording deleted while its ${job} renames the result into place: the deletion waits, and nothing of it is left`, async () => {
         const rec = postRecording(slowRecordings, `Deleted mid ${job}`);
         const name = path.basename(rec.file_path, '.mkv');
-        const owners = load('services/recordingOwners');
+        const owners = load('services/recordingOwners.mts');
         // The rename lands at once; its answer comes only after the deletion has begun.
         const helper = answerLateHelper((op, file) => op === 'rename' && from(rec, file));
         const realFork = shareFs._spawner.fork;
@@ -1508,7 +1509,7 @@ for (const [job, { run, from }] of Object.entries(renameJobs)) {
     test(`a ${job} rename that misses its deadline and lands after the recording is deleted is withdrawn`, async () => {
         const rec = postRecording(slowRecordings, `Late ${job} deleted`);
         const name = path.basename(rec.file_path, '.mkv');
-        const owners = load('services/recordingOwners');
+        const owners = load('services/recordingOwners.mts');
         // Held past its deadline; on release it is made (it lands) and the killed helper exits only then.
         const helpers = stallingHelpers((op, file) => op === 'rename' && from(rec, file), { exitOnRelease: true });
         const realFork = shareFs._spawner.fork;
@@ -1536,8 +1537,8 @@ for (const [job, { run, from }] of Object.entries(renameJobs)) {
 }
 
 test('a compression whose rename misses its deadline is pending again, and a later pass completes it with no copy left over', async () => {
-    const { recordings } = load('db/recordingsDb');
-    const media = load('services/recordingMedia');
+    const { recordings } = load('db/recordingsDb.mts');
+    const media = load('services/recordingMedia.mts');
     const rec = postRecording(slowRecordings, 'Squeeze retried');
     const others = sqlDb().prepare(`SELECT id FROM recordings WHERE compress_status = 'pending' AND id != ?`).all(rec.id).map(r => r.id);
     for (const id of others) sqlDb().prepare(`UPDATE recordings SET compress_status = NULL WHERE id = ?`).run(id);
@@ -1580,8 +1581,8 @@ test('a compression whose rename misses its deadline is pending again, and a lat
 });
 
 test('preparation stays pending through more deadline misses than its attempts, each pass bounded; then it completes', async () => {
-    const { recordings } = load('db/recordingsDb');
-    const media = load('services/recordingMedia');
+    const { recordings } = load('db/recordingsDb.mts');
+    const media = load('services/recordingMedia.mts');
     const rec = postRecording(slowRecordings, 'Prepare retried');
     const native = media.nativePlaybackTargetPath(rec.file_path);
     // The share answers its checks, but every rename of the remux is held past its deadline (and never lands).
@@ -1618,8 +1619,8 @@ test('preparation stays pending through more deadline misses than its attempts, 
 });
 
 test('a prepared file whose size cannot be read is not adopted: the row and the original stay', async () => {
-    const { recordings } = load('db/recordingsDb');
-    const media = load('services/recordingMedia');
+    const { recordings } = load('db/recordingsDb.mts');
+    const media = load('services/recordingMedia.mts');
     const rec = postRecording(slowRecordings, 'Unreadable prepared');
     const native = media.nativePlaybackTargetPath(rec.file_path);
     const target = media.preparedTargetPath(rec.file_path);
@@ -1627,7 +1628,7 @@ test('a prepared file whose size cannot be read is not adopted: the row and the 
     const duration = engine._nativeTools.duration;
     const stat = shareFs.stat;
     engine._nativeTools.duration = async (f, o) => (f === target ? null : duration(f, o));
-    shareFs.stat = async (f, o) => (f === native ? null : stat(f, o));
+    replaceExport(shareFs, 'stat', async (f, o) => (f === native ? null : stat(f, o)));
     try {
         await engine._prepareRecording(rec);
         const row = recordings.getById(rec.id);
@@ -1636,13 +1637,13 @@ test('a prepared file whose size cannot be read is not adopted: the row and the 
         assert.equal(real(() => fs.existsSync(rec.file_path)), true, 'the original is kept');
     } finally {
         engine._nativeTools.duration = duration;
-        shareFs.stat = stat;
+        replaceExport(shareFs, 'stat', stat);
         real(() => { for (const f of [target, native]) fs.rmSync(f, { force: true }); });
     }
 });
 
 test('Settings checks a typed folder on a helper of its own: answered while the share helper is stuck, refused on a hung path', async () => {
-    const folder = load('services/recordingsFolder');
+    const folder = load('services/recordingsFolder.mts');
     shareFs.reset();
     shareFs.tuning.timeoutMs = 1500;
     try {
@@ -1670,7 +1671,7 @@ test('Settings checks a typed folder on a helper of its own: answered while the 
 /** Stand-in helpers for the Settings check: one that never answers and ignores kill until released, and one that answers. */
 function ownHelperStandIns() {
     const { EventEmitter } = require('node:events');
-    const { run } = load('services/shareFsWorker');
+    const { run } = load('services/shareFsWorker.mts');
     const forks = [];
     const fork = () => {
         const helper = Object.assign(new EventEmitter(), {
@@ -1695,7 +1696,7 @@ function ownHelperStandIns() {
 
 test('Settings: helpers that fail to spawn leave no entry behind, so later checks still fork and answer', async () => {
     const { EventEmitter } = require('node:events');
-    const folder = load('services/recordingsFolder');
+    const folder = load('services/recordingsFolder.mts');
     const stand = ownHelperStandIns();
     const realFork = shareFs._spawner.fork;
     shareFs.reset();
@@ -1728,7 +1729,7 @@ test('Settings: helpers that fail to spawn leave no entry behind, so later check
 });
 
 test('Settings: a hung typed path forks one helper however often it is saved; hung paths stop forking at the cap; a healthy path still answers; once released it is checked again', async () => {
-    const folder = load('services/recordingsFolder');
+    const folder = load('services/recordingsFolder.mts');
     const stand = ownHelperStandIns();
     const realFork = shareFs._spawner.fork;
     shareFs.reset();
@@ -1792,7 +1793,7 @@ const journal = (p, id, kind, identity) => load('db/sqlite').getDb()
     .prepare('INSERT OR REPLACE INTO recording_cleanup (path, recording_id, created_at, kind, identity) VALUES (?, ?, ?, ?, ?)').run(p, id, Date.now(), kind, identity);
 
 test('#289: the start-up sweep makes no call on the share from this process, and a share that does not answer keeps the row', async () => {
-    const owners = load('services/recordingOwners');
+    const owners = load('services/recordingOwners.mts');
     const hung = path.join(recordingsPath, 'Sweep', 'Hung.mp4');
     journal(hung, 900101, 'published', '1:2:3:4:5');
     shareFs.reset();
@@ -1811,8 +1812,8 @@ test('#289: the start-up sweep makes no call on the share from this process, and
 });
 
 test('#289: the sweep through the helper still removes what is still ours and forgets a name that is gone', async () => {
-    const owners = load('services/recordingOwners');
-    const { identityOfStat } = load('services/shareFsWorker');
+    const owners = load('services/recordingOwners.mts');
+    const { identityOfStat } = load('services/shareFsWorker.mts');
     const mine = path.join(healthy, 'Sweep-Mine.mp4');
     const other = path.join(healthy, 'Sweep-Other.mp4');
     const gone = path.join(healthy, 'Sweep-Gone.mp4');
@@ -1830,7 +1831,7 @@ test('#289: the sweep through the helper still removes what is still ours and fo
 
 test('#289: playing or downloading a recording on a hung share answers 503 within the deadline; a missing file stays 404; a healthy one plays', async () => {
     const app = express();
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     const srv = app.listen(0, '127.0.0.1');
     await once(srv, 'listening');
     const url = `http://127.0.0.1:${srv.address().port}/api/recordings`;
@@ -1868,7 +1869,7 @@ test('#289: playing or downloading a recording on a hung share answers 503 withi
 });
 
 test('#289: ad detection on a file of a hung share answers "not responding" within the deadline, without a call from this process', async () => {
-    const adDetect = load('services/adDetect');
+    const adDetect = load('services/adDetect.mts');
     adDetect._setForTests({ available: true });
     shareFs.reset();
     blocked.length = 0;
@@ -2093,7 +2094,7 @@ test('#289: the comparison with a file on the share runs on its helper: same siz
 });
 
 test('#289: a copy that misses its stall time and creates the partial late, after the recording is deleted, leaves no partial and no journal row', async () => {
-    const owners = load('services/recordingOwners');
+    const owners = load('services/recordingOwners.mts');
     const { rec, recordings } = await captured('Late copy');
     await leftInAppdata(rec, recordings);
     // The share holds the copy (no progress): its helper is killed after the stall time but is stuck in the kernel,
@@ -2159,12 +2160,12 @@ test('#289: a long-call helper that never spawned (no pid) is never counted as s
 test('#318: a share that hangs mid-stream holds no pool thread (a healthy fs call still answers); the reader stops after its stall time; healthy bytes and headers are as before', async () => {
     const { execFileSync } = require('node:child_process');
     let reader = null; // absent before #318: the proof runs this test against the old server too
-    try { reader = load('services/recordingReader'); } catch { /* old server */ }
+    try { reader = load('services/recordingReader.mts'); } catch { /* old server */ }
     const app = express();
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     // What the download answered before (res.download), for the comparison.
     app.get('/ref/:id', (req, res) => {
-        const rec = load('db/recordingsDb').recordings.getById(Number(req.params.id));
+        const rec = load('db/recordingsDb.mts').recordings.getById(Number(req.params.id));
         res.download(rec.file_path, `${rec.title}${path.extname(rec.file_path)}`, { dotfiles: 'allow' });
     });
     app.use((err, req, res, next) => res.status(500).json({ error: 'Internal server error' })); // as server/index.js
@@ -2296,7 +2297,7 @@ test('#318: a share that hangs mid-stream holds no pool thread (a healthy fs cal
 test('#318 (Codex round 1): at most 8 readers, killed-but-not-exited ones included; then a 503 at once; a slot frees only on an exit', async () => {
     const { EventEmitter } = require('node:events');
     const { PassThrough } = require('node:stream');
-    const reader = load('services/recordingReader');
+    const reader = load('services/recordingReader.mts');
     const realSpawn = reader._spawner.spawn;
     const stallWas = reader.tuning.stallMs;
     const fakes = [];
@@ -2307,7 +2308,7 @@ test('#318 (Codex round 1): at most 8 readers, killed-but-not-exited ones includ
         return child;
     };
     const app = express();
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     const srv = app.listen(0, '127.0.0.1');
     await once(srv, 'listening');
     const url = `http://127.0.0.1:${srv.address().port}/api/recordings`;

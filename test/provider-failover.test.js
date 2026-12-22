@@ -24,12 +24,13 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession');
 const coordinator = load('services/streamCoordinator');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const routing = load('services/providerRouting');
 const playbackEvents = load('services/playbackEvents');
 
@@ -132,9 +133,9 @@ before(async () => {
     for (const n of [5001, 5002, 5003, 5004]) bc.run(B.id, String(n), `Trex ${n}`, null);
     for (const n of [7001, 7002, 7003, 7004]) bc.run(C.id, String(n), `Dream ${n}`, url.C(n));
 
-    recordingEngine.listActive = () => [];
+    replaceExport(recordingEngine, 'listActive', () => []);
     coordinator.setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
-    recordingEngine.stopForViewer = async () => {};
+    replaceExport(recordingEngine, 'stopForViewer', async () => {});
     const realCreate = transcodeSession.createSession;
     transcodeSession.createSession = async (u, o = {}) => {
         const kind = behaviour.get(u) || 'ok';

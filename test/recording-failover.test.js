@@ -17,17 +17,18 @@ fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.j
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession');
 const coordinator = load('services/streamCoordinator');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 // 0193: background preparation of earlier tests' recordings would run ffmpeg too (recording-prepare.test.js).
 engine._setPrepareQueue(false);
 const routing = load('services/providerRouting');
-const segments = load('services/recordingSegments');
-const { scheduled, recordings } = load('db/recordingsDb');
+const segments = load('services/recordingSegments.mts');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const tuning = engine._failoverTuning;
@@ -447,11 +448,11 @@ test('stop, a viewer taking the stream, and low disk space never start a continu
     await until(() => scheduled.getById(c.id).status === 'recording' && captures().length === 3, 'c records');
     await sleep(100);
     await db.settings.update({ minFreeSpaceGB: 1e9 });
-    const notify = load('services/notify');
+    const notify = load('services/notify.mts');
     const realNotice = notify.recordingsStoppedLowDisk;
     const notices = [];
-    notify.recordingsStoppedLowDisk = (...args) => { notices.push(args); };
-    try { await engine.tick(); } finally { notify.recordingsStoppedLowDisk = realNotice; }
+    replaceExport(notify, 'recordingsStoppedLowDisk', (...args) => { notices.push(args); });
+    try { await engine.tick(); } finally { replaceExport(notify, 'recordingsStoppedLowDisk', realNotice); }
     assert.equal(notices.length, 1, 'one notice for the pass');
     assert.equal(notices[0][0], 1, 'with the number of recordings stopped');
     assert.ok(Number.isFinite(notices[0][1]), 'and the free space');
@@ -484,11 +485,11 @@ test('#286: low disk space also ends a recording waiting between parts, and the 
     await engine.tick();
     assert.ok(!activeFor(waits.id) && scheduled.getById(waits.id).status === 'recording', 'waiting for a free provider');
     await db.settings.update({ minFreeSpaceGB: 1e9 });
-    const notify = load('services/notify');
+    const notify = load('services/notify.mts');
     const realNotice = notify.recordingsStoppedLowDisk;
     const notices = [];
-    notify.recordingsStoppedLowDisk = (...args) => { notices.push(args); };
-    try { await engine.tick(); } finally { notify.recordingsStoppedLowDisk = realNotice; }
+    replaceExport(notify, 'recordingsStoppedLowDisk', (...args) => { notices.push(args); });
+    try { await engine.tick(); } finally { replaceExport(notify, 'recordingsStoppedLowDisk', realNotice); }
     assert.equal(scheduled.getById(waits.id).status, 'completed', 'the waiting one is ended, with what it has');
     assert.match(scheduled.getById(waits.id).error, /^Stopped early: free space in appdata ran low \(\d+\.\d GB free\)$/);
     assert.notEqual(recordings.getById(rec.id).segment_state, 'capturing');
@@ -830,11 +831,11 @@ test('D2: the recording is deleted while its move reads its settings - it starts
 // even with segments recorded. It now ends as deleting it while it captures does (endSegmentCapture).
 /** Count the failure notices sent for schedule `id` while `run` runs. */
 async function failureNotices(id, run) {
-    const notify = load('services/notify');
+    const notify = load('services/notify.mts');
     const real = notify.recordingFailed;
     let sent = 0;
-    notify.recordingFailed = (schedule, ...rest) => { if (schedule?.id === id) sent++; return real(schedule, ...rest); };
-    try { await run(); } finally { notify.recordingFailed = real; }
+    replaceExport(notify, 'recordingFailed', (schedule, ...rest) => { if (schedule?.id === id) sent++; return real(schedule, ...rest); });
+    try { await run(); } finally { replaceExport(notify, 'recordingFailed', real); }
     return sent;
 }
 /** A recording on Strong8K that ended early (as `kind`) and now waits for Trex or Dream4K, both busy. */

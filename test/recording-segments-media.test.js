@@ -17,8 +17,8 @@ const encoders = hasFfmpeg ? spawnSync('ffmpeg', ['-hide_banner', '-encoders'], 
 const hevc = /libx265/.test(encoders);
 
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-segments-media-'));
-const segments = require('../server/services/recordingSegments');
-const media = require('../server/services/recordingMedia');
+const segments = require('../server/services/recordingSegments.mts');
+const media = require('../server/services/recordingMedia.mts');
 const { parseMediaPlaylist } = require('../server/services/hlsPlaylist');
 segments._setWorkRoot(path.join(sandbox, 'work'));
 

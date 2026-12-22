@@ -17,11 +17,12 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const db = load('db');
 const transcodeSession = load('services/transcodeSession');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy');
 const coordinator = load('services/streamCoordinator');
 const { probeCache, analyzeProbeResult } = load('services/streamProbe');
@@ -30,7 +31,7 @@ let server, base;
 // C-2: the coordinator reads the running recordings from its one source (the engine registered listActive).
 let activeRecordings = [];
 coordinator.setRecordingsSource(() => activeRecordings);
-recordingEngine.stopForViewer = async () => {};
+replaceExport(recordingEngine, 'stopForViewer', async () => {});
 
 const S = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60 };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));

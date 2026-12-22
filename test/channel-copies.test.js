@@ -21,7 +21,7 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const links = load('services/channelLinks.mts');
 const routing = load('services/providerRouting');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 
 let A, B, C;
 const URL_A = 'http://a.invalid/live';

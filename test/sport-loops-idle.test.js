@@ -20,8 +20,8 @@ const sportsEvents = load('services/sportsEvents.mts');
 sportsEvents._buildInline(true);
 const fixtures = load('services/sportsFixtures.mts');
 const sqlite = load('db/sqlite');
-const { initSchema } = load('db/recordingsDb');
-const rules = load('services/recordingRules');
+const { initSchema } = load('db/recordingsDb.mts');
+const rules = load('services/recordingRules.mts');
 const sportDemand = (() => { try { return load('services/sportDemand.mts'); } catch { return null; } })();
 
 const M = 60 * 1000;

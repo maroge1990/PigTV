@@ -17,11 +17,11 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const sportsEvents = load('services/sportsEvents.mts');
-const rules = load('services/recordingRules');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const rules = load('services/recordingRules.mts');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 
 const H = 3600000;
 const NOW = Date.now();

@@ -28,17 +28,25 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
+let copies = 0;
+/** A module with fresh state, as at the server's start: a loaded .mts can't be forgotten, so its file is copied beside it. */
+function secondCopy(rel) {
+    const copy = rel.replace(/\.mts$/, `-${++copies}.mts`);
+    fs.copyFileSync(path.join(sandbox, 'server', rel), path.join(sandbox, 'server', copy));
+    return load(copy);
+}
 const db = load('db');
 const sqlite = load('db/sqlite');
 const auth = load('auth');
 const transcodeSession = load('services/transcodeSession');
 const coordinator = load('services/streamCoordinator');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const routing = load('services/providerRouting');
-const segments = load('services/recordingSegments');
-const recordingsDbModule = load('db/recordingsDb');
+const segments = load('services/recordingSegments.mts');
+const recordingsDbModule = load('db/recordingsDb.mts');
 const { scheduled, recordings } = recordingsDbModule;
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -78,7 +86,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     app.use('/api/info', load('routes/info'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -109,7 +117,7 @@ after(() => {
     server?.close();
     for (const [, f] of segments._followers) { try { f.proc?.kill?.('SIGKILL'); } catch { /* gone */ } }
     // The share helper's last call can hold the process for its whole deadline after the tests (~9 s a part): ended here.
-    try { load('services/shareFs').reset(); } catch { /* none started */ }
+    try { load('services/shareFs.mts').reset(); } catch { /* none started */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
     process.chdir(os.tmpdir());
     try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
@@ -337,11 +345,11 @@ function copyHere(to, sources) {
  * helper is stuck in the kernel). `once`: only the next such copy. Returns the restore.
  */
 function standInCopy(pattern, run, { exited = () => Promise.resolve(), once = false } = {}) {
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const real = shareFs.copyInto;
-    shareFs.copyInto = (to, sources, opts = {}) => {
+    replaceExport(shareFs, 'copyInto', (to, sources, opts = {}) => {
         if (!pattern.test(String(to))) return real(to, sources, opts);
-        if (once) shareFs.copyInto = real;
+        if (once) replaceExport(shareFs, 'copyInto', real);
         const { signal } = opts;
         if (signal && signal.aborted) return Promise.reject(abortError());
         return new Promise((resolve, reject) => {
@@ -350,8 +358,8 @@ function standInCopy(pattern, run, { exited = () => Promise.resolve(), once = fa
             Promise.resolve().then(() => run(String(to), sources.map(String))).then(resolve, reject)
                 .finally(() => { if (signal) signal.removeEventListener('abort', onAbort); });
         });
-    };
-    return () => { shareFs.copyInto = real; };
+    });
+    return () => { replaceExport(shareFs, 'copyInto', real); };
 }
 
 /** F1: the share's .ts writes fail to open (a share gone read-only), until `restore()` is called. */
@@ -438,14 +446,14 @@ test('F1: a file appearing at the original\'s name while it is copied is not rep
     await withTools({ duration: async (f) => (f.endsWith('recording.m3u8') ? null : 120) }, async () => {
         const { rec, mp4 } = finishingRow();
         // #287: the link goes through shareFs (off the event loop); the file arrives just before it.
-        const shareFs = load('services/shareFs');
+        const shareFs = load('services/shareFs.mts');
         const real = shareFs.link;
         let raced = false;
-        shareFs.link = (from, to, ...rest) => {
+        replaceExport(shareFs, 'link', (from, to, ...rest) => {
             if (!raced && String(to).endsWith('.ts')) { raced = true; fs.writeFileSync(to, 'arrived meanwhile'); }
             return real(from, to, ...rest);
-        };
-        try { await segments.finishOne(rec); } finally { shareFs.link = real; }
+        });
+        try { await segments.finishOne(rec); } finally { replaceExport(shareFs, 'link', real); }
         assert.ok(raced);
         assert.equal(fs.readFileSync(segments.keptOriginalPath(mp4), 'utf8'), 'arrived meanwhile');
         assert.deepEqual(fs.readFileSync(recordings.getById(rec.id).segment_original), joined);
@@ -588,8 +596,8 @@ function holdRemoveWork() {
     let entered, release;
     const inside = new Promise(r => { entered = r; });
     const gate = new Promise(r => { release = r; });
-    segments.removeWork = async (r) => { entered(); await gate; return real(r); };
-    return { inside, release: () => release(), restore: () => { segments.removeWork = real; release(); } };
+    replaceExport(segments, 'removeWork', async (r) => { entered(); await gate; return real(r); });
+    return { inside, release: () => release(), restore: () => { replaceExport(segments, 'removeWork', real); release(); } };
 }
 
 /** Everything of recording `name` left in `folder` (MP4, .ts, partials). */
@@ -656,7 +664,7 @@ test('R4-D2: an MP4 moved to the share while the deletion is still running is re
         await copying;
         const deleting = engine.deleteRecording(rec.id); // it waits for the copy (0264)
         // #141/#149: retired once the share has answered its check, before anything else of the deletion.
-        const owners = load('services/recordingOwners');
+        const owners = load('services/recordingOwners.mts');
         for (let i = 0; i < 100 && owners.owned(rec.id); i++) await new Promise(r => setTimeout(r, 10));
         assert.equal(owners.owned(rec.id), false, 'retired before the copy ends');
         release();
@@ -1021,10 +1029,10 @@ test('#304: single-provider stalls on two channels leave the provider up and sen
     tuning.endGraceMs = 0;
     tuning.stallMs = 400;
     tuning.stallCheckMs = 100;
-    const notify = load('services/notify');
+    const notify = load('services/notify.mts');
     const realDown = notify.providerDown;
     const notices = [];
-    notify.providerDown = (...a) => { notices.push(a); };
+    replaceExport(notify, 'providerDown', (...a) => { notices.push(a); });
     const url2 = 'http://strong.invalid/live/u/p/102.ts';
     const d = sqlite.getDb();
     d.prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
@@ -1052,7 +1060,7 @@ test('#304: single-provider stalls on two channels leave the provider up and sen
         await engine.cancelScheduled(one.id);
         await engine.cancelScheduled(two.id);
     } finally {
-        notify.providerDown = realDown;
+        replaceExport(notify, 'providerDown', realDown);
         d.prepare("DELETE FROM playlist_items WHERE source_id = ? AND item_id = 'pos_2'").run(A.id);
     }
 });
@@ -1870,17 +1878,17 @@ test('#287: a move whose copy fails leaves neither its partial nor its journal r
     fs.renameSync(mount, away);
     try { await segments.finishOne(rec); } finally { fs.renameSync(away, mount); }
     assert.equal(recordings.getById(rec.id).segment_state, 'moving');
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const realStat = shareFs.stat;
     const realUnlink = shareFs.unlink;
     // The copy comes out the wrong size; the share is slow to answer the removal of its partial (well past the writer's end).
-    shareFs.stat = async (f, ...r) => (String(f).endsWith('.partial') ? { size: 1, mtimeMs: 0 } : realStat(f, ...r));
-    shareFs.unlink = async (f, ...r) => { if (String(f).endsWith('.partial')) await sleep(1000); return realUnlink(f, ...r); };
+    replaceExport(shareFs, 'stat', async (f, ...r) => (String(f).endsWith('.partial') ? { size: 1, mtimeMs: 0 } : realStat(f, ...r)));
+    replaceExport(shareFs, 'unlink', async (f, ...r) => { if (String(f).endsWith('.partial')) await sleep(1000); return realUnlink(f, ...r); });
     try {
         await segments.moveOne(recordings.getById(rec.id));
     } finally {
-        shareFs.stat = realStat;
-        shareFs.unlink = realUnlink;
+        replaceExport(shareFs, 'stat', realStat);
+        replaceExport(shareFs, 'unlink', realUnlink);
     }
     const folder = path.dirname(mp4);
     assert.deepEqual(fs.readdirSync(folder).filter(n => n.startsWith(path.basename(mp4))), [], 'its partial is gone');
@@ -1892,15 +1900,15 @@ test('#287: a move whose copy fails leaves neither its partial nor its journal r
 
 test('#287: a deletion while a failed MP4\'s partial is being removed returns only once it is gone, and leaves no journal row', async () => {
     const { rec, mp4 } = finishingRow();
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const realUnlink = shareFs.unlink;
     let unlinking;
     const atUnlink = new Promise(r => { unlinking = r; });
     // The share is slow to answer the removal of the partial (1 s).
-    shareFs.unlink = async (f, ...r) => {
+    replaceExport(shareFs, 'unlink', async (f, ...r) => {
         if (/\.mp4\.\d+-[0-9a-f]+\.partial$/.test(String(f))) { unlinking(); await sleep(1000); }
         return realUnlink(f, ...r);
-    };
+    });
     let left = null;
     try {
         await withTools({ ffmpeg: async (args) => { fs.writeFileSync(args[args.length - 1], Buffer.alloc(5000)); return { code: 1, tail: ['broken output'] }; } }, async () => {
@@ -1911,7 +1919,7 @@ test('#287: a deletion while a failed MP4\'s partial is being removed returns on
             await finishing;
         });
     } finally {
-        shareFs.unlink = realUnlink;
+        replaceExport(shareFs, 'unlink', realUnlink);
     }
     assert.deepEqual(left, [], 'the deletion returned only once the partial was gone');
     await sleep(100);
@@ -1972,11 +1980,11 @@ test('P3: a finished recording\'s MP4 is never removed by the sweep, and leaves 
  * #289: the sweep makes its file calls through shareFs (shareFs.local in appdata), not fs.promises. A test that wants one held or
  * failed replaces that call on both; the result restores them.
  */
-const shareFsModule = load('services/shareFs');
+const shareFsModule = load('services/shareFs.mts');
 function patchIo(name, wrap) {
     const saved = [shareFsModule, shareFsModule.local].map((io) => [io, io[name]]);
-    for (const [io, real] of saved) io[name] = wrap(real);
-    return () => { for (const [io, real] of saved) io[name] = real; };
+    for (const [io, real] of saved) replaceExport(io, name, wrap(real));
+    return () => { for (const [io, real] of saved) replaceExport(io, name, real); };
 }
 const eio = () => Object.assign(new Error('EIO'), { code: 'EIO' });
 
@@ -2013,7 +2021,7 @@ test('Q2: a final name the sweep cannot remove keeps its partial listed, and the
         fs.linkSync(partial, mp4); // stopped right after the link
     });
     // #289: the sweep's calls run in the share helper's worker; made in this process here so the failure can be injected.
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     shareFs._inProcess(true);
     const realUnlink = fs.unlinkSync;
     fs.unlinkSync = (p, ...a) => { if (p === mp4) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return realUnlink(p, ...a); };
@@ -2039,7 +2047,7 @@ test('Q3: a second name the sweep cannot even inspect keeps the partial listed, 
         fs.linkSync(partial, mp4); // stopped right after the link
     });
     // #289: the sweep's calls run in the share helper's worker; made in this process here so the failure can be injected.
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     shareFs._inProcess(true);
     const realStat = fs.statSync;
     fs.statSync = (p, ...a) => { if (p === mp4) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return realStat(p, ...a); };
@@ -2066,7 +2074,7 @@ test('R1: recovery never adopts a kept original the start-up sweep is about to r
         const ts = segments.keptOriginalPath(mp4);
         fs.mkdirSync(path.dirname(ts), { recursive: true });
         fs.writeFileSync(ts, joined);
-        engine._owners.published(ts, rec.id, load('services/shareFsWorker').identityOfStat(fs.statSync(ts, { bigint: true }))); // #287: with its identity
+        engine._owners.published(ts, rec.id, load('services/shareFsWorker.mts').identityOfStat(fs.statSync(ts, { bigint: true }))); // #287: with its identity
         // The sweep is held while it inspects that file (a slow share at start-up).
         let reached, release;
         const inspecting = new Promise(r => { reached = r; });
@@ -2121,23 +2129,19 @@ test('#287: two queue runs at once (one held by the legacy check on a slow share
     sqlite.getDb().prepare(`UPDATE recordings SET status = 'completed', file_path = ?, segment_state = 'done', segment_keep = 'x', segment_original = NULL WHERE id = ?`)
         .run(path.join(share, 'Fox Sports 505', 'legacy.mp4'), legacy.id);
     const { rec } = finishingRow();
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const realExists = shareFs.exists;
     const realStat = shareFs.stat;
     // A fresh queue (its legacy check not yet run), as at start.
-    const modPath = require.resolve(path.join(sandbox, 'server', 'services/recordingSegments'));
-    const cached = require.cache[modPath];
-    delete require.cache[modPath];
-    const queue = require(modPath);
-    require.cache[modPath] = cached;
+    const queue = secondCopy('services/recordingSegments.mts');
     queue.configure({ recordingsRoot: async () => share, minFreeGB: async () => 0 });
     let running = 0;
     let most = 0;
     let remuxes = 0;
     const settled = [];
     try {
-        shareFs.exists = async (f, ...r) => { if (String(f).includes('legacy')) await sleep(500); return realExists(f, ...r); };
-        shareFs.stat = async (f, ...r) => { if (String(f).endsWith('.mp4')) await sleep(500); return realStat(f, ...r); };
+        replaceExport(shareFs, 'exists', async (f, ...r) => { if (String(f).includes('legacy')) await sleep(500); return realExists(f, ...r); });
+        replaceExport(shareFs, 'stat', async (f, ...r) => { if (String(f).endsWith('.mp4')) await sleep(500); return realStat(f, ...r); });
         await withTools({ ffmpeg: async (args) => {
             remuxes++;
             running++;
@@ -2148,8 +2152,8 @@ test('#287: two queue runs at once (one held by the legacy check on a slow share
             return { code: 0, tail: [] };
         } }, () => Promise.all([queue.processQueue().then(() => settled.push('first')), queue.processQueue().then(() => settled.push('second'))]));
     } finally {
-        shareFs.exists = realExists;
-        shareFs.stat = realStat;
+        replaceExport(shareFs, 'exists', realExists);
+        replaceExport(shareFs, 'stat', realStat);
     }
     assert.equal(most, 1, 'never two finishes of one recording at once');
     assert.deepEqual(settled, ['second', 'first'], 'the second run returned at once: the first had the queue');
@@ -2182,9 +2186,9 @@ test('#287: finishOne called twice at once for one recording runs once', async (
 // 'failed' with the segments kept - never a remux every tick.
 for (const [code, kept] of [['EOPNOTSUPP', false], ['EIO', true]]) {
     test(`#287: a share whose link always answers ${code} uses up the attempts and ends failed, its segments kept`, async () => {
-        const shareFs = load('services/shareFs');
+        const shareFs = load('services/shareFs.mts');
         const realLink = shareFs.link;
-        shareFs.link = async () => { throw Object.assign(new Error(code), { code }); };
+        replaceExport(shareFs, 'link', async () => { throw Object.assign(new Error(code), { code }); });
         const { rec, workDir, mp4 } = finishingRow();
         let remuxes = 0;
         const journal = () => sqlite.getDb().prepare('SELECT path FROM recording_cleanup WHERE recording_id = ? AND kind = \'published\'').all(rec.id).map(r => r.path);
@@ -2196,7 +2200,7 @@ for (const [code, kept] of [['EOPNOTSUPP', false], ['EIO', true]]) {
                 assert.deepEqual(journal(), kept ? [mp4] : [], kept ? 'the name it may have made stays journalled' : 'no link was made: not journalled');
                 for (let i = 0; i < 5; i++) await segments.finishOne(recordings.getById(rec.id)).catch(() => {});
             });
-        } finally { shareFs.link = realLink; }
+        } finally { replaceExport(shareFs, 'link', realLink); }
         const row = recordings.getById(rec.id);
         assert.equal(remuxes, 3, 'three remuxes, no more');
         assert.equal(row.segment_state, 'failed');
@@ -2212,7 +2216,7 @@ test('#287: a sweep still removing an old name never removes the recording publi
     const { rec, mp4 } = finishingRow();
     fs.mkdirSync(path.dirname(mp4), { recursive: true });
     fs.writeFileSync(mp4, 'an earlier attempt, never recorded');
-    engine._owners.published(mp4, rec.id, load('services/shareFsWorker').identityOfStat(fs.statSync(mp4, { bigint: true })));
+    engine._owners.published(mp4, rec.id, load('services/shareFsWorker.mts').identityOfStat(fs.statSync(mp4, { bigint: true })));
     let reached, resume;
     const atUnlink = new Promise(r => { reached = r; });
     const gate = new Promise(r => { resume = r; });
@@ -2271,7 +2275,7 @@ test('S2: a sweep stuck on the share holds the queues for a bounded time only, a
         const ts = segments.keptOriginalPath(mp4);
         fs.mkdirSync(path.dirname(ts), { recursive: true });
         fs.writeFileSync(ts, joined); // published by a run that stopped before recording it
-        const journalled = load('services/shareFsWorker').identityOfStat(fs.statSync(ts, { bigint: true }));
+        const journalled = load('services/shareFsWorker.mts').identityOfStat(fs.statSync(ts, { bigint: true }));
         engine._owners.published(ts, rec.id, journalled); // #287: with its identity
         let unstick;
         const stuck = new Promise(r => { unstick = r; });
@@ -2288,7 +2292,7 @@ test('S2: a sweep stuck on the share holds the queues for a bounded time only, a
             const done = recordings.getById(rec.id);
             // #287: the move takes that file back first (it is still the journalled one), so the name may be reused by a
             // copy of its own: the file at it is not the journalled one.
-            const at = load('services/shareFsWorker').identityOfStat(fs.statSync(done.segment_original, { bigint: true }));
+            const at = load('services/shareFsWorker.mts').identityOfStat(fs.statSync(done.segment_original, { bigint: true }));
             assert.notEqual(at, journalled, 'the file the sweep may still remove is not adopted');
             assert.ok(done.segment_original && fs.existsSync(done.segment_original));
         } finally { unstick(); restore(); engine._owners._setSweepWaitMs?.(); }

@@ -24,13 +24,13 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const auth = load('auth');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
-const segments = load('services/recordingSegments');
-const shareFs = load('services/shareFs');
-const thumbs = load('services/recordingThumbs');
-const jobs = load('services/recordingJobs');
-const { scheduled, recordings } = load('db/recordingsDb');
+const segments = load('services/recordingSegments.mts');
+const shareFs = load('services/shareFs.mts');
+const thumbs = load('services/recordingThumbs.mts');
+const jobs = load('services/recordingJobs.mts').jobs;
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const mount = path.join(sandbox, 'mnt');
@@ -76,7 +76,7 @@ before(async () => {
     token = auth.generateToken(user);
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

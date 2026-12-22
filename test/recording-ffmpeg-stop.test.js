@@ -10,7 +10,7 @@ const path = require('node:path');
 // and never stops by itself.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ffmpeg-stop-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
-const media = require('../server/services/recordingMedia');
+const media = require('../server/services/recordingMedia.mts');
 
 const fake = path.join(dir, 'ffmpeg-fake');
 fs.writeFileSync(fake, `#!${process.execPath}

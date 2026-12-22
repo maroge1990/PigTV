@@ -17,8 +17,8 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const { scheduled } = load('db/recordingsDb');
-const recordingEngine = load('services/recordingEngine'); // registers its listActive with the coordinator
+const { scheduled } = load('db/recordingsDb.mts');
+const recordingEngine = load('services/recordingEngine.mts'); // registers its listActive with the coordinator
 const coordinator = load('services/streamCoordinator');
 
 const S = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60 };

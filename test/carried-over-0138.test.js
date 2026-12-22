@@ -38,12 +38,12 @@ let server, base, token;
 before(async () => {
     const admin = await db.users.create({ username: 'owner', role: 'admin' });
     token = auth.generateToken(admin);
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const app = express();
     app.use(express.json());
     app.use('/api/info', load('routes/info'));
     app.use('/api/transcode', auth.streamAuth, load('routes/transcode'));
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -144,7 +144,7 @@ test('(c) an ffmpeg-written fMP4 playlist carries the token onto init.mp4 and ev
 });
 
 test('(c) a recording answers Range requests: a slice, an open end, a suffix, a last byte past the end, and 416', async () => {
-    const { recordings } = load('db/recordingsDb');
+    const { recordings } = load('db/recordingsDb.mts');
     const file = path.join(sandbox, 'recording.mkv');
     const content = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
     fs.writeFileSync(file, content);

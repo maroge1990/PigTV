@@ -17,10 +17,11 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox); // transcode-cache lands in the sandbox, not the repo
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy');
 
 let server, base, source;
@@ -28,7 +29,7 @@ let activeRecordings = [];
 const resolveCalls = [];
 // C-2: the coordinator reads the running recordings from its one source.
 load('services/streamCoordinator').setRecordingsSource(() => activeRecordings);
-recordingEngine.stopForViewer = async () => {};
+replaceExport(recordingEngine, 'stopForViewer', async () => {});
 playbackStrategy.resolve = async (opts) => {
     resolveCalls.push(opts);
     return { strategy: 'direct', url: '/api/proxy/stream?h=00000000000000000000000000000000', reason: 'stubbed' };

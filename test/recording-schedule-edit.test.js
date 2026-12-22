@@ -20,10 +20,10 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
 const auth = load('auth');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
-const segments = load('services/recordingSegments');
-const { scheduled, recordings } = load('db/recordingsDb');
+const segments = load('services/recordingSegments.mts');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
 const OVERRUN_MAX = load('services/sportOverrun.mts').OVERRUN_MAX;
 
@@ -79,7 +79,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

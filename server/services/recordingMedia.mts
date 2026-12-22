@@ -1,26 +1,47 @@
 /**
- * Recordings, as files the Apple client can play (split out of recordingEngine.js in the
+ * Recordings, as files the Apple client can play (split out of recordingEngine.mts in the
  * simplification build): the ffmpeg/ffprobe tooling, the MP4 remux, native playback on
  * demand, and the preparation queue that does it ahead of the first Play (0193, 0203).
- * recordingEngine.js re-exports everything here; it owns capture and scheduling.
+ * recordingEngine.mts re-exports everything here; it owns capture and scheduling.
  */
-const fs = require('fs');
-const path = require('path');
-const { spawn } = require('child_process');
-const { recordings: recordingsDb } = require('../db/recordingsDb');
-const { getDb } = require('../db/sqlite');
-const jobs = require('./recordingJobs');
-const owners = require('./recordingOwners');
-const shareFs = require('./shareFs');
-const { createStallWatchdog } = require('./stallWatchdog');
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { recordings as recordingsDb } from '../db/recordingsDb.mts';
+import { getDb } from '../db/sqlite.mts';
+import { jobs } from './recordingJobs.mts';
+import * as owners from './recordingOwners.mts';
+import * as shareFs from './shareFs.mts';
+import stallWatchdog from './stallWatchdog.js';
+import * as recordingSegments from './recordingSegments.mts';
+import type { ChildProcess, ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { FileIo, ShareError } from './shareFs.mts';
+import type { RecordingRow } from '../db/recordingsDb.mts';
+
+/** What a file holds: each track's codec name, null when it has none (or it could not be read). */
+export interface Codecs { video?: string | null; audio?: string | null; audioChannels?: number }
+interface Signal { signal?: AbortSignal | null }
+interface FfmpegOptions extends Signal { watchFile?: string | null; stallMs?: number; sizeOf?: ((file: string) => Promise<number | null>) | null }
+export interface FfmpegResult { code: number | null; tail: string[] }
+interface NativeTools {
+    ffmpeg(args: string[], opts?: FfmpegOptions): Promise<FfmpegResult>;
+    codecs(file: string, opts?: Signal): Promise<Codecs>;
+    duration(file: string, opts?: Signal): Promise<number | null>;
+    audioErrors(file: string, opts?: Signal): Promise<number | null>;
+    startGraceMs: number | null;
+}
+export type NativeState = { state: 'ready' | 'preparing' | 'idle' } | { state: 'failed'; reason: string };
+type PreparedCheck = { ok: false; reason: string } | { ok: true; keepOriginal: true; reason: string } | { ok: true; keepOriginal: false };
+
+const { createStallWatchdog } = stallWatchdog;
 
 /**
  * The bounded file calls for `p`: on the recordings share through shareFs (a helper process with a deadline, so a hung
  * share is an error and never a frozen event loop), in appdata the same calls made here (recordingSegments.ioFor). A call
  * that misses its deadline rejects with code SHARE_UNRESPONSIVE. Looked up when called: recordingSegments needs this file.
  */
-const ioFor = (p) => require('./recordingSegments').ioFor(p);
-const unresponsive = (err) => Boolean(err && err.code === 'SHARE_UNRESPONSIVE');
+const ioFor = (p: string): FileIo => recordingSegments.ioFor(p);
+const unresponsive = (err: unknown): boolean => Boolean(err && (err as ShareError).code === 'SHARE_UNRESPONSIVE');
 
 // The binaries, set by recordingEngine.init (server/index.js finds them); plain names until then.
 const tools = { ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' };
@@ -30,13 +51,13 @@ const tools = { ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' };
  * is being deleted). Kills `proc` on `signal`; returns the function that detaches it once it has
  * closed. The caller resolves on 'close', so a stopped one has exited before it answers.
  */
-function stopWith(signal, proc) {
+function stopWith(signal: AbortSignal | null, proc: ChildProcess): () => void {
     if (!signal) return () => {};
     const kill = () => { try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ } };
     signal.addEventListener('abort', kill, { once: true });
     return () => signal.removeEventListener('abort', kill);
 }
-function setToolPaths({ ffmpegPath, ffprobePath } = {}) {
+function setToolPaths({ ffmpegPath, ffprobePath }: { ffmpegPath?: string | null | undefined; ffprobePath?: string | null | undefined } = {}): void {
     if (ffmpegPath) tools.ffmpegPath = ffmpegPath;
     if (ffprobePath) tools.ffprobePath = ffprobePath;
 }
@@ -46,13 +67,13 @@ function setToolPaths({ ffmpegPath, ffprobePath } = {}) {
  * platform or Node build cannot report it, in which case callers skip the
  * check rather than refusing to record.
  */
-function getFreeSpaceGB(dir) {
+function getFreeSpaceGB(dir: string): number | null {
     try {
         if (typeof fs.statfsSync !== 'function') return null;
         const st = fs.statfsSync(dir);
         return (st.bavail * st.bsize) / (1024 ** 3);
     } catch (err) {
-        console.warn('[Recordings] Could not determine free space:', err.message);
+        console.warn('[Recordings] Could not determine free space:', (err as Error).message);
         return null;
     }
 }
@@ -61,28 +82,28 @@ function getFreeSpaceGB(dir) {
  * getFreeSpaceGB() for a folder that may be on the share: a bounded call. null when it cannot be told (as there);
  * a share that does not answer rejects with SHARE_UNRESPONSIVE.
  */
-async function freeSpaceGBOn(dir) {
+async function freeSpaceGBOn(dir: string): Promise<number | null> {
     try {
         const st = await ioFor(dir).statfs(dir);
         return st ? st.freeBytes / (1024 ** 3) : null;
     } catch (err) {
         if (unresponsive(err)) throw err;
-        console.warn('[Recordings] Could not determine free space:', err.message);
+        console.warn('[Recordings] Could not determine free space:', (err as Error).message);
         return null;
     }
 }
 
-function compressionTargetPath(originalPath) {
+function compressionTargetPath(originalPath: string): string {
     const dir = path.dirname(originalPath);
     const base = path.basename(originalPath, path.extname(originalPath));
     return path.join(dir, `${base}.compressed.mp4`);
 }
 
-function probeDuration(filePath, { signal = null } = {}) {
+function probeDuration(filePath: string, { signal = null }: Signal = {}): Promise<number | null> {
     return new Promise((resolve) => {
         if (signal && signal.aborted) return resolve(null);
         let out = '';
-        let proc;
+        let proc: ChildProcessWithoutNullStreams;
         try {
             proc = spawn(tools.ffprobePath, [
                 '-v', 'error', '-show_entries', 'format=duration',
@@ -129,15 +150,15 @@ const PROBE_CODECS_MAX_OUTPUT = 1024 * 1024;
 // order (codec_name,codec_type) and does not promise otherwise, so the swapped
 // fields meant neither codec was ever recognised and the HEVC tag and MP2->AAC
 // re-encode in buildNativeRemuxArgs never applied. Resolves nulls on any failure.
-function probeCodecs(filePath, { signal = null } = {}) {
+function probeCodecs(filePath: string, { signal = null }: Signal = {}): Promise<Codecs> {
     return new Promise((resolve) => {
-        const none = { video: null, audio: null };
+        const none: Codecs = { video: null, audio: null };
         if (signal && signal.aborted) return resolve(none);
         let out = '';
-        let proc;
-        let timer;
+        let proc: ChildProcessWithoutNullStreams;
+        let timer: NodeJS.Timeout | undefined;
         let settled = false;
-        const finish = (result) => {
+        const finish = (result: Codecs): void => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
@@ -163,7 +184,7 @@ function probeCodecs(filePath, { signal = null } = {}) {
         proc.on('close', () => {
             detach();
             if (signal && signal.aborted) return finish(none);
-            const result = { video: null, audio: null };
+            const result: Codecs = { video: null, audio: null };
             try {
                 const streams = JSON.parse(out).streams;
                 for (const s of Array.isArray(streams) ? streams : []) {
@@ -182,7 +203,7 @@ function probeCodecs(filePath, { signal = null } = {}) {
     });
 }
 
-function nativePlaybackTargetPath(originalPath) {
+function nativePlaybackTargetPath(originalPath: string): string {
     const dir = path.dirname(originalPath);
     const base = path.basename(originalPath, path.extname(originalPath));
     return path.join(dir, `${base}.native.mp4`);
@@ -197,7 +218,7 @@ function nativePlaybackTargetPath(originalPath) {
  * the .mkv it was compressed from — checked for here so that setting
  * doesn't cause a redundant second remux of the same content.
  */
-async function readyNativePlaybackPath(rec) {
+async function readyNativePlaybackPath(rec: RecordingRow): Promise<string | null> {
     const original = rec.file_path;
     if (path.extname(original).toLowerCase() === '.mp4') return original;
 
@@ -224,7 +245,7 @@ const AUDIO_TIMELINE = 'setts=pts=max(PTS\\,PREV_OUTPTS+PREV_OUTDURATION):dts=ma
  * The ffmpeg arguments for a stream-copy remux of a recording into an
  * AVPlayer-playable MP4. Pure, so the flag decisions can be tested.
  */
-function buildNativeRemuxArgs(input, output, codecs = {}) {
+function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}): string[] {
     const video = (codecs.video || '').toLowerCase();
     const audio = (codecs.audio || '').toLowerCase();
     const args = ['-y', '-nostdin', '-i', input, '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy'];
@@ -249,7 +270,7 @@ function buildNativeRemuxArgs(input, output, codecs = {}) {
     // them up to a frame early (the old filter's last frame), and AUDIO_TIMELINE moves such a packet to where the
     // previous one ends, so no packet is cut to a tick. Unchanged audio never meets it (the filter is never rebuilt).
     if (audio !== 'ac3' && audio !== 'eac3') {
-        const channels = Math.min(Math.max(parseInt(codecs.audioChannels, 10) || 2, 1), 6);
+        const channels = Math.min(Math.max(parseInt(codecs.audioChannels as unknown as string, 10) || 2, 1), 6);
         args.push('-c:a', 'aac', '-profile:a', 'aac_low', '-ar', '48000', '-ac', String(channels),
             '-b:a', channels > 2 ? '384k' : '192k', '-af', 'aresample=async=1', '-bsf:a', AUDIO_TIMELINE);
     }
@@ -272,18 +293,18 @@ const FFMPEG_STALL_MS = 10 * 60 * 1000;
  * one at a time, and a size it cannot read (null) counts as no growth. Without one, the file is
  * read as a local one (shareFs.local.sizeOf): pass one for any file that may be on the share.
  */
-function runFfmpegCollectingTail(args, { watchFile = null, stallMs = FFMPEG_STALL_MS, signal = null, sizeOf = null } = {}) {
+function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = FFMPEG_STALL_MS, signal = null, sizeOf = null }: FfmpegOptions = {}): Promise<FfmpegResult> {
     return new Promise((resolve) => {
         // 0264: `signal` (recordingOwners.write) stops it - the recording is being deleted. Resolves
         // only once the process has exited, so nothing it writes outlives the deletion.
         if (signal && signal.aborted) return resolve({ code: -1, tail: ['Stopped: the recording was deleted'] });
-        let proc;
+        let proc: ChildProcessWithoutNullStreams;
         try {
             proc = spawn(tools.ffmpegPath, args);
         } catch (err) {
-            return resolve({ code: -1, tail: [err.message] });
+            return resolve({ code: -1, tail: [(err as Error).message] });
         }
-        const tail = [];
+        const tail: string[] = [];
         const onAbort = () => {
             tail.push('Stopped: the recording was deleted');
             try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ }
@@ -321,7 +342,7 @@ function runFfmpegCollectingTail(args, { watchFile = null, stallMs = FFMPEG_STAL
                 if (line.trim()) { tail.push(line.trim()); if (tail.length > 20) tail.shift(); }
             }
         });
-        const done = (code) => {
+        const done = (code: number | null): void => {
             ended = true;
             if (watchdog) watchdog.stop();
             if (signal) signal.removeEventListener('abort', onAbort);
@@ -339,10 +360,10 @@ function runFfmpegCollectingTail(args, { watchFile = null, stallMs = FFMPEG_STAL
  * line each), or null when it could not be run. Reads the whole file, so it runs once per
  * preparation; audio only, which is cheap to decode.
  */
-function countAudioDecodeErrors(file, { signal = null } = {}) {
+function countAudioDecodeErrors(file: string, { signal = null }: Signal = {}): Promise<number | null> {
     return new Promise((resolve) => {
         if (signal && signal.aborted) return resolve(null);
-        let proc;
+        let proc: ChildProcessWithoutNullStreams;
         try {
             proc = spawn(tools.ffmpegPath, ['-nostdin', '-v', 'error', '-i', file, '-map', '0:a:0', '-f', 'null', '-']);
         } catch (e) {
@@ -353,7 +374,7 @@ function countAudioDecodeErrors(file, { signal = null } = {}) {
         let rest = '';
         proc.stderr.on('data', d => {
             const parts = (rest + d).split('\n');
-            rest = parts.pop();
+            rest = parts.pop()!;
             lines += parts.filter(l => l.trim()).length;
         });
         proc.on('error', () => resolve(null));
@@ -365,15 +386,15 @@ function countAudioDecodeErrors(file, { signal = null } = {}) {
     });
 }
 
-const nativeTools = { ffmpeg: runFfmpegCollectingTail, codecs: probeCodecs, duration: probeDuration, audioErrors: countAudioDecodeErrors, startGraceMs: null };
+const nativeTools: NativeTools = { ffmpeg: runFfmpegCollectingTail, codecs: probeCodecs, duration: probeDuration, audioErrors: countAudioDecodeErrors, startGraceMs: null };
 
 // recordingId -> Promise<path> of a remux in progress. Two requests for the
 // same recording (the client's /playback and then /media.mp4, or two devices)
 // share one ffmpeg instead of both writing the same file.
-const nativeRemuxes = new Map();
+const nativeRemuxes: Map<number, Promise<string>> = new Map();
 // Sidecars already confirmed complete this run, so a Range request for a
 // segment of the file does not spawn ffprobe every time.
-const verifiedNativeFiles = new Set();
+const verifiedNativeFiles: Set<string> = new Set();
 
 /**
  * Is an existing .native.mp4 a whole file? Output is now only ever produced by
@@ -383,7 +404,7 @@ const verifiedNativeFiles = new Set();
  * finished forever. With +faststart the index is only moved to the front at the
  * very end, so an unfinished file has no readable duration.
  */
-async function nativeFileIsComplete(file) {
+async function nativeFileIsComplete(file: string): Promise<boolean> {
     if (verifiedNativeFiles.has(file)) return true;
     const duration = await nativeTools.duration(file);
     if (duration && duration > 0) {
@@ -393,7 +414,7 @@ async function nativeFileIsComplete(file) {
     return false;
 }
 
-async function ensureNativePlayback(rec) {
+async function ensureNativePlayback(rec: RecordingRow): Promise<string> {
     const ready = await readyNativePlaybackPath(rec);
     if (ready) return ready;
 
@@ -430,8 +451,8 @@ async function ensureNativePlayback(rec) {
 // asked again. This lets a client start the remux, go away, and ask how it is getting on.
 // ---------------------------------------------------------------------------
 
-const nativeStarts = new Map();     // recording id -> the background attempt (never rejects)
-const nativeFailures = new Map();   // recording id -> { reason }, held until someone is told
+const nativeStarts: Map<number, Promise<void>> = new Map();     // recording id -> the background attempt (never rejects)
+const nativeFailures: Map<number, { reason: string }> = new Map();   // recording id -> { reason }, held until someone is told
 const NATIVE_START_GRACE_MS = 1500;
 
 /**
@@ -442,7 +463,7 @@ const NATIVE_START_GRACE_MS = 1500;
  *                                             so asking again after being told starts a fresh attempt
  *   { state: 'idle' }                         nothing has been started
  */
-async function pollNativePlayback(rec) {
+async function pollNativePlayback(rec: RecordingRow): Promise<NativeState> {
     // A share that does not answer cannot say it is ready: not an error here (a Play that starts the remux reports it).
     const ready = await readyNativePlaybackPath(rec).catch(() => null);
     if (ready || verifiedNativeFiles.has(nativePlaybackTargetPath(rec.file_path))) {
@@ -461,12 +482,12 @@ async function pollNativePlayback(rec) {
  * Begin preparing the recording in the background and return at once (or after a moment,
  * see startNativePlaybackAndWait). Concurrent callers share one attempt.
  */
-function startNativePlayback(rec) {
+function startNativePlayback(rec: RecordingRow): Promise<void> {
     let attempt = nativeStarts.get(rec.id);
     if (!attempt) {
         attempt = ensureNativePlayback(rec).then(
             () => { nativeFailures.delete(rec.id); },
-            (err) => {
+            (err: Error) => {
                 // Detail belongs in the log, not in what a client is shown.
                 console.error(`[Recordings] Could not prepare #${rec.id} for native playback: ${err.message}`);
                 nativeFailures.set(rec.id, { reason: err.message === 'Recording file is missing' || err.message === owners.DELETED ? 'file-missing' : 'remux-failed' });
@@ -482,15 +503,15 @@ function startNativePlayback(rec) {
  * checking - the usual case once a recording has been prepared before - is done inside the
  * grace period, so the caller can answer "ready" instead of sending a client round again.
  */
-async function startNativePlaybackAndWait(rec, graceMs = nativeTools.startGraceMs ?? NATIVE_START_GRACE_MS) {
+async function startNativePlaybackAndWait(rec: RecordingRow, graceMs = nativeTools.startGraceMs ?? NATIVE_START_GRACE_MS): Promise<NativeState> {
     const attempt = startNativePlayback(rec);
-    let timer;
+    let timer: NodeJS.Timeout | undefined;
     await Promise.race([attempt, new Promise(resolve => { timer = setTimeout(resolve, graceMs); })]);
     clearTimeout(timer);
     return pollNativePlayback(rec);
 }
 
-async function remuxForNativePlayback(rec, input, output) {
+async function remuxForNativePlayback(rec: RecordingRow, input: string, output: string): Promise<string> {
     // Written under a temporary name and renamed into place, so the final name
     // only ever refers to a finished file. Anything already at the temporary
     // name is debris from a remux that was killed; no other remux of this
@@ -520,7 +541,7 @@ async function remuxForNativePlayback(rec, input, output) {
             return { failed: r };
         }
         // A rename the share does not answer rejects; the partial and the name stay journalled for the next attempt.
-        const mine = await owners.publishByRename(rec.id, partial, output, io, until, 'native MP4', () => verifiedNativeFiles.add(output));
+        const mine: boolean = await owners.publishByRename(rec.id, partial, output, io, until, 'native MP4', () => verifiedNativeFiles.add(output));
         return mine ? {} : { deleted: true };
     });
     // Nothing is published, for every caller sharing this remux.
@@ -564,10 +585,10 @@ let preparingNative = false;
 
 // Test seam only: a test whose fake ffmpeg counts every start turns the queue off.
 let prepareQueueOn = true;
-function _setPrepareQueue(on) { prepareQueueOn = on !== false; }
+function _setPrepareQueue(on: boolean): void { prepareQueueOn = on !== false; }
 
 /** Where a recording's MP4 lives once it has replaced the .mkv: "<name>.mp4" beside it. */
-function preparedTargetPath(originalPath) {
+function preparedTargetPath(originalPath: string): string {
     const dir = path.dirname(originalPath);
     const base = path.basename(originalPath, path.extname(originalPath));
     return path.join(dir, `${base}.mp4`);
@@ -579,19 +600,19 @@ function preparedTargetPath(originalPath) {
  * means it plays but could not be checked against the original, so the original
  * stays.
  */
-async function checkPrepared(original, prepared, { signal = null } = {}) {
+async function checkPrepared(original: string, prepared: string, { signal = null }: Signal = {}): Promise<PreparedCheck> {
     // 0265: `signal` (a writer's: the recording is being deleted) stops every probe and the decode check.
     const opts = { signal };
     const [srcDuration, outDuration, srcCodecs, outCodecs] = await Promise.all([
         nativeTools.duration(original, opts), nativeTools.duration(prepared, opts),
         nativeTools.codecs(original, opts), nativeTools.codecs(prepared, opts)
     ]);
-    if (!(outDuration > 0)) return { ok: false, reason: 'the prepared file has no readable length' };
+    if (!(outDuration! > 0)) return { ok: false, reason: 'the prepared file has no readable length' };
     if (!outCodecs.video) return { ok: false, reason: 'the prepared file has no video' };
     if (srcCodecs.audio && !outCodecs.audio) return { ok: false, reason: 'the prepared file lost the audio' };
-    if (!(srcDuration > 0)) return { ok: true, keepOriginal: true, reason: "the original's length could not be read" };
-    if (outDuration < srcDuration * 0.95) {
-        return { ok: false, reason: `the prepared file is short (${Math.round(outDuration)}s of ${Math.round(srcDuration)}s)` };
+    if (!(srcDuration! > 0)) return { ok: true, keepOriginal: true, reason: "the original's length could not be read" };
+    if (outDuration! < srcDuration! * 0.95) {
+        return { ok: false, reason: `the prepared file is short (${Math.round(outDuration!)}s of ${Math.round(srcDuration!)}s)` };
     }
     // 0203: and it must actually DECODE as well as the original. Length and track checks
     // passed recording #5 (4 Oct) whose copied HE-AAC audio failed from ~3 minutes on, and
@@ -614,7 +635,7 @@ async function checkPrepared(original, prepared, { signal = null } = {}) {
  * between leaves a spare .mkv, never a row pointing at nothing; a restart finds
  * "<name>.mp4" already there and finishes the job.
  */
-async function adoptPrepared(rec, prepared) {
+async function adoptPrepared(rec: RecordingRow, prepared: string): Promise<void> {
     const original = rec.file_path;
     const io = ioFor(original);
     let target = preparedTargetPath(original);
@@ -624,7 +645,7 @@ async function adoptPrepared(rec, prepared) {
     // row moves only while it is still owned, with nothing awaited between that check and the move.
     await owners.write(rec.id, async (signal, made, until) => {
         if (!owners.owned(rec.id)) return; // R5-D1: deleted meanwhile
-        const move = (size) => {
+        const move = (size: number): void => {
             getDb().prepare('UPDATE recordings SET file_path = ?, file_size_bytes = ? WHERE id = ?').run(target, size || null, rec.id);
             recordingsDb.setNativeStatus(rec.id, 'ready');
             recordingsDb.setNativeVersion(rec.id, NATIVE_VERSION);
@@ -643,7 +664,7 @@ async function adoptPrepared(rec, prepared) {
             move(there.size);
             owners.committed(target); // a late rename's name, if it was one: the recording's file now
         } else {
-            let mine;
+            let mine: boolean;
             try {
                 mine = await owners.publishByRename(rec.id, prepared, target, io, until, 'MP4', () => {
                     verifiedNativeFiles.delete(prepared);
@@ -660,22 +681,22 @@ async function adoptPrepared(rec, prepared) {
             await io.unlink(original);
             console.log(`[Recordings] #${rec.id} is now ${path.basename(target)}; the .mkv it was made from is deleted`);
         } catch (err) {
-            console.warn(`[Recordings] #${rec.id} is now ${path.basename(target)}, but ${path.basename(original)} could not be deleted: ${err.message}`);
+            console.warn(`[Recordings] #${rec.id} is now ${path.basename(target)}, but ${path.basename(original)} could not be deleted: ${(err as Error).message}`);
         }
         verifiedNativeFiles.delete(original);
     });
 }
 
 /** One recording through preparation. Never throws: the outcome is in its row. */
-async function prepareRecording(rec) {
+async function prepareRecording(rec: RecordingRow): Promise<void> {
     const original = rec.file_path;
-    let missing;
+    let missing: boolean;
     try {
         missing = !original || !(await ioFor(original).exists(original));
     } catch (err) {
         // The share does not answer: not "missing" (that is final); tried again, without counting an attempt.
-        console.error(`[Recordings] Could not prepare #${rec.id}: ${err.message}`);
-        recordingsDb.setNativeStatus(rec.id, 'pending', { error: err.message });
+        console.error(`[Recordings] Could not prepare #${rec.id}: ${(err as Error).message}`);
+        recordingsDb.setNativeStatus(rec.id, 'pending', { error: (err as Error).message });
         return;
     }
     if (missing) {
@@ -741,19 +762,19 @@ async function prepareRecording(rec) {
             // The share did not answer (or a late call of an earlier attempt may still land): never a failure, and no
             // attempt used. Tried again on a later tick of the queue (one recording per tick, each call bounded).
             getDb().prepare('UPDATE recordings SET native_attempts = MAX(COALESCE(native_attempts, 0) - 1, 0) WHERE id = ?').run(rec.id);
-            console.error(`[Recordings] Could not prepare #${rec.id}: ${err.message}; tried again later`);
-            recordingsDb.setNativeStatus(rec.id, 'pending', { error: err.message });
+            console.error(`[Recordings] Could not prepare #${rec.id}: ${(err as Error).message}; tried again later`);
+            recordingsDb.setNativeStatus(rec.id, 'pending', { error: (err as Error).message });
             return;
         }
         const attempts = (recordingsDb.getById(rec.id)?.native_attempts) || 0;
-        const giveUp = attempts >= NATIVE_MAX_ATTEMPTS || err.message === 'Recording file is missing';
-        console.error(`[Recordings] Could not prepare #${rec.id} (attempt ${attempts}): ${err.message}`);
-        recordingsDb.setNativeStatus(rec.id, giveUp ? 'failed' : 'pending', { error: err.message });
+        const giveUp = attempts >= NATIVE_MAX_ATTEMPTS || (err as Error).message === 'Recording file is missing';
+        console.error(`[Recordings] Could not prepare #${rec.id} (attempt ${attempts}): ${(err as Error).message}`);
+        recordingsDb.setNativeStatus(rec.id, giveUp ? 'failed' : 'pending', { error: (err as Error).message });
     }
 }
 
 /** The next waiting recording, if any may be prepared now; see the section comment. */
-async function processNativeQueue(now = Date.now()) {
+async function processNativeQueue(now = Date.now()): Promise<void> {
     if (preparingNative || !prepareQueueOn) return;
     await owners.whenSwept(); // 0279: never beside the start-up sweep
     if (preparingNative || !prepareQueueOn) return; // another call started meanwhile
@@ -765,9 +786,9 @@ async function processNativeQueue(now = Date.now()) {
     if (pending.length === 0) return;
 
     preparingNative = true;
-    jobs.preparing = pending[0].id;
+    jobs.preparing = pending[0]!.id;
     try {
-        await prepareRecording(pending[0]);
+        await prepareRecording(pending[0]!);
     } finally {
         preparingNative = false;
         jobs.preparing = null;
@@ -777,7 +798,7 @@ async function processNativeQueue(now = Date.now()) {
 /** R16: the preparation queue for the Status page: counts by state and the recording being prepared now. */
 function nativeQueueStatus() {
     const summary = recordingsDb.nativeQueueSummary();
-    let current = null;
+    let current: { id: number; title: string | null } | null = null;
     if (jobs.preparing !== null) {
         const rec = recordingsDb.getById(jobs.preparing);
         current = { id: jobs.preparing, title: rec?.title || null };
@@ -785,11 +806,10 @@ function nativeQueueStatus() {
     return { ...summary, current, enabled: prepareQueueOn };
 }
 
-module.exports = {
-    tools, setToolPaths,
-    getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, preparedTargetPath,
-    probeCodecs, probeDuration, buildNativeRemuxArgs, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles,
-    ensureNativePlayback, pollNativePlayback, startNativePlayback, startNativePlaybackAndWait,
-    prepareRecording, processNativeQueue, nativeQueueStatus, checkPrepared,
-    NATIVE_VERSION, _setPrepareQueue, isPrepareQueueOn: () => prepareQueueOn
+export const isPrepareQueueOn = () => prepareQueueOn;
+export {
+    tools, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, preparedTargetPath, probeCodecs,
+    probeDuration, buildNativeRemuxArgs, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
+    pollNativePlayback, startNativePlayback, startNativePlaybackAndWait, prepareRecording, processNativeQueue, nativeQueueStatus,
+    checkPrepared, NATIVE_VERSION, _setPrepareQueue
 };

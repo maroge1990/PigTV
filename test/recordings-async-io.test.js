@@ -43,7 +43,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     // Mount the recordings router
-    app.use('/api/recordings', require(path.join(sandbox, 'server/routes/recordings')));
+    app.use('/api/recordings', require(path.join(sandbox, 'server/routes/recordings.mts')).default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -68,7 +68,7 @@ test('a Range request returns 206 with correct Content-Range', async () => {
     fs.writeFileSync(testFile, testContent);
 
     // Add a recording to the database
-    const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb'));
+    const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb.mts'));
     const rec = recordingsDb.create({
         scheduled_id: 1,
         title: 'Test Range Recording',
@@ -97,7 +97,7 @@ test('a Range request returns 206 with correct Content-Range', async () => {
 
 test('a missing recording file returns 404', async () => {
     // Add a recording that points to a non-existent file
-    const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb'));
+    const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb.mts'));
     const rec = recordingsDb.create({
         scheduled_id: 2,
         title: 'Missing Recording',
@@ -121,7 +121,7 @@ test('a file deleted between lookup and stream read fails gracefully', async () 
     fs.writeFileSync(testFile, Buffer.alloc(5000));
 
     // Add a recording to the database
-    const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb'));
+    const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb.mts'));
     const rec = recordingsDb.create({
         scheduled_id: 3,
         title: 'Delete Race Recording',
@@ -156,7 +156,7 @@ test('a missing recording returns 404 from /media.mp4', async () => {
 });
 
 test('a missing file on /download returns 404', async () => {
-    const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb'));
+    const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb.mts'));
     const rec = recordingsDb.create({
         scheduled_id: 4,
         title: 'Missing Download',

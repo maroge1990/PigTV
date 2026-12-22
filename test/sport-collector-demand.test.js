@@ -125,7 +125,7 @@ test('the score pages keep the busy pace for 5 minutes and, after a quiet spell,
 
 test('a recording running keeps the busy pace (its end can follow the game, #217)', async () => {
     const sandboxed = load('services/sportsDashboard.mts');
-    const { initSchema, scheduled } = load('db/recordingsDb');
+    const { initSchema, scheduled } = load('db/recordingsDb.mts');
     initSchema();
     const later = Date.now() + 60 * 60000;
     assert.equal(sandboxed.cadence(later).why, 'nobody looking');

@@ -103,8 +103,8 @@ test('every root resolves to exactly the string it did before (recordings.work_d
     assert.equal(root.RECORDINGS_WORK_DIR, path.join(services, '..', '..', 'data', 'recordings-work'));
     assert.equal(root.RECORDING_THUMBS_DIR, path.join(services, '..', '..', 'data', 'recording-thumbs'));
     assert.equal(root.PUBLIC_DIR, path.join(server, '..', 'public'));                                 // index.js
-    assert.equal(require('../server/services/recordingSegments').workRoot(), root.RECORDINGS_WORK_DIR);
-    assert.equal(require('../server/services/recordingThumbs').root(), root.RECORDING_THUMBS_DIR);
+    assert.equal(require('../server/services/recordingSegments.mts').workRoot(), root.RECORDINGS_WORK_DIR);
+    assert.equal(require('../server/services/recordingThumbs.mts').root(), root.RECORDING_THUMBS_DIR);
     assert.equal(require('../server/db/sqlite').databasePath(), root.DB_FILE);
 });
 
@@ -150,14 +150,14 @@ test('the logo cache is data/logos (routes/logo.mts takes its root from appRoot.
     assertNotUnderMoved(seen);
 });
 
-test('the recordings work root stays data/recordings-work when recordingSegments.js moves', () => {
-    const segments = loadMoved('services/recordingSegments.js');
+test('the recordings work root stays data/recordings-work when recordingSegments.mts moves', () => {
+    const segments = loadMoved('services/recordingSegments.mts');
     assert.equal(segments.workRoot(), path.join(DATA, 'recordings-work'));
     assert.equal(segments.workDirFor(7), path.join(DATA, 'recordings-work', 'rec-7'));
 });
 
-test('recording thumbnails stay data/recording-thumbs when recordingThumbs.js moves', () => {
-    const thumbs = loadMoved('services/recordingThumbs.js');
+test('recording thumbnails stay data/recording-thumbs when recordingThumbs.mts moves', () => {
+    const thumbs = loadMoved('services/recordingThumbs.mts');
     assert.equal(thumbs.root(), path.join(DATA, 'recording-thumbs'));
 });
 

@@ -184,7 +184,7 @@ before(async () => {
 
     app = express();
     app.use('/api/transcode', auth.streamAuth, load('routes/transcode'));
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     appServer = app.listen(0, '127.0.0.1');
     await once(appServer, 'listening');
     appBase = `http://127.0.0.1:${appServer.address().port}`;

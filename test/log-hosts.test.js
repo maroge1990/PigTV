@@ -20,7 +20,7 @@ const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession');
 const syncService = load('services/syncService.mts').default;
 const ingest = load('services/ingest');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const { stripUrls } = load('redact');
 
 const HOST = 'hidden-host.invalid';

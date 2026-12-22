@@ -1034,7 +1034,7 @@ test('/api/sports/pages/nfl: a finished game\'s due linked replay with no record
     const realGet = nfl.fetcher.get;
     nfl.fetcher.get = async (url) => ({ ok: true, json: /standings/.test(url) ? fx('standings.json') : /week=7/.test(url) ? fx('scoreboard-week7.json') : fx('scoreboard-week8.json') });
     nfl.reset();
-    const rdb = load('db/recordingsDb');
+    const rdb = load('db/recordingsDb.mts');
     rdb.initSchema();
     let made = null;
     try {

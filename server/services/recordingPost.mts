@@ -1,15 +1,20 @@
 /**
  * After a recording: compression and commercial-break detection (split out of
- * recordingEngine.js in the simplification build). Both run one at a time, never while a
+ * recordingEngine.mts in the simplification build). Both run one at a time, never while a
  * capture is running, and never on the recording preparation is working on.
  */
-const { recordings: recordingsDb } = require('../db/recordingsDb');
-const jobs = require('./recordingJobs');
-const owners = require('./recordingOwners');
-const { tools, nativeTools, verifiedNativeFiles, compressionTargetPath, ioFor } = require('./recordingMedia');
+import { recordings as recordingsDb } from '../db/recordingsDb.mts';
+import { jobs } from './recordingJobs.mts';
+import * as owners from './recordingOwners.mts';
+import { tools, nativeTools, verifiedNativeFiles, compressionTargetPath, ioFor } from './recordingMedia.mts';
+import * as db from '../db.mts';
+import * as adDetect from './adDetect.mts';
+import type { ShareError } from './shareFs.mts';
+import type { RecordingRow } from '../db/recordingsDb.mts';
+import type { Settings } from '../db.mts';
 
 async function getSettings() {
-    const { settings } = require('../db');
+    const { settings } = db;
     return settings.get();
 }
 
@@ -36,7 +41,7 @@ let compressing = false;
  * selected options". CQP does not target a size, so this is a rough
  * correspondence for 1080p: lower QP means better quality and a bigger file.
  */
-function bitrateToQp(bitrateKbps) {
+function bitrateToQp(bitrateKbps: number): number {
     if (bitrateKbps >= 8000) return 20;
     if (bitrateKbps >= 6000) return 22;
     if (bitrateKbps >= 4000) return 24;
@@ -45,9 +50,9 @@ function bitrateToQp(bitrateKbps) {
     return 30;
 }
 
-function buildCompressArgs(input, output, settings, { forceCqp = false } = {}) {
+function buildCompressArgs(input: string, output: string, settings: Partial<Settings>, { forceCqp = false }: { forceCqp?: boolean } = {}): string[] {
     const codec = settings.postRecordCodec === 'hevc' ? 'hevc' : 'h264';
-    const bitrate = Math.max(500, parseInt(settings.postRecordBitrateKbps, 10) || 3000);
+    const bitrate = Math.max(500, parseInt(settings.postRecordBitrateKbps as unknown as string, 10) || 3000);
     const useVaapi = settings.hwEncoder === 'vaapi';
 
     const args = ['-y', '-nostdin'];
@@ -97,7 +102,7 @@ function buildCompressArgs(input, output, settings, { forceCqp = false } = {}) {
     return args;
 }
 
-async function compressRecording(rec, settings) {
+async function compressRecording(rec: RecordingRow, settings: Settings): Promise<void> {
     const input = rec.file_path;
     const output = compressionTargetPath(input);
     // 0192 (audit R08): encoded under a temporary name and renamed into place only
@@ -110,7 +115,7 @@ async function compressRecording(rec, settings) {
     // The share's calls are bounded: one that is not answered rejects with SHARE_UNRESPONSIVE, which ends the job here (the
     // queue puts it back to pending, to be tried again) with the original and the row untouched.
     const io = ioFor(input);
-    const drop = async (file) => { try { await io.unlink(file); } catch (e) { /* none there, or left for the start-up sweep (journalled) */ } };
+    const drop = async (file: string): Promise<void> => { try { await io.unlink(file); } catch (e) { /* none there, or left for the start-up sweep (journalled) */ } };
     if (!(await io.exists(input))) {
         recordingsDb.setCompressStatus(rec.id, 'failed', { error: 'Original file is missing' });
         return;
@@ -120,7 +125,7 @@ async function compressRecording(rec, settings) {
     // rather than finished from (the safer choice: the original is only ever removed after a check made in this pass).
     await owners.takeBack(rec.id, ioFor);
     if (owners.removalPending(output)) throw owners.stillRemoving(output); // before any work: tried again later
-    try { await io.unlink(`${output}.partial`); } catch (e) { if (e.code === 'SHARE_UNRESPONSIVE') throw e; /* none left by an earlier run (the fixed name before 0273) */ }
+    try { await io.unlink(`${output}.partial`); } catch (e) { if ((e as ShareError).code === 'SHARE_UNRESPONSIVE') throw e; /* none left by an earlier run (the fixed name before 0273) */ }
 
     const inputStat = await io.stat(input);
     if (!inputStat) throw new Error('Original file is missing');
@@ -165,11 +170,11 @@ async function compressRecording(rec, settings) {
         }
         const partialStat = await io.stat(partial);
         const newSize = partialStat ? partialStat.size : 0;
-        const verified = sourceDuration > 0 && newDuration > 0 && newDuration >= sourceDuration * 0.95;
+        const verified = sourceDuration! > 0 && newDuration! > 0 && newDuration! >= sourceDuration! * 0.95;
 
         if (!verified || newSize < 1024) {
             await drop(partial);
-            const unreadable = !(sourceDuration > 0) || !(newDuration > 0);
+            const unreadable = !(sourceDuration! > 0) || !(newDuration! > 0);
             return { status: 'failed', error: unreadable
                 ? 'Result could not be verified (a length could not be read); the original is kept'
                 : `Result failed verification (${Math.round(newDuration || 0)}s vs ${Math.round(sourceDuration || 0)}s)` };
@@ -195,7 +200,7 @@ async function compressRecording(rec, settings) {
             try {
                 await io.unlink(input);
             } catch (err) {
-                console.warn(`[Recordings] #${rec.id} compressed, but the original could not be removed: ${err.message}`);
+                console.warn(`[Recordings] #${rec.id} compressed, but the original could not be removed: ${(err as Error).message}`);
             }
         }
         return { published: true, newSize };
@@ -214,8 +219,8 @@ async function compressRecording(rec, settings) {
     }
     const { newSize } = outcome;
     verifiedNativeFiles.delete(input);
-    const saved = ((1 - newSize / originalSize) * 100).toFixed(0);
-    console.log(`[Recordings] #${rec.id} compressed: ${(originalSize / 1e9).toFixed(2)} GB -> ${(newSize / 1e9).toFixed(2)} GB (${saved}% smaller)`);
+    const saved = ((1 - newSize! / originalSize) * 100).toFixed(0);
+    console.log(`[Recordings] #${rec.id} compressed: ${(originalSize / 1e9).toFixed(2)} GB -> ${(newSize! / 1e9).toFixed(2)} GB (${saved}% smaller)`);
 }
 
 // ---------------------------------------------------------------------------
@@ -229,8 +234,7 @@ async function compressRecording(rec, settings) {
 
 let detecting = false;
 
-async function detectAdsFor(rec) {
-    const adDetect = require('./adDetect');
+async function detectAdsFor(rec: RecordingRow): Promise<void> {
 
     if (!(await adDetect.isAvailable())) {
         recordingsDb.setAdDetectStatus(rec.id, 'unavailable', 'Comskip is not installed in this image');
@@ -259,7 +263,7 @@ async function detectAdsFor(rec) {
     console.log(`[Recordings] #${rec.id}: ${result.breaks.length} break(s) marked`);
 }
 
-async function processAdDetectionQueue({ manual = false } = {}) {
+async function processAdDetectionQueue({ manual = false }: { manual?: boolean } = {}): Promise<void> {
     if (detecting) return;
     if (jobs.capturing() > 0) return; // never compete with an active recording
 
@@ -271,19 +275,19 @@ async function processAdDetectionQueue({ manual = false } = {}) {
     if (pending.length === 0) return;
 
     detecting = true;
-    jobs.detecting = pending[0].id;
+    jobs.detecting = pending[0]!.id;
     try {
-        await detectAdsFor(pending[0]);
+        await detectAdsFor(pending[0]!);
     } catch (err) {
-        console.error('[Recordings] Break detection error:', err.message);
-        recordingsDb.setAdDetectStatus(pending[0].id, 'failed', err.message);
+        console.error('[Recordings] Break detection error:', (err as Error).message);
+        recordingsDb.setAdDetectStatus(pending[0]!.id, 'failed', (err as Error).message);
     } finally {
         detecting = false;
         jobs.detecting = null;
     }
 }
 
-async function processCompressionQueue() {
+async function processCompressionQueue(): Promise<void> {
     if (compressing) return;
     await owners.whenSwept(); // 0279: never beside the start-up sweep
     if (compressing) return; // another call started meanwhile
@@ -297,20 +301,20 @@ async function processCompressionQueue() {
     if (pending.length === 0) return;
 
     compressing = true;
-    jobs.compressing = pending[0].id;
+    jobs.compressing = pending[0]!.id;
     try {
-        await compressRecording(pending[0], settings);
+        await compressRecording(pending[0]!, settings);
     } catch (err) {
-        console.error('[Recordings] Compression error:', err.message);
+        console.error('[Recordings] Compression error:', (err as Error).message);
         // A share that did not answer (or a late call of an earlier pass that may still land) is not a failure: pending
         // again, so a later tick of the queue tries it (one recording per tick, each call bounded by its deadline).
-        recordingsDb.setCompressStatus(pending[0].id, err.code === 'SHARE_UNRESPONSIVE' ? 'pending' : 'failed', { error: err.message });
+        recordingsDb.setCompressStatus(pending[0]!.id, (err as ShareError).code === 'SHARE_UNRESPONSIVE' ? 'pending' : 'failed', { error: (err as Error).message });
     } finally {
         compressing = false;
         jobs.compressing = null;
     }
 }
 
-module.exports = {
+export {
     compressRecording, buildCompressArgs, processCompressionQueue, processAdDetectionQueue
 };

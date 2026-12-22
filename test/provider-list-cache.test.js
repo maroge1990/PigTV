@@ -24,7 +24,7 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const coordinator = load('services/streamCoordinator');
 const routing = load('services/providerRouting');
-const recordingEngine = load('services/recordingEngine');
+const recordingEngine = load('services/recordingEngine.mts');
 const auth = load('auth');
 const statusRoute = load('routes/status');
 
@@ -135,7 +135,7 @@ test('setup: a primary, two backups that are one account, and an EPG source', as
     B = await db.sources.create({ type: 'xtream', name: 'Trex', url: 'http://trex.invalid', username: 'u', password: 'p', role: 'backup', priority: 1 });
     C = await db.sources.create({ type: 'xtream', name: 'Trex again', url: 'http://TREX.invalid/', username: 'u', password: 'q', role: 'backup', priority: 2 });
     E = await db.sources.create({ type: 'epg', name: 'Guide', url: 'http://guide.invalid/epg.xml' });
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const app = express();
     app.use(express.json());
     app.use('/api/status', statusRoute);

@@ -9,7 +9,7 @@ const express = require('express');
 
 // R11 (Plan B1, 0215): one webhook for provider down, recording failed and licence expiring.
 // The real settings route and services in a sandbox; the webhook is a local HTTP server.
-// On 0214 there was no webhook: services/notify.js and the setting did not exist.
+// On 0214 there was no webhook: services/notify.mts and the setting did not exist.
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-notify-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
 fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
@@ -19,7 +19,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const notify = load('services/notify');
+const notify = load('services/notify.mts');
 const routing = load('services/providerRouting');
 
 const received = [];
@@ -112,8 +112,8 @@ test('a provider tripping its breaker sends "provider down"; recordings and lice
     assert.equal(body.event, 'provider-down');
     assert.match(body.title, /Strong8K is down/);
 
-    const engine = fs.readFileSync(path.join(sandbox, 'server/services/recordingEngine.js'), 'utf8');
-    assert.match(engine.slice(engine.indexOf('function setScheduleStatus')), /status === 'failed'[\s\S]{0,120}notify'\)\.recordingFailed/);
+    const engine = fs.readFileSync(path.join(sandbox, 'server/services/recordingEngine.mts'), 'utf8');
+    assert.match(engine.slice(engine.indexOf('function setScheduleStatus')), /status === 'failed'[\s\S]{0,120}\bnotify\.recordingFailed/);
     const accounts = fs.readFileSync(path.join(sandbox, 'server/services/providerAccounts.mts'), 'utf8');
     assert.match(accounts.slice(accounts.indexOf('async function refreshAll')), /notify'\)\.licencesExpiring\(reminders\(/);
 });

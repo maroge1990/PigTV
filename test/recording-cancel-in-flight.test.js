@@ -26,7 +26,7 @@ const sqlite = load('db/sqlite');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 
 const H = 60 * 60 * 1000;
 const NOW = Date.now();
@@ -55,7 +55,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -85,7 +85,7 @@ const ofGame = (id) => sqlite.getDb().prepare(`SELECT id, channel_name, status F
 
 
 const { EventEmitter } = require('node:events');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 const GAME = 'espn:australian-football/afl:347';
 const START = NOW + 6 * H;
 
@@ -191,7 +191,7 @@ test('a restart finishes a cancel it interrupted (what it recorded kept, no resu
     const game = `${GAME}:restart`;
     const old = await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy', Date.now() - 10 * 60000, { gameId: game, programEnd: Date.now() + 2 * H }));
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-cancel-restart-'));
-    const { recordings } = load('db/recordingsDb');
+    const { recordings } = load('db/recordingsDb.mts');
     const rec = recordings.create({ scheduled_id: old.body.id, title: 't', channel_name: 'Fox Footy', channel_logo: null, source_id: source.id, channel_item_id: 'pos_1', file_path: path.join(workDir, 'x.mp4'), started_at: Date.now() - 5 * 60000 });
     recordings.setSegmentFields(rec.id, { work_dir: workDir, segment_state: 'capturing' });
     sqlite.getDb().prepare(`UPDATE scheduled_recordings SET status = 'recording', recording_id = ? WHERE id = ?`).run(rec.id, old.body.id);
@@ -203,7 +203,7 @@ test('a restart finishes a cancel it interrupted (what it recorded kept, no resu
     scheduled.setCancelling(old.body.id, true);
     scheduled.setCancelling(pending.body.id, true);
     // the restart
-    load('db/recordingsDb').__resetInitForTests(); initSchema();
+    load('db/recordingsDb.mts').__resetInitForTests(); initSchema();
     await engine._reconcileOnStartup();
     assert.equal(status(old.body.id), 'cancelled', 'the interrupted cancel is finished');
     assert.equal(engine._continuations.has(old.body.id), false, 'never resumed');
@@ -243,7 +243,7 @@ test('POST scheduled/:id/cancel: a failed or missed schedule answers 409 ended a
 // #417 (the web's cancels now go here too): a booking that failed during the Undo with a failed recording and its partial
 // file: the cancel-only route keeps the schedule, the recording row and the file; only the explicit DELETE removes them.
 test('POST scheduled/:id/cancel on one that failed during the Undo keeps its failed recording row and partial file', async () => {
-    const { recordings } = load('db/recordingsDb');
+    const { recordings } = load('db/recordingsDb.mts');
     const booked = await call('POST', '/api/recordings/schedule', on('pos_3', 'Kayo 3', NOW + 40 * H));
     assert.equal(booked.status, 201);
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-cancel-only-files-'));

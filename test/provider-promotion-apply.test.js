@@ -46,7 +46,7 @@ before(async () => {
     providerBase = `http://127.0.0.1:${provider.address().port}`;
     admin = await db.users.create({ username: 'owner', role: 'admin' });
     token = auth.generateToken(admin);
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
 
     primary = await db.sources.create({ type: 'm3u', name: 'Strong8K', url: `${providerBase}/p.m3u` });
     await sync.syncSource(primary.id);

@@ -13,9 +13,10 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
-const engine = load('services/recordingEngine');
-const { recordings } = load('db/recordingsDb');
+const engine = load('services/recordingEngine.mts');
+const { recordings } = load('db/recordingsDb.mts');
 const { getDb } = load('db/sqlite');
 
 const dir = path.join(sandbox, 'recordings');
@@ -495,14 +496,14 @@ test('J1: a file whose existence cannot be checked (I/O error) stays listed for 
     const p = `${r.file}.j1.partial`;
     const listed = () => getDb().prepare('SELECT path FROM recording_cleanup WHERE path = ?').all(p).length;
     // #289: the writer's end-of-job check goes through shareFs (shareFs.local in appdata), not fs.promises.
-    const shareFs = load('services/shareFs');
+    const shareFs = load('services/shareFs.mts');
     const real = [shareFs, shareFs.local].map((io) => [io, io.identity]);
-    for (const [io, identity] of real) io.identity = async (f, ...a) => { if (f === p) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return identity(f, ...a); };
+    for (const [io, identity] of real) replaceExport(io, 'identity', async (f, ...a) => { if (f === p) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return identity(f, ...a); });
     try {
         await engine._owners.write(r.id, async (signal, made) => { made(p); fs.writeFileSync(p, 'x'); });
         await new Promise(res => setTimeout(res, 50)); // its rows are checked just after it ends
         assert.equal(listed(), 1, 'still listed: whether it is gone could not be told');
-    } finally { for (const [io, identity] of real) io.identity = identity; }
+    } finally { for (const [io, identity] of real) replaceExport(io, 'identity', identity); }
     await engine._owners.sweepCleanup();
     assert.equal(fs.existsSync(p), false, 'removed at the next start');
     assert.equal(listed(), 0);

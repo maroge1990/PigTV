@@ -25,8 +25,8 @@ const sqlite = load('db/sqlite');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
-const { initSchema } = load('db/recordingsDb');
-const rules = () => load('services/recordingRules');
+const { initSchema } = load('db/recordingsDb.mts');
+const rules = () => load('services/recordingRules.mts');
 
 const H = 60 * 60 * 1000;
 const NOW = Date.now();
@@ -58,7 +58,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

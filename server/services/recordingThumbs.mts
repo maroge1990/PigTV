@@ -28,14 +28,45 @@
  *
  * Nothing here is ever returned to a client: no path, no ffmpeg text. Logs name the recording id only.
  */
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
-const childProcess = require('child_process');
-const { recordings: recordingsDb } = require('../db/recordingsDb');
-const media = require('./recordingMedia');
-const owners = require('./recordingOwners');
-const jobs = require('./recordingJobs');
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import childProcess from 'node:child_process';
+import { recordings as recordingsDb } from '../db/recordingsDb.mts';
+import * as media from './recordingMedia.mts';
+import * as owners from './recordingOwners.mts';
+import { jobs } from './recordingJobs.mts';
+import appRoot from '../appRoot.js';
+import * as shareFs from './shareFs.mts';
+import * as recordingSegments from './recordingSegments.mts';
+import * as shareFsWorker from './shareFsWorker.mts';
+import * as sqlite from '../db/sqlite.mts';
+import * as dbModule from '../db.mts';
+import type { ShareError } from './shareFs.mts';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import type { RecordingRow } from '../db/recordingsDb.mts';
+
+/** A run's error: `busy` is refused or overtaken (retryable), `abandoned` a child that outlived its kill, until `exited`. */
+interface ThumbError extends Error { code?: string; reason?: string; busy?: boolean; abandoned?: boolean; exited?: Promise<void>; admitted?: boolean }
+type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
+/** A queued or running run. `completion`: queued by processCompleted, never asked for. */
+interface Job { id: number; settle: { resolve: (made: boolean) => void; reject: (err: unknown) => void }; automatic: boolean; completion: boolean; admitted?: boolean }
+interface VersionOptions { job?: Job | null; protect?: boolean }
+interface ThumbDeps {
+    spawn: Spawn; statSpawn: Spawn; rm(dir: string): Promise<void>;
+    version(p: string, signal?: AbortSignal | null, opts?: VersionOptions): Promise<string | null>;
+}
+export interface Manifest { version: number; gen: string; source: { path: string; version: string }; intervalSec: number; width: number; height: number;
+    columns: number; rows: number; count: number; sheets: number }
+type ThumbStatus = { state: 'unavailable' | 'preparing' | 'failed' | 'idle' } | { state: 'ready'; manifest: Manifest };
+interface ChildOptions {
+    signal: AbortSignal; timeoutMs: number; onStdout?: (d: Buffer) => void; onStderr?: (d: Buffer) => void; check?: () => Promise<string | null>;
+    job?: Job | null; spawn?: Spawn; onExit?: (() => void) | null; sourceCheck?: boolean;
+}
+interface BudgetOptions { keepId?: number | null; reserve?: number; ignoreId?: number | null; skip?: string | null; gate?: (() => string | null) | null }
+
+const { RECORDING_THUMBS_DIR } = appRoot;
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -48,10 +79,9 @@ const FAILED_MEMORY_MS = 10 * 60 * 1000;
 const TOUCH_EVERY_MS = 60 * 60 * 1000;
 const GEN = /^[0-9a-f]{8}$/;
 
-let rootOverride = null;
-const { RECORDING_THUMBS_DIR } = require('../appRoot');
-function root() { return rootOverride || RECORDING_THUMBS_DIR; }
-const dirFor = (id) => path.join(root(), `rec-${Number(id)}`);
+let rootOverride: string | null = null;
+function root(): string { return rootOverride || RECORDING_THUMBS_DIR; }
+const dirFor = (id: number | string): string => path.join(root(), `rec-${Number(id)}`);
 
 // Test seams.
 let clock = () => Date.now();
@@ -75,16 +105,17 @@ const tuning = {
     sheetMaxBytes: 5 * 1024 * 1024,
     watchEveryMs: 2 * 1000          // how often a run's partial folder is measured (a backstop to the reserve)
 };
-const DEFAULT_DEPS = {
+const DEFAULT_DEPS: ThumbDeps = {
     spawn: (cmd, args, opts) => childProcess.spawn(cmd, args, opts),
     // Which file and which version of it (identity, size, times, change time), bounded on the share: SHARE_UNRESPONSIVE.
     version: (p, signal, opts) => sourceVersion(p, signal, opts),
     statSpawn: (cmd, args, opts) => childProcess.spawn(cmd, args, opts),
     rm: (dir) => fs.promises.rm(dir, { recursive: true, force: true })
 };
-const deps = { ...DEFAULT_DEPS };
+const deps: ThumbDeps = { ...DEFAULT_DEPS };
 const fsp = fs.promises;
-const WORKER = require.resolve('./shareFsWorker.js');
+const lazyRequire = createRequire(import.meta.url);
+const WORKER = lazyRequire.resolve('./shareFsWorker.mts');
 // The worker's own calls, in a child of this run's: `protect` first when asked (a finished recording made read-only, as
 // the first byte-range request does, so that request does not change the change time afterwards), then the version as
 // JSON on stdout; an error's code on stderr.
@@ -93,9 +124,9 @@ const statBusy = () => Object.assign(new Error('too many source checks'), { code
 // The file could not be made read-only: a snapshot now would be made stale by the first byte-range request's protect.
 // Retryable (not remembered, no try spent); the next attempt tries again.
 const notProtected = () => Object.assign(new Error('source not read-only'), { code: 'NOT_PROTECTED', busy: true, reason: 'not protected' });
-const statAlive = new Map();          // file -> its source-check children not yet exited
+const statAlive: Map<string, number> = new Map();          // file -> its source-check children not yet exited
 let statChildren = 0;                 // source-check children not yet exited (running or abandoned)
-const versionsInFlight = new Map();   // file -> the check every request for it waits on
+const versionsInFlight: Map<string, Promise<string | null>> = new Map();   // file -> the check every request for it waits on
 /**
  * The source file's version (shareFs's: identity, size, times, change time), or null when nothing is there. On the share
  * it is read by a child of its own (the share worker's calls, with `statTimeoutMs` and SIGKILL), never by the shared
@@ -105,9 +136,8 @@ const versionsInFlight = new Map();   // file -> the check every request for it 
  * A child that does not answer is SHARE_UNRESPONSIVE. `protect`: make the file read-only first (a run's snapshot: what
  * the first byte-range request would do, so it does not make the pictures look stale). In appdata it is read here.
  */
-async function sourceVersion(file, signal = null, { job = null, protect = false } = {}) {
-    const shareFs = require('./shareFs');
-    if (require('./recordingSegments').ioFor(file) === shareFs.local) {
+async function sourceVersion(file: string, signal: AbortSignal | null = null, { job = null, protect = false }: VersionOptions = {}): Promise<string | null> {
+    if (recordingSegments.ioFor(file) === shareFs.local) {
         if (!protect) return shareFs.local.version(file);
         // As on the share: the version of the very stat that shows the write bits clear.
         await shareFs.local.protect(file).catch(() => false);
@@ -116,23 +146,23 @@ async function sourceVersion(file, signal = null, { job = null, protect = false 
         let st;
         try { st = await fsp.stat(file, { bigint: true }); } catch { throw notProtected(); }
         if (st.mode & 0o222n) throw notProtected();
-        return require('./shareFsWorker').versionOfStat(st);
+        return shareFsWorker.versionOfStat(st);
     }
     const joined = !(signal || job || protect) && versionsInFlight.get(file);
     if (joined) return joined;
     // A child for this file that has not exited (a stalled one past its deadline too): no second one for it.
-    if (statAlive.get(file) > 0) throw statBusy();
+    if (statAlive.get(file)! > 0) throw statBusy();
     if (signal || job || protect) return statChild(file, signal, job, protect);
     const check = statChild(file, null, null, false).finally(() => { versionsInFlight.delete(file); });
     versionsInFlight.set(file, check);
     return check;
 }
-async function statChild(file, signal, job, protect) {
+async function statChild(file: string, signal: AbortSignal | null, job: Job | null, protect: boolean): Promise<string | null> {
     if (statChildren >= tuning.maxStatChildren) throw statBusy();
     statChildren++; // reserved before the child; given back when it has exited (or was never started)
     statAlive.set(file, (statAlive.get(file) || 0) + 1);
     let out = '', err = '';
-    let code;
+    let code: number | null;
     try {
         code = await runChild(process.execPath, ['-e', VERSION_SCRIPT, WORKER, file, protect ? 'protect' : ''], {
             signal: signal || new AbortController().signal, timeoutMs: tuning.statTimeoutMs, spawn: deps.statSpawn, job,
@@ -145,7 +175,7 @@ async function statChild(file, signal, job, protect) {
             onStdout: (d) => { if (out.length < 4096) out += d; }, onStderr: (d) => { if (err.length < 64) err += d; }
         });
     } catch (e) {
-        if (e.reason === 'stopped' || e.busy) throw e;
+        if ((e as ThumbError).reason === 'stopped' || (e as ThumbError).busy) throw e;
         throw notResponding(); // no answer in time (or no child): the share is not answering
     }
     // Only an errno-style code is kept (never the child's text, which can name the file).
@@ -153,25 +183,25 @@ async function statChild(file, signal, job, protect) {
     if (code !== 0) throw Object.assign(new Error('source check failed'), { code: /^[A-Z][A-Z0-9_]{1,39}$/.test(err.trim()) ? err.trim() : 'error' });
     try { return JSON.parse(out); } catch (e) { throw Object.assign(new Error('source check failed'), { code: 'error' }); }
 }
-function _setRoot(dir) { rootOverride = dir || null; }
-function _setClock(fn) { clock = fn || (() => Date.now()); }
-function _setSpawn(fn) { deps.spawn = fn || DEFAULT_DEPS.spawn; }
-function _setVersion(fn) { deps.version = fn || DEFAULT_DEPS.version; }
-function _setStatSpawn(fn) { deps.statSpawn = fn || DEFAULT_DEPS.statSpawn; }
-function _setRemover(fn) { deps.rm = fn || DEFAULT_DEPS.rm; }
+function _setRoot(dir: string | null): void { rootOverride = dir || null; }
+function _setClock(fn: (() => number) | null): void { clock = fn || (() => Date.now()); }
+function _setSpawn(fn: Spawn | null): void { deps.spawn = fn || DEFAULT_DEPS.spawn; }
+function _setVersion(fn: ThumbDeps['version'] | null): void { deps.version = fn || DEFAULT_DEPS.version; }
+function _setStatSpawn(fn: Spawn | null): void { deps.statSpawn = fn || DEFAULT_DEPS.statSpawn; }
+function _setRemover(fn: ThumbDeps['rm'] | null): void { deps.rm = fn || DEFAULT_DEPS.rm; }
 
 /** Seconds between thumbnails: at least 10, and no more than 600 thumbnails (slots 0..floor(duration / I)). */
-const intervalFor = (durationSec) => Math.max(MIN_INTERVAL_SEC, Math.ceil(durationSec / (MAX_THUMBS - 1)));
+const intervalFor = (durationSec: number): number => Math.max(MIN_INTERVAL_SEC, Math.ceil(durationSec / (MAX_THUMBS - 1)));
 /** The most thumbnails of a run of `durationSec` at `intervalSec`: every slot up to the one holding the last frame. */
-const thumbsFor = (durationSec, intervalSec) => Math.floor(durationSec / intervalSec) + 1;
+const thumbsFor = (durationSec: number, intervalSec: number): number => Math.floor(durationSec / intervalSec) + 1;
 /** The most sheets of that run: the encoder's limit (-frames:v) and the estimate's basis. */
-const sheetsFor = (durationSec, intervalSec) => Math.ceil(thumbsFor(durationSec, intervalSec) / PER_SHEET);
+const sheetsFor = (durationSec: number, intervalSec: number): number => Math.ceil(thumbsFor(durationSec, intervalSec) / PER_SHEET);
 const maxBytes = () => {
     const mb = Number(process.env.PIGTV_THUMBS_MAX_MB);
     return (Number.isFinite(mb) && mb > 0 ? mb : 2048) * 1024 * 1024;
 };
 
-function ffmpegArgs(input, outDir, intervalSec, gen, maxSheets) {
+function ffmpegArgs(input: string, outDir: string, intervalSec: number, gen: string, maxSheets: number): string[] {
     // One filter graph for the whole run (-reinit_filter 0): a resolution, pixel format or aspect change mid-recording
     // (ads, a channel switch) would otherwise rebuild it, restarting the sampler at slot 0 and the tiles at an empty
     // sheet. The scaling comes first and takes any input size or format itself; pad is evaluated per frame, so a changed
@@ -187,19 +217,19 @@ function ffmpegArgs(input, outDir, intervalSec, gen, maxSheets) {
         '-vf', `setsar=r='if(between(sar,0.25,4),sar,1)':max=1000,scale=w='max(2,trunc(min(${WIDTH},${HEIGHT}*dar)/2)*2)':h='max(2,trunc(min(${HEIGHT},${WIDTH}/dar)/2)*2)':reset_sar=1:eval=frame,pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:eval=frame,setsar=1,fps=fps=1/${intervalSec}:round=up:eof_action=pass:start_time=0,showinfo,tile=${COLUMNS}x${ROWS}`,
         '-threads', '1', '-frames:v', String(maxSheets), '-q:v', '6', '-f', 'image2', path.join(outDir, `sheet-${gen}-%03d.jpg`)];
 }
-const sheetName = (gen, k) => `sheet-${gen}-${String(k + 1).padStart(3, '0')}.jpg`;
+const sheetName = (gen: string, k: number): string => `sheet-${gen}-${String(k + 1).padStart(3, '0')}.jpg`;
 
-const pending = new Map();      // id -> promise of its run (queued or running)
-const queue = [];               // runs waiting, in order
-let running = null;             // the id being made
-const failedAt = new Map();     // id -> when its last run failed
-const unanswered = new Set();   // ids whose last run met a share that did not answer: one 503, then tried again
-const livePartials = new Set(); // partial folders a run (or an abandoned child) still owns
-const abandoned = new Set();    // children that outlived SIGKILL's grace and have not ended yet
-const kicks = new Map();        // id -> timer of a playback-started run
-const lastTouch = new Map();
+const pending: Map<number, Promise<boolean>> = new Map();      // id -> promise of its run (queued or running)
+const queue: Job[] = [];               // runs waiting, in order
+let running: number | null = null;             // the id being made
+const failedAt: Map<number, number> = new Map();     // id -> when its last run failed
+const unanswered: Set<number> = new Set();   // ids whose last run met a share that did not answer: one 503, then tried again
+const livePartials: Set<string> = new Set(); // partial folders a run (or an abandoned child) still owns
+const abandoned: Set<ChildProcess> = new Set();    // children that outlived SIGKILL's grace and have not ended yet
+const kicks: Map<number, NodeJS.Timeout> = new Map();        // id -> timer of a playback-started run
+const lastTouch: Map<number, number> = new Map();
 
-async function readManifest(id) {
+async function readManifest(id: number): Promise<Manifest | null> {
     try {
         const m = JSON.parse(await fsp.readFile(path.join(dirFor(id), 'manifest.json'), 'utf8'));
         return m && m.version === 2 && GEN.test(m.gen) && m.source ? m : null;
@@ -212,7 +242,7 @@ const notResponding = () => Object.assign(new Error('the recordings folder is no
  * Reads the source file's version (sourceVersion: on the share a child of its own, bounded): a share that does not
  * answer - now, or in the run that just ended - rejects with SHARE_UNRESPONSIVE.
  */
-async function status(rec) {
+async function status(rec: RecordingRow | null | undefined): Promise<ThumbStatus> {
     if (!rec || rec.status !== 'completed' || !rec.file_path) return { state: 'unavailable' };
     const id = rec.id;
     if (pending.has(id)) return { state: 'preparing' };
@@ -229,7 +259,7 @@ async function status(rec) {
         failedAt.delete(id);
     }
     // Its source check still alive (stalled past its deadline): a run could not start, so busy rather than idle.
-    if (statAlive.get(rec.file_path) > 0) throw statBusy();
+    if (statAlive.get(rec.file_path)! > 0) throw statBusy();
     return { state: 'idle' };
 }
 
@@ -238,19 +268,19 @@ async function status(rec) {
  * post-processing (preparation, compression, break detection) runs. Asked for: not while a capture runs. Neither while
  * `maxAbandoned` stopped children are still alive.
  */
-function refusal({ automatic = false } = {}) {
+function refusal({ automatic = false }: { automatic?: boolean } = {}): string | null {
     if (abandoned.size >= tuning.maxAbandoned) return 'stuck';
     if (jobs.capturing() > 0) return 'capturing';
     if (automatic && (jobs.preparing != null || jobs.compressing != null || jobs.detecting != null)) return 'post-processing';
     return null;
 }
 
-const failure = (reason) => Object.assign(new Error(reason), { reason });
+const failure = (reason: string): ThumbError => Object.assign(new Error(reason), { reason });
 // Refused by admission (retryable: a 503 busy for the next ask, or dropped when automatic), or overtaken by a change
 // of its source: never remembered as a failure.
-const busy = (why = 'busy') => Object.assign(failure(why), { busy: true });
+const busy = (why = 'busy'): ThumbError => Object.assign(failure(why), { busy: true });
 
-const jobs_ = new Map(); // id -> its queued or running job { id, settle, automatic, completion }
+const jobs_: Map<number, Job> = new Map(); // id -> its queued or running job { id, settle, automatic, completion }
 
 /**
  * #378 (Codex round 2): a completion run (queued by processCompleted, never asked for) gives way to everything in the
@@ -260,13 +290,13 @@ const jobs_ = new Map(); // id -> its queued or running job { id, settle, automa
  * a child runs (which is then killed: not a failure, no try spent, still wanted).
  */
 let lastForeground = -Infinity;
-const yielders = new Set(); // kill functions of the children of completion runs
-function completionRefusal() {
+const yielders: Set<() => void> = new Set(); // kill functions of the children of completion runs
+function completionRefusal(): string | null {
     const why = refusal({ automatic: true });
     if (why) return why;
     if (clock() - lastForeground < tuning.quietMs) return 'playing';
     try {
-        const db = require('../db/sqlite').getDb();
+        const db = sqlite.getDb();
         if (db.prepare(`SELECT 1 FROM recordings WHERE status = 'recording' LIMIT 1`).get()) return 'recording';
         const now = Date.now();
         if (db.prepare(`SELECT 1 FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting')
@@ -275,9 +305,9 @@ function completionRefusal() {
     } catch (e) { return 'unknown'; }
     return null;
 }
-const jobRefusal = (job) => (job.completion ? completionRefusal() : refusal({ automatic: job.automatic }));
+const jobRefusal = (job: Job): string | null => (job.completion ? completionRefusal() : refusal({ automatic: job.automatic }));
 /** Playback of a recording was asked for (playback, watch, media bytes, segments): a completion run stops at once. */
-function foreground() {
+function foreground(): void {
     lastForeground = clock();
     for (const stop of [...yielders]) { try { stop(); } catch (e) { /* gone */ } }
 }
@@ -287,21 +317,21 @@ function foreground() {
  * `automatic` (playback started it) is admitted only while nothing is captured or post-processed; an ask joining it makes
  * it an asked-for one. Admission is checked again when it leaves the queue and before each child it starts.
  */
-function ensure(id, { automatic = false, completion = false } = {}) {
+function ensure(id: number, { automatic = false, completion = false }: { automatic?: boolean; completion?: boolean } = {}): Promise<boolean> {
     id = Number(id);
     if (pending.has(id)) {
         const job = jobs_.get(id);
         if (job && !automatic) { job.automatic = false; job.completion = false; } // asked for: today's rules
-        return pending.get(id);
+        return pending.get(id)!;
     }
     failedAt.delete(id);
     unanswered.delete(id);
-    if (abandoned.size >= tuning.maxAbandoned) { const p = Promise.reject(busy()); p.catch(() => {}); return p; }
-    let settle;
-    const done = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+    if (abandoned.size >= tuning.maxAbandoned) { const p = Promise.reject<boolean>(busy()); p.catch(() => {}); return p; }
+    let settle: Job['settle'] | undefined;
+    const done = new Promise<boolean>((resolve, reject) => { settle = { resolve, reject }; });
     done.catch(() => {}); // a caller that does not wait never sees an unhandled rejection
     pending.set(id, done);
-    const job = { id, settle, automatic, completion: automatic && completion };
+    const job: Job = { id, settle: settle!, automatic, completion: automatic && completion };
     jobs_.set(id, job);
     queue.push(job);
     pump();
@@ -315,7 +345,7 @@ function pump() {
         for (const { id, settle } of queue.splice(0)) { pending.delete(id); jobs_.delete(id); settle.reject(busy()); }
         return;
     }
-    const job = queue.shift();
+    const job = queue.shift()!;
     const { id, settle } = job;
     const why = jobRefusal(job);
     if (why) {
@@ -356,30 +386,30 @@ function pump() {
  * afterwards (a compression asked for later) is made again once, on the next ask or play, by the version check.
  * Never throws.
  */
-const seenCapturing = new Set(); // ids a tick saw recording
-const wanted = new Map();        // id -> { tries: admitted runs, notBefore: ms }
+const seenCapturing: Set<number> = new Set(); // ids a tick saw recording
+const wanted: Map<number, { tries: number; notBefore: number; unconfirmed?: number }> = new Map();        // id -> { tries: admitted runs, notBefore: ms }
 /** Post-processing of its own still to come for `rec`, so a run now would read a file about to be replaced or moved. */
-function ownWorkAhead(rec, { detectionOn, prepareOn }) {
+function ownWorkAhead(rec: RecordingRow, { detectionOn, prepareOn }: { detectionOn: boolean; prepareOn: boolean }): boolean {
     if (rec.segment_state === 'moving' || rec.segment_state === 'finishing') return true; // not in its final place yet
     if (rec.ad_detect_status === 'running' || jobs.detecting === rec.id) return true;
     // Pending only counts when the queue will run it: detection is off by default, and a segmented completion marks
     // every recording pending (a manual run that is running is admission's to wait for).
     if (rec.ad_detect_status === 'pending' && detectionOn) return true;
-    if (['pending', 'running'].includes(rec.compress_status)) return true;
+    if (['pending', 'running'].includes(rec.compress_status!)) return true;
     if (rec.native_status === 'preparing' || jobs.preparing === rec.id) return true;
     if (rec.native_status === 'pending' && prepareOn) return true;
     return false;
 }
 let scanning = false;
-async function processCompleted() {
+async function processCompleted(): Promise<number | null> {
     if (scanning) return null;
     scanning = true;
     try {
-        const db = require('../db/sqlite').getDb();
-        for (const { id } of db.prepare(`SELECT id FROM recordings WHERE status = 'recording'`).all()) seenCapturing.add(id);
+        const db = sqlite.getDb();
+        for (const { id } of db.prepare(`SELECT id FROM recordings WHERE status = 'recording'`).all() as { id: number }[]) seenCapturing.add(id);
         if (seenCapturing.size > 0) {
             const ids = [...seenCapturing];
-            const rows = db.prepare(`SELECT id, status, file_path FROM recordings WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+            const rows = db.prepare(`SELECT id, status, file_path FROM recordings WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as Pick<RecordingRow, 'id' | 'status' | 'file_path'>[];
             const byId = new Map(rows.map(r => [r.id, r]));
             for (const id of ids) {
                 const r = byId.get(id);
@@ -389,7 +419,7 @@ async function processCompleted() {
             }
         }
         if (wanted.size === 0 || running !== null || queue.length > 0 || completionRefusal()) return null;
-        const settings = await require('../db').settings.get();
+        const settings = await dbModule.settings.get();
         const ctx = { detectionOn: settings?.adDetectionEnabled === true, prepareOn: media.isPrepareQueueOn() };
         const now = clock();
         let looked = 0;
@@ -398,7 +428,7 @@ async function processCompleted() {
             // Looked at last next time, so one that keeps waiting does not hide the others.
             wanted.delete(id); wanted.set(id, w);
             if (pending.has(id) || now < w.notBefore) continue;
-            const rec = db.prepare(`SELECT * FROM recordings WHERE id = ?`).get(id);
+            const rec = db.prepare(`SELECT * FROM recordings WHERE id = ?`).get(id) as RecordingRow | undefined;
             if (!rec || rec.status !== 'completed' || !rec.file_path || w.tries >= tuning.maxAutoTries) { wanted.delete(id); continue; }
             if (ownWorkAhead(rec, ctx)) continue;
             // A minute after it ended: the post-processing queues (same tick) claim it first, and a recording that
@@ -425,7 +455,7 @@ async function processCompleted() {
             return id;
         }
     } catch (err) {
-        console.warn(`[Thumbs] Could not look for finished recordings (${err.code || 'error'})`);
+        console.warn(`[Thumbs] Could not look for finished recordings (${(err as ShareError).code || 'error'})`);
     } finally {
         scanning = false;
     }
@@ -436,7 +466,7 @@ async function processCompleted() {
  * Playback was resolved: start a run `autoDelayMs` later (the first pictures of playback are not contended), unless a
  * capture or post-processing is running then (the next ask for the manifest starts it). Never throws.
  */
-function kick(rec) {
+function kick(rec: RecordingRow | null | undefined): void {
     if (!rec || rec.status !== 'completed') return;
     const id = Number(rec.id);
     if (kicks.has(id) || pending.has(id)) return;
@@ -446,16 +476,16 @@ function kick(rec) {
         let now;
         try { now = recordingsDb.getById(id); } catch (e) { return; }
         status(now).then((s) => { if (s.state === 'idle' && !refusal({ automatic: true })) ensure(id, { automatic: true }); })
-            .catch((err) => console.warn(`[Thumbs] #${id}: could not check the preview pictures (${err.code || 'error'})`));
+            .catch((err: ShareError) => console.warn(`[Thumbs] #${id}: could not check the preview pictures (${err.code || 'error'})`));
     }, tuning.autoDelayMs);
     timer.unref?.();
     kicks.set(id, timer);
 }
 
 /** Remove `dir`; true only when it is gone. */
-async function removeDir(dir) {
+async function removeDir(dir: string): Promise<boolean> {
     try { await deps.rm(dir); } catch (e) { /* counted as not removed */ }
-    try { await fsp.access(dir); return false; } catch (e) { return e.code === 'ENOENT'; }
+    try { await fsp.access(dir); return false; } catch (e) { return (e as ShareError).code === 'ENOENT'; }
 }
 
 /**
@@ -463,32 +493,32 @@ async function removeDir(dir) {
  * past `timeoutMs`, or when `check()` names a reason. A child still alive `killGraceMs` after SIGKILL rejects with
  * { abandoned: true, exited }: the caller keeps what the child writes into until `exited` resolves.
  */
-function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job, spawn = deps.spawn, onExit = null, sourceCheck = false }) {
+function runChild(cmd: string, args: string[], { signal, timeoutMs, onStdout, onStderr, check, job, spawn = deps.spawn, onExit = null, sourceCheck = false }: ChildOptions): Promise<number | null> {
     return new Promise((resolve, reject) => {
-        const none = (err) => { if (onExit) onExit(); reject(err); }; // no child was started
+        const none = (err: Error): void => { if (onExit) onExit(); reject(err); }; // no child was started
         if (signal.aborted) return none(failure('stopped'));
         // Admission once more, right before the child: a capture may have begun while the run read its source.
         const refused = job ? jobRefusal(job) : null;
         if (refused) return none(busy(refused));
-        let proc;
+        let proc: ChildProcess;
         try { proc = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return none(failure('spawn')); }
         // Drained; only what the caller counts is kept: ffmpeg's text names the file.
         proc.stdout?.on('data', (d) => { if (onStdout) onStdout(d); });
         proc.stderr?.on('data', (d) => { if (onStderr) onStderr(d); });
-        let why = null, settled = false, gone = false, errored = false, grace = null, watch = null, yieldWatch = null;
+        let why: string | null = null, settled = false, gone = false, errored = false, grace: NodeJS.Timeout | null = null, watch: NodeJS.Timeout | null = null, yieldWatch: NodeJS.Timeout | null = null;
         // Stopped to give way (a completion run): retryable, never a failure.
-        const stopped = (reason) => (reason === 'yield' ? busy('yield') : failure(reason));
-        let markExited;
-        const exited = new Promise((r) => { markExited = r; });
-        const finish = (fn) => {
+        const stopped = (reason: string): ThumbError => (reason === 'yield' ? busy('yield') : failure(reason));
+        let markExited: () => void;
+        const exited = new Promise<void>((r) => { markExited = r; });
+        const finish = (fn: () => void): void => {
             if (settled) return;
             settled = true;
-            clearTimeout(timer); clearTimeout(grace); clearInterval(watch); clearInterval(yieldWatch);
+            clearTimeout(timer); clearTimeout(grace!); clearInterval(watch!); clearInterval(yieldWatch!);
             yielders.delete(yieldNow);
             signal.removeEventListener('abort', onAbort);
             fn();
         };
-        const onGone = (code) => {
+        const onGone = (code: number | null): void => {
             if (gone) return;
             gone = true;
             if (abandoned.delete(proc)) setImmediate(pump);
@@ -500,7 +530,7 @@ function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job
                 resolve(code);
             });
         };
-        const kill = (reason) => {
+        const kill = (reason: string): void => {
             if (why) return;
             why = reason;
             try { proc.kill('SIGKILL'); } catch (e) { /* gone */ }
@@ -508,7 +538,7 @@ function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job
                 if (gone) return;
                 if (!sourceCheck) abandoned.add(proc); // a source check counts under its own limits (statAlive, maxStatChildren)
                 console.warn(`[Thumbs] A preview run did not end ${Math.round(tuning.killGraceMs / 1000)} s after it was stopped (${why}); it is left to end (${abandoned.size} such)`);
-                finish(() => reject(Object.assign(stopped(why), { abandoned: true, exited })));
+                finish(() => reject(Object.assign(stopped(why!), { abandoned: true, exited })));
             }, tuning.killGraceMs);
             grace.unref?.();
         };
@@ -539,9 +569,9 @@ function runChild(cmd, args, { signal, timeoutMs, onStdout, onStderr, check, job
 }
 
 /** The duration of `file` in seconds (ffprobe, with a deadline), or null. */
-async function probeDuration(file, signal, job) {
+async function probeDuration(file: string, signal: AbortSignal, job: Job): Promise<number | null> {
     let out = '';
-    const code = await runChild(media.tools.ffprobePath, ['-v', 'error', '-show_entries', 'format=duration',
+    const code: number | null = await runChild(media.tools.ffprobePath, ['-v', 'error', '-show_entries', 'format=duration',
         '-of', 'default=noprint_wrappers=1:nokey=1', file], {
         signal, job, timeoutMs: tuning.probeTimeoutMs, onStdout: (d) => { if (out.length < 256) out += d; }
     });
@@ -553,9 +583,9 @@ async function probeDuration(file, signal, job) {
 function pictureCounter() {
     let count = 0, rest = '';
     return {
-        feed: (chunk) => {
+        feed: (chunk: Buffer | string): void => {
             const lines = (rest + chunk).split('\n');
-            rest = lines.pop().slice(-4096);
+            rest = lines.pop()!.slice(-4096);
             for (const line of lines) if (/\[Parsed_showinfo_\d+ @ [^\]]*\]\s+n:\s*\d+\s/.test(line)) count++;
         },
         count: () => count
@@ -563,10 +593,10 @@ function pictureCounter() {
 }
 
 /** One run for recording `id`: true when sheets were published, false when the recording went meanwhile. */
-function generate(id, job = { automatic: false }) {
+function generate(id: number, job: Job = { automatic: false } as Job): Promise<boolean> {
     return owners.write(id, async (signal) => {
         if (signal.aborted) return false;
-        const rec = recordingsDb.getById(id);
+        const rec: RecordingRow | undefined | null = recordingsDb.getById(id);
         if (!rec || rec.status !== 'completed' || !rec.file_path) throw failure('not finished');
         // A completion run's checks give way as its children do; an asked-for run's are not admission's (as before).
         const checkAs = job.completion ? job : null;
@@ -579,11 +609,11 @@ function generate(id, job = { automatic: false }) {
         let durationSec = Number(rec.duration_sec) > 0 ? Number(rec.duration_sec) : null;
         if (!durationSec) durationSec = await probeDuration(rec.file_path, signal, job);
         if (signal.aborted) return false;
-        if (!(durationSec > 0)) throw failure('no duration');
-        const intervalSec = intervalFor(durationSec);
+        if (!(durationSec! > 0)) throw failure('no duration');
+        const intervalSec = intervalFor(durationSec!);
         // Room for the most it can write, made before it starts.
         // The encoder stops at maxSheets (-frames:v), however long the file really is, so the reserve bounds its output.
-        const maxSheets = sheetsFor(durationSec, intervalSec);
+        const maxSheets = sheetsFor(durationSec!, intervalSec);
         const estimate = maxSheets * tuning.sheetMaxBytes;
         if (estimate > maxBytes()) throw failure('over budget');
         // Admission before any room is made: a capture begun while the source was read removes no cached previews.
@@ -602,10 +632,10 @@ function generate(id, job = { automatic: false }) {
         let stillOwned = false; // an abandoned child still writes into it
         try {
             await fsp.mkdir(partial);
-            const timeoutMs = Math.max(tuning.minTimeoutMs, durationSec * tuning.timeoutPerSec);
+            const timeoutMs = Math.max(tuning.minTimeoutMs, durationSec! * tuning.timeoutPerSec);
             const pictures = pictureCounter();
             job.admitted = true; // past every admission check: this run counts toward a completion's tries
-            const code = await runChild(media.tools.ffmpegPath, ffmpegArgs(rec.file_path, partial, intervalSec, gen, maxSheets), {
+            const code: number | null = await runChild(media.tools.ffmpegPath, ffmpegArgs(rec.file_path, partial, intervalSec, gen, maxSheets), {
                 signal, job, timeoutMs, onStderr: pictures.feed, check: async () => ((await dirBytes(partial)) > estimate ? 'too big' : null)
             });
             if (code !== 0) throw failure(`ffmpeg exit ${code}`);
@@ -656,9 +686,9 @@ function generate(id, job = { automatic: false }) {
             if (moved) removeDir(replaced);
             lastTouch.set(id, clock());
         } catch (err) {
-            if (err.abandoned) {
+            if ((err as ThumbError).abandoned) {
                 stillOwned = true;
-                err.exited.then(() => removeDir(partial)).finally(() => { livePartials.delete(partial); });
+                (err as ThumbError).exited!.then(() => removeDir(partial)).finally(() => { livePartials.delete(partial); });
             } else await removeDir(partial);
             if (signal.aborted) return false; // stopped by a deletion: not a failure
             throw err;
@@ -670,8 +700,8 @@ function generate(id, job = { automatic: false }) {
     });
 }
 
-async function dirBytes(dir) {
-    let total = 0, names;
+async function dirBytes(dir: string): Promise<number> {
+    let total = 0, names: string[];
     try { names = await fsp.readdir(dir); } catch (e) { return 0; }
     for (const name of names) {
         try { total += (await fsp.stat(path.join(dir, name))).size; } catch (e) { /* gone */ }
@@ -685,11 +715,11 @@ async function dirBytes(dir) {
  * folder (about to be replaced) are not counted. `keepId`'s folder stays only while it fits with `reserve`. Only a
  * removal that took counts as room made. Returns { removed, fits }.
  */
-async function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip = null, gate = null } = {}) {
+async function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip = null, gate = null }: BudgetOptions = {}): Promise<{ removed: number; fits: boolean; refused?: string }> {
     const limit = maxBytes();
-    let names;
+    let names: string[];
     try { names = await fsp.readdir(root()); } catch (e) { return { removed: 0, fits: reserve <= limit }; }
-    const dirs = [];
+    const dirs: { id: number; dir: string; used: number; bytes: number }[] = [];
     let total = 0;
     for (const name of names) {
         const dir = path.join(root(), name);
@@ -704,13 +734,13 @@ async function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip
         total += bytes;
     }
     const keep = dirs.find(d => keepId !== null && d.id === Number(keepId));
-    const keepFits = Boolean(keep) && keep.bytes + reserve <= limit;
+    const keepFits = Boolean(keep) && keep!.bytes + reserve <= limit;
     let removed = 0, failed = 0;
     for (const d of dirs.sort((a, b) => a.used - b.used)) {
         if (total + reserve <= limit) break;
         if (keepFits && d === keep) continue;
         // A completion run that lost admission meanwhile removes nothing more (checked before each removal).
-        const why = gate ? gate() : null;
+        const why: string | null = gate ? gate() : null;
         if (why) return { removed, fits: false, refused: why };
         if (await removeDir(d.dir)) { total -= d.bytes; removed++; lastTouch.delete(d.id); } else failed++;
     }
@@ -720,7 +750,7 @@ async function enforceBudget({ keepId = null, reserve = 0, ignoreId = null, skip
 }
 
 /** The manifest was read for playing: its mtime is the folder's last use, at most once an hour. */
-function touch(id) {
+function touch(id: number): void {
     const now = clock();
     const last = lastTouch.get(id);
     if (last !== undefined && now - last < TOUCH_EVERY_MS) return;
@@ -730,14 +760,14 @@ function touch(id) {
 }
 
 /** The path sheet `n` of generation `gen` has when that is the ready manifest's generation, else null (not checked on disk). */
-function sheetPath(id, manifest, gen, n) {
+function sheetPath(id: number, manifest: Manifest | null, gen: string, n: number): string | null {
     if (!manifest || manifest.gen !== gen || !Number.isInteger(n) || n < 0 || n >= manifest.sheets) return null;
     return path.join(dirFor(id), sheetName(gen, n));
 }
 
 /** Partials no run is writing, and the folders of recordings that are gone or not completed. Appdata only. */
-async function sweepOnce() {
-    let names;
+async function sweepOnce(): Promise<number> {
+    let names: string[];
     try { names = await fsp.readdir(root()); } catch (e) { return 0; }
     let removed = 0;
     for (const name of names) {
@@ -758,16 +788,16 @@ async function sweepOnce() {
     if (removed) console.log(`[Thumbs] Swept ${removed} preview folder(s) left over`);
     return removed;
 }
-function sweep() { return sweepOnce().catch(() => 0); }
+function sweep(): Promise<number> { return sweepOnce().catch(() => 0); }
 
 /** At start: what a crash left, then the folders brought down to the budget (a lowered PIGTV_THUMBS_MAX_MB too). */
-async function reconcile() {
+async function reconcile(): Promise<void> {
     await sweep();
     try { await enforceBudget(); } catch (e) { /* next run */ }
 }
 
 /** Recording `id` is being deleted (after its writers have stopped): its thumbnails go. Never throws. */
-async function remove(id) {
+async function remove(id: number): Promise<void> {
     try {
         id = Number(id);
         lastTouch.delete(id); failedAt.delete(id); unanswered.delete(id);
@@ -784,8 +814,9 @@ function _reset() {
     kicks.clear();
 }
 
-module.exports = {
-    status, ensure, kick, processCompleted, foreground, refusal, completionRefusal, touch, sheetPath, sweep, reconcile, remove, enforceBudget, intervalFor, thumbsFor, sheetsFor,
-    ffmpegArgs, dirFor, root, tuning, _setRoot, _setClock, _setSpawn, _setVersion, _setStatSpawn, _setRemover, _defaultVersion: DEFAULT_DEPS.version, _reset,
-    WIDTH, HEIGHT, COLUMNS, ROWS, GEN
+export const _defaultVersion = DEFAULT_DEPS.version;
+export {
+    status, ensure, kick, processCompleted, foreground, refusal, completionRefusal, touch, sheetPath, sweep, reconcile, remove,
+    enforceBudget, intervalFor, thumbsFor, sheetsFor, ffmpegArgs, dirFor, root, tuning, _setRoot, _setClock, _setSpawn,
+    _setVersion, _setStatSpawn, _setRemover, _reset, WIDTH, HEIGHT, COLUMNS, ROWS, GEN
 };

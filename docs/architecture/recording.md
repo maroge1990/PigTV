@@ -8,10 +8,10 @@ C-M and C-N in [`../CLIENT-CONTRACT.md`](../CLIENT-CONTRACT.md). What a user not
 
 ## Recordings
 
-**Recordings** (`recordingEngine.js`: scheduling, starting parts and what their exit means; `recordingRoute.js`: which provider and
-connection a recording uses; `recordingCapture.js`: a running part's stall watch, fast-read check and stop; `recordingStartup.js`:
-what a restart does, wired by the engine, never requiring it; `recordingMedia.js`: probes, MP4 remux, native playback,
-preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js`: which recording each job is on)
+**Recordings** (`recordingEngine.mts`: scheduling, starting parts and what their exit means; `recordingRoute.mts`: which provider and
+connection a recording uses; `recordingCapture.mts`: a running part's stall watch, fast-read check and stop; `recordingStartup.mts`:
+what a restart does, wired by the engine, never requiring it; `recordingMedia.mts`: probes, MP4 remux, native playback,
+preparation; `recordingPost.mts`: compression, break detection; `recordingJobs.mts`: which recording each job is on)
 - `scheduled → waiting → recording → …`, where `waiting` = due but held back, by a viewer on the provider's stream or (0324,
   #12) by the recording slot (`error` "Another recording is using the recording slot."; missed with its own text) (listed,
   cancellable, duplicate-checked).
@@ -48,14 +48,14 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   with no log line at all. A missed/failed schedule also stays listed for 7 days via
   `GET /api/recordings/scheduled?include=recent` (flag `scheduleHistory`) - the plain route is unchanged - shown on the web
   Recordings page ("Recent problems") and the Status page.
-- **The recordings folder is health-checked, not just space-checked** (0157, `services/recordingsFolder.js`,
+- **The recordings folder is health-checked, not just space-checked** (0157, `services/recordingsFolder.mts`,
   `checkRecordingsFolder()`): missing, not writable, a filesystem under 1 GB total (an unmounted network share or a stale
   Docker bind reads back this way, not as "missing" - what live testing actually hit), or free space below the configured
   minimum. Checked at startup and every 15 minutes (`recordingEngine.getFolderHealth()`, on `/api/status`, a warning banner
   on the web Status page); a warning is logged only on a state change.
 - **A hung share cannot freeze the server** (0327, #8). The share is a network mount; a hung SMB server blocks a
   synchronous call (and fills libuv's thread pool for an asynchronous one), which froze every stream. File calls on it go
-  to one helper process (`shareFs.js`, `shareFsWorker.js`) with a 5 s deadline; a miss kills the helper, a new one starts
+  to one helper process (`shareFs.mts`, `shareFsWorker.mts`) with a 5 s deadline; a miss kills the helper, a new one starts
   on the next call, and the folder reads `unresponsive` ("The recordings folder is not responding"). Killed helpers that
   have not exited (stuck in the kernel) are counted; with two, calls fail at once without forking more (0328, #142).
   Through it: the folder health check and the start pre-flight (`checkRecordingsFolderAsync`), `getRecordingsRoot`, a
@@ -81,7 +81,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   that adopts a file found on the share as a kept original (`shareFs.sameBytes`) runs the same way. Playing or
   downloading a recording on the share (`/stream`, `media.mp4`, `/download`; #318): the first check is bounded (503 when
   the share does not answer), and the bytes of each request are read by a child process of their own
-  (`recordingReader.js` spawns `recordingReaderChild.js` with the file and the range; it writes them to stdout, piped to
+  (`recordingReader.mts` spawns `recordingReaderChild.mts` with the file and the range; it writes them to stdout, piped to
   the response), never on the server's thread pool. The child is killed when the response closes or finishes, and when
   it sends nothing for 20 s while the client is ready for more (`stallMs`; a player that stops reading is not a stall):
   the response is then cut, or answered 503 if nothing was sent. At most 8 readers exist at once, killed ones that have
@@ -89,7 +89,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   as `res.download` answered it); a file in appdata is read in-process. One finish or move per recording at a time. That remux's stall watchdog reads the file's size
   through it too, one check at a time; compression and preparation still read it in-process. `getRecordingsRoot()` only creates the final folder
   when its parent already exists. Settings → Recording → Storage refuses an unusable `recordingsPath` with 400 instead of
-  saving it silently (`services/recordingsFolder.js` `validateRecordingsPathSetting()`).
+  saving it silently (`services/recordingsFolder.mts` `validateRecordingsPathSetting()`).
 - **An unanswered "give up the stream" prompt no longer blocks a recording forever** (0158): if a due recording finds a
   live viewer on the provider's only stream, it still asks once (`streamCoordinator.js` `requestForRecording` /
   `pendingPrompt`), but takes the stream if nobody answers within `recordingPromptTimeoutMin`
@@ -100,7 +100,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
 
 ## Segmented recordings
 
-- **Segmented recordings** (R3, 0218, `recordingSegments.js`; `segmentedRecordings`, **always on since 0494** (D-48):
+- **Segmented recordings** (R3, 0218, `recordingSegments.mts`; `segmentedRecordings`, **always on since 0494** (D-48):
   no switch: writes of it are ignored and a stored value never counts; contract C-L). Every recording is captured this
   way; recordings made by the older part-based path (one `.ts` per part, "Part N" in the list) still play, list and
   delete, and one of them left in progress is finished at the next start. A new recording is captured into `/app/data/recordings-work/rec-<id>/e<n>/` as
@@ -168,7 +168,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
   strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one. An MP4 moved from
   appdata to the share is another file with another ETag: a download resumed across the move starts again.
 
-- **Rules** (R5, 0219, `recordingRules.js`, tables `recording_rules`, `recording_rule_hits`; C-M): `sport` = a follow
+- **Rules** (R5, 0219, `recordingRules.mts`, tables `recording_rules`, `recording_rule_hits`; C-M): `sport` = a follow
   keyword over Sport's events (never replays) on the best channel; `series` = a title on one channel (7 days, optionally new
   episodes only). De-duplicated by identity (event id; episode number/subtitle, kept at ingest in `epg_programs.data` as
   `{sub, ep}`; else channel + quarter hour), by any schedule of the same programme within 15 min (any channel for sport),
@@ -209,7 +209,7 @@ preparation; `recordingPost.js`: compression, break detection; `recordingJobs.js
 
 ## Thumbnails
 
-- **Scrubbing previews** (#378, `recordingThumbs.js`; contract `recordingThumbnails`): a finished recording's sprite
+- **Scrubbing previews** (#378, `recordingThumbs.mts`; contract `recordingThumbnails`): a finished recording's sprite
   sheets, made by one ffmpeg run over its key frames only (`-skip_frame nokey`, 2 decoder threads; `-filter_threads 1`
   and `-threads 1` for the encoder; the code base has no priority helper, so it runs at normal priority): one 320x180
   picture every `I = max(10, ceil(duration / 599))` s (slots 0..floor(duration / I): at most 600, 6 sheets), tiled 10x10

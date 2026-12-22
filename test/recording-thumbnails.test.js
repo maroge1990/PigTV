@@ -19,14 +19,14 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 delete process.env.PIGTV_THUMBS_MAX_MB;
 
 const load = p => require(path.join(sandbox, 'server', p));
-const engine = load('services/recordingEngine');
-const media = load('services/recordingMedia');
-const jobs = load('services/recordingJobs');
-const thumbs = load('services/recordingThumbs');
+const engine = load('services/recordingEngine.mts');
+const media = load('services/recordingMedia.mts');
+const jobs = load('services/recordingJobs.mts').jobs;
+const thumbs = load('services/recordingThumbs.mts');
 const auth = load('auth');
 const db = load('db');
 const sqlite = load('db/sqlite');
-const { recordings, initSchema } = load('db/recordingsDb');
+const { recordings, initSchema } = load('db/recordingsDb.mts');
 initSchema();
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
@@ -103,7 +103,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/recordings', load('routes/recordings'));
+    app.use('/api/recordings', load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -1051,7 +1051,7 @@ test('completion runs: a tick looks at a bounded number of wanted recordings, wa
 
 test('completion runs: a minute after the recording ended, never beside a recording in progress or a schedule due soon', async () => {
     thumbs.tuning.settleMs = TUNING.settleMs;
-    const { scheduled } = load('db/recordingsDb');
+    const { scheduled } = load('db/recordingsDb.mts');
     const r = await wantedRecording();
     assert.equal(await thumbs.processCompleted(), null, 'not straight after it ended');
     sqlite.getDb().prepare('UPDATE recordings SET ended_at = ? WHERE id = ?').run(Date.now() - TUNING.settleMs - 1000, r.id);
@@ -1116,7 +1116,7 @@ test('completion runs: any playback request kills a running completion ffmpeg at
 });
 
 test('completion runs: admission is checked again after the source is read: a schedule due meanwhile starts no ffmpeg', async () => {
-    const { scheduled } = load('db/recordingsDb');
+    const { scheduled } = load('db/recordingsDb.mts');
     let s = null;
     thumbs._setVersion(async () => {
         const now = Date.now();

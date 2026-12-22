@@ -22,7 +22,7 @@ before(async () => {
     const auth = load('auth'), db = load('db');
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
-    load('db/recordingsDb').initSchema();
+    load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
     app.use('/api/info', load('routes/info'));
     app.use('/api/sports', load('routes/sports.mts').default);
@@ -330,7 +330,7 @@ test('Codex high: a recording linked to its game only through its schedule count
     clearRecordings();
     const sched = insertSchedule({ gameId: id(3) });
     insertRecording({ startedAt: NOW - 20 * DAY, scheduledId: sched });
-    const scheduled = load('db/recordingsDb').scheduled;
+    const scheduled = load('db/recordingsDb.mts').scheduled;
     const gameIds = scheduled.gameIds;
     scheduled.gameIds = () => { throw new Error('database is locked'); };
     try {

@@ -18,6 +18,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.env.PIGTV_SPORT_FIXTURES = '0'; // no ESPN: rosters come from the kept table only
 process.chdir(sandbox);
 
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true);
 const db = load('db');
@@ -27,7 +28,7 @@ const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
 const teamIds = load('services/sportTeamIds.mts');
-const { scheduled, initSchema } = load('db/recordingsDb');
+const { scheduled, initSchema } = load('db/recordingsDb.mts');
 
 const H = 60 * 60 * 1000;
 const NOW = Date.now();
@@ -98,7 +99,7 @@ before(async () => {
     sportsEvents.reset();
     const app = express();
     app.use(express.json());
-    app.use('/api/recordings', auth.streamAuth, load('routes/recordings'));
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
     app.use('/api/sports', auth.streamAuth, load('routes/sports.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -124,7 +125,7 @@ function oldRules() {
 }
 
 test('GOLDEN: the migration adds ids and books exactly the same games for every fixture (similar names, an unmatched name)', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const ids = oldRules();
     clearBookings();
     await rules.evaluate({ fresh: true });
@@ -180,7 +181,7 @@ test('migration: idempotent, names untouched, follows gain teamIds beside their 
 });
 
 test('a team rule with an espnId books that team only: the A-League Sydney FC, never the A-League Women one (old code: both)', async () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     sqlite.getDb().prepare('DELETE FROM recording_rules').run();
     clearBookings();
     const bad = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Sydney FC', sport: 'Football', espnId: '11001' });
@@ -210,7 +211,7 @@ test('a team rule with an espnId books that team only: the A-League Sydney FC, n
 });
 
 test('teamMatcher: by id (a side without one falls back to its name); without an id by name, as before', () => {
-    const { teamMatcher } = load('services/recordingRules');
+    const { teamMatcher } = load('services/recordingRules.mts');
     const byId = teamMatcher({ match: 'Sydney FC', espn_id: '11001', espn_source: 'chosen' });
     assert.equal(byId({ name: 'Sydney FC', aliases: [] }, { id: 'espn:soccer/aus.1:5' }), true, 'a side with no id: by name');
     assert.equal(byId(SYDW, { id: 'espn:soccer/aus.w.1:6' }), false, 'the other Sydney FC, in an ESPN game');
@@ -337,10 +338,10 @@ test('Codex R2 high: an inferred id never narrows a rule: it still books by name
     await teamIds.migrate({ db: d, log: () => {} });
     const r = d.prepare('SELECT * FROM recording_rules WHERE match = ?').get('Man United');
     assert.deepEqual([r.espn_id, r.espn_source], ['360', 'migrated'], 'kept for the apps');
-    const { teamMatcher } = load('services/recordingRules');
+    const { teamMatcher } = load('services/recordingRules.mts');
     assert.equal(teamMatcher(r)({ id: '999', name: 'Man United', aliases: [] }, { id: 'espn:soccer/eng.1:77' }), true,
         'a side of the name under another id is still the rule\'s (an unseen team of the name, a league added later)');
-    assert.equal(load('services/recordingRules').get(r.id).espnId, null, 'an inferred id is the server\'s only: the rule books by name');
+    assert.equal(load('services/recordingRules.mts').get(r.id).espnId, null, 'an inferred id is the server\'s only: the rule books by name');
     // the migration leaves off an id another rule of the sport already has
     oldRules();
     d.prepare(`INSERT INTO recording_rules (kind, match, enabled, created_by, created_at, sport, espn_id, espn_league, espn_source)
@@ -424,7 +425,7 @@ test('1094 fix check: a refused create leaves another account\'s id as it was; a
 
 test('a team rule whose maker follows none of its sport\'s competitions books nothing; following one again resumes it (old code: every competition)', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     d.prepare('DELETE FROM recording_rules').run();
     clearBookings();
     d.prepare('DELETE FROM sport_follows').run();
@@ -445,7 +446,7 @@ test('a team rule whose maker follows none of its sport\'s competitions books no
 
 test('a rule switched off while its evaluation awaited the guide makes no schedule', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     d.prepare('DELETE FROM recording_rules').run();
     clearBookings();
     prefs.setFollows(user.id, { sports: [FOLLOW] });
@@ -469,7 +470,7 @@ test('a rule switched off while its evaluation awaited the guide makes no schedu
 
 test('1097 fix check: a one-game request books its game for an account that follows none of the sport (old 1097: nothing)', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     d.prepare('DELETE FROM recording_rules').run();
     clearBookings();
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Collingwood'] }] });
@@ -483,7 +484,7 @@ test('1097 fix check: a one-game request books its game for an account that foll
 
 test('1097 fix check: a pass that awaited the guide while its maker stopped the sport books nothing; one league off, none of it', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const real = sportsEvents.stubs.eventsFor;
     const run = async (id, follows) => {
         sportsEvents.reset();
@@ -512,7 +513,7 @@ test('1097 fix check: a pass that awaited the guide while its maker stopped the 
 
 test('1097 fix check: a rule switched off mid-pass keeps its booking when the guide moved the game to another channel', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     d.prepare('DELETE FROM recording_rules').run();
     clearBookings();
     prefs.setFollows(user.id, { sports: [FOLLOW] });
@@ -538,7 +539,7 @@ test('1097 fix check: a rule switched off mid-pass keeps its booking when the gu
 
 test('1097 fix check: another account\'s team rule that books nothing becomes the asker\'s when the asker follows the sport', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     d.prepare('DELETE FROM recording_rules').run();
     clearBookings();
     const other = await db.users.create({ username: `away-${Date.now()}`, role: 'user' });
@@ -561,7 +562,7 @@ test('1097 fix check: another account\'s team rule that books nothing becomes th
 
 test('Apple fix check: Record on for a team adopts the asker\'s switched-off name rule and turns it on (old: stayed off)', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     d.prepare('DELETE FROM recording_rules').run();
     clearBookings();
     prefs.setFollows(user.id, { sports: [FOLLOW] });
@@ -576,7 +577,7 @@ test('Apple fix check: Record on for a team adopts the asker\'s switched-off nam
 // ---- Independent review and the 1098 fix check ------------------------------------------------------------------------
 
 test('review high: basketball ids are per league (NBA 5 Cavaliers, WNBA 5 Fever); soccer ids span competitions', () => {
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     const cavs = side('5', 'Cleveland Cavaliers', 'Cavaliers'), fever = side('5', 'Indiana Fever', 'Fever'), bulls = side('4', 'Chicago Bulls', 'Bulls');
     const nba = game('espn:basketball/nba:1', 'NBA', NOW, cavs, bulls), wnba = game('espn:basketball/wnba:2', 'WNBA', NOW, fever, side('3', 'Dallas Wings', 'Wings'));
     const m = rules.teamMatcher({ match: 'Cleveland Cavaliers', espn_id: '5', espn_source: 'chosen', sport: 'Basketball', espn_league: 'NBA' });
@@ -588,7 +589,7 @@ test('review high: basketball ids are per league (NBA 5 Cavaliers, WNBA 5 Fever)
 
 test('review high: a Fever rule is its own rule beside a Cavaliers rule of the same number', () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     d.prepare('DELETE FROM recording_rules').run();
     prefs.setFollows(user.id, { sports: [FOLLOW, { sport: 'Basketball', leagues: ['NBA', 'WNBA'], teams: ['Cleveland Cavaliers', 'Indiana Fever'] }] });
     const a = rules.create({ kind: 'team', match: 'Cleveland Cavaliers', sport: 'Basketball', espnId: '5', league: 'NBA' }, user.id);
@@ -601,7 +602,7 @@ test('review high: a Fever rule is its own rule beside a Cavaliers rule of the s
 
 test('review medium: a team rule says when it books nothing (its maker follows none of its sport)', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     d.prepare('DELETE FROM recording_rules').run();
     const other = await db.users.create({ username: `dormant-${Date.now()}`, role: 'user' });
     prefs.setFollows(other.id, { sports: [{ sport: 'Tennis', leagues: ['ATP'], teams: [] }] });
@@ -614,7 +615,7 @@ test('review medium: a team rule says when it books nothing (its maker follows n
 
 test('1098 fix check: a rule handed to another account mid-pass books nothing that pass; a dormant disabled rule taken over is on', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
+    const rules = load('services/recordingRules.mts');
     d.prepare('DELETE FROM recording_rules').run();
     clearBookings();
     prefs.setFollows(user.id, { sports: [FOLLOW] });
@@ -644,8 +645,8 @@ test('1098 fix check: a rule handed to another account mid-pass books nothing th
 
 test('1099 + 1100 fix checks: a rule handed over while the engine writes books nothing and leaves a viewer\'s recording; rules answer espnLeague', async () => {
     const d = sqlite.getDb();
-    const rules = load('services/recordingRules');
-    const engine = load('services/recordingEngine');
+    const rules = load('services/recordingRules.mts');
+    const engine = load('services/recordingEngine.mts');
     d.prepare('DELETE FROM recording_rules').run();
     clearBookings();
     prefs.setFollows(user.id, { sports: [FOLLOW] });
@@ -660,12 +661,12 @@ test('1099 + 1100 fix checks: a rule handed over while the engine writes books n
         programStart: ep.start_time, programEnd: ep.end_time, createdBy: user.id });
     const real = engine.scheduleFromProgram;
     let moved = false;
-    engine.scheduleFromProgram = async (args) => real.call(engine, { ...args, guard: () => {
+    replaceExport(engine, 'scheduleFromProgram', async (args) => real.call(engine, { ...args, guard: () => {
         if (!moved) { moved = true; d.prepare('UPDATE recording_rules SET created_by = ? WHERE id = ?').run(other.id, id); } // during the settings await
         return args.guard ? args.guard() : true;
-    } });
+    } }));
     sportsEvents.reset();
-    try { await rules.evaluate({ fresh: true }); } finally { engine.scheduleFromProgram = real; }
+    try { await rules.evaluate({ fresh: true }); } finally { replaceExport(engine, 'scheduleFromProgram', real); }
     assert.equal(booked()[id], undefined);
     assert.equal(scheduled.listUpcoming().filter(x => x.sport_game_id?.startsWith('espn:soccer/eng.1') && x.status === 'scheduled' && !x.rule_id).length, 0,
         'nothing made for the former maker');

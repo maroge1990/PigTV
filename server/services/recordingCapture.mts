@@ -1,12 +1,49 @@
 /**
  * A running capture (one part of a recording): the registry of what is capturing, its stall watchdog and fast-read
- * check (0177, #274, #333), and how it is asked to stop (stopTuning). Split out of recordingEngine.js (audit,
+ * check (0177, #274, #333), and how it is asked to stop (stopTuning). Split out of recordingEngine.mts (audit,
  * Dec 2026): the engine spawns a part and decides what its exit means; this module watches it while it runs.
  */
-const providerRouting = require('./providerRouting');
-const shareFs = require('./shareFs');
-const segments = require('./recordingSegments');
-const { createStallWatchdog } = require('./stallWatchdog');
+import providerRouting from './providerRouting.js';
+import * as shareFs from './shareFs.mts';
+import * as segments from './recordingSegments.mts';
+import stallWatchdog from './stallWatchdog.js';
+import feedPlaceholder from './feedPlaceholder.js';
+import type { ChildProcess } from 'node:child_process';
+import type { ScheduledRow } from '../db/recordingsDb.mts';
+import type { Candidate, Choice, Feed, Lease, Route } from './recordingRoute.mts';
+import type { Growth } from './recordingSegments.mts';
+
+type StallWatchdog = ReturnType<typeof createStallWatchdog>;
+/** What a fast read measured (#333): media seconds read in how many seconds of wall time. */
+export interface FastRead { mediaSec: number; wallSec: number; finiteAnswer: boolean }
+/** Why, when and with what a start goes on: `mustJoin` (#133) the shared feed it must get, `epoch` (0411) the clash choices it was admitted under. */
+export interface StartOptions { refuse: (message: string) => void; lease?: Lease | null; mustJoin?: string | null; epoch?: number | undefined }
+export interface StartOwner { lease: Lease | null; generation: number; mustJoin?: string | null; epoch?: number | undefined }
+export type StartChoice = Choice & { mustJoin?: string; epoch?: number };
+export interface EpochStart { recordingId: number; workDir: string; route: Route; index: number; lease?: Lease | null | undefined; resumes?: number; shortRun?: ShortRun | null | undefined; feed?: Feed | null; outageSince?: number | null }
+export interface PartStart { recordingId: number; outputPath: string; route: Route; index: number; lease?: Lease | null; segmented: EpochState; feed?: Feed | null }
+/** One running part of a recording (the engine's spawnPart makes it). */
+export interface CaptureEntry {
+    proc: ChildProcess; recordingId: number; schedule: ScheduledRow; route: Route; index: number; outputPath: string;
+    feed: Feed | null; spawnedAt: number; finiteAnswer: boolean; stopRequested: boolean; stalled: boolean; played: boolean;
+    lastSize: number; lastGrowthAt: number | null; feedBytesAtGrowth: number | null; feedExcusedAt?: number;
+    growth?: Growth; fastRead: FastRead | null; segmented: EpochState; stallWatchdog?: StallWatchdog | null; exited?: Promise<unknown>;
+    stderrTail: string[]; hardStopTimer: NodeJS.Timeout | null; providerId: number | null; inputUrl: string; lease: Lease | null;
+    ingestKey: string | null; feedLost: FeedLost | null; leaveForRestart?: boolean;
+}
+/** Which epoch a part is, and what the next one inherits: short failed-over runs in a row (#284), the outage it began in (#288). */
+export interface EpochState { workDir: string; epoch: number; offsetSec: number; resumes: number; shortRun: ShortRun | null; outageSince: number | null }
+export interface ShortRun { count: number; of: number }
+/** Why the shared ingest ended a feed. */
+export interface FeedLost { reason?: string; providerReason?: boolean; onlyPlaceholder?: boolean }
+/** #302: a recording between parts: what continues, since when nothing was recorded, and whether its gap is a new one. */
+export interface Continuation {
+    schedule: ScheduledRow; nextPart: number; lostAt: number; starting: boolean; waitingLogged: boolean; newGap?: boolean;
+    outageSince?: number | null; lastTryAt?: number;
+    resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null };
+}
+
+const { createStallWatchdog } = stallWatchdog;
 
 // Provider failover for recordings (0177, multi-provider brief 2.7). Tunable so a test need
 // not wait them out.
@@ -45,14 +82,14 @@ const fastReadTuning = { ratio: 3, minMediaSec: 60, minMediaSecFinite: 12, ahead
 // scheduledId -> { proc, recordingId, hardStopTimer, stderrTail: [] }
 // (0177: also the schedule, its provider route, which candidate this is, and whether a
 // stop was asked for - see the engine's spawnPart.)
-const active = new Map();
+const active: Map<number, CaptureEntry> = new Map();
 // #274 (D-10): the live stall watchdogs, one per running part (a count for tests: _stallWatchCount).
-const stallWatchdogs = new Set();
+const stallWatchdogs: Set<StallWatchdog> = new Set();
 
 /** End a capture gracefully: "q" on stdin, or (on a shared feed, where stdin is the data) end of input. */
-function askToStop(entry) {
+function askToStop(entry: CaptureEntry): void {
     if (entry.feed) {
-        try { entry.feed.unpipe(entry.proc.stdin); } catch (e) { /* already */ }
+        try { entry.feed.unpipe(entry.proc.stdin!); } catch (e) { /* already */ }
         try { entry.proc.stdin?.end(); } catch (e) { /* gone */ }
         entry.feed.leave();
         return;
@@ -67,7 +104,7 @@ function askToStop(entry) {
  * of every part, so through captureGrowth (a few stats, whatever the epoch's length; 0576 review M2), not the
  * readdir + stat of every segment captureBytes does. entry.growth is its memory of the epoch's final segments.
  */
-async function captureSize(entry) {
+async function captureSize(entry: CaptureEntry): Promise<number> {
     if (!entry.growth) entry.growth = {};
     return segments.captureGrowth(entry.outputPath, entry.growth);
 }
@@ -81,17 +118,17 @@ async function captureSize(entry) {
  * without counting toward that provider's breaker (#304). The sampling is also where a part that is recording counts as
  * a success for its provider's breaker (a half-open provider is up again).
  */
-function watchForStall(entry) {
+function watchForStall(entry: CaptureEntry): void {
     stopStallWatch(entry);
     entry.stallWatchdog = createStallWatchdog({
         label: `Recordings #${entry.recordingId}`,
         getLastActivity: () => captureActivity(entry),
-        onStall: (quietMs) => onCaptureStall(entry, quietMs),
+        onStall: (quietMs: number) => onCaptureStall(entry, quietMs),
         stallMs: failoverTuning.stallMs,
         startupMs: failoverTuning.stallMs, // as before: before any growth, measured from the part's start
         checkIntervalMs: Math.min(failoverTuning.stallCheckMs, failoverTuning.stallMs)
     });
-    stallWatchdogs.add(entry.stallWatchdog);
+    stallWatchdogs.add(entry.stallWatchdog!);
 }
 
 /**
@@ -100,21 +137,21 @@ function watchForStall(entry) {
  * over at least the floor of media, else null (also when nothing could be measured: fail closed). A shared feed is the
  * ingest's to judge (#332).
  */
-function fastReadOf(entry, now = Date.now()) {
+function fastReadOf(entry: CaptureEntry, now = Date.now()): FastRead | null {
     if (entry.feed) return null;
     const mediaSec = segments.epochSeconds(entry.outputPath);
     const wallSec = (now - entry.spawnedAt) / 1000;
     if (!Number.isFinite(mediaSec) || !(wallSec > 0)) return null;
     const floor = entry.finiteAnswer ? fastReadTuning.minMediaSecFinite : fastReadTuning.minMediaSec;
-    if (mediaSec < floor || mediaSec < fastReadTuning.ratio * wallSec) return null;
+    if (mediaSec! < floor || mediaSec! < fastReadTuning.ratio * wallSec) return null;
     const kbps = segments.epochKbps(entry.outputPath);
-    const blankRate = Number.isFinite(kbps) && kbps < require('./feedPlaceholder').destructiveKbps();
-    if (!blankRate && mediaSec - wallSec < fastReadTuning.aheadSec) return null; // a live buffer at a programme's rate
-    return { mediaSec: Math.round(mediaSec), wallSec: Math.round(wallSec * 10) / 10, finiteAnswer: entry.finiteAnswer === true };
+    const blankRate = Number.isFinite(kbps) && kbps! < feedPlaceholder.destructiveKbps();
+    if (!blankRate && mediaSec! - wallSec < fastReadTuning.aheadSec) return null; // a live buffer at a programme's rate
+    return { mediaSec: Math.round(mediaSec!), wallSec: Math.round(wallSec * 10) / 10, finiteAnswer: entry.finiteAnswer === true };
 }
 
 /** #333: the watchdog's sample, early in a direct capture: one reading a file is ended at once (onSegmentExit drops it). */
-function checkFastRead(entry, now) {
+function checkFastRead(entry: CaptureEntry, now: number): void {
     if (entry.fastRead || entry.feed || entry.stopRequested) return;
     const ran = now - entry.spawnedAt;
     if (ran < fastReadTuning.checkAfterMs || ran > fastReadTuning.checkUntilMs) return;
@@ -127,7 +164,7 @@ function checkFastRead(entry, now) {
 }
 
 /** The part has ended, or a stop was asked for: its watchdog goes (it never outlives its part). */
-function stopStallWatch(entry) {
+function stopStallWatch(entry: CaptureEntry): void {
     if (!entry.stallWatchdog) return;
     entry.stallWatchdog.stop();
     stallWatchdogs.delete(entry.stallWatchdog);
@@ -147,7 +184,7 @@ function stopStallWatch(entry) {
  * at most 28 s, then reconnectMs, 10 s, before it ends the feed, which ends the excuse). A feed that has ended is this
  * watchdog's. Multi-provider routes are not excused (their resume goes to another provider's ingest).
  */
-async function captureActivity(entry) {
+async function captureActivity(entry: CaptureEntry): Promise<number | null> {
     const now = Date.now();
     checkFastRead(entry, now); // #333
     // Read before the size: bytes handed over while it is read count as after the growth (never an excuse).
@@ -168,18 +205,18 @@ async function captureActivity(entry) {
 }
 
 /** A single-provider capture's live shared feed has handed it nothing since the capture last grew (see captureActivity). */
-function feedSilentSinceGrowth(entry) {
+function feedSilentSinceGrowth(entry: CaptureEntry): boolean {
     const feed = entry.feed;
     if (!feed || entry.route.multi || feed.endReason || feed.destroyed || feed.ingest?.closed) return false;
     return feed.bytesOut === entry.feedBytesAtGrowth;
 }
 
-function onCaptureStall(entry, quietMs) {
+function onCaptureStall(entry: CaptureEntry, quietMs: number): void {
     stopStallWatch(entry);
     if (entry.stopRequested || entry.stalled || active.get(entry.schedule.id) !== entry) return;
     entry.stalled = true;
     // The provider is named only when there is more than one to choose from.
-    const from = entry.route.multi ? ` from ${entry.route.candidates[entry.index].providerName}` : '';
+    const from = entry.route.multi ? ` from ${entry.route.candidates[entry.index]!.providerName}` : '';
     console.warn(`[Recordings] #${entry.recordingId} has had no data for ${Math.round(quietMs / 1000)}s${from}; ending this part`);
     try { askToStop(entry); } catch (e) { /* killed below */ }
     const proc = entry.proc;
@@ -193,11 +230,11 @@ function onCaptureStall(entry, quietMs) {
 const stopTuning = { killAfterMs: 8000, giveUpAfterMs: 9000 };
 
 /** Resolves when the capture has closed, or at giveUpAfterMs. */
-function closeCapture(entry) {
+function closeCapture(entry: CaptureEntry): Promise<void> {
     return new Promise((resolve) => {
         let resolved = false;
-        let killTimer = null, safetyTimer = null;
-        const done = () => { if (!resolved) { resolved = true; clearTimeout(killTimer); clearTimeout(safetyTimer); resolve(); } };
+        let killTimer: NodeJS.Timeout | null = null, safetyTimer: NodeJS.Timeout | null = null;
+        const done = () => { if (!resolved) { resolved = true; clearTimeout(killTimer!); clearTimeout(safetyTimer!); resolve(); } };
 
         entry.proc.once('close', done);
 
@@ -220,14 +257,14 @@ function closeCapture(entry) {
 }
 
 /** #146: wait for the capture's exit handling (onPartExit; bounded), so the cancel after it is the last word. */
-async function exitHandled(entry) {
+async function exitHandled(entry: CaptureEntry): Promise<void> {
     if (!entry.exited) return;
-    let bound = null;
+    let bound: NodeJS.Timeout | null = null;
     await Promise.race([entry.exited, new Promise(r => { bound = setTimeout(r, shareFs.tuning.timeoutMs + 1000); })]);
-    clearTimeout(bound);
+    clearTimeout(bound!);
 }
 
-module.exports = {
-    failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs,
-    askToStop, watchForStall, stopStallWatch, fastReadOf, checkFastRead, closeCapture, exitHandled
+export {
+    failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
+    checkFastRead, closeCapture, exitHandled
 };
