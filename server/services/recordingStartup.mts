@@ -73,6 +73,16 @@ function reconcileOnStartup(): Promise<void[]> {
         setScheduleStatus(schedule.id, 'failed', { error: 'Server restarted while this recording was in progress.' });
     }
 
+    // A capture whose end could not be saved before the server stopped (engine: `unended`), its schedule already ended or
+    // cancelled: nothing above looks at it, and what it recorded would never be finished.
+    for (const rec of recordingsDb.findWithWorkDir()) {
+        if (rec.segment_state !== 'capturing') continue;
+        const schedule = rec.scheduled_id ? scheduledDb.getById(rec.scheduled_id) : null;
+        if (schedule?.status === 'recording' && schedule.recording_id === rec.id) continue; // resumed or ended above
+        console.warn(`[Recordings] #${rec.id} had ended when the server stopped, but was not finished; making the MP4 of what it recorded`);
+        endSegmentCapture(rec.scheduled_id ?? 0, rec.id, { why: 'the server restarted' });
+    }
+
     const missed = scheduledDb.findMissed(Date.now());
     for (const schedule of missed) {
         setScheduleStatus(schedule.id, 'missed', { error: 'Server was not running when this recording was due.' });

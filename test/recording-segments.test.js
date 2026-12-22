@@ -1361,6 +1361,19 @@ test('a stop time that cannot be read when a part starts: it is never both runni
     await engine.cancelScheduled(s.id);
 });
 
+// Codex round 2 (high): an end that could not be saved was kept in memory only, so a restart lost it.
+for (const status of ['cancelled', 'completed', 'failed', null]) {
+    test(`a recording still capturing at start-up whose schedule is ${status || 'gone'} is finished with what it has`, async () => {
+        const { s, rec } = leftByACrash({ windowMs: 20000 });
+        if (status) scheduled.setStatus(s.id, status, { recording_id: rec.id });
+        else sqlite.getDb().prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(s.id);
+        engine._reconcileOnStartup();
+        assert.ok(!engine._continuations.has(s.id), 'not resumed');
+        await until(() => recordings.getById(rec.id).status === 'completed', 'its MP4 is made', 10000);
+        assert.equal(scheduled.getById(s.id)?.status, status || undefined, 'its schedule keeps its status');
+    });
+}
+
 // Codex round 1 (medium): one failed write at the end of a live capture left it unfinished until a restart.
 function refuseWrites(table, column) {
     const d = sqlite.getDb();
