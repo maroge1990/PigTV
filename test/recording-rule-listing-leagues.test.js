@@ -117,6 +117,15 @@ test('a repeat of the last day early the next morning, under the same title, doe
     }
 });
 
+// independent check, round 12 (medium): lost by the first fix of the repeat above
+test('a day\'s play that starts two hours early, and is shown in two parts, is recorded from its start', async () => {
+    clear();
+    const title = 'Cricket: Surrey v Essex', early = DAYS.map((at, i) => at - (i ? 2 * H : 0));
+    const listings = early.flatMap(at => [{ title, at, hours: 3, alone: true }, { title, at: at + 3 * H, hours: 4 }]);
+    const got = await booked('Other cricket', ['Surrey', 'Essex'], 'Cricket', listings, long);
+    for (const at of early) assert.ok(got.includes(at), `${(at - AT) / H} hours: ${got.map(g => (g - AT) / H)}`);
+});
+
 test('another country\'s "One-Day Cup" is other cricket\'s, though Australia\'s has a game then', async () => {
     const fixture = (id, league, start, teams) => dashboard.store().ingest([{ id, league, start, end: null, title: teams.join(' v '), session: null, circuit: null, format: 'list-a', competitors: teams.map(side),
         snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }], NOW - 1000);

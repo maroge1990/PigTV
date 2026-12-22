@@ -693,7 +693,6 @@ function inLiveHours(ms: number, league: string): { inside: boolean; hours: Live
 const FIRST_AIRING_WINDOW_MS = 36 * 60 * 60 * 1000; // an earlier airing this recent is the same game
 const SAME_AIRING_MS = 30 * 60 * 1000;             // ...and one starting within 30 min of it is a simulcast
 const NEXT_GAME_MS = 20 * 60 * 60 * 1000;           // ...unless it is a day later, in hours: the next game of a series
-const NEXT_PLAY_MS = 28 * 60 * 60 * 1000;           // a match's next day of play starts within this of the last one's
 
 const minutesText = (ms: number) => {
     const min = Math.round(ms / 60000);
@@ -857,10 +856,13 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
     return airings;
 }
 
-/** Whether a later airing (no simulcast of this one, and not one the guide calls shown before) starts nearer a day after `from` than `a` does. */
-function nearerADay(list: { start: number; flags?: number | null | undefined }[], a: { start: number }, from: number): boolean {
+/**
+ * Whether play itself follows `a`: a later airing, once `a` is over, at the last day's hour (`from`), which the guide does not
+ * call shown before. One further off (play after lunch, a replay in the break) leaves a day that starts early its own start.
+ */
+function nearerADay(list: { start: number; flags?: number | null | undefined }[], a: { start: number; end: number }, from: number): boolean {
     const off = (start: number): number => Math.abs(start - from - DAY_MS);
-    return list.some(b => b.start - a.start > SAME_AIRING_MS && b.start - from <= NEXT_PLAY_MS && !((b.flags! | 0) & FLAGS.PREVIOUSLY_SHOWN) && off(b.start) < off(a.start));
+    return list.some(b => b.start >= a.end && b.start - a.start > SAME_AIRING_MS && off(b.start) <= SAME_AIRING_MS && !((b.flags! | 0) & FLAGS.PREVIOUSLY_SHOWN) && off(b.start) < off(a.start));
 }
 const ONE_DAY_RE = /\b(?:t20i?s?|twenty ?20|odis?|one[- ]day)\b/i;
 
