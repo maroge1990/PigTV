@@ -14,7 +14,9 @@ const dashboard=load('services/sportsDashboard.mts'),{createStore}=load('service
 const db=load('db/sqlite').getDb(),memory=[];
 const H=3600000,NOW=Date.parse('2026-10-29T01:00Z');
 afterEach(()=>{fixtures.stopBackgroundRefresh();policy.reset();});
-after(()=>{fixtures.stopBackgroundRefresh();db.close();memory.forEach(d=>d.close());fs.rmSync(sandbox,{recursive:true,force:true});});
+// a follow starts an event list build in a worker, which opens the database: done and gone before the folder is
+const events=load('services/sportsEvents.mts');
+after(async()=>{fixtures.stopBackgroundRefresh();await events.idle();events.shutdown();db.close();memory.forEach(d=>d.close());fs.rmSync(sandbox,{recursive:true,force:true});});
 function follows(){db.prepare('DELETE FROM sport_fixture_status').run();prefs.setFollows(1,{sports:[{sport:'American football',leagues:['NFL']},{sport:'Basketball',leagues:['NBA']},{sport:'Baseball',leagues:['MLB']}]},db);}
 function fixtureFetch(calls){let failed=false;return async url=>{calls.push(String(url));if(!failed){failed=true;return {ok:false,status:503,headers:{get:()=>null}};}return {ok:true,status:200,headers:{get:()=>null},json:async()=>({events:[],sports:[]})};};}
 
