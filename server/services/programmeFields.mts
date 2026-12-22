@@ -10,7 +10,7 @@
  * Each field is absent when unknown. Reads epg_live's `flags` and `data` (syncService.programmeData: sub, ep, img).
  */
 import { PROGRAMME_FLAGS } from './epgParser.mts';
-import logoCache from './logoCache.js';
+import * as logoCache from './logoCache.mts';
 import { createRequire } from 'node:module';
 
 const { applyLogoCache } = logoCache;

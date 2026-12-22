@@ -195,7 +195,7 @@ event.
 
 **Logo cache** (0112, fixed 0141): `/api/logo/<key>`, key = hash of the cache version + URL. Downscaled through `format=rgba`
 to an RGBA PNG only when wider than 320 px (a palette PNG with transparency otherwise came out opaque: ABC, 7mate, 7two);
-SVG, small and unconvertible logos are kept as fetched. Bumping `LOGO_CACHE_VERSION` (`logoCache.js`) changes every path and
+SVG, small and unconvertible logos are kept as fetched. Bumping `LOGO_CACHE_VERSION` (`logoCache.mts`) changes every path and
 drops the stored files once (`meta.logo_cache_version`) - needed because the Apple client caches artwork on disk by URL forever.
 **Sizes (0154, Top Shelf):** the fetched original is kept beside the resized copy (`data/logos/<key>.orig`; `logo_cache.original_type`,
 `original_bytes`); `?size=full` serves it, `?size=640` a ≤640 px copy made once from it (`<key>.640`, same rgba conversion), no size
@@ -204,7 +204,7 @@ before 0154 is fetched again on its first `size=full`/`640` request.
 
 Logo downloads have one deadline to the last byte (0249).
 
-**Key memory** (`logoCache.js`): URL → key for up to 60,000 committed rows (~16 MB), so a page that registers logos and
+**Key memory** (`logoCache.mts`): URL → key for up to 60,000 committed rows (~16 MB), so a page that registers logos and
 programme artwork it has seen runs no statement. A full memory drops its oldest tenth (0890; it was cleared whole); a
 dropped URL is looked up on its next page (a read), and only keys the table lacks are written, one transaction per page.
 It starts empty for a new database handle; nothing deletes `logo_cache` rows.

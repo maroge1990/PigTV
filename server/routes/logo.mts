@@ -9,7 +9,7 @@
  * `<img src>` (or the Apple client's image loader) cannot attach a bearer
  * header, so gating this behind requireAuth would just break every logo. It
  * is not an open proxy, though: `key` has to already be registered in
- * `logo_cache` (services/logoCache.js, called wherever a library response
+ * `logo_cache` (services/logoCache.mts, called wherever a library response
  * builds a `logo` field) - a key that was never registered because it never
  * actually appeared as a channel or EPG logo is a plain 404, not a fetch of
  * whatever URL a caller feels like naming.
@@ -32,7 +32,7 @@ import fs from 'fs';
 import path from 'path';
 import childProcess from 'child_process';
 import * as sqlite from '../db/sqlite.mts';
-import logoCache from '../services/logoCache.js';
+import * as logoCache from '../services/logoCache.mts';
 
 // data/logos at the repo/image root, not inside server/ (server/appRoot.js).
 import appRoot from '../appRoot.js';
@@ -90,7 +90,7 @@ router.use((req, res, next) => {
     next();
 });
 
-// Keys are always our own sha256-derived hex strings (services/logoCache.js);
+// Keys are always our own sha256-derived hex strings (services/logoCache.mts);
 // reject anything else before it can be used to build a path or query a row.
 const isSafeKey = (key: string) => /^[a-f0-9]{16,64}$/i.test(key);
 

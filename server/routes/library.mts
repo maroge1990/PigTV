@@ -18,7 +18,7 @@ const router = express.Router();
 import * as auth from '../auth.mts';
 import * as sqlite from '../db/sqlite.mts';
 import { currentGuideVersion } from '../services/libraryRev.mts';
-import logoCache from '../services/logoCache.js';
+import * as logoCache from '../services/logoCache.mts';
 import * as channelNumbers from '../services/channelNumbers.mts';
 const { NUMBER_JOIN, NUMBER_SENTINEL } = channelNumbers;
 import channelHealth from '../services/channelHealth.js';
