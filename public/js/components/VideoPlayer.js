@@ -910,8 +910,9 @@ class VideoPlayer {
                 await this.stop();
             } else if (abandoned || generation !== this._playGeneration) {
                 // The question went away because playback changed (another channel, or stopped) or the person left
-                // Live TV, not because it was declined: ask again at the next check.
-                this._promptedFor = null;
+                // Live TV, or because another question took its place, not because it was declined: ask again at a later
+                // check (never the question that replaced it, which is on screen now).
+                if (this._promptedFor === prompt.scheduleId) this._promptedFor = null;
             } else {
                 await API.authFetch('/api/playback/conflict/decline', {
                     method: 'POST',
@@ -2139,7 +2140,7 @@ class VideoPlayer {
      * confirm() asks (the person must still be able to answer a recording that is about to start).
      */
     askInPlayer({ message, confirmLabel, cancelLabel = 'Cancel', label, kind = 'question' }) {
-        this.cancelPrompt();
+        this.abandonPrompt(); // nobody answered the one this replaces
         const app = window.app;
         if (!this.container || (app && app.currentPage && app.currentPage !== 'live')) {
             return Promise.resolve(confirm(message));
@@ -2191,7 +2192,7 @@ class VideoPlayer {
     }
 
     /**
-     * The person left Live TV: the banner would be left behind in a hidden player. A clash question is simply
+     * The person left Live TV (the banner would be left behind in a hidden player), or another question replaces it. A clash question is simply
      * cancelled. The recording-due question is cancelled without counting as a decline, and asked again at the next
      * check (which uses confirm() while the player is hidden): a recording must never be silently declined.
      */
@@ -2201,7 +2202,7 @@ class VideoPlayer {
         this._prompt.resolve(false);
     }
 
-    /** A pending question is answered "no" when something else takes its place (a newer play, a stop, a newer question). */
+    /** A pending question is answered "no" when a newer play or a stop takes its place. */
     cancelPrompt() {
         if (this._prompt) this._prompt.resolve(false);
     }

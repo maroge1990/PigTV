@@ -180,3 +180,26 @@ test('leaving Live TV cancels a pending clash banner (resolves no)', async () =>
     assert.equal(await pending, player.constructor.CANCELLED);
     assert.equal(banner(), null);
 });
+
+test('a recording-due question replaced by another one is not a decline, and the one on screen is not asked twice', async () => {
+    const due = (id) => ({ status: 200, body: { scheduleId: id, message: `Recording ${id} is about to record.`, startsInSec: 300 } });
+    const h = harness({ responses: [due(3), due(4), due(4), { status: 200, body: {} }, due(3)] });
+    const first = h.player.checkConflict();
+    await tick();
+    const second = h.player.checkConflict(); // the server waits for disk with 3, and asks about 4
+    await first;
+    await tick();
+    const declined = () => h.fetched.filter(([url]) => url === '/api/playback/conflict/decline').map(([, body]) => body.scheduleId);
+    assert.deepEqual(declined(), [], 'nobody answered');
+    assert.match(h.banner().querySelector('.player-prompt-message').textContent, /Recording 4/);
+    await h.player.checkConflict(); // the next poll
+    assert.match(h.banner().querySelector('.player-prompt-message').textContent, /Recording 4/, 'still the same banner');
+    h.banner().querySelector('.btn-secondary').click();
+    await second;
+    assert.deepEqual(declined(), [4]);
+    const again = h.player.checkConflict();
+    await tick();
+    assert.match(h.banner().querySelector('.player-prompt-message').textContent, /Recording 3/, 'asked again once there is room');
+    h.player.abandonPrompt();
+    await again;
+});
