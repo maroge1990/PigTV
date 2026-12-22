@@ -239,8 +239,13 @@ function releaseHits(now: number): void {
 /** The competition of the game a rule's booking is of, or null when it is not known. */
 function leagueOfBooking(s: ScheduledRow, ruleId: number): string | null {
     const hit = db().prepare<[number, number], { identity: string }>('SELECT identity FROM recording_rule_hits WHERE rule_id = ? AND schedule_id = ?').get(ruleId, s.id)?.identity;
-    const gameId = s.sport_game_id || (typeof hit === 'string' && hit.startsWith('game:') ? hit.slice(5) : null);
-    try { return (gameId && dashboard.store().game(gameId)?.league) || null; } catch (e) { return null; }
+    const gameId = scheduledDb.gameOf(s) || (typeof hit === 'string' && hit.startsWith('game:') ? hit.slice(5) : null);
+    if (!gameId) return null;
+    // the scores hold a few days either side of now, the fixtures the season (as a one-game rule's: notePostponed)
+    for (const read of [() => dashboard.store().game(gameId)?.league, () => officialGames.game(gameId)?.league]) {
+        try { const league = read(); if (league) return league; } catch (e) { /* unreadable: the next */ }
+    }
+    return leagueOfId(gameId);
 }
 
 /**

@@ -228,6 +228,30 @@ test('#547: a rule that is off when a booking is cancelled by an unfollow books 
     await call(pat, 'DELETE', `/api/recordings/rules/${one.body.id}`);
 });
 
+// The scores hold a few days of games: the competition of one they lack was not known, and its booking stayed
+test('#547: the booking of a game only the fixtures hold, or nothing does, goes when its own competition is unfollowed', async () => {
+    const d = sqlite.getDb(), kay = await account('kay', 'Hobart');
+    const follow = (...leagues) => ({ sports: [{ sport: 'Australian football', leagues, teams: ['Hobart'] }] });
+    prefs.setFollows(kay.id, follow('AFL', 'AFLW'));
+    const games = [['aflw:547', 'AFLW', 12], ['espn:australian-football/afl:547', 'AFL', 16], ['espn:australian-football/afl:548', 'AFL', 25]];
+    dashboard.store().ingest(games.map(([id, league, h]) => game(id, league, NOW + h * H, 'Hobart', 'Launceston')), Date.now() - 1000);
+    for (const [, league, h] of games) d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
+        SELECT channel_id, source_id, ?, ?, ?, categories, flags, data FROM epg_programs WHERE title LIKE 'AFL: Richmond%' LIMIT 1`).run(NOW + h * H, NOW + (h + 3) * H, `${league}: Hobart v Launceston`);
+    sportsEvents.reset();
+    const rule = await call(kay, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Hobart', sport: 'Australian football' });
+    const left = () => games.map(([id]) => activeOfGame(id).length);
+    assert.deepEqual(left(), [1, 1, 1]);
+    d.prepare(`DELETE FROM sports_dashboard_catalog WHERE id LIKE '%:547'`).run();
+    d.prepare(`DELETE FROM sport_games WHERE id = 'espn:australian-football/afl:547'`).run();
+    assert.equal(dashboard.store().game('aflw:547'), null);
+    const stop = async (...still) => { prefs.setFollows(kay.id, follow(...still)); await rules.followsStopped(kay.id); await new Promise(r => setTimeout(r, 100)); };
+    await stop('AFL');
+    assert.deepEqual(left(), [0, 1, 1], 'the AFLW game alone');
+    await stop('AFLW');
+    assert.deepEqual(left(), [0, 0, 0]);
+    await call(kay, 'DELETE', `/api/recordings/rules/${rule.body.id}`);
+});
+
 test('Codex on 1113 (medium): a booking waiting for a provider past its nominal start, inside its window, is cancelled', async () => {
     const lee = await account('lee', 'Adelaide');
     const leeRule = await call(lee, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Adelaide', sport: 'Australian football' });
