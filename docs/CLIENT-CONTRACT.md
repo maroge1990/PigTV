@@ -437,8 +437,10 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - `POST /api/recordings/rules` `{kind, match, sourceId?, channelId?, stableId?, channelName?, preBufferMin?, postBufferMin?, newOnly?}`
   → 201 the rule plus `scheduled` (how many it scheduled at once); 200 with the existing rule when the same one exists;
   400 `{error}` when invalid.
-  - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; any word). Every Sport
-    event (C-I) it follows in the next 72 h, never a replay, on the event's best channel.
+  - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; any word). The games
+    of the official fixtures (C-R's) it follows by competition, side or title in the next 72 h, once the guide lists them,
+    never a listing no fixture has (#458). A match played in a day is recorded once, as a `team` rule's (its rows carry the
+    game); a Test, tour event or race weekend on each of its listings until it is over. Before, every Sport event (C-I).
   - `series`: `match` is the programme title, on the channel `sourceId` + `channelId` (bare or composite id; since 1154
     an optional `stableId`, the channel as the client listed it, decides instead of `channelId`; 400 when it is gone). Every airing
     in the guide (7 days); `newOnly` skips airings the guide flags as previously shown. Episodes are told apart by the

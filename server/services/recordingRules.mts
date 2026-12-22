@@ -86,7 +86,7 @@ interface Events {
     eventsFor(ask: { hours: number; now: number }): Promise<{ events: SportEvent[] }>; dvrEvents(ask: { hours: number; now: number; leagues: string[] }): Promise<{ events: SportEvent[] }>;
     visibleChannels(db: ReturnType<typeof getDb>): { sourceId: number; id: string; stableId: string | null; tvgId: string | null; name: string; logo?: string | null }[];
 }
-interface Catalogue { sport(name: unknown): { sport: string; leagues: string[] } | null | undefined; sportOf(league: unknown): string | null }
+interface Catalogue { sport(name: unknown): { sport: string; leagues: string[] } | null | undefined; sportOf(league: unknown): string | null; isCricket(league: unknown): boolean }
 interface PagePrefs { follows(userId: number): { sports: { sport: string; leagues?: string[] }[] }; onStopped(heard: (userId: number) => unknown): void }
 
 const dashboard = sportsDashboard as unknown as Dashboard;
@@ -154,13 +154,13 @@ function cancelOffGame(rule: Rule): void {
  * and by the recorder's tick before it starts what is due (evaluate() runs only every 15 minutes):
  *   - a one-game rule notes its game's postponement (notePostponed), and a rule lets go of a recording that had begun
  *     when its game was postponed (releasePostponed);
- *   - every booking a rule made (a one-game or a team rule) that has not started and whose game is postponed or
+ *   - every booking a rule made (never a series rule) that has not started and whose game is postponed or
  *     cancelled is cancelled. Never a viewer's own booking, one a rule only found, or a recording under way.
  * -> how many it cancelled
  */
 function checkOffGames(now = Date.now()): number {
     restorePostponed();
-    for (const rule of db().prepare<[], Rule>("SELECT * FROM recording_rules WHERE enabled = 1 AND kind IN ('game', 'team')").all()) {
+    for (const rule of db().prepare<[], Rule>("SELECT * FROM recording_rules WHERE enabled = 1 AND kind IN ('game', 'team', 'sport')").all()) {
         if (rule.kind === 'game') notePostponed(rule, now);
         releasePostponed(rule, now);
     }
@@ -628,27 +628,47 @@ function remove(id: number | string): { cancelled: number } | null {
 
 // ---- what a rule would record ------------------------------------------------------------
 
-/** Sport: each followed event (never a replay), on its best channel. */
+/**
+ * A keyword rule (a competition, a team, a word): the games of the official fixtures it follows, each on a listing of
+ * that game. #458 (Mark, 22 Dec 2026: "ESPN should initiate when a game is, and who is playing"): the fixture says which
+ * games are real, the guide only where they air. Before, it took every guide event it followed, so a replay a channel
+ * marks live, a show or a finished Test's repeat was recorded. It follows a game by its competition, its sides or its
+ * title, or by the title of a listing joined to it.
+ *   - a match between two sides played in a day: as a team rule's game (gameAirings), one recording for the game;
+ *   - anything longer or with sessions (a Test, a tour event, a race weekend): each of its listings, by the guide's
+ *     event, as before, until the fixture says it is over.
+ */
 async function sportCandidates(rule: Rule, now: number): Promise<AiringCandidate[]> {
     const follow = sportsEvents.compileFollow([rule.match]);
+    const follows = (title: string, others: unknown[], league: string | null | undefined): boolean => Boolean(sportsEvents.followedKeyword(follow, title,
+        others.filter((x): x is string => typeof x === 'string'), league ? [league] : []));
     const { events } = await sportsEvents.eventsFor({ hours: SPORT_HOURS, now });
-    const out: AiringCandidate[] = [];
-    for (const ev of events) {
-        if (ev.kind && ev.kind !== 'event') continue;
-        const leagues = ev.league ? [ev.league] : [];
-        if (!sportsEvents.followedKeyword(follow, ev.title, ev.aliases || [], leagues)) continue;
-        // #207 (as teamCandidates since 0417): C-I merges overlapping broadcasts into one event whose bounds are the
-        // widest, so each channel goes by its own airing: the best channel whose own airing is still to start, on
-        // that airing's times.
-        const pick = (ev.channels || []).map(ch => ({ ch, start: Number.isFinite(ch.start) ? ch.start : ev.start,
-            end: Number.isFinite(ch.end) ? ch.end : ev.end })).find(a => a.start! > now && a.end! > a.start!);
-        if (!pick) continue; // only what is still to start
-        const { ch } = pick;
-        out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start!, end: pick.end!,
-            sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null });
+    const catalogue = dashboard.store().catalog();
+    const joined = dashboard.matchBroadcasts(catalogue, events, undefined, undefined, undefined, catalogue);
+    const wanted = catalogue.filter(g => joined.get(g.id)?.length && (follows(g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]), g.league)
+        || joined.get(g.id)!.some(ev => follows(ev.title, ev.aliases || [], ev.league))));
+    const out = gameAirings(wanted.filter(g => oneMatch(g) && g.start > now - 12 * 3600 * 1000), joined, now);
+    for (const g of wanted) {
+        if (oneMatch(g) || gameClosed(g.id)) continue;
+        for (const ev of joined.get(g.id)!) {
+            // #207 (as gameAirings): the best channel whose own airing is still to start, on that airing's times
+            const pick = (ev.channels || []).map(ch => airingOf(ev, ch)).find(a => a.start > now && a.end > a.start);
+            if (!pick) continue;
+            const { ch } = pick;
+            out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
+                sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null });
+        }
     }
     return out;
 }
+
+/** A match between two sides played in one day (not a Test or a first-class match, whose days are listings of their own). */
+const DAY_CRICKET = ['t20', 'odi', 'list-a'];
+const oneMatch = (g: Game): boolean => (g.competitors || []).length === 2 && !(sportCatalog.isCricket(g.league) && !DAY_CRICKET.includes(g.format as string));
+
+/** A listing's airing on one of its channels: the channel's own times, else the event's (C-I merges overlapping broadcasts). */
+const airingOf = (e: SportEvent, ch: EventChannel): { e: SportEvent; ch: EventChannel; start: number; end: number } => ({ e, ch,
+    start: Number.isFinite(ch.start) ? ch.start! : e.start, end: Number.isFinite(ch.end) ? ch.end! : e.end });
 
 /**
  * #198 Team: the team's games in the fixture, each on the channel the guide airs it on. Leagues: those of the rule's
@@ -737,21 +757,24 @@ async function teamCandidates(rule: Rule, now: number, { games = null, events = 
     const airings = events || (await sportsEvents.eventsFor({ hours: SPORT_HOURS, now })).events;
     // Codex review of #296 (high): the nickname join sees the whole catalogue's teams, not only this team's games
     const joined = dashboard.matchBroadcasts(mine, airings, undefined, undefined, undefined, catalogue);
+    return gameAirings(only ? mine.filter(x => x.id === only) : mine, joined, now);
+}
+
+/** Each of `games` still to air, on one of its `joined` listings (teamCandidates, sportCandidates). */
+function gameAirings(games: Game[], joined: Map<string, SportEvent[]>, now: number): AiringCandidate[] {
     const out: AiringCandidate[] = [];
-    for (const g of only ? mine.filter(x => x.id === only) : mine) {
+    for (const g of games) {
         // 1.6.1 (A6, Codex fix check on 1045): a game the collector says is cancelled or postponed is never scheduled
         // or moved by a rule, whatever an older guide listing still says (a finished one still records a later airing:
         // a delayed broadcast)
         if (calledOff(g.id)) continue;
         // 0417 (0416 Codex round 2, high): each channel by its own airing (C-I merges overlapping broadcasts into one
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
-        const airingsOf = (e: SportEvent) => (e.channels || []).map(ch => ({ e, ch, start: Number.isFinite(ch.start) ? ch.start : e.start,
-            end: Number.isFinite(ch.end) ? ch.end : e.end }));
-        const pick = (joined.get(g.id) || []).flatMap(airingsOf).filter(a => a.start! > now)
-            .sort((a, b) => Math.abs(a.start! - g.start) - Math.abs(b.start! - g.start))[0];
+        const pick = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => a.start > now)
+            .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start))[0];
         if (!pick) continue;
         const { e: on, ch } = pick;
-        out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: on.title, titles: [on.title, g.title], anyChannel: false, start: pick.start!, end: pick.end!,
+        out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: on.title, titles: [on.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
             sourceId: ch.sourceId, channelId: bareChannelId(ch.id), stableId: ch.stableId || null,
             channelName: ch.name, channelLogo: ch.logo || null, description: null });
     }
@@ -786,6 +809,19 @@ async function pairGames(rule: Rule, candidates: AiringCandidate[], priorHit: Pr
         pairs.set(c, s);
     }
     return { pairs, declined };
+}
+
+/**
+ * A keyword rule's candidates: a game by its identity (pairGames), its first time and every other listing by the instance
+ * (pairEvents): a booking or a cancel made before games had identities here is still that game's. Never a schedule a
+ * game's hit names.
+ */
+async function pairSport(rule: Rule, candidates: AiringCandidate[], now: number, priorHit: PriorHit): Promise<Pairing> {
+    const games = await pairGames(rule, candidates.filter(c => c.gameId), priorHit);
+    const named = db().prepare<[number], { schedule_id: number }>("SELECT schedule_id FROM recording_rule_hits WHERE rule_id = ? AND identity LIKE 'game:%' AND schedule_id IS NOT NULL").all(rule.id);
+    const rest = candidates.filter(c => !(c.gameId && priorHit.get(rule.id, c.identity)));
+    const events = pairEvents(rest, now, new Set(named.map(h => h.schedule_id)));
+    return { pairs: new Map([...games.pairs, ...events.pairs]), declined: new Map([...games.declined, ...events.declined]) };
 }
 
 /** Series: the title's airings on its channel, through the channel's guide id. */
@@ -920,7 +956,7 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
 }
 
 /** Sport: any channel, within the 72 hours the guide shows, a move of any size inside them. */
-const pairEvents = (candidates: AiringCandidate[], now: number): Pairing => pairInstances(candidates, now, { horizonMs: SPORT_HOURS * 3600 * 1000 });
+const pairEvents = (candidates: AiringCandidate[], now: number, reserved: Set<number> = new Set()): Pairing => pairInstances(candidates, now, { horizonMs: SPORT_HOURS * 3600 * 1000, reserved });
 
 /**
  * Which schedule each series airing WITH episode data already is, decided before anything is
@@ -1031,7 +1067,8 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
         const hit = (ruleId: number, identity: string, scheduleId: number) => hitStmt.run(ruleId, identity, scheduleId, Date.now());
         const priorHit = priorHits();
         for (const rule of rules) {
-            if (rule.kind === 'game' || rule.kind === 'team') releasePostponed(rule, now);
+            const byEvent = rule.kind === 'sport' || rule.kind === 'team' || rule.kind === 'game';
+            if (byEvent) releasePostponed(rule, now);
             // Codex round 2 on 1.4.3 (medium): the collector says the game is postponed or cancelled: what this rule
             // scheduled and has not started is cancelled (never a viewer's, never a recording under way), and left no
             // longer the rule's with its hits cleared, so a confirmed new slot is scheduled afresh once the game is on again
@@ -1049,7 +1086,6 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
             }
             // Episodes first (their identity), then everything else by instance (pairInstances).
             const episodes: Episodes = rule.kind === 'series' ? resolveEpisodes(rule.id, candidates, now) : { resolved: new Map(), taken: new Set(), ownerOf: new Map(), namedBy: new Map() };
-            const byEvent = rule.kind === 'sport' || rule.kind === 'team' || rule.kind === 'game';
             // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes
             // no schedule from them. (1097 fix check, high) checked before pairing, which can cancel a booking to make it
             // again on another channel; and a team rule books only from the competitions its maker follows now
@@ -1070,7 +1106,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
                 candidates = candidates.filter(c => !c.league || now2.includes(c.league));
             }
             const { pairs: events, declined } = rule.kind === 'team' || rule.kind === 'game' ? await pairGames(rule, candidates, priorHit)
-                : byEvent ? pairEvents(candidates, now) : pairAirings(candidates, now, episodes.taken);
+                : rule.kind === 'sport' ? await pairSport(rule, candidates, now, priorHit) : pairAirings(candidates, now, episodes.taken);
             const paired = (c: AiringCandidate): boolean => (byEvent || !c.episode);
             if (!eligible()) continue;
             for (const c of candidates) {
