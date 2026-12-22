@@ -455,6 +455,7 @@ test('a star whose place is taken by a channel not listed now moves later, for t
     await until('the other star moved', () => stars(backup.id, other.id).length);
     assert.ok(!stars(backup.id).includes('s9100'), 'its place is taken');
     assert.deepEqual(stars(backup.id, other.id), ['s9100']);
+    await until('no sync runs', () => !sync.isSyncingAny()); // one asked for while another runs is not made
     d.prepare('DELETE FROM favorites WHERE source_id = ?').run(backup.id); // the places are free, and the other one took the star off
     await sync.syncSource(backup.id);
     assert.deepEqual([stars(backup.id), stars(backup.id, other.id)], [['s9100'], []]);
