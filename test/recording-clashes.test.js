@@ -437,11 +437,11 @@ test('0411: a winner that finishes before the loser\'s window ends does not rele
 test('0411: choosing the other schedule while one is starting stops that start; the chosen one records', async () => {
     const first = schedule('pos_1', 'ff', { startIn: -1000 });
     const later = schedule('pos_2', 'fl', { startIn: 1000 });
-    // choose `later` at the moment `first`'s start reads the settings inside startPartLeased (after the tick decided)
+    // choose `later` at the moment `first`'s start reads the settings inside startLeased (after the tick decided)
     const real = db.settings.get;
     let chose = false;
     db.settings.get = async function (...a) {
-        if (!chose && /startPartLeased/.test(new Error().stack)) { chose = true; engine.chooseScheduled(later.id); }
+        if (!chose && /startLeased/.test(new Error().stack)) { chose = true; engine.chooseScheduled(later.id); }
         return real.apply(this, a);
     };
     try {
@@ -463,7 +463,7 @@ test('0412: both due, the other chosen during a start: the chosen one records; t
     const real = db.settings.get;
     let chose = false;
     db.settings.get = async function (...a) {
-        if (!chose && /startPartLeased/.test(new Error().stack)) { chose = true; engine.chooseScheduled(later.id); }
+        if (!chose && /startLeased/.test(new Error().stack)) { chose = true; engine.chooseScheduled(later.id); }
         return real.apply(this, a);
     };
     try { await engine.tick(); } finally { db.settings.get = real; }

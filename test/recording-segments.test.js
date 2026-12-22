@@ -969,7 +969,7 @@ test('#274: a single-provider capture that goes silent is noticed, ended, and co
     tuning.stallCheckMs = 250; // sampled well inside the limit (0576 review L6)
     setBehaviour(url.A, 'stall');
     const s = due({ windowMs: 60000 });
-    // Looked at as soon as the engine has the part (spawnPart starts its watchdog with it), not once the fake ffmpeg
+    // Looked at as soon as the engine has the part (spawnEpoch starts its watchdog with it), not once the fake ffmpeg
     // has started and written its first segment, which a loaded machine can take most of stallMs to do.
     await until(() => engine.listActive().some(r => r.id === s.id), 'started');
     assert.equal(engine._stallWatchCount(), 1, 'its part is watched');

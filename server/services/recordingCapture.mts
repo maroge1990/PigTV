@@ -21,8 +21,7 @@ export interface StartOptions { refuse: (message: string) => void; lease?: Lease
 export interface StartOwner { lease: Lease | null; generation: number; mustJoin?: string | null; epoch?: number | undefined }
 export type StartChoice = Choice & { mustJoin?: string; epoch?: number };
 export interface EpochStart { recordingId: number; workDir: string; route: Route; index: number; lease?: Lease | null | undefined; resumes?: number; shortRun?: ShortRun | null | undefined; feed?: Feed | null; outageSince?: number | null }
-export interface PartStart { recordingId: number; outputPath: string; route: Route; index: number; lease?: Lease | null; segmented: EpochState; feed?: Feed | null }
-/** One running part of a recording (the engine's spawnPart makes it). */
+/** One running part of a recording (the engine's spawnEpoch makes it). */
 export interface CaptureEntry {
     proc: ChildProcess; recordingId: number; schedule: ScheduledRow; route: Route; index: number; outputPath: string;
     feed: Feed | null; spawnedAt: number; finiteAnswer: boolean; stopRequested: boolean; stalled: boolean; played: boolean;
@@ -38,7 +37,7 @@ export interface ShortRun { count: number; of: number }
 export interface FeedLost { reason?: string; providerReason?: boolean; onlyPlaceholder?: boolean }
 /** #302: a recording between parts: what continues, since when nothing was recorded, and whether its gap is a new one. */
 export interface Continuation {
-    schedule: ScheduledRow; nextPart: number; lostAt: number; starting: boolean; waitingLogged: boolean; newGap?: boolean;
+    schedule: ScheduledRow; lostAt: number; starting: boolean; waitingLogged: boolean; newGap?: boolean;
     outageSince?: number | null; lastTryAt?: number;
     resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null };
 }
@@ -48,7 +47,7 @@ const { createStallWatchdog } = stallWatchdog;
 // Provider failover for recordings (0177, multi-provider brief 2.7). Tunable so a test need
 // not wait them out.
 const failoverTuning = {
-    // An ffmpeg that ends early continues the same recording (onSegmentExit); not within this
+    // An ffmpeg that ends early continues the same recording (onCaptureExit); not within this
     // long of the stop time, though - that is simply the end.
     endGraceMs: 10 * 1000,
     // A recording file that has not grown for this long has stalled (the provider went
@@ -76,12 +75,12 @@ const failoverTuning = {
 // placeholder rule's lower threshold, feedPlaceholder.destructiveKbps: never above 250 kbps; the slate file is 71 kbps) or when it runs aheadSec beyond real time,
 // which no live buffer does. Checked while the part runs, from checkAfterMs to checkUntilMs of it, and once more over
 // the whole part when it ends. A fast read only ends the part as an outage: what is deleted is decided per segment
-// (trailingLowRate in onSegmentExit).
+// (trailingLowRate in onCaptureExit).
 const fastReadTuning = { ratio: 3, minMediaSec: 60, minMediaSecFinite: 12, aheadSec: 300, checkAfterMs: 10 * 1000, checkUntilMs: 60 * 1000 };
 
 // scheduledId -> { proc, recordingId, hardStopTimer, stderrTail: [] }
 // (0177: also the schedule, its provider route, which candidate this is, and whether a
-// stop was asked for - see the engine's spawnPart.)
+// stop was asked for - see the engine's spawnEpoch.)
 const active: Map<number, CaptureEntry> = new Map();
 // #274 (D-10): the live stall watchdogs, one per running part (a count for tests: _stallWatchCount).
 const stallWatchdogs: Set<StallWatchdog> = new Set();
@@ -113,7 +112,7 @@ async function captureSize(entry: CaptureEntry): Promise<number> {
  * 0177, #274 (D-10): a recording whose file has stopped growing has stalled - its provider went silent without closing
  * the connection. Every running part is watched (stallWatchdog, one per part, from its start to its exit); what follows
  * depends on the route, not whether it is noticed. It is stopped the way a stop is, but marked stalled and not asked
- * for, so onSegmentExit continues it: with a backup (route multi) on the next provider, as since 0177; with one
+ * for, so onCaptureExit continues it: with a backup (route multi) on the next provider, as since 0177; with one
  * provider in a new epoch on the same one, through 0499's early-end continuation (until its stop time, the gap noted),
  * without counting toward that provider's breaker (#304). The sampling is also where a part that is recording counts as
  * a success for its provider's breaker (a half-open provider is up again).
@@ -150,7 +149,7 @@ function fastReadOf(entry: CaptureEntry, now = Date.now()): FastRead | null {
     return { mediaSec: Math.round(mediaSec!), wallSec: Math.round(wallSec * 10) / 10, finiteAnswer: entry.finiteAnswer === true };
 }
 
-/** #333: the watchdog's sample, early in a direct capture: one reading a file is ended at once (onSegmentExit drops it). */
+/** #333: the watchdog's sample, early in a direct capture: one reading a file is ended at once (onCaptureExit drops it). */
 function checkFastRead(entry: CaptureEntry, now: number): void {
     if (entry.fastRead || entry.feed || entry.stopRequested) return;
     const ran = now - entry.spawnedAt;
@@ -256,7 +255,7 @@ function closeCapture(entry: CaptureEntry): Promise<void> {
     });
 }
 
-/** #146: wait for the capture's exit handling (onPartExit; bounded), so the cancel after it is the last word. */
+/** #146: wait for the capture's exit handling (onCaptureExit; bounded), so the cancel after it is the last word. */
 async function exitHandled(entry: CaptureEntry): Promise<void> {
     if (!entry.exited) return;
     let bound: NodeJS.Timeout | null = null;

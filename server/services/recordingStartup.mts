@@ -141,7 +141,7 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
     if (now < stopTimeOf(schedule) - failoverTuning.endGraceMs) {
         console.warn(`[Recordings] Schedule #${schedule.id} was recording when the server stopped; it continues in the same recording (#${rec.id})`);
         engine!.continuations.set(schedule.id, {
-            schedule, nextPart: 1, lostAt: Math.min(now, lostAt ?? now), starting: false, waitingLogged: false, newGap,
+            schedule, lostAt: Math.min(now, lostAt ?? now), starting: false, waitingLogged: false, newGap,
             outageSince: outageSince === null ? null : Math.min(now, outageSince),
             resume: { recordingId: rec.id, workDir: rec.work_dir, resumes: 0, why: 'the server restarted' }
         });
