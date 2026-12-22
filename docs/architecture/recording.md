@@ -100,7 +100,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
 
 ## Segmented recordings
 
-- **Segmented recordings** (R3, 0218, `recordingSegments.mts`; `segmentedRecordings`, **always on since 0494** (D-48):
+- **Segmented recordings** (R3, 0218, `recordingSegments.mts`, with the runs in `recordingEpochs.mts` and the watch copy in `recordingWatchCopy.mts`; `segmentedRecordings`, **always on since 0494** (D-48):
   no switch: writes of it are ignored and a stored value never counts; contract C-L). Every recording is captured this
   way; recordings made by the older part-based path (one `.ts` per part, "Part N" in the list) still play, list and
   delete, and one of them left in progress is finished at the next start. A new recording is captured into `/app/data/recordings-work/rec-<id>/e<n>/` as
