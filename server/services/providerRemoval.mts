@@ -28,8 +28,7 @@ export const isRemoving = (s: Source): boolean => !!s.removing && s.removing ===
 /** What a provider being deleted still waits for. */
 export function waitsFor(sourceId: number, db: Db = getDb()): Wait[] {
     const waits: Wait[] = [];
-    const waiting = providerPromotion.pending(db);
-    if (waiting?.fromId === sourceId && waiting.pairs.length) waits.push('lineup');
+    if (providerPromotion.neededBy(sourceId, db)) waits.push('lineup');
     if (records(db, sourceId)) waits.push('recording');
     return waits;
 }

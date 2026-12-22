@@ -324,6 +324,7 @@ class SyncService {
     async syncWithRetry(sourceId: number, attempt = 0, options: SyncOptions = {}): Promise<void> {
         const pending = this._retries.get(sourceId);
         if (pending) { clearTimeout(pending.timer); this._retries.delete(sourceId); }
+        if (!await sources.getById(sourceId)) return; // deleted while it waited to be tried again
         await this.syncSource(sourceId, options);
         const failed = this.failedFeeds(sourceId);
         if (!failed.length || attempt >= SCHEDULE.retriesMs.length) return;
@@ -640,7 +641,7 @@ class SyncService {
         } catch (err) {
             // #315: a fetch error can quote the provider's address: the log and the stored status carry none of it.
             console.error(`[Sync] Failed sync for source ${sourceId}: ${stripUrls(err && ((err as Error).stack || (err as Error).message), known)}`);
-            this.updateSyncStatus(sourceId, 'all', 'error', stripUrls(err && (err as Error).message, known));
+            if (await sources.getById(sourceId)) this.updateSyncStatus(sourceId, 'all', 'error', stripUrls(err && (err as Error).message, known));
         } finally {
             // I-7: a relink owed from an earlier sync runs now if this one relinked nothing (held, failed or unchanged).
             if (ran) {

@@ -770,6 +770,7 @@ ProvidersSettings.promotionText = (next, first, r) => {
     }
     const carried = ProvidersSettings.carriedText(r);
     if (carried) lines.push(carried);
+    if (r.kept?.length) lines.push(ProvidersSettings.keptText(r, next));
     if (r.listingUnknown) lines.push(`${next} has not synced since this update, so a few of these may turn out not to be in its channel list.`);
     return lines.join('\n');
 };
@@ -784,6 +785,10 @@ ProvidersSettings.carriedText = (r) => {
     return `Carried over: ${carried.join(', ')}.${r.guideMatches?.total ? ' A guide match counts only where the new guide has its programmes.' : ''}`;
 };
 
+/** A provider being deleted that stays after all: what is on it does not go to `next`. */
+ProvidersSettings.keptText = (r, next) => (r?.kept?.length ? `${r.kept.join(' and ')} is no longer deleted, but stays as a backup: `
+    + `favourites and recordings on it have not moved and do not go to ${next}. Move it to the top to use them again.` : '');
+
 /** The question before a provider is deleted. `next`: the backup that becomes the primary, when the primary goes. */
 ProvidersSettings.deleteText = (name, next, r, nextOff = false) => {
     if (!next) return `Delete ${name}? Its channels, guide and backup links are removed, with the favourites, channel numbers and scheduled recordings on its channels.`;
@@ -793,9 +798,10 @@ ProvidersSettings.deleteText = (name, next, r, nextOff = false) => {
     if (!r || !r.shown) return `${head}\n\nFavourites, channel numbers and scheduled recordings move to ${next} only where its channels are matched. ${when}`;
     if (!r.shown.carried) {
         return `${head}\n\nNo channel on ${next} is matched yet, so the favourites, channel numbers, series rules and scheduled recordings do not move to it. `
-            + `If you have just added ${next}, wait until it has synced and its matches are listed under Backup links.`;
+            + `If you have just added ${next}, wait until it has synced and its matches are listed under Backup links.`
+            + (r.kept?.length ? `\n\n${ProvidersSettings.keptText(r, next)}` : '');
     }
-    return [head, '', ProvidersSettings.carriedText(r), `Anything without a match on ${next} is not kept.`, when].filter((l, i) => i === 1 || l).join('\n');
+    return [head, '', ProvidersSettings.carriedText(r), `Anything without a match on ${next} is not kept.`, when, ProvidersSettings.keptText(r, next)].filter((l, i) => i === 1 || l).join('\n');
 };
 
 /** What a provider being deleted still waits for (GET /api/sources/providers `removing`). */

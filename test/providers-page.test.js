@@ -348,6 +348,8 @@ test('Providers: deleting the primary first shows what moves to the next provide
     assert.equal(requests.length, 1, 'only the primary needs the dry run, and declined: nothing is sent');
     const text = context.ProvidersSettings.deleteText;
     assert.match(text('A', 'B', { ...report, shown: { total: 5, carried: 0 } }), /No channel on B is matched yet[\s\S]*wait until it has synced/);
+    assert.match(text('A', 'B', { ...report, kept: ['Old'] }), /Old is no longer deleted, but stays as a backup[\s\S]*do not go to B/);
+    assert.match(context.ProvidersSettings.promotionText('B', 'A', { ...report, kept: ['Old'] }), /Old is no longer deleted/);
     assert.match(text('A', 'B', null), /move to B only where its channels are matched/);
     assert.match(text('A', 'B', report, true), /B is disabled: no channels show, nothing moves and A is not deleted until you enable B/);
 });

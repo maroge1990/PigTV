@@ -310,8 +310,11 @@ test('channels missing from the first import move when they come back, and what 
     const b = number(primary.id, 's101');
     spare = () => ['#EXTM3U', entry(9100, 'First', 'Intl'), entry(9200, 'Something else', 'Other')].join('\n');
     await api('DELETE', `/api/sources/${primary.id}`);
-    await gone(primary.id);
+    await written(backup.id);
+    await until('the star moved', () => stars(backup.id).length);
+    sync.finishRemovals();
     assert.deepEqual(q('SELECT source_id AS s FROM recording_rules'), [{ s: primary.id }], 'its rule waits');
+    assert.ok(await db.sources.getById(primary.id), 'and the old one with it');
     // The star that did move is taken off; the channel in the other group is shown.
     sqlite.getDb().prepare('DELETE FROM favorites WHERE source_id = ?').run(backup.id);
     sqlite.getDb().prepare(`UPDATE playlist_items SET is_hidden = 0 WHERE source_id = ? AND stable_id = 's9200'`).run(backup.id);
@@ -319,6 +322,7 @@ test('channels missing from the first import move when they come back, and what 
     spare = null;
     await sync.syncSource(backup.id);
     assert.deepEqual(q('SELECT source_id AS s, channel_stable_id AS k FROM recording_rules'), [{ s: backup.id, k: 's9101' }]);
+    await gone(primary.id);
     assert.equal(number(backup.id, 's9101'), b);
     assert.deepEqual(listed(backup.id), [{ k: 's9100', h: 0 }, { k: 's9101', h: 0 }, { k: 's9200', h: 0 }]);
     assert.deepEqual(stars(backup.id), []);
@@ -435,7 +439,11 @@ test('a booking due while its channel moves is not failed', async () => {
     await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
     sync.dropLibraryRows(primary.id);
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_start = ?').run(Date.now() - 60e3);
-    await engine.tick();
+    // Not the space this machine has.
+    const share = load('services/shareFs.mts'), real = fs.statfsSync;
+    fs.statfsSync = () => ({ bsize: 4096, blocks: 2 ** 28, bfree: 2 ** 28, bavail: 2 ** 28 });
+    (share._inProcess || share.default._inProcess)(true);
+    try { await engine.tick(); } finally { fs.statfsSync = real; (share._inProcess || share.default._inProcess)(false); }
     assert.notEqual(row().status, 'failed');
     assert.equal(row().error, null);
     await sync.syncSource(primary.id); // its list as a backup
@@ -485,4 +493,112 @@ test('every guide match is kept in order, and only a programme on now or to come
     assert.equal(guide(), 'Newest.uk');
     programme('Own.uk', 3600e3, 7200e3);
     assert.equal(guide(), 'Own.uk');
+});
+
+// ---- the first review of "switch first, delete after"
+
+/** The switch from `primary`, with the backup unable to answer: nothing moves, and the old one leaves the library. */
+async function stuck(primary) {
+    await stopped(() => api('DELETE', `/api/sources/${primary.id}`));
+    await sync.syncSource(primary.id);
+}
+
+test('a third provider with no match put first: the old one is not deleted with the lineup still on it', async () => {
+    for (const change of [(b, c, a) => api('PUT', '/api/sources/order', { ids: [c.id, b.id, a.id] }), (b) => api('DELETE', `/api/sources/${b.id}`)]) {
+        const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+        const c = await third();
+        await stuck(primary);
+        assert.deepEqual((await api('GET', `/api/sources/${c.id}/promotion-preview`)).body.kept, ['Main'], 'the question can say so');
+        assert.equal((await stopped(() => change(backup, c, primary))).status, 200);
+        assert.equal(promotion.currentPrimary(), c.id);
+        await sync.syncSource(c.id);
+        sync.finishRemovals();
+        assert.equal(removal.isRemoving(await db.sources.getById(primary.id)), false);
+        assert.deepEqual([stars(primary.id), q('SELECT source_id AS s FROM scheduled_recordings')], [['s100'], [{ s: primary.id }]]);
+        for (const s of await db.sources.getAll()) removal.remove(s.id);
+        for (const t of ['favorites', 'recording_rules', 'scheduled_recordings', 'channel_links', 'lineup_left']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+    }
+});
+
+test('a booking on a channel missing from the first import keeps the old provider until it has moved, recorded or run out', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    const engine = load('services/recordingEngine.mts');
+    sqlite.getDb().prepare('DELETE FROM recording_rules').run();
+    spare = () => ['#EXTM3U', entry(9101, 'Second', 'Intl')].join('\n');
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await written(backup.id);
+    await until('the plan was used', () => !waiting());
+    sync.finishRemovals();
+    assert.deepEqual(removal.waitsFor(primary.id), ['lineup']);
+    const [row] = q('SELECT * FROM scheduled_recordings');
+    assert.equal((await engine._routeFor(row)).candidates[0].url, `${providerBase}/live/u/p/100.ts`, 'it can still record there');
+    sqlite.getDb().prepare('UPDATE lineup_left SET created_at = ?').run(Date.now() - 31 * 24 * 3600e3);
+    assert.deepEqual(removal.waitsFor(primary.id), [], 'never longer than the match is kept');
+    sqlite.getDb().prepare('UPDATE lineup_left SET created_at = ?').run(Date.now());
+    assert.deepEqual(removal.waitsFor(primary.id), ['lineup']);
+    sqlite.getDb().prepare(`UPDATE scheduled_recordings SET status = 'completed'`).run();
+    sync.finishRemovals();
+    assert.equal(await db.sources.getById(primary.id), undefined);
+    assert.equal(q('SELECT 1 FROM lineup_left').length, 1, 'the star can still move');
+});
+
+test('a placeholder list first and the real one after: the matched channels are shown', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    spare = () => ['#EXTM3U', entry(9900, 'Not available', 'Notice')].join('\n');
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await written(backup.id);
+    spare = null;
+    await sync.syncSource(backup.id);
+    assert.deepEqual(listed(backup.id), [{ k: 's9100', h: 0 }, { k: 's9101', h: 0 }, { k: 's9200', h: 1 }]);
+    const visible = () => q(`SELECT p.stable_id AS k FROM playlist_items p WHERE ${load('services/channelNumbers.mts').VISIBLE_SQL} AND p.source_id = ? ORDER BY k`, backup.id).map(r => r.k);
+    assert.deepEqual(visible(), ['s9100', 's9101']);
+    await sync.syncSource(backup.id);
+    assert.deepEqual(visible(), ['s9100', 's9101'], 'and stay so');
+});
+
+test('a lineup that never moved does not replace the one built since on the new primary', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    const c = await third();
+    await sync.syncSource(c.id);
+    link(primary.id, 's100', c.id, '9101');
+    spare = () => ['#EXTM3U', entry(9900, 'New one', 'Other')].join('\n');
+    await api('PUT', '/api/sources/order', { ids: [backup.id, primary.id, c.id] });
+    await written(backup.id);
+    await until('the old one is a backup', () => !sync.isSyncing(primary.id));
+    sqlite.getDb().prepare(`INSERT INTO favorites (user_id, source_id, item_id, item_type, stable_id) VALUES (?, ?, 'pos_0', 'channel', 's9900')`).run(admin.id, backup.id);
+    link(backup.id, 's9900', c.id, '9200');
+    spare = null;
+    await stopped(() => api('PUT', '/api/sources/order', { ids: [c.id, backup.id, primary.id] }));
+    assert.deepEqual(waiting(), [backup.id, c.id]);
+    await sync.syncSource(c.id);
+    assert.deepEqual([stars(c.id), stars(primary.id)], [['s9200'], ['s100']]);
+});
+
+test('a provider deleted while a failed sync waits to be tried again leaves no sync status', async () => {
+    const { backup } = await lineup([]);
+    await api('DELETE', `/api/sources/${backup.id}`);
+    await sync.syncWithRetry(backup.id, 1);
+    await sync.syncSource(backup.id);
+    assert.deepEqual(q('SELECT 1 FROM sync_status WHERE source_id = ?', backup.id), []);
+});
+
+test('channels that come back later are shown together, not one search of the whole list each', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    spare = () => ['#EXTM3U', entry(9900, 'Not available', 'Notice')].join('\n');
+    await api('DELETE', `/api/sources/${primary.id}`);
+    await written(backup.id);
+    const conn = sqlite.getDb(), real = conn.prepare;
+    let searches = 0;
+    conn.prepare = function (sql) {
+        const st = real.call(this, sql);
+        if (/^UPDATE (categories|playlist_items) SET is_hidden = 0 WHERE source_id/.test(sql)) {
+            const run = st.run.bind(st);
+            st.run = (...args) => { searches++; return run(...args); };
+        }
+        return st;
+    };
+    spare = null;
+    try { await sync.syncSource(backup.id); } finally { conn.prepare = real; }
+    assert.deepEqual(listed(backup.id).filter(r => !r.h).map(r => r.k), ['s9100', 's9101']);
+    assert.equal(searches, 1, 'their one group');
 });
