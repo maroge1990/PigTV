@@ -104,3 +104,23 @@ test('a real overlap inside the guide window (floor) is still held hard', async 
     assert.deepEqual((await listed({ maxConcurrentRecordings: 2, maxProviderStreams: 2 })).get(stored.id).beatenBy, [winner.id], 'the stored hold');
     for (const r of [winner, clash, stored]) scheduled.setStatus(r.id, 'cancelled');
 });
+
+// 2-RECORDING S5: nothing else drops the entry when a rule lets go of a booking, so the database must.
+test('a schedule stops being a rule\'s own making when its rule_id changes or the row goes', () => {
+    const d = sqlite.getDb(), at = Date.now() + 40 * 3600000;
+    const make = (n) => {
+        const s = scheduled.create({ title: `Made ${n}`, description: null, source_id: 1, channel_item_id: `made_${n}`, channel_name: 'X', channel_logo: null,
+            program_start: at, program_end: at + 3600000, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: Date.now() });
+        d.prepare('UPDATE scheduled_recordings SET rule_id = 77 WHERE id = ?').run(s.id);
+        d.prepare('INSERT INTO schedule_rule_made (schedule_id, rule_id) VALUES (?, 77)').run(s.id);
+        return s.id;
+    };
+    const entry = (id) => d.prepare('SELECT COUNT(*) AS n FROM schedule_rule_made WHERE schedule_id = ?').get(id).n;
+    const [cleared, handed, gone, kept] = [1, 2, 3, 4].map(make);
+    d.prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ?').run(cleared);
+    d.prepare('UPDATE scheduled_recordings SET rule_id = 78 WHERE id = ?').run(handed);
+    d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(gone);
+    d.prepare("UPDATE scheduled_recordings SET status = 'waiting', rule_id = 77 WHERE id = ?").run(kept);
+    assert.deepEqual([cleared, handed, gone, kept].map(entry), [0, 0, 0, 1]);
+    for (const id of [cleared, handed, kept]) scheduled.delete(id);
+});

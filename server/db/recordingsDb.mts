@@ -242,7 +242,7 @@ function initSchema() {
     // #409 (Codex R2 on 1116 and its fix check, high): which rule's pass inserted a schedule, written in the same
     // transaction as the insert. A rule_id alone does not say so: before 1116, and on an older build after a rollback, a
     // rule could stamp its rule_id on a viewer's booking it found in the exact slot. Never backfilled (older rows have no
-    // entry), dropped wherever this build clears a rule_id, and only counted while it names the row's present rule_id:
+    // entry), dropped by the triggers below whenever a rule_id changes, and only counted while it names the row's present rule_id:
     // an unfollow (recordingRules.followsStopped) cancels only such rows. A table of its own, so no schedule row (and so
     // no answer the client sees) changes shape.
     db.exec(`

@@ -429,14 +429,13 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
         // airing another active schedule of the same game overlaps
         const same = validGameId(row.sport_game_id) ? scheduledDb.findActiveByGame(row.sport_game_id, programStart, programEnd, id) : null;
         if (same) return { status: 409, error: `This game is already set to record on ${same.channel_name || 'another channel'} at that time.` };
+        // #409: rule_id cleared, so no longer the rule's own making either (the schedule_rule_made triggers): an unfollow leaves it
         // the new programme's own guide slot: an end the guide moved for the old one (program_end_original) goes with it
         getDb().prepare(`UPDATE scheduled_recordings SET source_id = ?, channel_item_id = ?, channel_stable_id = ?, guide_id = ?, channel_name = ?,
             channel_logo = ?, program_start = ?, program_end = ?, program_end_original = NULL, image_url = ?, rule_id = NULL, status = 'scheduled', error = NULL,
             chosen_at = NULL, clash_winner = NULL WHERE id = ?`)
             .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), listed ? listed.guideId : null, target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
-        // #409: no longer the rule's, so no longer the rule's own making either (an unfollow leaves it)
-        getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
         return { from: row, to: scheduledDb.getById(id) };
     })();
     if (result.error) return result;
@@ -584,7 +583,6 @@ function cancelOffBooking(id: number, ruleId: number | null, why = 'game is off'
         const live = stillPending(id);
         if (!live || live.rule_id !== ruleId) return null;
         getDb().prepare("UPDATE scheduled_recordings SET status = 'cancelled', rule_id = NULL WHERE id = ?").run(id);
-        getDb().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(id);
         getDb().prepare('DELETE FROM recording_rule_hits WHERE schedule_id = ?').run(id);
         return live;
     })();
