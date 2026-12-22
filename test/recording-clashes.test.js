@@ -150,6 +150,16 @@ test('another channel at the cap waits, naming the recording it clashes with', a
     await until(() => recordings.listBySchedule(other.id)[0]?.status === 'recording', 'starts once the slot is free');
 });
 
+// 2-RECORDING F6: a saved 0 or blank counted as two, though one is the default everywhere else.
+test('a recording limit saved as 0 or blank is the default of one', async () => {
+    const a = schedule('pos_1', 'ff', { startIn: 3600000, lengthMs: 3600000 });
+    const b = schedule('pos_2', 'fl', { startIn: 3600000, lengthMs: 3600000 });
+    for (const maxConcurrentRecordings of [1, 0, null]) {
+        const settings = { ...await db.settings.get(), maxConcurrentRecordings, maxProviderStreams: 3 };
+        assert.deepEqual(engine.listScheduled({ settings }).find(r => r.id === a.id).conflictsWith, [b.id], String(maxConcurrentRecordings));
+    }
+});
+
 test('a recording held for the slot all programme is missed with that reason', async () => {
     const one = schedule('pos_1', 'ff', { lengthMs: 120000 });
     await until(() => recordings.listBySchedule(one.id)[0]?.status === 'recording', 'first');
