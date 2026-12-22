@@ -291,19 +291,28 @@ states; no claim of production readiness. **Mark has now authorized build; 0309 
 
 ### Whole seasons (`seasonStore.mts`, #458)
 
-The collector also keeps every game still to come of each ESPN competition in use, in tables of their own
-(`sport_season_games`, `sport_season_reads`): one answer a pass, each about once a day, by calendar year (NBA, MLB and NHL
-by month: a year passes ESPN's 1,000 events). `officialGames.mts` puts the two together, and everything that decides about a
-game asks it: recording rules, the recorder's start, Search and the Guide's live marks (pages and cards read the collector
-alone). Of a game both hold, the one asked for last counts, by a stored number per request (`sport_counters`), not the
-clock; play and the final are the collector's word. A game is its ESPN id: two ids are never merged. A time not settled is never
-booked from: ESPN's own flag, a side "TBD"/"TBC", or a whole round on one day at three times or fewer (AFL's unscheduled
-rounds, which ESPN does not flag). Not in it: competitions with their own feed, tennis, golf, UFC, IndyCar and NASCAR; an
-international cricket series joins once the daily series list names it (about three days before it starts).
-A game an answer leaves out stays as it was (until a week after its day): only what ESPN says of a game changes it. So the
-season says which games there are, never that there is no other: whether a listing without a game may be dropped is asked
-per listing of the collector's window alone (`sportsFixtures.covered`). A change of the next 8 days starts one rule pass and
-gives the event list another key (`officialGames.revision`).
+The collector also reads every game still to come of each ESPN competition in use: one answer a pass, each about once a day
+(`sport_season_reads`), by calendar year (NBA, MLB and NHL by month: a year passes ESPN's 1,000 events). Not in it:
+competitions with their own feed, tennis, golf, UFC, IndyCar and NASCAR; an international cricket series joins once the
+daily series list names it (about three days before it starts).
+
+**The official games (`officialGames.mts`)** are one table, `sport_games`, a row per ESPN id, written by the collector's
+answers and the season's through `take()` alone. Everything that decides about a game reads it: recording rules, the
+recorder's start, Search and the Guide's live marks (pages and cards read the collector's catalogue, which keeps scores).
+- A row has three facts, each with the number of the request it came from (`sport_counters`, not the clock): the start and
+  whether it is settled, the state, the sides. A fact changes only by a higher number, so it does not matter which answer
+  comes or is looked at first. What an answer cannot say (no date, a state not readable) leaves the row's own.
+- A game played or over is "scheduled" again only with a new date. A game is its ESPN id: two ids are never merged.
+- A time not settled is never booked from: ESPN's own flag, a side "TBD"/"TBC", or a whole round on one day at three times
+  or fewer (AFL's unscheduled rounds, which ESPN does not flag; only a season's answer shows it).
+- A game an answer or a team's schedule leaves out stays as it was: rows go by age. So the table says which games there are,
+  never that there is no other: whether a listing without a game may be dropped is asked per listing of the collector's
+  window alone (`sportsFixtures.covered`).
+- `take()` is where a change is seen: one in the next 8 days is told to the recording rules once written and gives the event
+  list another key (`revision`).
+- An upgrade fills it from the catalogue, as the oldest word; a catalogue row newer than its own (an older build ran since a
+  rollback) counts as the newest.
+
 `fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for two days, and one when it is.
 
 ## Live now dashboard (C-O)

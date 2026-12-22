@@ -192,9 +192,12 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   A name-derived event-slot programme belongs to its slot only (0247).
 
 - **A rule's booking is its official game's for good** (#458): `schedule_fixture` keeps the game (a Test's day too) and the
-  start it was booked from. It passes to no other game id, and goes only when `officialGames` says the game is off or has
-  another date (`movedAway`: a settled start over 90 minutes away and not while the programme is on): then it moves to the
-  new listing, or is cancelled when it would start. A capture under way is left alone and the new date booked beside it.
+  start it was booked from (an older build's booking: its own time). It passes to no other game id, and goes only when
+  `officialGames` says the game is off or has another date (`movedAway`: a settled start over 90 minutes away that its
+  programme does not fit). A moved one moves to the new listing; until the guide has it the booking is held where it is, never
+  started (`offBooking`), and two minutes before it would start the guide is read once more: moved, or cancelled then
+  (`settleMoved`). A listing that fits only the old time is never taken (`oldSlots`). A capture under way is left alone and the
+  new date booked beside it. A slot booked for another game, a Test's day too, is never given up to this one.
 
 - **One game, one active schedule** (#329; C-M). `scheduleFromProgram`, which the route and every rule use, checks for an
   active schedule of the same `gameId` (household-wide) and inserts in one synchronous SQLite transaction; a hit is
