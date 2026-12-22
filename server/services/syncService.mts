@@ -222,7 +222,7 @@ function nextRunAt(now: number, intervalHours: number) {
 }
 
 /** What a caller may ask of a sync. */
-interface SyncOptions { ifChanged?: boolean; acceptSmaller?: boolean; retry?: boolean }
+interface SyncOptions { ifChanged?: boolean; acceptSmaller?: boolean; retry?: boolean; channelsOnly?: boolean }
 interface Held { held?: boolean }
 type Publish = (complete?: boolean) => void;
 
@@ -238,6 +238,7 @@ class SyncService {
     declare _relinkRuns: number;
     declare _switching: { id: number; done: Promise<void> } | null;
     declare _waitingForTurn: Set<number>;
+    declare _queued: Map<number, { options: SyncOptions; run: Promise<void> }>;
     declare _relinkDeferred: { pending: boolean } | null | undefined;
     declare _batchDepth: number | undefined;
     declare _globalDepth: number | undefined;
@@ -253,6 +254,7 @@ class SyncService {
         this.resultFingerprintVersion = RESULT_FINGERPRINT_VERSION; // I-7: a test may change it
         this._switching = null; // turnToSwitch
         this._waitingForTurn = new Set();
+        this._queued = new Map(); // syncSource: held up by another's turn
         this._relinkRuns = 0; // I-7: relinks attempted, so a sync knows whether it already tried one
     }
 
@@ -344,6 +346,7 @@ class SyncService {
         console.warn(`[Sync] Source ${sourceId}: ${failed.map((f: any) => `${f.type} ${f.status}`).join(', ')}; trying again in ${Math.round(delay / 60e3)} min`);
         const timer = setTimeout(() => { this.syncWithRetry(sourceId, attempt + 1, options).catch(console.error); }, delay);
         if (timer.unref) timer.unref();
+        clearTimeout(this._retries.get(sourceId)?.timer); // another who waited for the same sync
         this._retries.set(sourceId, { attempt: attempt + 1, timer });
     }
 
@@ -566,10 +569,28 @@ class SyncService {
     }
 
     /**
-     * Start sync for a source
+     * Start sync for a source. While another is being made the primary (turnToSwitch) it waits, as one sync however often
+     * it is asked for, doing the most that any of them asked; each of them ends when it has run.
      */
-    async syncSource(sourceId: number, options: SyncOptions = {}) {
-        while (this._switching && this._switching.id !== sourceId) await this._switching.done; // turnToSwitch
+    async syncSource(sourceId: number, options: SyncOptions = {}): Promise<void> {
+        const waits = this._queued.get(sourceId);
+        if (waits) {
+            waits.options = { ...waits.options, ...options, ifChanged: !!waits.options.ifChanged && !!options.ifChanged, acceptSmaller: !!waits.options.acceptSmaller || !!options.acceptSmaller };
+            return waits.run;
+        }
+        if (this._switching && this._switching.id !== sourceId) {
+            const queued: { options: SyncOptions; run: Promise<void> } = { options, run: Promise.resolve() };
+            this._queued.set(sourceId, queued);
+            return queued.run = (async () => {
+                for (;;) {
+                    if (this._switching && this._switching.id !== sourceId) await this._switching.done;
+                    else if (activeSyncs.has(sourceId)) await syncEnds.get(sourceId); // it began before the turn
+                    else break;
+                }
+                this._queued.delete(sourceId);
+                await this.syncSource(sourceId, queued.options);
+            })();
+        }
         if (activeSyncs.has(sourceId)) {
             console.log(`[Sync] Source ${sourceId} is already syncing`);
             return;
@@ -629,7 +650,11 @@ class SyncService {
                 if (!source) throw new Error(`Source ${sourceId} not found`);
                 known.push(source.url, source.epgUrl, source.idOverlayUrl);
                 arriving = providerPromotion.arriving(db) === sourceId;
-                if (!arriving) endTurn();
+                if (!arriving || !source.enabled) endTurn();
+                if (!source.enabled) {
+                    this.updateSyncStatus(sourceId, 'all', 'held', 'It was disabled before its channels were read');
+                    return;
+                }
             }
             const isPrimary = () => providerPromotion.currentPrimary(db) === sourceId;
             const isBackup = source.role === 'backup' && source.type !== 'epg' && !arriving;
@@ -651,7 +676,7 @@ class SyncService {
                     // Not matched is not the same as nothing matched: it would take over with none of the lineup.
                     if (!held && relinkIsOwed()) held = 'Its channels could not be matched with the primary provider\'s: that one stays as it is, and the next sync tries again';
                     if (!held && asRead(source)) providerPromotion.remember(sourceId);
-                    if (!held) await holding(() => { const whole = { ...options, ifChanged: false }; return source.type === 'xtream' ? this.syncXtream(source, whole) : this.syncM3u(source, whole); });
+                    if (!held) await holding(() => { const whole = { ...options, ifChanged: false, channelsOnly: true }; return source.type === 'xtream' ? this.syncXtream(source, whole) : this.syncM3u(source, whole); });
                 } finally {
                     if (!isPrimary()) { outgoing = null; this.dropLibraryRows(source.id); }
                     endTurn();
@@ -659,6 +684,7 @@ class SyncService {
                 if (isPrimary()) {
                     this.dropBackupRows(source.id);
                     if (source.type === 'm3u') await this.syncProviderGuide(source, null, options);
+                    else await this.syncXtreamRest(source, this._xtream(source), options);
                 }
             } else if (source.type === 'xtream') {
                 this.dropBackupRows(source.id);
@@ -776,9 +802,9 @@ class SyncService {
                 if ((liveStreams || []).length > 0) feedCheck.remember(source.id, 'playlist', hash);
             }
         }
-        if (held && providerPromotion.arriving(db) === source.id) throw held; // the primary stays: no guide to read
+        if (held && options.channelsOnly) throw held; // the primary stays: no guide to read
         publish(!held); // #173: hidden channels and new groups settled before the rest downloads (#181: a held list is not new)
-        await this.syncXtreamRest(source, api, options);
+        if (!options.channelsOnly) await this.syncXtreamRest(source, api, options);
         if (held) throw held;
         return same ? UNCHANGED : undefined;
     }

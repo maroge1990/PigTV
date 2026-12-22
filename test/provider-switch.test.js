@@ -1437,3 +1437,62 @@ test('a guide source of its own takes the old guide\'s place in one write, when 
     assert.ok(seen.length > 1 && seen.every(s => s.length === 1), `never both, never none: ${JSON.stringify(seen)}`);
     assert.deepEqual([shown(), q('SELECT 1 FROM epg_programs WHERE source_id = ?', primary.id)], [[guide.id], []]);
 });
+
+test('an Xtream provider is the primary, and the others sync again, before its guide is read', async () => {
+    const { primary } = await lineup([]);
+    const real = sync._xtream;
+    sync._xtream = () => ({ getLiveCategories: async () => [{ category_id: '1', category_name: 'Intl' }], getXmltvUrl: () => `${providerBase}/b.xml`,
+        getLiveStreams: async () => [{ stream_id: 9100, name: 'First', category_id: '1' }, { stream_id: 9101, name: 'Second', category_id: '1' }] });
+    try {
+        const x = await db.sources.create({ type: 'xtream', name: 'Codes', url: 'http://x.invalid', username: 'u', password: 'p', role: 'backup', priority: 2 });
+        await sync.syncSource(x.id);
+        link(primary.id, 's100', x.id, '9100');
+        await stopped(() => putFirst(x));
+        const slow = holding('/b.xml');
+        const running = stopped(() => sync.syncSource(x.id));
+        await slow.reached;
+        assert.deepEqual([promotion.currentPrimary(), stars(x.id), q('SELECT 1 FROM backup_channels WHERE source_id = ?', x.id)], [x.id, ['s9100'], []]);
+        const other = await Promise.race([sync.syncSource(primary.id).then(() => 'synced'), new Promise(r => setTimeout(() => r('it waits'), 3000))]);
+        assert.equal(other, 'synced');
+        slow.release();
+        await running;
+        assert.deepEqual(q('SELECT DISTINCT source_id AS s FROM epg_live'), [{ s: x.id }]);
+    } finally { sync._xtream = real; }
+});
+
+test('a provider disabled while it waits for the others to finish is not read', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    await stopped(() => putFirst(backup));
+    const slow = holding('/p.m3u'), real = sync._fetchFeed, asked = [];
+    const old = sync.syncSource(primary.id);
+    await slow.reached;
+    sync._fetchFeed = (o) => { asked.push(o.sourceId); return real.call(sync, o); };
+    try {
+        const coming = sync.syncSource(backup.id);
+        await new Promise(r => setTimeout(r, 100));
+        await api('POST', `/api/sources/${backup.id}/toggle`);
+        slow.release();
+        await Promise.all([old, coming]);
+        assert.deepEqual([asked, promotion.currentPrimary(), waiting()], [[], primary.id, [primary.id, backup.id]]);
+        assert.match(q(`SELECT error FROM sync_status WHERE source_id = ? AND type = 'all'`, backup.id)[0].error, /disabled/);
+    } finally { sync._fetchFeed = real; }
+});
+
+test('syncs asked for while another provider takes over are one, with the most any of them asked for, and each ends when it has run', async () => {
+    const { primary, backup } = await lineup([['s100', '9100']]);
+    await stopped(() => putFirst(backup));
+    const slow = holding('/b.m3u'), real = sync._syncSource, ran = [];
+    const coming = stopped(() => sync.syncSource(backup.id));
+    await slow.reached;
+    let ended = 0;
+    sync._syncSource = async function (id, options) { const n = ran.push([id, !!options.ifChanged, !!options.acceptSmaller]); await real.call(this, id, options); ran[n - 1].push('ended'); };
+    try {
+        const asks = [sync.syncSource(primary.id, { ifChanged: true }), sync.syncSource(primary.id, { acceptSmaller: true }), sync.syncWithRetry(primary.id, 0, { ifChanged: true })]
+            .map(p => p.then(() => { ended++; assert.equal(ran[0]?.[3], 'ended', 'not before it ran'); }));
+        await new Promise(r => setTimeout(r, 100));
+        assert.deepEqual([ran, ended], [[], 0]);
+        slow.release();
+        await Promise.all([coming, ...asks]);
+        assert.deepEqual(ran, [[primary.id, false, true, 'ended']]);
+    } finally { sync._syncSource = real; }
+});
