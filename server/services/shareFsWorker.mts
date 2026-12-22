@@ -173,8 +173,16 @@ function labelSound(file: string): true {
         label.writeUInt32BE(12, 8); label.write('fall', 12, 'latin1');
         read(b.body + (wide(b) ? 20 : 12), 4).copy(label, 16);
         label.writeUInt32BE(left, 20); label.write('free', 24, 'latin1');
-        fs.writeSync(fd, label, 0, label.length, room.at);
-        for (const tkhd of [a, b]) fs.writeSync(fd, Buffer.from([0, 1]), 0, 2, tkhd.body + (wide(tkhd) ? 46 : 34));
+        const writes: [Buffer, number][] = [[label, room.at], ...[a, b].map((tkhd): [Buffer, number] => [Buffer.from([0, 1]), tkhd.body + (wide(tkhd) ? 46 : 34)])];
+        // A write may take fewer bytes than it was given; then what is there is read back, all of it, before it counts.
+        for (const [bytes, at] of writes) {
+            for (let done = 0; done < bytes.length;) {
+                const n = fs.writeSync(fd, bytes, done, bytes.length - done, at + done);
+                if (n <= 0) throw new Error('the sound tracks could not be labelled');
+                done += n;
+            }
+        }
+        for (const [bytes, at] of writes) if (!read(at, bytes.length).equals(bytes)) throw new Error('the sound tracks were not labelled as written');
         return true;
     } finally { fs.closeSync(fd); }
 }

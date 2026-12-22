@@ -111,6 +111,23 @@ test('labelSound refuses a file that is not one Dolby track and its stereo copy,
     }
 });
 
+test('a short write is gone on with, and one that did not arrive is an error, never a half-labelled file', { skip }, async () => {
+    const out = path.join(sandbox, 'short.mp4');
+    const args = media.buildNativeRemuxArgs(dolby, out, { video: 'h264', audio: 'eac3' }, { stereo: true });
+    ff(args.slice(1));
+    const real = fs.writeSync;
+    fs.writeSync = (fd, buf, off, len, at) => real(fd, buf, off, Math.min(len, 1), at);
+    try { await io.labelSound(out); } finally { fs.writeSync = real; }
+    const [a, b] = labels(out);
+    assert.deepEqual([a.group === b.group, a.fallback], [true, { type: 'fall', id: b.id }]);
+    ff(['-xerror', '-i', out, '-map', '0', '-f', 'null', '-']);
+
+    ff(args.slice(1));
+    let n = 0;
+    fs.writeSync = (fd, buf, off, len, at) => (++n === 1 ? real(fd, buf, off, len, at) : len); // says it wrote, and did not
+    try { await assert.rejects(io.labelSound(out), /not labelled as written/); } finally { fs.writeSync = real; }
+});
+
 test('other sound is made as before: one track', { skip }, async () => {
     const aac = source('aac.ts', { codec: 'aac', layout: 'stereo' });
     const out = path.join(sandbox, 'aac.mp4');
