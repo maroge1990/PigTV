@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -22,13 +23,13 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const db = load('db');
-const transcodeSession = load('services/transcodeSession');
+const transcodeSession = load('services/transcodeSession.mts');
 const recordingEngine = load('services/recordingEngine');
-const playbackStrategy = load('services/playbackStrategy');
-const coordinator = load('services/streamCoordinator');
-const warming = load('services/channelWarming');
-const providerRouting = load('services/providerRouting');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
+const playbackStrategy = load('services/playbackStrategy.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const warming = load('services/channelWarming.mts');
+const providerRouting = load('services/providerRouting.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
 
 let server, base;
 let activeRecordings = [];
@@ -36,21 +37,21 @@ coordinator.setRecordingsSource(() => activeRecordings); // C-2: the coordinator
 recordingEngine.stopForViewer = async () => {};
 
 // One provider, one channel per id.
-providerRouting.plan = async (sourceId, channelId) => ({
+replaceExport(providerRouting, 'plan', async (sourceId, channelId) => ({
     candidates: [{ providerId: 1, providerName: 'Strong8K', role: 'primary', via: 'primary', channelKey: String(channelId),
         url: `http://provider.invalid/live/u/p/${channelId}.ts` }],
     primaryKey: String(channelId), backupsConfigured: false, providerCount: 1, primarySkipped: false, channelName: `Channel ${channelId}`
-});
+}));
 
 let starts = 0;
 const realCreate = transcodeSession.createSession;
-transcodeSession.createSession = async (url, opts) => {
+replaceExport(transcodeSession, 'createSession', async (url, opts) => {
     const s = await realCreate(url, opts);
     starts++;
     s.start = async () => {};
     s.waitForPlaylist = async () => true;
     return s;
-};
+});
 
 const CAPS = { segmentedDelivery: true };
 async function seedAll() {
@@ -98,7 +99,7 @@ before(async () => {
     await seedAll();
     const app = express();
     app.use(express.json());
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     app.use('/api/info', load('routes/info'));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

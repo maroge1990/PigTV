@@ -16,7 +16,7 @@ const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-proxy-redact-'));
 fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
-const handles = require(path.join(sandbox, 'server/services/playbackHandles'));
+const handles = require(path.join(sandbox, 'server/services/playbackHandles.mts'));
 
 const SECRET = 'hunter2secret';
 const LEAK = `http://prov.invalid/get.php?username=bob&password=${SECRET} http://prov.invalid/live/bob/${SECRET}/123.ts`;
@@ -34,7 +34,7 @@ before(async () => {
     await once(upstream, 'listening');
     upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
     const app = express();
-    app.use('/api/proxy', require(path.join(sandbox, 'server/routes/proxy')));
+    app.use('/api/proxy', require(path.join(sandbox, 'server/routes/proxy.mts')).default);
     proxy = app.listen(0, '127.0.0.1');
     await once(proxy, 'listening');
     proxyBase = `http://127.0.0.1:${proxy.address().port}`;

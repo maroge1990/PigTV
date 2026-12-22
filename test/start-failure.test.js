@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -21,9 +22,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const transcodeSession = load('services/transcodeSession');
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
+const transcodeSession = load('services/transcodeSession.mts');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
 const db = load('db');
 
 after(() => {
@@ -137,11 +138,11 @@ test('resolve answers a refused channel quickly, with that reason, in the same {
 
     // The real session class, with ffmpeg replaced by a script that is refused a 404 (no retry for that).
     const realCreate = transcodeSession.createSession;
-    transcodeSession.createSession = async (u, o) => {
+    replaceExport(transcodeSession, 'createSession', async (u, o) => {
         const s = await realCreate(u, { ...o, ffmpegPath: process.execPath });
         s.buildFFmpegArgs = () => ['-e', `${refusal(NOT_FOUND)} process.exitCode = 1;`];
         return s;
-    };
+    });
     let failure;
     const t0 = Date.now();
     try {
@@ -156,7 +157,7 @@ test('resolve answers a refused channel quickly, with that reason, in the same {
         assert.ok(failure.info && failure.info.video === 'h264', 'info still rides on the error, for the {error, info} body');
         const timing = lines.find(l => l.includes('resolve timing'));
         assert.match(timing, /first segment NOT produced - ffmpeg ended after [\d.]+s \(provider HTTP 404\)/);
-    } finally { transcodeSession.createSession = realCreate; }
+    } finally { replaceExport(transcodeSession, 'createSession', realCreate); }
 });
 
 // ---- (c) one retry when the provider refused the first connection ----

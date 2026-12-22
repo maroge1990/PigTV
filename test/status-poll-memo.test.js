@@ -35,7 +35,7 @@ before(async () => {
     const admin = await db.users.create({ username: 'owner', role: 'admin' });
     adminToken = auth.generateToken(admin);
     load('db/recordingsDb').initSchema();
-    load('services/playbackInterruptions').noteLost({ owner: 'user:1', channel: 'Seven', how: 'stall' });
+    load('services/playbackInterruptions.mts').noteLost({ owner: 'user:1', channel: 'Seven', how: 'stall' });
     sqlite.getDb().prepare(`INSERT INTO channel_health (source_id, channel_key, name, at, ok, reason) VALUES (1, 'pos_1', 'Seven', ?, 0, 'refused')`).run(Date.now());
     sqlite.getDb().prepare(`INSERT INTO devices (id, user_id, name, platform, created_at, last_seen_at) VALUES ('d1', '1', 'Lounge', 'tvOS', 1, 2)`).run();
     const app = express();

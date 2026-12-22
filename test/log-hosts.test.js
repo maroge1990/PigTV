@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -17,9 +18,9 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
+const transcodeSession = load('services/transcodeSession.mts');
 const syncService = load('services/syncService.mts').default;
-const ingest = load('services/ingest');
+const ingest = load('services/ingest.mts');
 const recordingEngine = load('services/recordingEngine');
 const { stripUrls } = load('redact');
 
@@ -90,7 +91,7 @@ test('#315: ffmpeg\'s command line, its stderr lines and the stall and timeout t
 
 test('#315: an error text that quotes the address (a refused shared ingest) carries no host or port', async () => {
     const subscribe = ingest.subscribe;
-    ingest.subscribe = async () => { throw new Error(`${LOUD.join('; ')} for ${STREAM_URL}`); };
+    replaceExport(ingest, 'subscribe', async () => { throw new Error(`${LOUD.join('; ')} for ${STREAM_URL}`); });
     const session = await transcodeSession.createSession(STREAM_URL, {
         ffmpegPath: fakeFfmpeg(), live: true, stallMs: 60000, startupMs: 60000, ingestSource: { pool: 'p', url: STREAM_URL }
     });
@@ -99,7 +100,7 @@ test('#315: an error text that quotes the address (a refused shared ingest) carr
         assert.ok(lines.some(l => /Shared ingest not used/.test(l)), lines.join('\n'));
         noAddress(lines, 'the ingest error');
     } finally {
-        ingest.subscribe = subscribe;
+        replaceExport(ingest, 'subscribe', subscribe);
         await transcodeSession.removeSession(session.id).catch(() => {});
     }
 });

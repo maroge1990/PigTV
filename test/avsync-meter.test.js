@@ -256,7 +256,7 @@ function throughSession(input, opts, segExt) {
     const sandbox = fs.mkdtempSync(path.join(work, 'server-'));
     fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
     fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
-    const { TranscodeSession } = require(path.join(sandbox, 'server/services/transcodeSession'));
+    const { TranscodeSession } = require(path.join(sandbox, 'server/services/transcodeSession.mts'));
     const session = new TranscodeSession('http://sample.invalid/x.ts', { ffmpegPath: 'ffmpeg', ...opts });
     const out = fs.mkdtempSync(path.join(work, 'out-'));
     const a = session.buildFFmpegArgs().slice();

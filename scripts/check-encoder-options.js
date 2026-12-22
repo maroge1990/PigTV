@@ -2,7 +2,7 @@
 // Validate the actual session builders against each encoder's own help, then run
 // software encode variants. This never opens a provider or a hardware device.
 const { spawnSync } = require('node:child_process');
-const { TranscodeSession } = require('../server/services/transcodeSession');
+const { TranscodeSession } = require('../server/services/transcodeSession.mts');
 const generic = new Set(['fps_mode', 'vf', 'c', 'profile', 'level', 'pix_fmt', 'bf', 'global_quality', 'force_key_frames']);
 function optionNames(help) { return new Set([...help.matchAll(/^\s+-([\w-]+)(?:[:\w]*)\s/gm)].map(m => m[1])); }
 function privateOptions(args) {

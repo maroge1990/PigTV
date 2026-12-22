@@ -15,8 +15,8 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox); // transcode-cache lands in the sandbox, not the repo
 
 const load = p => require(path.join(sandbox, 'server', p));
-const transcodeSession = load('services/transcodeSession');
-const router = load('routes/transcode');
+const transcodeSession = load('services/transcodeSession.mts');
+const router = load('routes/transcode.mts').default;
 
 let server, base, session;
 const SECRET = 'top secret: must never be served';

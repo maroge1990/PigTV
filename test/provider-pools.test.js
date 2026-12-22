@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,10 +24,10 @@ process.chdir(sandbox); // transcode-cache lands in the sandbox
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
 const recordingEngine = load('services/recordingEngine');
-const playbackStrategy = load('services/playbackStrategy');
+const playbackStrategy = load('services/playbackStrategy.mts');
 const { scheduled } = load('db/recordingsDb');
 
 const S = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60 };
@@ -74,14 +75,14 @@ before(async () => {
     realListActive = recordingEngine.listActive; // the real one, for the listActive test below
     coordinator.setRecordingsSource(() => running); // C-2: what the coordinator counts as recording
     recordingEngine.stopForViewer = async () => {};
-    playbackStrategy.resolve = async (opts) => {
+    replaceExport(playbackStrategy, 'resolve', async (opts) => {
         resolveCalls.push(opts);
         const s = await transcodeSession.createSession(opts.url, { owner: opts.owner, live: opts.live, providerId: opts.providerId });
         return { strategy: 'transcode', url: `/api/transcode/${s.id}/stream.m3u8`, sessionId: s.id, reason: 'stubbed' };
-    };
+    });
     const app = express();
     app.use(express.json());
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

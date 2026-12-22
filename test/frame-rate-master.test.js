@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -17,9 +18,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 
 after(() => {
@@ -48,13 +49,13 @@ async function resolveWith(video, capabilities = APPLE) {
 
     const real = transcodeSession.createSession;
     const seen = {};
-    transcodeSession.createSession = async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     const lines = [];
     const realLog = console.log;
     console.log = (...a) => { lines.push(a.join(' ')); };
     let decision;
     try { decision = await strategy.resolve({ url, capabilities, settings: SETTINGS }); }
-    finally { console.log = realLog; transcodeSession.createSession = real; }
+    finally { console.log = realLog; replaceExport(transcodeSession, 'createSession', real); }
     return { decision, options: seen.options, line: lines.find(l => l.includes('resolve timing')) };
 }
 const variant = (options) => transcodeSession.buildMasterPlaylist(options).split('\n').find(l => l.startsWith('#EXT-X-STREAM-INF:'));
@@ -122,7 +123,7 @@ test('an SDR session serves its master playlist from the route, token carried to
     try {
         const master = s.getMasterPlaylist();
         assert.match(master, /FRAME-RATE=25\.000,VIDEO-RANGE=SDR/);
-        const router = load('routes/transcode');
+        const router = load('routes/transcode.mts').default;
         const layer = router.stack.find(l => l.route && l.route.path === '/:sessionId/master.m3u8');
         const res = { headers: {}, code: 200, body: null,
             setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; },

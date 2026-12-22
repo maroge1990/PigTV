@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -15,8 +16,8 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const { TranscodeSession } = load('services/transcodeSession');
-const ingest = load('services/ingest');
+const { TranscodeSession } = load('services/transcodeSession.mts');
+const ingest = load('services/ingest.mts');
 
 const startsLog = path.join(sandbox, 'starts.log');
 const FFMPEG = path.join(sandbox, 'ffmpeg-fake');
@@ -35,7 +36,7 @@ const realLog = console.log, realWarn = console.warn;
 
 before(() => { console.log = () => {}; console.warn = () => {}; });
 afterEach(async () => {
-    ingest.subscribe = realSubscribe;
+    replaceExport(ingest, 'subscribe', realSubscribe);
     for (const s of sessions.splice(0)) {
         await s.cleanup();
         try { s.process?.kill('SIGKILL'); } catch { /* gone */ } // on old code a late spawn outlives cleanup
@@ -51,11 +52,11 @@ after(() => {
 
 function deferSubscribe() {
     // As the real one: a cancelled wait (the session's teardown aborts `signal`) settles at once as a cancellation.
-    ingest.subscribe = ({ signal } = {}) => new Promise((resolve, reject) => {
+    replaceExport(ingest, 'subscribe', ({ signal } = {}) => new Promise((resolve, reject) => {
         pending = { resolve, reject, signal };
         if (signal) signal.addEventListener('abort', () => reject(Object.assign(new Error('Shared ingest not used: its reader stopped'),
             { ingestCancelled: true, providerReason: false })), { once: true });
-    });
+    }));
 }
 function fakeFeed() {
     const feed = new EventEmitter();

@@ -15,9 +15,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const transcodeSession = load('services/transcodeSession');
-const { isStreamUrl } = load('services/streamUrl');
-const { probeStream } = load('services/streamProbe');
+const transcodeSession = load('services/transcodeSession.mts');
+const { isStreamUrl } = load('services/streamUrl.mts');
+const { probeStream } = load('services/streamProbe.mts');
 
 after(() => {
     process.chdir(os.tmpdir());
@@ -139,7 +139,7 @@ test('the routes that took a URL from the caller are gone (0122): only resolve s
     // is now the one way in.
     const app = express();
     app.use(express.json());
-    app.use('/api/transcode', load('routes/transcode'));
+    app.use('/api/transcode', load('routes/transcode.mts').default);
     const server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}`;

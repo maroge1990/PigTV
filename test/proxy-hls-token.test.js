@@ -28,7 +28,7 @@ const MANIFEST = [
     ''
 ].join('\n');
 
-const handles = require(path.join(sandbox, 'server/services/playbackHandles'));
+const handles = require(path.join(sandbox, 'server/services/playbackHandles.mts'));
 let upstream, proxy, upstreamBase, proxyBase;
 
 before(async () => {
@@ -41,7 +41,7 @@ before(async () => {
     upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
 
     const app = express();
-    app.use('/api/proxy', require(path.join(sandbox, 'server/routes/proxy')));
+    app.use('/api/proxy', require(path.join(sandbox, 'server/routes/proxy.mts')).default);
     proxy = app.listen(0, '127.0.0.1');
     await once(proxy, 'listening');
     proxyBase = `http://127.0.0.1:${proxy.address().port}`;

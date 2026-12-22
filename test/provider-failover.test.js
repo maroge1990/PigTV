@@ -1,3 +1,5 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
+const replaceExports = (mod, fakes) => { for (const [name, value] of Object.entries(fakes)) replaceExport(mod, name, value); };
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -27,11 +29,11 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const transcodeSession = load('services/transcodeSession');
-const coordinator = load('services/streamCoordinator');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
 const recordingEngine = load('services/recordingEngine');
-const routing = load('services/providerRouting');
-const playbackEvents = load('services/playbackEvents');
+const routing = load('services/providerRouting.mts');
+const playbackEvents = load('services/playbackEvents.mts');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 // The refused-connection retry waits are scaled down tenfold (1 s for an earlier candidate,
@@ -39,7 +41,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 // pinned in start-failure.test.js.
 const LAST_RETRY_DELAYS_MS = [150, 300];
 const DEFAULTS = { DEADLINE_MS: routing.DEADLINE_MS, NEXT_RESERVE_MS: routing.NEXT_RESERVE_MS, MIN_START_MS: routing.MIN_START_MS, EARLY_RETRY_DELAYS_MS: [100] };
-Object.assign(routing, DEFAULTS);
+replaceExports(routing, DEFAULTS);
 
 // ---- fake ffmpeg: what each stream URL does -------------------------------------
 const stderr = (lines) => lines.map(l => `process.stderr.write(${JSON.stringify(l + '\n')});`).join(' ');
@@ -136,18 +138,18 @@ before(async () => {
     coordinator.setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
     recordingEngine.stopForViewer = async () => {};
     const realCreate = transcodeSession.createSession;
-    transcodeSession.createSession = async (u, o = {}) => {
+    replaceExport(transcodeSession, 'createSession', async (u, o = {}) => {
         const kind = behaviour.get(u) || 'ok';
         const extra = kind === 'stalls' ? { stallMs: 800, startupMs: 5000, watchdogIntervalMs: 100 } : { stallMs: 60000, startupMs: 60000 };
         const s = await realCreate(u, { refusedRetryDelaysMs: LAST_RETRY_DELAYS_MS, ...o, ffmpegPath: process.execPath, ...extra });
         s.buildFFmpegArgs = () => { starts.set(u, startsOf(u) + 1); return ['-e', SCRIPTS[kind]]; };
         return s;
-    };
+    });
 
     const app = express();
     app.use(express.json());
     app.locals.ffprobePath = FFPROBE;
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -169,7 +171,7 @@ const expire = (src) => sqlite.getDb().prepare('INSERT OR REPLACE INTO provider_
 afterEach(async () => {
     for (const s of transcodeSession.getAllSessions()) await transcodeSession.removeSession(s.id);
     routing.reset();
-    Object.assign(routing, DEFAULTS);
+    replaceExports(routing, DEFAULTS);
     behaviour.clear();
     starts.clear();
     writeProbe({});
@@ -278,7 +280,7 @@ test('retries: one (after 1 s) on every candidate but the last, which keeps 0143
 });
 
 test('deadline: a candidate that hangs is cut so the next has time, and none starts with too little left', async () => {
-    Object.assign(routing, { DEADLINE_MS: 4000, NEXT_RESERVE_MS: 2000, MIN_START_MS: 1000 });
+    replaceExports(routing, { DEADLINE_MS: 4000, NEXT_RESERVE_MS: 2000, MIN_START_MS: 1000 });
     behaviour.set(url.A(104), 'hang');
     behaviour.set(url.B(5004), 'hang');
     const from = logLines.length;
@@ -610,7 +612,7 @@ test('PB3: a recording on the backup that ends while the primary is starting no 
 });
 
 // ---- D-7 (#274 item 4): the walk's steps that no test above pinned on their own, characterised before the walk
-// moved into services/playbackStart.js (each fails if its step is removed from the route) ----
+// moved into services/playbackStart.mts (each fails if its step is removed from the route) ----
 
 test('D-7: a walk whose owner made a newer request (one that disturbed nothing) starts no further candidate', async () => {
     behaviour.set(url.A(101), 'slower502');      // the primary fails for a provider reason after 2 s (twice: one retry)
@@ -621,10 +623,10 @@ test('D-7: a walk whose owner made a newer request (one that disturbed nothing) 
     // generation on without stopping the session the first walk is starting.
     const canAdmit = coordinator.canAdmitWithoutDisturbing;
     const admit = coordinator.admitViewer;
-    coordinator.canAdmitWithoutDisturbing = () => false;
-    coordinator.admitViewer = async () => ({ allowed: false, conflict: null });
+    replaceExport(coordinator, 'canAdmitWithoutDisturbing', () => false);
+    replaceExport(coordinator, 'admitViewer', async () => ({ allowed: false, conflict: null }));
     let newer;
-    try { newer = await play('pos_3'); } finally { coordinator.canAdmitWithoutDisturbing = canAdmit; coordinator.admitViewer = admit; }
+    try { newer = await play('pos_3'); } finally { replaceExport(coordinator, 'canAdmitWithoutDisturbing', canAdmit); replaceExport(coordinator, 'admitViewer', admit); }
     assert.notEqual(newer.status, 200, newer.text);
     assert.equal(startsOf(url.A(101)), 1, 'the newer request came while the primary was still starting');
     const r = await walking;

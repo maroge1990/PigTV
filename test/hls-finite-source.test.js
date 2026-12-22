@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -20,9 +21,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult, probeStream } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult, probeStream } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-finite-run-'));
@@ -97,12 +98,12 @@ async function resolveWith(format, url) {
     seedProbe(url, format);
     const real = transcodeSession.createSession;
     const seen = {};
-    transcodeSession.createSession = async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     const lines = [];
     const realLog = console.log;
     console.log = (...a) => { lines.push(a.join(' ')); };
     try { await strategy.resolve({ url, capabilities: { segmentedDelivery: true }, settings: SETTINGS }); }
-    finally { console.log = realLog; transcodeSession.createSession = real; }
+    finally { console.log = realLog; replaceExport(transcodeSession, 'createSession', real); }
     return { paceInput: seen.options.paceInput, line: lines.find(l => l.includes('resolve timing')) };
 }
 

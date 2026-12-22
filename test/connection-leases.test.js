@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -20,11 +21,11 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
 const db = load('db');
-const transcodeSession = load('services/transcodeSession');
+const transcodeSession = load('services/transcodeSession.mts');
 const recordingEngine = load('services/recordingEngine');
-const playbackStrategy = load('services/playbackStrategy');
-const coordinator = load('services/streamCoordinator');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
+const playbackStrategy = load('services/playbackStrategy.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
 
 let server, base;
 // C-2: the coordinator reads the running recordings from its one source (the engine registered listActive).
@@ -40,7 +41,7 @@ let probeDelayMs = 0;
 let createFails = false;
 const realCreate = transcodeSession.createSession;
 let starts = 0;
-transcodeSession.createSession = async (url, opts) => {
+replaceExport(transcodeSession, 'createSession', async (url, opts) => {
     if (probeDelayMs) await sleep(probeDelayMs);
     if (createFails) throw new Error('the stream could not be opened');
     const s = await realCreate(url, opts);
@@ -48,7 +49,7 @@ transcodeSession.createSession = async (url, opts) => {
     s.start = async () => {};
     s.waitForPlaylist = async () => true;
     return s;
-};
+});
 
 function seedProbe(url, caps) {
     return db.settings.get().then(current => {
@@ -102,7 +103,7 @@ before(async () => {
     source = await db.sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
     const app = express();
     app.use(express.json());
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

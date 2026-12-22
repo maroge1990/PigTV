@@ -16,6 +16,7 @@
  * 4 s, the relay's log lines, and the final playlist. Needs ffmpeg and ffprobe on the PATH.
  * Runs in a temporary copy of server/, so the real data folder and cache are never touched.
  */
+const { replaceExport } = require('../test/helpers/replaceExport'); // before any server module
 const fsSync = require('fs');
 const os = require('os');
 const pathMod = require('path');
@@ -102,35 +103,35 @@ const provider = http.createServer((req, res) => {
 (async () => {
     await new Promise(r => provider.listen(0, '127.0.0.1', r));
     const P = `http://127.0.0.1:${provider.address().port}`;
-    const routing = require(sandbox + '/server/services/providerRouting');
+    const routing = require(sandbox + '/server/services/providerRouting.mts');
     const A = { providerId: 1, providerName: 'ProvA', role: 'primary', via: 'primary', url: `${P}/a.ts`, channelKey: 'ch' };
     const B = { providerId: 2, providerName: 'ProvB', role: 'backup', via: 'backup', url: `${P}/b.ts`, channelKey: 'chb' };
-    routing.plan = async () => ({ candidates: (mode.aDead ? [B] : [A, B]).filter(c => !routing.isQuarantined(c.providerId, c.channelKey)),
-        primaryKey: 'ch', channelName: 'Test', primarySkipped: mode.aDead, providerCount: 2, backupsConfigured: true });
+    replaceExport(routing, 'plan', async () => ({ candidates: (mode.aDead ? [B] : [A, B]).filter(c => !routing.isQuarantined(c.providerId, c.channelKey)),
+        primaryKey: 'ch', channelName: 'Test', primarySkipped: mode.aDead, providerCount: 2, backupsConfigured: true }));
     // Real directory/leases: the old hasFreeConnection stub was bypassed by tryReserveFree.
     const db = require(sandbox + '/server/db');
     await db.sources.create({ type: 'm3u', name: 'ProvA', role: 'primary', url: 'http://a.invalid/list.m3u' });
     await db.sources.create({ type: 'm3u', name: 'ProvB', role: 'backup', url: 'http://b.invalid/list.m3u' });
-    const strategy = require(sandbox + '/server/services/playbackStrategy');
-    const sessions = require(sandbox + '/server/services/transcodeSession');
-    const relay = require(sandbox + '/server/services/streamRelay');
+    const strategy = require(sandbox + '/server/services/playbackStrategy.mts');
+    const sessions = require(sandbox + '/server/services/transcodeSession.mts');
+    const relay = require(sandbox + '/server/services/streamRelay.mts');
     // Model a carried backup whose admission is refused, while keeping a real
     // ffmpeg/ingest on the primary for the N1 regression capture.
     if (process.argv.includes('backup-full')) {
-        const coordinator = require(sandbox + '/server/services/streamCoordinator');
+        const coordinator = require(sandbox + '/server/services/streamCoordinator.mts');
         const admit = coordinator.canAdmitWithoutDisturbing;
-        coordinator.canAdmitWithoutDisturbing = ask => ask.providerId !== B.providerId && admit(ask);
+        replaceExport(coordinator, 'canAdmitWithoutDisturbing', ask => ask.providerId !== B.providerId && admit(ask));
     }
-    if (flapping) require(sandbox + '/server/services/ingest').tuning.backoffMs = [100];
+    if (flapping) require(sandbox + '/server/services/ingest.mts').tuning.backoffMs = [100];
     const app = express();
-    app.use('/api/transcode', require(sandbox + '/server/routes/transcode'));
+    app.use('/api/transcode', require(sandbox + '/server/routes/transcode.mts').default);
     const server = app.listen(0, '127.0.0.1');
     await new Promise(r => server.once('listening', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     // R12: the Settings switches, not environment variables.
     const settings = { ingestReconnectRenewal: reconnect, sharedIngestEnabled: reconnect, ffmpegPath: 'ffmpeg', hwEncoder: 'software', relayEnabled: true, standbyEnabled: process.argv.includes('standby') };
     const caps = { hls: true, fmp4: process.argv.includes('ts') ? false : true };
-    const decision = await strategy.resolve({ url: A.url, capabilities: caps, settings, ffprobePath: 'ffprobe', owner: 'device:tv', live: true, providerId: 1, audioEncode: !!sample, ingestSource: reconnect ? require(sandbox + '/server/services/ingest').sourceFor(A, settings) : null });
+    const decision = await strategy.resolve({ url: A.url, capabilities: caps, settings, ffprobePath: 'ffprobe', owner: 'device:tv', live: true, providerId: 1, audioEncode: !!sample, ingestSource: reconnect ? require(sandbox + '/server/services/ingest.mts').sourceFor(A, settings) : null });
     console.log('DECISION', decision.strategy, decision.url, decision.videoMode);
     const session = sessions.getSession(decision.sessionId);
     relay.adopt(session, { sourceId: 1, channelId: 'x', capabilities: caps, settings, ffprobePath: 'ffprobe', owner: 'device:tv', audioEncode: !!sample, channelName: 'Test', primaryKey: 'ch', candidate: A });
@@ -192,7 +193,7 @@ const provider = http.createServer((req, res) => {
             fsSync.writeFileSync(path.join(dest, 'result.json'), JSON.stringify({ firstRenewalMs, connections, switches: followed?.switches, provider: followed?.active.candidate.providerId, consumerExit: code }));
         }
         if (avplayer) await new Promise(r => avplayer.exitCode !== null ? r() : avplayer.once('exit', r));
-        await relay.closeAll(); require(sandbox + '/server/services/ingest').closeAll('rig over'); server.close(); provider.close(); for (const f of feeds) try { f.ff.kill('SIGKILL'); } catch (e) {}
+        await relay.closeAll(); require(sandbox + '/server/services/ingest.mts').closeAll('rig over'); server.close(); provider.close(); for (const f of feeds) try { f.ff.kill('SIGKILL'); } catch (e) {}
         setTimeout(() => process.exit(process.exitCode || 0), 500);
     });
 })().catch(e => { console.error('FAILED', e); process.exit(1); });

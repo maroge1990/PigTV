@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -16,9 +17,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.env.PIGTV_DB_BACKUPS = '0';
 process.chdir(sandbox);
 const load = (p) => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const db = load('db');
 after(() => {
     process.chdir(os.tmpdir());
@@ -38,13 +39,13 @@ test('a play served from a cached analysis gives its session the ingest source w
 
     let given = null;
     const real = transcodeSession.createSession;
-    transcodeSession.createSession = async (u, options) => { given = options; throw Object.assign(new Error('captured'), { captured: true }); };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { given = options; throw Object.assign(new Error('captured'), { captured: true }); });
     try {
         await assert.rejects(strategy.resolve({ url, settings, live: true, providerId: 3,
             ingestSource: { pool: 'primary', url, userAgent: 'ua', providerId: 3, key: 'primary|abc', channelKey: 'stable:nbc', channel: 'NBC Sports Boston', providerName: 'Strong8K' } }),
             (err) => err.captured === true);
     } finally {
-        transcodeSession.createSession = real;
+        replaceExport(transcodeSession, 'createSession', real);
     }
     assert.ok(given && given.ingestSource, 'the session reads through the ingest');
     assert.equal(given.ingestSource.channelKey, 'stable:nbc');
@@ -54,7 +55,7 @@ test('a play served from a cached analysis gives its session the ingest source w
 });
 
 test('a routing candidate gives the ingest its stable channel key alongside the provider source', () => {
-    const source = load('services/ingest').sourceFor({ providerId: 3, channelKey: 'stable:nbc',
+    const source = load('services/ingest.mts').sourceFor({ providerId: 3, channelKey: 'stable:nbc',
         channelName: 'NBC Sports Boston', providerName: 'Strong8K', url: 'http://provider.invalid/live/1.ts' },
         { sharedIngestEnabled: true });
     assert.equal(source.channelKey, 'stable:nbc');

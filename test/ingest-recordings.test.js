@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -25,8 +26,8 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const engine = load('services/recordingEngine');
 engine._setPrepareQueue(false);
-const ingest = load('services/ingest');
-const coordinator = load('services/streamCoordinator');
+const ingest = load('services/ingest.mts');
+const coordinator = load('services/streamCoordinator.mts');
 const segments = load('services/recordingSegments');
 const { scheduled, recordings } = load('db/recordingsDb');
 const { stubNativeTools, drainSegmentQueue } = require('./helpers/fakeSegmentFfmpeg');
@@ -401,8 +402,8 @@ test('a feed that ends hands ffmpeg every byte it had queued before stdin closes
 function holdSubscribe() {
     const real = ingest.subscribe;
     const held = {};
-    ingest.subscribe = () => new Promise((resolve, reject) => { Object.assign(held, { resolve, reject, asked: true }); });
-    held.restore = () => { ingest.subscribe = real; };
+    replaceExport(ingest, 'subscribe', () => new Promise((resolve, reject) => { Object.assign(held, { resolve, reject, asked: true }); }));
+    held.restore = () => { replaceExport(ingest, 'subscribe', real); };
     return held;
 }
 function fakeFeed() {
@@ -575,7 +576,7 @@ test('1079: a due schedule moved while an earlier start awaits its feed is admit
     const held = holdSubscribe();
     const real = coordinator.requestForRecording;
     const asked = [];
-    coordinator.requestForRecording = (schedule, ...rest) => { asked.push({ id: schedule.id, item: schedule.channel_item_id }); return real(schedule, ...rest); };
+    replaceExport(coordinator, 'requestForRecording', (schedule, ...rest) => { asked.push({ id: schedule.id, item: schedule.channel_item_id }); return real(schedule, ...rest); });
     try {
         const first = due('pos_1', 'ff');
         const second = due('pos_2', 'fl');
@@ -591,7 +592,7 @@ test('1079: a due schedule moved while an earlier start awaits its feed is admit
         assert.ok(!forSecond.includes('pos_2'), `the old channel is never asked about (${forSecond})`);
         assert.equal(scheduled.getById(second.id).channel_item_id, 'pos_6');
     } finally {
-        coordinator.requestForRecording = real;
+        replaceExport(coordinator, 'requestForRecording', real);
         held.restore();
         await db.settings.update({ maxProviderStreams: 1 });
     }
@@ -603,7 +604,7 @@ test('1079: a due schedule moved while an earlier start awaits its feed is admit
 test('1077: moved while a start of an unresolvable channel awaits admission: not failed, the next tick records the new channel', async () => {
     const real = coordinator.requestForRecording;
     const held = {};
-    coordinator.requestForRecording = () => new Promise(resolve => Object.assign(held, { resolve, asked: true }));
+    replaceExport(coordinator, 'requestForRecording', () => new Promise(resolve => Object.assign(held, { resolve, asked: true })));
     try {
         const s = due('pos_99', 'gone'); // no such channel: routeFor fails
         const ticking = engine.tick();
@@ -612,7 +613,7 @@ test('1077: moved while a start of an unresolvable channel awaits admission: not
         const moved = engine.moveScheduled(s.id, { sourceId: A.id, channelItemId: 'pos_2', channelName: 'Fox League',
             programStart: s.program_start, programEnd: s.program_end });
         assert.ok(moved.row, JSON.stringify(moved));
-        coordinator.requestForRecording = real;
+        replaceExport(coordinator, 'requestForRecording', real);
         held.resolve({ allowed: true, reason: 'test', lease: null });
         await ticking;
         const row = scheduled.getById(s.id);
@@ -621,6 +622,6 @@ test('1077: moved while a start of an unresolvable channel awaits admission: not
         await until(() => connections['/fl.ts'] >= 1 && rowOf(s), 'the next tick records the new channel');
         assert.equal(scheduled.getById(s.id).status, 'recording');
     } finally {
-        coordinator.requestForRecording = real;
+        replaceExport(coordinator, 'requestForRecording', real);
     }
 });

@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,9 +19,9 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const strategy = load('services/playbackStrategy');
-const { probeCache, analyzeProbeResult, probeStream } = load('services/streamProbe');
-const transcodeSession = load('services/transcodeSession');
+const strategy = load('services/playbackStrategy.mts');
+const { probeCache, analyzeProbeResult, probeStream } = load('services/streamProbe.mts');
+const transcodeSession = load('services/transcodeSession.mts');
 const { TranscodeSession } = transcodeSession;
 const db = load('db');
 
@@ -51,7 +52,7 @@ function videoPacket() {
 }
 
 test('the ADTS label is read from the transport stream, in any chunking', () => {
-    const { adtsObjectType, AdtsSniffer } = load('services/adtsProfile');
+    const { adtsObjectType, AdtsSniffer } = load('services/adtsProfile.mts');
     const feed = Buffer.concat([videoPacket(), videoPacket(), audioPacket(FOX_ADTS, { adaptation: 7 }), videoPacket()]);
     assert.equal(adtsObjectType(feed), 1, 'AAC Main');
     assert.equal(adtsObjectType(Buffer.concat([videoPacket(), audioPacket(LC_ADTS)])), 2, 'AAC-LC');
@@ -78,7 +79,7 @@ async function resolveAudio(adtsObjectType) {
     probeCache.set(key, { result: analyzeProbeResult(raw, url, caps), timestamp: Date.now() });
     const real = transcodeSession.createSession;
     const seen = {};
-    transcodeSession.createSession = async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; };
+    replaceExport(transcodeSession, 'createSession', async (u, options) => { seen.options = options; return { id: 'stub', start: async () => {}, waitForPlaylist: async () => true }; });
     const realLog = console.log;
     console.log = () => {};
     try {
@@ -87,7 +88,7 @@ async function resolveAudio(adtsObjectType) {
         return args.slice(args.indexOf('-c:a')).join(' ');
     } finally {
         console.log = realLog;
-        transcodeSession.createSession = real;
+        replaceExport(transcodeSession, 'createSession', real);
     }
 }
 
@@ -163,7 +164,7 @@ test('the label is the one of the track the session maps (0:a:0), not of whichev
 });
 
 test('an ADTS header or PES header split across TS packets is still read; a continuity break is not trusted', async () => {
-    const { adtsObjectType } = load('services/adtsProfile');
+    const { adtsObjectType } = load('services/adtsProfile.mts');
     // Codex's case: only the first ADTS byte fits in the PES's first packet (14 + 1 bytes of payload).
     assert.equal(adtsObjectType(Buffer.concat(splitAudioPes(0x101, FOX_ADTS, 15))), 1, 'ADTS header split');
     assert.equal(adtsObjectType(Buffer.concat(splitAudioPes(0x101, FOX_ADTS, 6))), 1, 'PES optional fields split');
@@ -175,7 +176,7 @@ test('an ADTS header or PES header split across TS packets is still read; a cont
 
 // Codex round 2: a damaged first header must not hide the valid ones after it.
 test('a corrupt first ADTS header on an audio PID does not stop later headers being read', async () => {
-    const { adtsObjectType } = load('services/adtsProfile');
+    const { adtsObjectType } = load('services/adtsProfile.mts');
     const damaged = Buffer.from(FOX_ADTS); damaged[0] = 0x7f; // the sync byte broken
     const bytes = Buffer.concat([
         tsPacket(0x101, { start: true, cc: 0, payload: Buffer.concat([PES_AUDIO, damaged]) }),

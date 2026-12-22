@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -19,13 +20,13 @@ const db = require(path.join(sandbox, 'server/db'));
 const auth = require(path.join(sandbox, 'server/auth'));
 const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
 const sync = require(path.join(sandbox, 'server/services/syncService.mts')).default;
-const hw = require(path.join(sandbox, 'server/services/hwDetect'));
+const hw = require(path.join(sandbox, 'server/services/hwDetect.mts'));
 const upstreamCalls = [];
 sync.syncSource = async id => { upstreamCalls.push(id); };
 sync.syncAll = async () => { upstreamCalls.push('all'); };
 sync.restartSyncTimer = async () => {};
-hw.getCapabilities = () => ({ recommended: 'software' });
-hw.refresh = async () => ({ recommended: 'software' });
+replaceExport(hw, 'getCapabilities', () => ({ recommended: 'software' }));
+replaceExport(hw, 'refresh', async () => ({ recommended: 'software' }));
 let server, base, admin, viewer, source, epg, adminToken, viewerToken;
 
 async function request(method, route, token, body) {
@@ -212,7 +213,7 @@ test('M3U duplicates, provider order, hidden groups and a separate EPG survive',
 });
 
 test('HE-AAC still requires audio conversion and HEVC compatibility follows the client', () => {
-    const { analyzeProbeResult } = require(path.join(sandbox, 'server/services/streamProbe'));
+    const { analyzeProbeResult } = require(path.join(sandbox, 'server/services/streamProbe.mts'));
     const media = profile => ({ streams: [{ codec_type: 'video', codec_name: 'hevc' },
         { codec_type: 'audio', codec_name: 'aac', profile, channels: 2 }], format: { format_name: 'mpegts' } });
     const he = analyzeProbeResult(media('HE-AAC'), 'https://fixture.invalid/live.ts', { hevc: true });

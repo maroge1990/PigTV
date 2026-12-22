@@ -19,7 +19,7 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const { scheduled } = load('db/recordingsDb');
 const recordingEngine = load('services/recordingEngine'); // registers its listActive with the coordinator
-const coordinator = load('services/streamCoordinator');
+const coordinator = load('services/streamCoordinator.mts');
 
 const S = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60 };
 let source, row;

@@ -8,7 +8,7 @@ const { once } = require('node:events');
 // design; these are its promises: one connection for any number of subscribers, the provider's own
 // bytes from a PAT, reconnect then give up, eviction of a slow reader, the linger, redirects,
 // MPEG-TS only, a bounded buffer. The old code has no ingest.
-const ingest = require('../server/services/ingest');
+const ingest = require('../server/services/ingest.mts');
 const T = ingest.tuning;
 const TUNING = { ...T };
 

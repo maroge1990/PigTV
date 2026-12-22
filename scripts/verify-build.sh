@@ -75,10 +75,10 @@ echo "=== 0009: Movies/Series toggle (removed with Movies/Series in 0122) ==="
 check_absent server/db.mts "showMovies" "no movies setting left"
 
 echo "=== 0011: EPG visible filter (0122: the whole-EPG route is gone; /api/library/guide lists visible channels) ==="
-check_absent server/routes/proxy.js "router.get('/epg/:sourceId'" "no whole-EPG dump"
+check_absent server/routes/proxy.mts "router.get('/epg/:sourceId'" "no whole-EPG dump"
 
 echo "=== 0019: category order preserved client-side ==="
-if grep -q "stripFlagEmoji\|stripFlags" server/routes/proxy.js; then
+if grep -q "stripFlagEmoji\|stripFlags" server/routes/proxy.mts; then
     echo "  ✗ MISSING: flag stripping not reverted"; FAIL=1
 else
     echo "  ✓ flag stripping reverted"
@@ -193,8 +193,8 @@ echo "=== 0030: guide, stream auth, info ==="
 check_absent server/auth.mts "{ enforce" "stream auth has no opt-out (R01: always enforced)"
 check_absent server/auth.mts "streamAuthFromSettings" "no settings-driven enforcement"
 check_absent server/db.mts "requireStreamAuth" "the stream auth setting is gone from the defaults"
-check_absent server/routes/proxy.js "req.query.url;" "the proxy no longer reads a caller-supplied URL"
-check_absent server/services/playbackHandles.js "handlesEnabled" "playback handles are always on"
+check_absent server/routes/proxy.mts "req.query.url;" "the proxy no longer reads a caller-supplied URL"
+check_absent server/services/playbackHandles.mts "handlesEnabled" "playback handles are always on"
 python3 - <<'PYCHK'
 import re, sys
 s = open('server/index.js').read()
@@ -238,7 +238,7 @@ PYCHK
 echo "=== 0034: native HLS delivery for segmented clients ==="
 python3 - <<'PYCHK'
 import re, sys
-src = open('server/services/transcodeSession.js').read()
+src = open('server/services/transcodeSession.mts').read()
 # The original bug: isPlaylistReady only recognized MPEG-TS segments, so a
 # valid fMP4 playlist (.m4s) could never satisfy it and always timed out.
 i = src.index('async isPlaylistReady()')
@@ -252,12 +252,12 @@ PYCHK
 [ $? -eq 0 ] || FAIL=1
 python3 - <<'PYCHK'
 import re, sys
-src = open('server/services/transcodeSession.js').read()
+src = open('server/services/transcodeSession.mts').read()
 # The original bug: cleanup() called stop() (fire-and-forget, killed the
 # process without waiting) then immediately rm()'d the directory ffmpeg
 # might still be writing into. stop() must now return a promise, and
 # cleanup() must await it before removing anything.
-stop_i = src.index('    stop() {')
+stop_i = src.index('    stop(): Promise<void> {')
 stop_body = src[stop_i:stop_i + src[stop_i:].index('\n    }\n') + 7]
 returns_promise = 'return this._stopPromise' in stop_body and 'new Promise' in stop_body
 
@@ -283,7 +283,7 @@ import re, sys
 # that MISSING: checks elsewhere in this file exist to catch: the function
 # could exist and be called, and still not cover the one case (the init
 # segment named inside #EXT-X-MAP rather than on its own line) that matters.
-src = open('server/routes/transcode.js').read()
+src = open('server/routes/transcode.mts').read()
 m = re.search(r'function withStreamToken[\s\S]*?\n}\n', src)
 if not m:
     print('  \u2717 MISSING: withStreamToken function not found')
@@ -323,7 +323,7 @@ import re, sys
 # packet ("Malformed AAC bitstream... Operation not permitted").
 import subprocess
 script = '''
-const { TranscodeSession } = require('./server/services/transcodeSession.js');
+const { TranscodeSession } = require('./server/services/transcodeSession.mts');
 function make(opts) {
     const s = Object.create(TranscodeSession.prototype);
     s.id = 'test'; s.url = 'http://example/s.ts'; s.dir = '/tmp/t';
@@ -366,7 +366,7 @@ import subprocess, sys
 # keeping the other) is what this actually catches; grepping for the flag
 # name alone can't tell you where it ended up.
 script = '''
-const { TranscodeSession } = require('./server/services/transcodeSession.js');
+const { TranscodeSession } = require('./server/services/transcodeSession.mts');
 function make(opts) {
     const s = Object.create(TranscodeSession.prototype);
     s.id = 'test'; s.url = 'http://example/s.ts'; s.dir = '/tmp/t';
@@ -399,7 +399,7 @@ import subprocess, sys
 # bug (H.264 + codecsOk wrongly landing on mpegts) from the two paths
 # that must NOT change (HEVC unaffected, non-codecsOk H.264 unaffected).
 script = '''
-const src = require('fs').readFileSync('server/services/playbackStrategy.js', 'utf8');
+const src = require('fs').readFileSync('server/services/playbackStrategy.mts', 'utf8');
 const m = src.match(/const segmentType = \\(([\\s\\S]*?)\\)\\s*\\?\\s*'fmp4'\\s*:\\s*'mpegts';/);
 if (!m) { console.log('BAD: expression not found'); process.exit(1); }
 const expr = new Function('canCopyVideo', 'capsFmp4', 'videoIsHevc', 'codecsOk',
@@ -442,7 +442,7 @@ import subprocess, sys
 # "dump_extra" - it's just in the unrelated mpegts fallback branch, and
 # a grep-only check can't tell the two apart).
 script = '''
-const { TranscodeSession } = require('./server/services/transcodeSession.js');
+const { TranscodeSession } = require('./server/services/transcodeSession.mts');
 function make(opts) {
     const s = Object.create(TranscodeSession.prototype);
     s.id = 't'; s.url = 'http://e/s.ts'; s.dir = '/tmp/t';
@@ -493,7 +493,7 @@ check docker-compose.yml "transcode-cache" "cache directory taken off the writab
 python3 - <<'PYCHK'
 import subprocess, sys
 script = '''
-const { TranscodeSession } = require('./server/services/transcodeSession.js');
+const { TranscodeSession } = require('./server/services/transcodeSession.mts');
 function make(opts) {
     const s = Object.create(TranscodeSession.prototype);
     s.id = 't'; s.url = 'http://e/s.ts'; s.dir = '/tmp/t';
@@ -608,7 +608,7 @@ check_absent server/index.js "app.use('/api/probe'" "no /api/probe"
 check_absent server/index.js "app.use('/api/subtitle'" "no /api/subtitle"
 
 echo "=== 0051: Drop the dead ffmpeg-static require ==="
-check_absent server/routes/proxy.js "require('ffmpeg-static')" "proxy.js no longer requires ffmpeg-static at load (would crash startup if the optional dep failed)"
+check_absent server/routes/proxy.mts "'ffmpeg-static'" "proxy no longer imports ffmpeg-static at load (would crash startup if the optional dep failed)"
 # index.js keeps its own guarded fallback require - that one is inside try/catch.
 # The image installs with `npm ci --omit=dev` and brings its own ffmpeg: the bundled binaries are dev-only.
 if node -e 'const p=require("./package.json");process.exit(["ffmpeg-static","@ffprobe-installer/ffprobe"].some(n=>(p.dependencies||{})[n]||(p.optionalDependencies||{})[n])?1:0)'; then
@@ -641,20 +641,20 @@ echo "=== 0054: ffmpeg output-inactivity watchdog ==="
 # doing, not ffmpeg's. Without this guard a paused viewer gets killed.
 # Remux idle accounting: idleMs must mean 'time since media last flowed', and
 # the coordinator must use it instead of pretending every remux is busy.
-check_absent server/services/streamCoordinator.js "idleMs: 0," "coordinator no longer hard-codes remux idleMs to 0"
+check_absent server/services/streamCoordinator.mts "idleMs: 0," "coordinator no longer hard-codes remux idleMs to 0"
 
 echo "=== 0055: Viewer-vs-viewer arbitration + live idle timeout (A3) ==="
 # The old gate returned 'allowed' whenever no recording was active, which is
 # exactly the hole: with no recording, viewer-vs-viewer was never considered.
-check_absent server/services/streamCoordinator.js "if (activeRecordings.length === 0) return { allowed: true }" "viewer arbitration no longer skipped when no recording is active"
+check_absent server/services/streamCoordinator.mts "if (activeRecordings.length === 0) return { allowed: true }" "viewer arbitration no longer skipped when no recording is active"
 # A rewrite that appended instead of replacing left two definitions and two
 # export blocks, and node still loaded it. Assert there is exactly one of each.
-if [ "$(grep -c '^function requestForViewer' server/services/streamCoordinator.js)" = "1" ] && [ "$(grep -c '^module.exports' server/services/streamCoordinator.js)" = "1" ]; then
+if [ "$(grep -c '^function requestForViewer' server/services/streamCoordinator.mts)" = "1" ] && [ "$(grep -c '^export {' server/services/streamCoordinator.mts)" = "1" ]; then
   echo "  ✓ coordinator has one requestForViewer and one export block"
 else
   echo "  ✗ MISSING: coordinator has duplicated definitions or export blocks"; FAIL=1
 fi
-check_absent server/services/streamCoordinator.js "soft" "no soft mode (0122: it existed only for the removed POST /api/transcode/session)"
+check_absent server/services/streamCoordinator.mts "soft" "no soft mode (0122: it existed only for the removed POST /api/transcode/session)"
 # (0102: the live player has no fallback sessions any more; resolve creates live sessions server-side.)
 
 echo "=== 0056: Atomic EPG swap (P1-5) ==="
@@ -662,19 +662,19 @@ echo "=== 0056: Atomic EPG swap (P1-5) ==="
 check_absent server/services/syncService.mts "DELETE FROM epg_programs WHERE source_id = ?').run(sourceId)" "sync no longer empties the live guide up front"
 check_absent server/services/syncService.mts "JSON.stringify(p)" "full programme JSON is no longer stored"
 # Every reader must go through the view, or it shows two generations at once.
-for f in server/routes/library.mts server/routes/proxy.js; do
+for f in server/routes/library.mts server/routes/proxy.mts; do
   check_absent "$f" "FROM epg_programs" "$f reads epg_live, not the raw table"
 done
 
 echo "=== 0057: HLS segment route hardening (P2-4) ==="
 # Whitelist the exact names ffmpeg writes; a suffix check let an encoded-slash
 # path through, since Express decodes params after routing.
-check_absent server/routes/transcode.js "(ts|m4s|mp4)\$/" "old suffix-only check is gone"
+check_absent server/routes/transcode.mts "(ts|m4s|mp4)\$/" "old suffix-only check is gone"
 
 echo "=== 0058: ?token= through the HLS proxy rewriter (P2-5) ==="
 # Both rewrite sites must go through proxiedUrl; a third hand-built URL would
 # silently drop the token again. (Count the "/stream?" prefix, which only it writes.)
-if [ "$(grep -c '/stream?' server/routes/proxy.js)" = "1" ]; then
+if [ "$(grep -c '/stream?' server/routes/proxy.mts)" = "1" ]; then
   echo "  ✓ only proxiedUrl builds /stream?h= URIs in the rewriter"
 else
   echo "  ✗ MISSING: a rewriter URL is built outside proxiedUrl (would drop the token)"; FAIL=1
@@ -734,7 +734,7 @@ fi
 
 echo "=== 0073: HLS sessions tolerate audio/video start-time skew ==="
 # It is an input option: it must sit before -i or it would apply to the output.
-if awk '/-dts_delta_threshold/{d=NR} /args.push\(.-i., this\.(url|feed)/{i=NR} END{exit !(d && i && d<i)}' server/services/transcodeSession.js; then
+if awk '/-dts_delta_threshold/{d=NR} /args.push\(.-i., this\.(url|feed)/{i=NR} END{exit !(d && i && d<i)}' server/services/transcodeSession.mts; then
   echo "  ✓ it comes before -i (an input option)"
 else
   echo "  ✗ MISSING: -dts_delta_threshold must come before -i in the session arguments"; FAIL=1
@@ -979,7 +979,7 @@ for root, _, files in os.walk('server'):
             bad.append(f'{path} builds an /api/remux URL')
         if "strategy: 'remux'" in code:
             bad.append(f'{path} returns a remux strategy')
-tsrc = open('server/routes/transcode.js', encoding='utf-8').read()
+tsrc = open('server/routes/transcode.mts', encoding='utf-8').read()
 if re.search(r"router\.get\('/',", tsrc):
     bad.append('the legacy piped GET /api/transcode?url= is back')
 if bad:
@@ -991,8 +991,8 @@ PYCHK
 
 echo "=== 0104: session hardening ==="
 # (0122: the session route, /api/probe and /api/subtitle - the other entries that took a URL - are gone.)
-check_absent server/services/transcodeSession.js "async persist()" "no session.json with the provider URL in it"
-check_absent server/services/transcodeSession.js "async function getOrCreateSession" "no unused getOrCreateSession"
+check_absent server/services/transcodeSession.mts "async persist()" "no session.json with the provider URL in it"
+check_absent server/services/transcodeSession.mts "async function getOrCreateSession" "no unused getOrCreateSession"
 
 echo "=== 0107: dead duplicate proxy routes removed ==="
 # Express runs only the FIRST matching layer; a second registration of the same
@@ -1000,10 +1000,10 @@ echo "=== 0107: dead duplicate proxy routes removed ==="
 # just grep -q, since presence alone can't tell one registration from two.
 # (0122 removed both routes entirely; test/proxy-no-duplicate-routes.test.js now pins
 #  the router to its one route, GET /stream.)
-if [ "$(grep -c "^router\.\(get\|post\|put\|delete\)(" server/routes/proxy.js)" = "1" ]; then
-    echo "  ✓ proxy.js registers one route"
+if [ "$(grep -c "^router\.\(get\|post\|put\|delete\)(" server/routes/proxy.mts)" = "1" ]; then
+    echo "  ✓ proxy registers one route"
 else
-    echo "  ✗ MISMATCH: proxy.js should register only GET /stream"; FAIL=1
+    echo "  ✗ MISMATCH: proxy should register only GET /stream"; FAIL=1
 fi
 
 echo "=== 0108: gzip JSON responses, never media ==="
@@ -1029,18 +1029,18 @@ echo "=== 0114: channel profiles - a repeat play skips ffprobe ==="
 check scripts/playback-report.js "profile \\\\(age" "the playback report counts a profiled play as warm"
 
 echo "=== 0115: frame-rate-aware master playlist for every session ==="
-check_absent server/services/transcodeSession.js "CODECS=" "the master playlist still carries no CODECS"
+check_absent server/services/transcodeSession.mts "CODECS=" "the master playlist still carries no CODECS"
 
 echo "=== 0117: channel numbers (C-A) ==="
 check_absent server/routes/library.mts "GUIDE_NUMBER_KEY" "dead number-keyed cursor code removed in 0164 (numbers are labels only since 0139)"
 
 echo "=== 0118: resolve errors use the client's allowed wording (C-B) ==="
-check_absent server/services/transcodeSession.js "could not find this channel" "the old 404 wording is gone"
-check_absent server/services/transcodeSession.js "had a problem serving this channel" "the old 5xx wording is gone"
-check_absent server/services/playbackStrategy.js "Transcode failed to produce a playlist in time" "the old timeout wording is gone"
+check_absent server/services/transcodeSession.mts "could not find this channel" "the old 404 wording is gone"
+check_absent server/services/transcodeSession.mts "had a problem serving this channel" "the old 5xx wording is gone"
+check_absent server/services/playbackStrategy.mts "Transcode failed to produce a playlist in time" "the old timeout wording is gone"
 
 echo "=== 0119: opaque playback handles (C-D) and redacted logs ==="
-check_absent server/services/playbackStrategy.js "const encoded = encodeURIComponent(url)" "not the provider URL (except under the rollback switch)"
+check_absent server/services/playbackStrategy.mts "const encoded = encodeURIComponent(url)" "not the provider URL (except under the rollback switch)"
 
 echo "=== 0120: source catalogue for the Sources picker ==="
 awk '/^router.use\(requireAdmin\);/{a=NR} /router.get\(.\/:id\/catalogue./{c=NR} END{exit !(a && c && a < c)}' server/routes/sources.mts \
@@ -1059,11 +1059,11 @@ else
 fi
 check_absent server/index.js "loadPlugins" "no plugin loader"
 check_absent server/index.js "Object.freeze(services)" "no services map for plugins"
-check_absent server/routes/proxy.js "router.get('/xtream" "no Xtream-emulation routes"
-check_absent server/routes/proxy.js "router.get('/image'" "no open image passthrough"
-check_absent server/routes/proxy.js "router.get('/m3u/" "no /m3u"
-check_absent server/routes/proxy.js "pluto" "no Pluto header special case"
-check_absent server/routes/transcode.js "router.post('/session'" "no POST /api/transcode/session"
+check_absent server/routes/proxy.mts "router.get('/xtream" "no Xtream-emulation routes"
+check_absent server/routes/proxy.mts "router.get('/image'" "no open image passthrough"
+check_absent server/routes/proxy.mts "router.get('/m3u/" "no /m3u"
+check_absent server/routes/proxy.mts "pluto" "no Pluto header special case"
+check_absent server/routes/transcode.mts "router.post('/session'" "no POST /api/transcode/session"
 check_absent server/routes/channels.mts "router.get('/recent'" "no /api/channels/recent (movie/series only)"
 
 echo "=== 0124: admin status page (W2.2) ==="
@@ -1073,7 +1073,7 @@ echo "=== 0128: the tuner model, T3 - timeshift ==="
 check_absent server/services/compressionFilter.mts "'video/mp2t'" "never for segments"
 
 echo "=== 0130: a recording's own tuner uses the Apple TV's default capabilities ==="
-check_absent server/services/playbackStrategy.js "ac3: true, eac3: true, flac: false, heaac: true" "no heaac in RECORDING_CAPABILITIES"
+check_absent server/services/playbackStrategy.mts "ac3: true, eac3: true, flac: false, heaac: true" "no heaac in RECORDING_CAPABILITIES"
 
 echo "=== 0134: EPG matching (S4.2) ==="
 check_absent server/services/syncService.mts "epg_mappings" "the sync never touches the mappings"
@@ -1086,7 +1086,7 @@ echo "=== 0136: auth without passport (S4.3b) ==="
 check_absent package.json '"passport' "no passport packages in package.json"
 check_absent package-lock.json '"node_modules/passport' "nor in the lockfile"
 check_absent server/index.js "passport" "no passport middleware"
-check_absent server/routes/playback.js "require('passport')" "the playback route's optional auth is ours"
+check_absent server/routes/playback.mts "'passport'" "the playback route's optional auth is ours"
 
 echo "=== 0137: Express 5 (S4.3c) ==="
 check package.json '"express": "^5.' "express 5"
@@ -1124,7 +1124,7 @@ print("  ✓ the flags column is added, and a stale view dropped, before epg_liv
 PY3
 
 echo "=== 0155: a viewer joins a running tuner whose output it can play ==="
-check_absent server/services/playbackStrategy.js "ac3: true, eac3: true, flac: false, heaac: true" "RECORDING_CAPABILITIES still without heaac"
+check_absent server/services/playbackStrategy.mts "ac3: true, eac3: true, flac: false, heaac: true" "RECORDING_CAPABILITIES still without heaac"
 
 echo "=== 0156: schedule observability and recent problems ==="
 check_absent server/services/recordingEngine.js "scheduledDb.setStatus(schedule.id, 'missed'" "the missed paths go through it too, not straight to the db"
@@ -1249,10 +1249,10 @@ check_absent server/auth.mts "verifyToken" "retired verifyToken stays gone"
 check_absent server/auth.mts "requireRole" "retired requireRole stays gone"
 check_absent server/services/epgParser.mts "getCurrentAndUpcoming" "retired getCurrentAndUpcoming stays gone"
 check_absent server/services/epgParser.mts "getProgrammesForChannel" "retired getProgrammesForChannel stays gone"
-check_absent server/services/streamCoordinator.js "releaseOwnerElsewhere" "retired releaseOwnerElsewhere stays gone"
-check_absent server/services/streamCoordinator.js "liveViewers" "retired liveViewers stays gone"
-check_absent server/services/streamCoordinator.js "staleStreams" "retired staleStreams stays gone"
-check_absent server/services/streamRelay.js "closeForOwner" "retired closeForOwner stays gone"
+check_absent server/services/streamCoordinator.mts "releaseOwnerElsewhere" "retired releaseOwnerElsewhere stays gone"
+check_absent server/services/streamCoordinator.mts "liveViewers" "retired liveViewers stays gone"
+check_absent server/services/streamCoordinator.mts "staleStreams" "retired staleStreams stays gone"
+check_absent server/services/streamRelay.mts "closeForOwner" "retired closeForOwner stays gone"
 check_absent server/services/dbBackup.mts "stopNightly" "retired stopNightly stays gone"
 
 echo "=== 0506: no break detection during capture (#271) ==="
@@ -1283,15 +1283,15 @@ fi
 echo "=== C-2: one source for the running recordings, ingest read through its functions (#274) ==="
 # Callers handed the coordinator the recordings, with a default of none: one that forgot counted a recording's
 # connection as free. recordingEngine registers listActive (setRecordingsSource); the coordinator never fetches it.
-if grep -nE "require\(['\"]\./recordingEngine['\"]\)" server/services/streamCoordinator.js | grep -q .; then
-    echo "  ✗ STILL PRESENT: streamCoordinator.js requires recordingEngine (use the registered recordings source)"; FAIL=1
+if grep -nE "['\"]\./recordingEngine(\.js|\.mts)?['\"]" server/services/streamCoordinator.mts | grep -q .; then
+    echo "  ✗ STILL PRESENT: streamCoordinator imports recordingEngine (use the registered recordings source)"; FAIL=1
 else
-    echo "  ✓ the coordinator does not require recordingEngine"
+    echo "  ✓ the coordinator does not import recordingEngine"
 fi
-if grep -rn "_registry" server --include=*.js --include=*.mts --include=*.ts --include=*.cts | grep -v "^server/services/ingest.js:" | grep -q .; then
-    echo "  ✗ STILL PRESENT: ingest's private _registry is read outside ingest.js (use its exported functions)"; FAIL=1
+if grep -rn "_registry" server --include=*.js --include=*.mts --include=*.ts --include=*.cts | grep -v "^server/services/ingest.mts:" | grep -q .; then
+    echo "  ✗ STILL PRESENT: ingest's private _registry is read outside ingest.mts (use its exported functions)"; FAIL=1
 else
-    echo "  ✓ ingest's registry is read only inside ingest.js"
+    echo "  ✓ ingest's registry is read only inside ingest.mts"
 fi
 
 # 1.4.3 item 25: every server release bumps package.json's version by semver (AGENTS.md › How changes ship, step 2).

@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -25,12 +26,12 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const transcodeSession = load('services/transcodeSession');
-const strategy = load('services/playbackStrategy');
+const transcodeSession = load('services/transcodeSession.mts');
+const strategy = load('services/playbackStrategy.mts');
 const recordingEngine = load('services/recordingEngine');
 const db = load('db');
 recordingEngine.listActive = () => [];
-load('services/streamCoordinator').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
+load('services/streamCoordinator.mts').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
 const ALLOWED = ['The provider refused this channel', 'The provider did not respond', 'This channel is not available'];
 const assertShowable = (message, label) => {
@@ -66,7 +67,7 @@ before(async () => {
     source = await db.sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
     const app = express();
     app.use(express.json());
-    app.use('/api/playback', load('routes/playback'));
+    app.use('/api/playback', load('routes/playback.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -103,19 +104,19 @@ test('every reason ffmpeg can give starts with an allowed prefix and holds no UR
 // A session that never produces a playlist, without spawning anything.
 function stubSession({ ended }) {
     const realCreate = transcodeSession.createSession;
-    transcodeSession.createSession = async () => ({
+    replaceExport(transcodeSession, 'createSession', async () => ({
         id: `stub-${ended}`,
         stderrTail: ['Some unrecognised ffmpeg complaint about http://provider.invalid/live/user/pass/441367.ts'],
         timings: ended ? { endedEarly: Date.now() } : {},
         start: async () => {},
         waitForPlaylist: async () => false,
         failureReason: () => null
-    });
-    return () => { transcodeSession.createSession = realCreate; };
+    }));
+    return () => { replaceExport(transcodeSession, 'createSession', realCreate); };
 }
 function primeProbe(settings) {
     const caps = { ...strategy.DEFAULT_CAPABILITIES, segmentedDelivery: true };
-    const { probeCache, analyzeProbeResult } = load('services/streamProbe');
+    const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
     const raw = { streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080 },
                             { codec_type: 'audio', codec_name: 'aac', profile: 'LC', channels: 2 }],
                   format: { format_name: 'mpegts' } };
@@ -164,7 +165,7 @@ test('a failed probe never hands its stderr (and so the stream URL) to the clien
         [`${STREAM}: Server returned 404 Not Found\n`, /^This channel is not available from the provider \(HTTP 404\)/],
         [`${STREAM}: Invalid data found when processing input\n`, /^This channel is not available right now/]
     ];
-    const { probeCache } = load('services/streamProbe');
+    const { probeCache } = load('services/streamProbe.mts');
     load('db/sqlite').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
         VALUES (?, ?, 'pos_1', 'live', 'One', 'Sport', 1, 'sOne', ?)`).run(`${source.id}:pos_1`, source.id, STREAM);
     let i = 0;
@@ -185,7 +186,7 @@ test('a probe timeout says the provider did not respond in time', () => {
 });
 
 test('whatever else reaches the route, a URL in it is removed', () => {
-    const { clientSafe } = load('services/playbackErrors');
+    const { clientSafe } = load('services/playbackErrors.mts');
     const out = clientSafe('Something failed for https://provider.invalid/a/b/c.ts and rtmp://x.invalid/live');
     assert.ok(!out.includes('://'), out);
     assert.match(out, /^Something failed for/);
@@ -193,14 +194,14 @@ test('whatever else reaches the route, a URL in it is removed', () => {
 
 test('Codex r8: resolve with a stableId plays the channel with that identity in the server\'s lineup now; gone: not available; no stableId: unchanged', async () => {
     const sqlite = load('db/sqlite');
-    const routing = load('services/providerRouting');
+    const routing = load('services/providerRouting.mts');
     const put = (pos, stableId) => sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, stream_url, data, sort_order, stable_id)
         VALUES (?, ?, ?, 'live', ?, 'Sport', NULL, ?, 1, ?)`).run(`${source.id}:${pos}`, source.id, pos, pos, JSON.stringify({ url: STREAM }), stableId);
     put('pos_7', 'sNine'); // Nine took Seven's old position...
     put('pos_8', 'sSeven'); // ...and Seven is at pos_8 now; the browser still says pos_7
     const realPlan = routing.plan;
     const planned = [];
-    routing.plan = async (sourceId, channelId) => { planned.push(channelId); throw Object.assign(new Error('This channel is not available. (planned)'), { status: 404 }); };
+    replaceExport(routing, 'plan', async (sourceId, channelId) => { planned.push(channelId); throw Object.assign(new Error('This channel is not available. (planned)'), { status: 404 }); });
     try {
         await resolve({ sourceId: source.id, channelId: 'pos_7', stableId: 'sSeven' });
         assert.deepEqual(planned, ['pos_8'], 'Seven, where it is now');
@@ -211,5 +212,5 @@ test('Codex r8: resolve with a stableId plays the channel with that identity in 
         assert.deepEqual(planned, ['pos_8'], 'nothing planned for a channel that has gone (never Nine at pos_7)');
         await resolve({ sourceId: source.id, channelId: 'pos_7' }); // the Apple apps: the bare id only
         assert.deepEqual(planned, ['pos_8', 'pos_7'], 'unchanged');
-    } finally { routing.plan = realPlan; }
+    } finally { replaceExport(routing, 'plan', realPlan); }
 });

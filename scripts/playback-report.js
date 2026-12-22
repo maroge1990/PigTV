@@ -257,7 +257,7 @@ function report(parsed) {
     out.push('');
 
     // #36 (0487): the Apple client's own split of the start, where it sent one
-    const timing = require('../server/services/startPhases').summary(parsed.plays.filter(p => p.phases)
+    const timing = require('../server/services/startPhases.mts').summary(parsed.plays.filter(p => p.phases)
         .map(p => ({ type: 'play-start', phases: p.phases })), Infinity);
     if (timing.plays) {
         out.push(`Where a start goes, by step (seconds, median / p90; ${timing.plays} plays that sent their phases)`);

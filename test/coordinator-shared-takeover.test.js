@@ -1,38 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const { loadCoordinator } = require('./helpers/coordinatorInVm');
 
 // PB2 (22 Oct review, 0233): the coordinator counts a shared upstream once, and a forced takeover
 // of it must name every one of its readers. The real streamCoordinator with its session registry,
 // database and ingest stubbed (no network, no database), as in the review's reproduction - whose
 // assertions described the defect; these describe the fix. ingest-playback.test.js checks the
 // same through the route with real subscribers and provider connections.
-// The ingest functions the coordinator reads (C-2), over the stubbed ingests, as ingest.js defines them.
-function stubIngest(list) {
-    const open = () => list.filter(i => !i.closed);
-    return {
-        idleInPool: () => [],
-        pinnedInPool: (pool) => open().filter(i => i.pool === pool && i.subs && i.subs.size > 0
-            && [...i.subs].every(s => s.info && s.info.purpose === 'renewal-pin')),
-        holdsConnection: (key, pool) => open().some(i => i.key === key && i.pool === pool && i.state !== 'connecting')
-    };
-}
-function loadCoordinator(sessions) {
-    const mod = { exports: {} };
-    const stubs = {
-        './recordingWindow': require('../server/services/recordingWindow'), // the window's one owner (item 1)
-        './transcodeSession': { getAllSessions: () => sessions, peekSession: () => null },
-        '../db/sqlite': { isOpen: () => false },
-        './ingest': stubIngest([])
-    };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../server/services/streamCoordinator.js'), 'utf8'), {
-        module: mod, require: (name) => { if (stubs[name]) return stubs[name]; throw new Error(name); },
-        console: { log() {}, warn() {}, error() {} }, process, Date, Map, Set, Number, String, Math
-    });
-    return mod.exports;
-}
 const settings = { maxProviderStreams: 1 };
 const plain = (v) => JSON.parse(JSON.stringify(v)); // out of the vm's realm, for deepEqual
 const rec = (id) => ({ id, title: `Fixture ${id}`, channel_name: 'Fixture', program_end: Date.now() + 60000, providerId: null, ingestKey: 'shared' });
