@@ -37,6 +37,7 @@ import * as sportDemand from './sportDemand.mts';
 import * as eventList from './sportsEvents.mts';
 import * as textFold from './textFold.mts';
 import * as recordingRows from './recordingRows.mts';
+import { followMove } from './providerPromotion.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Flag } from '../db/types.mts';
 import type { Competitor, Game, ScoreStore } from './recordingGuideEnd.mts';
@@ -868,7 +869,8 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
     const pairs: Pairing['pairs'] = new Map(), declined: Pairing['declined'] = new Map();
     if (candidates.length === 0) return { pairs, declined };
     const olds = db().prepare<number[], OldSchedule>(`SELECT ${SCHEDULE_COLUMNS} FROM scheduled_recordings
-        WHERE ${LIVE_OR_RULE} AND program_end > ?`).all(now - NEAR_MS).filter(o => !reserved.has(o.id));
+        WHERE ${LIVE_OR_RULE} AND program_end > ?`).all(now - NEAR_MS).filter(o => !reserved.has(o.id))
+        .map(o => (o.status === 'recording' ? followMove(o) : o)); // one that began before its channel moved to a new primary is that channel's
     const titlesOf = (c: AiringCandidate): Set<string> => new Set((c.titles || [c.title]).map(fold));
     const used = new Set();
     // 1. Present. 1.6.1 (Codex check of the [W] split): first on the schedule's own channel, so two same-title airings at

@@ -388,6 +388,7 @@ function unresolved(kind: UnresolvedKind, message: string, status: number, detai
  *   without contacting the provider - a viewer's tap on a dead id must not reach it (#209). True (recording):
  *   the address is built anyway - a recording scheduled earlier is still attempted when a sync has since dropped
  *   the channel from the list, and the provider gives the answer.
+ *   An M3U source that is a backup now is asked for the identity in its backup list, for a recording only.
  * - The Xtream address carries the bare stream id (the matched row's item_id), never the composite spelling.
  *
  * Throws an Error with `status` 404/422 and the client-safe wording (0118, C-B; `detail` says what went wrong,
@@ -418,6 +419,9 @@ async function streamUrlFor({ sourceId, channelId, stableId = null, buildUnliste
     }
 
     const item = channelRow(sourceId, channelId, stableId);
+    // A recording booked while this provider was the primary: as a backup it still lists the channel, only elsewhere.
+    const kept = !item && stableId && buildUnlistedXtream ? backupUrl(source, stableId.replace(/^s(?=\d+$)/, '')) : null;
+    if (kept) return kept;
     if (!item) throw unresolved(UNRESOLVED.channel, FAILURE_TEXT.notInPlaylist(), 404, `Channel ${channelId} not found`);
     const url = urlOfItem(item);
     if (url) return url;
