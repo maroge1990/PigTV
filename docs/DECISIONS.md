@@ -1083,3 +1083,10 @@ reviews.
   hidden choices and backup links are kept. Recordings already booked on it still record; rules book nothing new on it.
 - **Consequence:** the web asks before disabling it, with the number of recordings still to come
   (`GET /api/sources/:id/disable-preview`). Disabling a backup is unchanged.
+
+### D-89. The app and the server are paired by one number (22 Dec 2026; Mark)
+
+- **Context:** the restructured server and app are the baseline; older builds are not supported beside them for ever.
+- **Choice:** `GET /api/info` sends `pairing: 1`. It moves only when the two need each other; most releases leave it alone.
+- **Consequence:** on a mismatch the app says which side to update. The server goes first, then the app. The app checks it from
+  the build that completes the restructure; until then nothing is refused by it.

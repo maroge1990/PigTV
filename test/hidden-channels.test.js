@@ -93,6 +93,14 @@ test('a group the provider adds arrives hidden and is listed for review; showing
     assert.deepEqual(await get(`/api/channels/new-groups?sourceId=${source.id}`), []);
 });
 
+test('hiding a new group with others at once is a decision too: it leaves the review list', async () => {
+    M3U = playlistOf([...BASE, ['Kayo 1', 'AU | Kayo Events', 801], ['Kayo 2', 'AU | Kayo Events', 802], ['Pop 1', 'Pop Up', 803]]);
+    await sync.syncM3u(source);
+    assert.deepEqual((await get(`/api/channels/new-groups?sourceId=${source.id}`)).map(g => g.categoryId), ['Pop Up']);
+    assert.equal((await post('/api/channels/hide/bulk', { items: [{ sourceId: source.id, itemType: 'group', itemId: 'Pop Up' }] })).status, 200);
+    assert.deepEqual(await get(`/api/channels/new-groups?sourceId=${source.id}`), []);
+});
+
 test('a renamed group keeps its channels on screen, and a hidden channel stays hidden under the new name', async () => {
     await post('/api/channels/hide', { sourceId: source.id, itemType: 'channel', itemId: itemId('Fox Footy') });
     M3U = playlistOf([...BASE.map(([n, g, id]) => [n, g === 'Sport' ? 'Sport AU' : g, id]),

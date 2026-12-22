@@ -3014,6 +3014,8 @@ export interface components {
                 warming?: boolean | null;
             } | null;
             name?: string | null;
+            /** @description Which app builds this server goes with (CLIENT-CONTRACT §1); missing on a server before 4.1.0, read as 0 */
+            pairing?: number | null;
             playback?: {
                 hlsSegmentDuration?: number | null;
                 segmentTypes?: string[] | null;

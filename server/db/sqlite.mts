@@ -898,6 +898,11 @@ export const favorites = {
         return result.changes > 0;
     },
 
+    /** The identity of the channel at a (bare or composite) position now, or null when it has none or nothing is there. */
+    identityAt(sourceId: Id, itemId: string): string | null {
+        return identityOf(sourceId, bareChannelId(itemId), 'channel');
+    },
+
     /** Codex r7/r8 (#377): where the channel with this identity sits in the lineup now (its bare id), or null. */
     currentItemId(sourceId: Id, stableId: string | number): string | null {
         const row = getDb().prepare<[Id, string], { item_id: string }>('SELECT item_id FROM playlist_items WHERE source_id = ? AND stable_id = ? LIMIT 1').get(sourceId, String(stableId));
@@ -980,20 +985,5 @@ export const favorites = {
     removeByIdentity(userId: Id, sourceId: Id, stableId: string, itemType = 'channel'): boolean {
         return getDb().prepare('DELETE FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = ? AND stable_id = ?')
             .run(userId, sourceId, itemType, stableId).changes > 0;
-    },
-
-    // Get all favorites for a user, grouped by type (for bulk checks)
-    getAllAsSet(userId: Id): Set<string> {
-        const db = getDb();
-        const rows = db.prepare<[Id], { source_id: number; item_id: string; item_type: string; stable_id: string | null }>('SELECT source_id, item_id, item_type, stable_id FROM favorites WHERE user_id = ?').all(userId);
-        const set = new Set<string>();
-        for (const row of rows) {
-            // Identity when there is one; the stored item_id only for rows without,
-            // because a row that has an identity carries a position that may since
-            // have come to mean a different channel.
-            if (row.stable_id) set.add(`${row.source_id}:${row.stable_id}:${row.item_type}`);
-            else set.add(`${row.source_id}:${row.item_id}:${row.item_type}`);
-        }
-        return set;
     }
 };

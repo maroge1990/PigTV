@@ -264,9 +264,10 @@ test('info, and the fallback a client gets when a feature check throws', async (
     let fallback;
     try { fallback = await get('info-fallback', '/api/info', { token: null }); } finally { dashboard.stubs.collectorEnabled = realCheck; }
     // A client decodes both with one model, so the fallback keeps every identity field (0432: `version` was missing).
-    for (const key of ['name', 'version', 'build', 'display', 'apiVersion']) {
+    for (const key of ['name', 'version', 'build', 'display', 'apiVersion', 'pairing']) {
         assert.equal(typeof fallback[key], typeof info[key], `the fallback's ${key}`);
     }
+    assert.deepEqual([info.pairing, fallback.pairing], [1, 1], 'D-89: the number an app compares with its own');
     // #47 (AUD-APL-5): the client refuses a server without these, so the fallback keeps the flags that are always on.
     assert.deepEqual(fallback.features, { library: true, playbackResolve: true, guide: true, devicePairing: true });
 });

@@ -7999,6 +7999,11 @@ components:
           type:
             - string
             - "null"
+        pairing:
+          type:
+            - integer
+            - "null"
+          description: Which app builds this server goes with (CLIENT-CONTRACT §1); missing on a server before 4.1.0, read as 0
         playback:
           type:
             - object

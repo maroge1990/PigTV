@@ -127,6 +127,13 @@ router.post('/show', requireAdmin, async (req, res) => {
     }
 });
 
+/** A group shown or hidden by the admin has been reviewed: off "New on the provider". */
+function dismissGroups(db: Db, items: Item[]): void {
+    for (const i of items) {
+        if (mapItemType(i && i.itemType)?.table === 'categories') hiddenChannels.dismiss(db, Number(i.sourceId), [i.itemId]);
+    }
+}
+
 // Bulk Hide
 router.post('/hide/bulk', requireAdmin, async (req, res) => {
     try {
@@ -162,6 +169,7 @@ router.post('/hide/bulk', requireAdmin, async (req, res) => {
 
         runBulk(items);
         hiddenChannels.captureAll(db, items.map(i => i && i.sourceId)); // #10
+        dismissGroups(db, items); // kept hidden on purpose: reviewed
         bumpLibraryRev();
         refreshChannelNumbers(); // 0117: a shown channel gets a number, a hidden one is reserved
         res.json({ success: true, count: items.length });
@@ -209,9 +217,7 @@ router.post('/show/bulk', requireAdmin, async (req, res) => {
 
         runBulk(items);
         hiddenChannels.captureAll(db, items.map(i => i && i.sourceId)); // #10
-        for (const i of items) {
-            if (mapItemType(i && i.itemType)?.table === 'categories') hiddenChannels.dismiss(db, Number(i.sourceId), [i.itemId]);
-        }
+        dismissGroups(db, items);
         bumpLibraryRev();
         refreshChannelNumbers(); // 0117: a shown channel gets a number, a hidden one is reserved
         res.json({ success: true, count: items.length });

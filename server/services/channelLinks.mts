@@ -744,11 +744,15 @@ function linkedSiblingsKey(): string {
 function guardMembership<T>(fn: () => T): T {
     const before = linkedSiblingsKey();
     const result = fn();
-    if (linkedSiblingsKey() !== before) {
-        libraryRev.bumpLibraryRev();
-        try { assignChannelNumbers(); } catch (e) { /* numbers catch up at the next sync */ }
-    }
+    membershipChanged(before);
     return result;
+}
+
+/** After a write to the links: when it changed what is listed, a new revision, and a number for what became visible. */
+function membershipChanged(before: string): void {
+    if (linkedSiblingsKey() === before) return;
+    libraryRev.bumpLibraryRev();
+    try { assignChannelNumbers(); } catch (e) { /* numbers catch up at the next sync */ }
 }
 
 async function relink(onlyBackupId: number | string | null): Promise<RelinkResult> {
@@ -773,7 +777,7 @@ async function relink(onlyBackupId: number | string | null): Promise<RelinkResul
     console.log(`[Links] Relinked ${channels.length} channels (${summary || 'siblings only'}) in ${result.ms} ms`);
     // A sibling linked or unlinked shows or hides a channel in the guide (channelNumbers'
     // VISIBLE_SQL): only then a new revision, so the clients and the sport build look again.
-    if (linkedSiblingsKey() !== siblingsBefore) libraryRev.bumpLibraryRev();
+    membershipChanged(siblingsBefore);
     return result;
 }
 

@@ -255,3 +255,17 @@ test('Codex r8 fix: an identified unfavourite removes legacy rows at every posit
     assert.equal((await write('DELETE', { sourceId: source.id, itemId: 'pos_3', itemType: 'channel', stableId: 'sC' })).status, 200);
     assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM favorites').get().n, 0, 'both legacy rows gone');
 });
+
+test('starring from an app that sends the bare id only is saved, also where an older favourite was stored', async () => {
+    sqlite.getDb().prepare('DELETE FROM favorites').run();
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    channel('pos_1', 'A', 'http://provider.invalid/a.ts', 'sA', source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    // the provider reorders: B is at pos_1 now, A at pos_2
+    sqlite.getDb().prepare('DELETE FROM playlist_items').run();
+    channel('pos_1', 'B', 'http://provider.invalid/b.ts', 'sB', source.id);
+    channel('pos_2', 'A', 'http://provider.invalid/a.ts', 'sA', source.id);
+    assert.equal((await write('POST', { sourceId: source.id, itemId: 'pos_1', itemType: 'channel' })).status, 200);
+    assert.deepEqual(sqlite.getDb().prepare('SELECT stable_id, item_id FROM favorites ORDER BY stable_id').all(),
+        [{ stable_id: 'sA', item_id: 'pos_2' }, { stable_id: 'sB', item_id: 'pos_1' }], 'both are favourites');
+});

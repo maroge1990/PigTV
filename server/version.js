@@ -29,7 +29,7 @@ const pkg = require('../package.json');
 // patch filenames (0048, 0049, ...). Env override exists only so an image
 // build can stamp it without editing source; the committed value is the
 // normal path.
-const BUILD = '1165';
+const BUILD = '1166';
 
 const version = pkg.version;
 const build = process.env.PIGTV_BUILD || BUILD;
