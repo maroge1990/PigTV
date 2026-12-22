@@ -192,6 +192,23 @@ const noUrl = (text, label) => {
 
 // ------------------------------------------------------------ failover on start --
 
+test('a channel whose name is an address is not named by it in the failover lines', async () => {
+    linkAll();
+    sqlite.getDb().prepare('DELETE FROM channel_links WHERE backup_source_id = ?').run(A.id);
+    routing.quarantine(A.id, 's109');
+    const name = sqlite.getDb().prepare("SELECT name FROM playlist_items WHERE source_id = ? AND item_id = 'pos_1'").get(A.id).name;
+    const rename = (to) => sqlite.getDb().prepare("UPDATE playlist_items SET name = ? WHERE source_id = ? AND item_id = 'pos_1'").run(to, A.id);
+    rename(url.A(101));
+    const from = logLines.length;
+    try {
+        behaviour.set(url.A(101), '502');
+        assert.equal((await play('pos_1')).status, 200);
+    } finally { rename(name); }
+    const lines = logLines.slice(from).filter(l => l.includes('[Playback] failover:'));
+    assert.equal(lines.length, 2, lines.join('\n'));
+    for (const l of lines) noUrl(l, 'log');
+});
+
 test('502 on the primary (ffmpeg): plays on the backup, provider.via "backup", failover true (C-J)', async () => {
     linkAll();
     sqlite.getDb().prepare("DELETE FROM channel_links WHERE backup_source_id = ?").run(A.id); // no sibling here

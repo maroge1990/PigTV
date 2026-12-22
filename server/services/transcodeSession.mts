@@ -410,7 +410,7 @@ class TranscodeSession extends EventEmitter {
 
             // Handle spawn errors
             this.process.on('error', (err) => {
-                console.error(`[TranscodeSession ${this.id}] FFmpeg error:`, err);
+                console.error(`[TranscodeSession ${this.id}] FFmpeg error: ${stripUrls(err.message, this.url)}`);
                 this.stopWatchdog();
                 this.status = 'error';
                 this.error = err.message;

@@ -7,7 +7,7 @@ import { isStreamUrl, NOT_A_STREAM_URL } from './streamUrl.mts';
 import * as db from '../db.mts';
 import { getDb, favorites } from '../db/sqlite.mts';
 import { bareChannelId } from './channelIds.mts';
-import { redact } from '../redact.mts';
+import { redact, stripUrls } from '../redact.mts';
 import { clientSafe, placeholderError } from './playbackErrors.mts';
 import * as playbackStrategy from './playbackStrategy.mts';
 import { startOnFirstFree, admittedSource, joinLost, beforeAskingAgain, JOIN_TRIES, STOP } from './playbackStart.mts';
@@ -75,6 +75,9 @@ function channelNameFor(sourceId: any, channelId: any): string | null {
         return null;
     }
 }
+
+/** A channel or game as a log line names it. */
+const named = (name: string | null | undefined): string => stripUrls(name || 'channel');
 
 /** Start what the request names. Null when the client hung up while it started: nobody is left to answer. */
 async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<Answer | null> {
@@ -258,7 +261,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                     out.failedOver = true;
                     providerRouting.noteStartFailure(candidate, plan.primaryKey);
                     const next = walk.candidates.slice(i + 1)[0];
-                    if (walk.candidates.length > 1) console.warn(`[Playback] failover: ${candidate.providerName} (${candidate.via}) failed for "${walk.label || 'channel'}"` +
+                    if (walk.candidates.length > 1) console.warn(`[Playback] failover: ${candidate.providerName} (${candidate.via}) failed for "${named(walk.label)}"` +
                         ` - ${clientSafe(redact(err.message)).split('. ')[0]}; ${next ? `trying ${next.providerName} (${next.via})` : 'no provider left'}`);
                 }
             });
@@ -287,7 +290,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                     ({ decision, chosen } = fallback.walked);
                     failedOver = fallback.walked.failedOver || fallback.walk.routing.primarySkipped;
                     routing = fallback.walk.routing;
-                    console.log(`[Playback] "${requested.label || 'channel'}" is the provider's placeholder; playing "${fallback.channel.name}" for ${fallback.event.title}`);
+                    console.log(`[Playback] "${named(requested.label)}" is the provider's placeholder; playing "${named(fallback.channel.name)}" for ${named(fallback.event.title)}`);
                 }
             }
         }
@@ -299,23 +302,36 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
             // None could be admitted without disturbing somebody: today's 409, for the
             // first candidate; `force` acts on that candidate's provider only.
             const first = candidates[0]!;
+            // #517: the client hung up, or its device has since asked for something else. (A browser login without a device
+            // is one owner across its tabs: another tab's request says nothing about this one's.)
+            const left = () => clientGone() || (String(owner).startsWith('device:') && isSuperseded(owner, generation));
             for (let attempt = 1; !decision; attempt++) {
                 const verdict = await coordinator.admitViewer({
                     force: force === true,
                     settings,
                     owner,
                     providerId: first.providerId,
+                    cancelled: left,
                     // Let in to join a feed that then went: asked again, the last time for a connection of its own.
                     joinIngest: attempt < JOIN_TRIES ? ingestFor(first, requested.ref)?.key || null : null
                 });
+                if (verdict.cancelled) throw playbackStrategy.supersededError();
                 if (!verdict.allowed) {
                     return conflictAnswer(verdict, { everyProvider: !!routing && routing.providerCount > 1 });
                 }
 
+                // #517: asked before each recording is stopped, each feed closed and the start: nothing more goes for a viewer who
+                // left, or whose connection has been given to someone else since.
+                const stillWanted = () => {
+                    if (!left() && (!verdict.lease || coordinator.leaseAlive(verdict.lease))) return;
+                    coordinator.releaseUnbound(verdict.lease);
+                    throw playbackStrategy.supersededError();
+                };
                 if (verdict.sacrificed && verdict.sacrificed.length) {
                     // Finalise rather than discard: what was captured is kept, and the
                     // recording is marked partial so the list explains itself.
                     for (const scheduleId of verdict.sacrificed) {
+                        stillWanted();
                         try {
                             await recordingEngine.stopForViewer(scheduleId!);
                         } catch (err: any) {
@@ -326,13 +342,14 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                 // PB2 (0233): the shared connection those recordings (and any viewer on it) read is
                 // closed now, not left to linger beside the one this play opens.
                 for (const key of verdict.closeIngests || []) {
+                    stillWanted();
                     try { ingest.closeKey(key, 'its connection was taken over'); } catch (e) { /* gone */ }
                 }
                 // Forced onto the first candidate: nothing else to fall to, so it is
                 // started as the last one (the full retries).
                 lastTried = first;
                 try {
-                    if (clientGone()) throw playbackStrategy.supersededError();
+                    stillWanted();
                     if (routing && providerRouting.isPlaceholder(first.providerId, first.channelKey)) throw placeholderError(); // #332
                     decision = await playbackStrategy.resolve({
                         url: first.url,
@@ -386,7 +403,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                 }
             };
             if (failedOver || routing.primarySkipped) {
-                console.log(`[Playback] failover: "${playedLabel || 'channel'}" plays on ${chosen!.providerName} (${chosen!.via})` +
+                console.log(`[Playback] failover: "${named(playedLabel)}" plays on ${chosen!.providerName} (${chosen!.via})` +
                     `${routing.primarySkipped ? ' - primary skipped (down, expired or quarantined for this channel)' : ''}`);
             }
         }
@@ -539,7 +556,7 @@ async function gameFallback({ sourceId, channelId, identity = null, eventId = nu
             walked = await walkCandidates(walk);
         } catch (err: any) {
             if (err.superseded) throw err;
-            console.warn(`[Playback] game fallback: "${channel.name || 'channel'}" could not start - ${clientSafe(redact(err.message)).split('. ')[0]}`);
+            console.warn(`[Playback] game fallback: "${named(channel.name)}" could not start - ${clientSafe(redact(err.message)).split('. ')[0]}`);
             continue;
         }
         if (walked.decision) return { walked, walk, channel, event };

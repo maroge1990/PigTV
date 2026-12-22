@@ -130,6 +130,8 @@ export interface Conflict {
 }
 export interface Verdict {
     allowed: boolean; release: Release[]; joining?: boolean;
+    /** Not let in, because whoever asked left (ViewerRequest.cancelled). */
+    cancelled?: boolean;
     /** The feed a joining viewer was let in for (ingest id; null: a recording names it but it is not open now, so there is nothing to join yet). It holds no lease, so it reads that feed or asks again. */
     joinId?: number | null; conflict?: Conflict; sacrificed?: (number | string | null)[]; closeIngests?: string[]; lease?: Lease;
 }
@@ -138,6 +140,8 @@ export interface RecordingVerdict { allowed: boolean; reason: string; prompted?:
 export interface ViewerRequest {
     force?: boolean; settings?: SomeSettings; owner?: Owner; providerId?: ProviderId; adopt?: string | null; joinIngest?: string | null;
     joinOnly?: boolean; spare?: Set<string> | null; relay?: string | null;
+    /** Has whoever asked left meanwhile (admitViewer)? Then nothing more is released for them. */
+    cancelled?: () => boolean;
 }
 interface Prompt { issuedAt: number; dueSince: number | null; declinedAt: number | null; paused?: boolean; schedule: ScheduleRow; providerId: number | string | null; key: string }
 interface Directory {
@@ -789,9 +793,11 @@ function ownerProvider(owner: Owner): number | string | null | undefined {
  * Release these streams, one after the other. Called in the tick of the decision: the shared feeds that go with them are
  * marked before the first release is awaited, so nobody joins one that is going, and no mark outlives this call, however
  * it ends. True only when every connection is gone: a recording let in to a feed just before keeps it open, and then
- * there is no connection to hand to whoever this was for.
+ * there is no connection to hand to whoever this was for. `cancelled` is asked before each one, each viewer of a shared feed too: true, and the rest stay.
+ * `before` is told of each one as it goes, `member` of each viewer of a shared feed.
  */
-async function releaseAll(going: ActiveStream[], { giveUpRecordings = false, before = () => {} }: { giveUpRecordings?: boolean; before?: (s: ActiveStream) => void } = {}): Promise<boolean> {
+async function releaseAll(going: ActiveStream[], { giveUpRecordings = false, before = () => {}, member, cancelled }: {
+    giveUpRecordings?: boolean; before?: (s: ActiveStream) => void; member?: (s: ActiveStream) => void; cancelled?: (() => boolean) | undefined } = {}): Promise<boolean> {
     const closes = new Map<string, ActiveStream>(); // each feed that goes, with the last stream of these on it: that one closes it
     for (const s of going) {
         const key = feedGoingWith(s, going);
@@ -801,9 +807,10 @@ async function releaseAll(going: ActiveStream[], { giveUpRecordings = false, bef
     let freed = true;
     try {
         for (const s of going) {
+            if (cancelled?.()) { freed = false; break; }
             before(s);
             const key = [...closes.keys()].find(k => closes.get(k) === s) ?? null;
-            if (!await releaseOne(s, key, giveUpRecordings)) freed = false;
+            if (!await releaseOne(s, key, giveUpRecordings, { cancelled, member })) freed = false;
         }
     } finally {
         for (const key of closes.keys()) ingest.unretire(key);
@@ -845,11 +852,18 @@ function feedGoingWith(s: ActiveStream, going: ActiveStream[]): string | null {
  * releaseAll's one stream; true when its connection is gone. `feedKey`: the feed that goes with it, as decided (null: it
  * has none, or a later one of these closes it).
  * `giveUpRecordings`: the recordings in this pool are given up too, so one on the feed does not keep it open.
+ * `cancelled`, `member`: as releaseAll.
  */
-async function releaseOne(stream: ActiveStream, feedKey: string | null, giveUpRecordings: boolean): Promise<boolean> {
+async function releaseOne(stream: ActiveStream, feedKey: string | null, giveUpRecordings: boolean,
+    { cancelled, member }: { cancelled?: (() => boolean) | undefined; member?: ((s: ActiveStream) => void) | undefined } = {}): Promise<boolean> {
     // Wave 5: one connection shared by sessions: end them all, and the ingest at once (no linger).
     if (stream.type === 'ingest') {
-        for (const m of stream.members || []) await releaseOne(m, null, giveUpRecordings);
+        for (const m of stream.members || []) {
+            if (cancelled?.()) return false;
+            member?.(m);
+            await releaseOne(m, null, giveUpRecordings);
+        }
+        if (cancelled?.()) return false; // the feed too: it lingers and closes by itself, or whoever is left keeps it
         if (!feedKey) return true;
         try { return ingest.closeRetired(feedKey, 'its connection was needed', { force: giveUpRecordings }); } catch (err: any) {
             console.error(`[Coordinator] Could not close the shared feed of ${stream.id}:`, err.message);
@@ -1298,7 +1312,9 @@ const ADMIT_TRIES = 3;
  */
 async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
     const released: Release[] = [];
+    const left = (): Verdict => ({ allowed: false, release: released, cancelled: true });
     for (let attempt = 1; attempt <= ADMIT_TRIES; attempt++) {
+        if (opts.cancelled?.()) return left();
         const verdict = requestForViewer(attempt === 1 ? opts : { ...opts, force: false });
         if (!verdict.allowed) return verdict;
         // R11: the lease on the connection is taken here, in the tick of the decision and before
@@ -1316,6 +1332,7 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
         const causes = new Map(verdict.release.map(r => [r.stream, r.cause]));
         const freed = await releasedFor(verdict.lease, [...causes.keys()], {
             giveUpRecordings: (verdict.sacrificed || []).length > 0,
+            cancelled: opts.cancelled,
             before: (stream) => {
                 console.log(`[Coordinator] Releasing ${stream.id} (${causes.get(stream)}, ${idleText(stream)}) to admit a new viewer`);
                 // Before the release, while the owner is still known. Everything
@@ -1329,12 +1346,14 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
                 // sweep and the stall watchdog end sessions on their own, and a
                 // recording reclaims streams via requestForRecording.
                 // A warm session or a lease is not a stream anybody could be told was taken over.
-                if (stream.type === 'ingest') { for (const m of stream.members || []) if (!m.warm) noteReplaced(m); }
-                else if (!stream.warm && !stream.lease) noteReplaced(stream);
-            }
+                if (stream.type !== 'ingest' && !stream.warm && !stream.lease) noteReplaced(stream);
+            },
+            // A shared feed's viewers one by one: one who is spared after all was not taken over.
+            member: (viewer) => { if (!viewer.warm) noteReplaced(viewer); }
         });
         verdict.release = [...released, ...verdict.release];
         if (freed) return verdict;
+        if (opts.cancelled?.()) return left();
         released.push(...verdict.release.slice(released.length));
         console.log('[Coordinator] No connection came free (a recording keeps the feed); the viewer is asked about again');
     }
