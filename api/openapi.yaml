@@ -2627,7 +2627,7 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteRecordingsRules
-      summary: Delete a rule and cancel its schedules
+      summary: Delete a rule and cancel its schedules, but for those another rule wants too
       tags:
         - Recordings
       x-pigtv-clients:
@@ -9856,7 +9856,7 @@ components:
       x-pigtv-shape: observed
     SportUpcomingItem:
       type: object
-      description: "C-AC: a /front game card (source scoreboard) or a season schedule or calendar card; see CLIENT-CONTRACT C-AC for the fields of each"
+      description: "C-AC: a /front game card (source scoreboard), or a schedule or calendar card (a follow's season, or a stored game of a followed competition); see CLIENT-CONTRACT C-AC for the fields of each"
       properties:
         id:
           type: string

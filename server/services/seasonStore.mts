@@ -14,6 +14,8 @@
 import * as sqlite from '../db/sqlite.mts';
 import * as officialGames from './officialGames.mts';
 import * as seasonTours from './seasonTours.mts';
+import * as sportFeeds from './sportFeeds.mts';
+import { CRICKET_GROUPS } from './sportCatalog.mts';
 import { offIds, openIds } from './sportsScoresEspn.mts';
 import type { Raw } from './sportFetch.mts';
 import type { Answer } from './seasonTours.mts';
@@ -31,6 +33,9 @@ const NEXT_YEAR_FROM = 6;
 
 /** One answer: `also`: the other competitions it is for as well. */
 export interface Part { league: string; source: string; dates: string; also?: string[] }
+
+/** #544: a game last mentioned this long before the last read of the answers it belongs in is one ESPN has dropped: with a read a day, the second to leave it out. */
+const DROPPED_MS = 1.5 * DAY;
 
 const attempted = new Map<string, number>(); // part -> the last time this run asked for it
 const partKey = (p: Part) => `${p.league}|${p.source}|${p.dates}`;
@@ -135,6 +140,34 @@ function write(part: Part, answer: Raw, answers: Answer[], now: number, asked: n
     officialGames.tell(news);
 }
 
+/**
+ * #544: the stored games still to come, for a list people read (officialGames.coming), without those ESPN has dropped (a
+ * game given another id, an "if necessary" game no longer needed): the store keeps them, since an answer that leaves a game
+ * out may be a bad one. Every answer the game's day falls in must have been read since, so none goes while ESPN is out of reach.
+ */
+function coming(leagues: string[], from: number, to: number | null): officialGames.OfficialGame[] {
+    const reads = new Map<string, { source: string; dates: string; read_at: number }[]>();
+    for (const r of sqlite.getDb().prepare<[string], { league: string; source: string; dates: string; read_at: number }>(
+        'SELECT league, source, dates, read_at FROM sport_season_reads WHERE league IN (SELECT value FROM json_each(?))').all(JSON.stringify(leagues))) {
+        (reads.get(r.league) || reads.set(r.league, []).get(r.league)!).push(r);
+    }
+    const feeds = officialGames.lastSeen(leagues.filter(l => sportFeeds.has(l)));
+    const known = new Map<string, number>(); // competition, ESPN path and day -> that answer: a season has many games a day
+    const readAt = (g: officialGames.OfficialGame): number => {
+        if (feeds.has(g.league)) return feeds.get(g.league)!;
+        const key = `${g.league}|${g.id.slice(0, g.id.lastIndexOf(':'))}|${Math.floor(g.start / DAY)}`;
+        return known.get(key) ?? known.set(key, answered(g)).get(key)!;
+    };
+    const answered = (g: officialGames.OfficialGame): number => {
+        const all = reads.get(g.league) ?? [], own = all.filter(r => g.id.startsWith(`espn:${r.source}:`));
+        // the days around it too: ESPN's days are the United States', and a month's answer can miss its last one
+        const days = [-DAY, 0, DAY].map(d => new Date(g.start + d).toISOString().slice(0, 10).replaceAll('-', ''));
+        const at = (own.length ? own : all).filter(r => days.some(d => d.startsWith(r.dates))).map(r => r.read_at);
+        return at.length ? Math.min(...at) : 0;
+    };
+    return officialGames.coming(leagues, from, to).filter(({ game, seenAt }) => seenAt >= readAt(game) - DROPPED_MS).map(x => x.game);
+}
+
 /** Forget what is over, and the competitions nobody needs any more. */
 function prune(leagues: Set<string>, now: number): void {
     const db = sqlite.getDb();
@@ -145,9 +178,18 @@ function prune(leagues: Set<string>, now: number): void {
     db.prepare('DELETE FROM sport_season_reads WHERE length(dates) = 8 AND dates < ?').run(new Date(now - DAY).toISOString().slice(0, 10).replaceAll('-', ''));
 }
 
+/**
+ * #544: rows an older build stored have no `competition`, which says whether a cricket match is an ICC event: once a run,
+ * the months of the groups that have one are read again.
+ */
+function rereadUnnamed(): void {
+    sqlite.getDb().prepare(`UPDATE sport_season_reads SET read_at = 0 WHERE league IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM sport_games g
+        WHERE g.league = sport_season_reads.league AND g.state IN ('scheduled', 'unknown') AND g.data IS NOT NULL AND json_type(g.data, '$.competition') IS NULL)`).run(JSON.stringify(CRICKET_GROUPS));
+}
+
 function _reset(): void { attempted.clear(); }
 
 /** The address a part is asked at. */
 const urlOf = (part: Part): string => seasonTours.urlOf(part.source, part.dates);
 
-export { nextPart, isDue, partsOf, urlOf, save, keep, prune, MAX_BYTES, _reset };
+export { nextPart, isDue, partsOf, urlOf, save, keep, coming, rereadUnnamed, prune, MAX_BYTES, _reset };

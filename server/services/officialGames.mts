@@ -104,15 +104,15 @@ const nextRead = (db: Db): number => count(db, 'asked');
 
 /** All an answer says of a game it lists in full. */
 function factOf(game: FeedGame, asked: number, settled?: boolean): Fact {
-    const { end, title, session, circuit, venue, format, stage, players, safePlayers } = game;
+    const { end, title, session, circuit, venue, format, stage, players, safePlayers, competition } = game;
     return { id: game.id, league: game.league, asked, start: game.start, settled, state: game.snapshot.state,
-        data: JSON.stringify({ title, end: end ?? null, competitors: game.competitors.map(({ id, name, aliases, abbreviation, shortName }) => ({ id, name, aliases, abbreviation, shortName })),
-            session, circuit, venue, format, stage, players, safePlayers }) };
+        data: JSON.stringify({ title, end: end ?? null, competitors: game.competitors.map(({ id, name, aliases, abbreviation, shortName, logo }) => ({ id, name, aliases, abbreviation, shortName, logo: logo ?? undefined })),
+            session, circuit, venue, format, stage, players, safePlayers, competition }) };
 }
 /** The collector's: a start its answer does not flag (`open`: not set), and that is not only a day (noHour), is settled once inside the days it reads often. */
 const cardFact = (game: FeedGame, asked: number, open: boolean, now: number): Fact => factOf(game, asked, open || noHour(game.league, game.start) ? false : game.start <= now + OFTEN_MS || undefined);
 
-const sidesOf = (data: string | null): string => (data ? (JSON.parse(data).competitors as Competitor[]).map(c => c.id ?? c.name).join('|') : '');
+const sideIds = (data: string | null): string => (data ? (JSON.parse(data).competitors as Competitor[]).map(c => c.id ?? c.name).join('|') : '');
 
 /**
  * Write what answers say, each fact only over an older one, in one transaction. The one place a game changes, so the one
@@ -151,7 +151,7 @@ function take(db: Db, facts: Fact[], now: number): News {
 
             const whole = row.start !== null && row.data !== null, had = Boolean(old && old.start !== null && old.data !== null);
             const moved = had && (Math.abs(old!.start! - row.start!) >= SAME_MS || old!.settled !== row.settled);
-            const sides = had && old!.data !== row.data && sidesOf(old!.data) !== sidesOf(row.data);
+            const sides = had && old!.data !== row.data && sideIds(old!.data) !== sideIds(row.data);
             const wasOff = isOff(old?.state), off = isOff(row.state);
             if (whole && !off && (!had || (old!.state === 'unknown' && row.state !== 'unknown'))) news.appeared.push(row.id);
             if (Math.min(row.start ?? now, old?.start ?? Infinity) >= now + NEAR_MS) continue;
@@ -228,6 +228,25 @@ function settledGames(db: Db, league: string, from: number, to: number, ids: str
     } catch { return []; }
 }
 
+/**
+ * #544: the games of `leagues` not seen to have begun that start from `from` up to `to` (null: as far as they are stored),
+ * in start order, one whose time is not settled among them (`startKnown` false). `unknown` too: a tournament before its
+ * draw. A game ESPN has dropped is still here: seasonStore.coming leaves those out.
+ */
+function coming(leagues: string[], from: number, to: number | null): { game: OfficialGame; seenAt: number }[] {
+    return getDb().prepare<[string, number, number], Row>(`SELECT * FROM sport_games WHERE league IN (SELECT value FROM json_each(?))
+        AND start >= ? AND start < ? AND state IN ('scheduled', 'unknown') AND data IS NOT NULL ORDER BY start, id`)
+        .all(JSON.stringify(leagues), from, to ?? Number.MAX_SAFE_INTEGER).map(r => ({ game: gameOf(r), seenAt: r.seen_at }));
+}
+/** When anything was last said of any game of each of `leagues`: for one with its own feed, whose answer has every game, its last good read. */
+const lastSeen = (leagues: string[]): Map<string, number> => new Map(getDb().prepare<[string], { league: string; at: number }>(
+    'SELECT league, MAX(seen_at) AS at FROM sport_games WHERE league IN (SELECT value FROM json_each(?)) GROUP BY league').all(JSON.stringify(leagues)).map(r => [r.league, r.at]));
+
+/** Every name a side of a league's stored games has. */
+const sidesOf = (league: string): string[] => getDb().prepare<[string], { name: string }>(`SELECT DISTINCT n.value AS name FROM sport_games g, json_each(g.data, '$.competitors') c,
+        json_each(json_insert(COALESCE(json_extract(c.value, '$.aliases'), '[]'), '$[#]', json_extract(c.value, '$.name'))) n
+    WHERE g.league = ? AND g.data IS NOT NULL AND n.type = 'text'`).all(league).map(r => r.name);
+
 /** What the fixtures last said of a game's state, though nothing else may be known of it; null when they do not have it (or cannot be read). */
 function stateOf(id: string | null | undefined): string | null {
     if (!id) return null;
@@ -253,4 +272,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { WAS_MS, getDb, game, stateOf, games, settledGames, isOff, undecided, revision, onChange, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
+export { WAS_MS, getDb, game, stateOf, games, settledGames, coming, lastSeen, sidesOf, isOff, undecided, revision, onChange, tell, take, held, correct, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };

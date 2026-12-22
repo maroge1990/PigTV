@@ -1209,7 +1209,7 @@ export interface paths {
         /** Turn a rule on or off */
         put: operations["putRecordingsRules"];
         post?: never;
-        /** Delete a rule and cancel its schedules */
+        /** Delete a rule and cancel its schedules, but for those another rule wants too */
         delete: operations["deleteRecordingsRules"];
         options?: never;
         head?: never;
@@ -3447,7 +3447,7 @@ export interface components {
                 team?: string | null;
             }[] | null;
         };
-        /** @description C-AC: a /front game card (source scoreboard) or a season schedule or calendar card; see CLIENT-CONTRACT C-AC for the fields of each */
+        /** @description C-AC: a /front game card (source scoreboard), or a schedule or calendar card (a follow's season, or a stored game of a followed competition); see CLIENT-CONTRACT C-AC for the fields of each */
         SportUpcomingItem: {
             id: string;
             league: string;

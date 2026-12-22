@@ -29,6 +29,8 @@ export interface CollectorGame {
     session: string | null; circuit: Circuit | null; format: string | null; snapshot: Snapshot;
     venue?: Venue | null; players?: string[]; safePlayers?: string[]; competition?: string | null;
     competitionLogo?: string; stage?: string | null;
+    /** Its time is not set (a feed's own word, sportFeeds.mts). */
+    open?: true;
     fixture?: { end: number | null; locations: (string | null)[]; event?: string | null };
 }
 /** Dashboard-only ESPN adapter. Never changes the fixture/live-replay classifier. */

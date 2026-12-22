@@ -529,7 +529,7 @@ test('#276: Delete a rule: Undo, the request when the notice ends', async () => 
     assert.ok(!calls.some(c => c[0] === 'confirm'));
     assert.ok(!elements['recording-rules-list'].innerHTML.includes('AFL'));
     const [message, options] = lastToast(context);
-    assert.equal(message, 'Rule deleted. Its 2 scheduled recordings are cancelled.', 'says what else goes, from the count the row has');
+    assert.equal(message, 'Rule deleted. Its 2 scheduled recordings are cancelled, unless another rule wants them.', 'says what else goes, from the count the row has');
     await options.onEnd('closed');
     assert.deepEqual(deletes(calls), ['/api/recordings/rules/1']);
 });

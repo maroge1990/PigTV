@@ -929,6 +929,23 @@ test('two bookings of one airing made one by the move: what a viewer chose or ch
     }
 });
 
+test('#547: two bookings of a Test\'s day made one by the move keep the game it is booked for', async () => {
+    for (const its of [null, 'espn:cricket/8048:2']) {
+        const { primary, backup } = await lineup([['s100', '9100']]);
+        const d = sqlite.getDb(), note = d.prepare('INSERT OR REPLACE INTO schedule_fixture (schedule_id, game_id) VALUES (?, ?)');
+        const [{ start, end, id }] = q('SELECT id, program_start AS start, program_end AS end FROM scheduled_recordings');
+        const twin = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, status, created_at)
+            VALUES ('A booking', ?, 'pos_1', 's9100', 'First', ?, ?, 'scheduled', 1)`).run(backup.id, start, end).lastInsertRowid;
+        note.run(id, 'espn:cricket/8048:1');
+        if (its) note.run(twin, its);
+        await putFirst(backup);
+        await replaced(primary.id);
+        assert.deepEqual(q('SELECT id FROM scheduled_recordings'), [{ id: twin }]);
+        assert.deepEqual(q('SELECT * FROM schedule_fixture'), [{ schedule_id: twin, game_id: its ?? 'espn:cricket/8048:1' }], 'its own, if it had one');
+        await clean();
+    }
+});
+
 test('what a series rule booked is not booked again after the move: cancelled by hand, or recording already', async () => {
     for (const status of ['cancelled', 'recording']) {
         const { primary, backup } = await lineup([['s101', '9101']]);

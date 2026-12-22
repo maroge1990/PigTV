@@ -675,6 +675,7 @@ router.delete('/rules/:ruleId', (req, res) => {
     try {
         const result = rules.remove(parseInt(req.params.ruleId, 10));
         if (!result) return res.status(404).json({ error: 'Rule not found' });
+        rules.evaluate({ fresh: true }).catch(err => console.error('[Rules] after a delete:', (err as Error).message)); // what the others want of its games, now
         res.json({ success: true, cancelled: result.cancelled });
     } catch (err) {
         console.error('[Rules] delete failed:', (err as Error).message);
