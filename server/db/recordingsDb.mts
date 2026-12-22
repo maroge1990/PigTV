@@ -860,6 +860,7 @@ const recordings = {
             db.prepare('DELETE FROM recordings WHERE id = ?').run(id);
             // 0207: nobody can resume a recording that is gone.
             db.prepare('DELETE FROM recording_positions WHERE recording_id = ?').run(id);
+            db.prepare('DELETE FROM recording_markers WHERE recording_id = ?').run(id);
         })();
     },
 

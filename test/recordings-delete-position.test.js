@@ -89,6 +89,16 @@ test('a failed recording whose file is already gone deletes cleanly', async () =
     assert.equal(recordings.getById(r.id), null);
 });
 
+// 2-RECORDING F8
+test('a deleted recording leaves no ad breaks behind', async () => {
+    const gone = makeRecording(), kept = makeRecording();
+    for (const r of [gone, kept]) recordings.replaceMarkers(r.id, [{ startMs: 1000, endMs: 2000 }]);
+    assert.equal((await request('DELETE', `/api/recordings/${gone.id}`, tokenA)).status, 200);
+    const left = (id) => sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM recording_markers WHERE recording_id = ?').get(id).n;
+    assert.equal(left(gone.id), 0);
+    assert.equal(left(kept.id), 1);
+});
+
 test('deleting a failed schedule removes its failed recordings and their files, and keeps a completed part', async () => {
     const s = makeSchedule('failed');
     const failed = makeRecording({ scheduleId: s.id, status: 'failed', part: 2 });
