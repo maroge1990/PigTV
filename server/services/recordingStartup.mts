@@ -153,6 +153,7 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         engine!.continuations.set(schedule.id, {
             schedule, lostAt: Math.min(now, lostAt ?? now), starting: false, waitingLogged: false, newGap,
             outageSince: outageSince === null ? null : Math.min(now, outageSince),
+            notStarted: !segments.epochs(rec.work_dir).length,
             resume: { recordingId: rec.id, workDir: rec.work_dir, resumes: 0, why: 'the server restarted' }
         });
         return true;

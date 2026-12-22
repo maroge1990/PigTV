@@ -952,15 +952,15 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
         if (active.has(schedule.id)) throw err;
         leaveFeed(feed);
         console.error(`[Recordings] Recording #${recording.id} could not start its capture (${(err as Error).message}); tried again next tick`);
-        resumeLater(schedule, { recordingId: recording.id, workDir, resumes: 0, why: 'the capture could not start' });
+        resumeLater(schedule, { recordingId: recording.id, workDir, resumes: 0, why: 'the capture could not start' }, Date.now(), true);
         return false;
     }
     return true;
 }
 
 /** Queue a recording whose capture is not running to go on in a new epoch (continuePart), or to end once its time is over. */
-function resumeLater(schedule: ScheduledRow, resume: Continuation['resume'], lostAt = Date.now()): void {
-    continuations.set(schedule.id, { schedule, lostAt, starting: false, waitingLogged: false, newGap: true, outageSince: lostAt, lastTryAt: Date.now(), resume });
+function resumeLater(schedule: ScheduledRow, resume: Continuation['resume'], lostAt = Date.now(), notStarted = false): void {
+    continuations.set(schedule.id, { schedule, lostAt, starting: false, waitingLogged: false, newGap: true, outageSince: lostAt, lastTryAt: Date.now(), notStarted, resume });
 }
 
 /** The recording's one row, with its folder in appdata named (not made yet). */
@@ -1004,9 +1004,9 @@ function noteLateStart(schedule: ScheduledRow, recordingId: number): void {
  * R3: run ffmpeg for one epoch of a recording (its first run, or a run after a failover or restart) on its candidate. Its
  * exit decides what happens next (onCaptureExit).
  */
-function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, workDir, route, index, lease = null, resumes = 0, shortRun = null, feed = null, outageSince = null }: EpochStart): void {
+function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, workDir, route, index, lease = null, resumes = 0, shortRun = null, feed = null, outageSince = null, folder }: EpochStart): void {
     const stopsAt = currentStopTime(schedule.id); // read before anything runs: a failure here starts nothing
-    const epoch = segments.nextEpoch(workDir);
+    const epoch = folder ?? segments.nextEpoch(workDir);
     const outputPath = epoch.dir;
     const segmented: EpochState = { workDir, epoch: epoch.n, offsetSec: epoch.offsetSec, resumes, shortRun, outageSince };
     const candidate = route.candidates[index]!;
@@ -1276,6 +1276,9 @@ function noteSegmentGap(recordingId: number, gapMs: number, why: string, { newGa
     recordingsDb.markEndedEarly(recordingId, `Gaps: ${count}, ${total} s in all (the last: ${why}).`);
 }
 
+/** An epoch folder made for a part that did not start: only ever an empty one. */
+function removeEmpty(dir: string): void { try { fs.rmdirSync(dir); } catch (e) { /* not empty, or gone */ } }
+
 /**
  * Start a queued part on the first candidate with a free connection - the provider
  * that died is quarantined for this channel (or down), so the route leaves it out.
@@ -1298,13 +1301,17 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
     // try per provider included), so a long outage is not a provider connection every 15 s for hours.
     if (cont.outageSince != null && cont.lastTryAt != null && now - cont.outageSince >= failoverTuning.backoffAfterMs &&
         now - cont.lastTryAt < failoverTuning.backoffEveryMs) return;
+    if (cont.notStarted && cont.lastTryAt! >= now) return; // failed in this very tick: the next one tries it again
     cont.starting = true;
     try {
         const settings = await getSettings();
         let route = null;
         try { route = await routeFor(schedule); } catch (e) { route = null; }
         // (Backups removed meanwhile: the route is the primary alone, tried the same way.)
-        const index = route ? freeCandidate(route, settings) : -1;
+        let index = route ? freeCandidate(route, settings) : -1;
+        // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).
+        const mustJoin = cont.notStarted && recordingConnections() >= recordingSlots(settings) ? await sharedRecordingKey(schedule, settings) : undefined;
+        if (route && mustJoin !== undefined) index = mustJoin ? route.candidates.findIndex(c => ingestKeyOf(c) === mustJoin) : -1;
         if (index < 0) {
             if (!cont.waitingLogged) {
                 console.warn(`[Recordings] Schedule #${scheduleId}: part 1 is waiting for a provider with a free connection`);
@@ -1320,21 +1327,28 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
         // R3: the same recording, a new epoch.
         const rec = recordingsDb.getById(cont.resume.recordingId);
         if (!rec || rec.segment_state !== 'capturing') { finishSchedule(scheduleId); continuations.delete(scheduleId); return; }
-        const feed = await feedFor(settings, route!.candidates[index]!, route); // Wave 5
-        if (!ours()) return abandonStart(schedule, feed);
+        // Its folder before the feed: one that cannot be made (appdata full) opens no provider connection.
+        let folder: ReturnType<typeof segments.nextEpoch> | undefined, feed: Feed | null = null;
+        const notNow = (why: string): void => { // still queued: tried again
+            leaveFeed(feed);
+            cont.lastTryAt = Date.now();
+            console.error(`[Recordings] #${rec.id} could not continue (${why}); tried again next tick`);
+        };
+        try { folder = segments.nextEpoch(rec.work_dir!); } catch (err) { return notNow((err as Error).message); }
+        feed = await feedFor(settings, route!.candidates[index]!, route); // Wave 5
+        if (!ours()) { removeEmpty(folder.dir); return abandonStart(schedule, feed); }
+        if (mustJoin && !(feed && ingestKeyOf(route!.candidates[index]!) === mustJoin)) { removeEmpty(folder.dir); return notNow('the recording it joins has ended'); }
         // #302 (Codex round 1): the gap ends when the next part is spawned, after the feed is awaited (a shared
         // ingest's subscribe can spend ~10 s timing out): that wait is missing too, and the next part's gap counts
         // from its spawn, so the gaps touch.
         const gapMs = Date.now() - cont.lostAt;
         try {
-            spawnEpoch(schedule, settings, { recordingId: rec.id, workDir: rec.work_dir!, route: route!, index, resumes: cont.resume.resumes, shortRun: cont.resume.shortRun, feed,
+            spawnEpoch(schedule, settings, { recordingId: rec.id, workDir: rec.work_dir!, route: route!, index, resumes: cont.resume.resumes, shortRun: cont.resume.shortRun, feed, folder,
                 outageSince: cont.outageSince ?? null });
-        } catch (err) { // still queued: tried again
+        } catch (err) {
             if (active.has(scheduleId)) throw err;
-            leaveFeed(feed);
-            cont.lastTryAt = Date.now();
-            console.error(`[Recordings] #${rec.id} could not continue (${(err as Error).message}); tried again next tick`);
-            return;
+            removeEmpty(folder.dir);
+            return notNow((err as Error).message);
         }
         noteSegmentGap(rec.id, gapMs, cont.resume.why || 'the provider dropped out', { newGap: cont.newGap !== false });
         if (route!.candidates[index]!.providerId !== rec.provider_id) recordingsDb.setProvider(rec.id, route!.candidates[index]!.providerId ?? null);

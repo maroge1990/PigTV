@@ -21,7 +21,7 @@ export interface FastRead { mediaSec: number; wallSec: number; finiteAnswer: boo
 export interface StartOptions { refuse: (message: string) => void; lease?: Lease | null; mustJoin?: string | null; epoch?: number | undefined }
 export interface StartOwner { lease: Lease | null; generation: number; mustJoin?: string | null; epoch?: number | undefined }
 export type StartChoice = Choice & { mustJoin?: string; epoch?: number };
-export interface EpochStart { recordingId: number; workDir: string; route: Route; index: number; lease?: Lease | null | undefined; resumes?: number; shortRun?: ShortRun | null | undefined; feed?: Feed | null; outageSince?: number | null }
+export interface EpochStart { recordingId: number; workDir: string; route: Route; index: number; lease?: Lease | null | undefined; resumes?: number; shortRun?: ShortRun | null | undefined; feed?: Feed | null; outageSince?: number | null; folder?: ReturnType<typeof segments.nextEpoch> }
 /** One running part of a recording (the engine's spawnEpoch makes it). */
 export interface CaptureEntry {
     proc: ChildProcess; recordingId: number; schedule: ScheduledRow; route: Route; index: number; outputPath: string;
@@ -42,6 +42,8 @@ export interface FeedLost { reason?: string; providerReason?: boolean; onlyPlace
 export interface Continuation {
     schedule: ScheduledRow; lostAt: number; starting: boolean; waitingLogged: boolean; newGap?: boolean;
     outageSince?: number | null; lastTryAt?: number;
+    /** Its first part never ran: it takes a recording slot only when one is free, as a start does. */
+    notStarted?: boolean;
     resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null };
 }
 
