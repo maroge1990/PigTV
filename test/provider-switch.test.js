@@ -35,7 +35,7 @@ function holding(path) {
     release = () => { hold = null; open(); };
     return { reached: was, release };
 }
-let guideIds = ['B.uk'], spare = null; // what the backup's guide and playlist hold; null: the playlist below
+let episodes = '', guideIds = ['B.uk'], spare = null; // what the backup's guide and playlist hold; null: the playlist below
 const playlists = {
     '/p.m3u': () => ['#EXTM3U', entry(100, 'Channel A', 'Sport'), entry(101, 'Channel B', 'Sport'), entry(102, 'Channel C', 'Sport')].join('\n'),
     '/b.m3u': () => spare ? spare() : ['#EXTM3U', entry(9200, 'Something else', 'Other'), entry(9101, 'Second', 'Intl'), entry(9100, 'First', 'Intl')].join('\n')
@@ -44,7 +44,7 @@ const playlists = {
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
 const xmltv = (...ids) => `<?xml version="1.0"?><tv>${ids.map(id => `<channel id="${id}"><display-name>${id}</display-name></channel>`
     + `<programme start="${stamp(Date.now() - 600e3)}" stop="${stamp(Date.now() + 3600e3)}" channel="${id}"><title>On now</title></programme>`
-    + `<programme start="${stamp(Date.now() + 3600e3)}" stop="${stamp(Date.now() + 7200e3)}" channel="${id}"><title>Up next</title></programme>`).join('')}</tv>`;
+    + `<programme start="${stamp(Date.now() + 3600e3)}" stop="${stamp(Date.now() + 7200e3)}" channel="${id}"><title>Up next</title>${episodes}</programme>`).join('')}</tv>`;
 const realLog = console.log, realWarn = console.warn;
 
 before(async () => {
@@ -156,7 +156,7 @@ const link = (from, key, to, stream) => sqlite.getDb().prepare(`INSERT INTO chan
     VALUES (?, ?, ?, ?, 'manual', 'approved', 1, 0, 0)`).run(from, key, to, stream);
 /** Every provider and all that a test left, so the next one starts clean. */
 afterEach(async () => {
-    guideIds = ['B.uk']; spare = null; release();
+    guideIds = ['B.uk']; spare = null; episodes = ''; release();
     await until('no sync runs', () => !sync.isSyncingAny());
     for (const s of await db.sources.getAll()) await sync.syncSource(s.id).catch(() => {});
     await until('no sync runs', () => !sync.isSyncingAny());
@@ -1334,4 +1334,26 @@ test('bookings that may be two programmes both stay: another title at the same t
     await replaced(primary.id);
     assert.deepEqual(q('SELECT title AS t, source_id AS s FROM scheduled_recordings ORDER BY id'),
         ['Live football', 'Live football', 'Cooking', 'A film', 'The news', 'Football: Home - Away'].map(t => ({ t, s: backup.id })));
+});
+
+test('a series rule moves to a channel with any copy on screen, whichever comes first in the list', async () => {
+    const { primary, backup } = await wasMain();
+    const d = sqlite.getDb(), real = spare;
+    spare = list(entry(9101, 'Second', 'Twice'), entry(9100, 'First', 'Intl'), entry(9101, 'Second', 'Intl'));
+    try {
+        await stopped(() => putFirst(backup));
+        await takesOver(backup, primary);
+        d.prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND category_id = 'Twice'`).run(backup.id);
+        assert.equal(d.prepare(`UPDATE playlist_items SET is_hidden = 0 WHERE source_id = ? AND category_id = 'Intl'`).run(backup.id).changes, 2);
+        load('services/hiddenChannels.mts').capture(d, backup.id);
+        await stopped(() => putFirst(primary));
+        await takesOver(primary, backup);
+        d.prepare(`UPDATE recording_rules SET source_id = ?, channel_stable_id = 's101'`).run(primary.id);
+        d.prepare('DELETE FROM channel_links').run();
+        for (const [key, stream] of [['s100', '9100'], ['s101', '9101']]) link(primary.id, key, backup.id, stream);
+        await stopped(() => putFirst(backup));
+        await takesOver(backup, primary);
+        assert.deepEqual(q(`SELECT is_hidden AS h FROM playlist_items WHERE source_id = ? AND stable_id = 's9101' ORDER BY sort_order`, backup.id), [{ h: 1 }, { h: 0 }]);
+        assert.deepEqual(q('SELECT source_id AS s, channel_stable_id AS k FROM recording_rules'), [{ s: backup.id, k: 's9101' }]);
+    } finally { spare = real; }
 });

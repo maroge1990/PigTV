@@ -428,18 +428,21 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
             row.is_hidden = hidden;
         }
     }
-    moveRules(db, fromId, { toId, itemOf }, mapping, moved);
+    moveRules(db, fromId, toId, mapping, moved);
 }
 
 /** The series rules on these channels, once their channel is on screen: a rule sees no other. One on a hidden channel waits until it is shown. */
-function moveRules(db: Db, fromId: number, { toId, itemOf }: Pick<Listed, 'toId' | 'itemOf'>, mapping: Map<string, string>, moved: Moved) {
+function moveRules(db: Db, fromId: number, toId: number, mapping: Map<string, string>, moved: Moved) {
     if (!tableExists(db, 'recording_rules')) return;
     const update = db.prepare('UPDATE recording_rules SET source_id = ?, channel_stable_id = ?, channel_item_id = ? WHERE id = ?');
-    const visible = db.prepare(`SELECT 1 FROM playlist_items p WHERE ${VISIBLE_SQL} AND p.source_id = ? AND p.item_id = ? LIMIT 1`); // by its indexed column: this runs per rule
+    // Any copy of the channel that is on screen; each by an indexed column, since this runs per rule.
+    const visible = ['p.stable_id = ?', 'p.stable_id IS NULL AND p.item_id = ?'].map(by => db.prepare<[number, string], { id: string }>(
+        `SELECT p.item_id AS id FROM playlist_items p WHERE ${VISIBLE_SQL} AND p.source_id = ? AND p.type = 'live' AND ${by} ORDER BY COALESCE(p.sort_order, 999999999), p.id LIMIT 1`));
     for (const r of db.prepare<[number], { id: number; k: string }>(`SELECT id, COALESCE(channel_stable_id, channel_item_id) AS k FROM recording_rules WHERE source_id = ? AND kind = 'series'`).all(fromId)) {
         const to = mapping.get(r.k);
         if (!to) continue;
-        if (visible.get(toId, itemOf.get(to) ?? null)) moved.seriesRules += update.run(toId, to, itemOf.get(to), r.id).changes;
+        const row = visible[0]!.get(toId, to) || visible[1]!.get(toId, to);
+        if (row) moved.seriesRules += update.run(toId, to, row.id, r.id).changes;
         else leave(db, toId, fromId, [[r.k, to]], false, RULES);
     }
 }
@@ -538,7 +541,7 @@ function moveLeft(db: Db, listed: Listed, moved: Moved): { fromId: number | unde
         }
         dropLeft(db, 'to_source_id = ? AND from_source_id = ? AND old_key = ? AND user_id = ?', toId, l.fromId, l.old_key, l.user_id);
         const before = moved.favourites + moved.seriesRules;
-        if (l.user_id === RULES) moveRules(db, l.fromId, listed, new Map([[l.old_key, l.new_key]]), moved);
+        if (l.user_id === RULES) moveRules(db, l.fromId, toId, new Map([[l.old_key, l.new_key]]), moved);
         const kept = db.prepare(`SELECT 1 FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = 'channel' AND COALESCE(stable_id, item_id) = ?`).get(l.user_id, l.fromId, l.old_key);
         if (kept) moveStar(db, l.fromId, listed, [l.old_key, l.new_key], l.user_id, moved, l.since); // its 30 days go on
         if (moved.favourites + moved.seriesRules > before) fromId ??= l.fromId;
