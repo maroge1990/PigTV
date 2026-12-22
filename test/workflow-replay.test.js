@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { diff, mask, Pairs, options, JOBS, playlistShape, localise, Run } = require('../scripts/workflow-replay');
+const { diff, mask, Pairs, options, JOBS, playlist, playlistShape, older, contents, Run } = require('../scripts/workflow-replay');
 
 const places = (a, b, pairs = new Pairs()) => diff(a, b, '', pairs).map(([where]) => where);
 const UUID = n => `${String(n).repeat(8)}-aaaa-4aaa-8aaa-${String(n).repeat(12)}`;
@@ -91,9 +91,9 @@ test('a write that lands just after the answer is seen', async () => {
 });
 
 test('a video that fails is a difference, on one side or on both', async () => {
-    const good = { status: 206, headers: {}, bytes: 1024 };
+    const good = { status: 206, headers: {}, rightBytes: true };
     for (const [a, b, n] of [[good, good, 0], [good, { status: 500, headers: {} }, 1], [{ status: 500, headers: {} }, { status: 500, headers: {} }, 2],
-        [good, { ...good, probe: { unreadable: 'x' } }, 1]]) {
+        [good, { ...good, probe: { unreadable: 'x' } }, 1], [{ ...good, rightBytes: false }, { ...good, rightBytes: false }, 2]]) {
         const r = run([a, b]);
         await quietly(() => r.media('x', () => '/', { tries: 1 }));
         assert.equal(r.steps[0].diffs.filter(([w]) => / gives no picture$/.test(w)).length, n);
@@ -102,26 +102,47 @@ test('a video that fails is a difference, on one side or on both', async () => {
         ['#EXT-X-MEDIA-SEQUENCE', '#EXT-X-VERSION:6', '#EXTINF', '#EXTM3U', 'seg_<n>.ts']);
 });
 
-test('a copied database names nothing outside, and has nothing booked', () => {
+test('the older database an upgrade starts from is one migration short, and a copy of it is compared table by table', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-replay-test-'));
     try {
-        const file = path.join(dir, 'x.db'), Database = require('better-sqlite3');
+        const file = path.join(dir, 'x.db'), copy = path.join(dir, 'copy.db'), Database = require('better-sqlite3');
         let db = new Database(file);
-        db.exec(`CREATE TABLE app_sources (id, data); CREATE TABLE logo (url PRIMARY KEY, file); CREATE TABLE scheduled_recordings (id, status); CREATE TABLE recording_rules (id, enabled);
-            INSERT INTO app_sources VALUES (1, '{"url":"http://tv.example.com:8080/x","username":"u","note":"HTTPS://Other.example/y","here":"http://127.0.0.1:77/z"}');
-            INSERT INTO logo VALUES ('https://a.example/1.png', '/old/rec/one.ts'), ('https://b.example/1.png', '/old/rec/two.ts');
-            INSERT INTO scheduled_recordings VALUES (1, 'scheduled'), (2, 'completed'); INSERT INTO recording_rules VALUES (1, 1)`);
+        db.exec(`CREATE TABLE meta (key PRIMARY KEY, value); INSERT INTO meta VALUES ('schema_build', '1160');
+            CREATE TABLE favorites (id, item_id, stable_id TEXT); CREATE INDEX fav ON favorites(stable_id); INSERT INTO favorites VALUES (1, '20', 'x')`);
         db.close();
-        localise(file, [['/old/rec', '/new']], { rest: true });
+        older(file);
         db = new Database(file);
-        const text = JSON.stringify([db.prepare('SELECT * FROM app_sources').all(), db.prepare('SELECT * FROM logo').all()]);
-        assert.doesNotMatch(text, /example/i);
-        assert.match(text, /127\.0\.0\.1:77\/z/);
-        assert.deepEqual(db.prepare('SELECT file FROM logo ORDER BY file').pluck().all(), ['/new/one.ts', '/new/two.ts'], 'and two addresses stay two');
-        assert.deepEqual(db.prepare('SELECT status FROM scheduled_recordings').pluck().all(), ['cancelled', 'completed']);
-        assert.equal(db.prepare('SELECT enabled FROM recording_rules').pluck().get(), 0);
+        assert.deepEqual(db.prepare('SELECT * FROM favorites').all(), [{ id: 1, item_id: '20' }]);
+        assert.equal(db.prepare('SELECT value FROM meta').pluck().get(), '1135');
+        db.prepare('VACUUM INTO ?').run(copy);
+        assert.deepEqual(contents(copy), contents(file));
+        db.exec('UPDATE favorites SET item_id = 21');
         db.close();
+        assert.deepEqual(Object.keys(contents(file)).filter(t => contents(file)[t] !== contents(copy)[t]), ['favorites']);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a sign-in token is compared by what it says, and JSON kept as text by its own rules', () => {
+    const token = (o, sig = 'aaaaaaaaaaaaaaaa') => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ id: 1, role: 'admin', iat: 1000, exp: 1000 + 86400, ...o })).toString('base64url')}.${sig}`;
+    const off = (a, b) => places({ body: { token: a } }, { body: { token: b } }).length;
+    assert.equal(off(token({}), token({ iat: 1001, exp: 1001 + 86400 }, 'b')), 0);
+    assert.equal(off(token({}), token({ exp: 1000 + 3600 })), 1, 'one that ends sooner');
+    assert.equal(off(token({}), token({ role: 'viewer' })), 1);
+    assert.deepEqual(places({ url: `/x?token=${token({})}` }, { url: `/x?token=${token({ role: 'viewer' })}` }), ['.url'], 'in an address too');
+    const pairs = new Pairs(), user = hash => ({ db: { app_users: [{ data: JSON.stringify({ passwordHash: hash }) }] } });
+    assert.deepEqual(places(user('h1'), user('h1'), pairs), []);
+    assert.deepEqual(places(user('h1'), user('h2'), pairs), ['.db.app_users[0].data.passwordHash'], 'equal once is a pair for good');
+});
+
+test('a playlist out of order, with a piece missing or of another length, is a difference', () => {
+    const list = (...pieces) => playlist(`#EXTM3U\n${pieces.map(([n, s]) => `#EXTINF:${s},\nseg_${n}.ts\n`).join('')}`);
+    const off = (a, b) => places({ media: { playlist: a } }, { media: { playlist: b } }).length;
+    const good = list([4, '4.0'], [5, '4.0'], [6, '3.9']);
+    assert.equal(off(good, list([5, '4.0'], [6, '3.9'])), 0, 'a window a moment later');
+    assert.equal(off(good, list([5, '4.0'], [4, '4.0'], [6, '3.9'])), 1);
+    assert.equal(off(good, list([4, '4.0'], [6, '3.9'])), 1);
+    assert.equal(off(list([4, '4.0'], [5, '4.0']), list([4, '400.0'])), 2);
+    assert.equal(off(playlist('#EXTM3U\n#EXTINF:4,\na_1.ts\n#EXT-X-ENDLIST'), playlist('#EXTM3U\n#EXTINF:4,\na_1.ts\n#EXTINF:4,\na_2.ts\n#EXT-X-ENDLIST')), 1);
 });
 
 test('nothing a replayed server starts reaches another host', () => {

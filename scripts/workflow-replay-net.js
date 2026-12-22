@@ -49,7 +49,7 @@ globalThis.fetch = async (input, init) => {
     if (LOCAL.test(u.hostname)) return realFetch(input, init);
     const m = u.hostname === 'site.api.espn.com' && /^\/apis\/(?:site\/)?v2\/sports\/(.+)$/.exec(u.pathname);
     const file = m && Object.hasOwn(SPORT, m[1]) ? path.join(FIXTURES, SPORT[m[1]]) : null;
-    note(`${file ? 'answered' : 'refused'} ${u.hostname}${u.pathname}`);
+    note(`${file ? 'answered' : 'refused'} ${u.hostname}${u.pathname}${u.search}`);
     return file ? new Response(moved(fs.readFileSync(file, 'utf8')), { headers: { 'content-type': 'application/json' } })
         : new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
 };

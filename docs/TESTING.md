@@ -108,11 +108,11 @@ Apple app (`configuredTimeOffsetFromLive` 30 s). No server, provider or device i
    rate after the head start; `session.sh` is the 0300 session command from the 28 Oct log; the player starts when
    segment 0 exists, as the server answers.
 
-**The workflow replay**: `node scripts/workflow-replay.js --ref origin/main` runs 156 ordered steps on two versions of the
+**The workflow replay**: `node scripts/workflow-replay.js --ref origin/main` runs 176 ordered steps on two versions of the
 server at once (sign-in, sync, browsing, channels, backup links, plays, a recording watched and carried across a restart,
-rules, the sport pages, and the new version opening the old one's data) and compares every answer, table, file, video
+rules, the sport pages, and an upgrade: the new version opening the old one's data, made one migration older, with the copy it takes first read back) and compares every answer, table, file, video
 stream, log line, ffmpeg command line and provider connection. Nothing leaves the machine: providers and sport feeds are
-fakes, any other address is refused. Required for each area converted to TypeScript: 0 differences (about 5 minutes;
+fakes, any other address is refused. Required for each area converted to TypeScript: 0 differences (about 9 minutes; `upgrade` needs all the jobs before it;
 `--only channels,...` needs `signin,sync,browse` before it). A change meant to differ says where with `--ignore <regex>`,
 quoted in its evidence with the count the run prints. Its rules are tested in `test/workflow-replay.test.js`; faults planted
 one by one (an order, a stored status, a resume point one second off, a booking 5 s longer, a video or playlist that fails,

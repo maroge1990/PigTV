@@ -539,7 +539,7 @@ function createFakeProvider(options = {}) {
     const tsConnections = new Set();
     const connectionCount = () => tsConnections.size + ctx.hls.size;
     const requests = { api: 0, m3u: 0, xmltv: 0, live: 0, refused: 0 };
-    const asked = {}; // what was asked for, and how often: the path without the login, and an API call's action
+    const asked = {}; // what was asked for, and how often: the path without the login, and an API call's action and what it is about
 
     const hlsReaper = setInterval(() => {
         for (const s of [...ctx.hls.values()]) if (Date.now() - s.lastUsed > 20000) s.close('idle');
@@ -553,11 +553,11 @@ function createFakeProvider(options = {}) {
     const streamUrl = (base, c, ext = 'ts') => `${base}/live/${encodeURIComponent(o.user)}/${encodeURIComponent(o.pass)}/${c.id}.${ext}`;
 
     function accountBody(req) {
-        const now = Math.floor(Date.now() / 1000);
+        const now = Math.floor(Date.now() / 1000), began = Math.floor(startedAt / 1000); // the account ends at one moment, whenever it is asked
         const host = new URL(baseOf(req));
         return {
             user_info: { username: o.user, password: o.pass, message: `${profile.title} (fake provider, local only)`, auth: 1, status: 'Active',
-                exp_date: String(now + Math.round(o.expiresDays * 86400)), is_trial: '0', active_cons: String(connectionCount()),
+                exp_date: String(began + Math.round(o.expiresDays * 86400)), is_trial: '0', active_cons: String(connectionCount()),
                 created_at: String(Math.floor(startedAt / 1000)), max_connections: String(o.maxConnections), allowed_output_formats: ['m3u8', 'ts'] },
             server_info: { url: host.hostname, port: host.port || '80', https_port: '', server_protocol: 'http', rtmp_port: '', timezone: 'UTC',
                 timestamp_now: now, time_now: sqlTime(Date.now()), process: true }
@@ -741,7 +741,7 @@ function createFakeProvider(options = {}) {
         const q = u.searchParams;
         const p = u.pathname;
         if (!p.startsWith('/fake/')) {
-            const what = p.replace(/^(\/(?:live|hls))?\/[^/]+\/[^/]+\/(?=[^/]+)(.+)$/, '$1/$2') + (q.get('action') ? `?${q.get('action')}` : '');
+            const what = p.replace(/^(\/(?:live|hls))?\/[^/]+\/[^/]+\/(?=[^/]+)(.+)$/, '$1/$2') + (q.get('action') ? `?${['action', 'category_id', 'stream_id', 'limit'].filter(k => q.has(k)).map(k => q.get(k)).join('&')}` : '');
             asked[what] = (asked[what] || 0) + 1;
         }
         if (p === '/player_api.php') return playerApi(req, res, q);

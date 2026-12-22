@@ -3,16 +3,16 @@
  * Runs the same ordered jobs on two versions of the server, side by side, and compares everything they leave behind
  * (restructure plan, phase 5, R1-H5; docs/TESTING.md). It is the proof that a converted area behaves as before.
  *
- *   node scripts/workflow-replay.js --ref origin/main [--cand .] [--only signin,browse] [--data <dir>] [--ignore <regex>] [--keep]
+ *   node scripts/workflow-replay.js --ref origin/main [--cand .] [--only signin,browse] [--ignore <regex>] [--keep]
  *                                 [--json <file>]
  *
  * --ref / --cand  a commit or branch of this repository, or a folder (`.`: the working tree as it is, uncommitted too)
- * --data          a data/ folder to copy into both sides first (a sanitised production copy); without it both start
- *                 empty and the first job sets them up. With it, sign-in needs REPLAY_USER and REPLAY_PASS. Its addresses
- *                 and folders are made local before a server opens it (localise), and its bookings and rules switched off
  * --ignore        a difference meant by the change, by its place (`^db\.channel_history$`); may be repeated. What it
  *                 hides is counted at the end; it never hides an answer's status or a job that did not do its work
  * --json          the verdict and every step, for a script
+ *
+ * It only ever runs on data it made itself: a copy of a real database names real providers and real folders, which a server
+ * started on it would use and clean up. Real data is rehearsed on the test container instead (docs/OPERATIONS.md).
  *
  * Each side has its own copy of the server, its data, its recordings and its own scripts/fake-provider.js; both get the
  * same requests at the same moment, so they share one real clock instead of a faked one. Nothing leaves this machine:
@@ -59,12 +59,16 @@ const RULES = [
     at('time', String.raw`(db\.recordings|body)\[\]\.(started|ended)_at|body\[\]\.created_at|body\.(createdAt|updatedAt|updated_at|created_at)|body\.user\.createdAt`),
     at('time', String.raw`db\.app_sources\[\]\.data\.(created|updated)_at|db\.meta\.(app_data_migrated|segmented_always|films_series_cleanup|hidden_channels_captured:\d+)\.value`),
     at('time', String.raw`db\.(sport_fixture_teams\[\]\.updated_at|sports_(dashboard_catalog|score_history|score_confirmed|dashboard_coverage)\[\]\.(observed|confirmed)_at|sports_competition_aliases\[\]\.seen_at)`),
+    at('time', String.raw`db\.sports_dashboard_coverage\[\]\.covered_(from|to)`), // a window around the moment it was asked
+    at('time', String.raw`db\.feed_lag\[\]\.(started|ended)_at`),
     at('time', String.raw`body\.(start|end|now|horizon)`), // a guide's or Upcoming's own window, from the clock
     at('time', String.raw`body\.channels\[\]\.links\[\]\.updatedAt`),
     at('near', String.raw`(db\.recordings|body)\[\]\.missed_start_ms`, 3000), // a length, not a time
     at('near', String.raw`(db\.recordings|body)\[\]\.duration_sec|media\.probe\.duration|body\.durationSec`, 2),
     at('near', String.raw`(db\.recordings|body)\[\]\.file_size_bytes|media\.size`, 1200e3), // a fifth of the job's recording: the feed's picture is not equally heavy all along; its length is held to 2 s
     at('near', String.raw`body(\.channels)?\[\]\.now\.progress`, 0.01),
+    at('near', String.raw`media(\.variant)*\.playlist\.(longest|typical)`, 1), // seconds; the two sides' windows are a moment apart
+    at('near', String.raw`media(\.variant)*\.playlist\.total`, 2),
     at('near', String.raw`body\.ms`, 2000) // how long a relink took
 ];
 
@@ -83,6 +87,12 @@ class Pairs {
     copy() { const p = new Pairs(); p.ab = new Map(this.ab); p.ba = new Map(this.ba); return p; }
 }
 
+/** What a sign-in token says, its times as how long it lasts; null when it is not one. */
+function claims(token) {
+    if (!/^eyJ[\w-]+\.[\w-]+\./.test(token)) return null;
+    try { const { iat, exp, ...rest } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')); return { ...rest, lasts: exp - iat }; } catch { return null; }
+}
+
 /** The differences between two values as `[path, ref, cand]`, by RULES. `pairs` gains the random ids met. */
 function diff(a, b, where, pairs, out = []) {
     const bad = () => { out.push([where, a, b]); return out; };
@@ -96,19 +106,22 @@ function diff(a, b, where, pairs, out = []) {
         return out;
     }
     const text = typeof a === 'string' && typeof b === 'string';
+    // JSON kept as text is compared as what it holds, by its own rules, also when the two are equal (their ids are pairs too).
+    if (text && /^\s*[[{]/.test(a) && /^\s*[[{]/.test(b)) { let ja, jb; try { ja = JSON.parse(a); jb = JSON.parse(b); } catch { /* a text */ } if (ja && jb) return diff(ja, jb, where, pairs, out); }
     if (Object.is(a, b) && !text) return out;
     if (typeof a !== typeof b || a === null || b === null) return bad();
     const place = where.replace(/\[\d+\]/g, '[]').replace(/^\./, '');
     const [, kind, by] = RULES.find(([re]) => re.test(place)) || [];
     if (kind === 'ignore') return out;
-    if (kind === 'id' && text) return pairs.bind(a, b) ? out : bad(); // the same id on both sides is a pair too
+    /** The same random id: a pair, and for a sign-in token also the same account, role and lifetime. */
+    const same = (x, y) => pairs.bind(x, y) && (!claims(x) && !claims(y) || !diff(claims(x), claims(y), 'token', pairs).length);
+    if (kind === 'id' && text) return same(a, b) ? out : bad(); // the same id on both sides is a pair too
     if (kind === 'time' && isTime(a) && isTime(b) && shape(a) === shape(b)) return Math.abs(toMs(a) - toMs(b)) <= TIME_MS ? out : bad();
     if (kind === 'near' && typeof a === 'number') return Math.abs(a - b) <= by ? out : bad();
     // Text that carries random ids (a playlist, a URL, a command line): the same once each side's ids are masked.
     if (text) {
         const [ma, ia] = mask(a), [mb, ib] = mask(b);
-        if (ma === mb && ia.length === ib.length && ia.every((x, i) => pairs.bind(x, ib[i]))) return out;
-        if (a !== b && /^\s*[[{]/.test(a) && /^\s*[[{]/.test(b)) { try { return diff(JSON.parse(a), JSON.parse(b), where, pairs, out); } catch { /* text */ } }
+        if (ma === mb && ia.length === ib.length && ia.every((x, i) => same(x, ib[i]))) return out;
     }
     return bad();
 }
@@ -124,26 +137,34 @@ function mask(text) {
 
 // Tables keyed by a hash of an address, which holds the side's own port: listed in another order that both share.
 /** A log line, or a refused address, without what changes from one start to the next. */
-const plainLine = line => /^\[dotenv@/.test(line) ? '' : mask(line)[0] // (dotenv: a random tip)
+const plainLine = line => /^\[dotenv@|watch copy .* stopped \(exit null\)/.test(line) ? '' : mask(line)[0] // (dotenv: a random tip; a watch copy the server itself stopped, unless it had just ended)
     .replace(/(stopped \(exit \w+\)): .*/, '$1') // then what ffmpeg was writing at that moment
     .replace(/\d{4}-\d\d-\d\d[T ][\d:.]+Z?/g, '<time>').replace(/\d+(\.\d+)?/g, '<n>').trim();
 
-/** A media playlist's shape: its tags with their attributes, without the numbers that grow while a stream runs. */
+/**
+ * A playlist as a player uses it, without the numbers that grow while a stream runs: its tags and kinds of piece; whether
+ * the pieces are in order, none missing or twice; and how long they are (`total` once it is finished).
+ */
+function playlist(text) {
+    const lines = text.split(/\r?\n/).filter(Boolean);
+    const numbers = lines.filter(l => !l.startsWith('#')).map(l => /(\d+)(?=\.(ts|m4s|mp4))/.exec(l)?.[1]).filter(Boolean).map(Number);
+    const secs = lines.map(l => /^#EXTINF:([\d.]+)/.exec(l)?.[1]).filter(Boolean).map(Number).sort((x, y) => x - y);
+    const shape = { tags: playlistShape(text), inOrder: numbers.every((n, i) => !i || n === numbers[i - 1] + 1), timed: secs.length === lines.filter(l => !l.startsWith('#')).length };
+    if (secs.length) Object.assign(shape, { longest: secs.at(-1), typical: secs[Math.floor(secs.length / 2)] });
+    if (lines.includes('#EXT-X-ENDLIST')) shape.total = Math.round(secs.reduce((n, s) => n + s, 0) * 10) / 10;
+    return shape;
+}
 function playlistShape(text) {
     const lines = text.split(/\r?\n/).filter(Boolean);
     return [...new Set(lines.map(l => l.startsWith('#EXTINF') || /^#EXT-X-(MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE|PROGRAM-DATE-TIME)/.test(l) ? l.split(':')[0]
         : mask(l)[0].replace(/\d+(?=\.(ts|m4s|mp4))/g, '<n>').replace(/token=[^&"]+/g, 'token=<t>')))].sort();
 }
 
-const OUTSIDE = /\b(https?):\/\/(?!127\.0\.0\.1[:/])[^\s"'\\/]+/gi;
-/**
- * A copied database made safe before a server opens it: every address in it points at a closed local port, every
- * `[from, to]` folder moves, and (`rest`) nothing is left booked. A copy of real data must never reach what it names.
- */
-function localise(file, moves, { rest = false } = {}) {
+/** A copied database for a side in another folder: `[from, to]` in every text. */
+function moveFolders(file, moves) {
     const db = new (require('better-sqlite3'))(file);
     try {
-        const local = v => { if (typeof v !== 'string') return v; let t = v; for (const [from, to] of moves) t = t.replaceAll(from, to); return rest ? t.replace(OUTSIDE, (u, p) => `http://127.0.0.1:9/${crypto.createHash('md5').update(u.toLowerCase()).digest('hex').slice(0, 8)}`) : t; };
+        const local = v => { if (typeof v !== 'string') return v; let t = v; for (const [from, to] of moves) t = t.replaceAll(from, to); return t; };
         db.function('local', { deterministic: true }, local);
         db.transaction(() => {
             for (const { name, sql } of db.prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).all()) {
@@ -152,11 +173,28 @@ function localise(file, moves, { rest = false } = {}) {
                     db.prepare(`UPDATE OR REPLACE "${name}" SET "${c.name}" = local("${c.name}") WHERE typeof("${c.name}") = 'text' AND local("${c.name}") <> "${c.name}"`).run();
                 }
             }
-            if (!rest) return;
-            const has = t => db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(t);
-            if (has('scheduled_recordings')) db.prepare(`UPDATE scheduled_recordings SET status = 'cancelled' WHERE status IN ('scheduled', 'recording')`).run();
-            if (has('recording_rules')) db.prepare('UPDATE recording_rules SET enabled = 0').run();
         })();
+    } finally { db.close(); }
+}
+/**
+ * The database as an older build left it: no `favorites.stable_id` (which start-up adds and fills again) and marked with
+ * that build, so that every version opening it takes the copy it makes before a migration.
+ */
+function older(file) {
+    const db = new (require('better-sqlite3'))(file);
+    try {
+        for (const { name } of db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'favorites' AND sql LIKE '%stable_id%'`).all()) db.exec(`DROP INDEX "${name}"`);
+        db.exec('ALTER TABLE favorites DROP COLUMN stable_id');
+        db.prepare(`UPDATE meta SET value = '1135' WHERE key = 'schema_build'`).run();
+    } finally { db.close(); }
+}
+/** Every table's rows, as one text per table (to compare a database with the copy made of it). */
+function contents(file) {
+    const db = new (require('better-sqlite3'))(file, { readonly: true });
+    try {
+        if (db.pragma('integrity_check', { simple: true }) !== 'ok') return { damaged: true };
+        return Object.fromEntries(db.prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all().filter(t => !SEARCH_INDEX(t.name, t.sql))
+            .map(({ name, sql }) => [name, `${sql} ${crypto.createHash('md5').update(JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all())).digest('hex')}`]));
     } finally { db.close(); }
 }
 const SEARCH_INDEX = (name, sql) => /_fts_|_(data|idx|content|docsize|config)$/.test(name) || /VIRTUAL TABLE/i.test(sql); // its rows are elsewhere
@@ -173,7 +211,7 @@ class Side {
     get toolLog() { return path.join(this.dir, 'tools.log'); }
 
     /** The server files of `spec`, its own data folder, and wrappers that log each ffmpeg and ffprobe command line. */
-    async prepare(spec, dataDir) {
+    async prepare(spec) {
         fs.mkdirSync(this.recordings, { recursive: true });
         if (fs.existsSync(spec)) {
             for (const p of ['server', 'public']) fs.cpSync(path.join(spec, p), path.join(this.dir, p), { recursive: true });
@@ -183,14 +221,6 @@ class Side {
             execFileSync('tar', ['-x', '-C', this.dir], { input: tar });
         }
         fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(this.dir, 'node_modules'), 'junction');
-        if (dataDir) {
-            fs.cpSync(dataDir, path.join(this.dir, 'data'), { recursive: true });
-            const db = new (require('better-sqlite3'))(this.db);
-            const set = db.prepare(`SELECT value FROM app_settings WHERE key = 'recordingsPath'`).get();
-            db.close();
-            const folder = set && JSON.parse(set.value);
-            localise(this.db, folder && folder.length > 1 ? [[folder, this.recordings]] : [], { rest: true });
-        }
         fs.writeFileSync(this.netLog, '');
         const bin = path.join(this.dir, 'bin');
         fs.mkdirSync(bin);
@@ -252,19 +282,23 @@ class Side {
         const text = r.body.subarray(0, 7).toString() === '#EXTM3U' ? r.body.toString() : null;
         const next = p => { const u = new URL(p, this.server.base + url); return u.pathname + u.search; };
         if (text) {
-            out.playlist = playlistShape(text);
-            const first = text.split(/\r?\n/).find(l => l && !l.startsWith('#'));
+            out.playlist = playlist(text);
+            const listed = text.split(/\r?\n/).filter(l => l && !l.startsWith('#')), first = listed[0];
             const init = /#EXT-X-MAP:URI="([^"]+)"/.exec(text);
             if (first && /\.m3u8(\?|$)/.test(first)) out.variant = await this.media(next(first), { as });
             else if (first) {
-                const parts = [];
-                for (const p of [...(init ? [init[1]] : []), first]) parts.push(await this.request('GET', next(p), { as, raw: true }));
-                out.pieces = parts.map(p => ({ status: p.status, type: p.headers['content-type'] }));
-                out.probe = this.probe(Buffer.concat(parts.map(p => p.body)), false);
+                const get = p => this.request('GET', next(p), { as, raw: true });
+                const head = init ? [await get(init[1])] : [];
+                const parts = [await get(first), await get(listed.at(-1))]; // the oldest and the newest
+                out.pieces = [...head, ...parts].map(p => ({ status: p.status, type: p.headers['content-type'] }));
+                [out.probe, out.newest] = parts.map(p => this.probe(Buffer.concat([...head, p].map(x => x.body)), false));
             }
             return out;
         }
-        if (range) out.bytes = r.body.length; else { out.size = r.body.length; out.probe = this.probe(r.body, true); }
+        if (range) {
+            const [, from, to] = /(\d+)-(\d+)/.exec(range).map(Number), whole = (await this.request('GET', url, { as, raw: true })).body;
+            out.rightBytes = r.status === 206 && r.headers['content-range'] === `bytes ${from}-${to}/${whole.length}` && r.body.equals(whole.subarray(from, to + 1));
+        } else { out.size = r.body.length; out.probe = this.probe(r.body, true); }
         return out;
     }
     /** What ffprobe finds in it (`whole`: its length too, of a finished file). */
@@ -324,9 +358,9 @@ class Side {
         out.provider = { connections: main.connections, refused: main.requests.refused, backup: { connections: backup.connections, refused: backup.requests.refused } };
         if (whole) {
             // A log line, an address: that it came, not how often (a retry's count depends on the moment).
-            const lines = text => Object.fromEntries(text.split('\n').map(l => plainLine(this.plain(l))).filter(Boolean).map(l => [l, true]));
+            const lines = (text, plain = plainLine) => Object.fromEntries(text.split('\n').map(l => plain(this.plain(l))).filter(Boolean).map(l => [l, true]));
             out.log = lines(this.logs.map(c => c.join('')).join('\n'));
-            out.outside = lines(fs.readFileSync(this.netLog, 'utf8'));
+            out.outside = lines(fs.readFileSync(this.netLog, 'utf8'), l => l); // with its date and event, as asked
             const once = asked => Object.fromEntries(Object.keys(asked).map(k => [k, true]));
             out.provider.asked = once(main.asked); out.provider.backup.asked = once(backup.asked);
         }
@@ -351,11 +385,9 @@ const syncDone = (id, feeds = ['all', 'epg']) => async side => {
 const beforeSync = (t, id) => t.each(async side => { side.vars.feeds = id ? await feedTimes(side, id(side)) : {}; });
 const JOBS = {
     async signin(t) {
-        const cred = { username: process.env.REPLAY_USER || 'admin', password: process.env.REPLAY_PASS || 'replay-pass-1' };
-        if (!t.seeded) {
-            await t.call('setup needed', 'GET', '/api/auth/setup-required', { as: null });
-            await t.call('create the admin', 'POST', '/api/auth/setup', { as: null, body: cred });
-        }
+        const cred = { username: 'admin', password: 'replay-pass-1' };
+        await t.call('setup needed', 'GET', '/api/auth/setup-required', { as: null });
+        await t.call('create the admin', 'POST', '/api/auth/setup', { as: null, body: cred });
         await t.call('a wrong password', 'POST', '/api/auth/login', { as: null, body: { ...cred, password: 'wrong' }, refused: 401 });
         await t.call('sign in', 'POST', '/api/auth/login', { as: null, body: cred, keep: (side, r) => { side.token.admin = r.body.token; } });
         await t.call('a second account', 'POST', '/api/auth/users', { body: { username: 'replay-viewer', password: 'replay-pass-2', role: 'viewer' } });
@@ -493,6 +525,10 @@ const JOBS = {
         await t.call('a resume point', 'PUT', side => `/api/recordings/${side.vars.recording}/position`, { body: { position_sec: 12 } });
         await t.call('and back', 'GET', side => `/api/recordings/${side.vars.recording}/position`);
         await t.call('delete it', 'DELETE', side => `/api/recordings/${side.vars.recording}`);
+        const ends = Date.now() + 30e3;
+        await t.call('record another', 'POST', '/api/recordings/schedule', { quiet: true, body: side => airing(side, 'BBC ONE', begin, ends), keep: (side, r) => { side.vars.schedule = r.body.id; } });
+        await t.until('kept for the upgrade', async side => (await side.request('GET', '/api/recordings')).body.some(r => r.scheduled_id === side.vars.schedule && r.status === 'completed'), 150000);
+        await t.each(async side => { side.vars.recording = (await side.request('GET', '/api/recordings')).body.find(r => r.scheduled_id === side.vars.schedule).id; });
     },
     async rules(t) {
         await t.call('a rule', 'POST', '/api/recordings/rules', { body: side => { const c = channelNamed(side, 'BBC ONE'); const p = c.programmes.at(-1);
@@ -503,36 +539,74 @@ const JOBS = {
         await t.call('nothing is left scheduled', 'GET', '/api/recordings/scheduled');
     },
     async sport(t) {
-        await t.until('today\'s games are in', async side => (await side.request('GET', '/api/sports/front')).status === 200);
         await t.call('follow', 'PUT', '/api/sports/follows', { as: 'viewer', body: { sports: [
             { sport: 'Australian football', leagues: ['AFL'], teams: ['Sydney Swans'] }, { sport: 'American football', leagues: ['NFL'], teams: ['Green Bay Packers'] },
             { sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] } });
+        await t.each(side => side.request('GET', '/api/sports/front', { as: 'viewer' })); // scores are collected while somebody looks
+        await t.until('today\'s games are in, with their scores', async side => { const { db } = await side.state(); return db.sports_score_history.length > 0 && db.sports_dashboard_coverage.length >= 3; });
+        // An answer without the games (the page's own fallback) would compare as equal and prove nothing.
+        const games = (side, r) => { if (r.body.scores === 'unavailable' || !/Sydney Swans/.test(JSON.stringify(r.body))) throw new Error('today\'s games are not in it'); };
+        const scored = (side, r) => { if (!/"score":"?\d/.test(JSON.stringify(r.body))) throw new Error('no score in it'); };
         for (const url of ['/api/sports/front', '/api/sports/front/banners', '/api/sports/upcoming', '/api/sports/events?hours=48', '/api/sports/names?league=AFL', '/api/sports/names/search?q=sydney',
             '/api/sports/suggestions', '/api/sports/pages/nfl', '/api/sports/pages/f1', '/api/sports/pages/cricket', '/api/sports/pages/league/AFL', '/api/sports/pages/league/EPL',
-            '/api/sports/pages/events?league=UFC', '/api/sports/pages/preferences', '/api/sports/preferences']) await t.call(url, 'GET', url, { as: 'viewer' });
+            '/api/sports/pages/events?league=UFC', '/api/sports/pages/preferences', '/api/sports/preferences']) await t.call(url, 'GET', url, { as: 'viewer', ...(/front$/.test(url) ? { keep: games } : /pages\/(nfl|league\/AFL)$/.test(url) ? { keep: scored } : {}) });
         await t.call('no scores for this viewer', 'PUT', '/api/sports/follows', { as: 'viewer', body: { spoilerFree: true } });
         for (const url of ['/api/sports/front', '/api/sports/pages/nfl', '/api/sports/upcoming']) await t.call(`${url} without scores`, 'GET', url, { as: 'viewer' });
     },
-    /** The new server opens what the old one left (its migrations and their backup copy), and must hold the same. */
+    /**
+     * The new server opens what the old one left, made to look one migration older: both must take a copy of it first that
+     * holds exactly what was there, and then hold and do the same.
+     */
     async upgrade(t) {
         const [ref, cand] = t.sides;
+        const c = (side, name) => channelNamed(side, name), item = (side, name) => ({ sourceId: c(side, name).sourceId, itemId: c(side, name).id, itemType: 'channel' });
+        // Something of everything a person makes, for the upgrade to keep.
+        await beforeSync(t);
+        await t.call('a backup provider', 'POST', '/api/sources', { quiet: true, keep: (side, r) => { side.vars.backup = r.body.id; },
+            body: side => ({ type: 'xtream', name: 'Backup', url: `http://127.0.0.1:${side.backupPort}`, username: 'pigtv', password: 'fake' }) });
+        await t.until('its sync', syncDone(side => side.vars.backup, ['all']));
+        await t.call('its links', 'POST', '/api/links/relink');
+        await t.call('a favourite', 'POST', '/api/favorites', { as: 'viewer', body: side => item(side, 'BBC ONE') });
+        await t.call('a hidden channel', 'POST', '/api/channels/hide', { body: side => item(side, 'FOX FOOTY') });
+        const now = Date.now();
+        await t.call('a booking', 'POST', '/api/recordings/schedule', { body: side => ({ sourceId: c(side, 'ABC NEWS').sourceId, channelItemId: c(side, 'ABC NEWS').id, channelName: c(side, 'ABC NEWS').name,
+            title: 'Replay kept', programStart: now + 24 * 3600e3, programEnd: now + 25 * 3600e3, preBufferMin: 0, postBufferMin: 0 }), keep: (side, r) => { side.vars.later = r.body.id; } });
+        await t.call('a rule', 'POST', '/api/recordings/rules', { body: side => { const p = c(side, 'ITV1').programmes.at(-1);
+            return { kind: 'series', match: p.title, title: p.title, sourceId: c(side, 'ITV1').sourceId, channelId: c(side, 'ITV1').id, channelName: c(side, 'ITV1').name }; }, keep: (side, r) => { side.vars.rule = r.body.id; } });
         await t.each(side => side.stop());
         for (const d of ['data', 'recordings']) { fs.rmSync(path.join(cand.dir, d), { recursive: true, force: true }); fs.cpSync(path.join(ref.dir, d), path.join(cand.dir, d), { recursive: true }); }
         fs.rmSync(`${cand.db}-shm`, { force: true }); // the -wal is read on opening
-        localise(cand.db, [[ref.dir, cand.dir]]);
-        cand.providerPort = ref.providerPort; cand.backupPort = ref.backupPort; cand.token = { ...ref.token }; cand.vars = structuredClone(ref.vars);
+        moveFolders(cand.db, [[ref.dir, cand.dir]]);
+        await t.each(side => { older(side.db); side.vars.before = contents(side.db); });
+        cand.providerPort = ref.providerPort; cand.backupPort = ref.backupPort; cand.token = { ...ref.token }; cand.vars = { ...structuredClone(ref.vars), before: cand.vars.before };
         // the new side takes the old one's providers: what each did before no longer reads the same
         for (const side of t.sides) { fs.writeFileSync(side.toolLog, ''); fs.writeFileSync(side.netLog, ''); side.logs = []; }
         t.pairs = new Pairs(); // the ids are the old server's on both sides now
+        const started = Date.now();
         await t.each(side => { side.backups = '1'; return side.start(); });
+        t.check('the copy made before the migration holds all that was there', side => {
+            const dir = path.join(side.dir, 'data/backups'), copies = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter(f => /-pre-migration\.db$/.test(f));
+            if (copies.length !== 1) return `${copies.length} copies`;
+            const was = side.vars.before, copy = contents(path.join(dir, copies[0]));
+            return [...new Set([...Object.keys(was), ...Object.keys(copy)])].filter(k => was[k] !== copy[k]).join(', ') || null;
+        });
+        t.check('the start marked the database with its own build', side => { const db = new (require('better-sqlite3'))(side.db, { readonly: true }); try { return db.prepare(`SELECT value FROM meta WHERE key = 'schema_build'`).get().value === '1135' ? 'still 1135' : null; } finally { db.close(); } });
+        for (const [as, password] of [['admin', 'replay-pass-1'], ['viewer', 'replay-pass-2']]) await t.call(`${as} signs in with the old password`, 'POST', '/api/auth/login', { as: null,
+            body: { username: as === 'admin' ? 'admin' : 'replay-viewer', password } });
         await t.call('the guide', 'GET', '/api/library/guide?limit=500');
-        for (const url of ['/api/sources', '/api/settings', '/api/lineup', '/api/recordings', '/api/recordings/scheduled?include=recent', '/api/recordings/rules', '/api/auth/users', '/api/sports/follows']) await t.call(url, 'GET', url);
+        for (const url of ['/api/sources', '/api/settings', '/api/lineup', '/api/recordings', '/api/recordings/scheduled?include=recent', '/api/recordings/rules', '/api/auth/users', '/api/sports/follows', '/api/links?limit=500', '/api/links/summary']) await t.call(url, 'GET', url);
+        await t.call('the viewer\'s guide', 'GET', '/api/library/guide?limit=500', { as: 'viewer' });
+        await t.media('the kept recording', side => `/api/recordings/${side.vars.recording}/media.mp4`);
+        await sleep(Math.max(0, started + 40e3 - Date.now())); // start-up work runs on timers of up to 30 s (server/index.js)
+        await t.call('cancel the booking', 'POST', side => `/api/recordings/scheduled/${side.vars.later}/cancel`);
+        await t.call('delete the rule', 'DELETE', side => `/api/recordings/rules/${side.vars.rule}`);
+        await t.call('delete the recording', 'DELETE', side => `/api/recordings/${side.vars.recording}`);
     }
 };
 
 // ---- running them ------------------------------------------------------------------------------------------------
 class Run {
-    constructor(sides, { seeded, ignore = [] }) { this.sides = sides; this.seeded = seeded; this.ignore = ignore; this.pairs = new Pairs(); this.steps = []; this.job = ''; this.known = new Set(); this.ignored = new Map(); }
+    constructor(sides, { ignore = [] }) { this.sides = sides; this.ignore = ignore; this.pairs = new Pairs(); this.steps = []; this.job = ''; this.known = new Set(); this.ignored = new Map(); }
     /** Without the ones the change means (--ignore): counted, so the end can say what was not looked at. */
     wanted(diffs, count = true) {
         return diffs.filter(([where]) => {
@@ -554,6 +628,8 @@ class Run {
         for (const [where, a, b] of diffs.slice(0, 12)) console.log(`    ${where}\n      ref  ${show(a)}\n      cand ${show(b)}`);
         if (diffs.length > 12) console.log(`    … and ${diffs.length - 12} more`);
     }
+    /** Something each side must have by itself: `fn(side)` says what is wrong, or null. */
+    check(step, fn) { this.note(step, this.sides.map(side => [`${side.name}: ${step}`, fn(side)]).filter(([, wrong]) => wrong).map(([where, wrong]) => [where, 'nothing wrong', wrong])); }
     async call(step, method, url, { body, as, keep, refused, quiet = false } = {}) {
         const of = (v, side) => typeof v === 'function' ? v(side) : v;
         const answers = await this.each(side => side.request(method, of(url, side), { body: of(body, side), as }));
@@ -569,7 +645,7 @@ class Run {
     }
     /** A video address: both sides must give one that plays (asked again for a while: a stream takes a moment to start). */
     async media(step, url, { as, range, tries = 20 } = {}) {
-        const plays = m => m.status < 400 && !(m.variant && !plays(m.variant)) && (!m.playlist || m.variant || (m.pieces && m.pieces.every(p => p.status === 200))) && !m.probe?.unreadable;
+        const plays = m => m.status < 400 && m.rightBytes !== false && !(m.variant && !plays(m.variant)) && (!m.playlist || m.variant || (m.pieces && m.pieces.every(p => p.status === 200))) && !m.probe?.unreadable && !m.newest?.unreadable;
         const got = await this.each(async side => {
             for (let i = 0; ; i++) { const m = await side.media(url(side), { as, range }); if (plays(m) || i === tries) return JSON.parse(side.plain(JSON.stringify(m))); await sleep(500); }
         });
@@ -608,12 +684,12 @@ class Run {
 }
 
 function options(argv) {
-    const o = { ref: null, cand: '.', only: Object.keys(JOBS), data: null, keep: false, json: null, ignore: [] };
+    const o = { ref: null, cand: '.', only: Object.keys(JOBS), keep: false, json: null, ignore: [] };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--keep') o.keep = true;
         else if (a === '--ignore' && argv[i + 1]) o.ignore.push(new RegExp(argv[++i]));
-        else if (['--ref', '--cand', '--only', '--data', '--json'].includes(a) && argv[i + 1]) o[a.slice(2)] = argv[++i];
+        else if (['--ref', '--cand', '--only', '--json'].includes(a) && argv[i + 1]) o[a.slice(2)] = argv[++i];
         else throw new Error(`Unknown option ${a}`);
     }
     if (!o.ref) throw new Error('--ref <commit or folder> is required');
@@ -630,13 +706,13 @@ async function main(argv) {
     const o = options(argv);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-replay-'));
     const sides = [new Side('ref', root), new Side('cand', root)];
-    const run = new Run(sides, { seeded: !!o.data, ignore: o.ignore });
+    const run = new Run(sides, { ignore: o.ignore });
     let failed = null;
     try {
         // The fake guide starts at the last half hour: both providers must start in the same one.
         const left = 1800e3 - Date.now() % 1800e3;
         if (left < 20e3) await sleep(left + 1000);
-        await Promise.all(sides.map((side, i) => side.prepare(i ? o.cand : o.ref, o.data)));
+        await Promise.all(sides.map((side, i) => side.prepare(i ? o.cand : o.ref)));
         await sleep(1000 - Date.now() % 1000); // the account's end date is the second they start in
         await run.each(side => side.startProviders());
         await run.each(side => side.start());
@@ -658,4 +734,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).then(code => process.exit(code), err => { console.error(err.message); process.exit(2); });
-module.exports = { diff, mask, Pairs, options, JOBS, playlistShape, localise, Run };
+module.exports = { diff, mask, Pairs, options, JOBS, playlist, playlistShape, older, contents, Run };
