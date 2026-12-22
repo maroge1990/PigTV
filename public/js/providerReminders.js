@@ -31,5 +31,5 @@
         try { storage.setItem('pigtv_reminder_dismissed', localDay(now)); } catch { /* private mode: hidden until reload */ }
     }
 
-    root.ProviderReminders = { localDay, lines, dismissedToday, dismiss };
+    /** @type {any} */ (root).ProviderReminders = { localDay, lines, dismissedToday, dismiss };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -158,6 +158,7 @@ const API = {
         },
         // 0111: changes when the guide's data (or the build) does; F7 checks it before reloading.
         guideVersion: () => API.request('GET', '/library/guide/version'),
+        /** @param {{ start?: number, end?: number, limit?: number, cursor?: string, category?: string }} [query] */
         guide: ({ start, end, limit = 500, cursor = null, category = null } = {}) => {
             const params = [`start=${start}`, `end=${end}`, `limit=${limit}`];
             if (cursor) params.push(`cursor=${encodeURIComponent(cursor)}`);
@@ -194,6 +195,7 @@ const API = {
         front: () => API.request('GET', '/sports/front'),
         pagePreferences: () => API.request('GET', '/sports/pages/preferences'),
         /** One sport's or league's page. `key`: nfl, f1, cricket, `events:…`, else a league's own; `period` (C-X): a round, day or month from its strip. */
+        /** @type {(key: string, query?: { league?: string, period?: string }) => Promise<any>} */
         page: (key, { league, period } = {}) => {
             let url = ['nfl', 'f1', 'cricket'].includes(key) ? `/sports/pages/${key}`
                 : key.startsWith('events:') ? `/sports/pages/events?league=${encodeURIComponent(league)}` : `/sports/pages/league/${encodeURIComponent(league)}`;

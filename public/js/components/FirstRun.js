@@ -14,6 +14,7 @@
 
 class FirstRun {
     /** `onSynced` runs when the first sync finishes while the checklist is on screen (ChannelList reloads its list). */
+    /** @param {{ onSynced?: (...args: any[]) => any }} [options] */
     constructor({ onSynced } = {}) {
         this.onSynced = onSynced || (() => {});
         this.gen = 0;

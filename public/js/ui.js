@@ -138,6 +138,7 @@ const UI = {
      * Undo it goes to `focus.undo()`, after the notice ends to `focus.end()` (else the page's heading), but only when it
      * was in the notice or had fallen, never away from where a pointer user has moved on. Returns the notice.
      */
+    /** @param {string} message @param {{ undo?: any, commit?: any, failText?: string, focus?: { undo?: any, end?: any } }} [options] */
     undoable(message, { undo, commit, failText, focus = {} } = {}) {
         const send = (ctl) => {
             if (!commit) return Promise.resolve();
@@ -286,6 +287,7 @@ const StateBlock = (() => {
         return label ? { label: String(label), run: action.run, href: action.href, primary: action.primary === true } : null;
     }
 
+    /** @type {(kind: any, text?: any, action?: any, options?: { className?: string }) => string} */
     function html(kind, text, action, { className } = {}) {
         const e = UI.escape;
         const { title, detail } = parts(kind, text);
@@ -303,6 +305,7 @@ const StateBlock = (() => {
             + button + '</div>';
     }
 
+    /** @type {(container: any, kind: any, text?: any, action?: any, options?: { colspan?: number, className?: string }) => any} */
     function set(container, kind, text, action, { colspan, className } = {}) {
         if (!container) return null;
         const block = html(kind, text, action, { className });
@@ -615,6 +618,7 @@ const Dialogs = (() => {
     }
 
     /** Make an existing <dialog> behave: Escape (the native cancel) and the backdrop and any close button close it. */
+    /** @param {any} el @param {{ onClose?: (ctl?: any) => void, removeOnClose?: boolean, parent?: any, [option: string]: any }} [options] */
     function attach(el, options = {}) {
         if (el._uiDialog) { Object.assign(el._uiDialog.options, options); return el._uiDialog; }
         const ctl = { el, options: { ...options }, opener: null, isOpen: () => !!el.open,
@@ -662,6 +666,7 @@ const Dialogs = (() => {
     }
 
     /** A new dialog with a title, a close button, a body and a footer. Its element goes when it closes. */
+    /** @param {{ title?: string, label?: string, className?: string, onClose?: (ctl?: any) => void }} [options] */
     function create({ title = '', label = '', className = '', onClose } = {}) {
         const el = document.createElement('dialog');
         el.className = `ui-dialog ${className}`.trim();
@@ -699,7 +704,7 @@ UI.dialog = { attach: Dialogs.attach, create: Dialogs.create };
 
 const Menu = (() => {
     let current = null, seq = 0;
-    const win = () => (typeof window !== 'undefined' ? window : null);
+    const win = () => /** @type {any} */ (typeof window !== 'undefined' ? window : null);
 
     function focusItem(i) {
         const rows = current.rows;
@@ -776,7 +781,7 @@ const Menu = (() => {
         const rows = (items || []).filter(Boolean).map((item) => {
             const row = document.createElement(item.href ? 'a' : 'button');
             if (item.href) {
-                row.href = item.href;
+                /** @type {HTMLAnchorElement} */ (row).href = item.href;
                 if (item.download) row.setAttribute('download', '');
             } else {
                 row.type = 'button';
