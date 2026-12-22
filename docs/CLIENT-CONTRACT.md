@@ -127,11 +127,10 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   200). A file replaced, rewritten or moved between the look and the read is a 503 with nothing sent (ask again). The iPad's offline
   downloads fetch `media.mp4` in a background URLSession with the Bearer header and resume with these; the server answers `media.mp4` itself and never redirects it (a background transfer follows a redirect without asking the app, so a proxy in front must not redirect it either; the app checks with a one-byte request that refuses redirects before it starts). `media.mp4`,
   `/stream` and `/download` answer 503 while the recordings folder is not responding, and 404 for a file it does not have; both answer 409 for a segmented recording whose MP4 is not made yet.
-  Since 1181 (#514) a recording with Dolby sound (AC-3/E-AC-3) has two sound tracks in `media.mp4`: the Dolby one, unchanged and
-  first, then the same sound as AAC-LC stereo for browsers. They share an alternate group and the Dolby track names the stereo one
-  as its fallback, so AVPlayer offers one audible option. Any recording may have the Dolby
-  track alone: one finished before 1181, prepared from an older capture, on a server whose recordings folder is on the same file system as its captures, or whose stereo track could not be made. `audioCodecs` says which.
-  `?audio=1` (the web) adds `audioCodecs`, the tracks' codecs in order, when they could be read; without it the answer is unchanged.
+  Since 1183 (#514) a new recording with Dolby sound (AC-3/E-AC-3) may also hold a stereo copy of it, hidden: `media.mp4`, `/stream` and
+  `/download` show every player the Dolby track alone, as before. With `?audio=1` (the web) `/playback` adds `audioCodecs`, the
+  tracks at `url`, when they could be read, and `stereoUrl` (`/api/recordings/{id}/stereo.mp4`) when there is a copy: the same
+  file with AAC-LC stereo in place of the Dolby track, with ranges and an ETag of its own. Without `audio=1` the answer is unchanged.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
   Since #377 (Codex r7) the body may also carry the channel's `stableId` (optional, additive). With it the server writes
   the channel that has that identity **now** (a reorder recycles bare M3U position ids, so the bare id a client holds may

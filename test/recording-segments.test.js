@@ -1543,7 +1543,7 @@ test('a share with room for a Dolby recording but not for its stereo track too f
 
 // #514, Codex round 2 (high): a full disk and a silent share give the attempt back, so the stereo track was tried again for ever.
 for (const [label, fail] of [
-    ['a share that never answers the labelling', { labelSound: 'hang' }],
+    ['a share that never answers the hiding', { hideStereo: 'hang' }],
     ['a share that is full at the publishing link', { link: 'full' }],
     ['a server stopped during the first try', { ffmpeg: 'stopped' }]
 ]) {
@@ -1553,9 +1553,9 @@ for (const [label, fail] of [
         const runs = [], partials = [], restore = recordingsDisk();
         let settle, trouble = true;
         const settled = new Promise(r => { settle = r; });
-        const real = { labelSound: shareFs.labelSound, link: shareFs.link };
-        replaceExport(shareFs, 'labelSound', async () => {
-            if (fail.labelSound) throw Object.assign(new Error('did not answer'), { code: 'SHARE_UNRESPONSIVE', sent: true, settled });
+        const real = { hideStereo: shareFs.hideStereo, link: shareFs.link };
+        replaceExport(shareFs, 'hideStereo', async () => {
+            if (fail.hideStereo) throw Object.assign(new Error('did not answer'), { code: 'SHARE_UNRESPONSIVE', sent: true, settled });
             return true;
         });
         replaceExport(shareFs, 'link', async (...a) => {
@@ -1577,7 +1577,7 @@ for (const [label, fail] of [
                 assert.equal(recordings.getById(rec.id).segment_state, 'finishing');
                 assert.equal(recordings.getById(rec.id).segment_attempts, 0);
                 trouble = false;
-                if (fail.labelSound) assert.ok(fs.existsSync(partials[0]), 'the first file is held while the late call may still write it');
+                if (fail.hideStereo) assert.ok(fs.existsSync(partials[0]), 'the first file is held while the late call may still write it');
                 await segments.finishOne(recordings.getById(rec.id)); // the late call is still out
             });
             assert.deepEqual(runs, [true, false]);

@@ -31,10 +31,10 @@ export const EXCLUDED_PATH_PREFIXES = [
     '/api/proxy/stream'    // the `direct` playback strategy's proxied stream
 ];
 
-// /api/recordings/{id}/media.mp4, /stream and /download - the recording media
+// /api/recordings/{id}/media.mp4, /stereo.mp4, /stream and /download - the recording media
 // routes. Other /api/recordings/* routes (schedule, markers, playback JSON,
 // the list) are plain JSON and stay compressible.
-const EXCLUDED_RECORDING_PATH = /^\/api\/recordings\/[^/]+\/(media\.mp4|stream|download)(?:\/|$)/;
+const EXCLUDED_RECORDING_PATH = /^\/api\/recordings\/[^/]+\/(media\.mp4|stereo\.mp4|stream|download)(?:\/|$)/;
 
 export const COMPRESSIBLE_TYPES = new Set([
     'application/json',

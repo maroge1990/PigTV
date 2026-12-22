@@ -251,8 +251,8 @@ test('#62: the card says when a search is waiting, and when this image has no de
 });
 
 test('#514: a recording whose only sound is Dolby says so in a browser that cannot play it, and is quiet otherwise', async () => {
-    const shown = async (audioCodecs, canPlayDolby = false) => {
-        const t = make(() => json({ ...playbackAnswer, audioCodecs }));
+    const shown = async (audioCodecs, canPlayDolby = false, stereoUrl = undefined) => {
+        const t = make(() => json({ ...playbackAnswer, audioCodecs, stereoUrl }));
         const note = el({ hidden: true });
         const makeOverlay = t.context.document.createElement;
         t.context.document.createElement = () => {
@@ -263,13 +263,15 @@ test('#514: a recording whose only sound is Dolby says so in a browser that cann
         };
         t.page.play(7);
         await settle();
-        assert.equal(t.video().src.startsWith('/api/recordings/7/media.mp4'), true, 'it plays either way');
+        assert.equal(t.video().src.startsWith(stereoUrl && !canPlayDolby ? stereoUrl : '/api/recordings/7/media.mp4'), true, 'it plays either way');
         assert.ok(t.requests.some(u => u.includes('/playback?async=1&audio=1')), 'the web asks for the sound tracks');
         return note.hidden ? null : note.textContent;
     };
     assert.match(await shown(['eac3']), /only Dolby sound/);
     assert.match(await shown(['ac3']), /only Dolby sound/);
-    assert.equal(await shown(['eac3', 'aac']), null, 'the stereo track plays');
+    assert.equal(await shown(['eac3'], false, '/api/recordings/7/stereo.mp4'), null, 'the stereo version plays');
+    assert.equal(await shown(['eac3'], true, '/api/recordings/7/stereo.mp4'), null, 'Safari keeps the Dolby one');
+    assert.equal(await shown(['eac3', 'aac']), null);
     assert.equal(await shown(['aac']), null);
     assert.equal(await shown(['eac3'], true), null, 'Safari plays Dolby');
     assert.equal(await shown(undefined), null, 'unknown: nothing is said');

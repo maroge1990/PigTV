@@ -9,19 +9,24 @@ Generated clips: H.264, E-AC-3 5.1 (440 Hz tone) and AAC stereo (1000 Hz tone), 
 | E-AC-3 alone (as today) | 0 bytes, silent |
 | E-AC-3 enabled, AAC disabled | 0 bytes, silent |
 | E-AC-3 then AAC, both enabled | plays the AAC |
-| Made by the server's `makeMp4` with ffmpeg 9.0.2 | plays the AAC, also after a seek |
+| `stereo.mp4`, from the server's `makeMp4` (ffmpeg 9.0.2) and `serveWithRangeSupport` | plays the AAC, also after a seek |
+| `media.mp4`, the same file | 0 bytes, silent |
 
 A recording watched while it records (hls.js, E-AC-3 or AC-3): `bufferAddCodecError`, nothing plays, not even the picture.
 
-**AVPlayer, macOS 27.3:** a muted player with an audio tap on each track; the track's samples arrive only if it is played.
+**AVPlayer:** a muted player with an audio tap on each track; a track's samples arrive only if it is played. macOS 27.3, and the
+Apple TV 4K (tvOS 27.0), iPhone 18 Pro Max and iPad Pro 13-inch (iOS 27.0) simulators. In brackets: choices of sound shown.
 
-| Layout | Played | Choices shown |
-|---|---|---|
-| E-AC-3 + AAC, both enabled, groups 1 and 2 (ffmpeg's own) | **both at once** | 1 |
-| both enabled, one group | E-AC-3 | 2 |
-| AAC enabled, E-AC-3 disabled, one group | AAC (Dolby lost) | 2 |
-| the same, E-AC-3 naming the AAC as its fallback | E-AC-3 | 1 |
+| Both tracks visible | macOS | tvOS | iPhone | iPad |
+|---|---|---|---|---|
+| both enabled, groups 1 and 2 (ffmpeg's own) | **both at once** (1) | **both at once** (1) | **both at once** (1) | **both at once** (1) |
+| both enabled, one group | E-AC-3 (2) | **AAC** (1) | E-AC-3 (2) | E-AC-3 (2) |
+| both enabled, one group, E-AC-3 naming the AAC as its fallback | E-AC-3 (1) | **AAC** (1) | **AAC** (1) | **AAC** (1) |
+| AAC enabled, E-AC-3 disabled, one group, the same fallback | E-AC-3 (1) | **AAC** (1) | **AAC** (1) | **AAC** (1) |
+| E-AC-3 alone | E-AC-3 (1) | E-AC-3 (1) | E-AC-3 (1) | E-AC-3 (1) |
 
-The shipped layout (both enabled, one group, fallback) on macOS, tvOS, iPhone and iPad simulators: to be added before release.
+So no layout with two visible tracks keeps Dolby everywhere (a real device may choose otherwise than its simulator; not measured).
+What ships hides the AAC track: its box is named `free`, and only `stereo.mp4` names it `trak` again.
+The shipped file (sha256 f1d3ab04…, `media.mp4` above) with AVPlayer on the four: to be added before release.
 
 ffmpeg's grouping is `per_stream_grouping` in `libavformat/movenc.c`, set when more than one track of a kind is enabled.

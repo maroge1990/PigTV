@@ -16,10 +16,11 @@ import * as stallWatchdog from './stallWatchdog.mts';
 import * as recordingSegments from './recordingSegments.mts';
 import type { ChildProcess, ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { FileIo, ShareError } from './shareFs.mts';
+import type { Sound } from './shareFsWorker.mts';
 import type { RecordingRow } from '../db/recordingsDb.mts';
 
 /** What a file holds: each track's codec name, null when it has none (or it could not be read). */
-export interface Codecs { video?: string | null; audio?: string | null; audioChannels?: number; /** every sound track's codec, in order (`audio` is the first) */ audioTracks?: string[] }
+export interface Codecs { video?: string | null; audio?: string | null; audioChannels?: number }
 interface Signal { signal?: AbortSignal | null }
 interface FfmpegOptions extends Signal { watchFile?: string | null; stallMs?: number; sizeOf?: ((file: string) => Promise<number | null>) | null }
 export interface FfmpegResult { code: number | null; tail: string[] }
@@ -27,7 +28,7 @@ interface NativeTools {
     ffmpeg(args: string[], opts?: FfmpegOptions): Promise<FfmpegResult>;
     codecs(file: string, opts?: Signal): Promise<Codecs>;
     duration(file: string, opts?: Signal): Promise<number | null>;
-    audioErrors(file: string, opts?: Signal & { all?: boolean }): Promise<number | null>;
+    audioErrors(file: string, opts?: Signal): Promise<number | null>;
     startGraceMs: number | null;
 }
 export type NativeState = { state: 'ready' | 'preparing' | 'idle' } | { state: 'failed'; reason: string };
@@ -196,7 +197,6 @@ function probeCodecs(filePath: string, { signal = null }: Signal = {}): Promise<
                 for (const s of Array.isArray(streams) ? streams : []) {
                     if (!s || typeof s.codec_name !== 'string') continue;
                     if (s.codec_type === 'video' && !result.video) result.video = s.codec_name;
-                    if (s.codec_type === 'audio') (result.audioTracks ??= []).push(s.codec_name);
                     if (s.codec_type === 'audio' && !result.audio) {
                         result.audio = s.codec_name;
                         if (Number.isFinite(s.channels)) result.audioChannels = s.channels;
@@ -281,11 +281,10 @@ function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}
             '-b:a', channels > 2 ? '384k' : '192k', '-af', 'aresample=async=1', '-bsf:a', AUDIO_TIMELINE);
     } else if (stereo) {
         // #514: browsers have no Dolby decoder and drop the track silently. The same sound again as AAC stereo, after the
-        // Dolby one and both enabled: a browser skips the first and plays the second (measured, Edge 159). Never published
-        // without shareFs.labelSound (makeMp4), which needs the title's room: Apple would play both at once.
+        // Dolby one. Never published without shareFs.hideStereo (makeMp4): Apple would play both at once.
         args.push('-map', '0:a:0?', '-c:a:1', 'aac', '-profile:a:1', 'aac_low', '-ar:a:1', '48000', '-ac:a:1', '2', '-b:a:1', '192k',
             '-filter:a:1', `${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
-            '-disposition:a:0', 'default', '-disposition:a:1', 'default', '-metadata:s:a:0', `title=${'-'.repeat(24)}`);
+            '-disposition:a:0', 'default', '-disposition:a:1', 'default');
     }
 
     // -f is explicit because the output is written under a temporary name.
@@ -368,7 +367,7 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
 
 /**
  * A finished recording's MP4 at `partial`, checked by the caller before it is published. #514: a Dolby one gets its stereo track too (`stereo`: the first try), and when that
- * cannot be made or labelled, the MP4 is made again without it: the web's sound never costs the recording.
+ * cannot be made or hidden, the MP4 is made again without it: the web's sound never costs the recording.
  */
 async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, signal, io }: Signal & { stereo: boolean; io: FileIo }): Promise<FfmpegResult> {
     const opts = { watchFile: partial, signal: signal ?? null, sizeOf: io.sizeOf };
@@ -378,8 +377,8 @@ async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo,
         if (signal?.aborted || made.tail.some(line => /did not grow/i.test(line))) return made;
         let why = made.tail.slice(-1)[0] || `ffmpeg exited with code ${made.code}`;
         if (made.code === 0) {
-            try { await io.labelSound(partial); return made; } catch (err) {
-                if (unresponsive(err)) throw Object.assign(err as ShareError, { labelling: true });
+            try { await io.hideStereo(partial); return made; } catch (err) {
+                if (unresponsive(err)) throw Object.assign(err as ShareError, { hidingStereo: true });
                 why = (err as Error).message;
             }
         }
@@ -391,17 +390,17 @@ async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo,
 // The external processes behind native playback, behind one object so tests can
 // stand in for ffmpeg/ffprobe.
 /**
- * 0203: how many errors decoding a file's first audio track (#514: `all`, every one) produces (ffmpeg -v error, one
+ * 0203: how many errors decoding a file's first audio track produces (ffmpeg -v error, one
  * line each), or null when it could not be run. Reads the whole file, so it runs once per
  * preparation; audio only, which is cheap to decode. Stopped, as null, when it gets no further for
  * `limits.decodeStallMs` (a share that hangs): a queue waiting on it would otherwise never go on.
  */
-function countAudioDecodeErrors(file: string, { signal = null, all = false }: Signal & { all?: boolean } = {}): Promise<number | null> {
+function countAudioDecodeErrors(file: string, { signal = null }: Signal = {}): Promise<number | null> {
     return new Promise((resolve) => {
         if (signal && signal.aborted) return resolve(null);
         let proc: ChildProcessWithoutNullStreams;
         try {
-            proc = spawn(tools.ffmpegPath, ['-nostdin', '-v', 'error', '-progress', 'pipe:1', '-i', file, '-map', all ? '0:a' : '0:a:0', '-f', 'null', '-']);
+            proc = spawn(tools.ffmpegPath, ['-nostdin', '-v', 'error', '-progress', 'pipe:1', '-i', file, '-map', '0:a:0', '-f', 'null', '-']);
         } catch (e) {
             return resolve(null);
         }
@@ -526,14 +525,12 @@ async function pollNativePlayback(rec: RecordingRow): Promise<NativeState> {
     return { state: 'idle' };
 }
 
-/**
- * #514: the codecs of the sound tracks in the file this recording plays from, for a client that must know whether it can
- * play any of them (a browser drops a Dolby track without an error). Read each time: a file can be replaced at its name. null when it cannot be told: never a reason not to play.
- */
-async function playableSound(rec: RecordingRow): Promise<string[] | null> {
-    const file = await readyNativePlaybackPath(rec).catch(() => null) || nativePlaybackTargetPath(rec.file_path);
-    const { audio, audioTracks } = await nativeTools.codecs(file);
-    return audioTracks || (audio ? [audio] : null);
+/** #514: the sound of the MP4 this recording plays from (null when it cannot be read): its tracks, and a hidden stereo copy. */
+async function playableSound(rec: RecordingRow): Promise<Sound | null> {
+    try {
+        const file = await readyNativePlaybackPath(rec) || nativePlaybackTargetPath(rec.file_path);
+        return await ioFor(file).soundOf(file);
+    } catch (e) { return null; }
 }
 
 /**
@@ -678,7 +675,7 @@ async function checkPrepared(original: string, prepared: string, { signal = null
     // passed recording #5 (4 Oct) whose copied HE-AAC audio failed from ~3 minutes on, and
     // its .mkv was deleted. Relative, because broadcast audio has the odd glitch of its own.
     if (outCodecs.audio) {
-        const [srcErrors, outErrors] = await Promise.all([nativeTools.audioErrors(original, opts), nativeTools.audioErrors(prepared, { ...opts, all: true })]);
+        const [srcErrors, outErrors] = await Promise.all([nativeTools.audioErrors(original, opts), nativeTools.audioErrors(prepared, opts)]);
         if (outErrors === null || srcErrors === null) {
             return { ok: true, keepOriginal: true, reason: 'the audio could not be decode-checked' };
         }

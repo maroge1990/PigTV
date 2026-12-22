@@ -20,6 +20,7 @@ export const EXCLUDED_ROUTES = new Set([
     '/api/transcode/:sessionId/:segment',
     '/api/recordings/:id/stream',
     '/api/recordings/:id/media.mp4',
+    '/api/recordings/:id/stereo.mp4',
     '/api/recordings/:id/download',
     '/api/recordings/:id/live/master.m3u8',
     '/api/recordings/:id/live/stream.m3u8',

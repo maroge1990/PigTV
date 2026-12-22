@@ -30,8 +30,9 @@ const unresponsive = () => Object.assign(new Error('The recordings folder is not
  * Bytes `start`..`end` (inclusive) of `file` to `res`, whose status and headers the caller has set. Resolves once the
  * response has them all or was closed by the client (a seek); rejects, with nothing sent, when the child cannot read the
  * file (or SHARE_UNRESPONSIVE when the share gave nothing before the stall time), so the caller answers as before.
+ * `edit` is given each chunk in order and returns what is sent for it, the same length.
  */
-function pipeRange(file: string, start: number, end: number, res: Response, identity: string | null = ''): Promise<void> {
+function pipeRange(file: string, start: number, end: number, res: Response, identity: string | null = '', edit: ((chunk: Buffer) => Buffer) | null = null): Promise<void> {
     return new Promise((resolve, reject) => {
         const expected = end - start + 1;
         // The client went while the server was still looking (Codex round 8 of #374): no reader is started for nobody.
@@ -79,7 +80,7 @@ function pipeRange(file: string, start: number, end: number, res: Response, iden
             if (done) return;
             got += chunk.length;
             if (res.destroyed || res.closed) return finish(); // the client went: the reader stops, its slot is freed
-            if (res.write(chunk)) { arm(); return; }
+            if (res.write(edit ? edit(chunk) : chunk)) { arm(); return; }
             clearTimeout(timer!); // the client is slow to read, not the share
             child.stdout.pause();
         });

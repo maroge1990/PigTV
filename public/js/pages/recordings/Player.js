@@ -69,15 +69,19 @@ Object.assign(RecordingsPage.prototype, {
     },
 
     /**
-     * #514: a browser drops a sound track it cannot decode without an error. When it can play none of the file's
-     * (`codecs`, from /playback; absent = unknown, nothing is said), say so instead of playing silently.
+     * #514: true when every sound track (`codecs`, the server's audioCodecs) is Dolby and this browser has no decoder for it (only
+     * Safari has): the element then plays the picture without a sound or an error. False when the tracks are not known.
      */
-    soundNote(overlay, video, codecs) {
+    dolbyOnly(video, codecs) {
+        const types = { ac3: 'ac-3', eac3: 'ec-3' }; // anything else plays in every browser
+        return Array.isArray(codecs) && codecs.length > 0
+            && codecs.every(c => types[c] && !video.canPlayType(`audio/mp4; codecs="${types[c]}"`));
+    },
+
+    /** Says in the player why a recording has no sound here. */
+    soundNote(overlay, silent) {
         const note = overlay.querySelector('.recording-sound-note');
         if (!note) return;
-        const types = { ac3: 'ac-3', eac3: 'ec-3' }; // anything else plays in every browser
-        const silent = Array.isArray(codecs) && codecs.length > 0
-            && codecs.every(c => types[c] && !video.canPlayType(`audio/mp4; codecs="${types[c]}"`));
         note.hidden = !silent;
         note.textContent = silent ? 'No sound here: this recording has only Dolby sound, which this browser can’t play. It has sound in the PigTV app.' : '';
     },
@@ -100,9 +104,11 @@ Object.assign(RecordingsPage.prototype, {
         if (!target || this._playerOverlay !== overlay) return; // closed meanwhile
 
         const video = overlay.querySelector('video');
-        const url = API.withStreamToken(target.url);
+        // #514: the stereo version where the browser cannot play the Dolby sound
+        const silent = this.dolbyOnly(video, target.audioCodecs);
+        const url = API.withStreamToken(silent && target.stereoUrl || target.url);
         const hlsUrl = target.container === 'hls';
-        this.soundNote(overlay, video, target.audioCodecs);
+        this.soundNote(overlay, silent && !target.stereoUrl);
         const onFatal = () => { if (this._playerOverlay === overlay) { this.teardownMedia(overlay); fail('This recording stopped playing.'); } };
 
         if (hlsUrl && window.Hls && window.Hls.isSupported()) {
@@ -275,7 +281,7 @@ Object.assign(RecordingsPage.prototype, {
             }
             if (this._playerOverlay !== overlay) return null;
             // #335: `live` while the answer is the /watch of a recording still being made
-            if (answer && answer.url) return { url: answer.url, container: answer.container, live: useWatch && answer.recording !== false, audioCodecs: answer.audioCodecs };
+            if (answer && answer.url) return { url: answer.url, container: answer.container, live: useWatch && answer.recording !== false, audioCodecs: answer.audioCodecs, stereoUrl: answer.stereoUrl };
             if (!answer || answer.status !== 'preparing') throw new Error('The server did not say how to play this recording');
             const delay = Math.min(10, Math.max(1, Number(answer.retryAfterSec) || 3)) * 1000;
             waited += delay;

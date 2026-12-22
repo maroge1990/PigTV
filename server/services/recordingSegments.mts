@@ -413,7 +413,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
             return { target: published, size, keep };
         } catch (err) {
             // A stall keeps it (taken back by the next attempt); any other failure removes it before the writer ends.
-            if ((err as ShareError).labelling) goesOnceSettled(partial, err as ShareError, until);
+            if ((err as ShareError).hidingStereo) goesOnceSettled(partial, err as ShareError, until);
             else if (!(err as ShareError).keepPartial && !unresponsive(err)) await removeMade(partial);
             throw err;
         }

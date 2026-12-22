@@ -1,3 +1,4 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -96,18 +97,20 @@ test('without ?async the request still waits for the remux and answers 200 - exi
     assert.equal(calls.ffmpeg, 1);
 });
 
-test('#514: ?audio=1 adds the sound tracks of the file that plays; without it, and when they cannot be read, the answer is as before', async () => {
-    const r = makeRecording();
-    engine._nativeTools.codecs = async (file) => (file.endsWith('.mp4') ? { video: 'h264', audio: 'eac3', audioTracks: ['eac3', 'aac'] } : { video: 'h264', audio: 'eac3', audioTracks: ['eac3'] });
-    assert.deepEqual((await get(`/api/recordings/${r.id}/playback?async=1&audio=1`)).body.audioCodecs, ['eac3', 'aac']);
-    assert.equal('audioCodecs' in (await get(`/api/recordings/${r.id}/playback?async=1`)).body, false);
-    engine._nativeTools.codecs = async () => ({ video: 'h264', audio: 'eac3', audioTracks: ['eac3'] }); // replaced at the same name
-    assert.deepEqual((await get(`/api/recordings/${r.id}/playback?async=1&audio=1`)).body.audioCodecs, ['eac3']);
-    const other = makeRecording();
-    engine._nativeTools.codecs = async () => ({ video: null, audio: null });
-    const res = await get(`/api/recordings/${other.id}/playback?async=1&audio=1`);
-    assert.equal(res.status, 200);
-    assert.equal('audioCodecs' in res.body, false);
+test('#514: ?audio=1 adds the sound of the file that plays; without it, and when it cannot be read, the answer is as before', async () => {
+    const shareFs = load('services/shareFs.mts'), real = shareFs.soundOf;
+    let sound = async () => ({ codecs: ['eac3'], stereo: { dolbyAt: 1, stereoAt: 2 } });
+    replaceExport(shareFs, 'soundOf', (f) => { assert.match(f, /\.mp4$/); return sound(); });
+    try {
+        const r = makeRecording(), plain = { url: `/api/recordings/${r.id}/media.mp4`, container: 'mp4', durationSec: 3600 };
+        const ask = async (q) => (await get(`/api/recordings/${r.id}/playback?async=1${q}`)).body;
+        assert.deepEqual(await ask('&audio=1'), { ...plain, audioCodecs: ['eac3'], stereoUrl: `/api/recordings/${r.id}/stereo.mp4` });
+        assert.deepEqual(await ask(''), plain);
+        sound = async () => ({ codecs: ['eac3'], stereo: null });
+        assert.deepEqual(await ask('&audio=1'), { ...plain, audioCodecs: ['eac3'] });
+        sound = async () => { throw Object.assign(new Error('hung'), { code: 'SHARE_UNRESPONSIVE' }); };
+        assert.deepEqual(await ask('&audio=1'), plain);
+    } finally { replaceExport(shareFs, 'soundOf', real); }
 });
 
 test('?async=1 on a recording that is quick to prepare answers 200 straight away', async () => {
