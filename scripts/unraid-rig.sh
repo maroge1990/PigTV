@@ -193,13 +193,15 @@ cmd_up() {
     say "staging server on $LAN_IP:$PORT ($rev)"
     rsh "set -e; mkdir -p '$ROOT/staging/data' '$ROOT/staging/recordings'
          chown $RUNTIME_UID '$ROOT/staging/data' '$ROOT/staging/recordings'
+         # The entry file of the mounted server/, not the image's command: index.js up to 4.4.0, index.mts after it.
+         entry=server/index.mts; [ -e '$SRC/server/index.mts' ] || entry=server/index.js
          docker run -d --name $STAGING ${CAPS[*]} --cpus 3 --memory 4g -p $PORT:3000 \
            -e TZ=$TZ_RIG -e PUID=99 -e PGID=100 -e NODE_ENV=production $STAGING_NET -e PIGTV_SPORT_FIXTURES=$FIXTURES \
            -e PIGTV_COMMIT='rig-$rev' -e PIGTV_BUILT_AT=\$(date -u +%FT%TZ) \
            -v '$SRC/server':/app/server:ro -v '$SRC/public':/app/public:ro \
            -v '$SRC/scripts':/app/scripts:ro -v '$SRC/docker':/app/docker:ro \
            -v '$ROOT/staging/data':/app/data -v '$ROOT/staging/recordings':/app/recordings \
-           --tmpfs /app/transcode-cache:size=1g,uid=99,gid=100 '$IMAGE' >/dev/null
+           --tmpfs /app/transcode-cache:size=1g,uid=99,gid=100 '$IMAGE' node \$entry >/dev/null
          if ! docker run --rm --pull never --entrypoint cat '$IMAGE' /app/package-lock.json | cmp -s - '$SRC/package-lock.json'; then
            echo '   WARNING: package-lock.json differs from the image: staging runs the image node_modules'
          fi"

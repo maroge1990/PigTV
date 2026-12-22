@@ -1,5 +1,6 @@
 // The order of these first imports is the start: the environment, the crash log, the check of the database's age, then the
-// database. Each runs before the next one is loaded.
+// database. Each runs before the next one does. Node reads every import below first, so a file that is missing or
+// does not parse ends the start with Node's own message, before the crash log is there.
 import 'dotenv/config';
 import './start/crashGuard.mts';
 import './start/databaseGuard.mts';

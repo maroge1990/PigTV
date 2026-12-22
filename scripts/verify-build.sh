@@ -725,7 +725,7 @@ else
 fi
 
 echo "=== 0076: inert files removed (review P2-1, batch a) ==="
-for f in server/routes/users.js server/services/m3uXtreamAdapter.js server/plugins/hello.js; do
+for f in server/routes/users.{js,mts} server/services/m3uXtreamAdapter.{js,mts} server/plugins/hello.{js,mts}; do
   if [ -e "$f" ]; then echo "  ✗ MISSING: $f should have been deleted"; FAIL=1; else echo "  ✓ $f is gone"; fi
 done
 # Nothing may still load them (a require of a deleted file is a startup crash).
@@ -948,16 +948,17 @@ import os, re, sys
 # Presence can be grepped; absence has to be checked. Any of these back means a
 # second delivery path is back.
 bad = []
-if os.path.exists('server/routes/remux.js'):
-    bad.append('server/routes/remux.js exists')
+for gone in ('server/routes/remux.js', 'server/routes/remux.mts'):
+    if os.path.exists(gone):
+        bad.append(f'{gone} exists')
 for root, _, files in os.walk('server'):
     for f in files:
-        if not f.endswith('.js'):
+        if not f.endswith(('.js', '.mts')):
             continue
         path = os.path.join(root, f)
         src = open(path, encoding='utf-8').read()
         code = '\n'.join(l for l in src.split('\n') if not l.strip().startswith(('//', '*', '/*')))
-        if re.search(r"require\([^)]*routes/remux|require\('\./remux'\)", code):
+        if re.search(r"(require\(|from |import )[^;\n]*/remux(\.\w+)?['\"]", code):
             bad.append(f'{path} requires the remux route')
         if "'/api/remux" in code or '`/api/remux' in code:
             bad.append(f'{path} builds an /api/remux URL')
@@ -1033,10 +1034,10 @@ awk '/^router.use\(requireAdmin\);/{a=NR} /router.get\(.\/:id\/catalogue./{c=NR}
 
 echo "=== 0122: the fork's leftovers removed (W2.1) ==="
 for f in public/js/pages/MoviesPage.js public/js/pages/SeriesPage.js public/js/pages/WatchPage.js \
-         server/services/cache.js server/plugins server/routes/history.js server/routes/probe.js server/routes/subtitle.js; do
+         server/services/cache.{js,mts} server/plugins server/routes/history.{js,mts} server/routes/probe.{js,mts} server/routes/subtitle.{js,mts}; do
   if [ -e "$f" ]; then echo "  ✗ MISSING: $f should have been deleted"; FAIL=1; else echo "  ✓ $f is gone"; fi
 done
-if grep -rn "services/cache'\|routes/history'\|routes/probe'\|routes/subtitle'\|MoviesPage\|SeriesPage\|WatchPage" server public scripts --include=*.js --include=*.mts --include=*.ts --include=*.cts --include=*.html | grep -q .; then
+if grep -rnE "(services/cache|routes/history|routes/probe|routes/subtitle)(\.\w+)?'|MoviesPage|SeriesPage|WatchPage" server public scripts --include=*.js --include=*.mts --include=*.ts --include=*.cts --include=*.html | grep -q .; then
   echo "  ✗ MISSING: something still loads a deleted file"; FAIL=1
 else
   echo "  ✓ nothing loads them"
