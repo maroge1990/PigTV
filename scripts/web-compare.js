@@ -104,7 +104,7 @@ class Front {
         const app = express();
         app.use((req, res, next) => (req.url.startsWith('/api/') ? this.api(req, res) : next()));
         // as server/index.js serves public/
-        app.use((req, res, next) => express.static(this.dir, { setHeaders: (r, file) => { if (file.endsWith('.html')) r.set('Cache-Control', 'no-cache'); } })(req, res, next));
+        app.use((req, res, next) => express.static(this.dir, { setHeaders: (r, file) => { if (file.endsWith('.html')) r.set('Cache-Control', 'no-cache'); else if (this.held && req.query.v) r.set('Cache-Control', 'max-age=31536000'); } })(req, res, next));
         await new Promise(r => { this.http = http.createServer(app).listen(0, '127.0.0.1', r); });
         this.base = `http://127.0.0.1:${this.http.address().port}`;
     }
@@ -390,23 +390,40 @@ function presses({ only }) {
                 const tag = await el.evaluate(n => n.tagName);
                 if (tag === 'SELECT') await el.evaluate(n => { n.selectedIndex = n.options.length - 1; n.dispatchEvent(new Event('change', { bubbles: true })); });
                 else if (tag === 'TEXTAREA' || await el.evaluate(n => n.matches('input[type=text], input[type=search], input:not([type])'))) await el.evaluate(n => { n.focus(); n.value = 'fox'; n.dispatchEvent(new Event('input', { bubbles: true })); });
-                else await el.evaluate(n => { n.focus(); n.click(); });
+                else await el.evaluate(n => { n.focus(); n.click(); if (n.matches('.sport-toggle')) n.blur(); }); // that one is off while it saves: the browser takes its focus or not, by the moment
             });
         }
         for (const v of views) await v.close();
     });
 }
 
-/** A channel and a recording really played. The picture's moment differs, and the time in it: neither is compared. */
+/**
+ * A channel and a recording really played. What depends on the moment is not compared: the picture, times, ids, how near live
+ * the player stands. The reference plays once before it counts: the server knows more of a channel once it has played.
+ */
 async function play(t, { only }) {
     if (!only('play')) return;
-    const steady = look => ({ ...look, picture: undefined, asked: look.asked.filter(l => !/client-event/.test(l)), unknown: [],
-        markup: look.markup.replace(/blob:\S+?"/g, 'blob"').replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/g, '<id>').replace(/\d+:\d\d(:\d\d)?/g, '<time>').replace(/style=\\?"[^"]*(left|width)[^"]*"/g, 'style').replace(/value="[\d.]+"/g, 'value') });
+    const steady = look => ({ ...look, picture: undefined, noise: look.noise.map(l => l.replace(/\b[0-9a-f]{16}\b/g, '<session>')), asked: look.asked.filter(l => !/client-event/.test(l)), unknown: [],
+        markup: look.markup.replace(/blob:\S+?"/g, 'blob"').replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/g, '<id>').replace(/\d+:\d\d(:\d\d)?/g, '<time>').replace(/style=\\?"[^"]*(left|width)[^"]*"/g, 'style').replace(/value="[\d.]+"/g, 'value')
+            .replace(/ \| scrolled=[\d,]+>/g, '>').replace(/<button class="watch-btn( at-live)?" id="btn-go-live"[^>]*>/, '<live button>') });
+    // what a side recorded is stopped and deleted, so the next one starts from the same server
+    const tidy = async known => {
+        const server = t.fronts[0].server, rows = async () => (await server.request('GET', '/api/recordings')).body.filter(r => !known.has(r.id));
+        for (const r of await rows()) await server.request('DELETE', `/api/recordings/${r.id}`);
+        for (const r of (await server.request('GET', '/api/recordings/scheduled')).body) await server.request('DELETE', `/api/recordings/scheduled/${r.id}`);
+        for (let i = 0; i < 40 && (await server.request('GET', '/api/recordings/active')).body.length; i++) await sleep(500);
+        for (const r of await rows()) await server.request('DELETE', `/api/recordings/${r.id}`);
+    };
+    // nothing starts recording by itself meanwhile: the rule and the bookings the other parts looked at go first
+    const seeded = t.fronts[0].server;
+    for (const r of (await seeded.request('GET', '/api/recordings/rules')).body) await seeded.request('DELETE', `/api/recordings/rules/${r.id}`);
+    for (const r of (await seeded.request('GET', '/api/recordings/scheduled')).body) await seeded.request('DELETE', `/api/recordings/scheduled/${r.id}`);
+    for (let i = 0; i < 40 && (await seeded.request('GET', '/api/recordings/active')).body.length; i++) await sleep(500);
     const run = async (name, steps, size = 'wide') => {
-        const all = [];
-        for (const f of t.fronts) { // one after the other: they share the provider's connections
+        const all = [], known = new Set((await t.fronts[0].server.request('GET', '/api/recordings')).body.map(r => r.id));
+        for (const f of [t.fronts[0], ...t.fronts]) { // one after the other: they share the provider's connections
             const v = new View(f, t.browser);
-            f.epoch = Math.max(...t.fronts.map(x => x.epoch)); f.asked = []; f.unknown = [];
+            f.memory = new Memory(); f.asked = []; f.unknown = []; // each hears the server itself: what is active changes by itself here
             await v.open({ size, time: t.time, real: true });
             const looks = [];
             for (const [what, act] of steps) {
@@ -416,22 +433,23 @@ async function play(t, { only }) {
                 if (failed) look.noise.push(`failed: ${failed}`);
                 looks.push([what, look, failed]);
             }
-            await v.close(); await sleep(1500);
+            await v.close(); await tidy(known);
             all.push(looks);
         }
+        all.shift();
         all[0].forEach(([what, look, failed], i) => t.note(`${name}: ${what}`, [...t.differences([look, all[1][i][1]]), ...(failed ? [`the step did not work: ${failed}`] : [])], [look, all[1][i][1]]));
     };
     const playing = async page => page.waitForFunction(() => [...document.querySelectorAll('video')].some(v => !v.paused && v.currentTime > 0.5 && v.videoWidth), null, { timeout: 40000 });
     const move = async page => { await page.mouse.move(800, 400); await page.mouse.move(820, 420); };
     await run('play a channel', [
         ['open', (p, v) => v.go('#live')],
-        ['it plays', async p => { await press('.group-header')(p).catch(() => {}); await p.locator('.channel-item', { hasText: 'BBC ONE' }).locator('visible=true').first().click(); await playing(p); await sleep(7000); }],
+        ['it plays', async p => { await p.locator('.channel-item', { hasText: 'BBC ONE' }).locator('visible=true').first().click(); await playing(p); await sleep(7000); }],
         ['captions menu', async p => { await move(p); await p.locator('#player-captions-btn').click(); }], ['more menu', async p => { await p.locator('#btn-overflow').click(); }],
-        ['mute', async p => { await move(p); await p.locator('#btn-mute').click(); }], ['keys', async p => { for (const k of ['m', 'ArrowLeft', 'i']) await p.keyboard.press(k); }],
-        ['favourite', async p => { await move(p); await p.locator('#btn-favourite').click(); }], ['record', async p => { await move(p); await p.locator('#btn-record').click(); await sleep(500); }],
+        ['favourite, and not', async p => { for (const n of [1, 2]) { await move(p); await p.locator('#btn-favourite').click(); await sleep(300 * n); } }],
+        ['mute', async p => { await move(p); await p.locator('#btn-mute').click(); }], ['keys', async p => { for (const k of ['m', 'ArrowLeft', 'i']) await p.keyboard.press(k); await sleep(6000); }],
         ['on the Guide: the bar', async p => { await p.locator('.nav-link[data-page="guide"]').click(); }], ['back', async p => { await p.locator('.nav-link[data-page="live"]').click(); }],
         ['next channel', async p => { await p.keyboard.press('PageDown'); await sleep(1500); await playing(p); await sleep(7000); }],
-        ['stop', async p => { await move(p); await p.locator('#btn-stop').click(); await sleep(500); }]]);
+        ['record', async p => { await move(p); await p.locator('#btn-record').click(); await sleep(500); }], ['stop', async p => { await move(p); await p.locator('#btn-stop').click(); await sleep(500); }]]);
     await run('play a recording', [['open', (p, v) => v.go('#recordings')],
         ['it plays', async p => { await p.locator('#recordings-list button:has-text("Play"), #recordings-list [aria-label^="Play"]').locator('visible=true').first().click(); await playing(p); await sleep(2000); }],
         ['close', async p => { await p.keyboard.press('Escape'); await sleep(500); }]]);
@@ -446,6 +464,7 @@ async function upgrade(t, { only }) {
         const memory = ref.memory;
         const own = new Front('moving', from.dir, from.server, memory, true);
         own.epoch = Math.max(ref.epoch, cand.epoch);
+        own.held = true; // harder than the server: a file is never asked for again until its ?v= changes, as a proxy may keep it
         await own.start();
         const v = new View(own, t.browser), clean = new View(to, t.browser);
         to.epoch = own.epoch;
@@ -454,6 +473,8 @@ async function upgrade(t, { only }) {
         own.dir = to.dir; // the server now has the other version
         v.noise = []; own.asked = []; own.unknown = [];
         await clean.open({ time: t.time });
+        for (const place of ['#live', '#sports', '#recordings', '#settings/recording']) await clean.go(place); // so both pages' clocks say the same
+        clean.noise = [];
         for (const place of ['#live', '#sports', '#guide', '#recordings', '#settings/recording']) {
             const got = [], files = [];
             for (const view of [clean, v]) {
@@ -466,7 +487,8 @@ async function upgrade(t, { only }) {
                 const bodies = {};
                 for (const r of seen) { const u = new URL(r.url()); bodies[u.pathname] = await r.body().then(b => b.toString()).catch(() => null); }
                 files.push(bodies);
-                got.push({ ...await view.look({ styles: true }), unknown: [] });
+                const look = await view.look({ styles: true });
+                got.push({ ...look, asked: look.asked.filter(l => !/\/api\/logo\//.test(l)), unknown: [] }); // a logo already held is not asked for
             }
             const stale = Object.entries(files[1]).filter(([f, text]) => text !== null && text !== fs.readFileSync(path.join(to.dir, f), 'utf8')).map(([f]) => `an old copy of ${f} ran`);
             t.note(`upgrade, ${name}: ${place}`, [...t.differences(got), ...stale], got);
