@@ -18,3 +18,4 @@ ITEM_K.update({('DetailComponents','GuideProgramme','timeRange'):'PigBase',('Rec
 CUTS.clear()
 ITEM_K[('AppPresenter','View','appPopUpsOver')]='PigState'; ITEM_K[('AppPresenter','AppPopUpPages','install')]='PigKit'
 for n in('AppPopUpLayer','AppPopUpPages','UndoToast'): ITEM[('AppPresenter',n)]='PigState'
+ITEM_K[('BrowseModel','RecordingRuleOwner','changeRuleAnswering')]='SportCore'  # the defaults beside their protocol (Codex 6)

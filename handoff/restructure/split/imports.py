@@ -54,7 +54,7 @@ def qualify(s):
     out=[]
     for l in s.split('\n'):
         r=''
-        for m in re.finditer(r'"(?:[^"\\\\]|\\\\.)*"|//.*|[^"/]+|.',l):
+        for m in re.finditer(r'"(?:[^"\\]|\\.)*"|//.*|[^"/]+|.',l):
             x=m[0]
             if x[0]!='"' and x[:2]!='//': x=re.sub(r'(?<![.\w])Category\b(?=\W|$)','PigBase.Category',x)
             r+=x
