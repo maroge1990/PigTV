@@ -874,6 +874,12 @@ function placeGroups(words: string[]): Set<number> {
 }
 /** #377: an F1 location as samePlace compares it: folded, sponsors dropped ("qatar airways" alone is no place). */
 const f1PlaceWords = (location: string[]) => unsponsored(placeWords(location));
+/** The F1 page: `title` names a known Grand Prix place that is not the weekend's (`grandPrix`). One naming no place is not another's. */
+function f1OtherPlace(grandPrix: string | null | undefined, title: unknown): boolean {
+    const groups = (text: unknown) => placeGroups(f1PlaceWords(normText(text).split(' ')));
+    const ours = groups(grandPrix), said = groups(title);
+    return Boolean(grandPrix) && said.size > 0 && ![...said].some(g => ours.has(g));
+}
 /**
  * #377 (Codex round 11): THE session join's place test (sportsDashboard.sameGame, and the F1 season guard through
  * sportsDashboard.placeJoinTitles): both sides name a place once cleaned (F1: sponsors dropped), and samePlace joins them.
@@ -1201,5 +1207,5 @@ export {
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,
-    f1PlaceWords, placeJoin, replayOrHighlights
+    f1PlaceWords, placeJoin, f1OtherPlace, replayOrHighlights
 };

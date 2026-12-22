@@ -331,10 +331,10 @@ per-account revision settings and revalidated actions. Required Apple gates/revi
    women's U21 or reserves title, U19 never U21, a senior game never a marked title (#319). It
    takes no city-only title and no one-team title; a start up to 90 min either side of kick-off, and abbreviations, it
    does (`test/sport-join-nickname.test.js`). Every sport page uses this join too (`sportPageLeague.channelsForGames`):
-   the NFL page passes every team it knows, so a title naming a team on a bye joins no game; F1 passes the weekend's
-   name, so another Grand Prix's session never joins, and keeps a channel only when its own airing covers the session's
-   start; Cricket passes each match's own league, so a women's match never takes the men's programme, and keeps only the
-   airings of the day it shows (the join takes a Test's every day).
+   the NFL page passes every team it knows, so a title naming a team on a bye joins no game; Cricket passes each
+   match's own league, so a women's match never takes the men's programme, adds each side's nickname where unique, and
+   keeps only the airings of the day it shows (the join takes a Test's every day). F1 has no two sides, so its page
+   matches by session name and airing time, and refuses a title naming another Grand Prix's place.
 3. Allow one game to join many broadcasts and one long cricket broadcast to cover appropriate daily sessions;
    deduplicate guide-backed and catalog-backed cards without merging unrelated doubleheaders/legs/sessions. Changes
    to guide matching must preserve existing classification tests and future league/team view behavior.
@@ -480,7 +480,7 @@ Kept 10 min within a day of a session, 1 h otherwise; a stale page is served whi
 nothing kept answers `{ available: false }`. Only ESPN's part is kept; each request attaches its own sessions'
 channels from C-I (`channelsForSessions`, the current guide in that user's order, 0342, #157; from
 `sportsEvents.leagueEvents`, which orders only F1's events around the sessions, 0345, #160): an F1 event naming the
-session and the weekend's place, whose channel's own airing covers its start. A weekend that cannot be fetched fails the refresh (0344, #161). Names drop the title sponsor (`SPONSOR_RE`).
+session (not another weekend's place), whose channel's own airing covers its start. A weekend that cannot be fetched fails the refresh (0344, #161). Names drop the title sponsor (`SPONSOR_RE`).
 
 **The five pages share one cache and one route shape (#272, 0546).** `services/sportPageCache.mts` (`createPageCache`) keeps each
 page's ESPN part: an entry is fresh for its page's TTL; a stale or missing one starts one build that concurrent requests share; a

@@ -226,6 +226,16 @@ test('a match gets no channel from a programme naming one of its teams, though t
     assert.deepEqual(await leadOf([day5('Cricket', 'Australia Live Cricket', 'one-team')]), []);
 });
 
+test('a side\'s nickname names it: both nicknames are both teams; one alone, or the other sex\'s league, is not', () => {
+    const airing = (id, league, teams) => ({ id, league, teams, aliases: teams.map(t => [t]), format: 't20', matchStart: DAY5.start, ...DAY5, inPlay: false });
+    const prog = (id, league, title) => ({ id, league, kind: 'event', title, aliases: [], ...DAY5, channels: [{ sourceId: 8, id }] });
+    const got = cricket.channelsForMatches([airing('bbl', 'BBL', ['Sydney Sixers', 'Melbourne Renegades']),
+        airing('wbbl', 'WBBL', ['Sydney Sixers Women', 'Melbourne Renegades Women'])],
+    [prog('nick', 'BBL', 'BBL: Sixers v Renegades'), prog('one', 'BBL', 'BBL: Sixers Live')]);
+    assert.deepEqual(got.get('bbl').map(c => c.id), ['nick']);
+    assert.equal(got.get('wbbl'), undefined);
+});
+
 // The route, its flag and its auth, in a sandbox (the database opens in it).
 test('GET /api/sports/pages/cricket: 401 signed out, the page signed in, /api/info advertises it', async (t) => {
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-cricket-'));

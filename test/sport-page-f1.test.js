@@ -126,6 +126,16 @@ test('a session never gets another Grand Prix\'s airing: the page passes its wee
         [['practice 1', []], ['practice 2', []], ['practice 3', []], ['qualifying', ['mexico']], ['race', []]]);
 });
 
+// Mark, 22 Dec: an event without two sides keeps matching by event: a title naming no place is this session's.
+test('a session gets an airing naming no place, or only a sponsor, and never one naming another place', () => {
+    const at = Date.parse('2026-10-31T21:00:00Z');
+    const airing = (title, id) => ({ league: 'F1', kind: 'event', title, start: at, end: at + 3600e3, channels: [{ sourceId: 1, id, name: id, start: at, end: at + 3600e3 }] });
+    const got = f1.channelsForSessions([{ id: 'qualifying', name: 'Qualifying', start: at, status: 'scheduled' }],
+        [airing('Formula 1: Qualifying', 'bare'), airing('F1 Live: Qualifying - MSC Cruises GP', 'sponsor'), airing('F1: Qualifying - Sao Paulo', 'brazil')],
+        { grandPrix: 'Mexico City Grand Prix' });
+    assert.deepEqual(got.get('qualifying').map(c => c.id), ['bare', 'sponsor']);
+});
+
 // #156: team lookups are optional; a stalled ESPN core endpoint must not hold a cold request for minutes.
 test('#156: a stalled team lookup cannot hold the first request: a bounded wait, the page without those teams', async () => {
     fakeEspn();
