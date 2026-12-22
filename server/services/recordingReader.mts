@@ -8,6 +8,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { cutting } from './recordingSendLog.mts';
 import type { ChildProcess, ChildProcessByStdio } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import type { Response } from 'express';
@@ -61,6 +62,7 @@ function pipeRange(file: string, start: number, end: number, res: Response, iden
             kill();
             if (!err) return resolve();
             if (got === 0 && !res.headersSent) return reject(err);
+            cutting(res, err);
             res.destroy(); // part of it is out: the player sees a cut connection, as on a read error before
             resolve();
         };

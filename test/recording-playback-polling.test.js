@@ -150,6 +150,20 @@ test('?async=1 on a recording that is quick to prepare answers 200 straight away
     assert.equal(calls.ffmpeg, 1);
 });
 
+test('#542: a play leaves one line, at the answer that lets it start, not one for each time a client asks again', async () => {
+    const r = makeRecording(), lines = [], log = console.log;
+    engine._nativeTools.startGraceMs = 30;
+    behaviour.delayMs = 400;
+    console.log = (...args) => { lines.push(args.join(' ')); };
+    try {
+        let asked = 0, status;
+        do { asked++; status = (await get(`/api/recordings/${r.id}/playback?async=1`)).status; await new Promise(done => setTimeout(done, 50)); } while (status === 202 && asked < 100);
+        assert.equal(status, 200);
+        assert.ok(asked > 1, 'it was asked again');
+        assert.deepEqual(lines.filter(l => /ready to play/.test(l)), [`[Recordings] #${r.id} is ready to play`]);
+    } finally { console.log = log; }
+});
+
 test('?async=1 on one that takes a while answers 202 preparing, and the client can keep asking until it is ready', async () => {
     const r = makeRecording();
     engine._nativeTools.startGraceMs = 30;
