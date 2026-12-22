@@ -395,6 +395,10 @@ input[aria-invalid] { border-color: var(--color-error); }
   padding: var(--space-xl) var(--space-lg);
 }
 
+/* #514: this browser can play none of the recording's sound tracks */
+.recording-sound-note { margin: var(--space-sm) 0 0; color: var(--media-white); }
+.recording-sound-note[hidden] { display: none; }
+
 /* #335 (D-67): Go to live on a recording still recording: the player's last control, set apart, red, its own icon;
    never shown by itself. After the jump, "Jumped to live" with Back for 8 s. */
 .recording-player-actions {

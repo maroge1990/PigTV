@@ -2174,6 +2174,13 @@ paths:
             enum:
               - "1"
           description: Answer 202 while preparing instead of waiting
+        - name: audio
+          in: query
+          schema:
+            type: string
+            enum:
+              - "1"
+          description: Add audioCodecs, the sound tracks of the file (the web app)
       responses:
         "200":
           description: OK
@@ -7063,6 +7070,11 @@ components:
           type:
             - integer
             - "null"
+        audioCodecs:
+          type: array
+          description: Only with audio=1, and only when it could be read. The codec of each sound track, in file order (ffprobe names, such as eac3, aac)
+          items:
+            type: string
       required:
         - url
     RecordingPosition:

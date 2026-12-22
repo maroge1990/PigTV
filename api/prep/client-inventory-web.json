@@ -630,7 +630,7 @@
       "method": "GET",
       "path": "/api/recordings/{p}/playback",
       "queries": [
-        "async=1"
+        "async=1&audio=1"
       ],
       "kinds": [
         "API.request"

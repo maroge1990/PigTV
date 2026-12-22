@@ -1764,7 +1764,7 @@ export { get as getFolderHealth } from './recordingFolderHealth.mts';
 // Playable files (recordingMedia.mts)
 export {
     processNativeQueue, nativeQueueStatus, ensureNativePlayback, pollNativePlayback, startNativePlayback, startNativePlaybackAndWait,
-    buildNativeRemuxArgs, probeCodecs
+    buildNativeRemuxArgs, probeCodecs, playableSound
 } from './recordingMedia.mts';
 // Test seams: stand-ins for ffmpeg/ffprobe (the same object recordingMedia uses), one job
 // each without the queues' timing, and the failover timings (0177).

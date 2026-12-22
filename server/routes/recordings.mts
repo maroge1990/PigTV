@@ -748,10 +748,13 @@ router.get('/:id/playback', async (req, res) => {
             await recordingEngine.ensureNativePlayback(rec);
         }
 
+        // #514: ?audio=1 (the web) adds the file's sound tracks. The answer without it, and its speed, are as they were.
+        const audioCodecs = req.query.audio === '1' ? await recordingEngine.playableSound(recordingsDb.getById(rec.id) || rec) : null;
         res.json({
             url: `/api/recordings/${rec.id}/media.mp4`,
             container: 'mp4',
-            durationSec: rec.duration_sec || null
+            durationSec: rec.duration_sec || null,
+            ...(audioCodecs ? { audioCodecs } : {})
         });
         // #378: the scrubbing previews, made in the background so they are usually ready by the first scrub.
         thumbs.kick(rec);

@@ -19,7 +19,7 @@ import type { FileIo, ShareError } from './shareFs.mts';
 import type { RecordingRow } from '../db/recordingsDb.mts';
 
 /** What a file holds: each track's codec name, null when it has none (or it could not be read). */
-export interface Codecs { video?: string | null; audio?: string | null; audioChannels?: number }
+export interface Codecs { video?: string | null; audio?: string | null; audioChannels?: number; /** every sound track's codec, in order (`audio` is the first) */ audioTracks?: string[] }
 interface Signal { signal?: AbortSignal | null }
 interface FfmpegOptions extends Signal { watchFile?: string | null; stallMs?: number; sizeOf?: ((file: string) => Promise<number | null>) | null }
 export interface FfmpegResult { code: number | null; tail: string[] }
@@ -196,6 +196,7 @@ function probeCodecs(filePath: string, { signal = null }: Signal = {}): Promise<
                 for (const s of Array.isArray(streams) ? streams : []) {
                     if (!s || typeof s.codec_name !== 'string') continue;
                     if (s.codec_type === 'video' && !result.video) result.video = s.codec_name;
+                    if (s.codec_type === 'audio') (result.audioTracks ??= []).push(s.codec_name);
                     if (s.codec_type === 'audio' && !result.audio) {
                         result.audio = s.codec_name;
                         if (Number.isFinite(s.channels)) result.audioChannels = s.channels;
@@ -490,6 +491,22 @@ async function pollNativePlayback(rec: RecordingRow): Promise<NativeState> {
         return { state: 'failed', reason: failure.reason };
     }
     return { state: 'idle' };
+}
+
+const soundTracks: Map<string, string[]> = new Map(); // the file served -> its sound tracks' codecs (a published file never changes)
+
+/**
+ * #514: the codecs of the sound tracks in the file this recording plays from, for a client that must know whether it can
+ * play any of them (a browser drops a Dolby track without an error). null when it cannot be told: never a reason not to play.
+ */
+async function playableSound(rec: RecordingRow): Promise<string[] | null> {
+    const file = await readyNativePlaybackPath(rec).catch(() => null) || nativePlaybackTargetPath(rec.file_path);
+    const known = soundTracks.get(file);
+    if (known) return known;
+    const { audio, audioTracks } = await nativeTools.codecs(file);
+    const found = audioTracks || (audio ? [audio] : null);
+    if (found) soundTracks.set(file, found);
+    return found;
 }
 
 /**
@@ -824,5 +841,5 @@ export {
     tools, limits, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, preparedTargetPath, probeCodecs,
     probeDuration, buildNativeRemuxArgs, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
     pollNativePlayback, startNativePlayback, startNativePlaybackAndWait, prepareRecording, processNativeQueue, nativeQueueStatus,
-    checkPrepared, NATIVE_VERSION, _setPrepareQueue
+    playableSound, checkPrepared, NATIVE_VERSION, _setPrepareQueue
 };

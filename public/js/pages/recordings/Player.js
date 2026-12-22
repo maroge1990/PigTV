@@ -24,6 +24,7 @@ Object.assign(RecordingsPage.prototype, {
                 <video controls></video>
                 <div class="recording-player-status" hidden></div>
                 <div class="ad-markers" aria-hidden="true"></div>
+                <p class="recording-sound-note" role="status" hidden></p>
                 <button class="skip-ad-btn" hidden>Skip ad</button>
                 <div class="recording-player-actions">
                     <div class="go-live-note" role="status" hidden><span class="go-live-note-text">Jumped to live</span><button type="button" class="btn btn-secondary btn-sm go-live-back"></button></div>
@@ -67,6 +68,20 @@ Object.assign(RecordingsPage.prototype, {
         else area.innerHTML = '';
     },
 
+    /**
+     * #514: a browser drops a sound track it cannot decode without an error. When it can play none of the file's
+     * (`codecs`, from /playback; absent = unknown, nothing is said), say so instead of playing silently.
+     */
+    soundNote(overlay, video, codecs) {
+        const note = overlay.querySelector('.recording-sound-note');
+        if (!note) return;
+        const types = { ac3: 'ac-3', eac3: 'ec-3' }; // anything else plays in every browser
+        const silent = Array.isArray(codecs) && codecs.length > 0
+            && codecs.every(c => types[c] && !video.canPlayType(`audio/mp4; codecs="${types[c]}"`));
+        note.hidden = !silent;
+        note.textContent = silent ? 'No sound here: this recording has only Dolby sound, which this browser can’t play. It has sound in the PigTV app.' : '';
+    },
+
     /** Resolve, then play; any failure is shown with Try again, which starts this again. */
     async startPlayback(overlay, id, { watch, resumeAt, noLive = false }) {
         const retry = () => this.startPlayback(overlay, id, { watch, resumeAt, noLive });
@@ -87,6 +102,7 @@ Object.assign(RecordingsPage.prototype, {
         const video = overlay.querySelector('video');
         const url = API.withStreamToken(target.url);
         const hlsUrl = target.container === 'hls';
+        this.soundNote(overlay, video, target.audioCodecs);
         const onFatal = () => { if (this._playerOverlay === overlay) { this.teardownMedia(overlay); fail('This recording stopped playing.'); } };
 
         if (hlsUrl && window.Hls && window.Hls.isSupported()) {
@@ -97,6 +113,13 @@ Object.assign(RecordingsPage.prototype, {
             let recovered = false;
             hls.on(window.Hls.Events.ERROR, (event, data) => {
                 if (!data || !data.fatal) return;
+                // #514: the browser has no decoder for the sound (Dolby, copied as it is recorded): hls.js cannot play any of it.
+                if (/^(bufferAddCodecError|bufferIncompatibleCodecsError|manifestIncompatibleCodecsError)$/.test(data.details)) {
+                    if (this._playerOverlay !== overlay) return;
+                    this.teardownMedia(overlay);
+                    this.playerStatus(overlay, 'error', { title: 'This browser can’t play this recording yet.', detail: 'Its Dolby sound can’t be played here while it records. Try again when it has finished, or watch it in the PigTV app.' }, { label: 'Try again', run: retry });
+                    return;
+                }
                 if (!recovered && window.Hls.ErrorTypes && data.type === window.Hls.ErrorTypes.MEDIA_ERROR) { recovered = true; hls.recoverMediaError(); return; }
                 console.error('Recording HLS error:', data.details);
                 onFatal();
@@ -248,7 +271,7 @@ Object.assign(RecordingsPage.prototype, {
             }
             if (this._playerOverlay !== overlay) return null;
             // #335: `live` while the answer is the /watch of a recording still being made
-            if (answer && answer.url) return { url: answer.url, container: answer.container, live: useWatch && answer.recording !== false };
+            if (answer && answer.url) return { url: answer.url, container: answer.container, live: useWatch && answer.recording !== false, audioCodecs: answer.audioCodecs };
             if (!answer || answer.status !== 'preparing') throw new Error('The server did not say how to play this recording');
             const delay = Math.min(10, Math.max(1, Number(answer.retryAfterSec) || 3)) * 1000;
             waited += delay;

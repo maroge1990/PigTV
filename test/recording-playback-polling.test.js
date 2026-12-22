@@ -96,6 +96,18 @@ test('without ?async the request still waits for the remux and answers 200 - exi
     assert.equal(calls.ffmpeg, 1);
 });
 
+test('#514: ?audio=1 adds the sound tracks of the file that plays; without it, and when they cannot be read, the answer is as before', async () => {
+    const r = makeRecording();
+    engine._nativeTools.codecs = async (file) => (file.endsWith('.mp4') ? { video: 'h264', audio: 'eac3', audioTracks: ['eac3', 'aac'] } : { video: 'h264', audio: 'eac3', audioTracks: ['eac3'] });
+    assert.deepEqual((await get(`/api/recordings/${r.id}/playback?async=1&audio=1`)).body.audioCodecs, ['eac3', 'aac']);
+    assert.equal('audioCodecs' in (await get(`/api/recordings/${r.id}/playback?async=1`)).body, false);
+    const other = makeRecording();
+    engine._nativeTools.codecs = async () => ({ video: null, audio: null });
+    const res = await get(`/api/recordings/${other.id}/playback?async=1&audio=1`);
+    assert.equal(res.status, 200);
+    assert.equal('audioCodecs' in res.body, false);
+});
+
 test('?async=1 on a recording that is quick to prepare answers 200 straight away', async () => {
     const r = makeRecording();
     const res = await get(`/api/recordings/${r.id}/playback?async=1`);

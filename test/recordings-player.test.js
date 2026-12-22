@@ -199,7 +199,7 @@ test('#62: asking to watch keeps asking while the first piece is made, and plays
         return json(playbackAnswer);
     });
     await t.page.play(7, { watch: true });
-    assert.deepEqual(t.requests, ['/api/recordings/7/watch', '/api/recordings/7/watch', '/api/recordings/7/playback?async=1']);
+    assert.deepEqual(t.requests, ['/api/recordings/7/watch', '/api/recordings/7/watch', '/api/recordings/7/playback?async=1&audio=1']);
     assert.deepEqual(t.delays, [2000]);
     assert.equal(t.video().src, '/api/recordings/7/media.mp4?token=tok');
 });
@@ -248,4 +248,46 @@ test('#62: the card says when a search is waiting, and when this image has no de
     const none = t.page.tileHtml({ id: 3, title: 'News', status: 'completed', ad_detect_status: 'unavailable', ad_detect_error: 'Comskip is not installed in this image' }, null);
     assert.match(none, /Break detection unavailable/);
     assert.match(none, /Comskip is not installed/);
+});
+
+test('#514: a recording whose only sound is Dolby says so in a browser that cannot play it, and is quiet otherwise', async () => {
+    const shown = async (audioCodecs, canPlayDolby = false) => {
+        const t = make(() => json({ ...playbackAnswer, audioCodecs }));
+        const note = el({ hidden: true });
+        const makeOverlay = t.context.document.createElement;
+        t.context.document.createElement = () => {
+            const overlay = makeOverlay();
+            overlay.parts['.recording-sound-note'] = note;
+            overlay.parts.video.canPlayType = (type) => (canPlayDolby && /ec-3|ac-3/.test(type) ? 'probably' : '');
+            return overlay;
+        };
+        t.page.play(7);
+        await settle();
+        assert.equal(t.video().src.startsWith('/api/recordings/7/media.mp4'), true, 'it plays either way');
+        assert.ok(t.requests.some(u => u.includes('/playback?async=1&audio=1')), 'the web asks for the sound tracks');
+        return note.hidden ? null : note.textContent;
+    };
+    assert.match(await shown(['eac3']), /only Dolby sound/);
+    assert.match(await shown(['ac3']), /only Dolby sound/);
+    assert.equal(await shown(['eac3', 'aac']), null, 'the stereo track plays');
+    assert.equal(await shown(['aac']), null);
+    assert.equal(await shown(['eac3'], true), null, 'Safari plays Dolby');
+    assert.equal(await shown(undefined), null, 'unknown: nothing is said');
+});
+
+test('#514: watching a recording in progress whose Dolby sound the browser cannot decode says why, not "stopped playing"', async () => {
+    const handlers = {};
+    class Hls {
+        static isSupported() { return true; }
+        static Events = { ERROR: 'error', LEVEL_UPDATED: 'level' };
+        static ErrorTypes = { MEDIA_ERROR: 'mediaError' };
+        on(e, fn) { handlers[e] = fn; }
+        loadSource() {} attachMedia() {} recoverMediaError() { this.recovered = true; } destroy() {}
+    }
+    const t = make(() => json({ url: '/api/recordings/7/live/master.m3u8', container: 'hls', recording: true }), { hls: Hls, holdClock: true });
+    t.page.play(7, { watch: true });
+    await settle();
+    handlers.error({}, { fatal: true, type: 'mediaError', details: 'bufferAddCodecError' }); // as Edge 159 reports it
+    assert.match(t.status().innerHTML, /Dolby sound/);
+    assert.doesNotMatch(t.status().innerHTML, /stopped playing/);
 });

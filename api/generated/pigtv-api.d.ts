@@ -2752,6 +2752,8 @@ export interface components {
             url: string;
             container?: string;
             durationSec?: number | null;
+            /** @description Only with audio=1, and only when it could be read. The codec of each sound track, in file order (ffprobe names, such as eac3, aac) */
+            audioCodecs?: string[];
         };
         /** @description position_sec may be fractional (stored as REAL) */
         RecordingPosition: {
@@ -5441,6 +5443,8 @@ export interface operations {
             query?: {
                 /** @description Answer 202 while preparing instead of waiting */
                 async?: "1";
+                /** @description Add audioCodecs, the sound tracks of the file (the web app) */
+                audio?: "1";
             };
             header?: never;
             path: {
