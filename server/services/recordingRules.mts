@@ -70,7 +70,8 @@ interface AiringCandidate { identity: string; title: string; titles?: (string | 
 /** The columns SCHEDULE_COLUMNS reads (a whole row where the schedule was read by its id). */
 type OldSchedule = Pick<ScheduledRow, 'id' | 'source_id' | 'channel_item_id' | 'channel_stable_id' | 'title' | 'program_start' | 'program_end' | 'status' | 'rule_id' | 'sport_game_id'>
     & { cancelling?: number | null };
-interface Pairing { pairs: Map<AiringCandidate, OldSchedule>; declined: Map<AiringCandidate, Set<number>> }
+/** `replaces`: a game's own booking on the channel it was on before, whose place the new one takes (scheduleFromProgram). */
+interface Pairing { pairs: Map<AiringCandidate, OldSchedule>; declined: Map<AiringCandidate, Set<number>>; replaces?: Map<AiringCandidate, number> }
 interface PairOptions { horizonMs: number; maxMoveMs?: number; sameGroup?: (c: AiringCandidate, o: OldSchedule) => boolean; reserved?: Set<number> }
 interface PairOption { c: AiringCandidate; o: OldSchedule; gap: number }
 interface Episodes { resolved: Map<AiringCandidate, OldSchedule>; taken: Set<number>; ownerOf: Map<number, string>; namedBy: Map<number, Set<string>> }
@@ -866,28 +867,24 @@ const priorHits = (): PriorHit => db().prepare<[number, string], { schedule_id: 
 /**
  * 0416 (0415 Codex round 1, high): a team rule's game is its schedule by the game's identity alone (the hit), never by
  * title (two leagues' "Collingwood v Carlton" are two games): the schedule its hit names is the game's, cancelled by the
- * viewer or not; moved with the game when it is pending on the same channel, else (a different channel) cancelled and
- * made again. -> { pairs: Map(candidate -> schedule), declined: Map(candidate -> Set(schedule id)) } as pairInstances.
+ * viewer or not; moved with the game when it is pending on the same channel, else (a different channel) made again there
+ * in its place (`replaces`). -> { pairs: Map(candidate -> schedule), declined: Map(candidate -> Set(schedule id)) } as pairInstances.
  */
 async function pairGames(rule: Rule, candidates: AiringCandidate[], priorHit: PriorHit): Promise<Pairing> {
-    const pairs: Pairing['pairs'] = new Map(), declined: Pairing['declined'] = new Map();
+    const pairs: Pairing['pairs'] = new Map(), declined: Pairing['declined'] = new Map(), replaces = new Map<AiringCandidate, number>();
     for (const c of candidates) {
         const prior = priorHit.get(rule.id, c.identity);
         const s = prior && scheduledDb.getById(prior.schedule_id);
         if (!s || providerOff(c.sourceId)) continue; // its new channel's provider disabled since this pass read it: nothing to move to
         if (['scheduled', 'waiting'].includes(s.status) && s.rule_id === rule.id && !sameChannel(c, s) && !providerOff(s.source_id)) {
-            // #377: made again below, or by a later pass should the game be called off before that: no viewer cancelled it, so
-            // every rule's hit on it goes with it, in one transaction (a team rule may share a one-game rule's booking)
-            if (engine.cancelOffBooking(s.id, rule.id, 'game moved to another channel')) {
-                declined.set(c, new Set([s.id]));
-                continue;
-            }
-            pairs.set(c, scheduledDb.getById(s.id) || s); // started or being cancelled since it was read: left as it is
+            // #377: no viewer cancelled it, so every rule's hit on it goes with it (a team rule may share a one-game rule's booking)
+            declined.set(c, new Set([s.id]));
+            replaces.set(c, s.id);
             continue;
         }
         pairs.set(c, s);
     }
-    return { pairs, declined };
+    return { pairs, declined, replaces };
 }
 
 /**
@@ -902,7 +899,7 @@ async function pairSport(rule: Rule, candidates: AiringCandidate[], now: number,
         .filter(h => ahead.has(h.identity)); // a game no longer among them (its new id, fixtures off) leaves its booking to the listing
     const rest = candidates.filter(c => !(c.gameId && priorHit.get(rule.id, c.identity)));
     const events = pairEvents(rest, now, new Set(named.map(h => h.schedule_id)));
-    return { pairs: new Map([...games.pairs, ...events.pairs]), declined: new Map([...games.declined, ...events.declined]) };
+    return { pairs: new Map([...games.pairs, ...events.pairs]), declined: new Map([...games.declined, ...events.declined]), replaces: games.replaces! };
 }
 
 /** Series: the title's airings on its channel, through the channel's guide id. */
@@ -1171,8 +1168,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
             // Episodes first (their identity), then everything else by instance (pairInstances).
             const episodes: Episodes = rule.kind === 'series' ? resolveEpisodes(rule.id, candidates, now) : { resolved: new Map(), taken: new Set(), ownerOf: new Map(), namedBy: new Map() };
             // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes
-            // no schedule from them. (1097 fix check, high) checked before pairing, which can cancel a booking to make it
-            // again on another channel; and a team rule books only from the competitions its maker follows now
+            // no schedule from them. (1097 fix check, high) checked before pairing; and a team rule books only from the competitions its maker follows now
             // (1098 fix check, high) and a rule whose maker changed meanwhile is left to the next pass (its candidates
             // came from the former maker's competitions)
             // (1099 fix check, high) checked again right before each new schedule, and (1100 fix check, high) inside the
@@ -1189,7 +1185,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
                 const now2 = teamLeagues(rule);
                 candidates = candidates.filter(c => !c.league || now2.includes(c.league));
             }
-            const { pairs: events, declined } = rule.kind === 'team' || rule.kind === 'game' ? await pairGames(rule, candidates, priorHit)
+            const { pairs: events, declined, replaces }: Pairing = rule.kind === 'team' || rule.kind === 'game' ? await pairGames(rule, candidates, priorHit)
                 : rule.kind === 'sport' ? await pairSport(rule, candidates, now, priorHit) : pairAirings(candidates, now, episodes.taken);
             const paired = (c: AiringCandidate): boolean => (byEvent || !c.episode);
             if (!eligible()) continue;
@@ -1250,7 +1246,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
                         sourceId: c.sourceId, channelItemId: c.channelId, channelName: c.channelName, channelLogo: c.channelLogo,
                         title: c.title, description: c.description, programStart: c.start, programEnd: c.end,
                         preBufferMin: rule.pre_buffer_min ?? undefined, postBufferMin: rule.post_buffer_min ?? undefined,
-                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, guard: () => eligible(c), ruleId: rule.id
+                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, guard: () => eligible(c), ruleId: rule.id, replaces: replaces?.get(c) ?? null
                     });
                     if (schedule.refused) continue;
                     // #377: cancelled before this pass resumed, its game being off: no hit, so the new date is booked

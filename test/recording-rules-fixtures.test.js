@@ -331,6 +331,23 @@ test('a booked game whose listing shifts stays one booking: fixtures switched of
     }
 });
 
+// Codex on 4.4.0, round 1
+const rowsOf = (id) => sqlite.getDb().prepare('SELECT * FROM scheduled_recordings WHERE rule_id = ? OR status = ? ORDER BY id').all(id, 'cancelled').map(s => [s.channel_item_id, s.status]);
+test('a game that changes channel: its booking goes only once the new one is made', async () => {
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const r = every();
+    events = [listing('AFL: Collingwood v Carlton', T)];
+    await rules.evaluate({ now: NOW });
+    events = [listing('AFL: Collingwood v Carlton', T, { channel: 'two' })];
+    const recordings = load('db/recordingsDb.mts').scheduled, create = recordings.create;
+    recordings.create = () => { throw new Error('disk full'); };
+    try { await rules.evaluate({ now: NOW }); } finally { recordings.create = create; }
+    assert.deepEqual(rowsOf(r.id), [['pos_1', 'scheduled']], 'the new one could not be made: the old one stays');
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(rowsOf(r.id), [['pos_1', 'cancelled'], ['pos_2', 'scheduled']]);
+    assert.deepEqual(await rules.evaluate({ now: NOW }), [], 'once');
+});
+
 test('five rules over 3,000 listings and 700 games never hold the server for long', { skip: process.env.PIGTV_SKIP_PERF === '1' }, async () => {
     const leagues = ['AFL', 'NRL', 'EPL', 'NFL', 'MLB'], word = (n) => String.fromCharCode(...[n / 676, n / 26, n].map(x => 97 + Math.floor(x) % 26)) + 'ton';
     const teams = (l, i) => [`${l} ${word(i * 2)}`, `${l} ${word(i * 2 + 1)}`];
