@@ -89,3 +89,25 @@ test('and when a rule pass is already under way as the guide lands', async () =>
         assert.ok(await booked('Sydney v Geelong'));
     } finally { release(); sportsEvents.stubs.eventsFor = real; }
 });
+
+// Codex on 4.4.0, round 4 (6, 8)
+test('a game the season alone knows to have moved: its new listing is its game, not a replay, for the first pass after', async () => {
+    const official = load('services/officialGames.mts'), d = sqlite.getDb(), old = Date.now() + 5 * H, moved = Date.now() + 40 * H;
+    const card = { id: 'espn:australian-football/afl:9', league: 'AFL', start: old, end: null, title: 'Richmond v Brisbane', session: null, circuit: null, format: null,
+        competitors: [side('Richmond'), side('Brisbane')], snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } };
+    const covered = (listed) => dashboard.store().putCoverage('AFL', { from: Date.now() - 36 * H, to: Date.now() + 72 * H, at: Date.now(), listed, teams: [] });
+    const starts = () => d.prepare("SELECT program_start FROM scheduled_recordings WHERE status = 'scheduled' AND title LIKE 'Richmond%'").all().map(s => s.program_start);
+    const twice = programme('AFL: Richmond v Brisbane', moved);
+    for (const listed of [true, false]) { // the collector still has it at its old time; or has it listed no more
+        for (const t of ['recording_rule_hits', 'scheduled_recordings', 'sport_games']) d.prepare(`DELETE FROM ${t}`).run();
+        dashboard.store().ingest([card], Date.now());
+        covered([card.id]);
+        await sync1({ ...programme('AFL: Richmond v Brisbane', old), flags: 0 }, { ...twice, flags: 0 });
+        await sportsEvents.idle(); await rules.evaluate({ fresh: true });
+        assert.deepEqual(starts(), [old]);
+        if (!listed) covered([]);
+        official.tell(official.take(d, [official.factOf({ ...card, start: moved }, official.nextRead(d), true)], Date.now()));
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(starts(), [moved], listed ? 'listed' : 'not listed');
+    }
+});

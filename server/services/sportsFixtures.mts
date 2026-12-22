@@ -620,15 +620,19 @@ function seenOver(gameId: string, db: Db = getDb()): boolean {
  * (sports_dashboard_coverage), the cards those answers listed, its span and its oldest answer's time; the roster as
  * before. A league with no such window yet (the first minutes after an upgrade) reads what an older build's fixture
  * refresh last stored, if anything (storedLeague): that store's own window and age bound it as they always did.
+ *
+ * #458 (Codex on 4.4.0, round 4): when a game is, is the official games' word (officialGames), not the card's: one the
+ * season gave another date is at that date here, listed by the collector or not, so its new listing is not called a replay.
  */
 function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFixtures> {
     if (!enabled() || !leagues || !leagues.size) return new Map();
     const db = getDb();
     const out = new Map<string, LeagueFixtures>();
-    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => CardRow[] } | null;
+    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => CardRow[] } | null, dated: { get: (id: string) => { start: number } | undefined } | null = null;
     try {
         coverage = db.prepare<[string], CoverageRow>('SELECT covered_from, covered_to, observed_at, listed FROM sports_dashboard_coverage WHERE league = ?');
         cards = db.prepare<[string], CardRow>(CARDS_SQL);
+        dated = db.prepare<[string], { start: number }>('SELECT start FROM sports_dashboard_catalog WHERE id = ?');
     } catch { coverage = { get: () => null as unknown as undefined }; cards = null; } // the collector has not stored anything yet
     for (const league of leagues) {
         if (!ESPN_LEAGUE_PATHS[league] && !CRICKET_GROUPS.includes(league)) continue;
@@ -639,11 +643,18 @@ function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFi
             continue;
         }
         const fixtures: Fixture[] = [];
+        const add = (card: ScheduleGame, over: number | null = null): void => { const fixture = cardFixture(card, over); if (fixture) fixtures.push(fixture); };
+        const official = new Map(officialGames.settledGames(db, league, row.covered_from, row.covered_to, row.listed).map(g => [g.id, g]));
         for (const r of cards!.all(row.listed)) {
             let card;
             try { card = JSON.parse(r.data); } catch { continue; }
-            const fixture = cardFixture(card, overAt(r));
-            if (fixture) fixtures.push(fixture);
+            const now = official.get(card.id);
+            official.delete(card.id);
+            add(now && Math.abs(now.start - card.start) > 60e3 ? { ...card, start: now.start, end: now.end, fixture: { ...card.fixture, end: now.end } } : card, overAt(r));
+        }
+        for (const g of official.values()) { // one the collector's answer had at this very time and has no more is gone
+            const card = dated!.get(g.id);
+            if (!card || Math.abs(card.start - g.start) > 60e3) add(g as unknown as ScheduleGame);
         }
         const teams = (loadTeams(db, league)?.teams || []).map(t => ({ id: t.id ?? null, aliases: teamAliasSides(t, league) })).filter(t => t.aliases);
         out.set(league, { fixtures, teamsAliases: teams.map(t => t.aliases!), teamIds: teams.map(t => t.id), coverage: { from: row.covered_from, to: row.covered_to, at: row.observed_at } });

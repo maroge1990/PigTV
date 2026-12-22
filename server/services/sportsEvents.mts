@@ -160,6 +160,8 @@ export interface EventsOptions {
     decorateChannels?: Decorate; pastSlot?: boolean;
     /** Also games to come that ESPN does not list (offList): the recording rules' reading. */
     unlisted?: boolean;
+    /** From the guide and the fixtures as they are now. */
+    current?: boolean;
 }
 export interface ResponseOptions {
     hours?: unknown; userId?: UserId; now?: number; include?: string | undefined; decorateChannels?: Decorate;
@@ -1354,11 +1356,12 @@ async function endedEvents({ leagues, userId, now = Date.now(), decorateChannels
  * Events and replays (0150), or every kind with `include: 'all'`. Ordered by kind
  * (events, replays, shows, placeholders), each live first, then by start. `withRule`
  * adds `rule` and `match` (how it was recognised) and `kindRule` (why it is that kind;
- * the admin preview).
+ * the admin preview). `current`: made from the guide and the fixtures as they are now, however long that takes (the
+ * recording rules: a pass follows a new guide or a moved game, and must not read the list from before it).
  */
-async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, reach = false, unlisted = false }: EventsOptions = {}) {
+async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, reach = false, unlisted = false, current = false }: EventsOptions = {}) {
     const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS; // `reach`: the server's own readers, never a query
-    const built = await cachedEvents(now, decorateChannels);
+    const built = await (current ? currentBuild(now) : cachedEvents(now, decorateChannels));
     const isFav = favouriteTest(userId);
 
     const events: EventOut[] = [];
@@ -1388,7 +1391,7 @@ let dvrCache: { key: string; promise: Promise<Built> } | null = null; // { key, 
 async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false }: { hours?: unknown; now?: number; leagues?: string[]; reach?: boolean } = {}) {
     const follow = getFollow();
     const extra = [...new Set(leagues)].filter(l => typeof l === 'string' && l && !follow.includes(l)).sort();
-    if (!extra.length) return eventsFor({ hours, now, reach, unlisted: true });
+    if (!extra.length) return eventsFor({ hours, now, reach, unlisted: true, current: true });
     const { bucket, key } = buildKeyFor(now);
     const wanted = `${key}|${extra.join('\u0001')}`;
     if (!dvrCache || dvrCache.key !== wanted) {

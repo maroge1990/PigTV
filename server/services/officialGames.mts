@@ -182,6 +182,17 @@ function game(id: string | null | undefined): OfficialGame | null {
     return row ? gameOf(row) : null;
 }
 
+/**
+ * The games of a league with a settled start from `from` to `to`, and those of `ids` wherever they are now: by plain reads,
+ * for the event list's build, which has a read-only connection (sportsFixtures.snapshot). None before the table is there.
+ */
+function settledGames(db: Db, league: string, from: number, to: number, ids: string): OfficialGame[] {
+    try {
+        return db.prepare<unknown[], Row>(`SELECT * FROM sport_games WHERE league = ? AND settled = 1 AND data IS NOT NULL
+            AND ((start BETWEEN ? AND ? AND state NOT IN ('postponed', 'cancelled')) OR id IN (SELECT value FROM json_each(?)))`).all(league, from, to, ids).map(gameOf);
+    } catch { return []; }
+}
+
 /** What the fixtures last said of a game's state, though nothing else may be known of it; null when they do not have it (or cannot be read). */
 function stateOf(id: string | null | undefined): string | null {
     if (!id) return null;
@@ -207,4 +218,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { WAS_MS, getDb, game, stateOf, games, isOff, undecided, revision, onChange, tell, take, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };
+export { WAS_MS, getDb, game, stateOf, games, settledGames, isOff, undecided, revision, onChange, tell, take, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };

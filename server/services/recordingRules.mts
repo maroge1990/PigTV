@@ -91,7 +91,7 @@ interface Dashboard {
 }
 interface Events {
     compileFollow(words: string[]): unknown; followedKeyword(follow: unknown, title: string, aliases: string[], leagues: string[]): unknown;
-    eventsFor(ask: { now: number; reach: true; unlisted: true }): Promise<{ events: SportEvent[] }>; dvrEvents(ask: { reach: true; now: number; leagues: string[] }): Promise<{ events: SportEvent[] }>;
+    eventsFor(ask: { now: number; reach: true; unlisted: true; current: true }): Promise<{ events: SportEvent[] }>; dvrEvents(ask: { reach: true; now: number; leagues: string[] }): Promise<{ events: SportEvent[] }>;
     visibleChannels(db: ReturnType<typeof getDb>): { sourceId: number; id: string; stableId: string | null; tvgId: string | null; name: string; logo?: string | null }[];
 }
 interface Catalogue { sport(name: unknown): { sport: string; leagues: string[] } | null | undefined; sportOf(league: unknown): string | null; isCricket(league: unknown): boolean }
@@ -712,7 +712,7 @@ interface Guide { events: SportEvent[]; catalogue: officialGames.OfficialGame[];
 interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGame[]; games?: Map<string, Promise<Joined>> }
 type Joined = fixtureListings.Listings<SportEvent> & { events: SportEvent[] };
 async function guideOf(now: number, pass: Pass): Promise<Guide> {
-    const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true });
+    const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true, current: true });
     if (!sportsFixtures.enabled()) return { events, catalogue: [], listings: null };
     const catalogue = pass.ahead ??= gamesAhead(now);
     return { events, catalogue, listings: await joinOf(catalogue, events) };

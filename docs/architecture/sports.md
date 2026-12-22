@@ -298,7 +298,7 @@ daily series list names it (about three days before it starts).
 
 **The official games (`officialGames.mts`)** are one table, `sport_games`, a row per ESPN id, written by the collector's
 answers and the season's through `take()` alone. Everything that decides about a game reads it: recording rules, the
-recorder's start, Search and the Guide's live marks (pages and cards read the collector's catalogue, which keeps scores).
+recorder's start, Search, the Guide's live marks and which listing is a replay (pages and cards read the collector's catalogue, which keeps scores).
 - A row has three facts, each with the number of the request it came from (`sport_counters`, not the clock): the start and
   whether it is settled, the state, the sides. A fact changes only by a higher number, so it does not matter which answer
   comes or is looked at first. What an answer cannot say (no date, a state not readable) leaves the row's own.
