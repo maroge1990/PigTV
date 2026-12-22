@@ -46,6 +46,11 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      # The API contract needs dev dependencies too (yaml, ajv), so the image's test run skips it.
+      - run: npm rebuild better-sqlite3
+      - name: API contract
+        run: node --test test/openapi-contract.test.js
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 

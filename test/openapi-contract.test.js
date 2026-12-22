@@ -3,8 +3,6 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const YAML = require('yaml');
-const Ajv2020 = require('ajv/dist/2020').default;
 
 // Restructure phase 1 (plan 3.1): api/openapi.yaml is the contract the Apple client and the web app are generated from.
 // This file checks it four ways, none of which reads the spec to decide what the spec must hold:
@@ -16,6 +14,23 @@ const Ajv2020 = require('ajv/dist/2020').default;
 //     against its operation's response schema;
 //   - as a document: valid OpenAPI 3.1, unique operation ids, every operation the Apple app reads JSON from typed.
 const ROOT = path.join(__dirname, '..');
+
+// The image installs no dev dependencies (npm ci --omit=dev) and runs this file too: there it is skipped, so
+// docker-publish.yml runs it on the runner before the image is built.
+test('docker-publish.yml checks the contract before the image is built', () => {
+    const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/docker-publish.yml'), 'utf8');
+    const check = wf.indexOf('run: node --test test/openapi-contract.test.js');
+    assert.ok(check > 0 && check < wf.indexOf('docker/build-push-action'));
+});
+const missing = ['yaml', 'ajv'].filter((name) => {
+    try { require.resolve(`${name}/package.json`); return false; } catch { return true; }
+});
+if (missing.length) {
+    test('the API contract', { skip: `${missing.join(' and ')} not installed here (an --omit=dev install)` }, () => {});
+    return;
+}
+const YAML = require('yaml');
+const Ajv2020 = require('ajv/dist/2020').default;
 const SPEC_FILE = path.join(ROOT, 'api/openapi.yaml');
 const spec = YAML.parse(fs.readFileSync(SPEC_FILE, 'utf8'));
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
