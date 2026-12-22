@@ -194,7 +194,7 @@ test('at most twice: a provider that keeps refusing fails with the reason after 
     const { result: ready } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(15000); });
     assert.equal(ready, false);
     assert.equal(count(), 3, 'two retries, no more');
-    await sleep(1300);
+    await sleep(600); // twice the longest retry wait
     assert.equal(count(), 3, 'and nothing restarts it later');
     assert.equal(s.status, 'error');
     assert.match(s.failureReason(), /refused this channel \(HTTP 403\)/);
@@ -206,16 +206,20 @@ test('a 404 is not retried: the channel is not there, and asking again will not 
     const count = countStarts(s);
     const { result: ready } = await captureLogs(async () => { await s.start(); return s.waitForPlaylist(15000); });
     assert.equal(ready, false);
-    await sleep(1200);
+    await sleep(450); // three times the first retry's wait
     assert.equal(count(), 1);
     await transcodeSession.removeSession(s.id);
 });
 
 test('a refusal later than the first ~3 s is not retried (that is a feed dropping, not the probe\'s connection)', async () => {
-    const s = await fakeSession(`setTimeout(() => { ${refusal(FORBIDDEN)} process.exitCode = 1; }, 3500);`);
+    const s = await fakeSession(`${refusal(FORBIDDEN)} process.exitCode = 1;`);
     const count = countStarts(s);
-    await captureLogs(async () => { await s.start(); return s.waitForPlaylist(15000); });
-    await sleep(1200);
+    await captureLogs(async () => {
+        await s.start();
+        s.timings.spawned -= 3000; // as if it had started 3 s before: the refusal comes just past the window
+        return s.waitForPlaylist(15000);
+    });
+    await sleep(450);
     assert.equal(count(), 1);
     await transcodeSession.removeSession(s.id);
 });
@@ -269,9 +273,9 @@ test('waitForPlaylist\'s timeout is extended by exactly the retries, so the last
     const quiet = await fakeSession('setInterval(() => {}, 1000);');
     await quiet.start();
     const t0 = Date.now();
-    const { result: none } = await captureLogs(() => quiet.waitForPlaylist(1500));
+    const { result: none } = await captureLogs(() => quiet.waitForPlaylist(500));
     assert.equal(none, false);
-    assert.ok(Date.now() - t0 < 3000);
+    assert.ok(Date.now() - t0 < 2500);
     await transcodeSession.removeSession(quiet.id);
 });
 

@@ -46,34 +46,34 @@ async function startOn(channel, analysisWindow) {
     const s = await transcodeSession.createSession(url, { ffmpegPath: 'ffmpeg', live: true, videoMode: 'copy', segmentType: 'fmp4',
         audioMode: 'copy', videoCodec: 'h264', audioCodec: 'aac', audioChannels: 2, analysisWindow });
     try {
-        return await quietly(async () => {
-            const args = s.buildFFmpegArgs();
-            const t0 = Date.now();
-            await s.start();
-            const ready = await s.waitForPlaylist(20000);
-            const firstSegmentMs = Date.now() - t0;
-            const seg = ready ? fs.readdirSync(s.dir).find(f => /^seg\d+\.m4s$/.test(f)) : null;
-            let streams = null;
-            if (seg) {
-                const joined = path.join(sandbox, `joined-${s.id}.mp4`);
-                fs.writeFileSync(joined, Buffer.concat([fs.readFileSync(path.join(s.dir, 'init.mp4')), fs.readFileSync(path.join(s.dir, seg))]));
-                const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,sample_rate,channels',
-                    '-of', 'compact=p=0', joined], { encoding: 'utf8' });
-                streams = r.stdout.trim();
-            }
-            return { ready, firstSegmentMs, streams, windowArg: args[args.indexOf('-analyzeduration') + 1] };
-        });
+        const args = s.buildFFmpegArgs();
+        const t0 = Date.now();
+        await s.start();
+        const ready = await s.waitForPlaylist(20000);
+        const firstSegmentMs = Date.now() - t0;
+        const seg = ready ? fs.readdirSync(s.dir).find(f => /^seg\d+\.m4s$/.test(f)) : null;
+        let streams = null;
+        if (seg) {
+            const joined = path.join(sandbox, `joined-${s.id}.mp4`);
+            fs.writeFileSync(joined, Buffer.concat([fs.readFileSync(path.join(s.dir, 'init.mp4')), fs.readFileSync(path.join(s.dir, seg))]));
+            const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,sample_rate,channels',
+                '-of', 'compact=p=0', joined], { encoding: 'utf8' });
+            streams = r.stdout.trim();
+        }
+        return { ready, firstSegmentMs, streams, windowArg: args[args.indexOf('-analyzeduration') + 1] };
     } finally {
-        await quietly(() => transcodeSession.removeSession(s.id));
+        await transcodeSession.removeSession(s.id);
     }
 }
 
 test('a profiled start (short window) gives the same streams as a full-window start, and is not slower', { skip: !hasFfmpeg && 'needs ffmpeg' }, async () => {
     const normal = fake.lineup.filter(c => c.kind === 'normal' && !c.uhd).slice(-4);
     assert.equal(normal.length, 4, 'four ordinary channels');
-    // Alternating, each on a channel of its own: full, short, full, short.
-    const runs = [];
-    for (let i = 0; i < 4; i++) runs.push({ window: i % 2 ? 'short' : 'full', ...(await startOn(normal[i], i % 2 ? 'short' : 'full')) });
+    // Two of each at the same time, each on a channel of its own: a busy machine slows them alike.
+    const runs = await quietly(() => Promise.all(normal.map(async (channel, i) => {
+        const window = i % 2 ? 'short' : 'full';
+        return { window, ...(await startOn(channel, window)) };
+    })));
     for (const r of runs) assert.equal(r.ready, true, `${r.window} produced a playlist`);
     const full = runs.filter(r => r.window === 'full');
     const short = runs.filter(r => r.window === 'short');

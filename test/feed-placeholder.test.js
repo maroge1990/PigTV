@@ -33,6 +33,7 @@ const playbackEvents = load('services/playbackEvents.mts');
 const { ALLOWED_PREFIXES } = load('services/playbackErrors.mts');
 const { probeCache } = load('services/streamProbe.mts');
 const rule = load('services/feedPlaceholder.mts');
+ingest.tuning.backoffMs = [50, 100, 200]; // a reconnect waits 0.5 to 4 s in production: how long is not what these tests check
 const originalTuning = { ...ingest.tuning };
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));

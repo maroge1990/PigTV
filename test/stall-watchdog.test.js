@@ -159,7 +159,7 @@ test('an HLS ffmpeg that keeps writing files is left alone', async () => {
     const session = await transcodeSession.createSession('http://provider.invalid/live/user/pw/2.ts', PRODUCING_OPTS);
     await session.start();
     try {
-        await sleep(4500); // three stall limits
+        await sleep(2500); // well past one stall limit: a watchdog that missed the output has ended it by then
         assert.ok(transcodeSession.getAllSessions().some(s => s.id === session.id));
         assert.equal(session.status, 'running');
     } finally {
