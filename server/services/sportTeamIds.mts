@@ -3,7 +3,7 @@
  * rewritten or removed); the id is added beside it: `teamIds` in a sport_follows value (sportPagePrefs, C-U) and
  * recording_rules.espn_id / espn_league for a 'team' rule, with espn_source 'migrated': kept for the apps, while the rule
  * still books by its name (Codex R2 high: a rule's competitions and the rosters change later, so no inferred id may narrow
- * what it books; only an id a client chose books by id, recordingRules.teamMatcher).
+ * what it books; only an id a client chose books by id, ruleCandidates.teamMatcher).
  *
  * A name gets an id only when a league roster (sportsFixtures.teamsOf, else rosterFor) names exactly the teams it
  * stands for: a follow takes every roster team of that name in its followed leagues (one name in two leagues stays both,
@@ -75,7 +75,7 @@ const covered = (leagues: string[], rosterOf: RosterOf) => leagues.length > 0 &&
 
 /**
  * Whether booking by `espnId` takes exactly the collector's games that booking by name takes now, in `leagues`
- * (recordingRules.teamMatcher on today's catalogue): an id that would add or drop a game is not added.
+ * (ruleCandidates.teamMatcher on today's catalogue): an id that would add or drop a game is not added.
  */
 function sameGames(match: string, espnId: string, leagues: string[], games: Raw[], sport: string | null = null, league: string | null = null): boolean {
     const { teamMatcher } = recordingRules;

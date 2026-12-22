@@ -418,7 +418,7 @@ function leagueFromCategories(categories: string[]): string {
  * canonical league); `sportChannel` is C-H's mark on the programme's channel. A followed league's programme is one whose
  * title or a category names it, or (a stored roster) whose two teams are its; its league is the canonical league the
  * title (else a category) names. #291: since following became per account (D-42) no team or free keyword reaches here;
- * those stay compileFollow's and followedKeyword's for the sport recording rules (recordingRules.sportCandidates).
+ * those stay compileFollow's and followedKeyword's for the sport recording rules (ruleCandidates.sportCandidates).
  * Whether it is an event, a replay, a show or a placeholder is sportsClassify.classifyKind's question (0150; before,
  * news/highlights/preview/replay/classic/magazine were dropped here).
  */

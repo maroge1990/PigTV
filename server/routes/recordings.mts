@@ -18,7 +18,7 @@ import * as sportsDashboard from '../services/sportsDashboard.mts';
 import * as sportFrontBanners from '../services/sportFrontBanners.mts';
 import type { Request, Response } from 'express';
 import type { RecordingRow, ScheduledRow } from '../db/recordingsDb.mts';
-import type { ScheduleGame } from '../services/recordingRules.mts';
+import type { ScheduleGame } from '../services/ruleShared.mts';
 
 /** What the errors this router answers carry (shareFs, recordingEngine and recordingThumbs set them). */
 type RouteError = Error & { code?: string; status?: number; scheduleId?: number; scheduleStatus?: string; busy?: boolean };
