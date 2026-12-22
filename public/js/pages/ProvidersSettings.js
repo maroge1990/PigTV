@@ -713,16 +713,18 @@ class ProvidersSettings {
                 const rows = await API.sources.getStatus();
                 this.setSyncRows(rows);
                 const mine = this.syncRows.get(id) || {};
-                const [p, detail, list] = [this.providers.find(x => x.id === id), await API.sources.account(id).catch(() => null),
-                    await API.sources.providers().catch(() => null)];
+                const [detail, list] = [await API.sources.account(id).catch(() => null), await API.sources.providers().catch(() => null)];
                 if (detail) this.accounts.set(id, detail);
                 // One that was being deleted has gone, or waits for something else now.
                 const going = (rows) => (rows || []).filter(x => x.removing).map(x => `${x.id}:${x.removing}`).join();
-                if (list && !this.open.size && going(list) !== going(this.providers)) await this.load();
+                if (list && going(list) !== going(this.providers) && !this.open.size) await this.load();
+                const p = this.providers.find(x => x.id === id);
                 if (list) { const fresh = list.find(x => x.id === id); if (fresh && p) p.backupChannels = fresh.backupChannels; }
                 const info = document.getElementById(`provider-info-${id}`);
                 if (info && p) info.innerHTML = this.infoHtml(p);
-                if (!ProviderFormat.keepPolling(mine, n)) {
+                // The delete comes a moment after the sync it waited for.
+                const leaving = n < 60 && (list || []).some(x => x.removing && !x.removing.includes('recording'));
+                if (!ProviderFormat.keepPolling(mine, n) && !leaving) {
                     this.polls.delete(id);
                     if (mine.all) { this.cardStatus(id, ''); this.refreshChannels(); } // the new channels reach Live TV
                     return;

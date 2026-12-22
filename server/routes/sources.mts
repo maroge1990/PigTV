@@ -254,7 +254,8 @@ function applyOrder(providers: Source[], ids: number[], write: { removing?: numb
     const changed = places.filter(p => before.get(p.id)!.role !== p.role);
     // The demoted provider first, so its channels are out of the library before the new primary's arrive.
     changed.sort((a, b) => (a.role === 'backup' ? 0 : 1) - (b.role === 'backup' ? 0 : 1));
-    (async () => { for (const p of changed) await syncService.syncSwitched(p.id); })().catch(console.error);
+    const kept = new Set(sources.listParsed().map(s => s.id)); // `after` may have deleted one
+    (async () => { for (const p of changed) if (kept.has(p.id)) await syncService.syncSwitched(p.id); })().catch(console.error);
     return changed.length > 0;
 }
 

@@ -17,7 +17,8 @@ import { bumpLibraryRev, bumpLineupRev } from './libraryRev.mts';
 import { createRequire } from 'node:module';
 
 const { getDb } = sqlite;
-const lazyRequire = createRequire(import.meta.url); // the recorder: not started for a settings page
+// The recorder: not started for a settings page.
+const lazyRequire = createRequire(import.meta.url);
 
 export type Wait = 'lineup' | 'recording';
 
