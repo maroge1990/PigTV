@@ -105,3 +105,43 @@ test('the app checks the sign-in through API.authFetch', async () => {
     assert.deepEqual(via, ['/api/auth/me']);
     assert.equal(app.currentUser.role, 'admin');
 });
+
+/** checkAuth against a server that gives `answers` in turn ('down' = no connection); no real waiting. */
+async function signInCheck(answers) {
+    const store = new Map([['authToken', 'tok']]);
+    const went = [];
+    const splash = { textContent: 'Loading PigTV…' };
+    const { ctx } = context({
+        document: { addEventListener() {}, querySelector: (s) => (s === '#app-splash .splash-text' ? splash : null), querySelectorAll: () => [] },
+        localStorage: { getItem: (k) => store.get(k) ?? null, removeItem: (k) => store.delete(k) },
+        setTimeout: (run) => setImmediate(run), location: { replace: (u) => went.push(u) }
+    });
+    vm.runInContext(read('js/app.js'), ctx);
+    const left = [...answers];
+    vm.runInContext('API', ctx).authFetch = async () => {
+        const status = left.shift();
+        if (status === 'down') throw new TypeError('Failed to fetch');
+        return { ok: status === 200, status, json: async () => ({ id: 1, role: 'viewer' }) };
+    };
+    const app = Object.create(vm.runInContext('App', ctx).prototype);
+    app.addLogoutButton = () => {};
+    await app.checkAuth();
+    return { app, signedIn: store.has('authToken'), went, splash: splash.textContent, left };
+}
+
+test('a page opened while the server restarts keeps the sign-in and goes on once the server answers', async () => {
+    const r = await signInCheck(['down', 502, 503, 200]);
+    assert.equal(r.signedIn, true, 'the sign-in is still there');
+    assert.deepEqual(r.went, [], 'and nobody is sent to the sign-in page');
+    assert.equal(r.app.currentUser.role, 'viewer');
+    assert.match(r.splash, /isn’t answering/, 'the splash said what it was waiting for');
+    assert.deepEqual(r.left, []);
+});
+
+test('a sign-in the server refuses still ends at the sign-in page', async () => {
+    for (const status of [401, 403, 404]) {
+        const r = await signInCheck([status]);
+        assert.equal(r.signedIn, false, `${status}`);
+        assert.deepEqual(r.went, ['/login.html'], `${status}`);
+    }
+});

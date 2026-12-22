@@ -272,34 +272,46 @@ class App {
             return;
         }
 
-        try {
-            // Verify token with server
-            const response = await API.authFetch('/api/auth/me');
-
-            if (!response.ok) {
-                throw new Error('Invalid token');
-            }
-
-            this.currentUser = await response.json();
-
-            // Hide settings for viewers; the Status page is for admins only
-            if (this.currentUser.role === 'viewer') {
-                const settingsLink = document.querySelector('.nav-link[data-page="settings"]');
-                if (settingsLink) {
-                    settingsLink.style.display = 'none';
-                }
-            }
-            if (this.currentUser.role === 'admin') {
-                document.querySelectorAll('.nav-link.admin-only').forEach(link => { link.style.display = ''; });
-            }
-
-            // Add logout button to navbar
-            this.addLogoutButton();
-
-        } catch (err) {
-            console.error('Authentication error:', err);
+        this.currentUser = await this.signedInUser();
+        if (!this.currentUser) {
             localStorage.removeItem('authToken');
             window.location.replace('/login.html');
+            return;
+        }
+
+        // Hide settings for viewers; the Status page is for admins only
+        if (this.currentUser.role === 'viewer') {
+            const settingsLink = document.querySelector('.nav-link[data-page="settings"]');
+            if (settingsLink) {
+                settingsLink.style.display = 'none';
+            }
+        }
+        if (this.currentUser.role === 'admin') {
+            document.querySelectorAll('.nav-link.admin-only').forEach(link => { link.style.display = ''; });
+        }
+
+        // Add logout button to navbar
+        this.addLogoutButton();
+    }
+
+    /**
+     * Who this browser is signed in as, or null when the server says the sign-in is no good (401, 403, or 404: the
+     * user is gone). No answer, or an error of the server's own (it is restarting, or being updated), says nothing about
+     * the sign-in: it is kept, the splash says so, and the server is asked again until it answers.
+     */
+    async signedInUser() {
+        for (;;) {
+            try {
+                const response = await API.authFetch('/api/auth/me');
+                if (response.ok) return await response.json();
+                if ([401, 403, 404].includes(response.status)) return null;
+                console.warn(`The sign-in check answered ${response.status}; asking again`);
+            } catch (err) {
+                console.warn('The sign-in check got no answer; asking again:', err.message);
+            }
+            const text = document.querySelector('#app-splash .splash-text');
+            if (text) text.textContent = 'PigTV’s server isn’t answering. Trying again…';
+            await new Promise(resolve => setTimeout(resolve, App.SIGN_IN_RETRY_MS));
         }
     }
 
@@ -549,6 +561,9 @@ App.FILES = {
     'providerReminders.js': () => ProviderReminders,
     'recordingsFeed.js': () => RecordingsFeed
 };
+/** How long the sign-in check waits before it asks a server that did not answer again. */
+App.SIGN_IN_RETRY_MS = 3000;
+
 App.filesNotLoaded = () => Object.keys(App.FILES).filter(file => {
     try { return !App.FILES[file](); } catch { return true; }
 });
