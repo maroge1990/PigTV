@@ -523,6 +523,7 @@ reviews.
 
 ### D-46. A fix for a round-two high gets a narrow Codex check of its own (7 Nov 2026)
 
+- Amended by D-90 (10 Dec): another high goes to an Opus reviewer first, not straight to Mark.
 - **Context:** D-38 allows a second Codex round when round one leaves a high, and after round two only highs block the
   push. It said nothing about the fix for a round-two high, which is the batch's newest code and was written to close a
   hole a reviewer had just found; read literally, it shipped on its failing-before test alone (batch 2, 0480).
@@ -1090,3 +1091,10 @@ reviews.
 - **Choice:** `GET /api/info` sends `pairing: 1`. It moves only when the two need each other; most releases leave it alone.
 - **Consequence:** on a mismatch the app says which side to update. The server goes first, then the app. The app checks it from
   the build that completes the restructure; until then nothing is refused by it.
+
+### D-90. A new high in a fix check goes to an Opus reviewer first (10 Dec 2026, written down 23 Dec; Mark)
+
+- **Context:** D-46 and D-51 sent a new high found while Codex checks a fix straight to Mark, who does not read code.
+- **Choice:** it goes to an independent Opus reviewer, never the one who wrote the fix, until the highs are resolved. It is held for Mark
+  only if Opus can't resolve it. Amends D-46 and D-51; the rest of both stands.
+- **Consequence:** AGENTS.md › Reviews.
