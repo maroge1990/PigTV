@@ -1,8 +1,8 @@
-From 4865729bacfdd8d2ad4ccf99528a3e8a8258b321 Mon Sep 17 00:00:00 2001
+From d878a1005fce32b51caef93fec15ccedf084a711 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:11:36 +0000
-Subject: [PATCH] feat: Record is off, and the card names what is on screen,
- while live TV is rewound into an earlier programme
+Subject: [PATCH 303/303] feat: Record is off, and the card names what is on
+ screen, while live TV is rewound into an earlier programme
 
 Mark, 22 Dec 2026: "Copy the iPad: turn Record off". On Apple TV and iPhone the player named the programme on air after a
 rewind into the one before it, and Record took the programme on air. Both now follow the iPad through one rule
