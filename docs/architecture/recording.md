@@ -8,7 +8,7 @@ C-M and C-N in [`../CLIENT-CONTRACT.md`](../CLIENT-CONTRACT.md). What a user not
 
 ## Recordings
 
-**Recordings** (`recordingEngine.mts`: scheduling, starting parts and what their exit means; `recordingRoute.mts`: which provider and
+**Recordings** (`recordingSchedules.mts`: making, changing and settling schedules; `recordingRemoval.mts`: cancelling and deleting; `recordingEngine.mts`: the tick, starting parts and what their exit means; `recordingRoute.mts`: which provider and
 connection a recording uses; `recordingCapture.mts`: a running part's stall watch, fast-read check and stop; `recordingStartup.mts`:
 what a restart does, wired by the engine, never requiring it; `recordingMedia.mts`: probes, MP4 remux, native playback,
 preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which recording each job is on)

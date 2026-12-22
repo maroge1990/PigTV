@@ -12,7 +12,6 @@ import { listedLogo } from '../services/logoCache.mts';
 import * as transcodeSession from '../services/transcodeSession.mts';
 import transcode from './transcode.mts';
 import syncService from '../services/syncService.mts';
-import * as db from '../db.mts';
 import * as rules from '../services/recordingRules.mts';
 import { minutes } from '../services/recordingRules.mts';
 import * as sportsDashboard from '../services/sportsDashboard.mts';
@@ -221,8 +220,7 @@ router.post('/schedule', async (req, res) => {
         }) as ScheduledRow & { alreadyScheduled?: true }; // refused is a rule's answer only (guard)
 
         // #12 (D-28): a clash is said when scheduling (additive `conflictsWith`, as on the schedule list).
-        const settings = await db.settings.get();
-        const listed = schedule && recordingEngine.listScheduled({ settings }).find(r => r.id === schedule.id);
+        const listed = schedule && recordingEngine.listScheduled().find(r => r.id === schedule.id);
         const answer = { ...recordingEngine.withImage(schedule), ...(listed ? { endsWith: listed.endsWith, stopsAt: listed.stopsAt } : {}) };
         // #329: a game already set to record answers 200 with that schedule and `alreadyScheduled: true` (nothing made).
         res.status(schedule.alreadyScheduled ? 200 : 201).json(listed && listed.conflictsWith ? { ...answer, conflictsWith: listed.conflictsWith } : answer);
@@ -254,8 +252,7 @@ router.get('/active', (req, res) => {
 router.get('/scheduled', async (req, res) => {
     try {
         const includeRecent = req.query.include === 'recent';
-        const settings = await db.settings.get();
-        res.json(recordingEngine.listScheduled({ includeRecent, settings }));
+        res.json(recordingEngine.listScheduled({ includeRecent }));
     } catch (err) {
         res.status(500).json({ error: (err as Error).message });
     }
@@ -269,8 +266,7 @@ router.post('/scheduled/:id/choose/checked', async (req, res) => {
     try {
         const asked = req.body && Array.isArray(req.body.beatenBy) && req.body.beatenBy.every(Number.isInteger) ? req.body.beatenBy : null;
         if (!asked) return res.status(400).json({ error: 'beatenBy must be a list of schedule ids' });
-        const settings = await db.settings.get();
-        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), settings, { expectBeatenBy: asked });
+        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), { expectBeatenBy: asked });
         if (!chosen) return res.status(410).json({ error: 'No upcoming schedule with that id', code: 'gone' });
         if (chosen.changed) return res.status(409).json({ error: 'That clash has changed. Look at it again, then choose.', code: 'clashChanged', beatenBy: chosen.beatenBy });
         res.json(chosen);
@@ -290,8 +286,7 @@ router.put('/scheduled/:id', async (req, res) => {
         if (pre === undefined || post === undefined) {
             return res.status(400).json({ error: 'preBufferMin (0-60) and postBufferMin (0-180) must be whole minutes' });
         }
-        const settings = await db.settings.get();
-        const result = recordingEngine.editScheduled(parseInt(req.params.id), { pre, post }, { settings });
+        const result = recordingEngine.editScheduled(parseInt(req.params.id), { pre, post });
         if (result.error) return res.status(result.status).json({ error: result.error });
         res.json(result.row);
     } catch (err) {
@@ -306,9 +301,8 @@ router.put('/scheduled/:id', async (req, res) => {
 // changes), or another schedule has that programme.
 router.post('/scheduled/:id/move', async (req, res) => {
     try {
-        const settings = await db.settings.get();
         const body = req.body && typeof req.body === 'object' ? req.body : {};
-        const result = recordingEngine.moveScheduled(parseInt(req.params.id), { ...body, channelLogo: listedLogo(body.channelLogo) }, { settings });
+        const result = recordingEngine.moveScheduled(parseInt(req.params.id), { ...body, channelLogo: listedLogo(body.channelLogo) });
         if (result.error) return res.status(result.status).json({ error: result.error });
         res.json(result.row);
     } catch (err) {

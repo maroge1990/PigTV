@@ -1113,6 +1113,8 @@ check_absent server/services/playbackStrategy.mts "ac3: true, eac3: true, flac: 
 
 echo "=== 0156: schedule observability and recent problems ==="
 check_absent server/services/recordingEngine.mts "scheduledDb.setStatus(schedule.id, 'missed'" "the missed paths go through it too, not straight to the db"
+check_absent server/services/recordingEngine.mts "scheduledDb.setStatus(" "nor any other path of the engine (recordingSchedules.setScheduleStatus logs each change)"
+check_absent server/services/recordingRemoval.mts "scheduledDb.setStatus(" "nor a cancel or a deletion"
 check_absent server/services/recordingStartup.mts "scheduledDb.setStatus(" "the start-up's missed and failed paths go through it too (split out of the engine)"
 
 echo "=== 0162: stale/out-of-window ESPN data must never manufacture a replay (C-I) ==="

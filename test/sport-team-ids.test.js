@@ -655,12 +655,12 @@ test('1099 + 1100 fix checks: a rule handed over while the engine writes books n
         programStart: ep.start_time, programEnd: ep.end_time, createdBy: user.id });
     const real = engine.scheduleFromProgram;
     let moved = false;
-    replaceExport(engine, 'scheduleFromProgram', async (args) => real.call(engine, { ...args, guard: () => {
+    replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', async (args) => real.call(engine, { ...args, guard: () => {
         if (!moved) { moved = true; d.prepare('UPDATE recording_rules SET created_by = ? WHERE id = ?').run(other.id, id); } // during the settings await
         return args.guard ? args.guard() : true;
     } }));
     sportsEvents.reset();
-    try { await rules.evaluate({ fresh: true }); } finally { replaceExport(engine, 'scheduleFromProgram', real); }
+    try { await rules.evaluate({ fresh: true }); } finally { replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', real); }
     assert.equal(booked()[id], undefined);
     assert.equal(scheduled.listUpcoming().filter(x => x.sport_game_id?.startsWith('espn:soccer/eng.1') && x.status === 'scheduled' && !x.rule_id).length, 0,
         'nothing made for the former maker');
