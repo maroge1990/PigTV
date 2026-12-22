@@ -226,7 +226,8 @@ test('F7: an unchanged guide is not downloaded again; a changed one is, and the 
 test('Opening the Guide or Live TV asks at once whether the guide changed, however recent the last check', async () => {
     const { epg, calls, server, c } = guideWithServer();
     vm.runInContext(js('pages/Guide.js') + '\n' + js('pages/LivePage.js'), c);
-    Object.assign(epg, { setNowIndicatorActive() {}, startBackgroundRefresh() {}, loadSchedules: async () => false });
+    let schedules = 0;
+    Object.assign(epg, { setNowIndicatorActive() {}, startBackgroundRefresh() {}, loadSchedules: async () => { schedules++; return false; } });
     await epg.refreshIfChanged({ force: true });
     epg.loaded = true;
     const channelList = { channels: [1], setEpgRefreshActive() {}, clearProgramInfoCache() {} };
@@ -239,6 +240,7 @@ test('Opening the Guide or Live TV asks at once whether the guide changed, howev
         await new Promise(resolve => setImmediate(resolve));
         assert.deepEqual(calls.filter(x => x !== 'render'), ['version', 'guide'], name);
     }
+    assert.equal(schedules, 1, 'opening the Guide asks once for what is scheduled');
 });
 
 test('a guide load begun before a provider was disabled is not taken for the new guide', async () => {

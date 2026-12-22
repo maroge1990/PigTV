@@ -195,8 +195,8 @@ class EpgGuide {
     async refreshTick({ now = Date.now(), arriving = false } = {}) {
         if (!this.loaded || !this.guideOnScreen()) return false;
         if (!arriving && this._lastCheck && now - this._lastCheck < EpgGuide.REFRESH_MS - 1000) return false;
-        // #62: the record marks follow the recordings (only the Guide draws them).
-        if (window.app?.currentPage === 'guide') this.loadSchedules().then((ok) => { if (ok) this.syncRecordingMarks(); });
+        // #62: the record marks follow the recordings (only the Guide draws them, and asks for them itself when opened).
+        if (!arriving && window.app?.currentPage === 'guide') this.loadSchedules().then((ok) => { if (ok) this.syncRecordingMarks(); });
         try {
             const changed = await this.refreshIfChanged();
             if (!changed) return false;
