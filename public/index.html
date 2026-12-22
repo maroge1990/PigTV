@@ -1192,7 +1192,7 @@
   <script src="/js/pages/StatusPage.js?v=10"></script>
   <script src="/js/providerReminders.js?v=3"></script>
   <script src="/js/recordingsFeed.js?v=1"></script>
-  <script src="/js/app.js?v=21" onerror="var s = document.createElement('script'); s.src = '/js/app.js?v=21&amp;again=1'; s.onload = function () { if (document.readyState !== 'loading') App.start(); }; s.onerror = function () { document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'; }; document.body.appendChild(s);"></script>
+  <script src="/js/app.js?v=21" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
 </body>
 
 </html>

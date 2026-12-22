@@ -105,7 +105,7 @@ test('no two scripts of the page declare the same name', () => {
 
 // Codex on the split (high): the app is many files, and one that does not arrive left the splash up for good.
 const compiled = new Map();
-async function start(leftOut = null, { arrivesAgain = false } = {}) {
+function start(leftOut = null) {
     const { createDocument } = require('./helpers/fakeDom');
     const document = createDocument();
     const splash = document.createElement('div'), text = document.createElement('div');
@@ -115,44 +115,29 @@ async function start(leftOut = null, { arrivesAgain = false } = {}) {
     let reloads = 0;
     const listen = document.addEventListener.bind(document);
     document.addEventListener = (type, fn, ...rest) => (type === 'DOMContentLoaded' ? ready.push(fn) : listen(type, fn, ...rest));
-    document.readyState = 'loading';
-    document.scripts = tags('index.html').filter(u => u.startsWith('js/')).map(u => ({ getAttribute: () => `/${u}` }));
-    const asked = [];
-    const append = document.body.appendChild.bind(document.body);
-    document.body.appendChild = (el) => {
-        if (String(el.tagName).toLowerCase() !== 'script') return append(el);
-        const file = bare(el.src).slice(1);
-        asked.push(file);
-        if (file === leftOut && !arrivesAgain) { el.onerror(); return el; }
-        try { compiled.get(file).runInContext(context); } catch { /* as a browser does */ }
-        el.onload();
-        return el;
-    };
     const context = vm.createContext({ console: { ...console, log() {}, warn() {}, error: (...a) => errors.push(a.join(' ')) }, document, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
         localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {}, navigator: {},
         location: { hash: '', reload: () => { reloads++; } }, fetch: async () => ({ json: async () => ({}) }) });
     context.window = context;
-    for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/'))) {
+    for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/') && f !== leftOut)) {
         if (!compiled.has(f)) compiled.set(f, new vm.Script(html(f), { filename: f }));
-        if (f === leftOut) continue;
         try { compiled.get(f).runInContext(context); } catch { /* as a browser does: the next script still runs */ }
         if (f === 'js/app.js') vm.runInContext('App = class extends App { constructor() { window.started = true; return {}; } }', context); // whether it starts, not the start
     }
-    await Promise.all(ready.map(fn => fn()));
-    return { started: !!context.started, text, errors, asked, reloads: () => reloads };
+    ready.forEach(fn => fn());
+    return { started: !!context.started, text, errors, reloads: () => reloads };
 }
 
-test('the app starts when every script is there', async () => {
-    const { started, text, asked } = await start();
+test('the app starts when every script is there', () => {
+    const { started, text } = start();
     assert.equal(started, true);
-    assert.deepEqual(asked, [], 'nothing is asked for twice');
     assert.equal(text.textContent, 'Loading PigTV…');
 });
 
-test('a script that did not load: the splash says so, with a Reload button, and names it there and in the console', async () => {
+test('a script that did not load: the splash says so, with a Reload button, and names it there and in the console', () => {
     // theme.js only sets the colours, and says nothing the app waits for; app.js has its own line in index.html
     for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/') && !['js/theme.js', 'js/app.js'].includes(f))) {
-        const { started, text, errors, reloads } = await start(f);
+        const { started, text, errors, reloads } = start(f);
         assert.equal(started, false, `${f}: the app does not start on half its code`);
         assert.match(text.textContent, /^PigTV didn’t load fully\./, f);
         assert.ok(errors.some(e => e.includes(f.replace(/^js\//, ''))), `${f} is named`);
@@ -161,14 +146,4 @@ test('a script that did not load: the splash says so, with a Reload button, and 
         assert.equal(reloads(), 1, f);
     }
     assert.match(live('index.html'), /<script src="\/js\/app\.js\?v=\d+" onerror="[^"]*PigTV didn’t load fully/);
-});
-
-test('a script lost once is asked for again, and the app starts', async () => {
-    for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/') && !['js/theme.js', 'js/app.js'].includes(f))) {
-        const { started, text, asked } = await start(f, { arrivesAgain: true });
-        assert.equal(started, true, f);
-        assert.equal(text.textContent, 'Loading PigTV…', f);
-        assert.equal(asked[0], f, 'the main file before the parts that need it');
-    }
-    assert.match(live('index.html'), /<script src="\/js\/app\.js\?v=(\d+)" onerror="[^"]*\/js\/app\.js\?v=\1&amp;again=1/, 'app.js is asked for again by its own tag');
 });

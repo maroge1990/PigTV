@@ -552,19 +552,6 @@ App.FILES = {
 App.filesNotLoaded = () => Object.keys(App.FILES).filter(file => {
     try { return !App.FILES[file](); } catch { return true; }
 });
-/** Asks once more for each file that did not arrive, one after another in the page's order (a part needs its main file first). */
-App.loadAgain = async (files) => {
-    for (const file of files) {
-        const tag = [...document.scripts].find(s => (s.getAttribute('src') || '').startsWith(`/js/${file}?`));
-        if (!tag) continue;
-        await new Promise(resolve => {
-            const again = document.createElement('script');
-            again.onload = again.onerror = resolve;
-            again.src = `${tag.getAttribute('src')}&again=1`; // an address of its own: never a bad copy the browser kept
-            document.body.appendChild(again);
-        });
-    }
-};
 /** In place of the splash's "Loading": what happened, and a way out. Uses nothing from the other files, which may be the missing ones. */
 App.showNotLoaded = (files) => {
     console.error('PigTV did not load fully. Missing:', files.join(', '));
@@ -584,16 +571,9 @@ App.showNotLoaded = (files) => {
     text.appendChild(line);
 };
 
-// Once, when the page is read. If this file itself had to be asked for again, that has gone by: its tag in index.html then starts it.
-App.start = async () => {
-    if (App.starting) return;
-    App.starting = true;
-    let missing = App.filesNotLoaded();
-    if (missing.length) {
-        console.warn('PigTV asks again for:', missing.join(', '));
-        await App.loadAgain(missing);
-        missing = App.filesNotLoaded();
-    }
+// Start app when DOM is ready
+document.addEventListener('DOMContentLoaded', () => {
+    const missing = App.filesNotLoaded();
     if (missing.length) { App.showNotLoaded(missing); return; }
     window.app = new App();
 
@@ -605,6 +585,4 @@ App.start = async () => {
             if (badge && data.display) badge.textContent = data.display;
         })
         .catch(() => { });
-};
-
-document.addEventListener('DOMContentLoaded', App.start);
+});
