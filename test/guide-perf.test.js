@@ -45,7 +45,7 @@ const auth = load('auth');
 const sqlite = load('db/sqlite');
 const { shouldCompress } = load('services/compressionFilter');
 const channelNumbers = load('services/channelNumbers.mts');
-const guideIndex = load('services/guideIndex');
+const guideIndex = load('services/guideIndex.mts');
 
 let server;
 after(() => {
@@ -143,7 +143,7 @@ test('guide paging on a production-shaped database: GUIDE-PERF', { ...perf, time
     const app = express();
     app.use(compression({ filter: shouldCompress }));
     app.use(express.json({ limit: '2mb' }));
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}`;

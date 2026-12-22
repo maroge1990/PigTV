@@ -21,8 +21,8 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sportsEvents = load('services/sportsEvents');
-const epgParser = load('services/epgParser');
-const sync = load('services/syncService');
+const epgParser = load('services/epgParser.mts');
+const sync = load('services/syncService.mts').default;
 
 after(() => {
     sportsEvents.shutdown();
@@ -93,9 +93,9 @@ test('an EPG sync landing schedules a background rebuild of the sport event list
     await sportsEvents.eventsFor({ hours: 72 }); // seed a cached result
     const builds = sportsEvents.stats.builds;
 
-    // #237: the sync downloads the feed first (feedCheck), then parses the file; both stand in here.
-    load('services/feedCheck').fetchFeed = async () => ({ unchanged: false, file: null, contentType: '', commit() {}, discard() {} });
-    epgParser.parseFileStreaming = async function* () {
+    // #237: the sync downloads the feed first (feedCheck), then parses the file; both stand in here (sync._fetchFeed).
+    sync._fetchFeed = async () => ({ unchanged: false, file: null, contentType: '', commit() {}, discard() {} });
+    sync._parseGuide = async function* () {
         yield {
             channels: [],
             programmes: [{ channelId: 'bbc1', start: new Date(Date.now() + 1000), stop: new Date(Date.now() + 2000), title: 'A Programme' }]

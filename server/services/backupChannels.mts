@@ -7,10 +7,14 @@
  * which contains the login) is read only by the resolver, through streamUrlData():
  * nothing here returns it to a route.
  */
-const { getDb } = require('../db/sqlite');
+import * as sqlite from '../db/sqlite.mts';
+
+const { getDb } = sqlite;
 
 /** The M3U entry's tvg-id, or null when the parser made one up from the name (parseExtinf). */
-function realTvgId(entry) {
+type Overlay = Map<string, string>;
+
+function realTvgId(entry: any) {
     const id = entry && entry.tvgId;
     if (!id) return null;
     const made = entry.name ? String(entry.name).toLowerCase().replace(/\s+/g, '_') : null;
@@ -18,15 +22,15 @@ function realTvgId(entry) {
 }
 
 /** The rows a source has, keyed by stream id -> overlay_tvg_id (for keeping the last overlay). */
-function overlayOf(sourceId) {
+function overlayOf(sourceId: number) {
     const map = new Map();
-    const rows = getDb().prepare('SELECT stream_id, overlay_tvg_id FROM backup_channels WHERE source_id = ? AND overlay_tvg_id IS NOT NULL').all(sourceId);
+    const rows = getDb().prepare<unknown[], { stream_id: string; overlay_tvg_id: string }>('SELECT stream_id, overlay_tvg_id FROM backup_channels WHERE source_id = ? AND overlay_tvg_id IS NOT NULL').all(sourceId);
     for (const r of rows) map.set(r.stream_id, r.overlay_tvg_id);
     return map;
 }
 
 /** Replace all of a source's rows in one transaction (a throw leaves the old rows). */
-function replaceAll(sourceId, rows, overlay) {
+function replaceAll(sourceId: number, rows: any[], overlay: Overlay | null | undefined) {
     const db = getDb();
     const now = Date.now();
     const insert = db.prepare(`
@@ -43,17 +47,17 @@ function replaceAll(sourceId, rows, overlay) {
     })();
 }
 
-function removeFor(sourceId) {
+function removeFor(sourceId: number) {
     return getDb().prepare('DELETE FROM backup_channels WHERE source_id = ?').run(sourceId).changes;
 }
 
-function count(sourceId) {
-    return getDb().prepare('SELECT COUNT(*) AS c FROM backup_channels WHERE source_id = ?').get(sourceId).c;
+function count(sourceId: number) {
+    return getDb().prepare<unknown[], { c: number }>('SELECT COUNT(*) AS c FROM backup_channels WHERE source_id = ?').get(sourceId)!.c;
 }
 
 /** For the admin manual pick: never url_data. */
-function search(sourceId, term, limit) {
-    const n = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
+function search(sourceId: number, term: string, limit: number) {
+    const n = Math.min(Math.max(parseInt(limit as unknown as string, 10) || 50, 1), 200);
     const q = String(term || '').trim();
     const cols = 'stream_id, name, category_name, tvg_id, overlay_tvg_id';
     if (!q) {
@@ -68,4 +72,4 @@ function search(sourceId, term, limit) {
     `).all({ s: sourceId, l: like, q, n });
 }
 
-module.exports = { realTvgId, overlayOf, replaceAll, removeFor, count, search };
+export { realTvgId, overlayOf, replaceAll, removeFor, count, search };

@@ -43,8 +43,8 @@ fs.mkdirSync(path.join(sandbox, 'data'));
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
-const epgParser = load('services/epgParser');
+const sync = load('services/syncService.mts').default;
+const epgParser = load('services/epgParser.mts');
 const classify = load('services/sportsClassify');
 const sportsEvents = load('services/sportsEvents');
 

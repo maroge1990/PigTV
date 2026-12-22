@@ -61,7 +61,7 @@ async function atClock(ms, fn) { shift = ms - RealDate.now(); try { return await
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 const sportsEvents = load('services/sportsEvents');
 const dashboard = load('services/sportsDashboard');
 const transcodeSession = load('services/transcodeSession');
@@ -108,7 +108,7 @@ before(async () => {
     app.use(express.json({ limit: '2mb' }));
     app.use((req, res, next) => { if (req.body === undefined) req.body = {}; next(); });
     app.use('/api/playback', load('routes/playback'));
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/sports', load('routes/sports'));
     app.use('/api/info', load('routes/info'));
     app.use('/api/recordings', streamAuth, load('routes/recordings'));

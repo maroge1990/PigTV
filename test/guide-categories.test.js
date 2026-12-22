@@ -23,8 +23,8 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
-const library = load('routes/library');
+const sync = load('services/syncService.mts').default;
+const library = load('routes/library.mts').default;
 
 let server, base, markToken, guestToken, source;
 
@@ -233,7 +233,7 @@ test('a body without both lists is a 400 and changes nothing (1026, Codex)', asy
 });
 
 test('two hidden sets never share an index slice, whatever their ids hold (1026, Codex)', () => {
-    const { hiddenSliceKey } = load('services/guideIndex');
+    const { hiddenSliceKey } = load('services/guideIndex.mts');
     assert.notEqual(hiddenSliceKey(new Set(['1:x', '1:y'])), hiddenSliceKey(new Set(['1:x\u00001:y'])));
     assert.notEqual(hiddenSliceKey(new Set(['1:a,b'])), hiddenSliceKey(new Set(['1:a', 'b'])));
     assert.equal(hiddenSliceKey(new Set(['1:b', '1:a'])), hiddenSliceKey(new Set(['1:a', '1:b'])));

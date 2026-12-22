@@ -16,7 +16,13 @@
  *
  * `draw(key, buffer, width)` -> PNG bytes, or rejects: code UNSAFE, TOO_LARGE, TIMEOUT, BUSY, or a draw error.
  */
-const { Worker } = require('worker_threads');
+import { createRequire } from 'node:module';
+import workerThreads from 'worker_threads';
+
+const { Worker } = workerThreads;
+
+// require.resolve picks the package's CommonJS build, which the worker's require() loads.
+const lazyRequire = createRequire(import.meta.url);
 
 const MAX_WIDTH = 3840, MAX_HEIGHT = 4320, MAX_PIXELS = 3840 * 4320;
 const MAX_SVG_BYTES = 512 * 1024;
@@ -25,9 +31,9 @@ const UNSAFE = [/<\s*image\b/i, /<\s*foreignObject\b/i, /<\s*feImage\b/i, /<!ENT
     /\bhref\s*=\s*["'](?!#)/i, /url\(\s*["']?(?!#)/i, /@import/i];
 
 /** 0426: why this SVG is not drawn, or null. */
-function unsafe(buffer) {
+function unsafe(buffer: Uint8Array) {
     if (buffer.length > MAX_SVG_BYTES) return `larger than ${MAX_SVG_BYTES} bytes`;
-    const text = buffer.toString('utf8');
+    const text = (buffer as Buffer).toString('utf8');
     const hit = UNSAFE.find(re => re.test(text));
     return hit ? `embeds or links content (${hit.source})` : null;
 }
@@ -55,17 +61,17 @@ const { parentPort, workerData } = require('worker_threads');
 })().catch(err => parentPort.postMessage({ error: String(err && err.message || err) }));
 `;
 
-function failure(code, message) { const err = new Error(message); err.code = code; return err; }
+function failure(code: string, message: string) { const err: Error & { code?: string } = new Error(message); err.code = code; return err; }
 
 /** One draw in its own worker, terminated at the deadline. */
-function run(buffer, width) {
+function run(buffer: Uint8Array, width: number) {
     stats.workers++;
     return new Promise((resolve, reject) => {
         const worker = new Worker(WORKER, { eval: true, resourceLimits: { maxOldGenerationSizeMb: limits.heapMb },
             workerData: { svg: new Uint8Array(buffer), width, maxHeight: MAX_HEIGHT, maxPixels: MAX_PIXELS,
-                module: require.resolve('@resvg/resvg-wasm'), wasm: require.resolve('@resvg/resvg-wasm/index_bg.wasm') } });
+                module: lazyRequire.resolve('@resvg/resvg-wasm'), wasm: lazyRequire.resolve('@resvg/resvg-wasm/index_bg.wasm') } });
         let settled = false;
-        const settle = (fn, value) => { if (settled) return; settled = true; clearTimeout(timer); worker.terminate().catch(() => {}); fn(value); };
+        const settle = (fn: (v: any) => void, value: unknown) => { if (settled) return; settled = true; clearTimeout(timer); worker.terminate().catch(() => {}); fn(value); };
         const timer = setTimeout(() => settle(reject, failure('TIMEOUT', `draw took over ${limits.timeoutMs} ms`)), limits.timeoutMs);
         worker.on('message', (m) => {
             if (m?.png) settle(resolve, Buffer.from(m.png));
@@ -81,7 +87,7 @@ const inFlight = new Map(); // key -> promise (the running or queued draw)
 let chain = Promise.resolve(); // one draw at a time
 let waiting = 0;            // draws queued or running
 
-function draw(key, buffer, width = MAX_WIDTH) {
+function draw(key: string, buffer: Uint8Array, width = MAX_WIDTH) {
     const known = inFlight.get(key);
     if (known) return known;
     const why = unsafe(Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer));
@@ -89,10 +95,10 @@ function draw(key, buffer, width = MAX_WIDTH) {
     if (waiting >= limits.maxQueue) return Promise.reject(failure('BUSY', 'too many images waiting to be drawn'));
     waiting++;
     const mine = chain.then(() => run(buffer, Math.min(width, MAX_WIDTH)));
-    chain = mine.catch(() => {});
+    chain = mine.catch(() => {}) as Promise<void>;
     const shared = mine.finally(() => { waiting--; inFlight.delete(key); });
     inFlight.set(key, shared);
     return shared;
 }
 
-module.exports = { draw, unsafe, limits, stats, MAX_WIDTH, MAX_HEIGHT, MAX_PIXELS, MAX_SVG_BYTES };
+export { draw, unsafe, limits, stats, MAX_WIDTH, MAX_HEIGHT, MAX_PIXELS, MAX_SVG_BYTES };

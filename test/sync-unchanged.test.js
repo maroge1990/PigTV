@@ -18,7 +18,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_DEBUG_SYNC;
 const db = load('db');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 
 const playlist = (n, host = 'p') => ['#EXTM3U', ...Array.from({ length: n }, (_, i) =>
     [`#EXTINF:-1 tvg-id="ch${i}" group-title="Group ${i % 5}",Channel ${i}`, `http://${host}.invalid/live/u/p/${1000 + i}.ts`]).flat()].join('\n');

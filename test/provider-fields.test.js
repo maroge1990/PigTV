@@ -22,7 +22,7 @@ const auth = load('auth');
 const sqlite = load('db/sqlite');
 // A sync would go to the network; these tests only store and read.
 let syncs = 0;
-load('services/syncService').syncSource = async () => { syncs++; };
+load('services/syncService.mts').default.syncSource = async () => { syncs++; };
 
 const GUIDE = 'http://epgenius.invalid/guide.xml?user=SECRETUSER&pass=SECRETPASS';
 const OVERLAY = 'http://epgenius.invalid/list.m3u?user=SECRETUSER&pass=SECRETPASS';
@@ -52,7 +52,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/sources', load('routes/sources'));
+    app.use('/api/sources', load('routes/sources.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

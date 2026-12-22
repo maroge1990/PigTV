@@ -21,7 +21,7 @@ load('services/sportsEvents')._buildInline(true); // this thread's LIVE_HOURS ch
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 const perf = require('./helpers/perf'); // a speed budget: see helpers/perf.js
 
 const H = 3600000;
@@ -97,7 +97,7 @@ before(async () => {
 
     const app = express();
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -197,17 +197,16 @@ test('#57: no provider address in any image or logo', async () => {
 });
 
 test('#57: the index is built on the first search, and rebuilt when a guide swap lands', async () => {
-    const ps = load('services/programmeSearch');
+    const ps = load('services/programmeSearch.mts');
     assert.ok(ps.isCurrent(), 'built by the searches above');
     const builds = ps.stats.builds;
     await search('doctor');
     assert.equal(ps.stats.builds, builds, 'a current index is not rebuilt');
 
     // A sync of source 99 writes generation 1 and swaps it in; the index follows it.
-    const epgParser = load('services/epgParser');
-    const feedCheck = load('services/feedCheck');
-    feedCheck.fetchFeed = async () => ({ unchanged: false, file: null, contentType: '', commit() {}, discard() {} });
-    epgParser.parseFileStreaming = async function* () {
+    const epgParser = load('services/epgParser.mts');
+    sync._fetchFeed = async () => ({ unchanged: false, file: null, contentType: '', commit() {}, discard() {} });
+    sync._parseGuide = async function* () {
         yield { channels: [], programmes: [
             { channelId: 'ent', start: new Date(NOW + 3 * H), stop: new Date(NOW + 4 * H), title: 'Zebra Crossing', subtitle: 'Stripes' },
             { channelId: 'ent', start: new Date(NOW - 10 * M), stop: new Date(NOW + 20 * M), title: 'Doctor Who' }
@@ -239,7 +238,7 @@ test('#57: programme search keeps looking past matches on hidden channels (more 
 });
 
 test('#57: one search runs one programme statement, however many matches it reads past', async () => {
-    const ps = load('services/programmeSearch');
+    const ps = load('services/programmeSearch.mts');
     const before = ps.stats.queries ?? 0;
     await search('quokka', '&limit=1');
     assert.equal(ps.stats.queries - before, 1);

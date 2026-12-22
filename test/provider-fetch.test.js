@@ -16,11 +16,11 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.PIGTV_DB_BACKUPS = '0';
 const db = load('db');
-const m3u = load('services/m3uParser');
-const epg = load('services/epgParser');
-const xtream = load('services/xtreamApi');
+const m3u = load('services/m3uParser.mts');
+const epg = load('services/epgParser.mts');
+const xtream = load('services/xtreamApi.mts');
 let timeouts = null;
-try { timeouts = load('services/providerFetch').TIMEOUTS; } catch { /* 0348 has no providerFetch */ }
+try { timeouts = load('services/providerFetch.mts').TIMEOUTS; } catch { /* 0348 has no providerFetch */ }
 
 const agents = [];
 const trickles = new Set();

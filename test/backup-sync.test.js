@@ -20,8 +20,8 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
-const { currentGuideVersion } = load('services/libraryRev');
+const sync = load('services/syncService.mts').default;
+const { currentGuideVersion } = load('services/libraryRev.mts');
 
 const RAW = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/providers/trex-xtream-raw.json'), 'utf8'));
 const EPGENIUS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/providers/trex-epgenius.json'), 'utf8'));
@@ -65,7 +65,7 @@ before(async () => {
     viewerToken = auth.generateToken(viewer);
     app = express();
     app.use(express.json());
-    app.use('/api/sources', load('routes/sources'));
+    app.use('/api/sources', load('routes/sources.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

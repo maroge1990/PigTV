@@ -15,7 +15,7 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 const filters = load('services/importFilters.mts');
 
 const FULL = ['#EXTM3U',
@@ -120,10 +120,9 @@ test('S1: a playlist with no channels, or a failed download, keeps the lineup (t
 });
 
 test('S1 (Xtream): every live stream in an excluded group empties the live lineup; an empty answer keeps it', async () => {
-    const xtream = load('services/xtreamApi');
-    const real = xtream.createFromSource;
+    const real = sync._xtream; // #237-style seam: the provider's API
     let live = [{ stream_id: 11, name: 'One', category_id: '1' }, { stream_id: 12, name: 'Two', category_id: '2' }];
-    xtream.createFromSource = () => ({
+    sync._xtream = () => ({
         getLiveCategories: async () => [{ category_id: '1', category_name: 'A' }, { category_id: '2', category_name: 'B' }],
         getLiveStreams: async () => live, getXmltvUrl: () => null
     });
@@ -142,7 +141,7 @@ test('S1 (Xtream): every live stream in an excluded group empties the live lineu
         await sync.syncXtream(x);
         assert.deepEqual(xrows(), ['11', '12'], 'an empty answer keeps the lineup');
     } finally {
-        xtream.createFromSource = real;
+        sync._xtream = real;
     }
 });
 
@@ -167,10 +166,9 @@ test('S2: a schedule made while the sync is running protects its group at the pu
     await sync.syncM3u(source);
     await filters.setExcluded(source.id, ['Adult']);
     const adult = rows().find(r => r.name === 'Adult 1');
-    const parser = load('services/m3uParser');
-    const real = parser.parseFileStreaming; // #237: the sync parses the downloaded file
-    parser.parseFileStreaming = async function* (...args) {
-        for await (const batch of real.apply(parser, args)) yield batch;
+    const real = sync._parsePlaylist; // #237: the sync parses the downloaded file
+    sync._parsePlaylist = async function* (file) {
+        for await (const batch of real.call(sync, file)) yield batch;
         // The guide records "Adult 1" while the sync is still working.
         const { scheduled, initSchema } = load('db/recordingsDb');
         initSchema();
@@ -181,7 +179,7 @@ test('S2: a schedule made while the sync is running protects its group at the pu
     try {
         await sync.syncM3u(source);
     } finally {
-        parser.parseFileStreaming = real;
+        sync._parsePlaylist = real;
     }
     assert.ok(rows().some(r => r.item_id === adult.item_id), 'the scheduled channel is not purged');
 });

@@ -18,7 +18,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 const db = require(path.join(sandbox, 'server/db'));
 const auth = require(path.join(sandbox, 'server/auth'));
 const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
-const sync = require(path.join(sandbox, 'server/services/syncService'));
+const sync = require(path.join(sandbox, 'server/services/syncService.mts')).default;
 const hw = require(path.join(sandbox, 'server/services/hwDetect'));
 const upstreamCalls = [];
 sync.syncSource = async id => { upstreamCalls.push(id); };
@@ -52,9 +52,9 @@ before(async () => {
     app.use(express.json());
     // Mount the actual auth/router implementations, not mocked authorization.
     app.use('/api/auth', require(path.join(sandbox, 'server/routes/auth')));
-    app.use('/api/sources', require(path.join(sandbox, 'server/routes/sources')));
+    app.use('/api/sources', require(path.join(sandbox, 'server/routes/sources.mts')).default);
     app.use('/api/settings', require(path.join(sandbox, 'server/routes/settings')));
-    app.use('/api/library', require(path.join(sandbox, 'server/routes/library')));
+    app.use('/api/library', require(path.join(sandbox, 'server/routes/library.mts')).default);
     app.use('/api/channels', auth.requireAuth, require(path.join(sandbox, 'server/routes/channels.mts')).default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { redact } = require('../server/redact');
-const { XtreamApi } = require('../server/services/xtreamApi');
+const { XtreamApi } = require('../server/services/xtreamApi.mts');
 
 // redact() against every URL shape a provider login can appear in: the Xtream
 // path forms (with and without an extension, and the short form without a type

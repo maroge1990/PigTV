@@ -21,7 +21,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 const hiddenChannels = load('services/hiddenChannels.mts');
 
 let provider, providerBase, server, base, token, admin, primary, backup;
@@ -74,7 +74,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/sources', load('routes/sources'));
+    app.use('/api/sources', load('routes/sources.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -145,7 +145,7 @@ test('#15: moving the old primary back restores its own choice of channels', asy
 // far carried, and the sync that then wrote the whole list had nothing to apply.
 test('#181: a playlist import that fails part-way keeps the plan; the next complete one uses it', async () => {
     const d = sqlite.getDb();
-    const promotion = load('services/providerPromotion');
+    const promotion = load('services/providerPromotion.mts');
     // The switch as the order route makes it, without its background syncs (so nothing races the failed import).
     promotion.store(primary.id, backup.id);
     await db.sources.setOrder([{ id: backup.id, role: 'primary', priority: null }, { id: primary.id, role: 'backup', priority: 1 }]);
@@ -171,7 +171,7 @@ test('#181: a playlist import that fails part-way keeps the plan; the next compl
 // looked like an earlier choice: the carried visibility was skipped and the plan used up.
 test('#182: a partial first import and a retry show exactly the carried channels', async () => {
     const d = sqlite.getDb();
-    const promotion = load('services/providerPromotion');
+    const promotion = load('services/providerPromotion.mts');
     d.prepare('DELETE FROM hidden_channels WHERE source_id = ?').run(backup.id); // as a backup that was never the primary
     d.prepare(`DELETE FROM meta WHERE key = ?`).run(`hidden_channels_captured:${backup.id}`);
     // The admin's approved links, as in before() (the switches above relinked).

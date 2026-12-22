@@ -12,43 +12,46 @@
  * A query is its words, each a prefix ("doc wh" finds "Doctor Who"), all of them required. A query with no word in it
  * ("%%", "++") falls back to a LIKE on the title with % and _ escaped.
  */
-const { getDb } = require('../db/sqlite');
+import * as sqlite from '../db/sqlite.mts';
+import type { Db } from '../db/types.mts';
+
+const { getDb } = sqlite;
 
 const SLICE = 5000;
 const SIG_KEY = 'epg_search_sig';
 const AHEAD_MS = 8 * 24 * 3600 * 1000; // the LIKE fallback looks this far ahead
-let building = null; // the running build's promise
+let building: Promise<void> | null = null; // the running build's promise
 const stats = { builds: 0, lastBuildMs: 0, lastRows: 0, queries: 0 };
 
-const FTS_SQL = (name) => `CREATE VIRTUAL TABLE ${name} USING fts5(title, subtitle, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')`;
+const FTS_SQL = (name: string) => `CREATE VIRTUAL TABLE ${name} USING fts5(title, subtitle, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')`;
 
 /** What the index must have been built from to be current. */
 function signature(db = getDb()) {
     const sources = [];
     let last = Number.MIN_SAFE_INTEGER;
     // Every source with programmes, by index seeks on idx_epg_source_gen (no scan of the guide).
-    const next = db.prepare('SELECT source_id FROM epg_programs WHERE source_id > ? ORDER BY source_id LIMIT 1');
+    const next = db.prepare<unknown[], { source_id: number }>('SELECT source_id FROM epg_programs WHERE source_id > ? ORDER BY source_id LIMIT 1');
     for (;;) {
         const row = next.get(last);
         if (!row) break;
         sources.push(row.source_id);
         last = row.source_id;
     }
-    const gen = db.prepare('SELECT active_gen FROM epg_state WHERE source_id = ?');
-    const top = db.prepare('SELECT MAX(id) AS id FROM epg_programs WHERE source_id = ? AND gen = ?');
+    const gen = db.prepare<unknown[], { active_gen: number }>('SELECT active_gen FROM epg_state WHERE source_id = ?');
+    const top = db.prepare<unknown[], { id: number | null }>('SELECT MAX(id) AS id FROM epg_programs WHERE source_id = ? AND gen = ?');
     return sources.map(s => {
         const g = gen.get(s)?.active_gen ?? 0;
         return `${s}:${g}:${top.get(s, g)?.id ?? 0}`;
     }).join(',');
 }
 
-function hasTable(db, name) {
+function hasTable(db: Db, name: string) {
     return !!db.prepare(`SELECT 1 FROM sqlite_master WHERE name = ? AND type = 'table'`).get(name);
 }
 
-function builtSig(db) {
+function builtSig(db: Db) {
     if (!hasTable(db, 'epg_search')) return null;
-    return db.prepare('SELECT value FROM meta WHERE key = ?').get(SIG_KEY)?.value ?? null;
+    return (db.prepare('SELECT value FROM meta WHERE key = ?').get(SIG_KEY) as { value: string } | undefined)?.value ?? null;
 }
 
 function isCurrent(db = getDb()) {
@@ -63,7 +66,7 @@ async function build() {
     const now = Date.now();
     db.exec('DROP TABLE IF EXISTS epg_search_next');
     db.exec(FTS_SQL('epg_search_next'));
-    const read = db.prepare(`SELECT id, title, data FROM epg_live WHERE id > ? AND end_time > ? ORDER BY id LIMIT ?`);
+    const read = db.prepare<unknown[], { id: number; title: string | null; data: string | null }>(`SELECT id, title, data FROM epg_live WHERE id > ? AND end_time > ? ORDER BY id LIMIT ?`);
     const insert = db.prepare('INSERT INTO epg_search_next (rowid, title, subtitle) VALUES (?, ?, ?)');
     let after = -1;
     let rows = 0;
@@ -78,7 +81,7 @@ async function build() {
             }
         })();
         rows += slice.length;
-        after = slice[slice.length - 1].id;
+        after = slice[slice.length - 1]!.id;
         if (slice.length < SLICE) break;
         await new Promise(resolve => setImmediate(resolve));
     }
@@ -113,17 +116,17 @@ async function ensureIndex() {
 }
 
 /** The query's words (letters and digits), at most 8. */
-function words(q) {
+function words(q: unknown) {
     return (String(q).normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || []).slice(0, 8);
 }
 
 /** `"word"*` for each word, all required. */
-function ftsQuery(list) {
-    return list.map(w => `"${w.replace(/"/g, '""')}"*`).join(' ');
+function ftsQuery(list: string[]) {
+    return list.map((w: string) => `"${w.replace(/"/g, '""')}"*`).join(' ');
 }
 
 /** A LIKE pattern for `text` anywhere, with % _ and \ taken literally (ESCAPE '\'). */
-function likeAnywhere(text) {
+function likeAnywhere(text: unknown) {
     return `%${String(text).replace(/[\\%_]/g, c => `\\${c}`)}%`;
 }
 
@@ -132,20 +135,22 @@ function likeAnywhere(text) {
  * ended at `now`, soonest first, as one statement's iterator: the caller reads only as far as it needs (and a `break`
  * ends the statement). Builds the index first if it has to. `stats.queries` counts the statements run.
  */
-async function matches(q, { now = Date.now() } = {}) {
+interface Match { id: number; channel_id: string; source_id: number; title: string; start_time: number; end_time: number; flags: number | null; data: string | null }
+async function matches(q: unknown, { now = Date.now() } = {}) {
     const db = getDb();
     const list = words(q);
     stats.queries++;
     if (!list.length) {
-        return db.prepare(`SELECT id, channel_id, source_id, title, start_time, end_time, flags, data FROM epg_live
+        return db.prepare<unknown[], Match>(`SELECT id, channel_id, source_id, title, start_time, end_time, flags, data FROM epg_live
             WHERE end_time > ? AND start_time < ? AND title LIKE ? ESCAPE '\\'
             ORDER BY start_time ASC, id ASC`).iterate(now, now + AHEAD_MS, likeAnywhere(String(q).trim()));
     }
     await ensureIndex();
-    return db.prepare(`SELECT p.id, p.channel_id, p.source_id, p.title, p.start_time, p.end_time, p.flags, p.data
+    return db.prepare<unknown[], Match>(`SELECT p.id, p.channel_id, p.source_id, p.title, p.start_time, p.end_time, p.flags, p.data
         FROM epg_search s JOIN epg_live p ON p.id = s.rowid
         WHERE epg_search MATCH ? AND p.end_time > ?
         ORDER BY p.start_time ASC, p.id ASC`).iterate(ftsQuery(list), now);
 }
 
-module.exports = { matches, scheduleRebuild, ensureIndex, isCurrent, signature, words, likeAnywhere, stats, _building: () => building };
+const _building = () => building;
+export { matches, scheduleRebuild, ensureIndex, isCurrent, signature, words, likeAnywhere, stats, _building };

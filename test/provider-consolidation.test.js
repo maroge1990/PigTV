@@ -16,7 +16,7 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite');
-const syncService = load('services/syncService');
+const syncService = load('services/syncService.mts').default;
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
@@ -69,6 +69,6 @@ test('a provider that became a backup keeps no guide', async () => {
     assert.equal(sql().prepare('SELECT COUNT(*) AS n FROM epg_state WHERE source_id = 72').get().n, 0);
     assert.equal(liveGuide(73), 1, 'another provider\'s guide is untouched');
     await syncService.dropGuide(72); // nothing left: a no-op
-    const source = fs.readFileSync(path.join(sandbox, 'server/services/syncService.js'), 'utf8');
-    assert.match(source, /async syncBackup\(source, options = \{\}\) \{\s*await this\.dropGuide\(source\.id\);/);
+    const source = fs.readFileSync(path.join(sandbox, 'server/services/syncService.mts'), 'utf8');
+    assert.match(source, /async syncBackup\([^)]*\) \{\s*await this\.dropGuide\(source\.id\);/);
 });

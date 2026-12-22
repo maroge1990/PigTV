@@ -63,7 +63,7 @@ after(async () => {
 // ---------------------------------------------------------------- (b) --
 
 test('(b) the Xtream ingest path strips the badge from channel names', async () => {
-    const sync = load('services/syncService');
+    const sync = load('services/syncService.mts').default;
     await sync.saveStreams(7, 'live', [{ stream_id: 441360, name: `Sky Sports ${BADGE}`, category_id: '1' }], { skipPurge: true });
     assert.equal(sqlite.getDb().prepare(`SELECT name FROM playlist_items WHERE id = '7:441360'`).get().name, 'Sky Sports');
 });
@@ -71,7 +71,7 @@ test('(b) the Xtream ingest path strips the badge from channel names', async () 
 // ---------------------------------------------------------------- (c) --
 
 test('(c) the EPG parser loses nothing under bursty input: split chunks, a slow consumer, back-pressure', async () => {
-    const epgParser = load('services/epgParser');
+    const epgParser = load('services/epgParser.mts');
     const N = 2500;
     let xml = '<?xml version="1.0" encoding="UTF-8"?><tv>';
     xml += `<channel id="c1"><display-name>Télé Québec ${BADGE}</display-name></channel>`;

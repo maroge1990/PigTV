@@ -9,32 +9,43 @@
  *   image     its <icon> through the logo cache (/api/logo/<key>), never the provider's address
  * Each field is absent when unknown. Reads epg_live's `flags` and `data` (syncService.programmeData: sub, ep, img).
  */
-const { PROGRAMME_FLAGS } = require('./epgParser');
-const { applyLogoCache } = require('./logoCache');
+import { PROGRAMME_FLAGS } from './epgParser.mts';
+import * as logoCache from './logoCache.mts';
+import { createRequire } from 'node:module';
+
+const { applyLogoCache } = logoCache;
+
+// Modules loaded when first needed, not at start-up, as before (they are not converted yet).
+const lazyRequire = createRequire(import.meta.url);
 
 const LIVE = PROGRAMME_FLAGS.live;
 const NEW = PROGRAMME_FLAGS.new | PROGRAMME_FLAGS.premiere;
 const PREVIOUSLY_SHOWN = PROGRAMME_FLAGS['previously-shown'];
 
+/** A channel as the sport index is asked about it. */
+interface Channel { sourceId: number; id: string; stableId?: string | null }
+/** sportsEvents.liveAirings(): each channel's live spans. */
+type LiveIndex = Map<string, [number, number][]> | null | undefined;
+
 /** "S2 E5" / "E5" from an <episode-num> text (on-screen "S02E05", "S2 E5", xmltv_ns "1.4.0/1"), else null. */
-function episodeText(raw) {
+function episodeText(raw: unknown) {
     if (typeof raw !== 'string') return null;
     const s = raw.trim();
     if (!s) return null;
     let m = s.match(/^S(?:eason)?\s*(\d{1,4})\s*[,.:-]?\s*E(?:p(?:isode)?)?\.?\s*(\d{1,5})\b/i);
-    if (m) return `S${+m[1]} E${+m[2]}`;
+    if (m) return `S${+m[1]!} E${+m[2]!}`;
     // xmltv_ns: zero-based "season.episode.part", each optionally "n/total", any part may be blank.
     m = s.match(/^(\d{0,4})\s*(?:\/\s*\d+)?\s*\.\s*(\d{0,5})\s*(?:\/\s*\d+)?\s*\.\s*[\d/\s]*$/);
     if (m && m[2] !== '') {
-        const ep = +m[2] + 1;
-        return m[1] !== '' ? `S${+m[1] + 1} E${ep}` : `E${ep}`;
+        const ep = +m[2]! + 1;
+        return m[1] !== '' ? `S${+m[1]! + 1} E${ep}` : `E${ep}`;
     }
     m = s.match(/^E(?:p(?:isode)?)?\.?\s*(\d{1,5})$/i);
-    if (m) return `E${+m[1]}`;
+    if (m) return `E${+m[1]!}`;
     return null;
 }
 
-function parseData(data) {
+function parseData(data: string | null | undefined) {
     if (!data) return {};
     try { return JSON.parse(data) || {}; } catch (e) { return {}; }
 }
@@ -44,8 +55,8 @@ function parseData(data) {
  * object to spread into the programme, plus `_img` (the raw image address) for applyImages to turn into `image`.
  * `liveIndex` is sportsEvents.liveAirings() (or null).
  */
-function extras(row, channel, liveIndex) {
-    const out = {};
+function extras(row: any, channel: Channel | null | undefined, liveIndex: LiveIndex) {
+    const out: { live?: boolean; new?: boolean; subtitle?: string; episode?: string; _img?: string } = {};
     const flags = row.flags | 0;
     if ((flags & LIVE) || sportLive(row, channel, liveIndex)) out.live = true;
     if (flags & NEW) out.new = true;
@@ -58,7 +69,7 @@ function extras(row, channel, liveIndex) {
     return out;
 }
 
-function sportLive(row, channel, liveIndex) {
+function sportLive(row: any, channel: Channel | null | undefined, liveIndex: LiveIndex) {
     if (!liveIndex || !channel) return false;
     const spans = liveIndex.get(`${channel.sourceId}:${channel.stableId || channel.id}`);
     if (!spans) return false;
@@ -67,8 +78,8 @@ function sportLive(row, channel, liveIndex) {
 }
 
 /** Each programme's `_img` becomes `image` (/api/logo/<key>), one transaction for the lot; `_img` is removed. */
-function applyImages(programmes) {
-    const holders = [];
+function applyImages(programmes: any[]) {
+    const holders: { p: any; logo: any }[] = [];
     for (const p of programmes) {
         if (!p._img) { delete p._img; continue; }
         holders.push({ p, logo: p._img });
@@ -81,7 +92,7 @@ function applyImages(programmes) {
 
 /** The sport index, or null when the event list has not been built (it never builds one). */
 function liveIndex() {
-    try { return require('./sportsEvents').liveAirings(); } catch (e) { return null; }
+    try { return lazyRequire('./sportsEvents').liveAirings(); } catch (e) { return null; }
 }
 
-module.exports = { episodeText, extras, applyImages, liveIndex };
+export { episodeText, extras, applyImages, liveIndex };

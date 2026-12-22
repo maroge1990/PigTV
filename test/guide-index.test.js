@@ -21,8 +21,8 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const { bumpLibraryRev } = load('services/libraryRev');
-const library = load('routes/library');
+const { bumpLibraryRev } = load('services/libraryRev.mts');
+const library = load('routes/library.mts').default;
 
 let server, base, token, source;
 const HOUR = 3600000;
@@ -210,7 +210,7 @@ test('a guide version change rebuilds the index; a row gone before the version m
 // #361 (0894): a playlist sync commits its rows in batches and yields between them, and bumps library_rev only when it
 // has finished. The index must follow every committed batch (the lineup revision), and a row it serves that is no
 // longer visible, in the category or at its sort key sends that request to the SQL (the backstop).
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 function itemFor(id, change = {}) {
     const r = sqlite.getDb().prepare('SELECT item_id, name, category_id, sort_order, tvg_id FROM playlist_items WHERE source_id = ? AND item_id = ?').get(source.id, String(id));
     return { stream_id: Number(r.item_id), name: r.name, category_id: r.category_id, sort_order: r.sort_order, tvgId: r.tvg_id, ...change };

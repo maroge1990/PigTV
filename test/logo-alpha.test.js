@@ -94,7 +94,7 @@ before(async () => {
 
     const app = express();
     app.locals.ffmpegPath = haveFfmpeg ? 'ffmpeg' : null;
-    app.use('/api/logo', load('routes/logo'));
+    app.use('/api/logo', load('routes/logo.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -176,9 +176,9 @@ test('logos stored under an older cache version are dropped and fetched again', 
     db.prepare('UPDATE logo_cache SET content_type = ?, fetched_at = ?, bytes = ? WHERE key = ?').run('image/png', Date.now(), 26, key);
     db.prepare("DELETE FROM meta WHERE key = 'logo_cache_version'").run();
 
-    delete require.cache[require.resolve(path.join(sandbox, 'server', 'routes', 'logo'))];
+    load('routes/logo.mts')._resetVersionCheck(); // as after a restart
     const app = express();
-    app.use('/api/logo', load('routes/logo'));
+    app.use('/api/logo', load('routes/logo.mts').default);
     const fresh = app.listen(0, '127.0.0.1');
     await once(fresh, 'listening');
     try {

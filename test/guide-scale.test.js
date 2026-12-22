@@ -56,7 +56,7 @@ before(async () => {
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
     app.use('/api/info', load('routes/info'));
-    app.use('/api/library', load('routes/library'));
+    app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/channels', auth.requireAuth, load('routes/channels.mts').default); // as server/index.js mounts it
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

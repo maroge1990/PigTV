@@ -214,14 +214,17 @@ test("1.3.1 Codex fix check: fixtures before a frozen catalogue; badges follow t
         put(`espn:soccer/eng.1:92${i}`, [{ id: `5${i}`, name: `Home ${i}`, logo: url(`cold-h${i}`) }, { id: `6${i}`, name: `Away ${i}`, logo: url(`cold-a${i}`) }]);
         await schedule({ gameId: `espn:soccer/eng.1:92${i}` });
     }
-    const cache = load("services/logoCache"), real = cache.registerLogo, single = [];
-    cache.registerLogo = u => { if (/cold-/.test(u)) single.push(u); return real(u); };
+    // logoCache is TypeScript: its exports can't be replaced, so the forwarder its late callers require gets a copy
+    load('services/logoCache');
+    const forwarder = require.cache[require.resolve(path.join(sandbox, 'server/services/logoCache'))];
+    const cache = forwarder.exports, single = [];
+    forwarder.exports = { ...cache, registerLogo: u => { if (/cold-/.test(u)) single.push(u); return cache.registerLogo(u); } };
     try {
         const cold = engine.listScheduled().filter(r => /:92\d$/.test(r.gameId));
         assert.equal(cold.length, 4);
         assert.ok(cold.every(r => r.teams.every(t => /^\/api\/logo\//.test(t.logo))));
         assert.deepEqual(single, [], "no badge is written on its own");
-    } finally { cache.registerLogo = real; }
+    } finally { forwarder.exports = cache; }
 });
 
 // #448 (3.15.0): a Catch up card drew the league tint, no line art and the match-up top left once its game left the

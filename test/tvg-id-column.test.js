@@ -13,7 +13,7 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
-const sync = require(path.join(sandbox, 'server/services/syncService'));
+const sync = require(path.join(sandbox, 'server/services/syncService.mts')).default;
 
 after(() => {
     process.chdir(os.tmpdir());

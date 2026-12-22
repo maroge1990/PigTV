@@ -31,7 +31,7 @@ const perf = require('./helpers/perf'); // a speed budget: see helpers/perf.js
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 
 let server, base, adminToken, viewerToken, viewer, adminUser, source;
 const H = 60 * 60 * 1000;

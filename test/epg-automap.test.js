@@ -21,7 +21,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const epgMapping = load('services/epgMapping');
+const epgMapping = load('services/epgMapping.mts');
 
 let server, base, token, source;
 const NOW = Date.now();
@@ -64,7 +64,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/epg', load('routes/epg'));
+    app.use('/api/epg', load('routes/epg.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

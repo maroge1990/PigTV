@@ -26,7 +26,7 @@ const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
+const sync = load('services/syncService.mts').default;
 
 const HOUR = 60 * 60 * 1000;
 let server, base, adminToken, viewerToken, source;
@@ -95,8 +95,8 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
-    app.use('/api/library', load('routes/library'));
-    app.use('/api/epg', load('routes/epg'));
+    app.use('/api/library', load('routes/library.mts').default);
+    app.use('/api/epg', load('routes/epg.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -112,7 +112,7 @@ after(() => {
 });
 
 test('names are normalised before matching: case, country prefix, quality tags, brackets, punctuation', () => {
-    const { normaliseName, similarity } = load('services/epgMapping');
+    const { normaliseName, similarity } = load('services/epgMapping.mts');
     assert.equal(normaliseName('AU: Seven HD'), 'seven');
     assert.equal(normaliseName('Fox Sports 505 (AU) FHD'), 'fox sports 505');
     assert.equal(normaliseName('UK | Sky News & Weather'), 'sky news and weather');

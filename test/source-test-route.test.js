@@ -21,8 +21,8 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sourceTest = load('services/sourceTest');
-const sync = load('services/syncService');
+const sourceTest = load('services/sourceTest.mts');
+const sync = load('services/syncService.mts').default;
 const syncCalls = [];
 sync.syncSource = async (id) => { syncCalls.push(id); };
 
@@ -62,7 +62,7 @@ before(async () => {
     viewerToken = auth.generateToken(viewer);
     app = express();
     app.use(express.json());
-    app.use('/api/sources', load('routes/sources'));
+    app.use('/api/sources', load('routes/sources.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

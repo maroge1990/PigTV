@@ -137,7 +137,7 @@ test('bareChannelId is exactly the inline strip it replaced, for every input tho
 });
 
 test('a row\'s guide id: the column, else the stored data, then the admin\'s mapping', () => {
-    const { rowTvgId } = require(path.join(sandbox, 'server/services/epgMapping'));
+    const { rowTvgId } = require(path.join(sandbox, 'server/services/epgMapping.mts'));
     assert.equal(rowTvgId(M3U, { item_id: 'z1', stable_id: null, tvg_id: 'col.tv', data: '{"tvgId":"blob.tv"}' }), 'col.tv');
     assert.equal(rowTvgId(M3U, { item_id: 'z1', stable_id: null, tvg_id: null, data: '{"tvgId":"blob.tv"}' }), 'blob.tv');
     assert.equal(rowTvgId(M3U, { item_id: 'z1', stable_id: null, tvg_id: '', data: '{"epg_channel_id":"epg.tv"}' }), 'epg.tv');

@@ -2,21 +2,29 @@
  * #57 (C-Y): GET /api/library/search?q=&limit= — one answer across what the household can watch, record or play:
  *   channels    visible channels whose name has every word of q, in guide order
  *   programmes  guide programmes on now or later whose title or subtitle has every word (as prefixes; the FTS5 index in
- *               programmeSearch.js), soonest first, each on its best visible channel (quality, then guide order)
+ *               programmeSearch.mts), soonest first, each on its best visible channel (quality, then guide order)
  *   events      C-I sport events (kind `event`) not yet over whose title or a raw guide title (alias) matches, soonest first
  *   teams       the teams in the leagues' stored rosters (sport_fixture_teams) whose name matches; followed ones first
  *   recordings  completed or in-progress recordings whose title matches, as GET /api/recordings lists them
  * Channel objects have the guide's channel-row shape (no `programmes`). Each list holds at most `limit`.
- * The route (routes/library.js) supplies the guide's own row builder and decorations, so the shapes cannot drift.
+ * The route (routes/library.mts) supplies the guide's own row builder and decorations, so the shapes cannot drift.
  */
-const { getDb } = require('../db/sqlite');
-const { foldText, personKey } = require('./textFold.mts');
-const { qualityLabel, qualityRank } = require('./channelQuality');
-const channelNumbers = require('./channelNumbers.mts');
-const { currentGuideVersion } = require('./libraryRev');
-const epgMapping = require('./epgMapping');
-const programmeSearch = require('./programmeSearch');
-const programmeFields = require('./programmeFields');
+import * as sqlite from '../db/sqlite.mts';
+import { foldText, personKey } from './textFold.mts';
+import channelQuality from './channelQuality.js';
+import * as channelNumbers from './channelNumbers.mts';
+import { currentGuideVersion } from './libraryRev.mts';
+import * as epgMapping from './epgMapping.mts';
+import type { TvgRow } from './epgMapping.mts';
+import * as programmeSearch from './programmeSearch.mts';
+import * as programmeFields from './programmeFields.mts';
+import { createRequire } from 'node:module';
+
+const { getDb } = sqlite;
+const { qualityLabel, qualityRank } = channelQuality;
+
+// Modules loaded when first needed, not at start-up, as before (they are not converted yet).
+const lazyRequire = createRequire(import.meta.url);
 
 const MIN_Q = 2;
 const MAX_Q = 100;
@@ -24,29 +32,32 @@ const EVENT_HOURS = 72;
 const PROGRAMME_SCAN_MAX = 5000; // candidates read at most per search
 
 /** q trimmed, or an error text when it is not 2-100 characters. */
-function checkQuery(raw) {
+function checkQuery(raw: unknown) {
     const q = typeof raw === 'string' ? raw.trim() : '';
     if (q.length < MIN_Q || q.length > MAX_Q) return { error: `q must be ${MIN_Q} to ${MAX_Q} characters` };
     return { q };
 }
 
 /** A test for "every word of q is in this text" (case and accents aside); the whole of q when it has no word. */
-function matcher(q) {
+function matcher(q: string) {
     const folded = foldText(q);
     const list = programmeSearch.words(folded);
     const parts = list.length ? list : [folded.trim()];
-    return (...texts) => {
+    return (...texts: unknown[]) => {
         const hay = texts.filter(t => typeof t === 'string').map(foldText).join('\u0001');
         return parts.every(w => hay.includes(w));
     };
 }
 
+/** A visible channel, once per identity. */
+interface Entry { key: string; row: any; order: number; tvgId: string | null }
+
 // The visible channels (one per channel identity, guide order), kept while the guide version holds.
-let channelCache = null;
+let channelCache: { version: string; list: Entry[]; byTvg: Map<string, Entry[]> } | null = null;
 function visibleChannels() {
     const version = currentGuideVersion();
     if (channelCache && channelCache.version === version) return channelCache;
-    const rows = getDb().prepare(`
+    const rows = getDb().prepare<unknown[], TvgRow & { source_id: number; channel_key: string }>(`
         SELECT p.item_id, p.source_id, p.name, p.stream_icon, p.category_id, p.sort_order, p.data, p.stable_id, p.tvg_id, p.id,
                ${channelNumbers.CHANNEL_KEY_SQL} AS channel_key, n.number AS channel_number
         FROM playlist_items p
@@ -61,7 +72,7 @@ function visibleChannels() {
         const key = `${row.source_id}:${row.channel_key}`;
         if (seen.has(key)) continue; // cross-listed in another category: one channel
         seen.add(key);
-        const entry = { key, row, order: list.length, tvgId: epgMapping.rowTvgId(row.source_id, row) };
+        const entry: Entry = { key, row, order: list.length, tvgId: epgMapping.rowTvgId(row.source_id, row) };
         list.push(entry);
         if (!entry.tvgId) continue;
         if (!byTvg.has(entry.tvgId)) byTvg.set(entry.tvgId, []);
@@ -69,24 +80,24 @@ function visibleChannels() {
     }
     // The channel a programme is shown on: the best quality copy, then guide order (C-I's first two keys).
     for (const group of byTvg.values()) {
-        group.sort((a, b) => qualityRank(qualityLabel(a.row.name)) - qualityRank(qualityLabel(b.row.name)) || a.order - b.order);
+        group.sort((a: Entry, b: Entry) => qualityRank(qualityLabel(a.row.name)) - qualityRank(qualityLabel(b.row.name)) || a.order - b.order);
     }
     channelCache = { version, list, byTvg };
     return channelCache;
 }
 
-function teamsFor(q, userId, limit) {
+function teamsFor(q: string, userId: number, limit: number) {
     const match = matcher(q);
     let rows = [];
-    try { rows = getDb().prepare('SELECT league, data FROM sport_fixture_teams ORDER BY league').all(); } catch (e) { return []; }
-    const catalog = require('./sportCatalog');
+    try { rows = getDb().prepare<unknown[], { league: string; data: string }>('SELECT league, data FROM sport_fixture_teams ORDER BY league').all(); } catch (e) { return []; }
+    const catalog = lazyRequire('./sportCatalog');
     let followed = new Map(); // sport -> Set of personKey
     try {
-        for (const s of require('./sportPagePrefs').follows(userId).sports || []) {
+        for (const s of lazyRequire('./sportPagePrefs').follows(userId).sports || []) {
             followed.set(s.sport, new Set((s.teams || []).map(personKey)));
         }
     } catch (e) { followed = new Map(); }
-    const { registerLogo } = require('./logoCache');
+    const { registerLogo } = lazyRequire('./logoCache');
     const out = [];
     const seen = new Set();
     for (const { league, data } of rows) {
@@ -99,7 +110,7 @@ function teamsFor(q, userId, limit) {
             const id = String(t.id ?? name);
             if (seen.has(`${league}\u0001${id}`)) continue;
             seen.add(`${league}\u0001${id}`);
-            const team = { id, name, league, followed: !!(sport && followed.get(sport)?.has(personKey(name))) };
+            const team: { id: string; name: string; league: string; followed: boolean; logo?: string | null } = { id, name, league, followed: !!(sport && followed.get(sport)?.has(personKey(name))) };
             if (typeof t.logo === 'string' && /^https?:\/\//i.test(t.logo)) {
                 try { team.logo = registerLogo(t.logo); } catch (e) { /* no logo */ }
             }
@@ -110,31 +121,33 @@ function teamsFor(q, userId, limit) {
     return out.slice(0, limit);
 }
 
-async function eventsFor(q, userId, limit, now, decorateChannels) {
+async function eventsFor(q: string, userId: number, limit: number, now: number, decorateChannels: unknown) {
     const match = matcher(q);
-    const { events } = await require('./sportsEvents').eventsFor({ hours: EVENT_HOURS, userId, now, decorateChannels });
+    const { events } = await lazyRequire('./sportsEvents').eventsFor({ hours: EVENT_HOURS, userId, now, decorateChannels });
     return events
-        .filter(ev => ev.kind === 'event' && ev.end > now && (match(ev.title) || (ev.aliases || []).some(a => match(a))))
-        .sort((a, b) => a.start - b.start || a.title.localeCompare(b.title))
+        .filter((ev: any) => ev.kind === 'event' && ev.end > now && (match(ev.title) || (ev.aliases || []).some((a: string) => match(a))))
+        .sort((a: any, b: any) => a.start - b.start || a.title.localeCompare(b.title))
         .slice(0, limit);
 }
 
-function recordingsFor(q, userId, limit) {
+function recordingsFor(q: string, userId: number, limit: number) {
     const match = matcher(q);
-    return require('./recordingEngine').listRecordings(userId)
-        .filter(r => (r.status === 'completed' || r.status === 'recording') && match(r.title))
+    return lazyRequire('./recordingEngine').listRecordings(userId)
+        .filter((r: any) => (r.status === 'completed' || r.status === 'recording') && match(r.title))
         .slice(0, limit);
 }
 
 /**
- * The whole answer. `channelRow(row)` and `decorate(rows)` are the guide's (routes/library.js); `decorateChannels`
+ * The whole answer. `channelRow(row)` and `decorate(rows)` are the guide's (routes/library.mts); `decorateChannels`
  * the sport events' logo decoration.
  */
-async function search({ q, limit, userId, now = Date.now(), channelRow, decorate, decorateChannels }) {
+async function search({ q, limit, userId, now = Date.now(), channelRow, decorate, decorateChannels }: {
+    q: string; limit: number; userId: number; now?: number; channelRow: (row: any) => any; decorate: (rows: any[]) => unknown; decorateChannels: unknown
+}) {
     const { list, byTvg } = visibleChannels();
     const match = matcher(q);
     const rowsByKey = new Map();
-    const rowFor = (entry) => {
+    const rowFor = (entry: Entry) => {
         let row = rowsByKey.get(entry.key);
         if (!row) { row = channelRow(entry.row); rowsByKey.set(entry.key, row); }
         return row;
@@ -173,14 +186,15 @@ async function search({ q, limit, userId, now = Date.now(), channelRow, decorate
 
     let events = [];
     try { events = await eventsFor(q, userId, limit, now, decorateChannels); } catch (e) {
-        console.warn('[Search] sport events:', e.message);
+        console.warn('[Search] sport events:', (e as Error).message);
     }
-    let teams = [];
-    try { teams = teamsFor(q, userId, limit); } catch (e) { console.warn('[Search] teams:', e.message); }
+    let teams: unknown[] = [];
+    try { teams = teamsFor(q, userId, limit); } catch (e) { console.warn('[Search] teams:', (e as Error).message); }
     let recordings = [];
-    try { recordings = recordingsFor(q, userId, limit); } catch (e) { console.warn('[Search] recordings:', e.message); }
+    try { recordings = recordingsFor(q, userId, limit); } catch (e) { console.warn('[Search] recordings:', (e as Error).message); }
 
     return { q, channels, programmes, events, teams, recordings };
 }
 
-module.exports = { search, checkQuery, matcher, MIN_Q, MAX_Q, _resetChannels: () => { channelCache = null; } };
+const _resetChannels = () => { channelCache = null; };
+export { search, checkQuery, matcher, MIN_Q, MAX_Q, _resetChannels };

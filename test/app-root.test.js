@@ -144,8 +144,8 @@ test('the crash log stays data/crashes.jsonl when crashLog.mts moves', () => {
     assertNotUnderMoved(seen);
 });
 
-test('the logo cache stays data/logos when routes/logo.js moves', () => {
-    const seen = pathsTouched(() => loadMoved('routes/logo.js'));
+test('the logo cache is data/logos (routes/logo.mts takes its root from appRoot.js)', () => {
+    const seen = pathsTouched(() => require(path.join(sandbox, 'server', 'routes', 'logo.mts')));
     assert.ok(seen.includes(path.join(DATA, 'logos')), 'ensures data/logos exists');
     assertNotUnderMoved(seen);
 });

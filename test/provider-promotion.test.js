@@ -75,7 +75,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/sources', load('routes/sources'));
+    app.use('/api/sources', load('routes/sources.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -109,7 +109,7 @@ test('#15: the dry run says what making a backup the primary would carry over, a
 });
 
 test('#15: the mapping gives each carried channel its key as a primary channel, and nothing is changed', () => {
-    const promotion = load('services/providerPromotion');
+    const promotion = load('services/providerPromotion.mts');
     const before = sqlite.getDb().prepare('SELECT COUNT(*) AS c FROM channel_numbers WHERE source_id = ?').get(primary.id).c;
     const { mapping } = promotion.plan(primary.id, backup.id);
     assert.deepEqual([...mapping.entries()].sort(), [['s100', 's9100'], ['s101', 's9101'], ['s102', 's9102']]);

@@ -22,8 +22,8 @@ const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db');
 const auth = load('auth');
 const sqlite = load('db/sqlite');
-const sync = load('services/syncService');
-const rawChannels = load('services/rawChannels');
+const sync = load('services/syncService.mts').default;
+const rawChannels = load('services/rawChannels.mts');
 const links = load('services/channelLinks.mts');
 
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/providers', name), 'utf8'));
@@ -202,7 +202,7 @@ test('both ways: Dream4K as the primary, Strong8K and Trex raw as the backups', 
 });
 
 test('no code path names a provider or needs the primary to be an M3U', () => {
-    for (const f of ['services/channelLinks.mts', 'services/rawChannels.js']) {
+    for (const f of ['services/channelLinks.mts', 'services/rawChannels.mts']) {
         const src = fs.readFileSync(path.join(sandbox, 'server', f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
         assert.ok(!/strong8k|trex|dream4k|epgenius/i.test(src), f);
     }
@@ -257,7 +257,7 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', load('routes/auth'));
-    app.use('/api/sources', load('routes/sources'));
+    app.use('/api/sources', load('routes/sources.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

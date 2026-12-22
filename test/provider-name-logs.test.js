@@ -17,7 +17,7 @@ const db = load('db');
 const sqlite = load('db/sqlite');
 const transcodeSession = load('services/transcodeSession');
 const playbackStrategy = load('services/playbackStrategy');
-const syncService = load('services/syncService');
+const syncService = load('services/syncService.mts').default;
 
 const HOST = 'hidden-host.invalid';
 const STREAM_URL = `http://u:pw@${HOST}:8123/live/u/pw/441360.ts`;
