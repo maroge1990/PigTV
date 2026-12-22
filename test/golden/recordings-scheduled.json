@@ -4,6 +4,7 @@
     "channel_logo": "/api/logo/<key>",
     "channel_name": "AU| FOX FOOTY HD",
     "channel_stable_id": "s1010",
+    "guide_id": "foxfooty.au",
     "chosen_at": null,
     "clash_winner": null,
     "conflictsWith": [
@@ -37,6 +38,7 @@
     "channel_logo": null,
     "channel_name": "AU| FOX FOOTY HD",
     "channel_stable_id": "s1010",
+    "guide_id": "foxfooty.au",
     "chosen_at": null,
     "clash_winner": null,
     "conflictsWith": [
@@ -73,6 +75,7 @@
     "channel_logo": null,
     "channel_name": "AU| FOX CRICKET HD",
     "channel_stable_id": "s1011",
+    "guide_id": "foxfooty.au",
     "chosen_at": null,
     "clash_winner": null,
     "conflictsWith": [
@@ -107,6 +110,7 @@
     "channel_logo": null,
     "channel_name": "AU| FOX FOOTY HD",
     "channel_stable_id": "s1010",
+    "guide_id": "foxfooty.au",
     "chosen_at": null,
     "clash_winner": null,
     "created_at": 1793490900000,

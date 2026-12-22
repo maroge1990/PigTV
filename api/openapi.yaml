@@ -2691,6 +2691,9 @@ paths:
                   type: string
                 stableId:
                   type: string
+                guideId:
+                  type: string
+                  description: The guide id (tvgId) of the listing it was asked on
                 channelName:
                   type: string
                 channelLogo:
@@ -7550,6 +7553,10 @@ components:
             - "null"
         error: {}
         gameId:
+          type:
+            - string
+            - "null"
+        guide_id:
           type:
             - string
             - "null"

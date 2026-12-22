@@ -172,3 +172,31 @@ test('Record from a page older than the last reorder records the channel it show
     assert.equal(series({ stableId: 's880009' }).error, 'that channel is not in the playlist');
     assert.equal(series({ stableId: 7 }).error, 'stableId must be a channel id');
 });
+
+test('#480: one stream listed under two guide ids: a booking keeps the listing it was made on', async () => {
+    const engine = require(path.join(sandbox, 'server/services/recordingEngine')), guideEnd = require(path.join(sandbox, 'server/services/recordingGuideEnd'));
+    const db = sqlite.getDb();
+    const list = (pos, tvg, order) => { channel(pos, 'Twice', URL_505, 'sTwice', order); db.prepare('UPDATE playlist_items SET tvg_id = ? WHERE id = ?').run(tvg, `2:${pos}`); };
+    list('pos_4001', 'twice.one', 4001); list('pos_4002', 'twice.two', 4002);
+    let start = Date.now() + 100 * 3600000;
+    const ask = (over) => engine.scheduleFromProgram({ sourceId: 2, channelName: 'Twice', title: 'Football', programStart: start += 7200000, programEnd: start + 3600000, ...over });
+    const made = async (over) => { const r = await ask(over); return [r.channel_item_id, r.guide_id]; };
+    assert.deepEqual(await made({ channelItemId: 'pos_4002', listedAs: 'sTwice', guideId: 'twice.two' }), ['pos_4002', 'twice.two']);
+    const row = recordingsDb.scheduled.listUpcoming().find((r) => r.program_start === start);
+    assert.deepEqual(await made({ channelItemId: 'pos_4001', listedAs: 'sTwice', guideId: 'twice.two' }), ['pos_4002', 'twice.two'], 'a page from before the two swapped places');
+    assert.deepEqual(await made({ channelItemId: 'pos_4002', listedAs: 'sTwice' }), ['pos_4002', 'twice.two'], 'no guide id sent: the listing at that position');
+    assert.deepEqual(await made({ channelItemId: 'pos_4002' }), ['pos_4002', 'twice.two'], 'nor an identity (the app)');
+    assert.deepEqual(await made({ channelItemId: 'pos_99', listedAs: 'sTwice' }), ['pos_4001', null], 'nothing says which: not known');
+    assert.deepEqual(await made({ channelItemId: 'pos_4001', listedAs: 'sTwice', guideId: 'twice.old' }), ['pos_4001', 'twice.old'], 'a guide id since gone is kept, never another');
+    const other = await ask({ channelItemId: 'pos_4001', guideId: 'twice.one' });
+    const at = start + 7200000;
+    const moved = engine.moveScheduled(other.id, { sourceId: 2, channelItemId: 'pos_4002', stableId: 'sTwice', programStart: at, programEnd: at + 3600000 });
+    assert.equal(moved.row.guide_id, 'twice.two', 'moved to the other listing');
+
+    // its end follows that listing's programme, not the first listing's
+    assert.equal(row.guide_id, 'twice.two');
+    const airing = db.prepare('INSERT INTO epg_programs (channel_id, title, start_time, end_time, source_id) VALUES (?, ?, ?, ?, 2)');
+    airing.run('twice.one', 'Football', row.program_start, row.program_end + 5400000);
+    airing.run('twice.two', 'Football', row.program_start, row.program_end + 600000);
+    assert.equal(guideEnd.apply().find((c) => c.id === row.id).to, row.program_end + 600000);
+});

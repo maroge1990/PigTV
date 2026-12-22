@@ -468,7 +468,7 @@ const syncing = (body) => require('../services/syncService').isSyncing(body && b
 router.post('/schedule', async (req, res) => {
     try {
         const {
-            sourceId, channelItemId, stableId, channelName, channelLogo,
+            sourceId, channelItemId, stableId, guideId, channelName, channelLogo,
             title, description, programStart, programEnd,
             preBufferMin, postBufferMin, gameId
         } = req.body;
@@ -481,10 +481,16 @@ router.post('/schedule', async (req, res) => {
             return res.status(400).json({ error: 'stableId must be a channel id' });
         }
 
+        // Optional: the guide id of the listing it was asked on (one stream can be listed under several)
+        if (guideId !== undefined && guideId !== null && typeof guideId !== 'string') {
+            return res.status(400).json({ error: 'guideId must be a guide id' });
+        }
+
         const schedule = await recordingEngine.scheduleFromProgram({
             sourceId: parseInt(sourceId),
             channelItemId,
             listedAs: stableId ? stableId.trim() : null,
+            guideId: guideId || null,
             channelName,
             channelLogo: listedLogo(channelLogo),
             title,
