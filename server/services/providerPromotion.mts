@@ -76,7 +76,7 @@ function plan(fromId: number, toId: number, db: Db = getDb()) {
 
     const numbered = db.prepare('SELECT channel_key AS k FROM channel_numbers WHERE source_id = ?').all(fromId).map((r: any) => r.k);
     const favourites = db.prepare(`SELECT COALESCE(stable_id, item_id) AS k FROM favorites WHERE source_id = ? AND item_type = 'channel'`).all(fromId).map((r: any) => r.k);
-    const guideMatches = db.prepare('SELECT channel_key AS k FROM epg_mappings WHERE source_id = ?').all(fromId).map((r: any) => r.k);
+    const guideMatches = db.prepare('SELECT channel_key AS k FROM epg_own WHERE source_id = ?').all(fromId).map((r: any) => r.k);
     const rules = tableExists(db, 'recording_rules')
         ? db.prepare(`SELECT COALESCE(channel_stable_id, channel_item_id) AS k FROM recording_rules
             WHERE kind = 'series' AND source_id = ?`).all(fromId).map((r: any) => r.k) : [];
@@ -403,7 +403,7 @@ function movePairs(db: Db, fromId: number, { toId, rows, itemOf }: Listed, pairs
     const matches = (table: string, order: string, sourceId: number, key: string) => db.prepare<[number, string], Match>(`SELECT tvg_id, batch FROM ${table} WHERE source_id = ? AND channel_key = ? ${order}`).all(sourceId, key);
     const inherit = db.prepare('INSERT OR IGNORE INTO epg_inherited (source_id, channel_key, tvg_id, place, updated_at, batch) VALUES (?, ?, ?, ?, ?, ?)');
     for (const [from, to] of pairs) {
-        const list = [...matches('epg_mappings', '', fromId, from), ...matches('epg_inherited', 'ORDER BY place', fromId, from)];
+        const list = [...matches('epg_own', '', fromId, from), ...matches('epg_inherited', 'ORDER BY place', fromId, from)];
         if (!list.length) continue;
         list.push(...matches('epg_inherited', 'ORDER BY place', toId, to));
         db.prepare('DELETE FROM epg_inherited WHERE source_id = ? AND channel_key = ?').run(toId, to);
@@ -585,6 +585,7 @@ function arrived(db: Db, sourceId: number | string) {
     if (fromId === undefined) return null;
     bumpLineupRev(); // 0894: flags and numbers moved mid-sync
     epgMapping.reset();
+    epgMapping.mirror();
     return { fromSourceId: fromId, switched: !!change, ...moved };
 }
 

@@ -341,7 +341,7 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   only adds. A recording under way keeps its channel and goes on with the new one if its
   feed ends (`recording_moves`). Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
   or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
-  ends that. **Deleting** the primary (`providerRemoval.mts`) is that same change, `removing`: the old one is the
+  ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them). **Deleting** the primary (`providerRemoval.mts`) is that same change, `removing`: the old one is the
   primary until the switch, then a backup, and is deleted once nothing a person has on it can still move (`neededBy`: the waiting lineup, or a star, booking or
   series rule in `lineup_left`), the new guide has not failed, no recording runs on it and it is not syncing (after each sync, every minute, at start-up).
   `DELETE ?now=1` does not wait: the new primary is empty until its first list. An edit or putting it first again keeps it, and so does a provider put first that its lineup

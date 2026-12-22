@@ -1038,6 +1038,7 @@ test('a provider that a running recording would go on with is not deleted under 
 
 test('a former primary: a channel hidden in one group and shown in another keeps both, whatever its first lists lack', () => {
     const hidden = load('services/hiddenChannels.mts'), d = sqlite.getDb(), src = 77;
+    hidden.ensure(d);
     const flags = () => Object.fromEntries(q('SELECT category_id AS c, name, is_hidden AS h FROM playlist_items WHERE source_id = ?', src).map(r => [`${r.c}/${r.name}`, r.h]));
     const show = (group, name, h) => d.prepare('UPDATE playlist_items SET is_hidden = ? WHERE source_id = ? AND category_id = ? AND name = ?').run(h, src, group, name);
     /** A sync's list: every row written shown, then the record applied. */
@@ -1084,4 +1085,41 @@ test('the record of what is hidden is saved with the move, or nothing moves', as
     assert.deepEqual([stars(backup.id), onScreen(backup.id)], [['s9100'], ['s9100']]);
     await sync.syncSource(backup.id);
     assert.deepEqual(onScreen(backup.id), ['s9100'], 'and stays so');
+});
+
+test('an older version finds the guide match a series rule needs, and a choice made there counts', async () => {
+    /** What 4.3.1 and before read: the mapping, else the playlist's own id. */
+    const older = (src, key) => q('SELECT tvg_id AS t FROM epg_mappings WHERE source_id = ? AND channel_key = ?', src, key)[0]?.t;
+    const d = sqlite.getDb();
+    const moved = async () => {
+        const { primary, backup } = await lineup([['s101', '9101']]);
+        await api('DELETE', `/api/sources/${primary.id}`);
+        await gone(primary.id);
+        await until('no sync runs', () => !sync.isSyncingAny());
+        return backup.id;
+    };
+    let id = await moved();
+    assert.equal(older(id, 's9101'), 'B.uk');
+    assert.deepEqual(epgMapping.listMappings().map(m => m.tvgId), ['B.uk'], 'one match, not two');
+    // Its own guide id works from now on: an older version must use that.
+    spare = withOwnId; guideIds = ['B.uk', 'Second.uk'];
+    await sync.syncSource(id);
+    assert.deepEqual([older(id, 's9101'), guideOf(id, 's9101')], [undefined, 'Second.uk']);
+    guideIds = ['B.uk'];
+    await sync.syncSource(id);
+    assert.deepEqual([older(id, 's9101'), guideOf(id, 's9101')], ['B.uk', 'B.uk']);
+    // Cleared on the older version, then this one again.
+    d.prepare('DELETE FROM epg_mappings WHERE source_id = ? AND channel_key = ?').run(id, 's9101');
+    epgMapping.reset(); epgMapping.mirror();
+    assert.deepEqual([older(id, 's9101'), guideOf(id, 's9101')], [undefined, 'Second.uk']);
+    // Set there: as 4.3.1 writes it, over the row that is there.
+    removal.remove(id);
+    for (const t of ['favorites', 'recording_rules', 'scheduled_recordings', 'lineup_left', 'channel_links']) d.prepare(`DELETE FROM ${t}`).run();
+    spare = null;
+    id = await moved();
+    d.prepare(`INSERT INTO epg_mappings (source_id, channel_key, tvg_id, updated_at) VALUES (?, 's9101', 'Mine.uk', ?)
+        ON CONFLICT(source_id, channel_key) DO UPDATE SET tvg_id = excluded.tvg_id, updated_at = excluded.updated_at, batch = NULL`).run(id, Date.now() + 5);
+    epgMapping.reset(); epgMapping.mirror();
+    await sync.syncSource(id);
+    assert.deepEqual([older(id, 's9101'), guideOf(id, 's9101'), q('SELECT * FROM epg_inherited')], ['Mine.uk', 'Mine.uk', []]);
 });

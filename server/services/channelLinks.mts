@@ -832,7 +832,7 @@ export function usableLinks(primarySourceId: number | string, primaryKey: string
  * A provider often lists one channel more than once with no "(Backup)" marker ("Sky Sports Main Event",
  * "Sky Sports Main Event FHD", "ꜱᴋʏ ꜱᴘᴏʀᴛꜱ ᴍᴀɪɴ ᴇᴠᴇɴᴛ ᴴᴰ"): when one sends the provider's placeholder another often plays.
  * A *copy* of a channel is another live item of the same source with a different identity (stable_id, else item_id) and
- * the same normalised name (copyName). When both have a guide id (the admin's mapping in epg_mappings, keyed by source +
+ * the same normalised name (copyName). When both have a guide id (the admin's mapping in epg_own, keyed by source +
  * identity, else the row's own tvg_id) and they differ, it is not a copy (a regional variant); a shared guide id alone
  * never makes one ("Sky Sports 1" and "SKY SPORTS +" sit under one id). #401: nor is a channel the provider itself names
  * another feed (rawVariant): a playlist can give an overflow feed the main channel's name and guide id. Hidden items count. In playlist order.
@@ -873,12 +873,12 @@ function copyIndex(sourceId: number): CopyIndex {
     const had = copyIndexes.get(sourceId);
     if (had && had.stamp === stamp) return had;
     let mapped = false;
-    try { mapped = !!dbh.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'epg_mappings'`).get(); } catch { mapped = false; }
+    try { mapped = !!dbh.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'epg_own'`).get(); } catch { mapped = false; }
     const rows = dbh.prepare<[number], { item_id: string; stable_id: string | null; identity: string; name: string; tvg: string | null }>(`
         SELECT p.item_id, p.stable_id, COALESCE(p.stable_id, p.item_id) AS identity, p.name,
                ${mapped ? `COALESCE(NULLIF(m.tvg_id, ''), NULLIF(p.tvg_id, ''), i.tvg_id)` : `NULLIF(p.tvg_id, '')`} AS tvg
         FROM playlist_items p
-        ${mapped ? 'LEFT JOIN epg_mappings m ON m.source_id = p.source_id AND m.channel_key = COALESCE(p.stable_id, p.item_id) LEFT JOIN epg_inherited i ON i.source_id = p.source_id AND i.channel_key = COALESCE(p.stable_id, p.item_id) AND i.place = 0' : ''}
+        ${mapped ? 'LEFT JOIN epg_own m ON m.source_id = p.source_id AND m.channel_key = COALESCE(p.stable_id, p.item_id) LEFT JOIN epg_inherited i ON i.source_id = p.source_id AND i.channel_key = COALESCE(p.stable_id, p.item_id) AND i.place = 0' : ''}
         WHERE p.source_id = ? AND p.type = 'live'
         ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order, p.item_id
     `).all(sourceId);

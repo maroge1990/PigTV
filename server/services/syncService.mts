@@ -369,6 +369,7 @@ class SyncService {
     startGuideWatch() {
         if (this._guideTimer) return;
         this.checkGuide().catch(() => {});
+        this.mirrorGuideMatches();
         // A provider being deleted may have waited for a recording, or for this start.
         this.finishRemovals();
         setInterval(() => this.finishRemovals(), 60 * 1000).unref();
@@ -568,6 +569,11 @@ class SyncService {
         await this.syncWithRetry(sourceId);
     }
 
+    /** Keep what an older version would read of the inherited guide matches in step (epgMapping.mirror). */
+    mirrorGuideMatches() {
+        try { epgMapping.mirror(); } catch (e) { console.warn('[Sync] The inherited guide matches were not written for an older version:', (e as Error).message); }
+    }
+
     /** Delete the providers whose lineup has moved (providerRemoval.mts). */
     finishRemovals() {
         try { providerRemoval.finish(id => activeSyncs.has(id)); } catch (e) { console.warn('[Sync] A provider could not be deleted yet:', stripUrls((e as Error).message)); }
@@ -676,6 +682,7 @@ class SyncService {
             activeSyncs.delete(sourceId);
             // Deleted while it synced: what it wrote since goes too.
             if (ran && !await sources.getById(sourceId)) { providerRemoval.dropRows(getDb(), sourceId); bumpLibraryRev(); }
+            if (ran) this.mirrorGuideMatches();
             this.finishRemovals();
             // The old primary leaves the library last, once the new one and its guide are in.
             if (outgoing !== null) this.syncSwitched(outgoing).catch(console.error);
