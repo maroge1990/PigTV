@@ -1572,3 +1572,36 @@ test('the short programme after the one recorded before the move is booked, whet
         await clean();
     }
 });
+
+test('the guide matches an older version reads change with an old guide that is removed, too', async () => {
+    const { primary, backup } = await lineup([['s101', '9101']]);
+    await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+    await sync.syncSource(primary.id);
+    // The new one has no guide of its own: a guide source is on already, with its channel's own guide id.
+    spare = withOwnId;
+    await db.sources.update(backup.id, { epgUrl: null });
+    const own = xmltv('Second.uk');
+    playlists['/own.xml'] = () => own;
+    const guide = await db.sources.create({ type: 'epg', name: 'A guide', url: `${providerBase}/own.xml` });
+    const inOldTable = () => q('SELECT tvg_id AS t FROM epg_mappings WHERE source_id = ? AND mirrored IS NOT NULL', backup.id).map(r => r.t);
+    const inherit = (id, place) => sqlite.getDb().prepare('INSERT OR REPLACE INTO epg_inherited (source_id, channel_key, tvg_id, place, updated_at) VALUES (?, ?, ?, ?, 1)').run(backup.id, 's9101', id, place);
+    try {
+        await stopped(() => putFirst(backup));
+        await stopped(() => sync.syncSource(backup.id));
+        spare = null; // without the guide id now
+        await stopped(() => sync.syncSource(backup.id));
+        inherit('B.uk', 0); inherit('Second.uk', 1); // the first only in the old provider's guide, the next in the guide source
+        sync.mirrorGuideMatches();
+        await sync.syncSource(guide.id);
+        // Both guides on, as when the guide source was there first.
+        sqlite.getDb().prepare(`INSERT INTO epg_programs (source_id, channel_id, title, start_time, end_time, gen, flags) VALUES (?, 'B.uk', 'On now', ?, ?, 1, 0)`).run(primary.id, Date.now() - 600e3, Date.now() + 3600e3);
+        sqlite.getDb().prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, 1)').run(primary.id);
+        epgMapping.reset(); sync.mirrorGuideMatches();
+        assert.deepEqual(inOldTable(), ['B.uk']);
+        const real = sync.purgeEpgRows;
+        let then;
+        sync.purgeEpgRows = async function (...args) { then ??= inOldTable(); return real.apply(this, args); }; // stopped right after it is off
+        try { await sync.dropGuide(primary.id); } finally { sync.purgeEpgRows = real; }
+        assert.deepEqual(then, ['Second.uk']);
+    } finally { delete playlists['/own.xml']; }
+});
