@@ -17,9 +17,7 @@ import * as sourceTest from '../services/sourceTest.mts';
 import * as backupChannels from '../services/backupChannels.mts';
 import * as importFilters from '../services/importFilters.mts';
 import * as providerPromotion from '../services/providerPromotion.mts';
-import * as libraryRev from '../services/libraryRev.mts';
-import * as rawChannels from '../services/rawChannels.mts';
-import * as channelLinks from '../services/channelLinks.mts';
+import * as providerRemoval from '../services/providerRemoval.mts';
 import { createRequire } from 'node:module';
 
 const { sources } = dbApi;
@@ -267,10 +265,6 @@ function saveOrder(ids: number[]) {
     if (places.some(p => now.get(p.id)!.role !== p.role || (now.get(p.id)!.priority ?? null) !== p.priority)) providerPromotion.keeping(() => sources.setOrder(places));
 }
 
-/** Primary first, then the backups by priority (empty last), then id. */
-const inOrder = (providers: Source[]) => [...providers].sort((a, b) =>
-    (a.role === 'backup' ? 1 : 0) - (b.role === 'backup' ? 1 : 0) || (a.priority ?? 999) - (b.priority ?? 999) || a.id - b.id);
-
 /**
  * GET /api/sources/:id/promotion-preview   (admin; #15, 0373)
  *
@@ -367,7 +361,28 @@ router.put('/:id', async (req, res) => {
     }
 });
 
-// Delete source
+/**
+ * GET /api/sources/:id/delete-preview   (admin; #15)
+ *
+ * What is on this provider and nowhere else (providerRemoval.report), before it is deleted. Changes nothing.
+ */
+router.get('/:id/delete-preview', requireAdmin, (req, res) => {
+    try {
+        const report = providerRemoval.report(parseInt(req.params.id as string));
+        if (!report) return res.status(404).json({ error: 'Provider not found' });
+        res.json(report);
+    } catch (err) {
+        console.error('Error previewing a removal:', (err as Error).message);
+        res.status(500).json({ error: 'Could not check what is on the provider' });
+    }
+});
+
+/**
+ * DELETE /api/sources/:id?losing=<token>
+ *
+ * A provider goes at once when nothing is lost with it. Otherwise 409 `still_on_it` with the report, until `losing` is that
+ * report's token: the admin has been told exactly that. 409 `recording` while it records, whatever is sent.
+ */
 router.delete('/:id', async (req, res) => {
     try {
         const sourceId = parseInt(req.params.id);
@@ -375,43 +390,13 @@ router.delete('/:id', async (req, res) => {
         if (!existing) {
             return res.status(404).json({ error: 'Source not found' });
         }
-
-        // Cascade delete: Clean up SQLite data for this source
-        const db = getDb();
-        const deleteCategories = db.prepare('DELETE FROM categories WHERE source_id = ?');
-        const deleteItems = db.prepare('DELETE FROM playlist_items WHERE source_id = ?');
-        const deleteEpg = db.prepare('DELETE FROM epg_programs WHERE source_id = ?');
-        const deleteEpgState = db.prepare('DELETE FROM epg_state WHERE source_id = ?');
-        const deleteSyncStatus = db.prepare('DELETE FROM sync_status WHERE source_id = ?');
-        // 0117: a deleted source's channels will not come back; free their numbers.
-        const deleteNumbers = db.prepare('DELETE FROM channel_numbers WHERE source_id = ?');
-
-        const catResult = deleteCategories.run(sourceId);
-        const itemResult = deleteItems.run(sourceId);
-        const epgResult = deleteEpg.run(sourceId);
-        deleteEpgState.run(sourceId);
-        deleteSyncStatus.run(sourceId);
-        deleteNumbers.run(sourceId);
-        libraryRev.bumpLineupRev(); // 0894: gone from the guide before the awaits below
-        providerAccounts.remove(sourceId); // 0168
-        backupChannels.removeFor(sourceId); // 0170
-        rawChannels.removeFor(sourceId); // 0178
-        channelLinks.removeFor(sourceId); // 0171
-        const change = providerPromotion.pending();
-        providerPromotion.forget(db, sourceId); // #180: a change from or to it has nothing left to carry, or nowhere to go
-
-        console.log(`[Source] Cascade delete for source ${sourceId}: ${catResult.changes} categories, ${itemResult.changes} items, ${epgResult.changes} EPG programs`);
-
-        // Delete source config and related hidden items (favorites handled by db.js)
-        await sources.delete(sourceId);
-
-        // 0182: the cards close up. With the primary gone, the backup that was to take its place does, else the first one.
-        if (existing.type !== 'epg') {
-            const left = inOrder((await sources.getAll()).filter(s => s.type !== 'epg'));
-            const next = left[0]?.role === 'backup' ? left.find(s => s.id === change?.toId) || left[0] : undefined;
-            if (left.length) saveOrder((next ? [next, ...left.filter(s => s !== next)] : left).map(s => s.id));
-            if (next) syncService.syncSwitched(next.id).catch(console.error);
+        const result = providerRemoval.remove(sourceId, typeof req.query.losing === 'string' ? req.query.losing : null, saveOrder);
+        if (!result.removed) {
+            const error = result.reason === 'recording' ? `${existing.name} is recording now. Stop the recording, or wait until it ends, then delete it.`
+                : `Something is still on ${existing.name} and nowhere else, so it was not deleted. Reload the page and try again to see what.`;
+            return res.status(409).json({ error, code: result.reason === 'recording' ? 'recording' : 'still_on_it', report: result.report });
         }
+        if (result.next !== null) syncService.syncSwitched(result.next).catch(console.error);
 
         // Its channels are gone from the guide too, and nothing else here
         // triggers a sync (which would otherwise bump this on its own).

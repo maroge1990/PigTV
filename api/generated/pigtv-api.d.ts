@@ -1512,6 +1512,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{id}/delete-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getSourcesDeletePreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{id}/disable-preview": {
         parameters: {
             query?: never;
@@ -2136,6 +2152,28 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ProviderRemovalItems: {
+            count: number;
+            /** @description The first 20 different names. */
+            names: string[];
+        };
+        /** @description What is on a provider and nowhere else. */
+        ProviderRemoval: {
+            /** @enum {string} */
+            role: "primary" | "backup";
+            next: {
+                id: number;
+                name: string;
+            } | null;
+            recording: string[];
+            favourites: components["schemas"]["ProviderRemovalItems"];
+            seriesRules: components["schemas"]["ProviderRemovalItems"];
+            bookings: components["schemas"]["ProviderRemovalItems"];
+            channels: components["schemas"]["ProviderRemovalItems"];
+            guide: boolean;
+            clear: boolean;
+            token: string;
+        };
         Category: {
             id?: string | null;
             name?: string | null;
@@ -6429,7 +6467,10 @@ export interface operations {
     };
     deleteSources: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `token` of the delete preview, once the admin has agreed to lose what it lists. */
+                losing?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -6450,6 +6491,20 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            /** @description It is recording now (`recording`), or something is only on it that `losing` does not stand for (`still_on_it`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        /** @enum {string} */
+                        code: "recording" | "still_on_it";
+                        report: components["schemas"]["ProviderRemoval"];
+                    };
+                };
+            };
             500: components["responses"]["Error"];
         };
     };
@@ -6619,6 +6674,32 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    getSourcesDeletePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderRemoval"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
         };
     };
     getSourcesDisablePreview: {

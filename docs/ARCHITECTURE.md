@@ -349,5 +349,8 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   feed ends (`recording_moves`), or with the old one while the new list lacks it or cannot play it. Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
   or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
   ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them).
-  The old primary always stays, as a backup. **Deleting** a provider moves nothing: with the primary gone, the one taking over, else the first backup,
-  is the primary at once, and what is still on the deleted one goes (the web question says to put another first).
+  The old primary always stays, as a backup, until the admin deletes it. **Deleting** a provider moves nothing (`providerRemoval.mts`): it says what is on that one and nowhere else, and does
+  not delete it without the answer to exactly that (`token`), nor while it records. A carried favourite is still on the old one as well, so it counts only when its owner has none
+  for the matched channel (or one of the same name) on the primary; one taken off there since counts too. Everything goes in one transaction: rules and bookings as a viewer would end them, so none fails
+  at its time. A sync of it still running then removes what it wrote. With the primary gone, the one taking over, else the first backup, is the primary at once.
+  Favourites left by a provider deleted before this version stay as they are: never counted, moved or removed.

@@ -287,7 +287,8 @@ export const sources = {
     });
   },
 
-  async delete(id: Id): Promise<void> {
+  /** Synchronous, so it can be part of a larger transaction. */
+  delete(id: Id): void {
     writeSources((db) => { db.prepare('DELETE FROM app_sources WHERE id = ?').run(parseInt(id as string)); });
   },
 
