@@ -30,6 +30,7 @@ import { gameRuleSpent } from './gameRuleLife.mts'; // #234: a game rule is spen
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as engine from './recordingEngine.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
+import * as seasonStore from './seasonStore.mts';
 import * as pagePrefs from './sportPagePrefs.mts';
 import * as sportsCatalogue from './sportCatalog.mts';
 import * as sportsClassify from './sportsClassify.mts';
@@ -83,7 +84,7 @@ interface Dashboard {
 }
 interface Events {
     compileFollow(words: string[]): unknown; followedKeyword(follow: unknown, title: string, aliases: string[], leagues: string[]): unknown;
-    eventsFor(ask: { hours: number; now: number }): Promise<{ events: SportEvent[] }>; dvrEvents(ask: { hours: number; now: number; leagues: string[] }): Promise<{ events: SportEvent[] }>;
+    eventsFor(ask: { now: number; reach: true }): Promise<{ events: SportEvent[] }>; dvrEvents(ask: { reach: true; now: number; leagues: string[] }): Promise<{ events: SportEvent[] }>;
     visibleChannels(db: ReturnType<typeof getDb>): { sourceId: number; id: string; stableId: string | null; tvgId: string | null; name: string; logo?: string | null }[];
 }
 interface Catalogue { sport(name: unknown): { sport: string; leagues: string[] } | null | undefined; sportOf(league: unknown): string | null; isCricket(league: unknown): boolean }
@@ -98,6 +99,9 @@ const KINDS = ['sport', 'series', 'team', 'game'];
 const GAME_ID_RE = /^espn:[a-z-]+\/[a-z0-9._-]+:\d{1,15}$/; // #234: a C-R card id
 const ESPN_ID_RE = /^\d{1,20}$/; // 1.16.0: an ESPN team id
 const SPORT_HOURS = 72;
+// #458 (Mark, 22 Dec 2026: two weeks ahead is plenty): games are looked for as far ahead as the event list goes (8 days,
+// sportsEvents REACH_HOURS). The guide lists hardly any sport past three days, so a longer look would find no listing.
+const GAME_AHEAD_MS = 8 * 24 * 3600 * 1000;
 const SERIES_DAYS = 7;
 const NEAR_MS = 15 * 60 * 1000;
 const SERIES_MOVE_MS = 3 * 3600 * 1000; // 0259: how far a series airing without episode data may move and stay itself
@@ -628,6 +632,9 @@ function remove(id: number | string): { cancelled: number } | null {
 
 // ---- what a rule would record ------------------------------------------------------------
 
+/** The games a rule may book: the collector's catalogue and the stored season (seasonStore.withSeason). */
+const gamesAhead = (now: number): Game[] => seasonStore.withSeason(dashboard.store().catalog(), now, GAME_AHEAD_MS) as Game[];
+
 /**
  * A keyword rule (a competition, a team, a word): the games of the official fixtures it follows, each on a listing of
  * that game. #458 (Mark, 22 Dec 2026: "ESPN should initiate when a game is, and who is playing"): the fixture says which
@@ -642,8 +649,8 @@ async function sportCandidates(rule: Rule, now: number): Promise<AiringCandidate
     const follow = sportsEvents.compileFollow([rule.match]);
     const follows = (title: string, others: unknown[], league: string | null | undefined): boolean => Boolean(sportsEvents.followedKeyword(follow, title,
         others.filter((x): x is string => typeof x === 'string'), league ? [league] : []));
-    const { events } = await sportsEvents.eventsFor({ hours: SPORT_HOURS, now });
-    const catalogue = dashboard.store().catalog();
+    const { events } = await sportsEvents.eventsFor({ reach: true, now });
+    const catalogue = gamesAhead(now);
     const joined = dashboard.matchBroadcasts(catalogue, events, undefined, undefined, undefined, catalogue);
     const wanted = catalogue.filter(g => joined.get(g.id)?.length && (follows(g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]), g.league)
         || joined.get(g.id)!.some(ev => follows(ev.title, ev.aliases || [], ev.league))));
@@ -653,7 +660,7 @@ async function sportCandidates(rule: Rule, now: number): Promise<AiringCandidate
         for (const ev of joined.get(g.id)!) {
             // #207 (as gameAirings): the best channel whose own airing is still to start, on that airing's times
             const pick = (ev.channels || []).map(ch => airingOf(ev, ch)).find(a => a.start > now && a.end > a.start);
-            if (!pick) continue;
+            if (!pick || pick.start > now + SPORT_HOURS * 3600 * 1000) continue; // by the listing alone: as far as pairEvents looks
             const { ch } = pick;
             out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
                 sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null });
@@ -705,7 +712,7 @@ function gameRuleLeagues(): Set<string> {
 
 /** #234: a 'game' rule's one game, joined to its listings exactly as a team rule's games are (teamCandidates). */
 async function gameCandidates(rule: Rule, now: number, { games = null, events = null }: { games?: Game[] | null; events?: SportEvent[] | null } = {}): Promise<AiringCandidate[]> {
-    const all = games || dashboard.store().catalog();
+    const all = games || gamesAhead(now);
     const game: Game | null = all.find(g => g.id === rule.game_id)!;
     if (!game || game.start <= now - 12 * 3600 * 1000) return [];
     // Codex round 1 on 1.4.3 (medium): a game the collector now says is postponed, cancelled or over is never scheduled,
@@ -713,7 +720,7 @@ async function gameCandidates(rule: Rule, now: number, { games = null, events = 
     if (gameClosed(game.id)) return [];
     // 0467 (0465 Codex round 1, high): joined against its league's whole catalogue (the matcher rejects ambiguous joins
     // and gives a listing to the nearest game only when it sees the others), then only this game is kept.
-    const airings = events || (await sportsEvents.dvrEvents({ hours: SPORT_HOURS, now, leagues: [...gameRuleLeagues(), game.league] })).events;
+    const airings = events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events;
     return teamCandidates(rule, now, { games: all.filter(g => g.league === game.league), events: airings, only: game.id });
 }
 
@@ -764,11 +771,11 @@ async function teamCandidates(rule: Rule, now: number, { games = null, events = 
     const leagues = only ? [] : teamLeagues(rule);
     if (!only && !leagues.length) return [];
     const isTeam = teamMatcher(rule);
-    const catalogue = games || (only ? [] : dashboard.store().catalog());
+    const catalogue = games || (only ? [] : gamesAhead(now));
     const mine = only ? catalogue.filter(g => g.start > now - 12 * 3600 * 1000)
         : catalogue.filter(g => leagues.includes(g.league) && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g)));
     if (!mine.length) return [];
-    const airings = events || (await sportsEvents.eventsFor({ hours: SPORT_HOURS, now })).events;
+    const airings = events || (await sportsEvents.eventsFor({ reach: true, now })).events;
     // Codex review of #296 (high): the nickname join sees the whole catalogue's teams, not only this team's games
     const joined = dashboard.matchBroadcasts(mine, airings, undefined, undefined, undefined, catalogue);
     return gameAirings(only ? mine.filter(x => x.id === only) : mine, joined, now);

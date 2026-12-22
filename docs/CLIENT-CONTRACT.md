@@ -439,7 +439,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   → 201 the rule plus `scheduled` (how many it scheduled at once); 200 with the existing rule when the same one exists;
   400 `{error}` when invalid.
   - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; any word). The games
-    of the official fixtures (C-R's) it follows by competition, side or title in the next 72 h, once the guide lists them,
+    of the official fixtures (C-R's) it follows by competition, side or title in the next 8 days (a Test's days: 72 h), once the guide lists them,
     never a listing no fixture has (#458). A match played in a day is recorded once, as a `team` rule's (its rows carry the
     game); a Test, tour event or race weekend on each of its listings until it is over. Before, every Sport event (C-I).
   - `series`: `match` is the programme title, on the channel `sourceId` + `channelId` (bare or composite id; since 1154
@@ -450,7 +450,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     sport (required; 400 otherwise). Records the team's games from the fixture (never guide titles, never a replay),
     in the leagues of that sport the rule's maker follows (since 1.16.0 none while they follow none: the rule waits
     until they follow one again; every league for a rule with no maker), each on the channel the guide airs it
-    on, once it appears in the next 72 h. Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
+    on, once it appears in the next 8 days (72 h before #458). Recordings are kept until deleted (D-42). Rules add `sport`, `createdBy` and
     `createdByName` (who set it, for Recordings). Unfollowing a team does not remove its rule: ask whether to keep it,
     then `DELETE` it if not. Since #409 (no flag), when an account stops following a competition or a whole sport
     (C-U, C-P), the not-yet-started bookings its own team rules made there are cancelled (as Cancel only: never a
@@ -461,7 +461,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
     older build after a rollback, record as before. A booking whose padding was edited, or that won a clash, is still
     cancelled when it is the rule's own; one moved to another channel or programme is no longer the rule's.
   - `game` (0465, #234): `gameId` a C-R card's `id` (400 if malformed or not a known game); records that one game, as
-    `team` does its games, once a listing joins it (the next 72 h): Record on a card with no `channels` yet. `match` is
+    `team` does its games, once a listing joins it (the next 8 days): Record on a card with no `channels` yet. `match` is
     the game's title from the catalogue (what older clients show; a sent `match` is ignored); the rule carries `gameId`
     and its game's `sport`. One rule per game: a second POST for it answers 200 with the same rule. Its listing is
     judged against the league's whole catalogue (0467). It removes itself 36 h after the game's start (its recording

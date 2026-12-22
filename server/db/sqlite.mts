@@ -541,6 +541,27 @@ export function initSchema(): void {
             warned_at INTEGER
         );
     `);
+    // #458: the games to come of each competition's whole season, and when each answer they are in was read (seasonStore.mts)
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS sport_season_games (
+            id TEXT PRIMARY KEY,
+            league TEXT NOT NULL,
+            source TEXT NOT NULL,       -- ESPN's path
+            dates TEXT NOT NULL,        -- the year or month asked for
+            start INTEGER NOT NULL,
+            settled INTEGER NOT NULL,   -- 1 a time to go by, 0 not settled yet, -1 postponed or cancelled
+            data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS sport_season_start ON sport_season_games(start);
+        CREATE INDEX IF NOT EXISTS sport_season_part ON sport_season_games(league, source);
+        CREATE TABLE IF NOT EXISTS sport_season_reads (
+            league TEXT NOT NULL,
+            source TEXT NOT NULL,
+            dates TEXT NOT NULL,
+            read_at INTEGER NOT NULL,
+            PRIMARY KEY (league, source, dates)
+        );
+    `);
     // 0162: the [from, to) window the LAST SUCCESSFUL fetch actually covered, so
     // sportsClassify.fixtureVerdict can tell "ESPN checked this exact moment and found no game"
     // from "ESPN has not checked this moment at all" (a fetch that never ran, or one that covered

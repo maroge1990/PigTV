@@ -151,7 +151,7 @@ interface ResponseEntry { rev: number; minute: number; bytes: number; out: Event
 export interface CategoryCount { category: string; programmes: number }
 
 export interface EventsOptions {
-    hours?: unknown; userId?: UserId; now?: number; withRule?: boolean; include?: string | undefined;
+    hours?: unknown; userId?: UserId; now?: number; withRule?: boolean; include?: string | undefined; reach?: boolean;
     decorateChannels?: Decorate; pastSlot?: boolean;
 }
 export interface ResponseOptions {
@@ -1285,8 +1285,8 @@ async function endedEvents({ leagues, userId, now = Date.now(), decorateChannels
  * adds `rule` and `match` (how it was recognised) and `kindRule` (why it is that kind;
  * the admin preview).
  */
-async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false }: EventsOptions = {}) {
-    const span = clampHours(hours) * HOUR_MS;
+async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, reach = false }: EventsOptions = {}) {
+    const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS; // `reach`: the server's own readers, never a query
     const built = await cachedEvents(now, decorateChannels);
     const isFav = favouriteTest(userId);
 
@@ -1314,10 +1314,10 @@ async function eventsFor({ hours, userId, now = Date.now(), withRule = false, in
  * leagues), so the public shelves never change; no extra league is C-I's own list. -> { now, events } as eventsFor.
  */
 let dvrCache: { key: string; promise: Promise<Built> } | null = null; // { key, promise } of the one extra-league build
-async function dvrEvents({ hours, now = Date.now(), leagues = [] }: { hours?: unknown; now?: number; leagues?: string[] } = {}) {
+async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false }: { hours?: unknown; now?: number; leagues?: string[]; reach?: boolean } = {}) {
     const follow = getFollow();
     const extra = [...new Set(leagues)].filter(l => typeof l === 'string' && l && !follow.includes(l)).sort();
-    if (!extra.length) return eventsFor({ hours, now });
+    if (!extra.length) return eventsFor({ hours, now, reach });
     const { bucket, key } = buildKeyFor(now);
     const wanted = `${key}|${extra.join('\u0001')}`;
     if (!dvrCache || dvrCache.key !== wanted) {
@@ -1331,7 +1331,7 @@ async function dvrEvents({ hours, now = Date.now(), leagues = [] }: { hours?: un
         dvrCache = entry;
     }
     const built = await dvrCache.promise;
-    const span = clampHours(hours) * HOUR_MS, after = keptFrom(built), isFav = favouriteTest(null);
+    const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS, after = keptFrom(built), isFav = favouriteTest(null);
     const events = built.events.filter(ev => DEFAULT_KINDS.has(ev.kind) && ev.end > now && ev.start < now + span && ev.end > after)
         .map(ev => eventOut(ev, now, isFav));
     return { now, events };

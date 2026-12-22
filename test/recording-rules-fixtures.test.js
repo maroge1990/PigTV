@@ -39,7 +39,7 @@ before(async () => {
 });
 beforeEach(() => {
     const d = sqlite.getDb();
-    for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history']) d.prepare(`DELETE FROM ${t}`).run();
+    for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_season_games', 'sport_season_reads']) d.prepare(`DELETE FROM ${t}`).run();
     events = [];
 });
 after(() => {
@@ -161,4 +161,34 @@ test('upgrade: a game the viewer cancelled when rules went by the guide\'s listi
     assert.deepEqual(starts(r.id), [NOW + 50 * H]);
     assert.equal(booked(r.id)[0].sport_game_id, 'espn:australian-football/afl:2', 'linked, so it stops with its game');
     assert.deepEqual(await rules.evaluate({ now: NOW }), []);
+});
+
+/** The stored season (seasonStore.mts) holds a game, read at `at`. */
+function seasonGame(n, start, a, b, { at = NOW, settled = 1 } = {}) {
+    const d = sqlite.getDb();
+    d.prepare('INSERT OR REPLACE INTO sport_season_games VALUES (?, ?, ?, ?, ?, ?, ?)').run(`espn:australian-football/afl:${n}`, 'AFL', 'australian-football/afl', '2027', start, settled,
+        JSON.stringify({ end: null, title: `${a} v ${b}`, competitors: [side(a), side(b)].map(({ id, name, aliases }) => ({ id, name, aliases })), session: null, circuit: null, format: null }));
+    d.prepare('INSERT OR REPLACE INTO sport_season_reads VALUES (?, ?, ?, ?)').run('AFL', 'australian-football/afl', '2027', at);
+}
+
+test('a five-day outage: a game the collector never read is recorded from the stored season', async () => {
+    const r = every(), later = NOW + 5 * 24 * H;
+    seasonGame(7, later + 10 * H, 'Collingwood', 'Carlton');
+    seasonGame(8, later + 12 * H, 'Sydney', 'Geelong', { settled: 0 });
+    events = [listing('AFL: Collingwood v Carlton', later + 10 * H), listing('AFL: Sydney v Geelong', later + 12 * H, { channel: 'two' })];
+    await rules.evaluate({ now: later });
+    assert.deepEqual(booked(r.id).map(s => [s.program_start, s.sport_game_id]), [[later + 10 * H, 'espn:australian-football/afl:7']], 'and not one whose time is not set');
+});
+
+test('a listing five days out is booked at once, once, and stays the same booking when the collector reads the game', async () => {
+    const r = every(), start = NOW + 5 * 24 * H;
+    seasonGame(1, start, 'Collingwood', 'Carlton');
+    events = [listing('AFL: Collingwood v Carlton', start)];
+    await rules.evaluate({ now: NOW });
+    const [first] = booked(r.id);
+    assert.equal(first?.program_start, start);
+    fixture(AFL, start + H, 'Collingwood', 'Carlton');
+    events = [listing('AFL: Collingwood v Carlton', start + H)];
+    await rules.evaluate({ now: NOW + 3 * 24 * H });
+    assert.deepEqual(booked(r.id).map(s => s.program_start), [start + H], 'moved with the game, never doubled');
 });
