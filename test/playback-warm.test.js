@@ -301,3 +301,49 @@ test('C-2: recordings that cannot be read warm nothing, and the next request war
     assert.equal(next.status, 200, 'the next request warms');
     assert.equal(starts, 1);
 });
+
+// ---- the provider's placeholder is never warmed (#332, #348) ----
+
+const feedOf = (providerId, channelId) => ({ providerId, providerName: `P${providerId}`, role: 'primary', via: 'primary',
+    channelKey: String(channelId), url: `http://provider.invalid/live/u/p/${channelId}.ts` });
+async function withPlan(candidates, fn) {
+    const usual = providerRouting.plan;
+    replaceExport(providerRouting, 'plan', async () => ({ candidates, primaryKey: '11', backupsConfigured: true, providerCount: 2, primarySkipped: false, channelName: 'Channel 11' }));
+    try { return await fn(); } finally { replaceExport(providerRouting, 'plan', usual); providerRouting.reset(); }
+}
+
+test('a feed found sending the placeholder a moment ago is not warmed; the next provider is', async () => {
+    await setWarming(true);
+    await withPlan([feedOf(1, 11), feedOf(2, 12)], async () => {
+        providerRouting.notePlaceholder(1, '11');
+        assert.equal((await warm(tv(), 11)).status, 200);
+        assert.deepEqual(sessions().map(s => s.providerId), [2]);
+    });
+});
+
+test('only the placeholder left: nothing is warmed and no connection is held', async () => {
+    await setWarming(true);
+    await withPlan([feedOf(1, 11)], async () => {
+        providerRouting.notePlaceholder(1, '11');
+        assert.equal((await warm(tv(), 11)).status, 204);
+        assert.equal(starts, 0);
+        assert.equal(coordinator.listLeases().length, 0);
+    });
+});
+
+test('a provider answering with its placeholder file is noted, not warmed', async () => {
+    await setWarming(true);
+    const url = 'http://provider.invalid/live/u/p/slate.ts';
+    const merged = { ...playbackStrategy.DEFAULT_CAPABILITIES, ...CAPS };
+    const raw = { streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '30/1' },
+                            { codec_type: 'audio', codec_name: 'aac', profile: 'LC', channels: 2 }],
+                  format: { format_name: 'mpegts', duration: '600.0' } };
+    const key = `${url}|${db.getUserAgent(await db.settings.get()) || ''}|${Object.keys(merged).filter(k => merged[k]).sort().join(',')}`;
+    probeCache.set(key, { result: analyzeProbeResult(raw, url, merged), timestamp: Date.now() });
+    await withPlan([{ ...feedOf(1, 11), url }], async () => {
+        assert.equal((await warm(tv(), 11)).status, 204);
+        assert.equal(starts, 0);
+        assert.equal(providerRouting.isPlaceholder(1, '11'), true);
+        assert.equal(coordinator.listLeases().length, 0);
+    });
+});

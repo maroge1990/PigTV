@@ -711,6 +711,8 @@ class Relay {
                 owner,
                 live: true,
                 providerId: candidate.providerId,
+                // #348: a placeholder file is refused. Not a planned renewal: it reads the feed already playing.
+                liveChannel: renewalOf ? null : candidate,
                 lease, // R11: bound to the leg's session when it exists
                 // R7: with the shared connection on, a later leg and the standby read through it too, so
                 // their feeds are judged by how far behind real time they are, as the first leg's is.
@@ -777,6 +779,8 @@ class Relay {
                     this.close('the viewer is watching something else');
                     return STOP;
                 }
+                // #332: sending the provider's placeholder a moment ago: never joined on, and nobody is disturbed for it.
+                if (routing.isPlaceholder(candidate.providerId, candidate.channelKey)) return SKIP;
                 return undefined;
             },
             ask: (candidate): ViewerRequest => (renewalOf
@@ -872,6 +876,7 @@ class Relay {
         let lease: Lease | null = null;
         const usable = candidates.filter(c => c.providerId !== null && c.providerId !== undefined
             && !this.unusable.has(c.providerId)
+            && !routing.isPlaceholder(c.providerId, c.channelKey) // #332: a still slate is no standby
             && !coordinator.samePool(c.providerId, playingOn));
         const opts = { owner: `standby:${this.id}` };
         // C-2: when the running recordings cannot be read these throw before any lease is taken;

@@ -1725,3 +1725,48 @@ test('#371 (Codex, 0914): another tab\'s recovery already probing when the snaps
         assert.equal(next, null, 'no free slot: this recovery is not admitted');
     } finally { coordinator.releaseUnbound(other); await silently(() => r.close('test over')); }
 });
+
+// ---- the provider's placeholder is never joined on (#332, #348) ----
+
+/** Every start's request, kept beside what the stand-in does with it. */
+function keepRequests() {
+    const asked = [], start = strategy.resolve;
+    replaceExport(strategy, 'resolve', async (opts) => { asked.push(opts); return start(opts); });
+    return asked;
+}
+
+test('a takeover passes over a provider found sending its placeholder a moment ago', async () => {
+    const C3 = { providerId: 3, providerName: 'Third', role: 'backup', via: 'backup', url: 'http://c.invalid/3.ts', channelKey: '3' };
+    const asked = keepRequests();
+    const s = fakeSession(); write(s, 0, 2);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    clearInterval(r.timer);
+    routing.notePlaceholder(B.providerId, B.channelKey);
+    const leg = await silently(() => r.startCold([B, C3], s.id));
+    assert.deepEqual(asked.map(x => x.providerId), [3], 'the placeholder\'s provider was not asked');
+    assert.equal(leg.candidate.providerId, 3);
+    assert.equal(asked[0].liveChannel, C3, 'a placeholder file there would be refused too');
+    await silently(() => r.close('test over'));
+});
+
+test('a standby is never started on a provider found sending its placeholder, nor on its placeholder file', async () => {
+    const samePool = coordinator.samePool;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    const asked = keepRequests();
+    try {
+        const s = fakeSession(); write(s, 0, 2);
+        const r = await silently(() => relay.adopt(s, ctx({ settings: withStandby })));
+        clearInterval(r.timer);
+        // The plan gives a held-back provider when nothing else is left.
+        replaceExport(routing, 'plan', async () => ({ candidates: [B], primaryKey: 'k', channelName: 'Fox Footy' }));
+        routing.notePlaceholder(B.providerId, B.channelKey);
+        await silently(() => r.startStandby());
+        assert.equal(asked.length, 0);
+        assert.equal(r.standby, null);
+        routing.reset();
+        await silently(() => r.startStandby());
+        assert.equal(asked.length, 1, 'no longer the placeholder: it starts');
+        assert.equal(asked[0].liveChannel, B);
+        await silently(() => r.close('test over'));
+    } finally { replaceExport(coordinator, 'samePool', samePool); }
+});

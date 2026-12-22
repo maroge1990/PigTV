@@ -161,6 +161,8 @@ async function warm(ctx: WarmRequest): Promise<{ ttlSec: number; refreshed: bool
         let lease: Lease | null = null;
         let reclaimedDuringStart = false;
         for (const c of plan.candidates) {
+            // #332: sending the provider's placeholder a moment ago: no connection for a still slate (as routes/playback.mts).
+            if (providerRouting.isPlaceholder(c.providerId, c.channelKey)) continue;
             lease = coordinator.tryReserveFree(c.providerId, 'warm', settings, {
                 owner,
                 onReclaim: (why) => { if (why === 'reclaimed') { reclaimedDuringStart = true; stats.reclaimed++; } }
@@ -182,6 +184,7 @@ async function warm(ctx: WarmRequest): Promise<{ ttlSec: number; refreshed: bool
                 owner,
                 live: true,
                 providerId: candidate.providerId,
+                liveChannel: candidate, // #348: a placeholder file is refused, not warmed
                 refusedRetryDelaysMs: [1000],
                 lease,
                 sessionOptions: { warm: true, channelName: plan.channelName || null }
