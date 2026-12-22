@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import * as segments from './recordingSegments.mts';
 import * as shareFs from './shareFs.mts';
 import * as recordingReader from './recordingReader.mts';
+import { cutting, fileFound } from './recordingSendLog.mts';
 import { fileSound } from './recordingMedia.mts';
 import { sameVersion } from './shareFsWorker.mts';
 import type { Request, Response } from 'express';
@@ -126,7 +127,7 @@ async function sendChecked(stream: Readable, res: Response, stillSame: () => Pro
     } catch (err) {
         stream.destroy();
         if (res.destroyed) return;
-        if (sentAny || res.headersSent) { res.destroy(); return; }
+        if (sentAny || res.headersSent) { cutting(res, err); res.destroy(); return; }
         throw err;
     }
 }
@@ -232,6 +233,7 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
     // its modification time put back, is another version too.
     const identity = await segments.ioFor(filePath).version(filePath);
     if (!identity) return movedAway() ? answerMoved(res) : res.status(404).json({ error: 'Recording file not found' });
+    fileFound(res);
     // Read after the identity: a file replaced since is refused by sendBytes, so these offsets are always that very file's.
     const sound = stereo ? (await fileSound(filePath, identity).catch((err) => {
         throw err.code === 'ENOENT' ? Object.assign(new Error('Recording file changed while it was read'), { code: 'FILE_CHANGED' }) : err; // gone since the look
@@ -306,6 +308,7 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
 async function serveDownload(req: Request, res: Response, filePath: string, downloadName: string): Promise<unknown> {
     const stat = await segments.ioFor(filePath).stat(filePath);
     if (!stat) return res.status(404).json({ error: 'Recording file not found' });
+    fileFound(res);
     const size = stat.size;
     const mtime = new Date(Math.round(stat.mtimeMs)); // as fs.Stats makes its mtime
     const etag = `W/"${size.toString(16)}-${mtime.getTime().toString(16)}"`;
