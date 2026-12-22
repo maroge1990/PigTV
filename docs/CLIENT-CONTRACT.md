@@ -798,7 +798,7 @@ dates poll at 30 seconds, including the date whose scoreboard actually listed th
 date, so a game after 00:00Z is usually listed under the previous UTC date); other catalog dates use 15 minutes and budget-deferred work rotates through later ticks.
 Three request slots are reserved for eligible least-recent non-hot work, including dated discovery, so busy sources
 cannot indefinitely starve future catalogs; unused capacity can serve either lane. A shared
-429/5xx cooldown also pauses fixture requests, the sport page builders and every other ESPN request (one fetch since 0547). Deferred leagues are not marked as failed and a coalesced pass retries
+429/5xx cooldown (since #531 a 5xx pauses only the ESPN address that gave it, and the other is asked) also pauses fixture requests, the sport page builders and every other ESPN request (one fetch since 0547). Deferred leagues are not marked as failed and a coalesced pass retries
 after the cooldown (cancelled if another successful pass already completed).
 Catalog/history writes are batched once per tick, retaining each response's observation timestamp. Cricket endDate
 hints are not treated as actual match ends; joins use format-bounded windows and retain ambiguous ties as unmatched. Failure leaves catalog/history

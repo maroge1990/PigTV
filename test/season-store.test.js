@@ -50,8 +50,8 @@ test('each answer is asked for once a day, oldest first, and one that failed aga
     save([event(1, NOW + 90 * DAY)]);
     assert.equal(season.nextPart(sources, NOW), null);
     assert.equal(season.nextPart(sources, NOW + H).dates, '2026', 'never answered: again');
+    assert.equal(season.nextPart(sources, NOW + DAY + H).dates, '2027', 'one that keeps failing waits behind one asked for longer ago (#530)');
     assert.equal(season.nextPart(sources, NOW + DAY + H).dates, '2026');
-    assert.equal(season.nextPart(sources, NOW + DAY + H).dates, '2027');
 });
 
 test('a time ESPN has not set is never booked from: flagged, a side not known, or a whole AFL round on one day', () => {

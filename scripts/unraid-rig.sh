@@ -73,7 +73,7 @@ RUNNER=pigtv-test-runner
 SCORES_C=pigtv-test-scores
 NET=pigtv-test-net
 # PIGTV_RIG_SCORES=fake: every sport host the server reads (sportsScoresEspn, sportPage*, sportFeeds) is the fake
-SCORE_HOSTS=(site.api.espn.com sports.core.api.espn.com aflapi.afl.com.au mc.championdata.com api.motogp.pulselive.com www.supercars.com)
+SCORE_HOSTS=(site.api.espn.com site.web.api.espn.com sports.core.api.espn.com aflapi.afl.com.au mc.championdata.com api.motogp.pulselive.com www.supercars.com)
 CAPS=(--restart no --pull never --cpu-shares 256)
 RUNTIME_UID=99:100
 

@@ -9,6 +9,7 @@
  */
 import { createRequire } from 'node:module';
 import * as sqlite from '../db/sqlite.mts';
+import * as fixtureBackup from './fixtureBackup.mts';
 
 const lazyRequire = createRequire(import.meta.url);
 
@@ -50,8 +51,16 @@ function note(reads: Map<string, number | null>, now: number): Promise<void> {
     if (checking) return checking;
     if (now - checkedAt < CHECK_EVERY_MS) return Promise.resolve();
     checkedAt = now;
-    checking = check(now).finally(() => { checking = null; });
+    checking = check(now).finally(() => backup(now)).finally(() => { checking = null; });
     return checking;
+}
+
+/** #532: the second lists, for the competitions silent as long as the first notice waits (and tried for by this run). */
+async function backup(now: number): Promise<void> {
+    const all = rows(), silent = all.filter(r => now - (triedSince.get(r.league) ?? now) >= TRIED_MS && now - r.read_at >= WARN_AFTER_MS);
+    try {
+        await fixtureBackup.look(all.map(r => r.league), new Set(silent.map(r => r.league)), () => lazyRequire('./recordingRules.mts').recordingLeagues(), now);
+    } catch (err) { console.warn('[Sports] the second fixture lists were not used:', (err as Error).message); }
 }
 
 async function check(now: number, send: Send = lazyRequire('./notify.mts').send): Promise<void> {
@@ -74,10 +83,13 @@ async function check(now: number, send: Send = lazyRequire('./notify.mts').send)
     if (!critical && !due(late, WARN_AFTER_MS)) return;
     const hours = Math.round((now - Math.min(...late.map(r => r.read_at))) / HOUR);
     const leagues = late.map(r => r.league);
+    let second: string[] = [];
+    try { second = fixtureBackup.covered(leagues, now); } catch { /* only a sentence of the notice */ }
     const res = await send('fixtures-stale', { key: critical ? 'fixtures-critical' : 'fixtures-stale', now, title: `${critical ? 'CRITICAL: ' : ''}PigTV: sport fixtures can't be read`,
         message: `${critical ? 'Critical: ' : ''}PigTV has not been able to read the official fixtures for ${names(leagues)} for ${hours} hours. `
             + (late.every(r => !r.answered) ? 'They have never been read, so recording rules record none of their games until they are.'
                 : 'Recording rules go by the fixtures as last stored: a game moved or added since then will be missed.')
+            + (second.length ? ` A second fixture list is still read for ${names(second)}: a stored game it moves is followed once the guide shows it.` : '')
             + (critical ? ' An outage this long probably needs a change to the server.' : '') });
     // The outage may be this server's own connection: a notice that did not get out is tried again (at most hourly).
     if (res.sent) for (const league of leagues) mark.run(now, league);

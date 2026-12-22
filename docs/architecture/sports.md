@@ -169,7 +169,13 @@ feeds) goes through `services/sportFetch.mts`: only the hosts and path prefixes 
 and `/apis/v2/sports/` standings, the F1 core lookups, and each own feed's path), https, no redirect followed, the body read up to
 a cap (6 MB unless the caller says: the collector 2 MB, the feeds 5 MB), a timeout (10 s; the collector and Events page 8 s),
 `{ ok, json | text }` or `{ ok: false, error }` and never a URL in an error. ESPN's hosts honour and record the shared cooldown
-(`espnRequestPolicy`) while the collector is on. `sportsFixturesEspn.getJson`, `sportsScoresEspn.fetchJson` (the collector's
+(`espnRequestPolicy`) while the collector is on. **ESPN's second address (#531):** `site.web.api.espn.com` serves the same paths
+and ids. A request the first host refuses (401, 403...), fails (5xx, no connection, a timeout, a redirect) or answers with
+something that is not JSON is asked once more there, and while that works the first is passed over for 1 minute, doubling to 15,
+then tried again by one request. A 404 or an answer too large is an answer (a 404 or 400 from the second, asked first, is checked with
+the first). A call that timed out at one gives the other half as long. The second failing while the first rests is left alone as long. A 429 rests all of ESPN, a 5xx only its host, so `blocked()` is
+true only when neither may be asked, and the fixtures alert (`fixtureWatch`) counts ESPN as down only when both fail.
+`sports.core.api.espn.com` (F1 lookups) has no second address. `sportsFixturesEspn.getJson`, `sportsScoresEspn.fetchJson` (the collector's
 throw shape) and `sportFeeds.getUrl` are one-line adapters over it.
 
 - ESPN coverage is renewed only by a complete refresh (0248). Cricket discovery is a failure unless it is a scores list
@@ -293,9 +299,12 @@ states; no claim of production readiness. **Mark has now authorized build; 0309 
 ### Whole seasons (`seasonStore.mts`, #458)
 
 The collector also reads every game still to come of each ESPN competition in use: one answer a pass, each about once a day
-(`sport_season_reads`), by calendar year (NBA, MLB and NHL by month: a year passes ESPN's 1,000 events). Not in it:
-competitions with their own feed, tennis, golf, UFC, IndyCar and NASCAR; an international cricket series joins once the
-daily series list names it (about three days before it starts).
+(`sport_season_reads`), by calendar year (NBA, MLB and NHL by month: a year passes ESPN's 1,000 events). Not in it: competitions with their own feed.
+By month too, ten ahead (`seasonTours.mts`, #530): tennis, golf, UFC, IndyCar and NASCAR, and cricket's internationals and Other
+cricket from the series list (`cricket/scorepanel?dates=YYYYMM&limit=1000`), which names every tour with its matches. ESPN cuts
+that list at 300 matches, so the rest of a busy month is read by day. A race or fight night at midnight US Eastern has no hour yet
+(ESPN calls it valid): not settled. A pass keeps one of its 12 requests for the season while an answer is due; one that keeps
+failing goes to the back, and the nearest month comes first. ESPN's hours for some far-off Tests are wrong until nearer the day (the 2027 Ashes, by 1 to 4 hours).
 
 **The official games (`officialGames.mts`)** are one table, `sport_games`, a row per ESPN id, written by the collector's
 answers and the season's through `take()` alone. Everything that decides about a game reads it: recording rules, the
@@ -317,6 +326,18 @@ recorder's start, Search, the Guide's live marks and which listing is a replay (
   older one ran since a rollback) counts as the newest, though never of whether a start is settled.
 
 `fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for 24 hours, a critical one at 72 hours, and one when it is.
+
+**A second fixture list while ESPN is silent (`fixtureBackup.mts`, #532).** AFL (the league's feed), EPL, Championship, Champions
+League, Europa League, NFL, NBA (fixturedownload.com) and MLB (statsapi.mlb.com, ten days ahead: its terms bar bulk use), each once
+a day while a rule records from it, every six hours in an outage. It only moves a stored game (Mark, 23 Dec 2026): never adds,
+cancels or renames one.
+- A list can lag behind ESPN by days, so only a change it makes after ESPN's last word on the game counts, and only if both had
+  the game alike before. Each is paired with ESPN's game while ESPN still answers; a pair in doubt is left alone.
+- A wrong time would drop the game's real listing, so the guide is asked with the recorder's own join, twice: as it stands,
+  nothing taken for the game may be nearer the old time; built as if the game were moved (`dvrEvents({ moves })`, not kept: a
+  listing far from ESPN's start is a replay until then), a listing naming both sides must be at the new one.
+- `officialGames.correct` keeps the row's request number, so whatever ESPN says next wins.
+- Left out: cricket (cricket.com.au's terms bar it; the months above cover it), F1 (no two sides to confirm by), FA Cup (no free list).
 
 ## Live now dashboard (C-O)
 

@@ -63,6 +63,7 @@ import * as fixtureListings from './fixtureListings.mts';
 import * as sportIndividual from './sportIndividual.mts';
 import zlib from 'zlib';
 import type { Db } from '../db/types.mts';
+import type { Moves } from './officialGames.mts';
 import type { FixturesByLeague, Kind, LeagueFixtures, MergedItem, Airing, Pair, Rule } from './sportsClassify.mts';
 import type { ProgrammeRow } from './eventChannels.mts';
 
@@ -131,7 +132,7 @@ interface EventAiring extends Airing {
 }
 
 /** The main thread's ask of the build worker, and its answers (in parts). */
-export interface WorkerRequest { id: number; from: number; follow: string[] }
+export interface WorkerRequest { id: number; from: number; follow: string[]; moves?: Moves | undefined }
 type WireEvent = Omit<SportEvent, 'channels'> & { channels: Array<EventChannel | string> };
 interface WorkerReply {
     id: number; channels?: EventChannel[]; events?: WireEvent[]; error?: string;
@@ -630,7 +631,7 @@ const RULE_RANK: Record<Rule, number> = { keyword: 0, category: 1, sportChannel:
  * the worker is unavailable. `follow` is the keyword list (the worker has no follow cache of
  * its own to trust); `decorateChannels`, if given, is applied here (the worker has none).
  */
-function buildEvents({ from, follow: keywords, decorateChannels } = {} as { from: number; follow?: string[]; decorateChannels?: Decorate }) {
+function buildEvents({ from, follow: keywords, decorateChannels, moves } = {} as { from: number; follow?: string[]; decorateChannels?: Decorate; moves?: Moves | undefined }) {
     const db: Db = getDb();
     const wanted = keywords || getFollow();
     // #24: every stored roster (ambiguity is judged across all of them), plus the followed leagues' own.
@@ -656,7 +657,7 @@ function buildEvents({ from, follow: keywords, decorateChannels } = {} as { from
     // are classified). Read here, in the DB-touching build, and handed down as plain data - so
     // eventsFromProgrammes below stays the pure part of a build its own comment promises: no
     // caller of it (a test, sportsClassify's own tests) is silently made to open a database.
-    const fixturesByLeague = sportsFixtures.snapshot(sportsFixtures.neededLeagues(db));
+    const fixturesByLeague = sportsFixtures.snapshot(sportsFixtures.neededLeagues(db), moves);
     // Items that ended before this minute were only read to find first airings, except a game's airings that ended within
     // OVERRUN_MAX (#191): kept for the sport surfaces' overrun rule (leagueEvents `ended`), never in C-I's answer.
     const events = eventsFromProgrammes(channels, progs, follow, fixturesByLeague, from)
@@ -873,13 +874,13 @@ function startWorker() {
     return w;
 }
 
-function buildInWorker(from: number, follow: string[]): Promise<BuildResult> {
+function buildInWorker(from: number, follow: string[], moves?: Moves): Promise<BuildResult> {
     if (!worker) worker = startWorker();
     return new Promise((resolve, reject) => {
         const id = nextMessageId++;
         waiting.set(id, { resolve, reject, channels: new Map(), events: [] });
         worker!.ref(); // a build is pending: the process stays up for it
-        worker!.postMessage({ id, from, follow });
+        worker!.postMessage({ id, from, follow, moves });
     });
 }
 
@@ -897,10 +898,10 @@ function shutdown() {
 }
 
 let warnedInline = false;
-async function computeBuild(from: number, follow: string[]): Promise<BuildResult> {
+async function computeBuild(from: number, follow: string[], moves?: Moves): Promise<BuildResult> {
     if (workerEnabled()) {
         try {
-            return await buildInWorker(from, follow);
+            return await buildInWorker(from, follow, moves);
         } catch (err: any) {
             console.warn('[Sport] The build worker failed, building on the main thread this once:', err.message);
         }
@@ -910,7 +911,7 @@ async function computeBuild(from: number, follow: string[]): Promise<BuildResult
     }
     stats.inlineBuilds++;
     const t0 = process.hrtime.bigint();
-    const built = buildEvents({ from, follow });
+    const built = buildEvents({ from, follow, moves });
     return { built, buildMs: Number(process.hrtime.bigint() - t0) / 1e6 };
 }
 
@@ -1397,15 +1398,16 @@ async function eventsFor({ hours, userId, now = Date.now(), withRule = false, in
  * (the enabled game rules' leagues), so an uncategorised "FA Cup: Arsenal v Crystal Palace" on an unmarked channel is an
  * event for a household that follows only the EPL. Built apart from C-I's cache (same worker, same key, plus the extra
  * leagues), so the public shelves never change; no extra league is C-I's own list. -> { now, events } as eventsFor.
+ * `moves` (#532): the guide as it would read with these games at those starts, built for this one question and not kept.
  */
 let dvrCache: { key: string; promise: Promise<Built> } | null = null; // { key, promise } of the one extra-league build
-async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false }: { hours?: unknown; now?: number; leagues?: string[]; reach?: boolean } = {}) {
+async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false, moves }: { hours?: unknown; now?: number; leagues?: string[]; reach?: boolean; moves?: Moves } = {}) {
     const follow = getFollow();
     const extra = [...new Set(leagues)].filter(l => typeof l === 'string' && l && !follow.includes(l)).sort();
-    if (!extra.length) return eventsFor({ hours, now, reach, unlisted: true, current: true });
+    if (!extra.length && !moves) return eventsFor({ hours, now, reach, unlisted: true, current: true });
     const { bucket, key } = buildKeyFor(now);
     const wanted = `${key}|${extra.join('\u0001')}`;
-    if (!dvrCache || dvrCache.key !== wanted) {
+    if (!moves && (!dvrCache || dvrCache.key !== wanted)) {
         const entry = { key: wanted } as { key: string; promise: Promise<Built> };
         entry.promise = (async () => {
             const { built } = await computeBuild(bucket, [...follow, ...extra].sort());
@@ -1415,7 +1417,7 @@ async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false 
         entry.promise.catch(() => { if (dvrCache === entry) dvrCache = null; });
         dvrCache = entry;
     }
-    const built = await dvrCache.promise;
+    const built = moves ? (await computeBuild(bucket, [...follow, ...extra].sort(), moves)).built : await dvrCache!.promise;
     const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS, after = keptFrom(built), isFav = favouriteTest(null);
     const events = built.events.filter(ev => DEFAULT_KINDS.has(ev.kind) && ev.end > now && ev.start < now + span && ev.end > after)
         .map(ev => eventOut(ev, now, isFav));

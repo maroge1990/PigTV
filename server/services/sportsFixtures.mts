@@ -638,9 +638,9 @@ function seenOver(gameId: string, db: Db = getDb()): boolean {
  * refresh last stored, if anything (storedLeague): that store's own window and age bound it as they always did.
  *
  * #458 (Codex on 4.4.0, round 4): when a game is, is the official games' word (officialGames), not the card's: one the
- * season gave another date is at that date here, listed by the collector or not, so its new listing is not called a replay.
+ * season gave another date is at that date here, listed by the collector or not, so its new listing is not called a replay. `moves` (#532): as if these games were at those starts.
  */
-function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFixtures> {
+function snapshot(leagues: Set<string> | null | undefined, moves: officialGames.Moves = []): Map<string, LeagueFixtures> {
     if (!enabled() || !leagues || !leagues.size) return new Map();
     const db = getDb();
     const out = new Map<string, LeagueFixtures>();
@@ -660,7 +660,7 @@ function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFi
         }
         const fixtures: Fixture[] = [];
         const add = (card: ScheduleGame, over: number | null = null): void => { const fixture = cardFixture(card, over); if (fixture) fixtures.push(fixture); };
-        const official = new Map(officialGames.settledGames(db, league, row.covered_from, row.covered_to, row.listed).map(g => [g.id, g]));
+        const official = new Map(officialGames.settledGames(db, league, row.covered_from, row.covered_to, row.listed, moves).map(g => [g.id, g]));
         for (const r of cards!.all(row.listed)) {
             let card;
             try { card = JSON.parse(r.data); } catch { continue; }
