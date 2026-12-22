@@ -302,29 +302,35 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
             // None could be admitted without disturbing somebody: today's 409, for the
             // first candidate; `force` acts on that candidate's provider only.
             const first = candidates[0]!;
+            // #517: the client hung up, or its device has since asked for something else. (A browser login without a device
+            // is one owner across its tabs: another tab's request says nothing about this one's.)
+            const left = () => clientGone() || (String(owner).startsWith('device:') && isSuperseded(owner, generation));
             for (let attempt = 1; !decision; attempt++) {
                 const verdict = await coordinator.admitViewer({
                     force: force === true,
                     settings,
                     owner,
                     providerId: first.providerId,
+                    cancelled: left,
                     // Let in to join a feed that then went: asked again, the last time for a connection of its own.
                     joinIngest: attempt < JOIN_TRIES ? ingestFor(first, requested.ref)?.key || null : null
                 });
+                if (verdict.cancelled) throw playbackStrategy.supersededError();
                 if (!verdict.allowed) {
                     return conflictAnswer(verdict, { everyProvider: !!routing && routing.providerCount > 1 });
                 }
 
-                // #517: whoever asked has left, or has since asked for something else: no recording is stopped for them.
-                if (isSuperseded(owner, generation) || clientGone()) {
+                // #517: asked before each recording is stopped and each feed closed: nothing more goes for a viewer who left.
+                const stillWanted = () => {
+                    if (!left()) return;
                     coordinator.releaseUnbound(verdict.lease);
                     throw playbackStrategy.supersededError();
-                }
-
+                };
                 if (verdict.sacrificed && verdict.sacrificed.length) {
                     // Finalise rather than discard: what was captured is kept, and the
                     // recording is marked partial so the list explains itself.
                     for (const scheduleId of verdict.sacrificed) {
+                        stillWanted();
                         try {
                             await recordingEngine.stopForViewer(scheduleId!);
                         } catch (err: any) {
@@ -335,6 +341,7 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                 // PB2 (0233): the shared connection those recordings (and any viewer on it) read is
                 // closed now, not left to linger beside the one this play opens.
                 for (const key of verdict.closeIngests || []) {
+                    stillWanted();
                     try { ingest.closeKey(key, 'its connection was taken over'); } catch (e) { /* gone */ }
                 }
                 // Forced onto the first candidate: nothing else to fall to, so it is

@@ -376,48 +376,96 @@ async function takeoverOfChannel1(during, { status = 200, most = 1, take = () =>
     } finally { replaceExport(transcodeSession, 'removeSession', remove); }
 }
 
-/** A recording of channel 1 holds the only connection; the phone forces channel 2, and `during(leave)` runs once it is let in. */
-async function forcedOverRecording(during) {
+/** Recordings of channel 1, sharing one connection: their schedules. */
+async function recordingsOfChannel1(count = 1) {
     const now = Date.now();
-    const s = scheduled.create({ title: 'Rec', description: null, source_id: A.id, channel_item_id: 'pos_1', channel_stable_id: 's1',
-        channel_name: 'Fox Footy', channel_logo: null, program_start: now - 1000, program_end: now + 60000,
-        pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+    const made = Array.from({ length: count }, (_, i) => scheduled.create({ title: `Rec ${i}`, description: null, source_id: A.id, channel_item_id: 'pos_1',
+        channel_stable_id: 's1', channel_name: 'Fox Footy', channel_logo: null, program_start: now - 1000 - i, program_end: now + 60000 + i,
+        pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now }));
     await engine.tick();
-    await until(() => engine.listActive().some(r => r.id === s.id), 'the recording runs');
-    const admit = coordinator.admitViewer;
-    let ran = false;
-    const closed = once(server, 'connection').then(([socket]) => once(socket, 'close'));
-    const answer = {};
-    const ask = http.request(`${routeBase}/api/playback/resolve`, { method: 'POST', agent: false,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenFor('phone')}` } }, (res) => { answer.status = res.statusCode; res.resume(); });
-    ask.on('error', () => { /* it left */ });
-    const over = new Promise(resolve => { ask.on('close', resolve); });
-    replaceExport(coordinator, 'admitViewer', async (opts) => {
-        const verdict = await admit(opts);
-        if (opts.force && !ran) { ran = true; assert.deepEqual(verdict.sacrificed, [s.id]); await during(async () => { ask.destroy(); await closed; }); }
-        return verdict;
-    });
-    try {
-        ask.end(JSON.stringify({ sourceId: A.id, channelId: 'pos_2', capabilities: { segmentedDelivery: true }, force: true }));
-        await until(() => ran, 'the forced play was let in');
-        await over;
-        await until(() => viewerLeases().length === 0, 'its place went back');
-        await new Promise(r => setTimeout(r, 300)); // what it would still do
-    } finally { replaceExport(coordinator, 'admitViewer', admit); }
-    assert.ok(engine.listActive().some(r => r.id === s.id), 'the recording goes on');
-    assert.equal(recordings.listBySchedule(s.id)[0].status, 'recording');
-    assert.equal(open['/1.ts'], 1, 'on its own connection');
-    assert.equal(connections['/2.ts'] || 0, 0, 'nothing else was opened');
-    return answer;
+    await until(() => made.every(s => running(s)), 'the recordings run');
+    return made;
 }
+const running = (s) => engine.listActive().some(r => r.id === s.id || (r.memberIds || []).includes(s.id));
+/** A play forced onto channel 2 that can hang up: `leave()` resolves once the server has seen it go. */
+function forcedPlay(token = tokenFor('phone')) {
+    const closed = once(server, 'connection').then(([socket]) => once(socket, 'close'));
+    const it = { status: null, leave: async () => { ask.destroy(); await closed; } };
+    const ask = http.request(`${routeBase}/api/playback/resolve`, { method: 'POST', agent: false,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } }, (res) => { it.status = res.statusCode; res.resume(); });
+    ask.on('error', () => { /* it left */ });
+    it.over = new Promise(resolve => { ask.on('close', resolve); });
+    ask.end(JSON.stringify({ sourceId: A.id, channelId: 'pos_2', capabilities: { segmentedDelivery: true }, force: true }));
+    return it;
+}
+/** The first call of `mod[name]` that `when` picks runs `during` before (or, `after`, once it has answered) it goes on. */
+async function at(mod, name, { when = () => true, after = false }, during, work) {
+    const real = mod[name];
+    let ran = false;
+    const step = async (args) => { if (!ran && when(...args)) { ran = true; await during(); } };
+    replaceExport(mod, name, async (...args) => {
+        if (!after) await step(args);
+        const out = await real(...args);
+        if (after) await step(args);
+        return out;
+    });
+    try { await work(); assert.ok(ran, `${name} was reached`); } finally { replaceExport(mod, name, real); }
+}
+const settled = async (it) => {
+    await it.over;
+    await until(() => viewerLeases().every(l => l.sessionId), 'its place went back');
+    await new Promise(r => setTimeout(r, 300)); // what it would still do
+};
+const force = { when: (o) => o.force === true, after: true };
 
 test('#517: a viewer who chose to watch over a recording and left before it stopped does not stop it', async () => {
-    await forcedOverRecording((leave) => leave());
+    const [rec] = await recordingsOfChannel1();
+    let it;
+    await at(coordinator, 'admitViewer', force, () => it.leave(), async () => { it = forcedPlay(); await settled(it); });
+    assert.ok(running(rec), 'the recording goes on');
+    assert.equal(recordings.listBySchedule(rec.id)[0].status, 'recording');
+    assert.equal(open['/1.ts'], 1, 'on its own connection');
+    assert.equal(connections['/2.ts'] || 0, 0, 'nothing else was opened');
 });
 
-test('#517: nor does one who has since asked for another channel', async () => {
-    const answer = await forcedOverRecording(async () => { assert.equal((await play('pos_1', 'phone')).status, 200); });
-    assert.equal(answer.status, 499);
+test('#517: nor does a device that has since asked for another channel', async () => {
+    const [rec] = await recordingsOfChannel1();
+    let it;
+    await at(coordinator, 'admitViewer', force, async () => assert.equal((await play('pos_1', 'phone')).status, 200), async () => { it = forcedPlay(); await settled(it); });
+    assert.equal(it.status, 499);
+    assert.ok(running(rec), 'the recording goes on');
+});
+
+test('#517: leaving while the first viewer in the way is ended leaves the next one and the recording alone', async () => {
+    const [rec] = await recordingsOfChannel1();
+    for (const device of ['tv', 'ipad']) assert.equal((await play('pos_1', device)).status, 200);
+    assert.equal(sessionsNow().length, 2);
+    let it;
+    await at(transcodeSession, 'removeSession', {}, () => it.leave(), async () => { it = forcedPlay(); await settled(it); });
+    assert.equal(sessionsNow().length, 1, 'one of the two still plays');
+    assert.ok(running(rec), 'the recording goes on');
+    assert.equal(open['/1.ts'], 1);
+});
+
+test('#517: leaving while the first of two recordings is stopped keeps the second, and the feed they share', async () => {
+    const both = await recordingsOfChannel1(2);
+    assert.equal(open['/1.ts'], 1, 'one connection');
+    let it;
+    await at(engine, 'stopForViewer', { after: true }, () => it.leave(), async () => { it = forcedPlay(); await settled(it); });
+    assert.equal(both.filter(running).length, 1, 'one goes on');
+    assert.equal(open['/1.ts'], 1, 'on the same feed');
+    assert.equal(connections['/1.ts'], 1);
+});
+
+test('#517: another tab of the same browser login does not cancel it', async () => {
+    const [rec] = await recordingsOfChannel1();
+    const tab = jwt.sign({ id: userId, username: 'owner', role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const otherTab = () => fetch(`${routeBase}/api/playback/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tab}` },
+        body: JSON.stringify({ sourceId: A.id, channelId: 'pos_1', capabilities: { segmentedDelivery: true } }) }).then(r => r.status);
+    let it;
+    await at(coordinator, 'admitViewer', force, async () => assert.equal(await otherTab(), 200), async () => { it = forcedPlay(tab); await it.over; });
+    assert.equal(it.status, 200);
+    assert.ok(!running(rec), 'the recording gave way, as asked');
 });
 
 /** A schedule on this channel, not due for the engine: what a recording's start names itself by. */
