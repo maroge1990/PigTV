@@ -464,6 +464,10 @@ router.get('/:id/download', async (req, res) => {
         if (!rec || !rec.file_path) {
             return res.status(404).json({ error: 'Recording file not found' });
         }
+        // As /stream: until its MP4 is made, a segmented recording's file is its playlist, not something to keep.
+        if (rec.status === 'recording' && rec.work_dir) {
+            return res.status(409).json({ error: 'Recording is not finished yet' });
+        }
         const downloadName = `${rec.title || 'recording'}${path.extname(rec.file_path)}`;
         await serveDownload(req, res, rec.file_path, downloadName);
     } catch (err) {

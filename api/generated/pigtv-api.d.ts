@@ -5221,6 +5221,7 @@ export interface operations {
             };
             401: components["responses"]["StreamUnauthorized"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };

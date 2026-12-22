@@ -1268,6 +1268,16 @@ test('server restart mid-recording: the same recording continues in a new epoch,
     assert.equal(scheduled.getById(s.id).status, 'cancelled');
 });
 
+// 2-RECORDING F3: the answer was the work folder's playlist, saved under the recording's name.
+test('a recording that is not finished cannot be downloaded: 409, as /stream answers', async () => {
+    const { rec } = leftByACrash({ windowMs: 20000 });
+    for (const state of ['capturing', 'finishing']) {
+        recordings.setSegmentFields(rec.id, { segment_state: state });
+        const answer = await get(`/api/recordings/${rec.id}/download?token=${token}`, { auth: null });
+        assert.equal(answer.status, 409, state);
+    }
+});
+
 // #302 (Opus L2): a restart during an outage took the gap from the newest epoch's playlist, which a try refused during
 // the outage never writes, so it fell back to the restart time: the outage's time since that try, and the downtime,
 // were left out (and the restart counted as a gap of its own).
