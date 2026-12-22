@@ -250,6 +250,8 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                     out.chosen = candidate;
                     return true;
                 },
+                // Its connection went to someone else (a newer play of its own login, say): asked again, it would take it back.
+                cancelled: () => { throw playbackStrategy.supersededError(); },
                 failed: (err, candidate, i) => {
                     // 0180: stopped on request (or overtaken), not a provider failure: nothing
                     // is noted and no later candidate is started.

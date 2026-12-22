@@ -552,6 +552,24 @@ test('#520: at a limit of two, a second takeover that takes the first one\'s con
     } finally { await db.settings.update({ maxProviderStreams: 1 }); }
 });
 
+test('#520: of two tabs of one login the newer play wins, also when it takes the older one\'s place while a session is ended for that', async () => {
+    const tab = jwt.sign({ id: userId, username: 'owner', role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const ask = (channelId, force) => fetch(`${routeBase}/api/playback/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tab}` },
+        body: JSON.stringify({ sourceId: A.id, channelId, capabilities: { segmentedDelivery: true }, force }) }).then(r => r.status);
+    for (const force of [false, true]) {
+        assert.equal(await ask('pos_1', false), 200);
+        let older, newer;
+        await at(transcodeSession, 'removeSession', {}, async () => { newer = await ask('pos_4', false); }, async () => { older = await ask('pos_2', force); });
+        assert.deepEqual([older, newer], [499, 200], `force: ${force}`);
+        assert.deepEqual(sessionsNow().map(s => s.url.slice(base.length)), ['/4.ts'], 'the newer one plays');
+        assert.equal(connections['/2.ts'] || 0, 0);
+        assert.equal(peak, 1);
+        for (const s of sessionsNow()) await transcodeSession.removeSession(s.id);
+        ingest.closeAll('over');
+        await until(() => openNow() === 0, 'over');
+    }
+});
+
 test('both viewers of a shared feed that is taken over are told so', async () => {
     for (const device of ['tv', 'ipad']) assert.equal((await play('pos_1', device)).status, 200);
     const were = coordinator.activeStreams();
