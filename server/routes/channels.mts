@@ -114,6 +114,7 @@ router.post('/show', requireAdmin, async (req, res) => {
         let cascaded = 0;
         if (mapping.table === 'categories') {
             cascaded = cascadeCategory(db, sourceId, mapping.type, itemId, false);
+            hiddenChannels.showGroup(db, Number(sourceId), itemId);
             hiddenChannels.dismiss(db, Number(sourceId), [itemId]);
         }
         hiddenChannels.capture(db, Number(sourceId)); // #10: the record follows the channel
@@ -207,6 +208,7 @@ router.post('/show/bulk', requireAdmin, async (req, res) => {
                         showCat.run(item.sourceId, mapping.type, item.itemId);
                         // Cascade to children
                         showCatChildren.run(item.sourceId, mapping.type, item.itemId);
+                        hiddenChannels.showGroup(db, Number(item.sourceId), item.itemId);
                     } else {
                         // Show individual item
                         showItem.run(item.sourceId, mapping.type, item.itemId);
