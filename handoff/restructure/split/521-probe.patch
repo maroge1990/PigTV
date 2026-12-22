@@ -1,0 +1,46 @@
+From e73fc7c5f81a1a276a57d79f1dcdb22695227481 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 12:26:32 +0000
+Subject: [PATCH] PROBE 521 (throwaway, never pushed)
+
+---
+ PigTVUITests/SportUpcomingUITests.swift | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/PigTVUITests/SportUpcomingUITests.swift b/PigTVUITests/SportUpcomingUITests.swift
+index 4f280e57..6624d663 100644
+--- a/PigTVUITests/SportUpcomingUITests.swift
++++ b/PigTVUITests/SportUpcomingUITests.swift
+@@ -144,6 +144,29 @@ final class SportUpcomingUITests: XCTestCase {
+         attach(app, "sport-upcoming-dense")
+     }
+ 
++    /// PigTV #521, a throwaway probe: hold, Record from the menu, Menu, then a press on the same row.
++    @MainActor
++    func testProbe521APressAfterRecordFromTheHoldMenu() throws {
++        let app = try launch()
++        _ = openUpcoming(app)
++        let record = app.descendants(matching: .any)["record.page"]
++        XCTAssertTrue(waitUntil(5) { self.row(app, Self.chiefs).hasFocus }, "on the Chiefs")
++        XCUIRemote.shared.press(.select, forDuration: 1.5)
++        Thread.sleep(forTimeInterval: 1)
++        XCUIRemote.shared.press(.select)
++        XCTAssertTrue(record.waitForExistence(timeout: 5), "the menu's Record opened Record")
++        sleep(1)
++        XCUIRemote.shared.press(.menu)
++        XCTAssertTrue(record.waitForNonExistence(timeout: 5), "Menu closes Record")
++        let back = waitUntil(5) { self.row(app, Self.chiefs).hasFocus }
++        print("PROBE521 focus after Menu: back=\(back) on \(focused(app).identifier)")
++        sleep(1)
++        XCUIRemote.shared.press(.select)
++        let opened = record.waitForExistence(timeout: 5)
++        print("PROBE521 press opened Record: \(opened), focus \(focused(app).identifier)")
++        XCTAssertTrue(back && opened, "PROBE521 back=\(back) opened=\(opened)")
++    }
++
+     /// Press vs hold: a single game's press opens the Record pop-up; a hold opens its menu. #452 (1.20.1): Record opens
+     /// over Upcoming, which stays: Menu on Record goes back to Upcoming with focus on the same row. Fails on 1.20.0:
+     /// Upcoming closed first and a press never brought it back (Menu left the Sport home).
+-- 
+2.43.0
+
