@@ -63,6 +63,11 @@ export const LISTED_SQL = `p.type = 'live' AND p.is_hidden = 0 AND NOT EXISTS (
 // their favourites, numbers, hidden choices and links stay, so all of it is back at once.
 export const PROVIDER_ON_SQL = `p.source_id NOT IN (SELECT id FROM app_sources WHERE json_extract(data, '$.enabled') = 0)`;
 
+/** The ids of the providers switched off now, ascending. */
+export function disabledProviders(db: Db = getDb()): number[] {
+    return db.prepare<[], { id: number }>("SELECT id FROM app_sources WHERE json_extract(data, '$.enabled') = 0 ORDER BY id").all().map(r => r.id);
+}
+
 // A channel that keeps its number: listed, and not a linked sibling, whether or not its provider is on.
 export const NUMBERED_SQL = `${LISTED_SQL} AND NOT ${LINKED_SIBLING_SQL}`;
 

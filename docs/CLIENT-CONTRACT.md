@@ -8,6 +8,11 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 - Ask the server, don't guess. `GET /api/info` (no token) returns `name`, `version`, `build`, `display`, `apiVersion`, `pairing` and `features`. New
   behaviour is announced with a flag; an older server lacks it, so **gate on the flag** and treat a missing flag as off (the web app does).
   `/api/info` still answers if a feature check fails: the same identity fields (`version` too since 0432; null if unreadable) with only the base flags (`library`, `playbackResolve`, `guide`, `devicePairing`: since 0474, #47) and no optional ones. The web app then turns the optional features off; the Apple app from build 196 (below) uses them anyway and tolerates a failure of each.
+- **A disabled main provider (since 4.1.0, D-88).** Its channels leave `library/*`, `lineup`, search, `sports/*` and the category
+  counts, and the guide version moves; enabling brings them back with the same ids, numbers, favourites and hidden choices. A
+  channel missing from the lists is not deleted: keep what is stored for it. Its recordings and its bookings stay in
+  `recordings*`, still record, and can be cancelled. `GET /api/sources/:id/disable-preview` (admin) counts the bookings still to
+  come plus what is recording now, cancelled ones left out.
 - **Pairing (since 4.1.0, D-89).** `pairing` (an integer, `1` now; a server that does not send it is `0`) also answers in the fallback.
   It moves only when the app and the server need each other's newer build. An app built for a higher number says to update the
   server, one built for a lower number says to update the app; nothing is inferred from version numbers.

@@ -82,8 +82,7 @@ test('a disabled provider\'s channels leave every list, and all of it is back wh
 
     assert.equal((await call('POST', `/api/sources/${source.id}/toggle`)).body.enabled, false);
     assert.notEqual((await get('/api/library/guide/version')).version, version, 'the apps are told to look again');
-    await get('/api/sports/events?hours=24'); // the last answer while the new one is made
-    await load('services/sportsEvents.mts').scheduleRebuild();
+    assert.deepEqual((await get('/api/sports/events?hours=24')).events, [], 'also the first Sport answer, never the list from before');
     assert.deepEqual(await lists(), { guide: [], channels: [], categories: [], favourites: [], search: [], lineup: [], sport: [] });
 
     // Its numbers are neither given to another channel nor released while it is off, however long.
@@ -97,8 +96,7 @@ test('a disabled provider\'s channels leave every list, and all of it is back wh
     const off = (await get('/api/library/guide/version')).version;
     assert.equal((await call('POST', `/api/sources/${source.id}/toggle`)).body.enabled, true);
     assert.notEqual((await get('/api/library/guide/version')).version, off);
-    await load('services/sportsEvents.mts').scheduleRebuild();
-    assert.deepEqual(await lists(), shown);
+    assert.deepEqual(await lists(), shown, 'the first answers, Sport included');
 });
 
 test('what is booked on a disabled provider stays booked, with its backups, and a series rule books nothing new', async () => {
@@ -126,6 +124,11 @@ test('what is booked on a disabled provider stays booked, with its backups, and 
     await rules.evaluate({ fresh: true });
     assert.deepEqual(pending(), [['Quiz Night', 'scheduled']]);
     assert.equal(await bookings(), 1, 'the number the warning gives');
+    // a game in overtime: past its guide end, still recording
+    const extra = d.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_name, program_start, program_end, pre_buffer_min, post_buffer_min, status, created_at)
+        VALUES ('Overtime', ?, ?, 'Entertainment One', ?, ?, 0, 0, 'recording', 1)`).run(source.id, ent.id, now - 4 * H, now - H).lastInsertRowid;
+    assert.equal(await bookings(), 2);
+    d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(extra);
 
     await call('POST', `/api/sources/${source.id}/toggle`);
     airing(2);

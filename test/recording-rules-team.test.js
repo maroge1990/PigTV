@@ -819,3 +819,52 @@ test('#450: a team rule names its next game, unbooked, then booked by another ru
     const others = (await call('GET', '/api/recordings/rules')).body.filter(r => r.kind !== 'team');
     assert.ok(others.every(r => !('nextGame' in r)), 'team rules only');
 });
+
+// D-88 (Codex round 1 on 1165, high): with two main providers, disabling one leaves the game listed on the other only. The
+// booking on the disabled one was cancelled and made again there, or moved to the other airing's time.
+test('disabling a provider neither cancels nor moves what a rule booked on it, and no new booking lands on it', async () => {
+    const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();
+    const { bumpLibraryRev } = load('services/libraryRev.mts');
+    for (const r of rules.list()) rules.remove(r.id); // the earlier tests' rules book too
+    const other = await db.sources.create({ type: 'm3u', name: 'Second', url: 'http://provider.invalid/second.m3u' });
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
+        VALUES (?, ?, 'pos_1', 'live', 'Other Footy', 'Sport', 9, 'of', 'of', 0, 'http://provider.invalid/9.ts')`).run(`${other.id}:pos_1`, other.id);
+    const toggle = async () => { await db.sources.toggleEnabled(source.id); bumpLibraryRev(); };
+    const air = (channel, start, title) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
+        VALUES (?, ?, ?, ?, ?, '["Sport"]', 8, NULL)`).run(channel, source.id, start, start + 2 * H, title);
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Port Adelaide'] }] });
+
+    for (const [kind, match, a, b, at] of [['team', 'Port Adelaide', 'Port Adelaide', 'Brisbane', 14], ['sport', 'AFL', 'Fitzroy', 'Melbourne', 44]]) {
+        const start = NOW + at * H, title = `AFL: ${a} v ${b}`;
+        dashboard.store().ingest([game(`espn:australian-football/afl:88${at}`, 'AFL', start, a, b)], Date.now() - 300 + at);
+        air('ff', start, title);
+        sportsEvents.reset();
+        const { rule } = rules.create(kind === 'team' ? { kind, match, sport: 'Australian football' } : { kind, match }, user.id);
+        await rules.evaluate({ fresh: true });
+        const mine = () => scheduled.listUpcoming().filter(s => s.rule_id === rule.id && s.title.includes(a)).map(s => [s.id, s.source_id, s.program_start, s.status]);
+        const booked = mine();
+        assert.deepEqual(booked.map(r => r.slice(1)), [[source.id, start, 'scheduled']], `${kind}: booked on the first provider`);
+        air('of', start + 40 * 60000, title); // the other provider's airing begins later
+        await toggle();
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(mine().find(r => r[0] === booked[0][0]), booked[0], `${kind}: the booking stands as it was`);
+        assert.equal(mine().length, 1, `${kind}: and its game is not booked twice`);
+        await toggle();
+        rules.remove(rule.id);
+    }
+
+    // disabled after the pass read the channels, before the booking is written
+    const start = NOW + 15 * H;
+    dashboard.store().ingest([game('espn:australian-football/afl:890', 'AFL', start, 'Port Adelaide', 'Gold Coast')], Date.now() - 100);
+    air('ff', start, 'AFL: Port Adelaide v Gold Coast');
+    sportsEvents.reset();
+    const { rule } = rules.create({ kind: 'team', match: 'Port Adelaide', sport: 'Australian football' }, user.id);
+    const real = engine.scheduleFromProgram;
+    let off = false;
+    engine.scheduleFromProgram = async (o) => { if (!off) { off = true; await toggle(); } return real(o); };
+    try { await rules.evaluate({ fresh: true }); } finally { engine.scheduleFromProgram = real; }
+    assert.ok(off, 'the rule had something to book');
+    assert.deepEqual(scheduled.listUpcoming().filter(s => s.rule_id === rule.id && s.title.includes('Gold Coast')), []);
+    await toggle();
+    rules.remove(rule.id);
+});

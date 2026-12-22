@@ -383,8 +383,8 @@ const scheduled = {
         initSchema();
         return db.prepare(`
             SELECT COUNT(*) AS n FROM scheduled_recordings
-            WHERE source_id = ? AND status IN ('scheduled', 'recording', 'waiting') AND COALESCE(cancelling, 0) = 0
-              AND (program_end + (post_buffer_min * 60000)) >= ?
+            WHERE source_id = ? AND COALESCE(cancelling, 0) = 0 AND (status = 'recording'
+                OR (status IN ('scheduled', 'waiting') AND (program_end + (post_buffer_min * 60000)) >= ?))
         `).get(Number(sourceId), nowMs).n;
     },
 

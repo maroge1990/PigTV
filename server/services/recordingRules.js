@@ -707,7 +707,7 @@ async function pairGames(rule, candidates, priorHit) {
         const prior = priorHit.get(rule.id, c.identity);
         const s = prior && scheduledDb.getById(prior.schedule_id);
         if (!s) continue;
-        if (['scheduled', 'waiting'].includes(s.status) && s.rule_id === rule.id && !sameChannel(c, s)) {
+        if (['scheduled', 'waiting'].includes(s.status) && s.rule_id === rule.id && !sameChannel(c, s) && !providerOff(s.source_id)) {
             // #377: made again below, or by a later pass should the game be called off before that: no viewer cancelled it, so
             // every rule's hit on it goes with it, in one transaction (a team rule may share a one-game rule's booking)
             if (require('./recordingEngine').cancelOffBooking(s.id, rule.id, 'game moved to another channel')) {
@@ -756,6 +756,9 @@ const LIVE_OR_RULE = `(status <> 'cancelled' OR rule_id IS NOT NULL)`;
  * (a playlist reorder changes the position, not the channel); only a schedule without one falls
  * back to its stored position.
  */
+// D-88: a disabled provider's channels are only out of the lists. What is booked on one stays as it is (the guide no longer
+// says anything about it: it has not moved to the channel that is still listed), and nothing new is booked there.
+const providerOff = (sourceId) => require('./channelNumbers.mts').disabledProviders(db()).includes(Number(sourceId));
 const sameChannel = (c, s) => s.source_id === c.sourceId &&
     (s.channel_stable_id ? s.channel_stable_id === c.stableId : String(s.channel_item_id) === c.channelId);
 
@@ -992,6 +995,7 @@ function evaluate({ now, fresh = false } = {}) {
             const eligible = (c = null) => {
                 const live = db().prepare('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
                 if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) return false;
+                if (c && providerOff(c.sourceId)) return false; // disabled since this pass read the channels
                 if (c && c.gameId && calledOff(c.gameId)) return false; // #377: heard since this pass read the game
                 return !(c && rule.kind === 'team' && c.league && !teamLeagues(rule).includes(c.league));
             };
@@ -1019,7 +1023,7 @@ function evaluate({ now, fresh = false } = {}) {
                     // #329 (Codex round 1, high): only this rule's own schedule: one it found already set (a viewer's, or
                     // another rule's, by game or programme) is never changed by it.
                     const own = existing.rule_id === rule.id;
-                    if (own && ['scheduled', 'waiting'].includes(existing.status) && !existing.cancelling
+                    if (own && ['scheduled', 'waiting'].includes(existing.status) && !existing.cancelling && !providerOff(existing.source_id)
                         && Math.abs(existing.program_start - c.start) > NEAR_MS) {
                         // #347 (Codex sign-off): one game, one active schedule per airing, as every other path: never moved onto
                         // an airing another active schedule of its game overlaps (it stays where it is, still this rule's)

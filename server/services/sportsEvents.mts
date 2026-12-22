@@ -40,7 +40,7 @@ import crypto from 'crypto';
 import path from 'path';
 import { Worker } from 'worker_threads';
 import { monitorEventLoopDelay } from 'perf_hooks';
-import { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL } from './channelNumbers.mts';
+import { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL, disabledProviders } from './channelNumbers.mts';
 import channelHealth from './channelHealth.js';
 import epgMapping from './epgMapping.js';
 import * as sportCategories from './sportCategories.mts';
@@ -136,7 +136,7 @@ interface Pending {
     channels: Map<string, EventChannel>; events: WireEvent[];
 }
 interface Job {
-    key: string; bucket: number; generation: number; promise: Promise<Built>;
+    key: string; bucket: number; generation: number; off: string; promise: Promise<Built>;
     resolve: (built: Built | PromiseLike<Built>) => void; reject: (err: unknown) => void;
 }
 
@@ -776,7 +776,7 @@ function finishEvent(item: MergedItem<EventAiring>, keywordOrder: Map<string, nu
 // If the worker cannot be used (it will not start or dies) the build
 // runs inline as it did before R09 - correct, but it blocks the loop - and a warning says so.
 
-let cache: { key: string; bucket: number; built: Built } | null = null; // { key, bucket, built }, replaced whole: a reader sees the old result or the new, never a mix
+let cache: { key: string; bucket: number; off: string; built: Built } | null = null; // { key, bucket, off, built }, replaced whole: a reader sees the old result or the new, never a mix
 let running: Job | null = null; // the job being built
 let queued: Job | null = null; // the job waiting for it: only the latest key is kept
 let generation = 0; // bumped by reset(): a result from before it is not published
@@ -795,6 +795,9 @@ function buildKeyFor(now: number) {
     const bucket = Math.floor(now / BUILD_EVERY_MS) * BUILD_EVERY_MS;
     return { bucket, key: `${currentGuideVersion()}|${followVersion}|${bucket}` };
 }
+
+/** Which providers are switched off, as one string: a list built with another set shows channels it must not, or lacks some. */
+const providersOff = (): string => disabledProviders(getDb()).join(',');
 
 /** The numbers for the Status page: stats, plus how long the served result has been out of date. */
 function status() {
@@ -927,7 +930,7 @@ async function runJob(job: Job) {
         await decorateBuilt(built, lastDecorateChannels);
         await prepareBuilt(built); // after the logos: the serialised channels carry them
         if (job.generation === generation) { // not reset() meanwhile
-            cache = { key: job.key, bucket: job.bucket, built }; // atomically replaces the previous result
+            cache = { key: job.key, bucket: job.bucket, off: job.off, built }; // atomically replaces the previous result
             stats.builds++;
             stats.revision++;
             built.rev = stats.revision;
@@ -967,7 +970,7 @@ function buildFor(now: number): Promise<Built> {
     if (cache && cache.key === key) return Promise.resolve(cache.built);
     if (running && running.key === key && running.generation === generation) return running.promise;
     if (queued && queued.key === key) return queued.promise;
-    const job = { key, bucket, generation } as Job;
+    const job = { key, bucket, generation, off: providersOff() } as Job;
     job.promise = new Promise<Built>((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
     if (queued) queued.resolve(job.promise);
     queued = job;
@@ -988,9 +991,10 @@ function cachedEvents(now: number, decorateChannels?: Decorate): Promise<Built> 
         // #272: the 5-minute timer keeps the served list at most a bucket or two old; after an idle spell (passes
         // skipped) it can be hours old, and a request must not be answered with that as if it were current: wait for
         // the build, as the very first request does (if it fails, the old list is still better than none).
-        if (Number.isFinite(cache.bucket) && buildKeyFor(now).bucket - cache.bucket > STALE_SERVE_MS) {
+        // Nor with one from before a provider was disabled or enabled.
+        if ((Number.isFinite(cache.bucket) && buildKeyFor(now).bucket - cache.bucket > STALE_SERVE_MS) || cache.off !== providersOff()) {
             const old = cache;
-            return buildFor(now).catch((err: any) => { console.error('[Sport] Rebuild after an idle spell failed:', err.message); return old.built; });
+            return buildFor(now).catch((err: any) => { console.error('[Sport] The rebuild a request waited for failed:', err.message); return old.built; });
         }
         scheduleRebuild(now);
         return Promise.resolve(cache.built);
@@ -1062,7 +1066,7 @@ function liveEventFor({ sourceId, stableId = null, itemId = null, eventId = null
 
 /** For tests: answer from this build, as if it were the last one. */
 function _useBuilt(built: Built | null) {
-    cache = built ? { key: 'test', bucket: Date.now(), built } : null;
+    cache = built ? { key: 'test', bucket: Date.now(), off: providersOff(), built } : null;
 }
 
 /** Resolves once no build is running or waiting (tests; a clean shutdown). */
