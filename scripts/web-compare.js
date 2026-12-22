@@ -202,7 +202,6 @@ class View {
     }
     /** Until nothing is asked for and nothing moves; then the clock on by a second, and again. */
     async rest() {
-        const t0 = Date.now();
         const still = async () => {
             let last = '', same = 0;
             for (let i = 0; i < 100 && same < 2; i++) {
@@ -211,18 +210,15 @@ class View {
                 same = now === last && !this.front.waiting ? same + 1 : 0;
                 last = now;
             }
-            if (process.env.WC_DEBUG && same < 2) console.log('never still', this.front.name, this.front.waiting);
             return last;
         };
         await still();
         if (!this.real) for (const ms of [50, 250, 700]) { await this.page.clock.runFor(ms); await still(); }
-        const seen = await still();
-        if (process.env.WC_DEBUG) console.log('rest', Date.now() - t0);
-        return seen;
+        return still();
     }
-    async look({ picture = true, styles = false, mask = [] } = {}) {
+    async look({ picture = true, styles = false, mask = ['video'] } = {}) {
         const markup = await this.rest();
-        const out = { markup: markup.replaceAll(this.front.base, ''), noise: [...new Set(this.noise.splice(0))].sort(), asked: [...new Set(this.front.asked.splice(0))].sort(), unknown: this.front.unknown.splice(0) };
+        const out = { markup: markup.replaceAll(this.front.base, '').replace(/blob:\/[\w-]+/g, 'blob:'), noise: [...new Set(this.noise.splice(0))].sort(), asked: [...new Set(this.front.asked.splice(0))].sort(), unknown: this.front.unknown.splice(0) };
         if (picture) out.picture = await this.page.screenshot({ animations: 'disabled', caret: 'hide', mask: mask.map(m => this.page.locator(m)) });
         if (styles) out.styles = await this.page.evaluate(readStyles);
         return out;
@@ -535,4 +531,3 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).then(code => process.exit(code), err => { console.error(err.stack || err.message); process.exit(2); });
-module.exports = { options, JOURNEYS, PLACES };

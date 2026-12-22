@@ -21,7 +21,12 @@ Decisions behind the shape are numbered in [`DECISIONS.md`](DECISIONS.md); what 
   ordered backups with failover, the guide and library APIs, one playback path (resolve → HLS session), recordings (DVR
   with Comskip ad detection), channel numbers, channel health, EPG matching, sport events, a logo cache, device pairing.
 - **Web app** (`public/`, no build step): Home, Live TV, Guide, Recordings, Status (admin) and Settings (Providers,
-  Channels, Playback, Recording, Sports, System). It talks to the same API as the Apple client.
+  Channels, Playback, Recording, Sports, System). It talks to the same API as the Apple client. A big page, component or
+  stylesheet is a main file plus parts the page loads straight after it: `components/VideoPlayer.js` + `components/player/`,
+  `ChannelList.js` + `components/channels/`, `EpgGuide.js` + `components/guide/`, `pages/RecordingsPage.js` +
+  `pages/recordings/`, `SportView.js` and `SportsPage.js` + `pages/sport/`, `Settings.js` + `pages/settings/`, `main.css` +
+  the sheets after it. A new part is linked in `index.html` with its own `?v=` and listed in `test/helpers/webSource.js`,
+  which the tests read whole pages through (`test/web-parts.test.js` holds the two together).
 - **Apple client** (tvOS first, iPad, iPhone; [PigTV-Swift](https://github.com/maroge1990/PigTV-Swift)): SwiftUI with a
   UIKit guide grid, AVFoundation playback and a Top Shelf extension. Everything it may rely on is in
   [`CLIENT-CONTRACT.md`](CLIENT-CONTRACT.md); `/api/info` flags gate each contract.

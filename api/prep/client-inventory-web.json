@@ -21,7 +21,7 @@
         "literal"
       ],
       "sites": [
-        "public/login.html:284"
+        "public/login.html:296"
       ]
     },
     {
@@ -54,7 +54,7 @@
         "fetch"
       ],
       "sites": [
-        "public/login.html:251"
+        "public/login.html:263"
       ]
     },
     {
@@ -65,7 +65,7 @@
         "literal"
       ],
       "sites": [
-        "public/login.html:284"
+        "public/login.html:296"
       ]
     },
     {
@@ -339,7 +339,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/pages/SportsPage.js:207"
+        "public/js/pages/SportsPage.js:214"
       ]
     },
     {
@@ -537,7 +537,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:1233"
+        "public/js/components/player/Recovery.js:84"
       ]
     },
     {
@@ -548,7 +548,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:1948"
+        "public/js/components/player/Report.js:83"
       ]
     },
     {
@@ -559,7 +559,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:916"
+        "public/js/components/player/Session.js:204"
       ]
     },
     {
@@ -570,7 +570,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:891"
+        "public/js/components/player/Session.js:179"
       ]
     },
     {
@@ -581,7 +581,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:794"
+        "public/js/components/player/Session.js:82"
       ]
     },
     {
@@ -767,8 +767,8 @@
       ],
       "sites": [
         "public/js/api.js:258",
-        "public/js/components/EpgGuide.js:1199",
-        "public/js/pages/SportsPage.js:1622"
+        "public/js/components/guide/ProgrammeMenu.js:82",
+        "public/js/pages/sport/RecordWindow.js:479"
       ]
     },
     {
@@ -790,7 +790,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/pages/SportsPage.js:1651"
+        "public/js/pages/sport/RecordWindow.js:509"
       ]
     },
     {
@@ -801,8 +801,8 @@
         "API.request"
       ],
       "sites": [
-        "public/js/pages/SportsPage.js:1713",
-        "public/js/pages/SportsPage.js:1740"
+        "public/js/pages/sport/RecordWindow.js:573",
+        "public/js/pages/sport/RecordWindow.js:600"
       ]
     },
     {
@@ -816,10 +816,10 @@
       ],
       "sites": [
         "public/js/api.js:251",
-        "public/js/pages/SportsPage.js:766",
-        "public/js/pages/SportsPage.js:1353",
-        "public/js/pages/SportsPage.js:1593",
-        "public/js/pages/SportsPage.js:1698"
+        "public/js/pages/sport/RecordState.js:18",
+        "public/js/pages/sport/RecordWindow.js:210",
+        "public/js/pages/sport/RecordWindow.js:449",
+        "public/js/pages/sport/RecordWindow.js:558"
       ]
     },
     {
@@ -842,7 +842,7 @@
       ],
       "sites": [
         "public/js/api.js:269",
-        "public/js/pages/SportsPage.js:691"
+        "public/js/pages/sport/Watch.js:30"
       ]
     },
     {
@@ -876,7 +876,7 @@
       ],
       "sites": [
         "public/js/api.js:235",
-        "public/js/pages/SportsPage.js:1310"
+        "public/js/pages/sport/RecordWindow.js:165"
       ]
     },
     {
@@ -1124,7 +1124,7 @@
       "sites": [
         "public/js/components/SearchPanel.js:296",
         "public/js/pages/SportSettings.js:154",
-        "public/js/pages/SportsPage.js:188"
+        "public/js/pages/SportsPage.js:195"
       ]
     },
     {
@@ -1195,8 +1195,8 @@
         "API.request"
       ],
       "sites": [
-        "public/js/components/ChannelList.js:1641",
-        "public/js/pages/SportsPage.js:148"
+        "public/js/components/channels/LiveGames.js:364",
+        "public/js/pages/SportsPage.js:155"
       ]
     },
     {
@@ -1220,7 +1220,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/pages/SportsPage.js:285"
+        "public/js/pages/sport/LeaguePages.js:80"
       ]
     },
     {
@@ -1231,7 +1231,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/pages/SportsPage.js:134"
+        "public/js/pages/SportsPage.js:141"
       ]
     },
     {
@@ -1310,8 +1310,8 @@
       ],
       "sites": [
         "public/js/api.js:244",
-        "public/js/components/VideoPlayer.js:865",
-        "public/js/components/VideoPlayer.js:1069"
+        "public/js/components/player/Session.js:153",
+        "public/js/components/player/Session.js:274"
       ]
     },
     {

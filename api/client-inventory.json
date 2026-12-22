@@ -5,7 +5,7 @@
       "method": "POST",
       "path": "/api/auth/login",
       "sites": [
-        "public/login.html:284"
+        "public/login.html:296"
       ],
       "why": "fetch(endpoint, { method: 'POST' }): the path is a variable (login or first-run setup)"
     },
@@ -13,7 +13,7 @@
       "method": "POST",
       "path": "/api/auth/setup",
       "sites": [
-        "public/login.html:284"
+        "public/login.html:296"
       ],
       "why": "as above, in setup mode"
     },
@@ -59,7 +59,7 @@
         "period"
       ],
       "sites": [
-        "public/js/pages/SportsPage.js:252"
+        "public/js/pages/sport/LeaguePages.js:51"
       ],
       "why": "URL built in a variable (askLeague)"
     },
@@ -67,7 +67,7 @@
       "method": "GET",
       "path": "/api/sports/pages/cricket",
       "sites": [
-        "public/js/pages/SportsPage.js:252"
+        "public/js/pages/sport/LeaguePages.js:51"
       ],
       "why": "URL built in a variable (askLeague)"
     },
@@ -78,7 +78,7 @@
         "period"
       ],
       "sites": [
-        "public/js/pages/SportsPage.js:252"
+        "public/js/pages/sport/LeaguePages.js:51"
       ],
       "why": "URL built in a variable (askLeague)"
     },
@@ -89,7 +89,7 @@
         "period"
       ],
       "sites": [
-        "public/js/pages/SportsPage.js:252"
+        "public/js/pages/sport/LeaguePages.js:51"
       ],
       "why": "URL built in a variable (askLeague)"
     },
@@ -101,7 +101,7 @@
         "period"
       ],
       "sites": [
-        "public/js/pages/SportsPage.js:252"
+        "public/js/pages/sport/LeaguePages.js:51"
       ],
       "why": "URL built in a variable (askLeague)"
     },
@@ -109,7 +109,7 @@
       "method": "DELETE",
       "path": "/api/recordings/rules/{id}",
       "sites": [
-        "public/js/pages/RecordingsPage.js:727"
+        "public/js/pages/recordings/Undo.js:96"
       ],
       "why": "method and path from the pending Undo entry"
     },
@@ -117,7 +117,7 @@
       "method": "DELETE",
       "path": "/api/recordings/scheduled/{id}",
       "sites": [
-        "public/js/pages/RecordingsPage.js:727"
+        "public/js/pages/recordings/Undo.js:96"
       ],
       "why": "method and path from the pending Undo entry"
     },
@@ -125,7 +125,7 @@
       "method": "POST",
       "path": "/api/recordings/scheduled/{id}/cancel",
       "sites": [
-        "public/js/pages/RecordingsPage.js:727"
+        "public/js/pages/recordings/Undo.js:96"
       ],
       "why": "method and path from the pending Undo entry"
     }

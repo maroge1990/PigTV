@@ -119,6 +119,13 @@ one by one (an order, a stored status, a resume point one second off, a booking 
 a write 150 ms after the answer, a shorter sign-in, no copy before a migration) were each caught (22 Dec 2026). A booking that
 one side starts at one pass of the recorder and the other at the next (15 s later) shows as a different start: run `record` again.
 
+**The web comparison**: `node scripts/web-compare.js --ref <commit>` opens two versions of `public/` in Chromium, on one real
+server with fake providers, and does the same things in both: a way through each page at three window sizes, every kind of
+control of every place pressed once, a channel and a recording really played, and a browser holding the old files
+reloaded onto the new ones (and back). After each step it compares the markup, computed styles, picture, console, failed
+files and requests. Use it for a web change that must change nothing a person sees: 0 differences (about 12 minutes; `--only
+"journey guide,press guide"` for one page, `--list` names them all). It needs Playwright, which is not a dependency (`NODE_PATH`).
+
 **The A/V sync meter** (#267): `node scripts/avsync-meter.js <file> [--corner x,y,w,h] [--events <file>] [--quiet]` reads
 a file of the fake provider's `TEST A/V SYNC` channel (a flash and a 1760 Hz beep at each second of one clock, both long
 every 10th second) and prints the sound-minus-picture offset of every flash-and-beep pair, a summary (median, min, max,
