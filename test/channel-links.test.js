@@ -20,7 +20,7 @@ const auth = load('auth.mts');
 const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 const backupChannels = load('services/backupChannels.mts');
-const links = load('services/channelLinks.mts');
+const links = { ...load('services/channelMatch.mts'), ...load('services/channelLinks.mts') };
 
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/providers', name), 'utf8'));
 const STRONG8K = fixture('strong8k-epgenius.json');

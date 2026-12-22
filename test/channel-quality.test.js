@@ -73,7 +73,7 @@ test('best first: UHD, FHD, HD, untagged, SD', () => {
 });
 
 test('the backup linker keeps its classes: FHD and HD are both hd', () => {
-    const { qualityOf } = load('services/channelLinks.mts');
+    const { qualityOf } = load('services/channelMatch.mts');
     assert.equal(qualityOf('UK| SKY SPORTS F1 FHD'), 'hd');
     assert.equal(qualityOf('Sky Sports F1 HD'), 'hd');
     assert.equal(qualityOf('UK| SKY SPORTS F1 ᵁᴴᴰ'), 'uhd');

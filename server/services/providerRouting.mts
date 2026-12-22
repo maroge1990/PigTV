@@ -8,7 +8,7 @@
  *   2. its sibling, the primary's own "(Backup)" feed of the same channel (D5) - only
  *      when the primary is not down (a whole provider down takes its siblings with it);
  *   2b. one same-provider copy (#332: another listing of the channel with the same normalised
- *      name and no different guide id, channelLinks.copiesOf), on the same terms as a sibling;
+ *      name and no different guide id, channelCopies.copiesOf), on the same terms as a sibling;
  *   3. each enabled backup with a usable link (channelLinks.usableLinks: rank 1,
  *      auto/approved/manual), in priority order, skipping expired and down providers and
  *      quarantined links.
@@ -37,6 +37,7 @@ import * as db from '../db.mts';
 import { getDb } from '../db/sqlite.mts';
 import * as xtreamApi from './xtreamApi.mts';
 import * as providerAccounts from './providerAccounts.mts';
+import * as channelCopies from './channelCopies.mts';
 import * as channelLinks from './channelLinks.mts';
 import { isStreamUrl } from './streamUrl.mts';
 import { MESSAGES as FAILURE_TEXT } from './playbackErrors.mts';
@@ -611,7 +612,7 @@ async function plan(sourceId: number | string, channelId: ChannelId, now = Date.
 }
 
 /**
- * #332: the channel's same-provider copy for the walk (channelLinks.copiesOf: the same normalised name, no different
+ * #332: the channel's same-provider copy for the walk (channelCopies.copiesOf: the same normalised name, no different
  * guide id, a different identity), ranked like a sibling: one per channel, the first in playlist order that is not held back
  * (quarantined, or its provider down); with all held back, the first of them, as `held` (a recording's keepTrying).
  * Never one that is already a sibling, never when the provider has expired. { candidate, held } or null.
@@ -621,7 +622,7 @@ function copyCandidate(primary: Candidate, primarySource: Source, { primaryDown,
 }): { candidate: Candidate; held: boolean } | null {
     if (primaryExpired) return null;
     let copies: { identity: string }[] = [];
-    try { copies = channelLinks.copiesOf(primary.providerId, primary.channelKey); } catch { copies = []; }
+    try { copies = channelCopies.copiesOf(primary.providerId, primary.channelKey); } catch { copies = []; }
     let firstHeld: Candidate | null = null;
     for (const copy of copies) {
         if (siblings.has(copy.identity) || copy.identity === String(primary.channelKey)) continue;
