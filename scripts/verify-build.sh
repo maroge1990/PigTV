@@ -1125,6 +1125,7 @@ check_absent server/services/sportsFixtures.mts "function mergeFixtures(" "crick
 
 echo "=== 0171: the channel linker (multi-provider P3) ==="
 check_absent server/services/channelLinks.mts "url_data," "the linker never reads a backup's stream URL"
+check_absent server/services/channelCopies.mts "url_data" "nor do the copies"
 
 echo "=== 0174: resolve failover, breaker, quarantine, C-J (multi-provider P6) ==="
 check docs/CLIENT-CONTRACT.md "### C-J. Provider on resolve" "C-J is written down"
