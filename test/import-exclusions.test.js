@@ -10,8 +10,8 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // against a local playlist. On 0216 every group was imported whatever the setting.
 const sandbox = serverSandbox('import-excl');
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 const filters = load('services/importFilters.mts');
 

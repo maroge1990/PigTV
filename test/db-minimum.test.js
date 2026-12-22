@@ -99,7 +99,7 @@ test('databases stamped 0476 and 0521 start, and so does an empty data folder', 
 });
 
 test('the verdicts, case by case', () => {
-    const minimum = require(path.join(sandbox, 'server/services/dbMinimum'));
+    const minimum = require(path.join(sandbox, 'server/services/dbMinimum.mts'));
     const verdict = (opts) => { dataFolder(opts); return minimum.check(dbPath); };
     // Fresh: no database; an empty data folder; a database with no stamp and nothing but meta rows (a first start cut short).
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -127,7 +127,7 @@ test('the verdicts, case by case', () => {
 });
 
 test('a file SQLite says is not a database: the damaged message, refused, untouched', () => {
-    const minimum = require(path.join(sandbox, 'server/services/dbMinimum'));
+    const minimum = require(path.join(sandbox, 'server/services/dbMinimum.mts'));
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.mkdirSync(dataDir);
     fs.writeFileSync(dbPath, 'not a database, but long enough to look like one at a glance '.repeat(20));
@@ -140,7 +140,7 @@ test('a file SQLite says is not a database: the damaged message, refused, untouc
 
 test('a database that cannot be opened: says so with the error and the usual causes, never "restore a backup"',
     { skip: process.getuid?.() === 0 ? 'root can open a chmod 000 file' : process.platform === 'win32' && 'no chmod' }, () => {
-        const minimum = require(path.join(sandbox, 'server/services/dbMinimum'));
+        const minimum = require(path.join(sandbox, 'server/services/dbMinimum.mts'));
         dataFolder({ build: '0521' });
         fs.chmodSync(dbPath, 0o000);
         try {
@@ -167,9 +167,9 @@ test('a process that cannot know its own build opens an unstamped database with 
         d.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE app_sources (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
         d.prepare(`INSERT INTO app_sources VALUES (1, '{"name":"Household"}')`).run();
         d.close();
-        const minimum = require(path.join(bare, 'server/services/dbMinimum'));
+        const minimum = require(path.join(bare, 'server/services/dbMinimum.mts'));
         assert.deepEqual(minimum.check(file), { ok: true, kind: 'unchecked' });
-        const code = `try { require(${JSON.stringify(path.join(bare, 'server/db/sqlite'))}).getDb(); console.log('OPENED'); }
+        const code = `try { require(${JSON.stringify(path.join(bare, 'server/db/sqlite.mts'))}).getDb(); console.log('OPENED'); }
             catch (e) { console.log('REFUSED', e.code); }`;
         for (let run = 1; run <= 2; run++) {
             const out = require('node:child_process').execFileSync(process.execPath, ['-e', code], { cwd: bare, encoding: 'utf8',
@@ -187,7 +187,7 @@ test('a process that cannot know its own build opens an unstamped database with 
 test('getDb() refuses the same databases, before the pre-migration copy (scripts and tests open through it too)', () => {
     dataFolder({ build: '0475' });
     const before = snapshot();
-    const code = `try { require(${JSON.stringify(path.join(sandbox, 'server/db/sqlite'))}).getDb(); console.log('OPENED'); }
+    const code = `try { require(${JSON.stringify(path.join(sandbox, 'server/db/sqlite.mts'))}).getDb(); console.log('OPENED'); }
         catch (e) { console.log(e.code); }`;
     const out = require('node:child_process').execFileSync(process.execPath, ['-e', code], { cwd: sandbox, encoding: 'utf8',
         env: { ...process.env, JWT_SECRET } });

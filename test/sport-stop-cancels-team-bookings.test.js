@@ -15,9 +15,9 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true);
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');

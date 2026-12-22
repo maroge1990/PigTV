@@ -36,15 +36,15 @@ import * as crashLog from '../services/crashLog.mts';
 import * as dbBackup from '../services/dbBackup.mts';
 import { describeClient } from '../services/deviceAuth.mts';
 import * as loopDelay from '../services/loopDelay.mts';
-import transcodeSession from '../services/transcodeSession.js';
-import playbackEvents from '../services/playbackEvents.js';
+import * as transcodeSession from '../services/transcodeSession.mts';
+import * as playbackEvents from '../services/playbackEvents.mts';
 import { stableChannelId } from '../services/stableIds.mts';
-import channelHealth from '../services/channelHealth.js';
-import sportsFixtures from '../services/sportsFixtures.js';
-import providerRouting from '../services/providerRouting.js';
+import * as channelHealth from '../services/channelHealth.mts';
+import * as sportsFixtures from '../services/sportsFixtures.mts';
+import * as providerRouting from '../services/providerRouting.mts';
 import * as providerAccounts from '../services/providerAccounts.mts';
-import streamCoordinator from '../services/streamCoordinator.js';
-import recordingEngine from '../services/recordingEngine.js';
+import * as streamCoordinator from '../services/streamCoordinator.mts';
+import * as recordingEngine from '../services/recordingEngine.mts';
 
 const lazyRequire = createRequire(import.meta.url);
 const router = express.Router();
@@ -157,7 +157,7 @@ const withOwnerName = (names: Map<string, string>) => <R extends { owner?: strin
 
 function liveSessions() {
     const now = Date.now();
-    return transcodeSession.getAllSessions().map(summary => {
+    return transcodeSession.getAllSessions().map((summary: any) => {
         // peek, not get: looking at a stream must not make it look watched (0190).
         const session = transcodeSession.peekSession(summary.id);
         const options = session?.options || {};
@@ -195,7 +195,7 @@ function recordingSummary(r: RecordingRow) {
 }
 
 function recordings() {
-    const engine = lazyRequire('../services/recordingEngine');
+    const engine = lazyRequire('../services/recordingEngine.mts');
     // 0177: a recording now names the provider whose connection it holds.
     const active = engine.listActive().map((r: RecordingRow) => ({ ...recordingSummary(r), provider: providerName(r.providerId) }));
     const activeIds = new Set(active.map((r: RecordingRow) => r.id));
@@ -208,7 +208,7 @@ function recordings() {
 
 /** Missed/failed schedules from the last 7 days (0156), same list the Recordings page shows. */
 function recentProblems() {
-    const engine = lazyRequire('../services/recordingEngine');
+    const engine = lazyRequire('../services/recordingEngine.mts');
     return engine.listScheduled({ includeRecent: true })
         .filter((r: RecordingRow) => r.status === 'missed' || r.status === 'failed')
         .map((r: RecordingRow) => ({ ...recordingSummary(r), error: r.error || null }));
@@ -217,7 +217,7 @@ function recentProblems() {
 /** The last recordings-folder health check (0157): missing, not writable, an
  *  unmounted share masquerading as a tiny filesystem, or low on space. */
 function recordingsFolderHealth() {
-    const engine = lazyRequire('../services/recordingEngine');
+    const engine = lazyRequire('../services/recordingEngine.mts');
     const h = engine.getFolderHealth();
     return {
         ok: h.ok, problem: h.problem, root: h.root,
@@ -228,7 +228,7 @@ function recordingsFolderHealth() {
 async function syncStatus() {
     const sources = await db.sources.getAll();
     const rows = getDb().prepare<[], { source_id: number; type: string; status: string; last_sync: number | null; error: string | null }>('SELECT source_id, type, status, last_sync, error FROM sync_status').all();
-    const reach = lazyRequire('../services/syncService').guideAhead(); // #11: each live guide's last programme end
+    const reach = lazyRequire('../services/syncService.mts').default.guideAhead(); // #11: each live guide's last programme end
     return sources.map(source => ({
         sourceId: source.id,
         name: source.name,
@@ -261,14 +261,14 @@ const leastReliable = memo(() => {
         return [];
     }
 }, SLOW_TTL_MS);
-const interruptionsSummary = memo(() => lazyRequire('../services/playbackInterruptions').summary(), SLOW_TTL_MS);
+const interruptionsSummary = memo(() => lazyRequire('../services/playbackInterruptions.mts').summary(), SLOW_TTL_MS);
 const memos = [ownerNames, leastReliable, interruptionsSummary];
 
 /** For tests: drop every memo (and the clock override). */
 function _resetMemo(clock?: () => number): void {
     memoClock = clock || Date.now;
     for (const m of memos) m.clear();
-    try { lazyRequire('../services/recordingSegments')._resetFreeBytes?.(clock); } catch (e) { /* not loaded */ }
+    try { lazyRequire('../services/recordingSegments.mts')._resetFreeBytes?.(clock); } catch (e) { /* not loaded */ }
 }
 
 /** A recording's provider: the one it was started on, else its schedule's source. */
@@ -297,7 +297,7 @@ function providersStatus(settings = {}) {
         // I-4 (#273): the sources' one parsed list, not a SELECT per provider per poll. Read only.
         const sources = db.sources.listParsed();
 
-        return (snapshot.providers || []).map(prov => {
+        return (snapshot.providers || []).map((prov: any) => {
             const id = Number(prov.id);
             const used = connectionsUsed(id, activeStreams, activeRecordings);
 
@@ -347,7 +347,7 @@ function connectionUse(providers: ReturnType<typeof providersStatus>) {
                 ...(r.ingestKey ? { shared: true } : {}) });
         }
     } catch (e) { /* the table just stays empty */ }
-    return providers.map(p => ({ ...p, uses: out[p.id] || [] }));
+    return providers.map((p: any) => ({ ...p, uses: out[p.id] || [] }));
 }
 
 function preparationQueue() {
@@ -374,7 +374,7 @@ router.get('/', async (req, res) => {
             recordingsFolder: recordingsFolderHealth(),
             events: detail(() => playbackEvents.recent().map(withOwnerName(names))),
             // #36 (0487): the median and p90 of each step of a start (the Apple client's phases)
-            startTiming: detail(() => lazyRequire('../services/startPhases').summary(playbackEvents.recent())),
+            startTiming: detail(() => lazyRequire('../services/startPhases.mts').summary(playbackEvents.recent())),
             // 0133 (C-G): the channels that failed to start most in the last 7 days.
             leastReliable: leastReliable(),
             // 0188: streams lost mid-play in the last 7 days, and how long they took to come back.
@@ -382,38 +382,38 @@ router.get('/', async (req, res) => {
             // R11: channels warmed ahead (the warmNextChannel setting).
             // #61 (0601): the page's "Warming: N channels ready" line reads enabled and active, so those two
             // are sent with details closed too; the counters stay a detail.
-            warming: (() => { const w = lazyRequire('../services/channelWarming').status(settings); return full ? w : { enabled: w.enabled, active: w.active }; })(),
+            warming: (() => { const w = lazyRequire('../services/channelWarming.mts').status(settings); return full ? w : { enabled: w.enabled, active: w.active }; })(),
             // 0189: streams a relay is keeping going (Settings: In-stream recovery), and their standbys.
-            relay: detail(() => { const r = lazyRequire('../services/streamRelay'); return { ...r.modeOf(settings), streams: r.list() }; }),
+            relay: detail(() => { const r = lazyRequire('../services/streamRelay.mts'); return { ...r.modeOf(settings), streams: r.list() }; }),
             // Wave 5: shared ingests (one provider connection each), their subscribers, buffer and rate.
-            ingest: detail(() => { try { return { enabled: settings.sharedIngestEnabled === true, ...lazyRequire('../services/ingest').status() }; } catch (e) { return null; } }),
+            ingest: detail(() => { try { return { enabled: settings.sharedIngestEnabled === true, ...lazyRequire('../services/ingest.mts').status() }; } catch (e) { return null; } }),
             // R7 data (0287): each channel's worst lag behind real time per provider, last 30 days.
             feedLag: detail(() => {
-                try { return { limitSec: lazyRequire('../services/feedLagLimit').baseOf(lazyRequire('../services/ingest').tuning.behindMs) / 1000, channels: lazyRequire('../services/feedLag').summary() }; } catch (e) { return null; }
+                try { return { limitSec: lazyRequire('../services/feedLagLimit.mts').baseOf(lazyRequire('../services/ingest.mts').tuning.behindMs) / 1000, channels: lazyRequire('../services/feedLag.mts').summary() }; } catch (e) { return null; }
             }),
             // 0161 (C-I): ESPN fixture coverage, per league - last successful fetch, fixture
             // count, last error. Never a URL (sportsFixtures.statusSummary never puts one in).
             sportFixtures: detail(() => sportsFixtures.statusSummary()),
             // R09: the sport event list's builds (on a worker thread): count, last build time, the
             // worst event-loop stall seen during it, and how long the served list has been stale.
-            sportEvents: detail(() => lazyRequire('../services/sportsEvents').status()),
+            sportEvents: detail(() => lazyRequire('../services/sportsEvents.mts').status()),
             // R16: the recording preparation queue (0193), and the server's own event-loop lateness.
             preparation: detail(preparationQueue),
             // R3: segmented recordings' appdata folder and what is still in it (being recorded, being
             // finished, waiting for the recordings folder, or failed with its segments kept).
-            segmentedRecordings: (() => { try { return { enabled: settings.segmentedRecordings === true, ...lazyRequire('../services/recordingSegments').status() }; } catch (e) { return null; } })(),
+            segmentedRecordings: (() => { try { return { enabled: settings.segmentedRecordings === true, ...lazyRequire('../services/recordingSegments.mts').status() }; } catch (e) { return null; } })(),
             loopDelay: detail(() => loopDelay.summary()),
             // #29: the score collector's time on the event loop and bytes per tick (timing and sizes only).
             // #238: and how often it fetches now, and why ({ everySec, why }).
-            sportCollector: detail(() => ({ ...lazyRequire('../services/sportCollectorCost').summary(),
-                cadence: lazyRequire('../services/sportsDashboard').cadence() })),
+            sportCollector: detail(() => ({ ...lazyRequire('../services/sportCollectorCost.mts').summary(),
+                cadence: lazyRequire('../services/sportsDashboard.mts').cadence() })),
             // #272: the event-list rebuild and the fixture refresh: { running, why, idleSince } each (idle = a pass skipped).
-            sportLoops: detail(() => lazyRequire('../services/sportDemand').status()),
+            sportLoops: detail(() => lazyRequire('../services/sportDemand.mts').status()),
             sync: await syncStatus(),
             // Plan B1 (0216): catch-up as each provider flags it (tv_archive), from the last raw fetch.
             catchup: detail(() => {
                 try {
-                    return lazyRequire('../services/rawChannels').archiveSummary()
+                    return lazyRequire('../services/rawChannels.mts').archiveSummary()
                         .map((r: { sourceId: number }) => ({ ...r, provider: providerName(r.sourceId) }));
                 } catch (e) { return []; }
             }),
@@ -429,7 +429,7 @@ router.get('/', async (req, res) => {
             disk: detail(() => ({
                 transcodeCache: diskAt(transcodeSession.CACHE_DIR),
                 // #8: the share's line is cached and refreshed off the event loop; a request never touches the share.
-                recordings: lazyRequire('../services/shareFs').diskInfo(settings.recordingsPath || '/app/recordings')
+                recordings: lazyRequire('../services/shareFs.mts').diskInfo(settings.recordingsPath || '/app/recordings')
             }))
         };
         res.set('Cache-Control', 'no-store');

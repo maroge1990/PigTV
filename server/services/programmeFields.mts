@@ -94,7 +94,7 @@ function applyImages(programmes: any[]) {
 
 /** The sport index, or null when the event list has not been built (it never builds one). */
 function liveIndex() {
-    try { return lazyRequire('./sportsEvents').liveAirings(); } catch (e) { return null; }
+    try { return lazyRequire('./sportsEvents.mts').liveAirings(); } catch (e) { return null; }
 }
 
 export { episodeText, extras, applyImages, liveIndex };

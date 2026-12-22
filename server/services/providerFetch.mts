@@ -15,7 +15,7 @@ const FALLBACK_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 
 async function userAgent() {
     try {
-        const db = lazyRequire('../db');
+        const db = lazyRequire('../db.mts');
         return db.getUserAgent(await db.settings.get());
     } catch {
         return FALLBACK_UA; // no database (a parser used on its own): still a browser-like agent

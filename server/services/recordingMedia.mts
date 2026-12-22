@@ -12,7 +12,7 @@ import { getDb } from '../db/sqlite.mts';
 import { jobs } from './recordingJobs.mts';
 import * as owners from './recordingOwners.mts';
 import * as shareFs from './shareFs.mts';
-import stallWatchdog from './stallWatchdog.js';
+import * as stallWatchdog from './stallWatchdog.mts';
 import * as recordingSegments from './recordingSegments.mts';
 import type { ChildProcess, ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { FileIo, ShareError } from './shareFs.mts';

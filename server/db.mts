@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import roots from './appRoot.mts';
 import * as sqlite from './db/sqlite.mts';
 import RETIRED_SETTINGS from './retiredSettings.mts';
-import providerFields from './services/providerFields.js';
+import * as providerFields from './services/providerFields.mts';
 import type { Db } from './db/types.mts';
 import type { Statement } from 'better-sqlite3';
 

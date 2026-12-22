@@ -14,7 +14,7 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const load = p => require(path.join(sandbox, 'server', p));
 const engine = load('services/recordingEngine.mts');
 const { recordings } = load('db/recordingsDb.mts');
-const { getDb } = load('db/sqlite');
+const { getDb } = load('db/sqlite.mts');
 
 const dir = path.join(sandbox, 'recordings');
 fs.mkdirSync(dir, { recursive: true });

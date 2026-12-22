@@ -26,7 +26,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const transcodeSession = load('services/transcodeSession.mts');
 const strategy = load('services/playbackStrategy.mts');
 const recordingEngine = load('services/recordingEngine.mts');
-const db = load('db');
+const db = load('db.mts');
 replaceExport(recordingEngine, 'listActive', () => []);
 load('services/streamCoordinator.mts').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
@@ -161,7 +161,7 @@ test('a failed probe never hands its stderr (and so the stream URL) to the clien
         [`${STREAM}: Invalid data found when processing input\n`, /^This channel is not available right now/]
     ];
     const { probeCache } = load('services/streamProbe.mts');
-    load('db/sqlite').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
+    load('db/sqlite.mts').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
         VALUES (?, ?, 'pos_1', 'live', 'One', 'Sport', 1, 'sOne', ?)`).run(`${source.id}:pos_1`, source.id, STREAM);
     let i = 0;
     for (const [stderr, want] of cases) {
@@ -188,7 +188,7 @@ test('whatever else reaches the route, a URL in it is removed', () => {
 });
 
 test('Codex r8: resolve with a stableId plays the channel with that identity in the server\'s lineup now; gone: not available; no stableId: unchanged', async () => {
-    const sqlite = load('db/sqlite');
+    const sqlite = load('db/sqlite.mts');
     const routing = load('services/providerRouting.mts');
     const put = (pos, stableId) => sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, stream_url, data, sort_order, stable_id)
         VALUES (?, ?, ?, 'live', ?, 'Sport', NULL, ?, 1, ?)`).run(`${source.id}:${pos}`, source.id, pos, pos, JSON.stringify({ url: STREAM }), stableId);

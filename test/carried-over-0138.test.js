@@ -26,9 +26,9 @@ process.chdir(sandbox);
 const BADGE = 'ᴸɪᴠᴇ';
 const load = p => require(path.join(sandbox, 'server', p));
 
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 
 let server, base, token;
 
@@ -38,7 +38,7 @@ before(async () => {
     load('db/recordingsDb.mts').initSchema();
     const app = express();
     app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/transcode', auth.streamAuth, load('routes/transcode.mts').default);
     app.use('/api/recordings', load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');

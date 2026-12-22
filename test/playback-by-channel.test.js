@@ -15,9 +15,9 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const strategy = load('services/playbackStrategy.mts');
-const auth = load('auth');
-const db = load('db');
-const sqlite = load('db/sqlite');
+const auth = load('auth.mts');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 load('services/recordingEngine.mts').listActive = () => [];
 load('services/streamCoordinator.mts').setRecordingsSource(() => []);
 

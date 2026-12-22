@@ -9,11 +9,11 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 const sandbox = serverSandbox('chaddr');
 process.chdir(sandbox);
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
-const { sources } = require(path.join(sandbox, 'server/db'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
+const { sources } = require(path.join(sandbox, 'server/db.mts'));
 const routing = require(path.join(sandbox, 'server/services/providerRouting.mts'));
 const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
-const { bareChannelId } = require(path.join(sandbox, 'server/services/channelIds'));
+const { bareChannelId } = require(path.join(sandbox, 'server/services/channelIds.mts'));
 const { MESSAGES: FAILURE_TEXT } = require(path.join(sandbox, 'server/services/playbackErrors.mts'));
 
 after(() => {

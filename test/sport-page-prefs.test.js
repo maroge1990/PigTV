@@ -10,7 +10,7 @@ const sandbox = serverSandbox('sport-prefs');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-page-prefs-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
-const auth = load('auth'), db = load('db');
+const auth = load('auth.mts'), db = load('db.mts');
 let server, base, owner, viewer, other;
 before(async () => {
     owner = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
@@ -23,7 +23,7 @@ before(async () => {
 after(async () => {
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
-    load('db/sqlite').getDb().close();
+    load('db/sqlite.mts').getDb().close();
     removeSandbox(sandbox);
 });
 async function call(url, token = viewer, body) {
@@ -61,7 +61,7 @@ test('each account its own: what one saves, another does not see, and it survive
     await call('/api/sports/follows', viewer, { sports: [{ sport: 'Motorsport', leagues: ['F1'] }] });
     assert.deepEqual((await call('/api/sports/pages/preferences', viewer)).body,
         { spoilerFree: false, sports: ['F1'], teams: {}, following: { F1: null, NFL: null } });
-    const rows = load('db/sqlite').getDb().prepare('SELECT user_id FROM sport_follows').all();
+    const rows = load('db/sqlite.mts').getDb().prepare('SELECT user_id FROM sport_follows').all();
     assert.equal(rows.length, 1, 'kept per account in the database, not in the settings object the web rewrites (#9)');
 });
 
@@ -111,7 +111,7 @@ test('C-U: sports hold their leagues and one list of teams, shown under every le
 });
 
 test('the owner takes over the household\'s follows once; a corrupt stored value reads as the defaults', async () => {
-    const d = load('db/sqlite').getDb();
+    const d = load('db/sqlite.mts').getDb();
     // neededLeagues() above already read the owner, who then took over an empty household; start the owner afresh.
     d.prepare('DELETE FROM sport_follows WHERE user_id = (SELECT MIN(id) FROM app_users)').run();
     d.prepare("INSERT INTO meta (key, value) VALUES ('sport_page_prefs', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")

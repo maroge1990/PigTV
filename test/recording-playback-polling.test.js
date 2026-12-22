@@ -18,9 +18,9 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 
 const load = p => require(path.join(sandbox, 'server', p));
 const engine = load('services/recordingEngine.mts');
-const auth = load('auth');
-const db = load('db');
-const sqlite = load('db/sqlite');
+const auth = load('auth.mts');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const { recordings, initSchema } = load('db/recordingsDb.mts');
 initSchema();
 
@@ -62,9 +62,9 @@ before(async () => {
     token = auth.generateToken({ ...user, id: 1 });
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth')); // loading it is what registers the JWT strategy
+    app.use('/api/auth', load('routes/auth.mts').default); // loading it is what registers the JWT strategy
     app.use('/api/recordings', load('routes/recordings.mts').default);
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

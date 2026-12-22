@@ -224,7 +224,7 @@ export async function refreshAll() {
         }
     }
     // R11: a licence ending within 7 days (or ended) is worth a notification, once per day count.
-    try { lazyRequire('./notify').licencesExpiring(reminders(await sources.getAll())); } catch (e) { /* best-effort */ }
+    try { lazyRequire('./notify.mts').licencesExpiring(reminders(await sources.getAll())); } catch (e) { /* best-effort */ }
 }
 
 /** Startup +30 s, then every 6 h. Returns a function that stops both. */

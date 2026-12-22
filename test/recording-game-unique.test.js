@@ -15,9 +15,9 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true);
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
@@ -378,7 +378,7 @@ test('POST /schedule with a stableId records that channel wherever it is listed;
 });
 
 test('a channel missing while its playlist syncs is "try again", for a recording and for a series rule', async () => {
-    const sync = load('services/syncService'), real = sync.isSyncing;
+    const sync = load('services/syncService.mts').default, real = sync.isSyncing;
     sync.isSyncing = (id) => Number(id) === source.id;
     try {
         const one = await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy', NOW + 98 * H, { stableId: 'not-back-yet' }));

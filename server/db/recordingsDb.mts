@@ -1,7 +1,7 @@
 /**
  * DVR / Recordings database layer
  *
- * Uses the same SQLite connection as content.db (server/db/sqlite.js) but owns
+ * Uses the same SQLite connection as content.db (server/db/sqlite.mts) but owns
  * its own tables. Kept in a separate module so the recording feature stays
  * self-contained and easy to lift out or disable.
  */

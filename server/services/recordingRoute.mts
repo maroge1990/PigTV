@@ -5,9 +5,9 @@
  * state of the engine's: what it reads is the coordinator, the shared ingest and providerRouting.
  */
 import { sources as sourcesDb, getUserAgent } from '../db.mts';
-import streamCoordinator from './streamCoordinator.js';
-import routing from './providerRouting.js';
-import sharedIngest from './ingest.js';
+import * as streamCoordinator from './streamCoordinator.mts';
+import * as routing from './providerRouting.mts';
+import * as sharedIngest from './ingest.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 
 // What this module asks of modules not converted yet.

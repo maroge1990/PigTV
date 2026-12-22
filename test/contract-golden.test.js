@@ -56,8 +56,8 @@ globalThis.Date = ShiftedDate;
 async function atClock(ms, fn) { shift = ms - RealDate.now(); try { return await fn(); } finally { shift = runShift; } }
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
@@ -98,7 +98,7 @@ before(async () => {
     segments._setWorkRoot(path.join(sandbox, 'work'));
 
     // The mounts index.js makes for these routes, in its order, with what index.js puts in front of them.
-    const { streamAuth } = load('auth');
+    const { streamAuth } = load('auth.mts');
     const app = express();
     app.locals.ffmpegPath = 'ffmpeg';
     app.locals.ffprobePath = 'ffprobe';
@@ -107,7 +107,7 @@ before(async () => {
     app.use('/api/playback', load('routes/playback.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/recordings', streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

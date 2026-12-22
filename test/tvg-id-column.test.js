@@ -10,7 +10,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // with D-57: every database still opened has had it.)
 const sandbox = serverSandbox('tvgid-col');
 process.chdir(sandbox);
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
 const sync = require(path.join(sandbox, 'server/services/syncService.mts')).default;
 
 after(() => {
@@ -20,7 +20,7 @@ after(() => {
 });
 
 test('an M3U sync fills tvg_id at ingest', async () => {
-    const source = await require(path.join(sandbox, 'server/db')).sources.create({
+    const source = await require(path.join(sandbox, 'server/db.mts')).sources.create({
         type: 'm3u', name: 'Household', url: 'https://provider.invalid/list.m3u'
     });
     const m3u = '#EXTM3U\n#EXTINF:-1 tvg-id="ch9" group-title="All",Nine\nhttps://provider.invalid/9.ts\n';

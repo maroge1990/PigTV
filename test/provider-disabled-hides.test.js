@@ -15,9 +15,9 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true);
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 
 const PLAYLIST = '#EXTM3U\n' + [['ent.au', 'Entertainment', 'Entertainment One', 1], ['espn.au', 'Sport', 'ESPN', 2], ['hid', 'Sport', 'Hidden HD', 3]]
@@ -96,8 +96,8 @@ test('a disabled provider\'s channels leave every list, and all of it is back wh
 
 test('what is booked on a disabled provider stays booked, with its backups, and a series rule books nothing new', async () => {
     const d = sqlite.getDb(), now = Date.now(), H = 3600e3;
-    const { scheduled } = load('db/recordingsDb');
-    const rules = load('services/recordingRules');
+    const { scheduled } = load('db/recordingsDb.mts');
+    const rules = load('services/recordingRules.mts');
     const airing = (days) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data, gen)
         VALUES ('ent.au', 99, ?, ?, 'Quiz Night', NULL, 0, NULL, 0)`).run(now + days * 24 * H, now + days * 24 * H + H);
     const pending = () => scheduled.listUpcoming().map(s => [s.title, s.status]);

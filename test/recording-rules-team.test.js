@@ -23,9 +23,9 @@ function secondCopy(rel) {
     return load(copy);
 }
 load('services/sportsEvents.mts')._buildInline(true);
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
@@ -720,7 +720,7 @@ test('#377: a postponed game pruned meanwhile keeps its league, and is booked as
 });
 
 test('#377: a postponed international pruned meanwhile keeps the cricket groups read: its series is found, not fixed', () => {
-    const rules = load('services/recordingRules.mts'), fixtures = load('services/sportsFixtures'), d = sqlite.getDb();
+    const rules = load('services/recordingRules.mts'), fixtures = load('services/sportsFixtures.mts'), d = sqlite.getDb();
     const gid = 'espn:cricket/1491234:740027', x = game(gid, 'Cricket', Date.now() + 30 * H, 'Nepal', 'Oman');
     dashboard.store().ingest([x], Date.now() - 1000);
     const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
@@ -824,7 +824,7 @@ test('#450: a team rule names its next game, unbooked, then booked by another ru
 // D-88 (Codex round 1 on 1165, high): with two main providers, disabling one leaves the game listed on the other only. The
 // booking on the disabled one was cancelled and made again there, or moved to the other airing's time.
 test('disabling a provider neither cancels nor moves what a rule booked on it, and no new booking lands on it', async () => {
-    const rules = load('services/recordingRules'), engine = load('services/recordingEngine'), d = sqlite.getDb();
+    const rules = load('services/recordingRules.mts'), engine = load('services/recordingEngine.mts'), d = sqlite.getDb();
     const { bumpLibraryRev } = load('services/libraryRev.mts');
     for (const r of rules.list()) rules.remove(r.id); // the earlier tests' rules book too
     const other = await db.sources.create({ type: 'm3u', name: 'Second', url: 'http://provider.invalid/second.m3u' });

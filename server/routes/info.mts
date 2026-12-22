@@ -35,7 +35,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
     // has to be reported rather than assumed.
     let comskipAvailable = false;
     try {
-        comskipAvailable = await lazyRequire('../services/adDetect').isAvailable();
+        comskipAvailable = await lazyRequire('../services/adDetect.mts').isAvailable();
     } catch (e) { /* reported as unavailable */ }
 
     res.json({
@@ -90,7 +90,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
             // 1161: GET /api/sports/dashboard (C-O, opt-in) is retired, so this is false for the older builds that read it.
             sportsDashboard: false,
             // 0381 (D-39): GET /api/sports/front, whenever the score collector runs (unless ESPN fixtures are off).
-            sportFront: lazyRequire('../services/sportsDashboard').collectorEnabled(),
+            sportFront: lazyRequire('../services/sportsDashboard.mts').collectorEnabled(),
             // #21 (C-Z): GET /api/sports/front/banners, a banner per follow for the Sport front page (answers either way).
             sportFrontBanners: true,
             // #437 (C-AC): GET /api/sports/upcoming, coming games to the end of each followed season, paged (answers either way)
@@ -100,16 +100,16 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
             // 1.16.0 (C-U): follows and team rules carry ESPN team ids (teamIds, espnId); GET /api/sports/names/search
             sportTeamIds: true,
             // #21 (0340, C-P): GET /api/sports/pages/f1, whenever ESPN fixtures are on.
-            sportPages: lazyRequire('../services/sportsFixtures').enabled(),
+            sportPages: lazyRequire('../services/sportsFixtures.mts').enabled(),
             // #21 (0379, C-Q): the NFL page, on with the F1 page.
-            sportPageNfl: lazyRequire('../services/sportsFixtures').enabled(),
+            sportPageNfl: lazyRequire('../services/sportsFixtures.mts').enabled(),
             // #21 (0383, C-S): the Cricket page, on with the other sport pages.
-            sportPageCricket: lazyRequire('../services/sportsFixtures').enabled(),
+            sportPageCricket: lazyRequire('../services/sportsFixtures.mts').enabled(),
             // #21 (0388, C-T): the leagues GET /api/sports/pages/league/:league answers, by canonical name (an array, not a
             // boolean); empty when ESPN fixtures are off.
-            sportPageLeagues: lazyRequire('../services/sportsFixtures').enabled() ? [...lazyRequire('../services/sportPageLeague').LEAGUES] : [],
+            sportPageLeagues: lazyRequire('../services/sportsFixtures.mts').enabled() ? [...lazyRequire('../services/sportPageLeague.mts').LEAGUES] : [],
             // 0428 (#197, C-V, D-43): GET /api/sports/pages/events?league=, the tennis, golf, UFC, IndyCar and NASCAR pages.
-            sportPageEvents: lazyRequire('../services/sportsFixtures').enabled(),
+            sportPageEvents: lazyRequire('../services/sportsFixtures.mts').enabled(),
             // 0156: GET /api/recordings/scheduled?include=recent also lists schedules
             // that ended up missed or failed in the last 7 days, each with its status
             // and error - a missed/failed recording no longer simply disappears.

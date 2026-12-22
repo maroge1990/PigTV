@@ -24,7 +24,7 @@ function stubIngest(list) {
 function loadCoordinator(sessions, ingests = []) {
     const file = path.join(__dirname, '../../server/services/streamCoordinator.mts');
     const stubs = {
-        './recordingWindow.js': require('../../server/services/recordingWindow'), // the window's one owner (item 1)
+        './recordingWindow.mts': require('../../server/services/recordingWindow.mts'), // the window's one owner (item 1)
         './transcodeSession.mts': { getAllSessions: () => sessions, peekSession: () => null },
         '../db/sqlite.mts': { isOpen: () => false },
         './ingest.mts': stubIngest(ingests)

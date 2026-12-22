@@ -20,9 +20,9 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 
 let bare, full, owner, viewer;
 const SECRET = process.env.JWT_SECRET;
@@ -46,7 +46,7 @@ before(async () => {
 
     const b = express();
     b.use(express.json());
-    b.use('/api/auth', load('routes/auth'));
+    b.use('/api/auth', load('routes/auth.mts').default);
     full = await listen(b);
 });
 

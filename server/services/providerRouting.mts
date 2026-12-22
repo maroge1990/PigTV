@@ -41,7 +41,7 @@ import * as channelLinks from './channelLinks.mts';
 import { isStreamUrl } from './streamUrl.mts';
 import { MESSAGES as FAILURE_TEXT } from './playbackErrors.mts';
 import { bareChannelId } from './channelIds.mts';
-import notify from './notify.js';
+import * as notify from './notify.mts';
 import * as coordinator from './streamCoordinator.mts';
 import * as ingest from './ingest.mts';
 import type { Settings, Source } from '../db.mts';

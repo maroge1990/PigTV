@@ -18,9 +18,9 @@ delete process.env.PIGTV_THUMBS_MAX_MB;
 delete process.env.PIGTV_TEST_SHARE_HANG;
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
-const auth = load('auth');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
+const auth = load('auth.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const segments = load('services/recordingSegments.mts');

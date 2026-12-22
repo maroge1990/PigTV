@@ -5,6 +5,7 @@
 // window is still an airing of its own. The guide end never reaches the answer.
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const Database = require('better-sqlite3');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
 const dashboard = require('../server/services/sportsDashboard.mts');
@@ -56,14 +57,14 @@ test('#353 r1: the front answer keeps `guideEnd` on an overrunning channel and i
     const c = card([airing('ev-2', NOW + 5 * MIN, NOW + 3 * H)]);
     const sportFront = require('../server/services/sportFront.mts');
     // withRecordings (the settings read fails here, so no database is opened) leaves the field in the answer
-    const fakes = { '../server/db': { settings: { get: async () => { throw new Error('no database'); } } },
-        '../server/services/logoCache': { applyLogoCache() {} } };
-    const saved = Object.keys(fakes).map(m => { const p = require.resolve(m), was = require.cache[p];
-        require.cache[p] = { id: p, filename: p, loaded: true, exports: fakes[m] }; return [p, was]; });
+    const db = require('../server/db.mts'), logoCache = require('../server/services/logoCache.mts');
+    const saved = [[db, 'settings', db.settings], [logoCache, 'applyLogoCache', logoCache.applyLogoCache]];
+    replaceExport(db, 'settings', { get: async () => { throw new Error('no database'); } });
+    replaceExport(logoCache, 'applyLogoCache', () => {});
     const warn = console.warn; console.warn = () => {};
     try { await sportFront.withRecordings([c]); } finally {
         console.warn = warn;
-        for (const [p, was] of saved) if (was) require.cache[p] = was; else delete require.cache[p];
+        for (const [mod, name, was] of saved) replaceExport(mod, name, was);
     }
     assert.deepEqual(c.slots.map(x => x.guideEnd), [NOW - 30 * MIN, undefined]);
     assert.equal(c.channels[0].guideEnd, NOW - 30 * MIN);

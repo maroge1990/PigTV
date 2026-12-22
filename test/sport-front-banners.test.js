@@ -16,12 +16,12 @@ const NOW = Date.UTC(2026, 11, 8, 10, 0, 0);
 let server, base, token;
 
 before(async () => {
-    const auth = load('auth'), db = load('db');
+    const auth = load('auth.mts'), db = load('db.mts');
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
     load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -30,7 +30,7 @@ after(async () => {
     load('services/sportsDashboard.mts').stop();
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
-    load('db/sqlite').getDb().close();
+    load('db/sqlite.mts').getDb().close();
     removeSandbox(sandbox);
 });
 
@@ -292,24 +292,24 @@ function realRecordings(opts = {}) {
     return load('services/sportFrontBanners.mts').banners({ userId: 1, now: NOW, sources: s });
 }
 function insertRecording({ startedAt, gameId = null, scheduledId = null, status = 'completed', title = 'A recording', sourceId = 1, item = 'x', endedAt = null }) {
-    const db = load('db/sqlite').getDb();
+    const db = load('db/sqlite.mts').getDb();
     return Number(db.prepare(`INSERT INTO recordings (scheduled_id, title, file_path, started_at, ended_at, status, sport_game_id, source_id, channel_item_id)
         VALUES (?, ?, '/r.mp4', ?, ?, ?, ?, ?, ?)`).run(scheduledId, title, startedAt, endedAt, status, gameId, sourceId, item).lastInsertRowid);
 }
 function insertSchedule({ gameId = null, start = NOW - 30 * DAY, end = NOW - 30 * DAY + 2 * H, status = 'completed', sourceId = 1, item = 'x' }) {
-    const db = load('db/sqlite').getDb();
+    const db = load('db/sqlite.mts').getDb();
     return Number(db.prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, program_start, program_end, status, created_at, sport_game_id)
         VALUES ('A schedule', ?, ?, ?, ?, ?, ?, ?)`).run(sourceId, item, start, end, status, NOW, gameId).lastInsertRowid);
 }
 function clearRecordings() {
-    const db = load('db/sqlite').getDb();
+    const db = load('db/sqlite.mts').getDb();
     db.exec('DELETE FROM recordings; DELETE FROM scheduled_recordings; DELETE FROM recording_positions;');
 }
 
 test('Codex high: an old unwatched recording past the library\'s 500 newest still hides its game\'s result (no list limit)', async () => {
     clearRecordings();
     const old = insertRecording({ startedAt: NOW - 20 * DAY, gameId: id(3) });
-    const db = load('db/sqlite').getDb();
+    const db = load('db/sqlite.mts').getDb();
     const many = db.prepare(`INSERT INTO recordings (title, file_path, started_at, status) VALUES ('Other', '/o.mp4', ?, 'completed')`);
     db.transaction(() => { for (let i = 0; i < 500; i++) many.run(NOW - DAY + i); })();
     try {

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const express = require('express');
 const { until } = require('./helpers/wait');
-const { slowRequestLog, thresholdFrom, EXCLUDED_ROUTES } = require('../server/services/slowRequestLog');
+const { slowRequestLog, thresholdFrom, EXCLUDED_ROUTES } = require('../server/services/slowRequestLog.mts');
 
 // #362: one `slow request: <METHOD> <route pattern> <status> <ms> ms <bytes> bytes` line per slow request; the pattern,
 // never the URL (a query string can hold a token and a path parameter a session id). The clock is injected: a handler

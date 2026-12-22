@@ -1,7 +1,7 @@
 import * as sportPagePrefs from './sportPagePrefs.mts';
-import recordingsDb from '../db/recordingsDb.js';
+import * as recordingsDb from '../db/recordingsDb.mts';
 import * as sportDue from './sportDue.mts';
-import recordingRules from './recordingRules.js';
+import * as recordingRules from './recordingRules.mts';
 import * as sportFrontBanners from './sportFrontBanners.mts';
 import * as sportFront from './sportFront.mts';
 import * as sportPageEvents from './sportPageEvents.mts';

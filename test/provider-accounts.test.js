@@ -13,10 +13,10 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
-const accounts = load('services/providerAccounts');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
+const accounts = load('services/providerAccounts.mts');
 const m3uParser = load('services/m3uParser.mts');
 load('services/syncService.mts').default.syncSource = async () => {};
 
@@ -52,10 +52,10 @@ before(async () => {
     viewerToken = auth.generateToken(viewer);
     app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/sources', load('routes/sources.mts').default);
-    app.use('/api/providers', load('routes/providers'));
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/providers', load('routes/providers.mts').default);
+    app.use('/api/info', load('routes/info.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

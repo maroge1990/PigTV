@@ -15,8 +15,8 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('dbfail');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 
-const db = require(path.join(sandbox, 'server', 'db'));
-const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite'));
+const db = require(path.join(sandbox, 'server', 'db.mts'));
+const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite.mts'));
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }

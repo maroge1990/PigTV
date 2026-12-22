@@ -13,9 +13,9 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('notify');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const notify = load('services/notify.mts');
 const routing = load('services/providerRouting.mts');
 
@@ -44,7 +44,7 @@ before(async () => {
     const viewer = await db.users.create({ username: 'viewer', role: 'viewer' });
     adminToken = auth.generateToken(admin); viewerToken = auth.generateToken(viewer);
     const app = express(); app.use(express.json());
-    app.use('/api/settings', load('routes/settings'));
+    app.use('/api/settings', load('routes/settings.mts').default);
     api = app.listen(0, '127.0.0.1'); await once(api, 'listening');
     apiBase = `http://127.0.0.1:${api.address().port}`;
     console.warn = (...a) => logs.push(a.join(' ')); console.log = (...a) => logs.push(a.join(' '));
@@ -112,5 +112,5 @@ test('a provider tripping its breaker sends "provider down"; recordings and lice
     const engine = fs.readFileSync(path.join(sandbox, 'server/services/recordingEngine.mts'), 'utf8');
     assert.match(engine.slice(engine.indexOf('function setScheduleStatus')), /status === 'failed'[\s\S]{0,120}\bnotify\.recordingFailed/);
     const accounts = fs.readFileSync(path.join(sandbox, 'server/services/providerAccounts.mts'), 'utf8');
-    assert.match(accounts.slice(accounts.indexOf('async function refreshAll')), /notify'\)\.licencesExpiring\(reminders\(/);
+    assert.match(accounts.slice(accounts.indexOf('async function refreshAll')), /notify\.mts'\)\.licencesExpiring\(reminders\(/);
 });

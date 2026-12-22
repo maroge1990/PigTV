@@ -17,8 +17,8 @@ const sandbox = serverSandbox('rec-failover');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const engine = load('services/recordingEngine.mts');
@@ -979,7 +979,7 @@ test('#217: a recording waiting for a provider past the guide end keeps waiting 
     tuning.endGraceMs = 0;
     setBehaviour(url.A(101), 'dies');
     // #358: no Settings padding, so no safety net past the guide end while its game is unknown: only the live game keeps it
-    const settingsDb = load('db').settings;
+    const settingsDb = load('db.mts').settings;
     await settingsDb.update({ defaultPostBufferMin: 0 });
     await engine.tick();
     const now = Date.now();

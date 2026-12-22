@@ -38,7 +38,7 @@ const os = require('os');
 const { spawn, spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const { redact } = require(path.join(ROOT, 'server/redact'));
+const { redact } = require(path.join(ROOT, 'server/redact.mts'));
 // The server's own classifier, not a copy of it. A diagnostic that reimplements
 // the rule can disagree with the code it is meant to explain, which is worse
 // than having no diagnostic - this way "what the doctor says" and "what the

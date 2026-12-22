@@ -14,7 +14,7 @@ process.env.JWT_SECRET = 'test-only-sport-front-off-key-at-least-32-chars';
 process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_SPORT_FIXTURES;
 const H = 3600000;
-const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard.mts');
+const auth = load('auth.mts'), db = load('db.mts'), dashboard = load('services/sportsDashboard.mts');
 let server, base, token;
 const outbound = [], realFetch = globalThis.fetch;
 
@@ -29,7 +29,7 @@ before(async () => {
     load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
     load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -39,7 +39,7 @@ after(async () => {
     dashboard.stop();
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
-    load('db/sqlite').getDb().close();
+    load('db/sqlite.mts').getDb().close();
     removeSandbox(sandbox);
     delete process.env.PIGTV_SPORT_FIXTURES;
 });
@@ -86,7 +86,7 @@ test('front with scores off: 200, follows and leagues, no cards, no frozen score
     assert.equal((await call('/api/info')).body.features.sportFront, true);
 
     // a game an older build's fixture refresh stored
-    load('db/sqlite').getDb().prepare('INSERT INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)').run('NFL', '501', now + H,
+    load('db/sqlite.mts').getDb().prepare('INSERT INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)').run('NFL', '501', now + H,
         JSON.stringify({ id: '501', source: 'football/nfl', start: now + H, end: null, teams: [{ id: '9', displayName: 'Green Bay Packers' }, { id: '8', displayName: 'Detroit Lions' }] }), now);
     process.env.PIGTV_SPORT_FIXTURES = '0';
     await scoresOffFront('fixtures off');

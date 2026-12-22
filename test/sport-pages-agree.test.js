@@ -17,7 +17,7 @@ delete process.env.PIGTV_SPORT_FIXTURES;
 process.env.TZ = 'UTC';
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const requestPolicy = load('services/espnRequestPolicy.mts');
 const { scriptedGame, scoreboard } = require('../scripts/fake-scores');

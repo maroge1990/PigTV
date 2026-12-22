@@ -14,11 +14,11 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true); // this thread's LIVE_HOURS change (below) must apply to the build
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
-const { keyForUrl } = load('services/logoCache');
+const { keyForUrl } = load('services/logoCache.mts');
 
 const H = 3600000;
 const M = 60000;
@@ -50,7 +50,7 @@ before(async () => {
     for (const league of Object.keys(LIVE_HOURS)) delete LIVE_HOURS[league];
 
     const app = express();
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

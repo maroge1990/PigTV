@@ -20,7 +20,7 @@ function postRecording(dirPath, name) {
     return load('db/recordingsDb.mts').recordings.getById(rec.id);
 }
 
-const sqlDb = () => load('db/sqlite').getDb();
+const sqlDb = () => load('db/sqlite.mts').getDb();
 
 test('preparation, the remux and the playback poll make no synchronous call on the share', async () => {
     const { recordings } = load('db/recordingsDb.mts');

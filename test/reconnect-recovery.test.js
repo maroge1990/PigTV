@@ -15,7 +15,7 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const ts = load('services/transcodeSession.mts');
 const { TranscodeSession } = ts;
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const health = load('services/channelHealth.mts');
 const routing = load('services/providerRouting.mts');
 

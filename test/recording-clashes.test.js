@@ -15,8 +15,8 @@ const sandbox = serverSandbox('clash');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const ingest = load('services/ingest.mts');
@@ -268,7 +268,7 @@ test('scheduling answers with the clash (POST /api/recordings/schedule)', async 
     const app = express();
     app.use(express.json());
     app.use('/api/recordings', load('routes/recordings.mts').default);
-    const token = load('auth').generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
+    const token = load('auth.mts').generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     const web = app.listen(0, '127.0.0.1');
     await once(web, 'listening');
     try {
@@ -451,7 +451,7 @@ test('1.18.0: POST choose/checked { beatenBy } chooses only over the winners nam
     const app = express();
     app.use(express.json());
     app.use('/api/recordings', load('routes/recordings.mts').default);
-    const token = load('auth').generateToken(await db.users.create({ username: `checker${n}`, role: 'admin' }));
+    const token = load('auth.mts').generateToken(await db.users.create({ username: `checker${n}`, role: 'admin' }));
     const web = app.listen(0, '127.0.0.1');
     await once(web, 'listening');
     try {

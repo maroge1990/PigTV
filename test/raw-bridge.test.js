@@ -16,9 +16,9 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 const rawChannels = load('services/rawChannels.mts');
 const links = load('services/channelLinks.mts');
@@ -253,7 +253,7 @@ before(async () => {
     adminToken = auth.generateToken({ ...admin, id: 1 });
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/sources', load('routes/sources.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

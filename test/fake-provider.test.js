@@ -19,13 +19,13 @@ process.env.PIGTV_SPORT_FIXTURES = '0'; // no ESPN: nothing here may leave the m
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 const xtreamApi = load('services/xtreamApi.mts');
 const m3uParser = load('services/m3uParser.mts');
 const epgParser = load('services/epgParser.mts');
-const providerAccounts = load('services/providerAccounts');
+const providerAccounts = load('services/providerAccounts.mts');
 const providerRouting = load('services/providerRouting.mts');
 const sportsEvents = load('services/sportsEvents.mts');
 const { providerStreamId } = load('services/stableIds.mts');

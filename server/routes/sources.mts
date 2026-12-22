@@ -9,7 +9,7 @@ import * as m3uParser from '../services/m3uParser.mts';
 import * as auth from '../auth.mts';
 import { bumpLibraryRev } from '../services/libraryRev.mts';
 import { NUMBER_JOIN } from '../services/channelNumbers.mts';
-import sportCategories from '../services/sportCategories.js';
+import * as sportCategories from '../services/sportCategories.mts';
 import * as providerFields from '../services/providerFields.mts';
 import * as providerAccounts from '../services/providerAccounts.mts';
 import * as redactApi from '../redact.mts';
@@ -77,7 +77,7 @@ router.get('/providers', requireAdmin, async (req, res) => {
         const all = (await sources.getAll()).filter(s => s.type !== 'epg');
         // 0181: which other providers are the same account (same server and login): ids only,
         // the key behind it is a hash that is never returned.
-        const { accountKeyFor } = lazyRequire('../services/accountKey');
+        const { accountKeyFor } = lazyRequire('../services/accountKey.mts');
         const keys = new Map(all.map(s => [s.id, accountKeyFor(s)]));
         const sharing = (s: Source) => keys.get(s.id)
             ? all.filter(o => o.id !== s.id && keys.get(o.id) === keys.get(s.id)).map(o => o.id)

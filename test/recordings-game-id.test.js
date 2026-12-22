@@ -1,6 +1,7 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Copy the server so its relative data paths never touch real data (same approach as
@@ -57,7 +58,7 @@ test('#345: the recording keeps its game when its schedule is dismissed; a conti
 });
 
 test('#345: opening an existing database backfills its recordings\' game from their schedules, once, leaving the rest null', async () => {
-    const { getDb } = load('db/sqlite');
+    const { getDb } = load('db/sqlite.mts');
     const db = getDb();
     const sch = await schedule();
     db.prepare("UPDATE scheduled_recordings SET sport_game_id = 'espn:soccer/eng.1:55' WHERE id = ?").run(sch.id);
@@ -74,7 +75,7 @@ test('#345: opening an existing database backfills its recordings\' game from th
 });
 
 test('#345: a game linked to the schedule after its recording started survives the schedule being dismissed', async () => {
-    const { getDb } = load('db/sqlite');
+    const { getDb } = load('db/sqlite.mts');
     const s = await schedule();
     const r = recordings.create({ scheduled_id: s.id, title: 'x', channel_name: 'ABC', channel_logo: null, source_id: 1, channel_item_id: 'x', file_path: '/late.ts', started_at: 1 });
     getDb().prepare("UPDATE scheduled_recordings SET sport_game_id = 'espn:soccer/eng.1:99' WHERE id = ?").run(s.id); // linked late: only on the schedule
@@ -93,7 +94,7 @@ test('#347: a schedule from an F1 session or a cricket match keeps its `card` (C
 });
 
 test("1.3.1: a game recording and its schedule name the game\x27s two sides with badges (teams), kept once the catalogue prunes the game", async () => {
-    const { getDb } = load("db/sqlite");
+    const { getDb } = load("db/sqlite.mts");
     const db = getDb();
     // TestFlight 1.1.0: recording 214 "Arsenal v Real Madrid" drew no Real Madrid badge (the client found only loaded games)
     load("services/sportsDashboardStore.mts").initSchema(db);
@@ -119,7 +120,7 @@ test("1.3.1: a game recording and its schedule name the game\x27s two sides with
 });
 
 test("1.3.1 Codex round 1: a badge that arrives later is taken, kept through a later omission; fixture-only games; a failed save still answers", async () => {
-    const { getDb } = load("db/sqlite");
+    const { getDb } = load("db/sqlite.mts");
     const db = getDb();
     load("services/sportsDashboardStore.mts").initSchema(db);
     const GAME = "espn:soccer/eng.1:777", url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
@@ -157,7 +158,7 @@ test("1.3.1 Codex round 1: a badge that arrives later is taken, kept through a l
 });
 
 test("1.3.1 Codex fix check: a stored fixture fills a badge the catalogue lacks; badges follow the team through a reorder or rename; one logo write", async () => {
-    const { getDb } = load("db/sqlite");
+    const { getDb } = load("db/sqlite.mts");
     const db = getDb();
     load("services/sportsDashboardStore.mts").initSchema(db);
     const url = id => `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
@@ -200,24 +201,21 @@ test("1.3.1 Codex fix check: a stored fixture fills a badge the catalogue lacks;
         put(`espn:soccer/eng.1:92${i}`, [{ id: `5${i}`, name: `Home ${i}`, logo: url(`cold-h${i}`) }, { id: `6${i}`, name: `Away ${i}`, logo: url(`cold-a${i}`) }]);
         await schedule({ gameId: `espn:soccer/eng.1:92${i}` });
     }
-    // logoCache is TypeScript: its exports can't be replaced, so the forwarder its late callers require gets a copy
-    load('services/logoCache');
-    const forwarder = require.cache[require.resolve(path.join(sandbox, 'server/services/logoCache'))];
-    const cache = forwarder.exports, single = [];
-    forwarder.exports = { ...cache, registerLogo: u => { if (/cold-/.test(u)) single.push(u); return cache.registerLogo(u); } };
+    const cache = load('services/logoCache.mts'), registerLogo = cache.registerLogo, single = [];
+    replaceExport(cache, 'registerLogo', u => { if (/cold-/.test(u)) single.push(u); return registerLogo(u); });
     try {
         const cold = engine.listScheduled().filter(r => /:92\d$/.test(r.gameId));
         assert.equal(cold.length, 4);
         assert.ok(cold.every(r => r.teams.every(t => /^\/api\/logo\//.test(t.logo))));
         assert.deepEqual(single, [], "no badge is written on its own");
-    } finally { forwarder.exports = cache; }
+    } finally { replaceExport(cache, 'registerLogo', registerLogo); }
 });
 
 // #448 (3.15.0): a Catch up card drew the league tint, no line art and the match-up top left once its game left the
 // front page: the rows carried each side's name and badge only. They now carry the league, its sport and each side's
 // colours, kept with the sides after the catalogue prunes the game.
 test("#448: a game recording names its league, sport and each side's colours, kept once the catalogue prunes the game", async () => {
-    const { getDb } = load("db/sqlite");
+    const { getDb } = load("db/sqlite.mts");
     const db = getDb();
     load("services/sportsDashboardStore.mts").initSchema(db);
     __resetInitForTests(); initSchema(); // a test above recreates sport_game_teams as 1.3.1 made it: the open adds the column
@@ -243,7 +241,7 @@ test("#448: a game recording names its league, sport and each side's colours, ke
 });
 
 test("#448: a race with no two sides names its league while the catalogue holds it", async () => {
-    const { getDb } = load("db/sqlite");
+    const { getDb } = load("db/sqlite.mts");
     const db = getDb();
     load("services/sportsDashboardStore.mts").initSchema(db);
     const GAME = "espn:racing/f1:401839999";
@@ -259,7 +257,7 @@ test("#448: a race with no two sides names its league while the catalogue holds 
 // Codex 3.15.0 round 1 (medium): 3.14.0 rewrites sport_game_teams without colours or a league whenever it lists a game
 // the catalogue still holds; a rollback then re-upgrade lost them. They are kept in their own table, which it never writes.
 test("#448 (Codex): a rollback that rewrites the sides' saved copy loses neither the league nor the colours", async () => {
-    const { getDb } = load("db/sqlite");
+    const { getDb } = load("db/sqlite.mts");
     const db = getDb();
     load("services/sportsDashboardStore.mts").initSchema(db);
     __resetInitForTests(); initSchema();
@@ -283,7 +281,7 @@ test("#448 (Codex): a rollback that rewrites the sides' saved copy loses neither
 // Codex 3.15.0 round 1 (medium): with both badges from the preferred source the other was never read, so its colours
 // were never taken.
 test("#448 (Codex): colours the preferred source lacks are taken from the other, though both badges are known", async () => {
-    const { getDb } = load("db/sqlite");
+    const { getDb } = load("db/sqlite.mts");
     const db = getDb();
     load("services/sportsDashboardStore.mts").initSchema(db);
     __resetInitForTests(); initSchema();
@@ -304,7 +302,7 @@ test("#448 (Codex): colours the preferred source lacks are taken from the other,
 
 // Codex 3.15.0 fix check (medium): a kept colour stopped the other source being read, so a corrected colour never arrived.
 test("#448 (Codex fix check): a colour corrected in the other source replaces the kept one, and is kept in turn", async () => {
-    const { getDb } = load("db/sqlite");
+    const { getDb } = load("db/sqlite.mts");
     const db = getDb();
     load("services/sportsDashboardStore.mts").initSchema(db);
     __resetInitForTests(); initSchema();

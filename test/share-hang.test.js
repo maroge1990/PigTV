@@ -312,7 +312,7 @@ test('#141: start-up clean-up of interrupted compressions and old MP4s goes thro
     const { recordings } = load('db/recordingsDb.mts');
     const owners = load('services/recordingOwners.mts');
     const { compressionTargetPath, nativePlaybackTargetPath } = load('services/recordingMedia.mts');
-    const sql = load('db/sqlite').getDb();
+    const sql = load('db/sqlite.mts').getDb();
     const squash = completedRecording(path.join(slowShare, 'Recordings', 'Squash.mkv'), 'Squash');
     const target = compressionTargetPath(squash.file_path);
     real(() => { fs.writeFileSync(target, 'truncated'); fs.writeFileSync(`${target}.partial`, 'old'); });
@@ -344,7 +344,7 @@ test('#141: a recording cut short by a restart is finished with its size read th
     real(() => fs.writeFileSync(file, Buffer.alloc(5000)));
     const rec = recordings.create({ scheduled_id: s.id, title: 'Cut short', channel_name: 'Fox Footy', channel_logo: null,
         source_id: s.source_id, channel_item_id: 'pos_1', file_path: file, started_at: Date.now() - 60000 });
-    load('db/sqlite').getDb().prepare(`UPDATE scheduled_recordings SET status = 'recording', recording_id = ? WHERE id = ?`).run(rec.id, s.id);
+    load('db/sqlite.mts').getDb().prepare(`UPDATE scheduled_recordings SET status = 'recording', recording_id = ? WHERE id = ?`).run(rec.id, s.id);
     blocked.length = 0;
     try {
         const { worst } = await loopFreeze(() => engine._reconcileOnStartup());
@@ -595,7 +595,7 @@ test('#287: an ffmpeg job on a local file is never stopped because the share is 
 
 test('#287: a kept original an earlier build left unproven is checked without a synchronous call on the share', async () => {
     const { rec, recordings } = await captured('Legacy');
-    const sql = load('db/sqlite').getDb();
+    const sql = load('db/sqlite.mts').getDb();
     const mp4 = path.join(foxFooty, `${rec.segment_name}.mp4`);
     const conventional = path.join(foxFooty, `${rec.segment_name}.ts`);
     real(() => { fs.mkdirSync(foxFooty, { recursive: true }); fs.writeFileSync(mp4, Buffer.alloc(5000)); fs.writeFileSync(conventional, segmentBytes(rec)); });
@@ -839,7 +839,7 @@ test('#287: a withdrawn copy the share does not let go of stays journalled with 
     const refusing = { identity: shareFs.identity, unlink: async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); } };
     await owners.withdrawBounded(file, 900007, 'MP4', refusing);
     assert.ok(real(() => fs.existsSync(file)), 'it could not be removed');
-    const row = load('db/sqlite').getDb().prepare('SELECT kind, identity FROM recording_cleanup WHERE path = ?').get(file);
+    const row = load('db/sqlite.mts').getDb().prepare('SELECT kind, identity FROM recording_cleanup WHERE path = ?').get(file);
     assert.deepEqual({ ...row }, { kind: 'published', identity }, 'journalled as that very file');
     assert.equal(await owners.takeBack(900007), 1);
     assert.equal(real(() => fs.existsSync(file)), false, 'removed once the share lets go');
@@ -848,7 +848,7 @@ test('#287: a withdrawn copy the share does not let go of stays journalled with 
 
 test('#287: once the remux has failed its last attempt, a share that stalls the .ts leaves it waiting: later runs retry only the .ts', async () => {
     const { rec, recordings } = await captured('Last resort');
-    load('db/sqlite').getDb().prepare('UPDATE recordings SET segment_attempts = 2 WHERE id = ?').run(rec.id);
+    load('db/sqlite.mts').getDb().prepare('UPDATE recordings SET segment_attempts = 2 WHERE id = ?').run(rec.id);
     let stalled = true;
     const helpers = stallingHelpers((op, file) => stalled && op === 'link' && file.includes('.ts.')); // the .ts's link
     const realFork = shareFs._spawner.fork;

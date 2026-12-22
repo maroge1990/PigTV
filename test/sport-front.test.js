@@ -18,7 +18,7 @@ const H = 3600000, MIN = 60000;
 let offset = 10 - new Date().getUTCHours(); // UTC+offset, from -12 to +14 (Etc/GMT-14 is the furthest east)
 if (offset < -12) offset += 24;
 process.env.TZ = offset === 0 ? 'Etc/GMT' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
-const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard.mts');
+const auth = load('auth.mts'), db = load('db.mts'), dashboard = load('services/sportsDashboard.mts');
 let server, base, token, viewer, guideEvents = [];
 
 before(async () => {
@@ -32,7 +32,7 @@ before(async () => {
     };
     load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -41,7 +41,7 @@ after(async () => {
     dashboard.stop();
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
-    load('db/sqlite').getDb().close();
+    load('db/sqlite.mts').getDb().close();
     removeSandbox(sandbox);
 });
 async function call(url, body, as = token) {
@@ -52,7 +52,7 @@ async function call(url, body, as = token) {
     try { parsed = JSON.parse(text); } catch { parsed = text; }
     return { status: r.status, cache: r.headers.get('cache-control'), body: parsed };
 }
-const sql = () => load('db/sqlite').getDb();
+const sql = () => load('db/sqlite.mts').getDb();
 // 1161: what the account follows is set in the retired C-P shape, saved through C-U (helpers/legacyFollows.js)
 const legacyFollows = (patch) => setLegacyFollows(call, league => load('services/sportCatalog.mts').sportOf(league), patch);
 function clearGames() { dashboard.store(); sql().prepare('DELETE FROM sports_score_history').run(); sql().prepare('DELETE FROM sports_dashboard_catalog').run(); }
@@ -300,7 +300,7 @@ test('front: #234: a game waiting for its listing to be recorded carries recordW
     const card = (await front()).games.find(c => c.id === id);
     assert.deepEqual(card.recordWhenListed, { ruleId: made.rule.id });
     // 1043 (Codex fix check): by the rule's waiting: once it has acted (the viewer cancelled what it made), not again
-    const sqlite = require(path.join(sandbox, 'server', 'db/sqlite'));
+    const sqlite = require(path.join(sandbox, 'server', 'db/sqlite.mts'));
     sqlite.getDb().prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)').run(made.rule.id, `game:${id}`, null, now);
     assert.equal((await front()).games.find(c => c.id === id).recordWhenListed, undefined, 'acted on: not waiting');
     rules.remove(made.rule.id);

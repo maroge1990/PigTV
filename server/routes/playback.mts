@@ -87,7 +87,7 @@ const requireToken = streamAuth;
 // it) lives in services/providerRouting.mts.
 import * as providerRouting from '../services/providerRouting.mts';
 import * as coordinator from '../services/streamCoordinator.mts';
-import recordingEngine from '../services/recordingEngine.js';
+import * as recordingEngine from '../services/recordingEngine.mts';
 import * as ingest from '../services/ingest.mts';
 import * as warming from '../services/channelWarming.mts';
 import * as transcodeSession from '../services/transcodeSession.mts';

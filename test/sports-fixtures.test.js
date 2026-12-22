@@ -22,7 +22,7 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const perf = require('./helpers/perf'); // a speed budget: see helpers/perf.js
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const classify = load('services/sportsClassify.mts');
 const espn = load('services/sportsFixturesEspn.mts');
 const fixtures = load('services/sportsFixtures.mts');

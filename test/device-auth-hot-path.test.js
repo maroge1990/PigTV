@@ -20,13 +20,13 @@ const SECRET = process.env.JWT_SECRET;
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const handle = sqlite.getDb();
 // Installed before anything prepares, so every statement the hot path prepares is counted.
 const c = sqlCount(handle);
-const db = load('db');
-const auth = load('auth');
-const deviceAuth = load('services/deviceAuth');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const deviceAuth = load('services/deviceAuth.mts');
 
 const HOT = /SELECT data FROM app_users WHERE id = \?|SELECT revoked_at FROM devices WHERE id = \?|UPDATE devices SET last_seen_at/;
 const TOUCH = /UPDATE devices SET last_seen_at/;
@@ -41,7 +41,7 @@ before(async () => {
     a.use(express.json());
     // A media route behind the real streamAuth, answering with the user it let in.
     a.get('/api/transcode/:id/:file', auth.streamAuth, (req, res) => res.json(req.user));
-    a.use('/api/devices', load('routes/devices'));
+    a.use('/api/devices', load('routes/devices.mts').default);
     auth.configureJwtStrategy(async (id) => db.users.getById(id));
     const server = a.listen(0, '127.0.0.1');
     await once(server, 'listening');

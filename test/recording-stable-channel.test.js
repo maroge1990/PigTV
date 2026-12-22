@@ -7,11 +7,11 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // and it is a query.
 const sandbox = serverSandbox('recstable');
 process.chdir(sandbox);
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
 // resolveStreamUrl reads the source to decide Xtream vs M3U, so the sandbox needs
 // one, with id 2 (the rows below name it). M3U is the case that has positions to lose.
 {
-    const { sources } = require(path.join(sandbox, 'server/db'));
+    const { sources } = require(path.join(sandbox, 'server/db.mts'));
     sources.create({ name: 'Placeholder', type: 'm3u', url: 'http://provider.invalid/0.m3u' }); // id 1 (a write is synchronous)
     sources.create({ name: 'Test M3U', type: 'm3u', url: 'http://provider.invalid/list.m3u' }); // id 2
     sources.delete(1);

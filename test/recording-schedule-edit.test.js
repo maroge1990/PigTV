@@ -13,9 +13,9 @@ process.chdir(sandbox);
 
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
-const auth = load('auth');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
+const auth = load('auth.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const segments = load('services/recordingSegments.mts');
@@ -67,11 +67,11 @@ before(async () => {
     const a = await db.users.create({ username: 'alice', role: 'admin', passwordHash: await auth.hashPassword('alice-password') });
     const b = await db.users.create({ username: 'bob', role: 'user', passwordHash: await auth.hashPassword('bob-password') });
     tokenA = auth.generateToken(b); // an ordinary user: schedules are the household's (as DELETE)
-    const deviceAuth = load('services/deviceAuth');
+    const deviceAuth = load('services/deviceAuth.mts');
     const code = 'TESTCODE';
     sqlite.getDb().prepare('INSERT INTO pairing_codes (code, created_at, expires_at) VALUES (?, ?, ?)').run(code, Date.now(), Date.now() + 60000);
     const pairing = deviceAuth.approvePairing(code, a, { name: 'Living room', platform: 'tvos' });
-    deviceToken = require('jsonwebtoken').sign({ id: a.id, username: a.username, role: a.role, deviceId: pairing.deviceId }, load('authSecret'), { expiresIn: '1h' });
+    deviceToken = require('jsonwebtoken').sign({ id: a.id, username: a.username, role: a.role, deviceId: pairing.deviceId }, load('authSecret.mts').default, { expiresIn: '1h' });
 
     const app = express();
     app.use(express.json());

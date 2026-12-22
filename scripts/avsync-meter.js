@@ -38,7 +38,7 @@ const OUT_OF_STEP_MS = 80;
 const OUT_OF_STEP_FOR_SEC = 5;
 
 /** Text that came from the input (an event label, a file name), with anything address-like replaced: never printed. */
-const { redact } = require(path.join(__dirname, '..', 'server', 'redact'));
+const { redact } = require(path.join(__dirname, '..', 'server', 'redact.mts'));
 /**
  * Anything from the input (an event label, a file name) before it is printed, in text or JSON: the server's redact()
  * (Xtream /live/<user>/<pass>/<id> paths, userinfo, ?token= and password parameters), then any address replaced, then

@@ -9,7 +9,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('interruptions');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const ix = load('services/playbackInterruptions.mts');
 
 after(() => {
@@ -83,6 +83,6 @@ test('the resolve route records both ends, and Status shows it', () => {
     const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
     assert.match(route, /interruptions\.noteResolved\(\{ owner, channel: channelLabel, provider: providerLabel \}\)/);
     assert.match(route, /played\.once\('lost',[\s\S]{0,200}interruptions\.noteLost\(/);
-    assert.match(fs.readFileSync(path.join(sandbox, 'server/routes/status.mts'), 'utf8'), /interruptionsSummary = memo\(\(\) => lazyRequire\('\.\.\/services\/playbackInterruptions'\)\.summary\(\)[\s\S]*interruptions: interruptionsSummary\(\)/);
+    assert.match(fs.readFileSync(path.join(sandbox, 'server/routes/status.mts'), 'utf8'), /interruptionsSummary = memo\(\(\) => lazyRequire\('\.\.\/services\/playbackInterruptions\.mts'\)\.summary\(\)[\s\S]*interruptions: interruptionsSummary\(\)/);
     assert.match(fs.readFileSync(path.join(__dirname, '../public/js/pages/StatusPage.js'), 'utf8'), /this\.section\('Interruptions'/);
 });

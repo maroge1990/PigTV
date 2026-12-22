@@ -14,8 +14,8 @@ fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.j
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const dashboard = load('services/sportsDashboard.mts');

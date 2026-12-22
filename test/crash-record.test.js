@@ -56,6 +56,19 @@ test('an uncaught exception exits non-zero and leaves one redacted record and on
     assert.match(r.out, /\[Crash\] uncaughtException: TypeError/);
 });
 
+test('the record counts what was running, asked of the modules index.mts names', async () => {
+    const file = path.join(tmp(), 'crashes.jsonl');
+    await run(`
+        const crash = require(${JSON.stringify(MODULE)});
+        crash.install({ file: ${JSON.stringify(file)} });
+        crash.countWith({ sessions: () => 2, recordings: () => 3 });
+        setTimeout(() => { throw new Error('x'); }, 10);
+    `);
+    assert.deepEqual(JSON.parse(lines(file)[0]).active, { sessions: 2, recordings: 3 });
+    assert.match(fs.readFileSync(path.join(__dirname, '../server/index.mts'), 'utf8'),
+        /crashLog\.countWith\(\{ sessions: \(\) => transcodeSession\.getAllSessions\(\)\.length, recordings: \(\) => recordingEngine\.listActive\(\)\.length \}\)/);
+});
+
 test('an unhandled rejection is handled the same way', async () => {
     const file = path.join(tmp(), 'crashes.jsonl');
     const r = await run(`

@@ -60,6 +60,7 @@ import transcodeRoutes from './routes/transcode.mts';
 
 const lazyRequire = createRequire(import.meta.url);
 
+crashLog.countWith({ sessions: () => transcodeSession.getAllSessions().length, recordings: () => recordingEngine.listActive().length });
 loopDelay.start(); // R16: event-loop lateness for the Status page
 
 const app = express();

@@ -14,7 +14,7 @@ const sandbox = serverSandbox('feed-lag');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 process.env.PIGTV_DB_BACKUPS = '0';
 const load = (p) => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const ingest = load('services/ingest.mts');
 const T = ingest.tuning;
 const TUNING = { ...T };

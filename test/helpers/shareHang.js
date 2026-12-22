@@ -29,8 +29,8 @@ process.env.PIGTV_TEST_SHARE_HANG = share;
 const { replaceExport } = require('./replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 const express = require(path.join(sandbox, 'node_modules', 'express'));
-const db = load('db');
-const auth = load('auth');
+const db = load('db.mts');
+const auth = load('auth.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false); // no background MP4 preparation of the recordings these tests finish
 const segments = load('services/recordingSegments.mts');
@@ -98,7 +98,7 @@ before(async () => {
     load('db/recordingsDb.mts').initSchema();
     const app = express();
     app.use(express.json());
-    app.use('/api/status', load('routes/status'));
+    app.use('/api/status', load('routes/status.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     state.base = `http://127.0.0.1:${server.address().port}`;
@@ -116,7 +116,7 @@ async function recordingSetup(title) {
     let source = (await db.sources.getAll()).find(s => s.name === 'Provider');
     if (!source) {
         source = await db.sources.create({ type: 'm3u', name: 'Provider', url: 'http://provider.invalid/list.m3u' });
-        load('db/sqlite').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+        load('db/sqlite.mts').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
             VALUES (?, ?, 'pos_1', 'live', 'Fox Footy', 'Sport', 0, 1, 'ff', 'http://provider.invalid/ff.ts')`).run(`${source.id}:pos_1`, source.id);
     }
     engine.init({ ffmpegPath: fake.path, ffprobePath: 'ffprobe' });
@@ -150,7 +150,7 @@ async function capturing(s, recordings) {
 
 const until = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await new Promise(r => setTimeout(r, 50)); } return false; };
 
-const cleanupRow = (p) => load('db/sqlite').getDb().prepare('SELECT kind, identity FROM recording_cleanup WHERE path = ?').get(p);
+const cleanupRow = (p) => load('db/sqlite.mts').getDb().prepare('SELECT kind, identity FROM recording_cleanup WHERE path = ?').get(p);
 
 function completedRecording(file, title) {
     const { recordings } = load('db/recordingsDb.mts');
@@ -243,9 +243,9 @@ function stallingHelpers(hold, { exitOnRelease = false } = {}) {
     return { fork, release: () => { for (const a of held.splice(0)) a(); for (const h of dying.splice(0)) exit(h); }, heldCount: () => held.length };
 }
 
-const journalOf = (id) => load('db/sqlite').getDb().prepare('SELECT path, kind FROM recording_cleanup WHERE recording_id = ?').all(id);
+const journalOf = (id) => load('db/sqlite.mts').getDb().prepare('SELECT path, kind FROM recording_cleanup WHERE recording_id = ?').all(id);
 
-const journal = (p, id, kind, identity) => load('db/sqlite').getDb()
+const journal = (p, id, kind, identity) => load('db/sqlite.mts').getDb()
     .prepare('INSERT OR REPLACE INTO recording_cleanup (path, recording_id, created_at, kind, identity) VALUES (?, ?, ?, ?, ?)').run(p, id, Date.now(), kind, identity);
 
 module.exports = {

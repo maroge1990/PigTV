@@ -11,9 +11,9 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('async-io');
 
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
-const db = require(path.join(sandbox, 'server/db'));
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
-const auth = require(path.join(sandbox, 'server/auth'));
+const db = require(path.join(sandbox, 'server/db.mts'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
+const auth = require(path.join(sandbox, 'server/auth.mts'));
 
 let server, base, adminToken, recordingDir;
 

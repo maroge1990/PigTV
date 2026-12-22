@@ -17,9 +17,9 @@ process.chdir(sandbox);
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true);
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const prefs = load('services/sportPagePrefs.mts');
@@ -686,7 +686,7 @@ test('#430 names/search: a roster entry whose abbreviation does not fit its name
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const afl = r.body.results.filter(x => x.league === 'AFL');
     assert.deepEqual(afl.map(x => [x.name, x.espnId]), [['Sydney Swans', '9']], 'one Sydney Swans, the roster\'s own');
-    assert.equal(afl[0].logo, load('services/logoCache').registerLogo(SWANS), 'the roster\'s badge, never the game feed\'s');
+    assert.equal(afl[0].logo, load('services/logoCache.mts').registerLogo(SWANS), 'the roster\'s badge, never the game feed\'s');
     // no abbreviations to judge by: two clubs of one name are two teams (the A-League rows stay as they were)
     const syd = (await call('GET', '/api/sports/names/search?q=sydney%20fc')).body.results.map(x => [x.league, x.espnId]);
     assert.deepEqual(syd.filter(([l]) => l.startsWith('A-League')), [['A-League', '11001'], ['A-League Women', '21001']]);
@@ -708,7 +708,7 @@ test('#431 GET/PUT /follows: each team id carries its roster badge and short nam
     const got = await call('GET', '/api/sports/follows');
     const afl = got.body.sports.find(s => s.sport === 'Australian football').teamIds;
     const swans = afl.find(t => t.espnId === '9');
-    assert.equal(swans.logo, load('services/logoCache').registerLogo(SWANS), 'the roster badge as a logo handle');
+    assert.equal(swans.logo, load('services/logoCache.mts').registerLogo(SWANS), 'the roster badge as a logo handle');
     assert.equal(swans.shortName, 'Swans');
     const pies = afl.find(t => t.espnId === '4');
     assert.ok(!('logo' in pies) && !('shortName' in pies), 'not in the roster: nothing added');
@@ -756,7 +756,7 @@ test('Codex R1 #430: a row found only by a game alias shows its roster badge, no
     const r = await call('GET', '/api/sports/names/search?q=bloods');
     const row = r.body.results.find(x => x.league === 'AFL' && x.espnId === '9');
     assert.ok(row, JSON.stringify(r.body));
-    assert.equal(row.logo, load('services/logoCache').registerLogo(R1_SWANS));
+    assert.equal(row.logo, load('services/logoCache.mts').registerLogo(R1_SWANS));
 });
 
 // medium: a follow tile with no card in range took a catalogue game's default crest before the roster's dark one.
@@ -767,10 +767,10 @@ test('Codex R1 #425: a follow tile with no card prefers the roster\'s dark badge
     const store = { catalog: () => [game('espn:soccer/eng.2:1', 'Championship', NOW - 3 * 24 * H,
         { ...side('318', 'Swansea City', 'Swansea'), logo: DEFAULT }, side('331', 'Leeds United', 'Leeds'))] };
     const logoFor = load('services/sportFront.mts').followLogos(store);
-    assert.equal(logoFor(['Championship'], 'Swansea City'), load('services/logoCache').registerLogo(DARK));
+    assert.equal(logoFor(['Championship'], 'Swansea City'), load('services/logoCache.mts').registerLogo(DARK));
     // a roster badge that is not a dark one still comes after the catalogue's, as before
     keepRoster('Championship', [{ id: '318', displayName: 'Swansea City', abbreviation: 'SWA', logo: 'https://a.espncdn.com/i/teamlogos/soccer/500/x.png' }]);
-    assert.equal(load('services/sportFront.mts').followLogos(store)(['Championship'], 'Swansea City'), load('services/logoCache').registerLogo(DEFAULT));
+    assert.equal(load('services/sportFront.mts').followLogos(store)(['Championship'], 'Swansea City'), load('services/logoCache.mts').registerLogo(DEFAULT));
 });
 
 // ---- Codex round 2 on 1.19.0 -------------------------------------------------------------------------------------------
@@ -809,11 +809,11 @@ test('Codex R2 #430: a follow tile takes no badge from a catalogue side under th
     const store = { catalog: () => [game('espn:australian-football/afl:900', 'AFL', NOW - 2 * 24 * H,
         { ...side('19', 'Sydney Swans', 'Swans'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
     const logoFor = load('services/sportFront.mts').followLogos(store);
-    assert.equal(logoFor(['AFL'], 'Sydney Swans'), load('services/logoCache').registerLogo(R1_SWANS), 'the roster\'s Swans badge');
+    assert.equal(logoFor(['AFL'], 'Sydney Swans'), load('services/logoCache.mts').registerLogo(R1_SWANS), 'the roster\'s Swans badge');
     // the same id under its own name is a real club and keeps its catalogue badge
     const suns = { catalog: () => [game('espn:australian-football/afl:901', 'AFL', NOW - 2 * 24 * H,
         { ...side('19', 'Gold Coast Suns', 'Suns'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
-    assert.equal(load('services/sportFront.mts').followLogos(suns)(['AFL'], 'Gold Coast Suns'), load('services/logoCache').registerLogo(R1_SUNS));
+    assert.equal(load('services/sportFront.mts').followLogos(suns)(['AFL'], 'Gold Coast Suns'), load('services/logoCache.mts').registerLogo(R1_SUNS));
 });
 
 // Codex R2 fix check (medium): the misnamed-entry test knew only ESPN's display name, but the old migration matched a
@@ -831,7 +831,7 @@ test('Codex R2 fix check #430: the misnamed entry is caught under its short name
     assert.deepEqual(JSON.parse(prefs.readRow(d, user.id)).sports[0].teamIds.map(t => t.espnId), ['9']);
     const store = { catalog: () => [game('espn:australian-football/afl:902', 'AFL', NOW - 2 * 24 * H,
         { ...side('19', 'Swans', 'Swans'), logo: R1_SUNS }, side('4', 'Collingwood', 'Pies'))] };
-    assert.equal(load('services/sportFront.mts').followLogos(store)(['AFL'], 'Swans'), load('services/logoCache').registerLogo(R1_SWANS));
+    assert.equal(load('services/sportFront.mts').followLogos(store)(['AFL'], 'Swans'), load('services/logoCache.mts').registerLogo(R1_SWANS));
     const misnamed = load('services/sportsFixtures.mts').misnamed(JSON.parse(d.prepare('SELECT data FROM sport_fixture_teams WHERE league = ?').get('AFL').data));
     assert.equal(misnamed('19', 'Swans'), true);
     assert.equal(misnamed('19', 'Gold Coast Suns'), false);

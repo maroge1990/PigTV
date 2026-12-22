@@ -11,8 +11,8 @@ import * as segments from '../services/recordingSegments.mts';
 import * as shareFs from '../services/shareFs.mts';
 import * as recordingReader from '../services/recordingReader.mts';
 import { listedLogo } from '../services/logoCache.mts';
-import transcodeSession from '../services/transcodeSession.js';
-import transcode from './transcode.js';
+import * as transcodeSession from '../services/transcodeSession.mts';
+import transcode from './transcode.mts';
 import { sameVersion } from '../services/shareFsWorker.mts';
 import syncService from '../services/syncService.mts';
 import * as db from '../db.mts';
@@ -36,7 +36,7 @@ const router = express.Router();
 
 // NOTE: /:id/stream, /:id/media.mp4 and /:id/download are deliberately
 // registered BEFORE the requireAuth middleware. requireAuth reads only a
-// Bearer header (server/auth.js), and a <video src> / <a href> / AVURLAsset
+// Bearer header (server/auth.mts), and a <video src> / <a href> / AVURLAsset
 // request cannot send that header, so these would always 401. The existing
 // live-stream routes (/api/proxy, /api/transcode, /api/remux) are the same
 // way; /api/recordings is wrapped in the same streamAuth middleware they use

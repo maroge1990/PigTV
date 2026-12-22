@@ -96,7 +96,7 @@ function rowOf(sourceId: number | string, streamId: string) {
  */
 async function fetchFor(source: any) {
     try {
-        const login = lazyRequire('./providerAccounts').deriveLogin(source);
+        const login = lazyRequire('./providerAccounts.mts').deriveLogin(source);
         if (!login) return false;
         const api = new XtreamApi(login.url, login.username, login.password);
         const cats = await api.getLiveCategories();

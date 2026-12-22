@@ -14,10 +14,10 @@ const sandbox = serverSandbox('session-owner');
 process.chdir(sandbox); // the session cache folder is relative to the working directory
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
-const deviceAuth = load('services/deviceAuth');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
+const deviceAuth = load('services/deviceAuth.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const relay = load('services/streamRelay.mts');
 

@@ -15,14 +15,9 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
   `as const` objects and unions. `import type` for types (`verbatimModuleSyntax`).
 - **Explicit extensions everywhere.** CommonJS callers write `require('./textFold.mts')`; TypeScript writes
   `import { x } from './y.mts'`. An extensionless `require('./textFold')` no longer resolves.
-- **Importing a not-yet-converted `.js` module:** the default import, `import dep from './dep.js'` (= its
-  `module.exports`; it sees a test's later stub of `dep.fn`). Named imports from CommonJS work only where Node's lexer can
-  see the name (`module.exports = { a, b }`), not `{ a: () => … }`, and fail at load otherwise. Types come from the
-  JavaScript, inferred and unchecked (`allowJs`, `checkJs: false`).
-- **Areas convert side by side.** A converted module that another area still requires by its old name leaves exactly one line
-  there, `module.exports = require('./x.mts'); // until its last caller is converted` (a route: `require('./x.mts').default`),
-  so no area edits another's files; `module-boundaries` accepts that line and nothing more. The area's own callers and tests
-  name the `.mts`; the last caller's area deletes the line.
+- **Every server module is `.mts`** and is named by that name everywhere; `test/typescript.test.js` refuses a `.js` under
+  `server/`. A module is imported as a namespace (`import * as dep from './dep.mts'`) or by name: only the
+  routes, `version`, `appRoot`, `authSecret`, `retiredSettings` and `syncService` have a default export. ES modules are not in `require.cache`.
 - **A route module** ends with `export default router`; `index.mts` and tests mount `require('./routes/x.mts').default`.
 - **A `require` inside a function becomes a static import**, unless the imported module reaches back to this one through
   top-level `require`s (Node then throws `ERR_REQUIRE_CYCLE_MODULE`): then keep it late with `createRequire`,

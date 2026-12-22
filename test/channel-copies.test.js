@@ -13,8 +13,8 @@ const sandbox = serverSandbox('copies');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const links = load('services/channelLinks.mts');
 const routing = load('services/providerRouting.mts');
 const engine = load('services/recordingEngine.mts');
@@ -123,7 +123,7 @@ test('a recording of a channel with a copy is not single-candidate, with no back
 // #401: Bulls v Rockets (14 Dec) recorded 17 minutes of the game, then the provider refused the stream and the recording went
 // on from a "copy": the network's overflow feed, which the playlist gives the main channel's name and guide id.
 test('#401: a channel the provider itself names another feed is no copy, whatever the playlist calls it', async () => {
-    const d = sqlite.getDb(), raw = load('services/rawChannels');
+    const d = sqlite.getDb(), raw = load('services/rawChannels.mts');
     const item = d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url, tvg_id)
                             VALUES (?, ?, ?, 'live', 'Chicago Sports Network', 'US', 0, ?, ?, ?, 'chsn.us')`);
     [[89, 's401'], [90, 's402'], [91, 's403'], [92, 's404']].forEach(([n, stable]) => item.run(`${A.id}:pos_${n}`, A.id, `pos_${n}`, n, stable, `${URL_A}/${n}.ts`));
@@ -148,7 +148,7 @@ test('#401: the words that tell two feeds apart, and the labels that do not', ()
 });
 
 test('#401: an event slot\'s raw name is the game\'s, so it never tells two feeds apart', () => {
-    const raw = load('services/rawChannels'), item = sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+    const raw = load('services/rawChannels.mts'), item = sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
         VALUES (?, ?, ?, 'live', 'Bally Bowl', 'US', 0, ?, ?, ?)`);
     [[95, 's405'], [96, 's406']].forEach(([n, stable]) => item.run(`${A.id}:pos_${n}`, A.id, `pos_${n}`, n, stable, `${URL_A}/${n}.ts`));
     raw.replaceAll(A.id, [{ streamId: '405', name: 'BALLY BOWL', epg: null, category: 'US' }, { streamId: '406', name: 'BOWL 04 : West Florida v Troy', epg: null, category: 'US' }]);
@@ -157,7 +157,7 @@ test('#401: an event slot\'s raw name is the game\'s, so it never tells two feed
 });
 
 test('#401: a sibling already linked is left out once the provider names it another feed, unless the admin chose it', async () => {
-    const raw = load('services/rawChannels'), d = sqlite.getDb();
+    const raw = load('services/rawChannels.mts'), d = sqlite.getDb();
     const row = (streamId, name) => ({ streamId, name, epg: null, category: 'UK' });
     const vias = async () => (await routing.plan(A.id, 'pos_1')).candidates.map(c => c.channelKey);
     raw.replaceAll(A.id, [row('1', 'UK: SKY MAIN EVENT'), row('2', 'UK: SKY MAIN EVENT (BACKUP)')]);

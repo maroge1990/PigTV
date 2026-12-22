@@ -75,12 +75,15 @@ export function write(rec: CrashRecord, { file = DEFAULT_FILE }: FileOption = {}
     cached = null;
 }
 
-/** Counts only, and only from modules already loaded: a crash handler must not load (or start) anything. */
+/** What is running, asked of the modules index.mts names once they are loaded: a crash handler must not load (or start) anything. */
+let running: { sessions: () => number; recordings: () => number } | null = null;
+export function countWith(counters: NonNullable<typeof running>): void { running = counters; }
+
+/** Counts only. */
 function activeCounts(): CrashRecord['active'] {
-    const loaded = (rel: string) => lazyRequire.cache[lazyRequire.resolve(rel)] ? lazyRequire(rel) : null;
     let sessions = 0, recordings = 0;
-    try { sessions = loaded('./transcodeSession')?.getAllSessions().length || 0; } catch { /* unknown: 0 */ }
-    try { recordings = loaded('./recordingEngine')?.listActive().length || 0; } catch { /* unknown: 0 */ }
+    try { sessions = running?.sessions() || 0; } catch { /* unknown: 0 */ }
+    try { recordings = running?.recordings() || 0; } catch { /* unknown: 0 */ }
     return { sessions, recordings };
 }
 

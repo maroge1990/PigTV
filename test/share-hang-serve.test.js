@@ -44,7 +44,7 @@ test('#289: the start-up sweep makes no call on the share from this process, and
     assert.deepEqual(blocked, [], 'no synchronous call on the share');
     assert.deepEqual(touched, [], 'no asynchronous call on the share from this process');
     assert.ok(cleanupRow(hung), 'the share did not answer: the row waits for the next sweep');
-    load('db/sqlite').getDb().prepare('DELETE FROM recording_cleanup WHERE path = ?').run(hung);
+    load('db/sqlite.mts').getDb().prepare('DELETE FROM recording_cleanup WHERE path = ?').run(hung);
     shareFs.reset();
 });
 

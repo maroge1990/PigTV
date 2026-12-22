@@ -15,7 +15,7 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const perf = require('./helpers/perf'); // a speed budget: see helpers/perf.js
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const svc = load('services/sportsEvents.mts');
 
 const H = 60 * 60 * 1000;
@@ -174,7 +174,7 @@ test('the worker\'s database connection is read-only', async () => {
     const { Worker } = require('node:worker_threads');
     const w = new Worker(`
         const { parentPort } = require('worker_threads');
-        const { getDb } = require(${JSON.stringify(path.join(sandbox, 'server/db/sqlite'))});
+        const { getDb } = require(${JSON.stringify(path.join(sandbox, 'server/db/sqlite.mts'))});
         try { getDb().prepare("INSERT INTO meta (key, value) VALUES ('r09', '1')").run(); parentPort.postMessage('wrote'); }
         catch (e) { parentPort.postMessage(e.code || e.message); }
     `, { eval: true, workerData: { pigtvReadOnlyDb: true } });

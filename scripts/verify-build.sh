@@ -608,7 +608,7 @@ fi
 
 echo "=== 0052: Provider credential redaction (P1-4) ==="
 if node -e '
-  const { redact } = require("./server/redact");
+  const { redact } = require("./server/redact.mts");
   const q = redact("http://p/get.php?username=u&password=pw&token=tk");
   const pth = redact("http://p:8080/live/u/pw/123.ts");
   process.exit((q.includes("pw")||q.includes("tk")||q.includes("username=u")||pth.includes("/u/pw/")) ? 1 : 0);

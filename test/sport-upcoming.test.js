@@ -18,12 +18,12 @@ const HORIZON = NOW + 72 * H;
 let server, base, token;
 
 before(async () => {
-    const auth = load('auth'), db = load('db');
+    const auth = load('auth.mts'), db = load('db.mts');
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
     load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -32,7 +32,7 @@ after(async () => {
     load('services/sportsDashboard.mts').stop();
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
-    load('db/sqlite').getDb().close();
+    load('db/sqlite.mts').getDb().close();
     removeSandbox(sandbox);
 });
 beforeEach(() => { load('services/sportUpcoming.mts').reset(); });

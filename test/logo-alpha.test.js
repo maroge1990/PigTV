@@ -22,8 +22,8 @@ const sandbox = serverSandbox('logo-alpha');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
-const { registerLogo, keyForUrl, LOGO_CACHE_VERSION } = load('services/logoCache');
+const sqlite = load('db/sqlite.mts');
+const { registerLogo, keyForUrl, LOGO_CACHE_VERSION } = load('services/logoCache.mts');
 
 const haveFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 const skip = !haveFfmpeg && 'ffmpeg is not installed here';

@@ -10,8 +10,8 @@ const sandbox = serverSandbox('segalways');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 process.env.PIGTV_DB_BACKUPS = '0';
 
-const db = require(path.join(sandbox, 'server', 'db'));
-const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite'));
+const db = require(path.join(sandbox, 'server', 'db.mts'));
+const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite.mts'));
 const { SETTINGS_FILES, settingsSource } = require('./helpers/settingsPage');
 
 after(() => {

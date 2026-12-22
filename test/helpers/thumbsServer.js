@@ -23,9 +23,9 @@ const engine = load('services/recordingEngine.mts');
 const media = load('services/recordingMedia.mts');
 const jobs = load('services/recordingJobs.mts').jobs;
 const thumbs = load('services/recordingThumbs.mts');
-const auth = load('auth');
-const db = load('db');
-const sqlite = load('db/sqlite');
+const auth = load('auth.mts');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const { recordings, initSchema } = load('db/recordingsDb.mts');
 initSchema();
 
@@ -103,7 +103,7 @@ before(async () => {
     access.token = auth.generateToken({ ...user, id: 1 });
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/recordings', load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

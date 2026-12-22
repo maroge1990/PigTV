@@ -20,9 +20,9 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const { loadUi } = require('./helpers/webUi');
 const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 
 const HOUR = 60 * 60 * 1000;
@@ -91,7 +91,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
+    app.use('/api/auth', load('routes/auth.mts').default); // configures the jwt strategy
     app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/epg', load('routes/epg.mts').default);
     server = app.listen(0, '127.0.0.1');

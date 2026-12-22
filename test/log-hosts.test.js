@@ -13,13 +13,13 @@ const sandbox = serverSandbox('log-hosts');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const syncService = load('services/syncService.mts').default;
 const ingest = load('services/ingest.mts');
 const recordingEngine = load('services/recordingEngine.mts');
-const { stripUrls } = load('redact');
+const { stripUrls } = load('redact.mts');
 
 const HOST = 'hidden-host.invalid';
 const PORT = '8123';

@@ -11,7 +11,7 @@ process.chdir(sandbox);
 delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const espn = load('services/sportsScoresEspn.mts');
 const pageState = load('services/sportPageState.mts');

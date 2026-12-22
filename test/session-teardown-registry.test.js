@@ -13,7 +13,7 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const ts = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }

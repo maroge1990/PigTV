@@ -12,7 +12,7 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const adDetect = load('services/adDetect.mts');
-const db = load('db');
+const db = load('db.mts');
 const { recordings } = load('db/recordingsDb.mts');
 
 const dir = path.join(sandbox, 'recordings');
@@ -83,7 +83,7 @@ test('post-recording runs: timeout scales with the recording, never below 30 min
 test('a stored Comskip tuning path is not used: detection runs with the bundled tuning', async () => {
     const custom = path.join(sandbox, 'custom-comskip.ini');
     fs.writeFileSync(custom, '[x]\n');
-    const sqlite = load('db/sqlite');
+    const sqlite = load('db/sqlite.mts');
     sqlite.getDb().prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').run('comskipIniPath', JSON.stringify(custom));
     await db.settings.update({ adDetectionEnabled: true }); // a write: the next read sees the stored path
     const r = makeRecording({ status: 'completed' });

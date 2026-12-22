@@ -12,7 +12,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_SPORT_FIXTURES;
 const H = 3600000;
 const fixtures = load('services/sportsFixtures.mts'), dashboard = load('services/sportsDashboard.mts');
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 
 after(() => {
     dashboard.stop();

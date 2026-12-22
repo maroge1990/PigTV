@@ -14,11 +14,11 @@
  * one transaction that re-reads each row and changes it only if it is still as read (rollback-safe: older builds ignore
  * the new field and columns and keep matching by name).
  */
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import * as textFold from './textFold.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
 import * as sportCatalog from './sportCatalog.mts';
-import recordingRules from './recordingRules.js';
+import * as recordingRules from './recordingRules.mts';
 import * as sportPagePrefs from './sportPagePrefs.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import type { Db } from '../db/types.mts';

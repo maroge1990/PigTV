@@ -109,7 +109,7 @@ const provider = http.createServer((req, res) => {
     replaceExport(routing, 'plan', async () => ({ candidates: (mode.aDead ? [B] : [A, B]).filter(c => !routing.isQuarantined(c.providerId, c.channelKey)),
         primaryKey: 'ch', channelName: 'Test', primarySkipped: mode.aDead, providerCount: 2, backupsConfigured: true }));
     // Real directory/leases: the old hasFreeConnection stub was bypassed by tryReserveFree.
-    const db = require(sandbox + '/server/db');
+    const db = require(sandbox + '/server/db.mts');
     await db.sources.create({ type: 'm3u', name: 'ProvA', role: 'primary', url: 'http://a.invalid/list.m3u' });
     await db.sources.create({ type: 'm3u', name: 'ProvB', role: 'backup', url: 'http://b.invalid/list.m3u' });
     const strategy = require(sandbox + '/server/services/playbackStrategy.mts');

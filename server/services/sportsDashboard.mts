@@ -15,8 +15,8 @@ import * as requestPolicy from './espnRequestPolicy.mts';
 import * as cost from './sportCollectorCost.mts';
 import * as sportDemand from './sportDemand.mts'; // #272: the rule is shared with the event-list rebuild and the fixture refresh
 import * as sportPagePrefs from './sportPagePrefs.mts';
-import logoCache from './logoCache.js';
-import sqlite from '../db/sqlite.js';
+import * as logoCache from './logoCache.mts';
+import * as sqlite from '../db/sqlite.mts';
 import * as sportsDashboardResponse from './sportsDashboardResponse.mts';
 import * as fixtureWatch from './fixtureWatch.mts';
 import * as seasonStore from './seasonStore.mts';

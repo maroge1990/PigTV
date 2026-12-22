@@ -261,7 +261,7 @@ const SportView = (() => {
     }
 
     const label = (league, labels) => (labels && labels[league]) || league;
-    /** The catalogue's one-league sports (server/services/sportCatalog.js), until the catalogue itself is read. */
+    /** The catalogue's one-league sports (server/services/sportCatalog.mts), until the catalogue itself is read. */
     const ONE_LEAGUE = { 'American football': 'NFL', 'Ice hockey': 'NHL', Baseball: 'MLB', Combat: 'UFC', Netball: 'Super Netball' };
     /**
      * Mark (round 50): a sport whose catalogue has exactly one league is titled by that league's pill name everywhere in

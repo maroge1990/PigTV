@@ -8,8 +8,8 @@
  * provider keeps its category ids across syncs; a category that disappears
  * just stops matching, and matches again if it comes back).
  */
-import sqlite from '../db/sqlite.js';
-import libraryRev from './libraryRev.js';
+import * as sqlite from '../db/sqlite.mts';
+import * as libraryRev from './libraryRev.mts';
 import type { Db } from '../db/types.mts';
 const { getDb } = sqlite;
 const { bumpLibraryRev } = libraryRev;

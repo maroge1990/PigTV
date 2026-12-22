@@ -9,7 +9,7 @@ process.env.PIGTV_DB_BACKUPS='0';
 const load=p=>require(path.join(sandbox,'server',p));
 const fixtures=load('services/sportsFixtures.mts'),policy=load('services/espnRequestPolicy.mts'),prefs=load('services/sportPagePrefs.mts');
 const dashboard=load('services/sportsDashboard.mts'),{createStore}=load('services/sportsDashboardStore.mts');
-const db=load('db/sqlite').getDb(),memory=[];
+const db=load('db/sqlite.mts').getDb(),memory=[];
 const H=3600000,NOW=Date.parse('2026-10-29T01:00Z');
 afterEach(()=>{fixtures.stopBackgroundRefresh();policy.reset();});
 after(()=>{fixtures.stopBackgroundRefresh();db.close();memory.forEach(d=>d.close());fs.rmSync(sandbox,{recursive:true,force:true});});
@@ -56,11 +56,11 @@ test('L1: a hung worker job times out, is terminated, and queued/subsequent work
     }
     const module={exports:{}};
     const context={module,exports:module.exports,Buffer,Promise,
-        require:name=>name==='node:worker_threads'?{Worker:FakeWorker}:name==='../db/sqlite.js'?{databasePath:()=>'/unused'}:require(name),
+        require:name=>name==='node:worker_threads'?{Worker:FakeWorker}:name==='../db/sqlite.mts'?{databasePath:()=>'/unused'}:require(name),
         setTimeout:(fn,ms)=>{const key=++nextTimer;timers.set(key,{fn,ms});return {key,unref(){}};},clearTimeout:handle=>timers.delete(handle?.key)};
     // An ES module in TypeScript cannot run in vm: strip the types and write its imports and exports as CommonJS.
     const source=require('node:module').stripTypeScriptTypes(fs.readFileSync(path.join(sandbox,'server/services/sportsDashboardResponse.mts'),'utf8'))
-        .replace(/^import (\{[^}]*\}|\w+) from '([^']+)';/gm,"const $1 = require('$2');")
+        .replace(/^import (?:\* as )?(\{[^}]*\}|\w+) from '([^']+)';/gm,"const $1 = require('$2');")
         .replace(/import\.meta\.resolve\('([^']+)'\)/,"'file:///$1'")
         .replace(/^export const /gm,'const ')
         .replace(/^export \{[^}]*\};/m,'module.exports = { response: responseExport, close };');

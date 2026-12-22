@@ -10,8 +10,8 @@ const sandbox = serverSandbox('logo-mem');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
-const logo = load('services/logoCache');
+const sqlite = load('db/sqlite.mts');
+const logo = load('services/logoCache.mts');
 
 let c;
 before(() => {

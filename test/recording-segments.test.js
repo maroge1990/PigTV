@@ -34,9 +34,9 @@ function secondCopy(rel) {
     fs.copyFileSync(path.join(sandbox, 'server', rel), path.join(sandbox, 'server', copy));
     return load(copy);
 }
-const db = load('db');
-const sqlite = load('db/sqlite');
-const auth = load('auth');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
+const auth = load('auth.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const engine = load('services/recordingEngine.mts');
@@ -82,9 +82,9 @@ before(async () => {
     token = auth.generateToken(user);
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

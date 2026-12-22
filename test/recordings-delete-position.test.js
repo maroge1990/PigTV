@@ -12,9 +12,9 @@ const sandbox = serverSandbox('delpos');
 
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
-const auth = load('auth');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
+const auth = load('auth.mts');
 const { scheduled, recordings } = load('db/recordingsDb.mts');
 
 let server, base, tokenA, tokenB, deviceToken, dir;
@@ -38,11 +38,11 @@ before(async () => {
     tokenA = auth.generateToken(a);
     tokenB = auth.generateToken(b);
     // A paired Apple TV: a device token names the user who approved the pairing.
-    const deviceAuth = load('services/deviceAuth');
+    const deviceAuth = load('services/deviceAuth.mts');
     const pairing = deviceAuth.approvePairing(
         (() => { const c = 'TESTCODE'; sqlite.getDb().prepare('INSERT INTO pairing_codes (code, created_at, expires_at) VALUES (?, ?, ?)').run(c, Date.now(), Date.now() + 60000); return c; })(),
         a, { name: 'Living room', platform: 'tvos' });
-    deviceToken = require('jsonwebtoken').sign({ id: a.id, username: a.username, role: a.role, deviceId: pairing.deviceId }, load('authSecret'), { expiresIn: '1h' });
+    deviceToken = require('jsonwebtoken').sign({ id: a.id, username: a.username, role: a.role, deviceId: pairing.deviceId }, load('authSecret.mts').default, { expiresIn: '1h' });
 
     const app = express();
     app.use(express.json());

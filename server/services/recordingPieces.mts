@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import hlsPlaylist from './hlsPlaylist.js';
+import * as hlsPlaylist from './hlsPlaylist.mts';
 
 const { parseMediaPlaylist, renderMediaPlaylist } = hlsPlaylist;
 

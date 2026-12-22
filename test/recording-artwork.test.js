@@ -11,10 +11,10 @@ const sandbox = serverSandbox('artwork');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const engine = load('services/recordingEngine.mts');
-const { keyForUrl } = load('services/logoCache');
+const { keyForUrl } = load('services/logoCache.mts');
 const { programmeData } = load('services/syncService.mts').default;
 const { recordings, initSchema } = load('db/recordingsDb.mts');
 
@@ -72,10 +72,10 @@ test('a schedule takes its programme\'s image; the lists give /api/logo/<key>, n
 test('a schedule\'s channelLogo is one the server has listed, or none', async () => {
     process.env.JWT_SECRET ||= 'test-only-signing-key-not-used-outside-fixtures-12345';
     const express = require('express');
-    const { registerLogo } = load('services/logoCache');
+    const { registerLogo } = load('services/logoCache.mts');
     const LOGO = 'http://provider.invalid/logos/ff.png';
     const listed = registerLogo(LOGO);
-    const token = load('auth').generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
+    const token = load('auth.mts').generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
     const app = express();
     app.use(express.json());
     app.use('/api/recordings', load('routes/recordings.mts').default);

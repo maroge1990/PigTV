@@ -20,7 +20,7 @@
 const { getDb } = sqlite;
 import { canonicalLeague } from './sportsClassify.mts';
 import * as catalog from './sportCatalog.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import * as sportsEvents from './sportsEvents.mts';
 import type { Db } from '../db/types.mts';
 

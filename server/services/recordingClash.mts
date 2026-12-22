@@ -3,9 +3,9 @@
  * recordingEngine.mts (audit, Dec 2026): pure over the rows it is given, reading only each provider's pool and limit
  * (streamCoordinator) and whether recordings share an ingest. recordingEngine.mts uses it for its list, its holds and its starts.
  */
-import coordinator from './streamCoordinator.js';
+import * as coordinator from './streamCoordinator.mts';
 import type { Pool } from './streamCoordinator.mts';
-import ingest from './ingest.js';
+import * as ingest from './ingest.mts';
 import { recordingWindow } from './recordingWindow.mts';
 import type { Settings } from '../db.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';

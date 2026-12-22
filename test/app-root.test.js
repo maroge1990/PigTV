@@ -105,7 +105,7 @@ test('every root resolves to exactly the string it did before (recordings.work_d
     assert.equal(root.PUBLIC_DIR, path.join(server, '..', 'public'));                                 // index.js
     assert.equal(require('../server/services/recordingSegments.mts').workRoot(), root.RECORDINGS_WORK_DIR);
     assert.equal(require('../server/services/recordingThumbs.mts').root(), root.RECORDING_THUMBS_DIR);
-    assert.equal(require('../server/db/sqlite').databasePath(), root.DB_FILE);
+    assert.equal(require('../server/db/sqlite.mts').databasePath(), root.DB_FILE);
 });
 
 test('the database stays at data/content.db when db/sqlite.mts moves', () => {

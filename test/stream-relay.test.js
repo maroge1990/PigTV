@@ -30,7 +30,7 @@ after(async () => {
     replaceExports(sessions, { getAllSessions: real.getAll, removeSession: real.remove, getSession: real.get });
     replaceExports(routing, { plan: real.plan, noteFailure: real.noteFailure, watchSession: real.watch });
     replaceExport(strategy, 'resolve', real.resolve);
-    try { load('db/sqlite').getDb().close(); } catch { /* never opened */ }
+    try { load('db/sqlite.mts').getDb().close(); } catch { /* never opened */ }
     removeSandbox(sandbox);
 });
 
@@ -1068,7 +1068,7 @@ test('#4: when the ordinary path after a failed renewal finds nothing either, th
 // ---- 0924 (D-81): renewal on by default ------------------------------------------------------------------------------
 
 test('0924: renewal is on by default: a relay play on the default settings opts into renewal; an explicit off does not', async () => {
-    const defaults = load('db').getDefaultSettings();
+    const defaults = load('db.mts').getDefaultSettings();
     assert.equal(defaults.ingestReconnectRenewal, true);
     assert.match(fs.readFileSync(path.join(sandbox, 'server/db.mts'), 'utf8'), /ingestReconnectRenewal: true,/);
     for (const [settings, on] of [[{ ...defaults, relayEnabled: true }, true], [{ ...defaults, relayEnabled: true, ingestReconnectRenewal: false }, false]]) {
@@ -1086,7 +1086,7 @@ test('0924: renewal is on by default: a relay play on the default settings opts 
 // is not started, the other viewer is never stopped, and the play goes on to the ordinary recovery (renewal-failed).
 function atLimitPlay({ register, extraSetup = null }) {
     coordinator._leases.clear();
-    const settings = { ...load('db').getDefaultSettings(), relayEnabled: true, maxProviderStreams: 1 };
+    const settings = { ...load('db.mts').getDefaultSettings(), relayEnabled: true, maxProviderStreams: 1 };
     const src = ingestMod.sourceFor(A, settings);
     const live = { id: `feed-${++feedSeq}`, key: src.key, pool: src.pool, url: src.url, state: 'live', providerId: 1, startedAt: Date.now(), lastByteAt: Date.now(),
         reconnectedAt: Date.now() - 10000, waiters: 0, closed: false, subs: new Set(),
@@ -1572,7 +1572,7 @@ async function failedRenewal({ owner = 'user:1', candidates = [A], onRenewalStar
 
 test('#371 (Codex, 0912): a failed renewal\'s fresh try does not replace an older tab of the login on another provider', async () => {
     coordinator._leases.clear();
-    const db = load('db');
+    const db = load('db.mts');
     const made = [await db.sources.create({ type: 'm3u', name: 'P', role: 'primary', url: 'http://p.invalid/l.m3u' }),
         await db.sources.create({ type: 'm3u', name: 'Q', role: 'backup', url: 'http://q.invalid/l.m3u' })];
     const plan = routing.plan, peek = sessions.peekSession, resolve = strategy.resolve;
@@ -1688,7 +1688,7 @@ test('#371 (Codex, 0913): a recovery never reclaims the lease of another known t
 
 test('#371 (Codex, 0913): a tab probing when the renewal began, bound since on another provider, is not replaced by the recovery', async () => {
     coordinator._leases.clear();
-    const db = load('db');
+    const db = load('db.mts');
     const made = [await db.sources.create({ type: 'm3u', name: 'P', role: 'primary', url: 'http://p.invalid/l.m3u' }),
         await db.sources.create({ type: 'm3u', name: 'Q', role: 'backup', url: 'http://q.invalid/l.m3u' })];
     try {

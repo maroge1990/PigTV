@@ -72,7 +72,7 @@
  */
 
 import * as transcodeSession from './transcodeSession.mts';
-import recordingWindowModule from './recordingWindow.js';
+import * as recordingWindowModule from './recordingWindow.mts';
 import * as sqlite from '../db/sqlite.mts';
 import * as db from '../db.mts';
 import { accountKeyFor } from './accountKey.mts';

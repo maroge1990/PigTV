@@ -10,7 +10,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 process.env.PIGTV_DB_BACKUPS = '0';
 const sandbox = serverSandbox('fixture-watch');
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db'), sqlite = load('db/sqlite');
+const db = load('db.mts'), sqlite = load('db/sqlite.mts');
 const notify = load('services/notify.mts');
 const watch = load('services/fixtureWatch.mts');
 load('db/recordingsDb.mts').initSchema();

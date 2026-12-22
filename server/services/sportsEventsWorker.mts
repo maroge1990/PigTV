@@ -22,8 +22,8 @@
 import { parentPort } from 'worker_threads';
 import * as sportsEvents from './sportsEvents.mts';
 import * as sportCategories from './sportCategories.mts';
-import epgMapping from './epgMapping.js';
-import channelHealth from './channelHealth.js';
+import * as epgMapping from './epgMapping.mts';
+import * as channelHealth from './channelHealth.mts';
 import type { WorkerRequest } from './sportsEvents.mts';
 
 const PART = 250; // channels or events per message: a few ms to receive

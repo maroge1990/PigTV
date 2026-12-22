@@ -13,10 +13,10 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // has no app_client column and GET /api/devices has no `app`.
 const sandbox = serverSandbox('device-client');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
-const db = require(path.join(sandbox, 'server/db'));
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
-const auth = require(path.join(sandbox, 'server/auth'));
-const devices = require(path.join(sandbox, 'server/services/deviceAuth'));
+const db = require(path.join(sandbox, 'server/db.mts'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
+const auth = require(path.join(sandbox, 'server/auth.mts'));
+const devices = require(path.join(sandbox, 'server/services/deviceAuth.mts'));
 const { loadUi } = require('./helpers/webUi');
 const { SETTINGS_FILES, settingsSource, newSettingsPage } = require('./helpers/settingsPage');
 
@@ -27,7 +27,7 @@ before(async () => {
     owner = await db.users.create({ username: 'owner', role: 'admin' });
     const app = express();
     app.use(express.json());
-    app.use('/api/devices', require(path.join(sandbox, 'server/routes/devices')));
+    app.use('/api/devices', require(path.join(sandbox, 'server/routes/devices.mts')).default);
     app.get('/api/stream', auth.streamAuth, (req, res) => res.json({ ok: true }));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

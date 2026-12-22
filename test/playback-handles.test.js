@@ -20,7 +20,7 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const load = p => require(path.join(sandbox, 'server', p));
 const strategy = load('services/playbackStrategy.mts');
 const recordingEngine = load('services/recordingEngine.mts');
-const db = load('db');
+const db = load('db.mts');
 replaceExport(recordingEngine, 'listActive', () => []);
 load('services/streamCoordinator.mts').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
@@ -46,11 +46,11 @@ before(async () => {
     const owner = await db.users.create({ username: 'owner', role: 'admin' });
     token = jwt.sign({ id: owner.id, username: 'owner', role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '1h' });
     source = await db.sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
-    load('db/sqlite').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
+    load('db/sqlite.mts').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
         VALUES (?, ?, 'pos_1', 'live', 'One', 'Sport', 1, 'sOne', ?)`).run(`${source.id}:pos_1`, source.id, STREAM);
     const app = express();
     app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/playback', load('routes/playback.mts').default);
     app.use('/api/proxy', load('routes/proxy.mts').default);
     server = app.listen(0, '127.0.0.1');

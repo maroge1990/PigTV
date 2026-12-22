@@ -35,26 +35,26 @@
  * request" below.
  */
 const { qualityLabel, qualityRank } = channelQuality;
-import channelMeasurements from './channelMeasurements.js';
+import * as channelMeasurements from './channelMeasurements.mts';
 import crypto from 'crypto';
 import path from 'path';
 import { Worker } from 'worker_threads';
 import { monitorEventLoopDelay } from 'perf_hooks';
 import { NUMBER_JOIN, VISIBLE_SQL, CHANNEL_KEY_SQL, disabledProviders } from './channelNumbers.mts';
-import channelHealth from './channelHealth.js';
-import epgMapping from './epgMapping.js';
+import * as channelHealth from './channelHealth.mts';
+import * as epgMapping from './epgMapping.mts';
 import * as sportCategories from './sportCategories.mts';
 import { OVERRUN_MAX, overrunEnd } from './sportOverrun.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
 import * as sportDemand from './sportDemand.mts';
-import channelQuality from './channelQuality.js';
-import sqlite from '../db/sqlite.js';
-import libraryRev from './libraryRev.js';
+import * as channelQuality from './channelQuality.mts';
+import * as sqlite from '../db/sqlite.mts';
+import * as libraryRev from './libraryRev.mts';
 import * as sportPagePrefs from './sportPagePrefs.mts';
 import * as eventChannels from './eventChannels.mts';
-import epgLogoFallback from './epgLogoFallback.js';
-import logoCache from './logoCache.js';
+import * as epgLogoFallback from './epgLogoFallback.mts';
+import * as logoCache from './logoCache.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as sportIndividual from './sportIndividual.mts';
 import zlib from 'zlib';

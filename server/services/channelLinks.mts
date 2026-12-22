@@ -32,10 +32,10 @@
  */
 import * as dbApi from '../db.mts';
 import * as sqlite from '../db/sqlite.mts';
-import channelQuality from './channelQuality.js';
-import epgMapping from './epgMapping.js';
-import libraryRev from './libraryRev.js';
-import rawChannels from './rawChannels.js';
+import * as channelQuality from './channelQuality.mts';
+import * as epgMapping from './epgMapping.mts';
+import * as libraryRev from './libraryRev.mts';
+import * as rawChannels from './rawChannels.mts';
 import { LISTED_SQL, NUMBER_JOIN, assignChannelNumbers } from './channelNumbers.mts';
 import type { Db, Flag } from '../db/types.mts';
 

@@ -25,7 +25,7 @@ fs.mkdirSync(path.join(sandbox, 'data'));
 }
 
 const load = p => require(path.join(sandbox, 'server', p));
-const { getDb } = load('db/sqlite');
+const { getDb } = load('db/sqlite.mts');
 const epgParser = load('services/epgParser.mts');
 const sync = load('services/syncService.mts').default;
 // #237: the sync downloads the feed first (feedCheck), then parses the file; both stand in here (sync._fetchFeed).

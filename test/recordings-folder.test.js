@@ -128,7 +128,7 @@ test('validateRecordingsPathSetting: refused on a tiny filesystem, existing or n
 
 test('getRecordingsRoot only creates the final segment, never a whole missing tree (0157)', async () => {
     const engine = load('services/recordingEngine.mts');
-    const db = load('db');
+    const db = load('db.mts');
 
     const parentMissing = path.join(scratch, 'unmounted-share', 'recordings');
     await db.settings.update({ recordingsPath: parentMissing });
@@ -145,7 +145,7 @@ test('getRecordingsRoot only creates the final segment, never a whole missing tr
 
 test('getRecordingsRoot never creates the folder inside a disconnected share, and a minimum of 0 still refuses it (0160)', () => withTinyFilesystem(async () => {
     const engine = load('services/recordingEngine.mts');
-    const db = load('db');
+    const db = load('db.mts');
     const target = path.join(tinyRoot, 'SERVER01_Video', 'Recordings');
     await db.settings.update({ recordingsPath: target });
     await assert.rejects(() => engine.getRecordingsRoot(), /isn't reachable/);
@@ -161,7 +161,7 @@ test('getRecordingsRoot never creates the folder inside a disconnected share, an
 
 test('the recordings-folder health check logs a warning only when the state changes, and once on recovery', async () => {
     const engine = load('services/recordingEngine.mts');
-    const db = load('db');
+    const db = load('db.mts');
     const lines = [];
     const realWarn = console.warn;
     const realLog = console.log;
@@ -196,14 +196,14 @@ test('the recordings-folder health check logs a warning only when the state chan
 // ---- settings route validation (B.5) ---------------------------------------
 
 test('PUT /api/settings refuses an unusable recordingsPath with 400 and a plain message; a good one saves', async () => {
-    const auth = load('auth');
-    const db = load('db');
+    const auth = load('auth.mts');
+    const db = load('db.mts');
     const admin = await db.users.create({ username: 'settings-admin', role: 'admin' });
     const token = auth.generateToken(admin);
 
     const app = express();
     app.use(express.json());
-    app.use('/api/settings', load('routes/settings'));
+    app.use('/api/settings', load('routes/settings.mts').default);
     const server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}`;

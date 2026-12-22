@@ -13,7 +13,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.env.PIGTV_DB_BACKUPS = '0';
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const auth = load('auth'), db = load('db'), sqlite = load('db/sqlite');
+const auth = load('auth.mts'), db = load('db.mts'), sqlite = load('db/sqlite.mts');
 let server, base, token;
 
 before(async () => {

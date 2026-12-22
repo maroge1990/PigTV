@@ -1,10 +1,10 @@
-import recordingWindowModule from './recordingWindow.js';
+import * as recordingWindowModule from './recordingWindow.mts';
 import * as sportFront from './sportFront.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as sportFrontBanners from './sportFrontBanners.mts';
-import recordingsDb from '../db/recordingsDb.js';
+import * as recordingsDb from '../db/recordingsDb.mts';
 import type { Db } from '../db/types.mts';
 /**
  * #377 (Codex round 7, on main): the DVR's side of a game's watch state, ONE reading for the sport pages

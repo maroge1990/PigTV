@@ -13,9 +13,9 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const auth = load('auth');
-const db = load('db');
-const sqlite = load('db/sqlite');
+const auth = load('auth.mts');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 
 let server, base, admin, adminToken;
 
@@ -23,8 +23,8 @@ before(async () => {
     admin = await db.users.create({ username: 'admin', role: 'admin', passwordHash: await auth.hashPassword('admin-pass') });
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
-    app.use('/api/devices', load('routes/devices'));
+    app.use('/api/auth', load('routes/auth.mts').default);
+    app.use('/api/devices', load('routes/devices.mts').default);
     app.get('/media', auth.streamAuth, (req, res) => res.json({ ok: true }));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

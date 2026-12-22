@@ -352,7 +352,7 @@ class SyncService {
             this._guideAlerted.add(source.id);
             const hours = Math.max(0, Math.round((reach.get(source.id)! - now) / 3600e3));
             try {
-                lazyRequire('./notify').send('guide-stale', { key: `guide-stale:${source.id}`, title: 'PigTV guide running out',
+                lazyRequire('./notify.mts').send('guide-stale', { key: `guide-stale:${source.id}`, title: 'PigTV guide running out',
                     message: `${source.name}'s guide covers only ${hours} hours ahead. Sport pages and recording rules see less until it syncs.` });
             } catch (e) { /* best-effort */ }
         }
@@ -610,7 +610,7 @@ class SyncService {
             // 0168: the provider's account (expiry, connections) is re-read after a good sync,
             // in the background: it never slows or fails the sync.
             if (source.type !== 'epg') {
-                try { lazyRequire('./providerAccounts').refresh(sourceId).catch(() => {}); } catch (e) { /* best-effort */ }
+                try { lazyRequire('./providerAccounts.mts').refresh(sourceId).catch(() => {}); } catch (e) { /* best-effort */ }
             }
             console.log(`[Sync] Completed sync for source ${source.name}`);
 
@@ -761,7 +761,7 @@ class SyncService {
         const removed = await this.purgeEpgRows(sourceId, '<>', -1);
         db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
         console.log(`[Sync] Removed ${removed} guide programmes of source ${sourceId}`);
-        try { lazyRequire('./sportsEvents').scheduleRebuild(); } catch (e) { /* best-effort */ }
+        try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
     }
 
     /**
@@ -863,7 +863,7 @@ class SyncService {
                 }
             }
             if (credentialsLine) {
-                try { lazyRequire('./providerAccounts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
+                try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
             }
             // 0183: the playlist (an EPGenius M3U is a curated cut) is not all the provider has.
             // With the login the playlist names, the provider's whole list is read too, and the
@@ -920,7 +920,7 @@ class SyncService {
      * there is no login or the provider could not be read (then the playlist alone is used).
      */
     async addUnlistedChannels(source: Source, rows: any[]) {
-        const accounts = lazyRequire('./providerAccounts');
+        const accounts = lazyRequire('./providerAccounts.mts');
         const login = accounts.deriveLogin(source) || rows.map((r: any) => accounts.loginFromStreamUrl(r.urlData)).find(Boolean);
         if (!login) return null;
         try {
@@ -1307,17 +1307,17 @@ class SyncService {
             // other things), which just moved - rebuild it now in the background
             // rather than leaving the first request after this sync to pay for a
             // synchronous build inline.
-            try { lazyRequire('./sportsEvents').scheduleRebuild(); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
             // #57: the programme search index follows the guide that just landed (built in the background, swapped whole).
             try { programmeSearch.scheduleRebuild(); } catch (e) { /* best-effort */ }
             // R4: a recording's end follows the guide that just landed.
-            try { lazyRequire('./recordingEngine').followGuide(); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./recordingEngine.mts').followGuide(); } catch (e) { /* best-effort */ }
             // R5: recording rules act on the guide that just landed.
-            try { lazyRequire('./recordingRules').evaluate().catch(() => {}); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./recordingRules.mts').evaluate().catch(() => {}); } catch (e) { /* best-effort */ }
             // 0161: an EPG sync landing is also one of the three fixture-refresh triggers
             // (services/sportsFixtures.js) - a newly-synced guide may sport-recognise a league
             // for the first time, and its fixtures should not wait up to 30 minutes for it.
-            try { lazyRequire('./sportsFixtures').scheduleRefresh(); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./sportsFixtures.mts').scheduleRefresh(); } catch (e) { /* best-effort */ }
         } catch (err) {
             // The live guide was never touched; just discard the half-loaded one.
             await this.purgeEpgRows(sourceId, '=', newGen).catch(e =>
@@ -1497,7 +1497,7 @@ class SyncService {
             pending.length = 0;
 
             if (credentialsLine) {
-                try { lazyRequire('./providerAccounts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
+                try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
             }
             importFilters.recordSkipped(source.id, excluded, skipped);
 

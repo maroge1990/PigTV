@@ -19,11 +19,11 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
-const engine = load('services/recordingEngine');
+const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const ingest = load('services/ingest.mts');
 const relay = load('services/streamRelay.mts');
@@ -35,7 +35,7 @@ const originalTuning = { ...ingest.tuning };
 const originalRelayTuning = { ...relay.tuning };
 const responses = new Map();
 const { probeCache } = load('services/streamProbe.mts');
-const { scheduled, recordings } = load('db/recordingsDb');
+const { scheduled, recordings } = load('db/recordingsDb.mts');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(cond, label, ms = 10000) {

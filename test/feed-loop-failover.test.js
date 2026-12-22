@@ -21,7 +21,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
+const db = load('db.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const ingest = load('services/ingest.mts');
@@ -149,7 +149,7 @@ afterEach(async () => {
 after(() => {
     replaceExport(routing, 'plan', realPlan);
     provider?.closeAllConnections?.(); provider?.close();
-    try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
+    try { load('db/sqlite.mts').getDb().close(); } catch { /* closed */ }
     removeSandbox(sandbox);
 });
 
@@ -416,8 +416,8 @@ test('a start that fails on a feed just found repeating is held against the chan
 // Opus #324: plan() falls back to the primary even when that provider is down or expired, and otherFeedFor took it.
 for (const [label, setUp, undo] of [
     ['down', () => routing._breakers.set(B.id, { state: 'down', until: Date.now() + 600000, cooldownMs: 600000, failures: [] }), () => routing._breakers.delete(B.id)],
-    ['expired', () => load('db/sqlite').getDb().prepare('INSERT OR REPLACE INTO provider_accounts (source_id, exp_date, ok) VALUES (?, ?, 1)').run(B.id, Date.now() - 86400000),
-        () => load('db/sqlite').getDb().prepare('DELETE FROM provider_accounts WHERE source_id = ?').run(B.id)]
+    ['expired', () => load('db/sqlite.mts').getDb().prepare('INSERT OR REPLACE INTO provider_accounts (source_id, exp_date, ok) VALUES (?, ?, 1)').run(B.id, Date.now() - 86400000),
+        () => load('db/sqlite.mts').getDb().prepare('DELETE FROM provider_accounts WHERE source_id = ?').run(B.id)]
 ]) test(`a provider that is ${label} is not somewhere to go, even when the plan lists it`, { skip }, async () => {
     gate = Promise.resolve();
     setUp();

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Database = require('better-sqlite3');
-const dbBackup = require('../server/services/dbBackup');
+const dbBackup = require('../server/services/dbBackup.mts');
 
 // R12 (Plan B1): the server copies content.db before a new build's migrations and once a day,
 // through the same service scripts/backup-db.js uses. On 0212 none of this existed: the only

@@ -24,7 +24,7 @@ replaceExport(streamProbe, 'probeStream', async () => { probeCalls++; return JSO
 
 const strategy = load('services/playbackStrategy.mts');
 const transcodeSession = load('services/transcodeSession.mts');
-const { getDb } = load('db/sqlite');
+const { getDb } = load('db/sqlite.mts');
 
 after(() => {
     removeSandbox(sandbox);

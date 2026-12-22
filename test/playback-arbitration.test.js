@@ -17,7 +17,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox); // transcode-cache lands in the sandbox, not the repo
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy.mts');
@@ -61,8 +61,8 @@ const stillRegistered = s => transcodeSession.getAllSessions().some(x => x.id ==
 
 before(async () => {
     // Stream auth (R01) looks the token's user up, and these tokens name user id 1.
-    await load('db').users.create({ username: 'owner', role: 'admin' });
-    source = await load('db').sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
+    await load('db.mts').users.create({ username: 'owner', role: 'admin' });
+    source = await load('db.mts').sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
     sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
         VALUES (?, ?, 'pos_9', 'live', 'Nine', 'Sport', 1, 'sNine', 'http://provider.invalid/live/9.ts')`).run(`${source.id}:pos_9`, source.id);
     const app = express();
@@ -129,7 +129,7 @@ test('an abandoned stream is reclaimed without troubling anyone', async () => {
 });
 
 test('nothing is stopped while the provider has a free connection', async () => {
-    const settings = load('db');
+    const settings = load('db.mts');
     const original = await settings.settings.get();
     await settings.settings.update({ maxProviderStreams: 2 });
     try {

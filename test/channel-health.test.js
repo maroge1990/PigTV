@@ -18,9 +18,9 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const { loadUi } = require('./helpers/webUi');
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const strategy = load('services/playbackStrategy.mts');
 const recordingEngine = load('services/recordingEngine.mts');
 replaceExport(recordingEngine, 'listActive', () => []);
@@ -71,11 +71,11 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/auth', load('routes/auth.mts').default); // configures the jwt strategy
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/playback', load('routes/playback.mts').default);
-    app.use('/api/status', load('routes/status'));
+    app.use('/api/status', load('routes/status.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -209,7 +209,7 @@ test('the status document lists the least reliable channels with attempts, failu
     insertAttempt('s1002', { ok: false, name: 'Bravo' });
     insertAttempt('s1003', { ok: true, fps: 3, name: 'Charlie' }); // never failed: not listed
 
-    load('routes/status')._resetMemo(); // I-6: the Status page memoises leastReliable for 60 s
+    load('routes/status.mts').default._resetMemo(); // I-6: the Status page memoises leastReliable for 60 s
     const { status, body } = await call('GET', '/api/status');
     assert.equal(status, 200);
     assert.deepEqual(body.leastReliable, [
@@ -251,7 +251,7 @@ test('play-end stores watched time and stalls on the owner\'s last attempt, once
     } finally { replaceExport(strategy, 'resolve', real); }
     assert.deepEqual(attempts().map(r => [r.channel_key, r.ok, r.watched_sec, r.stalls]), [['s1003', 1, 1800, 4]]);
 
-    load('routes/status')._resetMemo(); // I-6: the Status page memoises leastReliable for 60 s
+    load('routes/status.mts').default._resetMemo(); // I-6: the Status page memoises leastReliable for 60 s
     const { body } = await call('GET', '/api/status');
     assert.deepEqual(body.leastReliable.map(c => [c.name, c.failures, c.stalls, c.watchedMin, c.stallsPerHour, c.health]),
         [['Charlie', 0, 4, 30, 8, 'flaky']], 'a channel that only stalls is listed');

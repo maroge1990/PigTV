@@ -32,7 +32,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import * as media from './recordingMedia.mts';
-import hlsPlaylist from './hlsPlaylist.js';
+import * as hlsPlaylist from './hlsPlaylist.mts';
 import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
 import * as shareFs from './shareFs.mts'; // #8
 import * as pieces from './recordingPieces.mts';
@@ -41,7 +41,7 @@ import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as owners from './recordingOwners.mts';
 import { owned, write } from './recordingOwners.mts'; // R4-D2, 0264: recordings being deleted
 import appRoot from '../appRoot.mts'; // stored in recordings.work_dir: must never move
-import streamProbe from './streamProbe.js';
+import * as streamProbe from './streamProbe.mts';
 import type { VideoRange } from './streamProbe.mts';
 import type { ShareError } from './shareFs.mts';
 import type { ChildProcess, ChildProcessWithoutNullStreams } from 'node:child_process';

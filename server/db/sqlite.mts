@@ -273,7 +273,7 @@ export function initSchema(): void {
 
     // Sources, settings and users (0135, roadmap S4.3a), formerly data/db.json.
     // Objects are kept as JSON so their shape stays exactly what db.json held;
-    // server/db.js owns them.
+    // server/db.mts owns them.
     // `username` is a column only for the lookup.
     db.exec(`
         CREATE TABLE IF NOT EXISTS app_sources (

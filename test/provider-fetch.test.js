@@ -11,7 +11,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('provider-fetch');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.PIGTV_DB_BACKUPS = '0';
-const db = load('db');
+const db = load('db.mts');
 const m3u = load('services/m3uParser.mts');
 const epg = load('services/epgParser.mts');
 const xtream = load('services/xtreamApi.mts');
@@ -54,7 +54,7 @@ before(async () => { server.listen(0, '127.0.0.1'); await once(server, 'listenin
 after(async () => {
     for (const t of trickles) clearInterval(t);
     server.closeAllConnections(); await new Promise(r => server.close(r));
-    try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
+    try { load('db/sqlite.mts').getDb().close(); } catch { /* closed */ }
     removeSandbox(sandbox);
 });
 

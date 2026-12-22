@@ -32,7 +32,7 @@ import * as sportPageF1 from './sportPageF1.mts';
 import * as sportPagePrefs from './sportPagePrefs.mts';
 import * as sportFront from './sportFront.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
-import logoCache from './logoCache.js';
+import * as logoCache from './logoCache.mts';
 import type { Card, FollowMatch, FrontArgs, Prefs } from './sportFront.mts';
 import type { ScheduleAnswer } from './sportFrontBanners.mts';
 import type { Build, CacheEntry } from './sportPageCache.mts';

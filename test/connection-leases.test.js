@@ -16,8 +16,8 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
-const db = load('db');
+const sqlite = load('db/sqlite.mts');
+const db = load('db.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy.mts');

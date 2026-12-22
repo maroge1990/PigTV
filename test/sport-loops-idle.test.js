@@ -15,7 +15,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const sportsEvents = load('services/sportsEvents.mts');
 sportsEvents._buildInline(true);
 const fixtures = load('services/sportsFixtures.mts');
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const { initSchema } = load('db/recordingsDb.mts');
 const rules = load('services/recordingRules.mts');
 const sportDemand = (() => { try { return load('services/sportDemand.mts'); } catch { return null; } })();

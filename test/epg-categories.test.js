@@ -40,9 +40,9 @@ fs.mkdirSync(path.join(sandbox, 'data'));
 
 const load = p => require(path.join(sandbox, 'server', p));
 const { loadUi } = require('./helpers/webUi');
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 
 let server, base, adminToken, viewerToken, epgSource, xtreamSource;
