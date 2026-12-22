@@ -1295,7 +1295,11 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                         // an airing another active schedule of its game overlaps (it stays where it is, still this rule's)
                         const game = existing.sport_game_id || c.gameId || null;
                         const taken = game ? scheduledDb.findActiveByGame(game, c.start, c.end, existing.id) : null;
-                        if (taken) {
+                        // nor onto its channel's slot booked for another game (Codex on 4.4.0, round 3)
+                        const slot = scheduledDb.findByProgram(existing.source_id, String(existing.channel_item_id), c.start, existing.channel_stable_id), its = slot && slot.id !== existing.id ? scheduledDb.gameOf(slot) : null;
+                        if (its && its !== (game || c.fixture?.id)) {
+                            console.log(`[Rules] Rule #${rule.id}: "${c.title}" moved in the guide onto a slot booked for another game (#${slot!.id}); schedule #${existing.id} stays`);
+                        } else if (taken) {
                             console.log(`[Rules] Rule #${rule.id}: "${c.title}" moved in the guide onto an airing schedule #${taken.id} records; schedule #${existing.id} stays`);
                         } else {
                             // the new programme's own guide slot: an end the guide moved for the old one does not go with it
@@ -1333,7 +1337,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                         sourceId: c.sourceId, channelItemId: c.channelId, channelName: c.channelName, channelLogo: c.channelLogo,
                         title: c.title, description: c.description, programStart: c.start, programEnd: c.end,
                         preBufferMin: rule.pre_buffer_min ?? undefined, postBufferMin: rule.post_buffer_min ?? undefined,
-                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, guard: () => eligible(c), ruleId: rule.id,
+                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, fixtureId: c.fixture?.id ?? null, guard: () => eligible(c), ruleId: rule.id,
                         ...(replaces?.has(c) ? { replaces: replaces.get(c)!, listedAs: c.stableId } : {}) // its new channel must still be there
                     });
                     if (schedule.refused) continue;

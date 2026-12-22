@@ -513,6 +513,27 @@ test('a game that changes channel onto a slot booked for another game, or a chan
     assert.deepEqual(booked(r.id).map(s => [s.channel_item_id, s.sport_game_id]), [['pos_2', AFL]], 'free again: moved');
 });
 
+// Codex on 4.4.0, round 3 (H6): whose a slot is goes by the game a Test's day is booked for too, and for a booking that only moves in time
+test('a slot booked for a day of a Test is not given to another game; nor is one a booking would move onto', async () => {
+    const test = 'espn:cricket/1:9', d = sqlite.getDb();
+    fixture(test, T, 'Australia', 'New Zealand', { league: 'Cricket', format: 'test' });
+    fixture(AFL, T, 'Collingwood', 'Carlton');
+    const cricket = every('Cricket'), afl = every();
+    events = [listing('Cricket: Australia v New Zealand', T, { league: 'Cricket', channel: 'two' }), listing('AFL: Collingwood v Carlton', T)];
+    await rules.evaluate({ now: NOW });
+    const day = booked(cricket.id)[0], [match] = booked(afl.id);
+    assert.equal(day.sport_game_id, null);
+    events = [events[0], listing('AFL: Collingwood v Carlton', T, { channel: 'two' })];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual([booked(cricket.id).map(s => s.id), booked(afl.id).map(s => [s.id, s.channel_item_id])], [[day.id], [[match.id, 'pos_1']]], 'another channel');
+    // in time, on its own channel: the Test's day is there
+    d.prepare("UPDATE scheduled_recordings SET channel_item_id = 'pos_1', channel_stable_id = 'one', program_start = ?, program_end = ? WHERE id = ?").run(T + H, T + 4 * H, day.id);
+    events = [listing('Cricket: Australia v New Zealand', T + H, { league: 'Cricket' }), listing('AFL: Collingwood v Carlton', T + H)];
+    fixture(AFL, T + H, 'Collingwood', 'Carlton');
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual([booked(cricket.id).map(s => s.program_start), booked(afl.id).map(s => s.program_start)], [[T + H], [T]], 'another time');
+});
+
 test('a replay that runs on into the second game of a day does not take it from the listing that starts with it', async () => {
     const mlb = (title, start, channel = 'one') => listing(title, start, { league: 'MLB', channel });
     const at = async (...list) => { const r = every('MLB'); events = [mlb('MLB: Yankees v Red Sox', T), ...list]; await rules.evaluate({ now: NOW }); const out = booked(r.id).map(s => [s.program_start - T, s.sport_game_id]);

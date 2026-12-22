@@ -69,6 +69,8 @@ export interface ProgramAsk {
     exclude?: Set<number> | null; gameId?: string | null | undefined; guard?: (() => boolean) | null; ruleId?: number | null; listedAs?: string | null; guideId?: string | null;
     /** A rule's own pending booking of this game, on the channel the guide showed before: this one takes its place. */
     replaces?: number | null;
+    /** The official game this is for when it is not linked to one (`gameId`): a Test's day. */
+    fixtureId?: string | null;
 }
 /** A schedule made or found for an ask: `reused` and `alreadyScheduled` were there already; `refused` alone is a rule's no longer eligible. */
 export type MadeSchedule = (ScheduledRow & { reused?: true; alreadyScheduled?: true; refused?: never }) | { refused: true };
@@ -180,7 +182,7 @@ class SlotTaken extends Error {}
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
-    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null, replaces = null
+    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null, replaces = null, fixtureId = null
 }: ProgramAsk): Promise<MadeSchedule> {
     if (!sourceId || !channelItemId) throw new Error('sourceId and channelItemId are required');
     // Store the bare item_id, not the client's composite m3u_<source>_<item>
@@ -225,7 +227,9 @@ async function scheduleFromProgram({
         const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart, stableId);
         // Codex on 4.4.0 (round 2, high): the slot is another game's: a rule neither counts it as this game's booking nor gives
         // up the one it has. Thrown, so nothing of this transaction stays
-        if (existing && ruleId !== null && validGameId(gameId) && existing.sport_game_id && existing.sport_game_id !== gameId) throw new SlotTaken();
+        // (round 3: also one booked for a Test's day, whose game is in schedule_fixture alone, and one asked for by such a day: `fixtureId`)
+        const wanted = validGameId(gameId) ? gameId : fixtureId, its = existing && ruleId !== null && wanted ? scheduledDb.gameOf(existing) : null;
+        if (its && its !== wanted) throw new SlotTaken();
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
         if (existing && !(exclude && exclude.has(existing.id))) return reused(linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it

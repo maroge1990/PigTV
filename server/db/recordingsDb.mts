@@ -447,6 +447,11 @@ const scheduled = {
         `).get(Number(sourceId), nowMs)!.n;
     },
 
+    /** The official game a schedule is booked for: linked to it, or (a Test's day: a rule's) noted beside it. */
+    gameOf(schedule: Pick<ScheduledRow, 'id' | 'sport_game_id'>): string | null {
+        return schedule.sport_game_id || getDb().prepare<[number], { game_id: string }>('SELECT game_id FROM schedule_fixture WHERE schedule_id = ?').get(schedule.id)?.game_id || null;
+    },
+
     /** Schedule id -> the sport game it records (#345), for the schedules that have one. */
     gameIds(): Map<number, string> {
         const db = getDb();
