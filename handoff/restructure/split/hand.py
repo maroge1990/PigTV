@@ -11,3 +11,5 @@ FILE.update({'BrowseStores':'PigState','SportFollowSettingsModel':'PigState'})
 ITEM.update({('StreamInfo','PlaybackModel'):'PlayerUI',('PagePlaceholders','GuideGridPlaceholder'):'GuideUI',('PagePlaceholders','RecordingsPlaceholder'):'RecordingsUI',
 ('PlayerTVModel','PlayerQualityList'):'PlayerUI',('LibrarySearch','LibrarySearchFollow'):'SearchUI',('ChannelQuality','PhoneChannelTap'):'SportCore',('ChannelQuality','ChannelGrouping'):'SportCore'})
 CUTS.clear(); CUTS|={('SportHomePage','View'),('AppModel','LibraryView')}
+del FILE['SportFollowSettingsModel']
+for n in('AppPresenter','AppPresentation','BackgroundWork','PendingUntil'): ITEM[('AppPresenter',n)]='PigBase'
