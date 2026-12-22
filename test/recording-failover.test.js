@@ -749,7 +749,15 @@ test('#527: a recording running on a third provider can go back to it after the 
             for (const [t, r] of [['playlist_items', listed], ['backup_channels', other]]) d.prepare(`INSERT INTO ${t} (${Object.keys(r).join(', ')}) VALUES (${Object.keys(r).map(() => '?').join(', ')})`).run(...Object.values(r));
         }
         const urls = async (...ran) => (await engine._routeFor(scheduled.getById(s.id), ran)).candidates.map(x => x.url);
-        assert.ok((await urls({ ...c, providerId: A.id, via: 'sibling', url: url.A(102), channelKey: '102' })).includes(url.A(102)), 'another copy on the booked provider');
+        d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+            SELECT 'sibling-102', source_id, 'pos_102', type, name, category_id, 0, 102, 's102', ? FROM playlist_items WHERE stable_id = 's101'`).run(url.A(102));
+        const other2 = { ...c, providerId: A.id, via: 'sibling', url: url.A(102), channelKey: 's102' };
+        assert.ok((await urls(other2)).includes(url.A(102)), 'another copy on the booked provider');
+        const said = d.prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at) VALUES (?, 's101', ?, 's102', 'exact', 'rejected', 1, 100, 1)`).run(A.id, A.id);
+        assert.ok(!(await urls(other2)).includes(url.A(102)), 'unless it was said to be the wrong channel');
+        d.prepare('DELETE FROM channel_links WHERE rowid = ?').run(said.lastInsertRowid);
+        d.prepare("DELETE FROM playlist_items WHERE id = 'sibling-102'").run();
+        assert.ok(!(await urls({ ...c, channelKey: '7999', url: 'http://old-address.invalid/1.ts' })).includes('http://old-address.invalid/1.ts'), 'nor a channel its provider no longer lists');
         assert.ok((await urls({ ...c, via: 'primary', role: 'primary', channelKey: 's7001', url: 'http://old-address.invalid/1.ts' })).includes(url.C(7001)), 'one that was the main provider meanwhile');
         assert.ok((await urls({ ...c, via: 'primary', role: 'primary', channelKey: null })).includes(url.C(7001)), 'also when only its address is known');
         await db.sources.update(C.id, { enabled: false });

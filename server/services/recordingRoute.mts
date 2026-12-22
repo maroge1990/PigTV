@@ -30,6 +30,7 @@ export interface Router {
     channelRow(sourceId: number, channelId: string | null, stableId: string | null): { item_id: string } | null | undefined;
     lists(sourceId: number, stableId: string): boolean;
     backupUrl(source: { type?: string }, streamId: string): string | null;
+    siblingUrl(source: { type?: string }, identity: string): string | null;
     streamUrlFor(ask: { sourceId: number; channelId: string; stableId: string | null; buildUnlistedXtream: boolean }): Promise<string>;
     plan(sourceId: number, channelId: string, now: number, opts: { keepTrying: boolean }): Promise<Plan>;
     lastFailedAt(candidate: Candidate, now: number): number;
@@ -159,10 +160,11 @@ async function stillAWay(before: Candidate[], channels: ScheduledRow[]): Promise
         if (c.providerId == null || (c.via !== 'sibling' && c.via !== 'copy' && channels.some(x => x.source_id === c.providerId))) continue;
         try {
             const source = await sourcesDb.getById(c.providerId);
-            const key = c.channelKey?.replace(/^s(?=\d+$)/, ''); // an identity names its stream id
-            const rejected = getDb().prepare("SELECT 1 FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND backup_source_id = ? AND backup_stream_id = ? AND status = 'rejected'");
-            if (!source?.enabled || channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, key ?? null))) continue;
-            kept.push({ ...c, url: (key && providerRouting.backupUrl(source, key)) || c.url });
+            const id = c.channelKey?.replace(/^s(?=\d+$)/, '') ?? null; // an identity names its stream id
+            const rejected = getDb().prepare("SELECT 1 FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND backup_source_id = ? AND backup_stream_id IN (?, ?) AND status = 'rejected'");
+            if (!source?.enabled || channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, c.channelKey, id))) continue; // a sibling's link names its identity
+            const url = id === null ? c.url : providerRouting.siblingUrl(source, c.channelKey!) || providerRouting.backupUrl(source, id);
+            if (url) kept.push({ ...c, url });
         } catch (e) { /* not a way to go on */ }
     }
     return kept;
