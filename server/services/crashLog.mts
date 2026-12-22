@@ -17,7 +17,7 @@
  * The Status page reads summary(): crashes in the last 24 h and the last one's time, kind and error name (never the
  * message). A missing or corrupt file reads as the valid lines in it, so it can never stop a start.
  */
-import roots from '../appRoot.js';
+import roots from '../appRoot.mts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -94,7 +94,7 @@ export function buildRecord(kind: string, thrown: unknown, { now = Date.now() }:
     const isError = thrown instanceof Error || (thrown && typeof thrown === 'object' && 'message' in thrown);
     const err = thrown as Error;
     let build = 'unknown';
-    try { build = lazyRequire('../version').build; } catch { /* no package.json beside a sandbox copy */ }
+    try { build = lazyRequire('../version.mts').default.build; } catch { /* no package.json beside a sandbox copy */ }
     return {
         at: now,
         build,

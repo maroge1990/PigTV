@@ -47,7 +47,7 @@ loaded or read (itself, the server it started, its children and workers; sandbox
 copies the map back as `.test-impact.json` (not in git); only a passing full gate of an exported commit makes a map
 the selector trusts (a local `record` is for looking at). `bash scripts/mac-gate.sh --changed` diffs from the commit that
 map was built at and runs the test files that read a changed file, plus any changed test file; docs and a
-build-number-only `server/version.js` need none. It fails open to every file: no map, a map over 40 commits old or off
+build-number-only `server/version.mts` need none. It fails open to every file: no map, a map over 40 commits old or off
 this branch, package files, the workflows, the selector itself, or any changed file no test read (a new module too, until
 the next full run maps it). `node scripts/test-impact.js select --files <paths>` shows a plan dry. What it can't see: what
 a non-node tool reads beyond its arguments, and which lines of a file a test uses; GitHub's gate stays the full suite.

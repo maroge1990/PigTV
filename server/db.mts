@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import roots from './appRoot.js';
+import roots from './appRoot.mts';
 import * as sqlite from './db/sqlite.mts';
 import RETIRED_SETTINGS from './retiredSettings.mts';
 import providerFields from './services/providerFields.js';

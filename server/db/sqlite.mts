@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { isMainThread, workerData } from 'node:worker_threads';
-import roots from '../appRoot.js';
+import roots from '../appRoot.mts';
 import { bareChannelId, COMPOSITE } from '../services/channelIds.mts';
 import * as dbBackup from '../services/dbBackup.mts';
 import * as minimum from '../services/dbMinimum.mts';
@@ -35,7 +35,7 @@ export function getDb(): Db {
     }
     if (!db) {
         // D-57: a database older than this version supports is refused before anything touches it (the copy
-        // below included). Every opener comes through here; server/index.js also runs it first thing, to exit.
+        // below included). Every opener comes through here; server/index.mts also runs it first thing, to exit.
         const verdict = minimum.check(dbPath);
         if (!verdict.ok) throw Object.assign(new Error(minimum.message(verdict)), { code: 'PIGTV_DB_UNSUPPORTED' });
         if (verdict.warning) console.warn(verdict.warning);
@@ -45,7 +45,7 @@ export function getDb(): Db {
         copied = false;
         let failed = false;
         try {
-            build = lazyRequire('../version').build as string; // late: a sandbox without package.json has no version
+            build = lazyRequire('../version.mts').default.build as string; // late: a sandbox without package.json has no version
             if (process.env.PIGTV_DB_BACKUPS !== '0') {
                 const copy = dbBackup.beforeMigrations(dbPath, build);
                 copied = copy.taken === true;

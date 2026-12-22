@@ -11,7 +11,7 @@ test('installation signing key persists, is private and never silently rotates o
     delete env.JWT_SECRET;
     try {
         fs.mkdirSync(path.join(directory, 'server'));
-        for (const f of ['authSecret.mts', 'appRoot.js']) fs.copyFileSync(path.join(__dirname, '../server', f), path.join(directory, 'server', f));
+        for (const f of ['authSecret.mts', 'appRoot.mts']) fs.copyFileSync(path.join(__dirname, '../server', f), path.join(directory, 'server', f));
         const read = overrides => execFileSync(process.execPath, ['-e', "process.stdout.write(require('./server/authSecret.mts').default)"],
             { cwd: directory, env: { ...env, ...overrides }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
         const first = read();

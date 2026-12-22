@@ -1,30 +1,28 @@
 'use strict';
-// Run by test/openapi-contract.test.js in a sandbox copy of server/ (cwd): loads server/index.js with listen() stubbed,
+// Run by test/openapi-contract.test.js in a sandbox copy of server/ (cwd): loads server/index.mts with listen() stubbed,
 // then writes the app's API routes, in stack order, and the route each given operation path reaches, to argv[3].
 // argv[2]: JSON [[method, '/api/path/{param}'], ...].
 
 const fs = require('fs'), path = require('path'), express = require('express');
 let app = null;
 express.application.listen = function () { app = this; return { close() {}, on() {} }; };
-require(path.resolve('server/index.js'));
-if (!app) throw new Error('server/index.js never called listen()');
-const index = fs.readFileSync('server/index.js', 'utf8');
-// Each router on the app is matched to its routes/<name>.js module by identity, and its mount path read from the one
-// app.use(...) call that requires that module (a call never spans another app.use).
-// a TypeScript route is mounted by require('./routes/<name>.mts').default (docs/architecture/typescript.md)
+require(path.resolve('server/index.mts'));
+if (!app) throw new Error('server/index.mts never called listen()');
+const index = fs.readFileSync('server/index.mts', 'utf8');
+// Each router on the app is matched to its routes/<name>.mts module by identity, and its mount path read from the one
+// app.use(...) call that names <name>Routes (index.mts imports each under that name) (a call never spans another app.use).
 const names = new Set(fs.readdirSync('server/routes').filter((f) => /\.(js|mts)$/.test(f)).map((f) => f.replace(/\.(js|mts)$/, '')));
 const mounts = [...names].map((mod) => {
-    const m = new RegExp(`app\\.use\\(\\s*'(\\/api[^']*)'(?:(?!app\\.use\\()[\\s\\S])*?require\\('\\.\\/routes\\/${mod}(\\.mts)?'\\)`).exec(index);
+    const m = new RegExp(`app\\.use\\(\\s*'(\\/api[^']*)'(?:(?!app\\.use\\()[\\s\\S])*?\\b${mod}Routes\\)`).exec(index);
     if (!m) return null;
-    const loaded = require(path.resolve('server/routes', mod + (m[2] || '')));
-    return { at: m[1], mod, router: m[2] ? loaded.default : loaded };
+    return { at: m[1], mod, router: require(path.resolve('server/routes', mod + '.mts')).default };
 }).filter(Boolean);
 const out = { routes: [], problems: [], dispatch: {} };
 for (const layer of app.router.stack) {
     if (layer.route) { for (const m of Object.keys(layer.route.methods)) if (m !== '_all') out.routes.push([m.toUpperCase(), layer.route.path]); continue; }
     if (!layer.handle || !layer.handle.stack) continue;
     const mount = mounts.find((m) => m.router === layer.handle);
-    if (!mount) { out.problems.push('a router mounted on the app that no app.use(...require(./routes/x)) names'); continue; }
+    if (!mount) { out.problems.push('a router mounted on the app that no app.use(..., <name>Routes) names'); continue; }
     if (!layer.match(mount.at + '/x') || layer.path !== mount.at) out.problems.push(mount.mod + ' is not mounted at ' + mount.at);
     for (const l of layer.handle.stack) {
         if (l.route) { for (const m of Object.keys(l.route.methods)) if (m !== '_all') out.routes.push([m.toUpperCase(), mount.at + (l.route.path === '/' ? '' : l.route.path)]); }

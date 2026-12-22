@@ -1,19 +1,66 @@
-const express = require('express');
-require('dotenv').config();
-// #44 (0896): an uncaught exception or unhandled rejection writes one redacted record to data/crashes.jsonl, logs one
-// redacted line and exits 1, so the container's restart policy restarts PigTV (services/crashLog.js).
-require('./services/crashLog').install();
-// D-57: a database older than this version supports stops the start here, before anything touches the data folder.
-require('./services/dbMinimum').exitIfUnsupported(require('./db/sqlite').databasePath());
-const path = require('path');
-const compression = require('compression');
-const { shouldCompress } = require('./services/compressionFilter');
-const syncService = require('./services/syncService');
+// The order of these first imports is the start: the environment, the crash log, the check of the database's age, then the
+// database. Each runs before the next one is loaded.
+import 'dotenv/config';
+import './start/crashGuard.mts';
+import './start/databaseGuard.mts';
+import './db.mts';
 
-// Initialize database
-require('./db');
+import { execSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+// @ts-expect-error: the package has no types
+import compression from 'compression';
+import express, { type Request, type Response } from 'express';
 
-require('./services/loopDelay').start(); // R16: event-loop lateness for the Status page
+import appRoot from './appRoot.mts';
+import { requireAuth, streamAuth } from './auth.mts';
+import { getDb, databasePath } from './db/sqlite.mts';
+import version from './version.mts';
+
+import * as channelHealth from './services/channelHealth.mts';
+import { shouldCompress } from './services/compressionFilter.mts';
+import * as crashLog from './services/crashLog.mts';
+import * as dbBackup from './services/dbBackup.mts';
+import * as deviceAuth from './services/deviceAuth.mts';
+import * as hwDetect from './services/hwDetect.mts';
+import * as ingest from './services/ingest.mts';
+import * as loopDelay from './services/loopDelay.mts';
+import * as mediaToolVersions from './services/mediaToolVersions.mts';
+import * as providerAccounts from './services/providerAccounts.mts';
+import * as recordingEngine from './services/recordingEngine.mts';
+import * as serverErrors from './services/serverErrors.mts';
+import { slowRequestLog } from './services/slowRequestLog.mts';
+import * as sportTeamIds from './services/sportTeamIds.mts';
+import * as sportsDashboard from './services/sportsDashboard.mts';
+import * as sportsEvents from './services/sportsEvents.mts';
+import * as sportsFixtures from './services/sportsFixtures.mts';
+import syncService from './services/syncService.mts';
+import * as transcodeSession from './services/transcodeSession.mts';
+
+import authRoutes from './routes/auth.mts';
+import channelsRoutes from './routes/channels.mts';
+import devicesRoutes from './routes/devices.mts';
+import epgRoutes from './routes/epg.mts';
+import favoritesRoutes from './routes/favorites.mts';
+import infoRoutes from './routes/info.mts';
+import libraryRoutes from './routes/library.mts';
+import lineupRoutes from './routes/lineup.mts';
+import linksRoutes from './routes/links.mts';
+import logoRoutes from './routes/logo.mts';
+import meRoutes from './routes/me.mts';
+import playbackRoutes from './routes/playback.mts';
+import providersRoutes from './routes/providers.mts';
+import proxyRoutes from './routes/proxy.mts';
+import recordingsRoutes from './routes/recordings.mts';
+import settingsRoutes from './routes/settings.mts';
+import sourcesRoutes from './routes/sources.mts';
+import sportsRoutes from './routes/sports.mts';
+import statusRoutes from './routes/status.mts';
+import transcodeRoutes from './routes/transcode.mts';
+
+const lazyRequire = createRequire(import.meta.url);
+
+loopDelay.start(); // R16: event-loop lateness for the Status page
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -30,9 +77,9 @@ app.set('query parser', 'extended');
 // on as a Referer to anything a page embeds or links to.
 app.use((req, res, next) => { res.set('Referrer-Policy', 'no-referrer'); next(); });
 // #362: one `slow request: <METHOD> <route pattern> ...` line per request over PIGTV_SLOW_REQUEST_MS (default 1000; 0 = off).
-app.use(require('./services/slowRequestLog').slowRequestLog());
+app.use(slowRequestLog());
 // Gzip JSON and the small set of text asset types (0108). `filter` is an
-// allow-list (server/services/compressionFilter.js): HLS playlists/segments,
+// allow-list (server/services/compressionFilter.mts): HLS playlists/segments,
 // recording media and anything requested with a Range header are never
 // compressed, so those responses stay byte-identical. Placed before the
 // routes and static files so both get it.
@@ -46,22 +93,21 @@ app.use(express.json({ limit: '2mb' }));
 // (Express 4 set {}); the routes destructure it, so keep it an object.
 app.use((req, res, next) => { if (req.body === undefined) req.body = {}; next(); });
 
-// Authentication is stateless (JWT bearer tokens, verified in server/auth.js), so
+// Authentication is stateless (JWT bearer tokens, verified in server/auth.mts), so
 // there is deliberately no server-side session store: nothing to grow with
 // cookieless requests, and nothing to lose on a restart.
 
 // HTML is always revalidated so a redeploy's new page (and the new ?v= script
 // URLs inside it) reaches the browser without a hard reload. Scripts and CSS
 // carry ?v= versions and may cache as before (0125).
-const noCacheHtml = (res, filePath) => {
+const noCacheHtml = (res: Response, filePath: string): void => {
     if (filePath.endsWith('.html')) res.set('Cache-Control', 'no-cache');
 };
-const { PUBLIC_DIR } = require('./appRoot');
+const { PUBLIC_DIR } = appRoot;
 app.use(express.static(PUBLIC_DIR, { setHeaders: noCacheHtml }));
 
 // FFMPEG Configuration (optional - for transcoding support)
 // Priority: 1. System FFmpeg (better Docker DNS support), 2. ffmpeg-static npm package
-const { execSync } = require('child_process');
 
 function findFFmpeg() {
     // Try system FFmpeg first (better Docker compatibility)
@@ -75,7 +121,7 @@ function findFFmpeg() {
 
     // Try ffmpeg-static npm package
     try {
-        const ffmpegPath = require('ffmpeg-static');
+        const ffmpegPath = lazyRequire('ffmpeg-static');
         console.log('FFmpeg binary configured at:', ffmpegPath);
         return ffmpegPath;
     } catch (err) {
@@ -97,7 +143,7 @@ function findFFprobe() {
 
     // Try @ffprobe-installer/ffprobe package
     try {
-        const ffprobePath = require('@ffprobe-installer/ffprobe').path;
+        const ffprobePath = lazyRequire('@ffprobe-installer/ffprobe').path;
         if (ffprobePath) {
             console.log('FFprobe binary configured at:', ffprobePath);
             return ffprobePath;
@@ -112,7 +158,7 @@ function findFFprobe() {
 
 app.locals.ffmpegPath = findFFmpeg();
 app.locals.ffprobePath = findFFprobe();
-app.locals.mediaTools = require('./services/mediaToolVersions').inspect({ ffmpeg: app.locals.ffmpegPath, ffprobe: app.locals.ffprobePath });
+app.locals.mediaTools = mediaToolVersions.inspect({ ffmpeg: app.locals.ffmpegPath, ffprobe: app.locals.ffprobePath });
 for (const tool of ['ffmpeg', 'ffprobe']) {
     const info = app.locals.mediaTools[tool];
     console.log(`[MediaTools] ${tool} ${info.version || 'unknown/unavailable'} (${info.origin})`);
@@ -125,26 +171,24 @@ if (app.locals.mediaTools.mismatch) console.warn('[MediaTools] ffmpeg/ffprobe ve
 // share this handler, and the services map it was handed, went in 0122.)
 process.on('SIGTERM', async () => {
     console.log('SIGTERM received, stopping active recordings...');
-    try { require('./services/sportsEvents').shutdown(); } catch (err) { /* best-effort */ }
-    try { require('./services/sportsDashboard').stop(); } catch (err) { /* best-effort */ }
+    try { sportsEvents.shutdown(); } catch (err) { /* best-effort */ }
+    try { sportsDashboard.stop(); } catch (err) { /* best-effort */ }
     try {
-        const recordingEngine = require('./services/recordingEngine');
         await recordingEngine.stopAllActive(undefined, { forRestart: true }); // 0490: in-progress ones resume at the next start
     } catch (err) {
-        console.error('Error stopping active recordings:', err.message);
+        console.error('Error stopping active recordings:', (err as Error).message);
     }
-    try { require('./services/ingest').closeAll('shutdown'); } catch (err) { /* best-effort (Wave 5) */ }
-    try { require('./services/deviceAuth').flushPending(); } catch (err) { /* best-effort: last seen kept in memory (#273) */ }
+    try { ingest.closeAll('shutdown'); } catch (err) { /* best-effort (Wave 5) */ }
+    try { deviceAuth.flushPending(); } catch (err) { /* best-effort: last seen kept in memory (#273) */ }
     process.exit(0);
 });
 
 // API Routes
-app.use('/api/auth', require('./routes/auth'));
-app.use('/api/sources', require('./routes/sources'));
-app.use('/api/providers', require('./routes/providers')); // C-K: licence reminders (0168)
+app.use('/api/auth', authRoutes);
+app.use('/api/sources', sourcesRoutes);
+app.use('/api/providers', providersRoutes); // C-K: licence reminders (0168)
 // Stream endpoints accept a token in the query string, because media players
 // cannot send headers. Always enforced (R01): there is no setting to turn it off.
-const streamAuth = require('./auth').streamAuth;
 
 // P0-3: a handful of routes change state or spend real resources (hide every
 // channel) yet were reachable with no token at all. Gate them independently of
@@ -152,35 +196,34 @@ const streamAuth = require('./auth').streamAuth;
 //   requireAuth - header JWT; callers here always send an Authorization header
 // (/api/probe and /api/subtitle, which ran ffprobe/ffmpeg against a caller's URL
 // for the movie/series page, went with it in 0122.)
-const { requireAuth } = require('./auth');
 
-app.use('/api/proxy', streamAuth, require('./routes/proxy'));
-app.use('/api/channels', requireAuth, require('./routes/channels.mts').default);
-app.use('/api/favorites', require('./routes/favorites.mts').default);
-app.use('/api/transcode', streamAuth, require('./routes/transcode'));
-app.use('/api/playback', require('./routes/playback'));
-app.use('/api/devices', require('./routes/devices'));
-app.use('/api/library', require('./routes/library'));
-app.use('/api/me', require('./routes/me')); // C-AB: the account's Guide categories
-app.use('/api/lineup', require('./routes/lineup.mts').default);
-app.use('/api/epg', require('./routes/epg')); // admin: EPG matching (0134)
-app.use('/api/links', require('./routes/links.mts').default); // admin: backup links (0171)
-app.use('/api/status', require('./routes/status')); // admin (0124)
-app.use('/api/sports', require('./routes/sports')); // C-I: sport events (0148), EPG categories (0147)
-app.use('/api/info', require('./routes/info'));
+app.use('/api/proxy', streamAuth, proxyRoutes);
+app.use('/api/channels', requireAuth, channelsRoutes);
+app.use('/api/favorites', favoritesRoutes);
+app.use('/api/transcode', streamAuth, transcodeRoutes);
+app.use('/api/playback', playbackRoutes);
+app.use('/api/devices', devicesRoutes);
+app.use('/api/library', libraryRoutes);
+app.use('/api/me', meRoutes); // C-AB: the account's Guide categories
+app.use('/api/lineup', lineupRoutes);
+app.use('/api/epg', epgRoutes); // admin: EPG matching (0134)
+app.use('/api/links', linksRoutes); // admin: backup links (0171)
+app.use('/api/status', statusRoutes); // admin (0124)
+app.use('/api/sports', sportsRoutes); // C-I: sport events (0148), EPG categories (0147)
+app.use('/api/info', infoRoutes);
 // Unauthenticated: an <img> tag cannot send a bearer header, and the route
-// itself is not an open proxy (see routes/logo.js's header comment).
-app.use('/api/logo', require('./routes/logo'));
-app.use('/api/settings', require('./routes/settings'));
-app.use('/api/recordings', streamAuth, require('./routes/recordings'));
+// itself is not an open proxy (see routes/logo.mts's header comment).
+app.use('/api/logo', logoRoutes);
+app.use('/api/settings', settingsRoutes);
+app.use('/api/recordings', streamAuth, recordingsRoutes);
 
 // Version endpoint. Returns the full build identity (version, build number,
-// commit, builtAt, display) from the single source of truth in version.js, so
+// commit, builtAt, display) from the single source of truth in version.mts, so
 // the webapp badge and any client can tell exactly which build they are
 // talking to. Unauthenticated on purpose - a client checks this before it has
 // a token, and nothing here is sensitive.
 app.get('/api/version', (req, res) => {
-    res.json(require('./version'));
+    res.json(version);
 });
 
 // Readiness for the container HEALTHCHECK (R17) and anything else that wants to
@@ -192,10 +235,10 @@ app.get('/api/version', (req, res) => {
 // container would not fix a share, so only a dead database returns 503.
 app.get('/api/health', (req, res) => {
     let db = false;
-    try { db = require('./db/sqlite').getDb().prepare('SELECT 1').get() !== undefined; } catch { /* reported below */ }
+    try { db = getDb().prepare('SELECT 1').get() !== undefined; } catch { /* reported below */ }
     let recordingsFolder = null; // null: not checked yet
     try {
-        const h = require('./services/recordingEngine').getFolderHealth();
+        const h = recordingEngine.getFolderHealth();
         if (h && h.checkedAt) recordingsFolder = !!h.ok;
     } catch { /* leave it null */ }
     res.set('Cache-Control', 'no-store');
@@ -221,64 +264,63 @@ app.get('/{*splat}', (req, res) => {
 });
 
 // Error handling
-// Review of 0898: one line of allow-listed fields (services/serverErrors.js), never the error itself: a body that did not
+// Review of 0898: one line of allow-listed fields (services/serverErrors.mts), never the error itself: a body that did not
 // parse carries the raw request (a sign-in's password) on it.
-app.use(require('./services/serverErrors').errorHandler);
+app.use(serverErrors.errorHandler);
 
 app.listen(PORT, async (err) => {
     // Express 5 (0137) hands a listen failure (e.g. the port in use) to this
     // callback instead of throwing it; stop as Express 4's crash did, rather than
     // carrying on with no server.
     if (err) {
-        console.error(`Could not listen on port ${PORT}:`, err.message);
+        console.error(`Could not listen on port ${PORT}:`, (err as Error).message);
         process.exit(1);
     }
     console.log(`PigTV server running on http://localhost:${PORT}`);
-    require('./services/crashLog').noteStartup(); // #44: one line when this start follows a crash
+    crashLog.noteStartup(); // #44: one line when this start follows a crash
 
     // Nothing in transcode-cache can belong to this process yet - sweep
     // whatever a previous run (crash or restart mid-session) left behind
     // before anything else runs.
     try {
-        const transcodeSession = require('./services/transcodeSession');
         await transcodeSession.sweepOrphanedCache();
     } catch (err) {
-        console.warn('Transcode cache sweep failed:', err.message);
+        console.warn('Transcode cache sweep failed:', (err as Error).message);
     }
 
     // 0133 (C-G): channel health keeps 30 days of start attempts; pruned now and daily.
     try {
-        require('./services/channelHealth').startPruneTimer();
+        channelHealth.startPruneTimer();
     } catch (err) {
-        console.warn('Channel health prune failed:', err.message);
+        console.warn('Channel health prune failed:', (err as Error).message);
     }
 
     // 0159: the sport event list is rebuilt in the background (an EPG sync landing,
     // a follow-list change, and this 5-minute-aligned timer), never inline on a
     // request - a synchronous build on 1,000 channels can take over a second, and
     // the event loop it would block also serves live HLS segments.
-    // R09: the build itself runs on a worker thread (services/sportsEventsWorker.js), so
+    // R09: the build itself runs on a worker thread (services/sportsEventsWorker.mts), so
     // it no longer blocks that loop at all.
     try {
-        require('./services/sportsEvents').startBackgroundRebuilds();
+        sportsEvents.startBackgroundRebuilds();
     } catch (err) {
-        console.warn('Sport event background rebuilds failed to start:', err.message);
+        console.warn('Sport event background rebuilds failed to start:', (err as Error).message);
     }
 
     // 0161: ESPN fixtures (real kickoff/session times for sportsClassify.resolveLive's ESPN
     // rule), refreshed every 30 minutes and after an EPG sync - never inline on a request.
-    // PIGTV_SPORT_FIXTURES=0 turns this off completely (services/sportsFixtures.js).
+    // PIGTV_SPORT_FIXTURES=0 turns this off completely (services/sportsFixtures.mts).
     try {
-        require('./services/sportsFixtures').startBackgroundRefresh();
+        sportsFixtures.startBackgroundRefresh();
     } catch (err) {
-        console.warn('Sport fixtures background refresh failed to start:', err.message);
+        console.warn('Sport fixtures background refresh failed to start:', (err as Error).message);
     }
 
-    try { require('./services/sportsDashboard').start(); }
+    try { sportsDashboard.start(); }
     catch { console.warn('Sports dashboard collection could not start'); }
 
     // 1.16.0: ESPN team ids beside the names of older follows and team rules (idempotent, every start; never throws).
-    setTimeout(() => { require('./services/sportTeamIds').migrate().catch(() => {}); }, 30 * 1000).unref?.();
+    setTimeout(() => { sportTeamIds.migrate().catch(() => {}); }, 30 * 1000).unref?.();
 
     // Bring up the parts that must not wait.
     //
@@ -288,37 +330,35 @@ app.listen(PORT, async (err) => {
     // due to start in that window was simply missed.
     setTimeout(async () => {
         try {
-            const hwDetect = require('./services/hwDetect');
             await hwDetect.detect();
         } catch (err) {
-            console.warn('Hardware detection failed:', err.message);
+            console.warn('Hardware detection failed:', (err as Error).message);
         }
 
         try {
-            const recordingEngine = require('./services/recordingEngine');
             recordingEngine.init({ ffmpegPath: app.locals.ffmpegPath, ffprobePath: app.locals.ffprobePath });
         } catch (err) {
-            console.warn('Recording engine failed to start:', err.message);
+            console.warn('Recording engine failed to start:', (err as Error).message);
         }
     }, 2000);
 
     // R12: a database copy once a day (the first check 5 min after start). #43: not while a play (a viewer's session:
     // warm and standby ones are nobody watching) or a recording is active, for at most 6 h.
     try {
-        require('./services/dbBackup').startNightly(require('./db/sqlite').databasePath(), {
+        dbBackup.startNightly(databasePath(), {
             busy: () => syncService.isSyncingAny(),
-            active: () => require('./services/transcodeSession').getAllSessions().some(x => !x.warm && !x.standby)
-                || require('./services/recordingEngine').listActive().length > 0
+            active: () => transcodeSession.getAllSessions().some(x => !x.warm && !x.standby)
+                || recordingEngine.listActive().length > 0
         });
     } catch (err) {
-        console.warn('Nightly database backups failed to start:', err.message);
+        console.warn('Nightly database backups failed to start:', (err as Error).message);
     }
 
     // 0168: provider account info (expiry, connection limit) 30 s after startup, then every 6 h.
     try {
-        require('./services/providerAccounts').startTimers();
+        providerAccounts.startTimers();
     } catch (err) {
-        console.warn('Provider account refresh failed to start:', err.message);
+        console.warn('Provider account refresh failed to start:', (err as Error).message);
     }
 
     // Sync runs independently and may take a long time on a stale EPG source.

@@ -44,7 +44,7 @@ test('a test that gates itself on ffmpeg is classified, or always runs', () => {
 });
 
 test('a sport-only or web-only push skips the ffmpeg files and runs the rest', () => {
-    for (const files of [['public/js/pages/Sports.js', 'public/css/app.css', 'server/version.js'],
+    for (const files of [['public/js/pages/Sports.js', 'public/css/app.css', 'server/version.mts'],
         ['test/sport-front.test.js', 'docs/DESIGN.md', 'ROADMAP.md']]) {
         const p = plan(files, root, OK);
         assert.equal(p.mode, 'partial');
@@ -119,8 +119,8 @@ test('no server file outside the safe list requires a safe-listed server file', 
         for (const m of specs) {
             const base = path.posix.normalize(path.posix.join(path.posix.dirname(f), m[1]));
             const hit = [base, base + '.js', base + '/index.js'].find((c) => files.includes(c));
-            // server/version.js is the one deliberate exception: a build-number bump, read at db open.
-            if (hit && hit !== 'server/version.js' && isSafe(hit)) bad.push(`${f} requires ${hit}`);
+            // server/version.mts is the one deliberate exception: a build-number bump, read at db open.
+            if (hit && hit !== 'server/version.mts' && isSafe(hit)) bad.push(`${f} requires ${hit}`);
         }
     }
     assert.deepEqual(bad, []);

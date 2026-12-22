@@ -48,10 +48,10 @@ function snapshot(dir = dataDir) {
     return out;
 }
 
-/** server/index.js, run until it exits by itself (a refusal) or 20 s. */
+/** server/index.mts, run until it exits by itself (a refusal) or 20 s. */
 function runServer() {
     return new Promise((resolve) => {
-        const child = spawn(process.execPath, ['server/index.js'], { cwd: sandbox, stdio: ['ignore', 'pipe', 'pipe'],
+        const child = spawn(process.execPath, ['server/index.mts'], { cwd: sandbox, stdio: ['ignore', 'pipe', 'pipe'],
             env: { ...process.env, PORT: '0', JWT_SECRET } });
         let out = '';
         child.stdout.on('data', d => { out += d; });

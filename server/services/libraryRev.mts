@@ -53,7 +53,7 @@ function currentGuideVersion() {
     // The build is part of the version (0140): a deploy can change how rows are
     // built or ordered (0139 did) without any data changing, and a client
     // holding a cached guide must reload it once rather than keep the old shape.
-    const { build } = lazyRequire('../version');
+    const { build } = lazyRequire('../version.mts').default;
     return `${build}:${rev}:${gens}`;
 }
 

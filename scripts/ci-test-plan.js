@@ -24,9 +24,9 @@ const SAFE_PATHS = [
     'public/css/',
     'public/index.html',
     'public/login.html',
-    // No server/ code but the build number: every sport file is required by server/index.js, the
+    // No server/ code but the build number: every sport file is required by server/index.mts, the
     // recording engine or the sync, so none is sport-only (test/ci-test-plan.test.js walks the requires).
-    'server/version.js',          // every functional commit bumps it; db/sqlite.js reads it
+    'server/version.mts',          // every functional commit bumps it; db/sqlite.js reads it
     'test/sport*.test.js',
     'test/web-*.test.js',
     'docs/',

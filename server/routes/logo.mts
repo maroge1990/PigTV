@@ -34,8 +34,8 @@ import childProcess from 'child_process';
 import * as sqlite from '../db/sqlite.mts';
 import * as logoCache from '../services/logoCache.mts';
 
-// data/logos at the repo/image root, not inside server/ (server/appRoot.js).
-import appRoot from '../appRoot.js';
+// data/logos at the repo/image root, not inside server/ (server/appRoot.mts).
+import appRoot from '../appRoot.mts';
 import crypto from 'crypto';
 import * as svgRaster from '../services/svgRaster.mts';
 

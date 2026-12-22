@@ -1,4 +1,4 @@
-const path = require('path');
+import path from 'node:path';
 
 /**
  * The one anchor for every place the server keeps data, work files, caches and secrets (restructure plan 3.3, R2-H2).
@@ -13,7 +13,7 @@ const path = require('path');
  * parts the modules used, so each resolves to the identical string (the recordings work root is stored in the DB).
  * A test sandbox that copies server/ to <dir>/server gets <dir> as its root, as before.
  */
-const APP_ROOT = path.join(__dirname, '..');
+const APP_ROOT = path.join(import.meta.dirname, '..');
 const DATA_DIR = path.join(APP_ROOT, 'data');
 
 /**
@@ -22,9 +22,9 @@ const DATA_DIR = path.join(APP_ROOT, 'data');
  * chdir into a scratch folder so their sessions' segments and orphan sweeps stay out of the checkout. Read when
  * transcodeSession loads, as before.
  */
-const transcodeCacheDir = () => path.join(process.cwd(), 'transcode-cache');
+const transcodeCacheDir = (): string => path.join(process.cwd(), 'transcode-cache');
 
-module.exports = Object.freeze({
+export default Object.freeze({
     transcodeCacheDir,
     APP_ROOT,
     DATA_DIR,

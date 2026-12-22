@@ -43,7 +43,7 @@ const { createStallWatchdog } = stallWatchdog;
 const ioFor = (p: string): FileIo => recordingSegments.ioFor(p);
 const unresponsive = (err: unknown): boolean => Boolean(err && (err as ShareError).code === 'SHARE_UNRESPONSIVE');
 
-// The binaries, set by recordingEngine.init (server/index.js finds them); plain names until then.
+// The binaries, set by recordingEngine.init (server/index.mts finds them); plain names until then.
 const tools = { ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' };
 
 /**

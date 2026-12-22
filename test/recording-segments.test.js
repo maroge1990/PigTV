@@ -1712,7 +1712,7 @@ test('0490: a container stop before the end leaves the recording to resume at th
     assert.equal(rowsOf(s.id).length, 1);
     await engine.cancelScheduled(s.id);
     await until(() => recordings.getById(rec.id).status === 'completed', 'finished', 10000);
-    assert.match(fs.readFileSync(path.join(__dirname, '../server/index.js'), 'utf8'), /stopAllActive\([^)]*forRestart: true/,
+    assert.match(fs.readFileSync(path.join(__dirname, '../server/index.mts'), 'utf8'), /stopAllActive\([^)]*forRestart: true/,
         'the SIGTERM handler asks for it');
 });
 

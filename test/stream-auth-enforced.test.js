@@ -9,7 +9,7 @@ const { once } = require('node:events');
 const express = require('express');
 
 // R01: media and session control always require a signed-in user. Two halves:
-//   A. the real server/index.js in a child process (the mounts, the Referrer-Policy header, the
+//   A. the real server/index.mts in a child process (the mounts, the Referrer-Policy header, the
 //      proxy refusing ?url=, admin-only session control, the user store deciding the role);
 //   B. the routers in-process behind streamAuth, with a stand-in transcode session, for the
 //      cases that need to reach into the process (revoked device, a throwing settings store,

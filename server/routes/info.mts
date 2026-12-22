@@ -29,7 +29,7 @@ const PAIRING = 1;
 
 async function sendInfo(req: Request, res: Response): Promise<void> {
     const pkg = lazyRequire('../../package.json');
-    const build = lazyRequire('../version');
+    const build = lazyRequire('../version.mts').default;
 
     // Comskip's build is allowed to fail, so whether it is actually present
     // has to be reported rather than assumed.
@@ -42,7 +42,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
         name: 'PigTV',
         version: pkg.version,
         // Which build this actually is, for testing: a client can show the
-        // server's build alongside its own. See server/version.js.
+        // server's build alongside its own. See server/version.mts.
         build: build.build,
         commit: build.commit,
         builtAt: build.builtAt,
@@ -177,7 +177,7 @@ router.get('/', async (req, res) => {
         if (res.headersSent) return;
         let build: { build?: string; display?: string } = {};
         let version: string | null = null;
-        try { build = lazyRequire('../version'); } catch { /* identity unknown */ }
+        try { build = lazyRequire('../version.mts').default; } catch { /* identity unknown */ }
         try { version = lazyRequire('../../package.json').version; } catch { /* identity unknown */ }
         // #47 (AUD-APL-5): the flags that are always on stay (the Apple client refuses a server without library and
         // playbackResolve); every optional flag is absent, which the web app reads as off (the Apple app from 196 ignores that).

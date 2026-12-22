@@ -23,7 +23,11 @@
  * here is sensitive.
  */
 
-const pkg = require('../package.json');
+import { createRequire } from 'node:module';
+
+const lazyRequire = createRequire(import.meta.url);
+
+const pkg = lazyRequire('../package.json') as { version: string };
 
 // Bumped by each patch to its own number. Four-digit string to match the
 // patch filenames (0048, 0049, ...). Env override exists only so an image
@@ -39,4 +43,4 @@ const builtAt = process.env.PIGTV_BUILT_AT || null;
 const commitSuffix = commit && commit !== 'dev' ? ` (${commit})` : '';
 const display = `v${version} · build ${build}${commitSuffix}`;
 
-module.exports = { version, build, commit, builtAt, display };
+export default { version, build, commit, builtAt, display };

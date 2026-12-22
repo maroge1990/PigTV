@@ -97,7 +97,7 @@ test('the server opens the database through the pre-migration copy and records i
     assert.ok(open.indexOf('beforeMigrations(') > -1 && open.indexOf('beforeMigrations(') < open.indexOf('initSchema()'),
         'the copy is taken before the schema runs');
     assert.ok(open.indexOf('recordBuild(') > open.indexOf('initSchema()'));
-    assert.match(fs.readFileSync(path.join(__dirname, '../server/index.js'), 'utf8'), /dbBackup'\)\.startNightly\(/);
+    assert.match(fs.readFileSync(path.join(__dirname, '../server/index.mts'), 'utf8'), /dbBackup\.startNightly\(/);
 });
 
 test('S3: two copies at once (same second, same reason) both complete under their own names', async () => {

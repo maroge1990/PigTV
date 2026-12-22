@@ -18,7 +18,7 @@ process.chdir(sandbox);
 
 // recordingEngine spawns plain 'ffmpeg' / 'ffprobe' until init() overrides them,
 // so make those names resolve: the system binaries if present, otherwise the
-// ones the server falls back to in server/index.js.
+// ones the server falls back to in server/index.mts.
 function works(bin) {
     try { return spawnSync(bin, ['-version'], { timeout: 10000 }).status === 0; } catch { return false; }
 }

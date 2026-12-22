@@ -2,7 +2,7 @@
  * GET /api/status (admin; 0124, roadmap W2.2)
  *
  * One read of what the server is doing, for the web app's Status page:
- *   build        the build identity (server/version.js)
+ *   build        the build identity (server/version.mts)
  *   sessions     live HLS sessions: id, channel name (looked up from the session's
  *                stream identity, else "unknown"), owner key and its name (#19), video/audio copy or
  *                encode, segment type, uptime, idle seconds, ffmpeg status
@@ -366,7 +366,7 @@ router.get('/', async (req, res) => {
             mediaTools: req.app.locals.mediaTools || null,
             // #44 (0896): crash restarts: { last24h, lastAt, lastName, lastKind } from data/crashes.jsonl (never the message).
             crashes: (() => { try { return crashLog.summary(); } catch (e) { return null; } })(),
-            build: lazyRequire('../version'),
+            build: lazyRequire('../version.mts').default,
             providers: connectionUse(providersStatus(settings)),
             sessions: liveSessions().map(withOwnerName(names)),
             recordings: recordings(),

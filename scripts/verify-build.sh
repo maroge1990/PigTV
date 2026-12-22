@@ -134,7 +134,7 @@ else
 fi
 python3 - <<'PYCHK2'
 import sys
-s = open('server/index.js').read()
+s = open('server/index.mts').read()
 engine = s.index('recordingEngine.init')
 sync = s.index('syncService.syncIfStale')
 ok = engine < sync
@@ -193,10 +193,10 @@ check_absent server/routes/proxy.mts "req.query.url;" "the proxy no longer reads
 check_absent server/services/playbackHandles.mts "handlesEnabled" "playback handles are always on"
 python3 - <<'PYCHK'
 import re, sys
-s = open('server/index.js').read()
+s = open('server/index.mts').read()
 # streamAuth must be declared before the first route that uses it.
-decl = s.index('const streamAuth =')
-uses = [m.start() for m in re.finditer(r'streamAuth, require', s)]
+decl = s.index('streamAuth } from')
+uses = [m.start() for m in re.finditer(r'streamAuth, \w+Routes', s)]
 ok = all(u > decl for u in uses) and len(uses) >= 3
 print(('  \u2713 streamAuth declared before its %d uses' % len(uses)) if ok
       else '  \u2717 MISSING: streamAuth used before declaration or not applied to all stream routes')
@@ -592,8 +592,8 @@ echo "=== 0050: Auth gate on state-changing routes (P0-3) ==="
 # (0122: /api/probe and /api/subtitle were removed; resolve and the session delete keep
 #  their own always-on token middleware, checked next.)
 # (0122: /api/probe and /api/subtitle, and the movie/series page that called them, are gone.)
-check_absent server/index.js "app.use('/api/probe'" "no /api/probe"
-check_absent server/index.js "app.use('/api/subtitle'" "no /api/subtitle"
+check_absent server/index.mts "app.use('/api/probe'" "no /api/probe"
+check_absent server/index.mts "app.use('/api/subtitle'" "no /api/subtitle"
 
 echo "=== 0051: Drop the dead ffmpeg-static require ==="
 check_absent server/routes/proxy.mts "'ffmpeg-static'" "proxy no longer imports ffmpeg-static at load (would crash startup if the optional dep failed)"
@@ -620,7 +620,7 @@ fi
 
 echo "=== 0053: db.json cache + session leak (P1-7) ==="
 # Superseded by 0135 (db.json moved into SQLite): the settings cache is checked there.
-check_absent server/index.js "express-session" "no session store at all (0077 removed it; the MemoryStore leak cannot come back)"
+check_absent server/index.mts "express-session" "no session store at all (0077 removed it; the MemoryStore leak cannot come back)"
 
 echo "=== 0054: ffmpeg output-inactivity watchdog ==="
 # Both delivery paths read the same live input with the same reconnect flags,
@@ -694,7 +694,7 @@ echo "=== 0062: Recording native playback (P1-2 server half) ==="
 check server/services/recordingMedia.mts "'-tag:v', 'hvc1'" "hvc1 is applied to the native remux"
 
 echo "=== 0063: Body cap + rate limits (P2-7, partial) ==="
-check_absent server/index.js "50mb" "the 50 MB body limit is gone"
+check_absent server/index.mts "50mb" "the 50 MB body limit is gone"
 # The key must not come from X-Forwarded-For (client-controlled under 'trust proxy: true').
 check_absent server/routes/auth.mts "req.ip" "login limit never uses req.ip (spoofable via X-Forwarded-For)"
 
@@ -736,7 +736,7 @@ else
 fi
 
 echo "=== 0077: OIDC / SSO and express-session removed (review P2-1, P1-7) ==="
-check_absent server/index.js "passport.session()" "no passport session middleware"
+check_absent server/index.mts "passport.session()" "no passport session middleware"
 check_absent server/auth.mts "openidconnect" "auth.mts no longer loads the OIDC strategy"
 check_absent server/auth.mts "configureSessionSerialization" "or the session (de)serialisation"
 check_absent server/routes/auth.mts "oidc" "no OIDC routes"
@@ -751,7 +751,7 @@ check_absent server/db.mts "db.favorites" "no JSON-file favourites (they live in
 
 echo "=== 0079: unknown /api paths return a JSON 404 ==="
 # It must come after every router and before the SPA fallback, or it swallows real routes / never runs.
-if awk '/app.use\(.\/api\/recordings/{r=NR} /No such API endpoint/{e=NR} /SPA fallback - serve index.html/{s=NR} END{exit !(r && e && s && r<e && e<s)}' server/index.js; then
+if awk '/app.use\(.\/api\/recordings/{r=NR} /No such API endpoint/{e=NR} /SPA fallback - serve index.html/{s=NR} END{exit !(r && e && s && r<e && e<s)}' server/index.mts; then
   echo "  ✓ it sits after the last router and before the SPA fallback"
 else
   echo "  ✗ MISSING: the API 404 must come after all /api routers and before the SPA fallback"; FAIL=1
@@ -1041,8 +1041,8 @@ if grep -rn "services/cache'\|routes/history'\|routes/probe'\|routes/subtitle'\|
 else
   echo "  ✓ nothing loads them"
 fi
-check_absent server/index.js "loadPlugins" "no plugin loader"
-check_absent server/index.js "Object.freeze(services)" "no services map for plugins"
+check_absent server/index.mts "loadPlugins" "no plugin loader"
+check_absent server/index.mts "Object.freeze(services)" "no services map for plugins"
 check_absent server/routes/proxy.mts "router.get('/xtream" "no Xtream-emulation routes"
 check_absent server/routes/proxy.mts "router.get('/image'" "no open image passthrough"
 check_absent server/routes/proxy.mts "router.get('/m3u/" "no /m3u"
@@ -1069,12 +1069,12 @@ check scripts/stream-doctor.js "SELECT value FROM app_settings WHERE key = ?" "s
 echo "=== 0136: auth without passport (S4.3b) ==="
 check_absent package.json '"passport' "no passport packages in package.json"
 check_absent package-lock.json '"node_modules/passport' "nor in the lockfile"
-check_absent server/index.js "passport" "no passport middleware"
+check_absent server/index.mts "passport" "no passport middleware"
 check_absent server/routes/playback.mts "'passport'" "the playback route's optional auth is ours"
 
 echo "=== 0137: Express 5 (S4.3c) ==="
 check package.json '"express": "^5.' "express 5"
-check_absent server/index.js "app.get('\*'" "not the Express 4 '*'"
+check_absent server/index.mts "app.get('\*'" "not the Express 4 '*'"
 
 echo "=== 0139: channel numbers are labels; the guide keeps the provider's order ==="
 check_absent server/routes/library.mts "const numbered = false" "dead numbered variable removed in 0164 (kept guide in provider order per 0139)"
@@ -1133,9 +1133,9 @@ print("  ✓ PUT /order is registered before PUT /:id")
 PY
 python3 - <<'PY' || FAIL=1
 import re, sys, subprocess
-m = re.search(r"const BUILD = '(\d{4})';", open('server/version.js').read())
+m = re.search(r"const BUILD = '(\d{4})';", open('server/version.mts').read())
 if not m:
-    print("  ✗ server/version.js has no well-formed `const BUILD = 'NNNN';` (the next build number is read from it)"); sys.exit(1)
+    print("  ✗ server/version.mts has no well-formed `const BUILD = 'NNNN';` (the next build number is read from it)"); sys.exit(1)
 print(f"  ✓ version.js has a well-formed build ({m.group(1)}); the next build is one more")
 PY
 
@@ -1280,7 +1280,7 @@ fi
 
 # 1.4.3 item 25: every server release bumps package.json's version by semver (AGENTS.md › How changes ship, step 2).
 # A warning only, never a failure. Production follows `:latest` (no tags), so the last release is origin/main, what
-# was last pushed: warn when `build` in server/version.js is higher than origin/main's while package.json's version
+# was last pushed: warn when `build` in server/version.mts is higher than origin/main's while package.json's version
 # still equals origin/main's. No origin/main (a fresh or detached checkout): skipped.
 echo "=== Server version against the last pushed release (warnings only) ==="
 python3 - <<'PY'
@@ -1289,13 +1289,13 @@ def git(*a):
     r = subprocess.run(['git', *a], capture_output=True, text=True)
     return r.stdout if r.returncode == 0 else None
 build_re = re.compile(r"const BUILD = '(\d{4})';")
-then_js, then_pkg = git('show', 'origin/main:server/version.js'), git('show', 'origin/main:package.json')
+then_js, then_pkg = git('show', 'origin/main:server/version.mts') or git('show', 'origin/main:server/version.js'), git('show', 'origin/main:package.json')
 if then_js is None or then_pkg is None:
     print("  ✓ no origin/main in this checkout: version check skipped")
 else:
     num = lambda m: int(m[1]) if m else None
     build_then = num(build_re.search(then_js))
-    build_now = num(build_re.search(open('server/version.js').read()))
+    build_now = num(build_re.search(open('server/version.mts').read()))
     version_then = json.loads(then_pkg).get('version')
     version_now = json.load(open('package.json')).get('version')
     if None not in (build_then, build_now) and build_now > build_then and version_now == version_then:

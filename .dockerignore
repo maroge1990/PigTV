@@ -10,6 +10,6 @@ audit
 *.db
 *.db-wal
 *.db-shm
-# Secrets never go into an image (server/index.js loads .env if present).
+# Secrets never go into an image (server/index.mts loads .env if present).
 .env
 .env.*

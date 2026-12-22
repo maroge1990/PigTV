@@ -112,7 +112,7 @@ class Front {
     async start() {
         const app = express();
         app.use((req, res, next) => (req.url.startsWith('/api/') ? this.api(req, res) : next()));
-        // as server/index.js serves public/
+        // as server/index.mts serves public/
         app.use((req, res, next) => express.static(this.dir, { setHeaders: (r, file) => { if (file.endsWith('.html')) r.set('Cache-Control', 'no-cache'); else if (this.held && req.query.v) r.set('Cache-Control', 'max-age=31536000'); } })(req, res, next));
         await new Promise(r => { this.http = http.createServer(app).listen(0, '127.0.0.1', r); });
         this.base = `http://127.0.0.1:${this.http.address().port}`;

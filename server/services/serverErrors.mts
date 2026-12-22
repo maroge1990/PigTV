@@ -1,5 +1,5 @@
 /**
- * The Express error handler (server/index.js, last middleware).
+ * The Express error handler (server/index.mts, last middleware).
  *
  * Review of 0898 (high): it logged the whole error. A JSON body that does not parse reaches it with the raw body on
  * `err.body` and quoted in `err.message`, so a sign-in's password went to stdout. Now one fixed line

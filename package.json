@@ -3,10 +3,10 @@
     "version": "4.4.0",
     "description": "Modern IPTV Player",
     "license": "GPL-3.0-only",
-    "main": "server/index.js",
+    "main": "server/index.mts",
     "scripts": {
-        "start": "node server/index.js",
-        "dev": "node --watch server/index.js",
+        "start": "node server/index.mts",
+        "dev": "node --watch server/index.mts",
         "test": "node --test test/*.test.js",
         "api:types": "openapi-typescript api/openapi.yaml -o api/generated/pigtv-api.d.ts",
         "typecheck": "node node_modules/typescript-7/bin/tsc -p tsconfig.json"

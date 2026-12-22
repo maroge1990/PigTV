@@ -124,11 +124,11 @@ RUN mkdir -p /app/data /app/transcode-cache /app/recordings /app/config \
     && chmod +x /app/docker/entrypoint.sh
 
 # Build identity (optional). A CI or manual build can stamp the image with its
-# git SHA and build time, which version.js then reports via /api/version:
+# git SHA and build time, which version.mts then reports via /api/version:
 #   docker build --build-arg PIGTV_COMMIT=$(git rev-parse --short HEAD) \
 #                --build-arg PIGTV_BUILT_AT=$(date -u +%FT%TZ) ...
-# Left unset, version.js reports commit 'dev' / builtAt null and a plain build
-# still works - the committed `build` number in version.js is the primary
+# Left unset, version.mts reports commit 'dev' / builtAt null and a plain build
+# still works - the committed `build` number in version.mts is the primary
 # identifier either way.
 ARG PIGTV_COMMIT=dev
 ARG PIGTV_BUILT_AT=
@@ -152,4 +152,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
 
 # Starts as root only to prepare folders and drop to PUID:PGID, then execs node.
 ENTRYPOINT ["/app/docker/entrypoint.sh"]
-CMD ["node", "server/index.js"]
+CMD ["node", "server/index.mts"]

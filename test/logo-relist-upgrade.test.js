@@ -20,7 +20,7 @@ after(() => {
 function open(body) {
     const code = `const fs = require('fs'), path = require('path');
         const load = p => require(path.join(${JSON.stringify(sandbox)}, 'server', p));
-        const db = load('db/sqlite').getDb(), cache = load('services/logoCache'), dir = load('appRoot').LOGOS_DIR;
+        const db = load('db/sqlite').getDb(), cache = load('services/logoCache'), dir = load('appRoot.mts').default.LOGOS_DIR;
         (async () => { ${body} })().then(out => { fs.writeFileSync(${JSON.stringify(path.join(sandbox, 'out.json'))}, JSON.stringify(out ?? null)); process.exit(0); });`;
     execFileSync(process.execPath, ['-e', code], { cwd: sandbox, env: { ...process.env, PIGTV_DB_BACKUPS: '0', DATA_DIR: '' }, stdio: 'pipe' });
     return JSON.parse(fs.readFileSync(path.join(sandbox, 'out.json'), 'utf8'));

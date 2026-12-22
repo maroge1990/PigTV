@@ -40,7 +40,7 @@ const router = express.Router();
 // request cannot send that header, so these would always 401. The existing
 // live-stream routes (/api/proxy, /api/transcode, /api/remux) are the same
 // way; /api/recordings is wrapped in the same streamAuth middleware they use
-// (see server/index.js), which accepts the token as ?token= instead and is
+// (see server/index.mts), which accepts the token as ?token= instead and is
 // always enforced (R01), so these are never open.
 
 // #289: a file on the recordings share is checked through shareFs (a helper with a deadline), never on the event loop or

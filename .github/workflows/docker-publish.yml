@@ -99,7 +99,7 @@ jobs:
 
       # Computed here rather than taken from the event payload: the workflow also runs
       # on workflow_dispatch, where the push-only fields are absent, and
-      # the short SHA is what version.js renders into the badge.
+      # the short SHA is what version.mts renders into the badge.
       - name: Work out what is being built
         id: stamp
         run: |
@@ -118,7 +118,7 @@ jobs:
           # Stamp the image with the source it was built from. Without these the
           # Dockerfile's defaults apply and /api/version reports commit "dev", so the
           # only evidence of what is running is the build number - which is typed into
-          # version.js by hand and therefore can be wrong. These cannot be.
+          # version.mts by hand and therefore can be wrong. These cannot be.
           build-args: |
             PIGTV_COMMIT=${{ steps.stamp.outputs.commit }}
             PIGTV_BUILT_AT=${{ steps.stamp.outputs.built_at }}

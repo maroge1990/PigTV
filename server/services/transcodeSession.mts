@@ -120,7 +120,7 @@ const TIMESTAMP_WARNING = /timestamp discontinuity|Non-monotonic DTS|Packet dura
 const BLANK_CHECK_SEC = 20;
 // #332: the threshold is shared with the shared ingest's placeholder rule (feedPlaceholder.mts).
 import { blankKbps, hasPlaceholderShape } from './feedPlaceholder.mts';
-import appRoot from '../appRoot.js';
+import appRoot from '../appRoot.mts';
 import * as ingest from './ingest.mts';
 import { parseMediaPlaylist } from './hlsPlaylist.mts';
 // Codex (#348): the longest a teardown waits for a cancelled shared-ingest wait to end (it ends at once).

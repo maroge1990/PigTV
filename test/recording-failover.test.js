@@ -830,7 +830,7 @@ for (const how of ['cancel', 'shutdown']) {
                 await engine.cancelScheduled(s.id);
                 assert.equal(scheduled.getById(s.id).status, 'cancelled', 'the cancel is seen at once');
             } else {
-                await engine.stopAllActive(200, { forRestart: true }); // the container's stop (server/index.js)
+                await engine.stopAllActive(200, { forRestart: true }); // the container's stop (server/index.mts)
             }
             const feed = lateFeed();
             held.resolve(feed);

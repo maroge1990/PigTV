@@ -613,7 +613,7 @@ const JOBS = {
         for (const url of ['/api/sources', '/api/settings', '/api/lineup', '/api/recordings', '/api/recordings/scheduled?include=recent', '/api/recordings/rules', '/api/auth/users', '/api/sports/follows', '/api/links?limit=500', '/api/links/summary']) await t.call(url, 'GET', url);
         await t.call('the viewer\'s guide', 'GET', '/api/library/guide?limit=500', { as: 'viewer' });
         await t.media('the kept recording', side => `/api/recordings/${side.vars.recording}/media.mp4`);
-        await sleep(Math.max(0, started + 40e3 - Date.now())); // start-up work runs on timers of up to 30 s (server/index.js)
+        await sleep(Math.max(0, started + 40e3 - Date.now())); // start-up work runs on timers of up to 30 s (server/index.mts)
         await t.call('cancel the booking', 'POST', side => `/api/recordings/scheduled/${side.vars.later}/cancel`);
         await t.call('delete the rule', 'DELETE', side => `/api/recordings/rules/${side.vars.rule}`);
         await t.call('delete the recording', 'DELETE', side => `/api/recordings/${side.vars.recording}`);

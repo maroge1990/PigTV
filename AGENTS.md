@@ -50,7 +50,7 @@ goes in its commit message, not the docs.
 1. Make each fix with its test and run the targeted tests. `bash scripts/mac-gate.sh --changed` (the test files the change
    needs, budgets on, `verify-build.sh`; every file when it can't judge, D-82) runs on the MacBook before the review round
    and every push (D-77); if it can't be reached, ask Mark, never push ungated.
-2. A functional commit bumps `build` in `server/version.js` (next: one more, `grep "const BUILD" server/version.js`), its subject starting with the number (`0208: what changed`); docs-only and test-only commits have none.
+2. A functional commit bumps `build` in `server/version.mts` (next: one more, `grep "const BUILD" server/version.mts`), its subject starting with the number (`0208: what changed`); docs-only and test-only commits have none.
    Each server release (a push that reaches production) bumps `package.json` `version` by semver: patch fixes, minor features, major a client break (CLIENT-CONTRACT; `verify-build.sh` warns).
 3. Commits write `Refs #n`, **never** `Fixes`/`Closes` (that would close the issue on push, before it is in production).
 4. **Push** once the MacBook gates and review rounds pass with no high finding left (D-34, D-35, D-77). GitHub CI runs
@@ -116,6 +116,6 @@ failing-before test.
 - `settings.get()` returns a deep-frozen object: copy before changing. Express 5: wildcards are `/{*splat}`;
   `res.sendFile` needs `dotfiles: 'allow'` under a dot-folder.
 - Some tests copy only `server/` into a sandbox, without `package.json`: anything `getDb()` requires at open must be
-  fail-safe (`version.js` needs `package.json`).
+  fail-safe (`version.mts` needs `package.json`).
 - No local Docker: CI builds the image. The tree is LF. `verify-build.sh` uses the system `python3`. Never commit real
   values or secrets; environment variables are documented in `.env.example`.

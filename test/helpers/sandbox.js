@@ -1,5 +1,5 @@
 // A copy of the server in a folder of its own, so that what a test's server writes (data/, transcode-cache/) stays out of
-// the repo: server/ finds its data beside itself (server/appRoot.js).
+// the repo: server/ finds its data beside itself (server/appRoot.mts).
 'use strict';
 
 const fs = require('node:fs');

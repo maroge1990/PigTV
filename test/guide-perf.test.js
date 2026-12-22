@@ -133,7 +133,7 @@ test('guide paging on a production-shaped database: GUIDE-PERF', { ...perf, time
     assert.equal(d.prepare('SELECT COUNT(*) n FROM playlist_items').get().n, PLAYLIST_ROWS);
     assert.equal(d.prepare('SELECT COUNT(*) n FROM epg_live').get().n, EPG_CHANNELS * PROGRAMMES_PER_CHANNEL, 'epg_live sees every guide row');
 
-    // As server/index.js mounts it: gzip for JSON through shouldCompress, then the real library router and its auth.
+    // As server/index.mts mounts it: gzip for JSON through shouldCompress, then the real library router and its auth.
     const app = express();
     app.use(compression({ filter: shouldCompress }));
     app.use(express.json({ limit: '2mb' }));

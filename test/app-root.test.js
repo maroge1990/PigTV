@@ -7,7 +7,7 @@ const Module = require('node:module');
 const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
 
-// Restructure plan 3.3 (R2-H2): every data, work, cache and secret root comes from server/appRoot.js, never from a
+// Restructure plan 3.3 (R2-H2): every data, work, cache and secret root comes from server/appRoot.mts, never from a
 // module counting its own folder's steps up from __dirname. Before this, moving a module to another depth would have
 // moved its data with it: an empty database, a new signing key, a recordings work root that no longer matches the
 // work_dir stored in the database.
@@ -82,8 +82,8 @@ function assertNotUnderMoved(seen) {
 }
 
 test('appRoot sits directly in server/ and its root is the repo/image root', () => {
-    const root = require('../server/appRoot');
-    assert.equal(path.dirname(require.resolve('../server/appRoot')), path.join(REPO, 'server'));
+    const root = require('../server/appRoot.mts').default;
+    assert.equal(path.dirname(require.resolve('../server/appRoot.mts')), path.join(REPO, 'server'));
     assert.equal(root.APP_ROOT, REPO);
     assert.ok(fs.existsSync(path.join(root.APP_ROOT, 'package.json')));
     assert.ok(fs.existsSync(path.join(root.PUBLIC_DIR, 'index.html')));
@@ -91,7 +91,7 @@ test('appRoot sits directly in server/ and its root is the repo/image root', () 
 });
 
 test('every root resolves to exactly the string it did before (recordings.work_dir stores one)', () => {
-    const root = require('../server/appRoot');
+    const root = require('../server/appRoot.mts').default;
     const server = path.join(REPO, 'server');
     const services = path.join(server, 'services');
     // The old expressions, verbatim from each module.
@@ -144,7 +144,7 @@ test('the crash log stays data/crashes.jsonl when crashLog.mts moves', () => {
     assertNotUnderMoved(seen);
 });
 
-test('the logo cache is data/logos (routes/logo.mts takes its root from appRoot.js)', () => {
+test('the logo cache is data/logos (routes/logo.mts takes its root from appRoot.mts)', () => {
     const seen = pathsTouched(() => require(path.join(sandbox, 'server', 'routes', 'logo.mts')));
     assert.ok(seen.includes(path.join(DATA, 'logos')), 'ensures data/logos exists');
     assertNotUnderMoved(seen);
@@ -167,20 +167,20 @@ test('the transcode cache stays transcode-cache/ under the working directory, wh
     process.chdir(scratch);
     try {
         assert.equal(loadMoved('services/transcodeSession.mts').CACHE_DIR, path.join(scratch, 'transcode-cache'));
-        assert.equal(require('../server/appRoot').transcodeCacheDir(), path.join(scratch, 'transcode-cache'));
+        assert.equal(require('../server/appRoot.mts').default.transcodeCacheDir(), path.join(scratch, 'transcode-cache'));
     } finally {
         process.chdir(cwd);
         fs.rmSync(scratch, { recursive: true, force: true });
     }
 });
 
-test('no server module uses __dirname or process.cwd() but appRoot.js; workers and children are require.resolve()d', () => {
+test('no server module uses __dirname or process.cwd() but appRoot.mts; workers and children are require.resolve()d', () => {
     const offenders = [];
     const walk = (dir) => {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
             const full = path.join(dir, e.name);
             if (e.isDirectory()) { walk(full); continue; }
-            if (!/\.[cm]?[jt]s$/.test(e.name) || full === path.join(REPO, 'server', 'appRoot.js')) continue;
+            if (!/\.[cm]?[jt]s$/.test(e.name) || full === path.join(REPO, 'server', 'appRoot.mts')) continue;
             fs.readFileSync(full, 'utf8').split('\n').forEach((line, i) => {
                 if (/^\s*(\/\/|\*)/.test(line)) return;
                 // A TypeScript module's late require (docs/architecture/typescript.md): a require, not a data path.
@@ -192,5 +192,5 @@ test('no server module uses __dirname or process.cwd() but appRoot.js; workers a
         }
     };
     walk(path.join(REPO, 'server'));
-    assert.deepEqual(offenders, [], 'take roots from server/appRoot.js, and a worker or child file from require.resolve(\'./file.js\')');
+    assert.deepEqual(offenders, [], 'take roots from server/appRoot.mts, and a worker or child file from require.resolve(\'./file.mts\')');
 });

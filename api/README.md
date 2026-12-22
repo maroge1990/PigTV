@@ -15,7 +15,7 @@ inventory. `docs/CLIENT-CONTRACT.md` keeps the meaning, rules and error texts; t
 
 1. The spec is valid OpenAPI 3.1; every operation has a unique `operationId`, its clients (`x-pigtv-clients`), its
    path parameters and a 2xx answer.
-2. Spec and server agree: every route on the real app (server/index.js loaded with listen() stubbed, its stack walked
+2. Spec and server agree: every route on the real app (server/index.mts loaded with listen() stubbed, its stack walked
    in order by `test/helpers/route-lister.js`) is an operation and every operation a route; each operation's path,
    requested from the running app with every route's handlers swapped for a marker, reaches its own route (a literal
    route shadowed by a parameter route, or middleware that ends a method ahead of it, fails). A literal path segment never stands for a parameter, except the

@@ -2104,7 +2104,7 @@ test('#318: a share that hangs mid-stream holds no pool thread (a healthy fs cal
         const rec = load('db/recordingsDb.mts').recordings.getById(Number(req.params.id));
         res.download(rec.file_path, `${rec.title}${path.extname(rec.file_path)}`, { dotfiles: 'allow' });
     });
-    app.use((err, req, res, next) => res.status(500).json({ error: 'Internal server error' })); // as server/index.js
+    app.use((err, req, res, next) => res.status(500).json({ error: 'Internal server error' })); // as server/index.mts
     const srv = app.listen(0, '127.0.0.1');
     await once(srv, 'listening');
     const base = `http://127.0.0.1:${srv.address().port}`;

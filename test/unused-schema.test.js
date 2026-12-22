@@ -89,7 +89,7 @@ const backups = path.join(sandbox, 'data', 'backups');
 const copies = () => (fs.existsSync(backups) && fs.statSync(backups).isDirectory() ? fs.readdirSync(backups).filter(f => f.endsWith('.db')) : []);
 after(() => { sqlite.getDb().close(); fs.rmSync(sandbox, { recursive: true, force: true }); });
 
-const build = require(path.join(sandbox, 'server/version')).build;
+const build = require(path.join(sandbox, 'server/version.mts')).default.build;
 const recorded = () => sqlite.getDb().prepare(`SELECT value FROM meta WHERE key = 'schema_build'`).get().value;
 const history = () => sqlite.getDb().prepare('SELECT channel_name FROM channel_history').all().map(r => r.channel_name);
 /** Close it and open it as the next start does; `from`: as if that build had it last. */

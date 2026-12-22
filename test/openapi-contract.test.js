@@ -127,7 +127,7 @@ const appleRequests = apple.map((r) => ({ method: r.method, path: r.path, where:
 const legacyRequests = appleRoutes.map(([method, route]) => ({ method, path: route, where: 'test/helpers/apple-client-routes.js',
     queries: [...new URLSearchParams(route.split('?')[1] || '').keys()] }));
 
-// ---- the server's routes, read from the real app in a sandbox copy (loading it opens a database). server/index.js is
+// ---- the server's routes, read from the real app in a sandbox copy (loading it opens a database). server/index.mts is
 // loaded with listen() stubbed, so nothing starts; its app's stack is then walked in order (Codex r1 M7):
 //  - every router mounted on it must be one of the `app.use('<path>', ..., require('./routes/x'))` mounts, at that
 //    path, and hold only routes and plain middleware (a nested router could not be listed, and fails);

@@ -40,7 +40,7 @@ import { uniqueFilePathAsync } from './recordingNames.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as owners from './recordingOwners.mts';
 import { owned, write } from './recordingOwners.mts'; // R4-D2, 0264: recordings being deleted
-import appRoot from '../appRoot.js'; // stored in recordings.work_dir: must never move
+import appRoot from '../appRoot.mts'; // stored in recordings.work_dir: must never move
 import streamProbe from './streamProbe.js';
 import type { VideoRange } from './streamProbe.mts';
 import type { ShareError } from './shareFs.mts';

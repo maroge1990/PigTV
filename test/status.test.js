@@ -116,7 +116,7 @@ test('the status document has the build, live sessions, recordings, recent plays
 
     const { status, body } = await get('/api/status', adminToken);
     assert.equal(status, 200);
-    assert.equal(body.build.build, load('version').build);
+    assert.equal(body.build.build, load('version.mts').default.build);
     assert.ok(body.build.display);
 
     assert.equal(body.sessions.length, 1);

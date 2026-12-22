@@ -90,8 +90,8 @@ test('a streaming route is slow by design and logs nothing', async () => {
     for (const r of ['/api/proxy/stream', '/api/recordings/:id/media.mp4', '/api/recordings/:id/download']) assert.ok(EXCLUDED_ROUTES.has(r), r);
 });
 
-test('server/index.js mounts it before the routes', () => {
-    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/index.js'), 'utf8');
-    const at = src.indexOf("require('./services/slowRequestLog')");
+test('server/index.mts mounts it before the routes', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/index.mts'), 'utf8');
+    const at = src.indexOf("app.use(slowRequestLog())");
     assert.ok(at > 0 && at < src.indexOf("app.use('/api/auth'"));
 });
