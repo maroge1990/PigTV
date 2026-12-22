@@ -1,0 +1,55 @@
+# Splitting PigKit into areas (after 1.22.0)
+
+Mark, 22 Dec 02:36Z: "we should get to the point where we will have a true code split as soon as possible"; 02:37Z, to the new
+order: "ok great, lets continue with that". Rule kept: never move and improve in the same step.
+
+## What was measured (move branch, build 783's sources; graph.py and tgraph.py here, by name matching, so approximate)
+- 215 files, about 88,000 lines: Sport 76 files, Player 22, Guide 28, Recordings 23, Search 4, Settings 3, UI 30, Core 18, API 3, App 5.
+- It is not a pure file move. The areas refer to each other: Guide -> Recordings 13 files, Sport -> Recordings 11, Player -> Sport 9,
+  Recordings -> Sport 9, Player -> Recordings 7, others 1-6. 22 Sport files, 4 Guide, 4 Player and 2 Search use `AppModel`.
+- Most of the shared names are small pieces that can sink to PigUI/PigCore (ChannelLogoTile, DetailText, DetailPage, SportBadge,
+  SportQuality, SportEvent, GuideDayStrip, ProgrammeTags). The rest are one area opening another's screen, which needs a seam.
+- Tests: 101 UI suite/device pairs. A changed file is now run by, median: Sport 20, Guide 25, Recordings 15, Player 9, Settings 75,
+  App 90, UI 49 suites (many higher: max 80-94). By name, own-area pairs: Sport 28, Player 14, Guide 9, Settings 4, Recordings 3, Search 1;
+  42 are shared or cross-area, to be declared per journey.
+
+## Order (each step its own commits)
+1. **Sink**: types used by two or more areas go to PigUI/PigCore files. Moves only, checked by move-check.py. Still one module.
+2. **Seams**: where an area opens another's screen or uses AppModel/AppPresenter, it calls through a narrow protocol or closure the app
+   fills in. Real edits, no behaviour change. Reviewed (plan section 8: ownership of playback/recording is touched).
+3. **Targets**: PigCore, PigUI, then Search, Settings, Recordings, Guide, Player, Sport, App. Imports and `package` access only.
+4. **Tests**: unit tests move to their area's test target; each UI journey declares the areas it crosses; the area selector.
+
+No Mac: writing 1-4, all compiles (GitHub, tvOS and iOS, compile/** branches), move-check, the selector's own tests, a replay of past commits.
+Mac: full gate after 2 (about 1 h 40), full gate + screenshots + upgrade check after 3 (about 4 h), map re-record (about 3 h 40, needed after
+the move anyway), seeded faults (about 2 h). About 11-12 h in all.
+
+## The safety check that holds it up
+Plan phase 3: the new selector runs beside the coverage map for 10 app pushes and must select every suite the map does. Ten pushes is
+most of phase 4, and by design the area selector drops suites that only pass through an area's code, so it would rely on the exception anyway.
+Recommended replacement: (a) replay the recorded history of past commits through both selectors and explain every dropped suite in the assertion map,
+(b) one deliberate fault per area, on the Mac, which the area's own tests must catch, (c) Codex on the selector (section 8, trigger 3),
+(d) a full run before every TestFlight, so a miss is found before Mark gets the build. The coverage map stays the gate until a-c pass.
+
+## Findings while preparing (22 Dec, working notes)
+- `BrowseModel` (Core) holds every area's model and `AppModel` holds the player and pop-ups, and every area uses both. So the first cut is
+  layered: PigAPI, PigUI, one core per area (models and rules, no views), an AppState target (BrowseModel, AppModel), then the view targets
+  and the app. Splitting BrowseModel itself is per-area work in phase 4. A change in an area's core is selected by area, and the planted
+  faults must include one in each area's core, because the target graph alone would say "everything depends on it".
+- RecordingPlayer/Playback/Thumbnails/Resume belong with the player: a file assignment, no edit.
+- About 150 of the 202 types shared between areas have a small closure (under 650 lines) and can sink as plain moves.
+- Crossing a target needs `package` on what is used, and 660 of 793 structs rely on the implicit initialiser, which is never `package`. A tool
+  adds both FIRST, while it is still one module, so that commit compiles and is proven alone (GitHub), before any target exists.
+- Watch: cross-module calls lose whole-module optimisation; run the speed suite (GuidePerf) before and after.
+
+## Target layout (from cores.py: files without a SwiftUI import are nearly layered already, about 50 upward references to clear)
+PigShared -> PigBase (API, Core models, UI) -> SportCore, PlayerCore, RecordingsCore, GuideCore, SearchCore -> PigState (BrowseModel, AppModel,
+AppPresenter, search host) -> Sport, Player, Recordings, Guide, Search, Settings (views) -> PigKit (root scene). Core order is a DAG, the
+SportHomeRules/RecordedRules cycle is cut by sinking the small shared types.
+
+## Work list (up.txt: every reference that points the wrong way between targets; about 90 into the cores and state, about 100 between areas)
+- Sink as plain moves: closure under about 650 lines in up.txt (metrics, texts, quality, recording actions, day strip, resume, thumbnails...).
+- Seams, about 25: SportFrontText/FixtureText/SportCardTint in PageWords, RecordingSides and PigLogoContrast; RecordedRules <-> SportHomeRules;
+  AppPresenter used by SportFollowSettingsModel and RecordingDownloads; GuidePerf counters; GuideFixtures; AppPresenter's pages (RecordPage,
+  RecordingView, ChannelPageView, RecordingPlayerScreen, SportGamePress, Guide card hosts), which belong in the app target; PlaybackModel in AppModel.
+- Step 1 (package access and 186 written initialisers, by access.py) = patch 0400, on GitHub branch compile/split-1.
