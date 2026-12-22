@@ -588,7 +588,6 @@ class SyncService {
                 await holding(() => this.syncEpg(source, options));
             }
 
-            if (!isBackup && source.type !== 'epg') this.settleGuideMatches(source.id);
             if (held) {
                 console.warn(`[Sync] ${source.name}: ${held}`);
                 this.updateSyncStatus(sourceId, 'all', 'held', held);
@@ -749,18 +748,6 @@ class SyncService {
             const message = String(stripUrls(e && (e as Error).message, [url, source.url])).slice(0, 200);
             console.warn(`[Sync] Guide for ${source.name} failed, keeping the previous one: ${message}`);
             this.updateSyncStatus(source.id, 'epg', 'error', message);
-        }
-    }
-
-    /** The guide matches a new primary takes over, now that its guide is in (a failed guide leaves the rest waiting). */
-    settleGuideMatches(sourceId: number) {
-        const db: Db = getDb();
-        const guide = db.prepare<[number], { status: string }>(`SELECT status FROM sync_status WHERE source_id = ? AND type = 'epg'`).get(sourceId)?.status;
-        try {
-            const copied = providerPromotion.settleGuideMatches(db, sourceId, { final: !guide || guide === 'success' });
-            if (copied) console.log(`[Sync] ${copied} guide matches carried over to source ${sourceId}`);
-        } catch (e) {
-            console.error(`[Sync] Carrying the guide matches over failed (kept for the next sync): ${(e as Error).message}`);
         }
     }
 
@@ -1407,8 +1394,7 @@ class SyncService {
             // #15 (0374): a backup just made the primary takes over the old primary's lineup through its links.
             try {
                 const carried = providerPromotion.applyIfPlanned(db, source.id);
-                if (carried && 'unmatched' in carried) console.warn(`[Sync] ${source.name} is the primary now, but none of the ${carried.unmatched} channels matched for it is in its list: nothing is hidden or carried over, and the next sync tries again`);
-                else if (carried) console.log(`[Sync] ${source.name} is the primary now: ${carried.shown} channels shown (${carried.visibility === 'own' ? 'its own earlier choice' : 'as on the old primary'}; ${carried.hidden} hidden), ${carried.numbers} numbers, ${carried.favourites} favourites${carried.favouritesLeft ? ` (${carried.favouritesLeft} could not be moved: another favourite holds the place)` : ''}, ${carried.seriesRules} series rules and ${carried.schedules} recordings carried over`);
+                if (carried) console.log(`[Sync] ${source.name} is the primary now: ${carried.shown} channels shown (${carried.visibility === 'own' ? 'its own earlier choice' : 'as on the old primary'}; ${carried.hidden} hidden), ${carried.numbers} numbers, ${carried.favourites} favourites, ${carried.guideMatches} guide matches, ${carried.seriesRules} series rules and ${carried.schedules} recordings carried over`);
             } catch (e) {
                 console.error(`[Sync] Carrying the lineup over to ${source.name} failed (kept for the next sync): ${(e as Error).message}`);
             }

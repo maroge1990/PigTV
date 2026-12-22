@@ -1018,9 +1018,7 @@
     {
       "method": "DELETE",
       "path": "/api/sources/{p}",
-      "queries": [
-        "abandon={p}"
-      ],
+      "queries": [],
       "kinds": [
         "API.request"
       ],
