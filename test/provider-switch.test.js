@@ -1028,3 +1028,22 @@ test('a provider disabled or edited while its channels come in does not take ove
         assert.deepEqual([listed(backup.id).map(r => r.k), stars(backup.id)], [['s9100', 's9500'], ['s9100']], 'edited: read again with the new address');
     } finally { delete playlists['/moved.m3u']; }
 });
+
+test('a match is waited for while a copy of its channel is still shown, and not once every copy is hidden', async () => {
+    const real = playlists['/p.m3u'];
+    playlists['/p.m3u'] = list(entry(100, 'Channel A', 'Sport'), entry(101, 'Channel B', 'Sport'), entry(100, 'Channel A', 'Twice'));
+    try {
+        for (const hidden of [1, 2]) {
+            const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+            await stopped(() => putFirst(backup));
+            sqlite.getDb().prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE id IN (SELECT id FROM playlist_items WHERE source_id = ? AND stable_id = 's100' LIMIT ?)`).run(primary.id, hidden);
+            spare = list(entry(9101, 'Second', 'Intl')); // without it at first
+            await sync.syncSource(backup.id);
+            await replaced(primary.id);
+            spare = null;
+            await sync.syncSource(backup.id);
+            assert.deepEqual(stars(backup.id), hidden === 1 ? ['s9100'] : []);
+            await clean();
+        }
+    } finally { playlists['/p.m3u'] = real; }
+});
