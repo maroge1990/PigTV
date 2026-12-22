@@ -429,9 +429,9 @@ function autoMapBatches() {
 
 /**
  * For a server put back to an older version, which knows no inherited matches: write the one in use to epg_mappings, or its
- * series rules on a channel without a guide id of its own find nothing. Run after a move, after each sync (the guide may have
- * changed which one that is) and at the start, when a choice made on an older version is found too: a mirror gone or changed
- * is the admin's, and ends what was inherited, as setMapping does.
+ * series rules on a channel without a guide id of its own find nothing. Run with a move (by the old primary's guide: the new
+ * one's is not in yet), after each sync (the guide may have changed which one that is) and at the start, when a choice made
+ * on an older version is found too: a mirror gone or changed is the admin's, and ends what was inherited, as setMapping does.
  */
 function mirror(now = Date.now()): void {
     const db = getDb();
@@ -442,16 +442,13 @@ function mirror(now = Date.now()): void {
         GROUP BY i.source_id, i.channel_key`).all();
     // One an older version moved to another provider with the lineup is that lineup's match now.
     const moved = db.prepare(`UPDATE epg_mappings SET mirrored = NULL WHERE mirrored = updated_at AND NOT EXISTS (SELECT 1 FROM epg_inherited i WHERE i.source_id = epg_mappings.source_id AND i.channel_key = epg_mappings.channel_key)`).run().changes;
-    // Until the new primary's guide is in, nothing says that a channel's own guide id does not work.
-    const guideIn = !!db.prepare(`SELECT 1 FROM epg_state e JOIN app_sources s ON s.id = e.source_id WHERE COALESCE(json_extract(s.data, '$.role'), '') <> 'backup' LIMIT 1`).get();
     let decided = moved;
     db.transaction(() => {
         const flag = db.prepare('UPDATE epg_inherited SET mirrored = ? WHERE source_id = ? AND channel_key = ?');
         for (const r of rows) {
             if (r.flag && !r.mine) { decided += db.prepare('DELETE FROM epg_inherited WHERE source_id = ? AND channel_key = ?').run(r.s, r.k).changes; continue; }
             if (r.tvg !== null && !r.mine || r.item_id === null) continue; // the admin's own, or not listed now
-            const own = playlistTvgId(r);
-            const used = own && !guideIn ? own : effectiveTvgId(r.s, r.stable_id, r.item_id, own);
+            const own = playlistTvgId(r), used = effectiveTvgId(r.s, r.stable_id, r.item_id, own);
             if (used === own || !used) {
                 if (r.mine) db.prepare('DELETE FROM epg_mappings WHERE source_id = ? AND channel_key = ?').run(r.s, r.k);
                 flag.run(0, r.s, r.k);
