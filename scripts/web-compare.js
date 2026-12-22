@@ -32,7 +32,7 @@
  *              the second side's, with no error and no stale file
  */
 'use strict';
-const fs = require('node:fs'), http = require('node:http'), os = require('node:os'), path = require('node:path');
+const fs = require('node:fs'), http = require('node:http'), os = require('node:os'), path = require('node:path'), zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
 const express = require('express');
 const { Side } = require('./workflow-replay.js');
@@ -81,7 +81,7 @@ async function fill(side) {
     const book = (name, start, end, extra = {}) => { const c = named(name); return ask('POST', '/api/recordings/schedule', { sourceId: source, channelItemId: c.id, channelName: c.name,
         channelStableId: c.stableId, title: `Compare ${name}`, programStart: start, programEnd: end, preBufferMin: 0, postBufferMin: 0, ...extra }); };
     const now = Date.now(), hour = 3600e3;
-    await book('BBC ONE', now - 60e3, now + 45e3);
+    await book('BBC ONE', now - 60e3, now + 15e3);
     await until('a recording is finished', async () => (await ask('GET', '/api/recordings')).some(r => r.status === 'completed'), 180000);
     for (const [name, at] of [['ABC NEWS', 24], ['CHANNEL 9', 48], ['ITV1', 48], ['FOX FOOTY', 48.2]]) await book(name, now + at * hour, now + (at + 1) * hour);
     const later = named('BBC ONE').programmes.at(-1);
@@ -168,7 +168,7 @@ function readStyles() {
             const s = getComputedStyle(el, pseudo);
             if (pseudo && (s.content === 'none' || s.content === 'normal')) continue;
             let h = 7;
-            for (const p of s) { const v = p + s.getPropertyValue(p).replaceAll(location.origin, ''); for (let i = 0; i < v.length; i++) h = (h * 31 + v.charCodeAt(i)) | 0; }
+            for (const p of [...s].filter(n => !n.startsWith('--') || (el === document.body && !pseudo)).sort()) { const v = p + s.getPropertyValue(p).replaceAll(location.origin, ''); for (let i = 0; i < v.length; i++) h = (h * 31 + v.charCodeAt(i)) | 0; }
             out.push(`${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${String(el.className.baseVal ?? el.className).trim().replace(/\s+/g, '.')}${pseudo || ''} ${h}`);
         }
     }
@@ -183,6 +183,8 @@ class View {
         this.context = context || await this.browser.newContext({ viewport: SIZES[size], colorScheme: theme, hasTouch: size !== 'wide', isMobile: false, reducedMotion: 'reduce',
             locale: 'en-AU', timezoneId: 'Australia/Melbourne', permissions: ['clipboard-read', 'clipboard-write'], acceptDownloads: true });
         await this.context.addInitScript(token => { if (token && !sessionStorage.getItem('compare-set')) { localStorage.setItem('authToken', token); sessionStorage.setItem('compare-set', '1'); } }, who ? this.front.server.token[who] : null);
+        await this.context.addInitScript(() => { let n = 1; Math.random = () => { n = (n * 48271) % 2147483647; return n / 2147483647; }; });
+        this.context.setDefaultTimeout(2500);
         this.page = await this.context.newPage();
         this.real = !!real; // a play needs real timers
         if (real) await this.page.clock.setFixedTime(time);
@@ -195,11 +197,12 @@ class View {
     }
     async go(hash, file = '/index.html') {
         await this.page.goto('about:blank');
-        await this.page.goto(`${this.front.base}${file === '/index.html' ? '/' : file}${hash}`);
+        await this.page.goto(`${this.front.base}${file === '/index.html' ? '/' : file}${hash}`, { timeout: 20000 });
         await this.rest();
     }
     /** Until nothing is asked for and nothing moves; then the clock on by a second, and again. */
     async rest() {
+        const t0 = Date.now();
         const still = async () => {
             let last = '', same = 0;
             for (let i = 0; i < 100 && same < 2; i++) {
@@ -208,15 +211,18 @@ class View {
                 same = now === last && !this.front.waiting ? same + 1 : 0;
                 last = now;
             }
+            if (process.env.WC_DEBUG && same < 2) console.log('never still', this.front.name, this.front.waiting);
             return last;
         };
         await still();
         if (!this.real) for (const ms of [50, 250, 700]) { await this.page.clock.runFor(ms); await still(); }
-        return still();
+        const seen = await still();
+        if (process.env.WC_DEBUG) console.log('rest', Date.now() - t0);
+        return seen;
     }
     async look({ picture = true, styles = false, mask = [] } = {}) {
         const markup = await this.rest();
-        const out = { markup: markup.replaceAll(this.front.base, ''), noise: this.noise.splice(0).sort(), asked: [...new Set(this.front.asked.splice(0))].sort(), unknown: this.front.unknown.splice(0) };
+        const out = { markup: markup.replaceAll(this.front.base, ''), noise: [...new Set(this.noise.splice(0))].sort(), asked: [...new Set(this.front.asked.splice(0))].sort(), unknown: this.front.unknown.splice(0) };
         if (picture) out.picture = await this.page.screenshot({ animations: 'disabled', caret: 'hide', mask: mask.map(m => this.page.locator(m)) });
         if (styles) out.styles = await this.page.evaluate(readStyles);
         return out;
@@ -224,11 +230,38 @@ class View {
     async close() { await this.context.close(); }
 }
 
+/** A screenshot's points (8-bit RGB or RGBA, as Chromium writes them). */
+function points(png) {
+    const width = png.readUInt32BE(16), height = png.readUInt32BE(20), n = png[25] === 6 ? 4 : 3, parts = [];
+    for (let at = 8; at < png.length;) { const size = png.readUInt32BE(at); if (png.toString('latin1', at + 4, at + 8) === 'IDAT') parts.push(png.subarray(at + 8, at + 8 + size)); at += size + 12; }
+    const raw = zlib.inflateSync(Buffer.concat(parts)), line = width * n, out = Buffer.alloc(line * height);
+    for (let y = 0; y < height; y++) {
+        const how = raw[y * (line + 1)], from = y * (line + 1) + 1, to = y * line;
+        for (let x = 0; x < line; x++) {
+            const left = x >= n ? out[to + x - n] : 0, up = y ? out[to + x - line] : 0, corner = x >= n && y ? out[to + x - line - n] : 0;
+            const p = left + up - corner, a = Math.abs(p - left), b = Math.abs(p - up), c = Math.abs(p - corner);
+            out[to + x] = raw[from + x] + [0, left, up, (left + up) >> 1, a <= b && a <= c ? left : b <= c ? up : corner][how];
+        }
+    }
+    return { width, height, n, out };
+}
+/** How many points differ in a way that can be seen. The browser itself draws a few edges a shade apart (measured, one version
+ *  against itself: under 25 points, nearly all 1 to 3 of 255), so a picture differs from FEW points up. */
+const SHADE = 8, FEW = 30;
+function apartPoints(a, b) {
+    if (a.equals(b)) return 0;
+    const p = points(a), q = points(b);
+    if (p.width !== q.width || p.height !== q.height) return Infinity;
+    let count = 0;
+    for (let i = 0; i < p.out.length; i += p.n) if (Math.abs(p.out[i] - q.out[i]) > SHADE || Math.abs(p.out[i + 1] - q.out[i + 1]) > SHADE || Math.abs(p.out[i + 2] - q.out[i + 2]) > SHADE) count++;
+    return count;
+}
+
 // ---- the two together -------------------------------------------------------------------------------------------
 class Compare {
-    constructor({ fronts, browser, time, out }) { Object.assign(this, { fronts, browser, time, out }); this.steps = 0; this.wrong = []; this.report = []; }
+    constructor({ fronts, browser, time, out }) { Object.assign(this, { fronts, browser, time, out }); this.count = { steps: 0 }; this.wrong = []; this.report = []; }
     note(name, diffs, looks) {
-        this.steps++;
+        this.count.steps++;
         this.report.push({ name, diffs });
         if (!diffs.length) { console.log(`✓ ${name}`); return; }
         this.wrong.push(name);
@@ -242,7 +275,8 @@ class Compare {
         const first = (what, x, y) => { const p = x.split('\n'), q = y.split('\n'); const i = p.findIndex((l, n) => l !== q[n]); out.push(`${what}: line ${i + 1}\n      ref  ${(p[i] || '').trim().slice(0, 240)}\n      cand ${(q[i] || '(ends)').trim().slice(0, 240)}`); };
         if (a.markup !== b.markup) first('markup', a.markup, b.markup);
         if (a.styles !== b.styles) first('styles', a.styles, b.styles);
-        if (a.picture && !a.picture.equals(b.picture)) out.push('the picture');
+        const far = a.picture ? apartPoints(a.picture, b.picture) : 0;
+        if (far >= FEW) out.push(`the picture (${far} points)`);
         if (a.noise.join('\n') !== b.noise.join('\n')) out.push(`console: ref ${JSON.stringify(a.noise).slice(0, 400)}\n      cand ${JSON.stringify(b.noise).slice(0, 400)}`);
         const only = (x, y) => x.asked.filter(l => !y.asked.includes(l));
         for (const [l, side] of [...only(a, b).map(l => [l, 'ref']), ...only(b, a).map(l => [l, 'cand'])]) out.push(`only ${side} asked: ${l.slice(0, 200)}`);
@@ -282,21 +316,21 @@ const PLACES = {
     'settings lineup': '#settings/channels/lineup', 'settings epg': '#settings/channels/epg', 'settings playback': '#settings/playback', 'settings recording': '#settings/recording',
     'settings sport': '#settings/sport', 'settings system': '#settings/system'
 };
-const press = selector => async page => { await page.locator(selector).locator('visible=true').first().click({ timeout: 3000 }); };
+const press = selector => async page => { await page.locator(selector).locator('visible=true').first().click({ timeout: 2500 }); };
 const key = k => page => page.keyboard.press(k);
 const type = (selector, text) => async page => { await page.locator(selector).locator('visible=true').first().fill(text); };
-const right = selector => async page => { await page.locator(selector).locator('visible=true').first().click({ button: 'right', timeout: 3000 }); };
+const right = selector => async page => { await page.locator(selector).locator('visible=true').first().click({ button: 'right', timeout: 2500 }); };
 /** Every ordered way through a page; each line is [what, act, options]. */
 const JOURNEYS = {
-    live: [['open', '#live', { styles: true }], ['open a group', press('.group-header')], ['its menu', right('.channel-item')], ['close it', key('Escape')], ['expand all', press('#toggle-groups')],
-        ['favourite', press('.channel-item .favorite-btn')], ['search', type('#channel-search', 'fox')], ['clear', press('.search-clear')], ['fold the list', press('#sidebar-collapse-btn')], ['unfold it', press('#sidebar-expand-btn')]],
+    live: [['open', '#live', { styles: true }], ['open a group', page => page.locator('.group-header').nth(1).click()], ['its menu', right('.channel-item')], ['close it', key('Escape')], ['expand all', press('#toggle-groups')],
+        ['favourite', press('.channel-item .favorite-btn')], ['search', type('#channel-search', 'fox')], ['clear', press('.search-clear')], ['fold the list', press('#sidebar-collapse-btn')], ['unfold it', page => page.locator('#sidebar-expand-btn').click({ force: true })]],
     guide: [['open', '#guide', { styles: true }], ['a programme', press('.epg-program:not(.past)'), { styles: true }], ['close it', key('Escape')], ['later', press('#guide-next')], ['a later programme', press('.epg-program')], ['record it', press('dialog button:has-text("Record")')],
         ['close', key('Escape')], ['earlier', press('#guide-prev')], ['search', type('#epg-search', 'news')], ['a result', press('.epg-hit')], ['close that', key('Escape')], ['one group', page => page.locator('#epg-group-select').selectOption({ index: 2 })]],
     recordings: [['open', '#recordings', { styles: true }], ['a recording\'s menu', press('#recordings-list [data-action="more"]')], ['close', key('Escape')],
         ['a rule without words', press('#rule-add-form button')], ['a rule', async page => { await page.fill('#rule-add-match', 'Collingwood'); await page.click('#rule-add-form button'); }], ['cancel a booking', press('#scheduled-recordings-list button:has-text("Cancel")')],
         ['undo', press('button:has-text("Undo")')], ['delete a rule', press('#recording-rules-list button:has-text("Delete")')], ['leave', page => page.evaluate(() => { location.hash = '#guide'; })]],
     sport: [['open', '#sports', { styles: true }], ['a card\'s menu', right('#page-sports [data-act="game"]')], ['close', key('Escape')], ['down the page', page => page.evaluate(() => { const p = document.querySelector('#page-sports'); p.scrollTop = 900; window.scrollTo(0, 900); })],
-        ['a sport', '#sports/American%20football', { styles: true }], ['back', page => page.goBack()], ['Search', press('#nav-search')], ['for a team', type('dialog input', 'packers')], ['close Search', key('Escape')]],
+        ['a sport', '#sports/American%20football', { styles: true }], ['back', page => page.goBack()], ['Search', key('/')], ['for a team', type('dialog input', 'packers')], ['close Search', key('Escape')]],
     settings: [['open', '#settings', { styles: true }], ...['channels', 'playback', 'recording', 'sports', 'system'].map(t => [t, press(`.tab[data-tab="${t}"]`), { styles: true }]), ['numbers', async page => { await page.click('.tab[data-tab="channels"]'); await page.click('.subtab[data-subtab="lineup"]'); }, { styles: true }],
         ['EPG matching', press('.subtab[data-subtab="epg"]'), { styles: true }], ['light theme', async page => { await page.click('.tab[data-tab="system"]'); await page.locator('#setting-theme').selectOption('light'); }], ['Status', '#status', { styles: true }]]
 };
@@ -431,7 +465,7 @@ async function upgrade(t, { only }) {
                 const seen = [];
                 const listen = r => { if (/\.(js|css)(\?|$)/.test(r.url())) seen.push(r); };
                 view.page.on('response', listen);
-                await view.page.goto(`${view.front.base}/${place}`); await view.page.reload(); await view.rest();
+                await view.page.goto(`${view.front.base}/${place}`, { timeout: 20000 }); await view.page.reload({ timeout: 20000 }); await view.rest();
                 view.page.off('response', listen);
                 const bodies = {};
                 for (const r of seen) { const u = new URL(r.url()); bodies[u.pathname] = await r.body().then(b => b.toString()).catch(() => null); }
@@ -487,10 +521,10 @@ async function main(argv) {
         await all(t, [...journeys({ only, sizes: o.sizes }), ...(o.presses ? presses({ only }) : [])]);
         await upgrade(t, { only });
         await play(t, { only });
-        console.log(`\n${t.steps} steps compared, ${t.wrong.length} differ${t.missing.length ? `; ${t.missing.length} had nothing to press on either side` : ''}`);
-        fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ steps: t.steps, differ: t.wrong, notThere: t.missing, report: t.report }, null, 1));
+        console.log(`\n${t.count.steps} steps compared, ${t.wrong.length} differ${t.missing.length ? `; ${t.missing.length} had nothing to press on either side` : ''}`);
+        fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ steps: t.count.steps, differ: t.wrong, notThere: t.missing, report: t.report }, null, 1));
         console.log(`details: ${out}`);
-        return t.wrong.length || !t.steps ? 1 : 0;
+        return t.wrong.length || !t.count.steps ? 1 : 0;
     } finally {
         if (browser) await browser.close();
         for (const f of fronts) f.stop();

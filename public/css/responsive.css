@@ -1,0 +1,699 @@
+/* What changes with the window's size and on touch screens. One piece of the shared stylesheet: main.css and its pieces are one cascade, in the order index.html links them. */
+/* =====================================================
+   Responsive
+   ===================================================== */
+
+/* Mobile-first responsive breakpoints */
+@media (max-width: 1024px) {
+
+  /* Tablet adjustments */
+  :root {
+    --sidebar-width: 280px;
+    --epg-sidebar-width: 200px;
+  }
+
+  /* #276: seven labelled links do not fit beside the lockup at 16 px root under 1025 px: icons only (each link keeps its
+     aria-label and title), as on tablets. The phone dropdown (<= 480 px) shows the words again. */
+  .navbar-menu .nav-link span:not(.nav-icon) {
+    display: none;
+  }
+
+  .nav-link {
+    padding: var(--space-sm);
+  }
+
+}
+
+@media (max-width: 768px) {
+
+  /* Tablet/Mobile landscape */
+  :root {
+    --navbar-height: 56px;
+    --sidebar-width: 320px;
+    --space-lg: 16px;
+    --space-xl: 24px;
+    --epg-sidebar-width: 180px;
+  }
+
+  /* Navigation - Hide text labels, show only icons */
+  .navbar {
+    padding: 0 var(--space-md);
+  }
+
+  .navbar-menu {
+    flex: 1;
+    justify-content: space-around;
+    gap: 0;
+  }
+
+  /* Hide nav link text on mobile, but keep Now Playing visible */
+  .navbar-menu .nav-link span:not(.nav-icon) {
+    display: none;
+  }
+
+  /* #295: tighter sides, so the seven icons fit beside the lockup and the build number from 481 px (they ran into the
+     window's edge up to about 520 px); the links share the width out evenly. */
+  .nav-link {
+    padding: var(--space-sm) var(--space-xs);
+    flex-direction: column;
+    gap: var(--space-2xs);
+  }
+
+  .nav-icon {
+    font-size: var(--text-xl);
+  }
+
+  /* Home Layout - Full screen video with drawer */
+  .home-layout {
+    flex-direction: row;
+  }
+
+  /* Show floating channel toggle button */
+  .channel-toggle-btn {
+    display: flex;
+  }
+
+  /* Channel sidebar becomes a slide-out drawer */
+  .channel-sidebar {
+    position: fixed;
+    top: var(--navbar-height);
+    left: 0;
+    bottom: 0;
+    width: var(--sidebar-width);
+    height: auto;
+    border-right: 1px solid var(--color-border);
+    border-bottom: none;
+    transform: translateX(-100%);
+    transition: transform var(--transition-move), visibility 0s linear var(--duration-move);
+    z-index: 90;
+    box-shadow: var(--shadow-lg);
+    visibility: hidden;
+  }
+
+  .channel-sidebar.active {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform var(--transition-move), visibility 0s;
+  }
+
+  /* Overlay behind drawer */
+  .channel-sidebar-overlay {
+    display: block;
+    position: fixed;
+    top: var(--navbar-height);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 80;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity var(--transition-move), visibility 0s linear var(--duration-move);
+  }
+
+  .channel-sidebar-overlay.active {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity var(--transition-move), visibility 0s;
+  }
+
+  /* Video player takes full width */
+  .player-section {
+    width: 100%;
+  }
+
+  .sidebar-header {
+    padding: var(--space-sm) var(--space-md);
+  }
+
+  .sidebar-controls {
+    flex-wrap: wrap;
+  }
+
+  /* Video Player */
+  .player-section {
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* Now Playing Overlay - Stack vertically */
+  .now-playing-overlay {
+    flex-direction: column;
+    bottom: 40px;
+    left: var(--space-md);
+    right: var(--space-md);
+    padding: var(--space-md);
+    gap: var(--space-md);
+  }
+
+  .now-playing-info .channel-name {
+    font-size: var(--text-lg);
+  }
+
+  .program-title {
+    font-size: var(--text-md);
+  }
+
+  .up-next {
+    width: 100%;
+  }
+
+  /* EPG Guide */
+  .guide-header {
+    flex-direction: column;
+    gap: var(--space-md);
+    align-items: stretch;
+  }
+
+  .guide-controls {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  /* The filters share a row; the pager takes the next row whole. */
+  .guide-header .guide-controls .source-select,
+  .guide-header .guide-controls .search-wrapper {
+    flex: 1 1 9rem;
+    min-width: 0;
+    width: auto;
+  }
+
+  .guide-pager {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  .epg-grid {
+    height: calc(100vh - var(--navbar-height) - 120px);
+  }
+
+  .epg-channel-info {
+    width: var(--epg-sidebar-width);
+  }
+
+  /* Settings */
+  .settings-container {
+    padding: var(--space-md);
+  }
+
+  .tabs {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+}
+
+@media (max-width: 480px) { /* phones, portrait (was 640) */
+
+  /* Mobile portrait - phones */
+  :root {
+    --navbar-height: 48px;
+    --space-md: 12px;
+    --space-lg: 16px;
+  }
+
+  body {
+    font-size: var(--text-md);
+  }
+
+  /* Navigation - Compact with hamburger menu */
+  .navbar {
+    padding: 0 var(--space-sm);
+    height: var(--navbar-height);
+  }
+
+  /* Show mobile menu toggle */
+  .mobile-menu-toggle {
+    display: flex;
+  }
+
+  /* Mobile dropdown menu */
+  .navbar-menu {
+    position: fixed;
+    top: var(--navbar-height);
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    /* Deliberately not .pig-glass: this dropdown is nested inside the glass navbar, whose backdrop-filter
+       is a backdrop root and the containing block for this fixed box, so glass here could not blur the
+       page behind it. An opaque Surface instead (#276, B8), so its labels stay legible over any content. */
+    background: var(--color-bg-secondary);
+    padding: var(--space-sm) 0;
+    gap: 0;
+    box-shadow: var(--shadow-lg);
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--space-sm)));
+    transition: opacity var(--transition-move), transform var(--transition-move), visibility 0s linear var(--duration-move);
+    z-index: 100;
+    visibility: hidden;
+  }
+
+  .navbar-menu.active {
+    opacity: 1;
+    transform: none;
+    visibility: visible;
+    transition: opacity var(--transition-move), transform var(--transition-move), visibility 0s;
+  }
+
+  .nav-link {
+    padding: var(--space-md) var(--space-lg);
+    width: 100%;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: var(--space-md);
+    border-radius: 0;
+  }
+
+  .nav-link span:not(.nav-icon) {
+    display: inline !important;
+  }
+
+  .nav-icon {
+    font-size: var(--text-lg);
+  }
+
+  /* Channel Sidebar - Drawer on mobile */
+  .channel-sidebar {
+    width: 90%;
+    max-width: 300px;
+  }
+
+  .channel-toggle-btn {
+    top: var(--space-sm);
+    left: var(--space-sm);
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .channel-toggle-btn .icon {
+    width: 1.1em;
+    height: 1.1em;
+  }
+
+  .sidebar-header {
+    padding: var(--space-sm);
+  }
+
+  .channel-item {
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .channel-logo {
+    width: 32px;
+    height: 32px;
+  }
+
+  .group-header {
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  /* Now Playing Overlay - Compact */
+  .now-playing-overlay {
+    padding: var(--space-xs);
+    bottom: 20px;
+    left: var(--space-sm);
+    right: var(--space-sm);
+  }
+
+  .now-playing-info .channel-name {
+    font-size: var(--text-md);
+    margin-bottom: var(--space-xs);
+  }
+
+  .program-title {
+    font-size: var(--text-sm);
+  }
+
+  .program-time {
+    font-size: var(--text-xs);
+  }
+
+  .up-next {
+    display: none;
+    /* Hide "Up Next" on very small screens */
+  }
+
+  /* EPG Guide - Mobile optimized */
+  .guide-header {
+    padding: var(--space-sm);
+  }
+
+  .guide-controls {
+    gap: var(--space-xs);
+  }
+
+  .guide-controls .btn {
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .epg-channel-info {
+    width: 120px;
+    padding: var(--space-xs);
+  }
+
+  .epg-channel-logo {
+    width: 24px;
+    height: 24px;
+  }
+
+  /* #295: at 120 px the heart and the logo left the name one letter: the logo goes (the name is what you read in a
+     guide this narrow) and the name may take two lines. */
+  .epg-channel-info .epg-channel-logo {
+    display: none;
+  }
+
+  .epg-channel-name {
+    font-size: var(--text-xs);
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .epg-time-slot {
+    min-width: 120px;
+    padding: var(--space-xs) var(--space-sm);
+    font-size: var(--text-xs);
+  }
+
+  .epg-program {
+    padding: var(--space-xs);
+  }
+
+  .epg-program-title {
+    font-size: var(--text-xs);
+  }
+
+  .epg-program-time {
+    font-size: var(--text-xs);
+  }
+
+  /* Favorite button - always visible on mobile */
+
+  /* Settings Page - Mobile optimized */
+  .settings-container {
+    padding: var(--space-sm);
+    height: calc(100vh - var(--navbar-height));
+  }
+
+  .settings-section h3 {
+    font-size: var(--text-md);
+  }
+
+  .tabs {
+    gap: var(--space-2xs);
+    margin-bottom: var(--space-md);
+    flex-wrap: wrap; /* six tabs at 16 px do not fit 390 px: two rows, none scrolled out of sight */
+  }
+
+  .tab {
+    padding: var(--space-xs) var(--space-sm);
+    white-space: nowrap;
+  }
+
+  .setting-item {
+    flex-direction: column;
+    align-items: stretch;
+    padding: var(--space-sm);
+    gap: var(--space-sm);
+  }
+
+  .setting-info {
+    order: -1;
+    /* Move label to top */
+  }
+
+  /* #295: Providers > "Groups never imported": the tick box stays beside the group's name, with its size under it. */
+  .setting-item.import-exclusion {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: var(--space-sm);
+  }
+
+  .import-exclusion .hint {
+    grid-column: 2;
+  }
+
+  .btn {
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .btn-sm {
+    padding: var(--space-xs) var(--space-xs);
+  }
+
+  /* Content Browser */
+  .content-browser-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-sm);
+  }
+
+  .content-actions {
+    margin-left: 0;
+    justify-content: space-between;
+  }
+
+  /* Forms */
+  .form-input {
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  /* Keyboard shortcuts - Hide on mobile since they're not relevant */
+  .shortcuts-grid {
+    display: none;
+  }
+
+  /* #276: on a phone the admin tables keep to the width with tighter cell padding. */
+  :is(.user-table, .status-table, .links-table) :is(th, td):is(th, td) {
+    padding: var(--space-sm) var(--space-xs);
+  }
+
+  /* #295: nothing in the admin tables scrolls sideways on a phone. The users table drops its Created column and lets its
+     buttons wrap; the backup links summary (nine columns) reads as one block per provider, each number with its label. */
+  .user-table:has(#user-list) :is(th, td):nth-child(3) {
+    display: none;
+  }
+
+  .user-table:has(#user-list) td .btn {
+    margin: var(--space-2xs) var(--space-xs) var(--space-2xs) 0;
+  }
+
+  .user-table:has(#user-list) td > div {
+    flex-wrap: wrap;
+  }
+
+  #links-summary .status-table,
+  #links-summary .status-table tbody,
+  #links-summary .status-table tr,
+  #links-summary .status-table td {
+    display: block;
+  }
+
+  #links-summary .status-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  #links-summary .status-table tr {
+    border-bottom: 1px solid var(--color-border);
+    padding: var(--space-xs) 0;
+  }
+
+  #links-summary .status-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-md);
+    border: 0;
+  }
+
+  #links-summary .status-table td:first-child {
+    font-weight: 600;
+    color: var(--color-text-primary);
+  }
+
+  #links-summary .status-table td:not(:first-child)::before {
+    color: var(--color-text-muted);
+  }
+
+  #links-summary .status-table td:nth-child(2)::before { content: 'Auto'; }
+  #links-summary .status-table td:nth-child(3)::before { content: 'Needs review'; }
+  #links-summary .status-table td:nth-child(4)::before { content: 'Approved'; }
+  #links-summary .status-table td:nth-child(5)::before { content: 'Manual'; }
+  #links-summary .status-table td:nth-child(6)::before { content: 'Rejected'; }
+  #links-summary .status-table td:nth-child(7)::before { content: 'Broken'; }
+  #links-summary .status-table td:nth-child(8)::before { content: 'Channels linked'; }
+  #links-summary .status-table td:nth-child(9)::before { content: 'Without a link'; }
+
+  .links-table td.link-channel {
+    min-width: 140px;
+  }
+
+  /* The idle "Select a channel" line does not peek out beside the open channel drawer. */
+  .channel-sidebar.active ~ .player-section .overlay-content {
+    visibility: hidden;
+  }
+}
+
+/* Landscape orientation adjustments for phones */
+@media (max-height: 480px) and (orientation: landscape) { /* phones, landscape (was max-width 896) */
+  .channel-sidebar {
+    width: 280px;
+  }
+
+  .navbar-menu {
+    gap: var(--space-xs);
+  }
+
+  .now-playing-overlay {
+    bottom: 10px;
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .now-playing-info .channel-name {
+    font-size: var(--text-md);
+    margin-bottom: var(--space-2xs);
+  }
+
+  .program-title {
+    font-size: var(--text-xs);
+  }
+
+}
+
+/* Touch-friendly improvements */
+@media (hover: none) and (pointer: coarse) {
+
+  /* Increase touch target sizes */
+  .btn,
+.nav-link,
+.channel-item,
+.tab {
+    min-height: 44px;
+    /* iOS recommended touch target */
+  }
+
+  .channel-item {
+    padding: var(--space-sm);
+  }
+
+  /* Always show favorite buttons on touch devices */
+  .favorite-btn {
+    opacity: 1 !important;
+  }
+
+  /* Remove hover effects */
+  .channel-item:hover {
+    transform: none;
+  }
+
+}
+
+/* #276 (B10): on a touch screen every control is at least 44 x 44 px. Small glyphs keep their size and get a larger hit
+   area (padding, a minimum box, or a transparent ::after); the TV Guide grid's cells are the recorded density exception. */
+@media (pointer: coarse) {
+  .btn,
+  .tab,
+  .subtab,
+  .btn-close,
+  .sidebar-collapse-btn,
+  .sidebar-expand-btn,
+  .recording-player-close,
+  .ui-toast-action,
+  .ui-toast-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .btn-close,
+  .sidebar-expand-btn,
+  .recording-player-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mobile-menu-toggle {
+    width: 44px;
+    height: 44px;
+    padding: var(--space-sm);
+  }
+
+  .group-header,
+  .context-item,
+  .overflow-menu-item,
+  .captions-option,
+  .ui-menu-item,
+  .checkbox-label,
+  .links-pick-row,
+  .search-input,
+  .form-input,
+  .source-select,
+  .settings-section select {
+    min-height: 44px;
+  }
+
+  .settings-section input:is([type="text"], [type="number"], [type="password"], [type="email"], [type="url"]):not([class]),
+  .settings-section select:not([class]) {
+    min-height: 44px;
+  }
+
+  /* #295: the disclosure toggles and the guide's programme cells (the guide's rows are 60 px, so 44 px fits). */
+  summary {
+    display: list-item;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-block: var(--space-sm);
+  }
+
+  .epg-program {
+    box-sizing: border-box;
+    min-height: 44px;
+  }
+
+  /* Hit area only: the heart, the search clear and the switch keep their drawn size. */
+  .favorite-btn,
+  .setting-toggle {
+    position: relative;
+  }
+
+  .favorite-btn::after,
+  .search-clear::after,
+  .setting-toggle::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    min-width: 100%;
+    transform: translate(-50%, -50%);
+  }
+
+  /* Sliders: a 44 px tall input whose visible track stays thin (background on the content box), and a larger thumb. */
+  .volume-slider {
+    height: 44px;
+    background: linear-gradient(var(--color-control-border), var(--color-control-border)) center / 100% 8px no-repeat;
+  }
+
+  .watch-volume {
+    height: 44px;
+    background: linear-gradient(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.3)) center / 100% 4px no-repeat;
+  }
+
+  .volume-slider::-webkit-slider-thumb,
+  .watch-volume::-webkit-slider-thumb {
+    width: 24px;
+    height: 24px;
+  }
+
+  .volume-slider::-moz-range-thumb {
+    width: 24px;
+    height: 24px;
+  }
+}

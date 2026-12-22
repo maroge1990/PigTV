@@ -1,0 +1,223 @@
+/* Settings: tabs, sections, switches. One piece of the shared stylesheet: main.css and its pieces are one cascade, in the order index.html links them. */
+/* =====================================================
+   Settings Page
+   ===================================================== */
+.settings-container {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: var(--space-lg);
+  height: calc(100vh - var(--navbar-height));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* Tabs */
+.tabs {
+  display: flex;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-lg);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tab {
+  padding: var(--space-sm) var(--space-md);
+  background: none;
+  border: none;
+  color: var(--color-text-secondary);
+  font-size: var(--text-md);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-press);
+}
+
+.tab:hover {
+  color: var(--color-text-primary);
+}
+
+.tab.active {
+  color: var(--color-accent-text);
+  background: var(--color-accent-dim); /* #344: selected by shading, no accent line */
+}
+
+.tab-content {
+  display: none;
+}
+
+.tab-content.active {
+  display: block;
+}
+
+/* Settings Sections: each is the shared opaque Surface card (.rec-card, .settings-section, with the Recordings page). */
+.settings-section h3 {
+  margin-bottom: var(--space-md);
+  padding-bottom: var(--space-sm);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.setting-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-sm);
+}
+
+.setting-info {
+  flex: 1;
+}
+
+.setting-label {
+  display: block;
+  font-weight: 500;
+}
+
+.setting-hint {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  margin-top: var(--space-xs);
+}
+
+.setting-number {
+  width: 80px;
+  text-align: center;
+}
+
+/* Toggle Switch */
+.setting-toggle {
+  position: relative;
+  width: 48px;
+  height: 26px;
+}
+
+.setting-toggle input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--color-bg-tertiary);
+  /* #295: the off switch's edge is the control border (3:1 against its row), as every other field's. */
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-full);
+  transition: background var(--transition-fast);
+}
+
+.toggle-slider::before {
+  content: '';
+  position: absolute;
+  height: 20px;
+  width: 20px;
+  left: 2px;
+  bottom: 2px;
+  background: var(--media-white);
+  border-radius: 50%;
+  transition: transform var(--transition-fast);
+}
+
+.setting-toggle input:checked+.toggle-slider {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.setting-toggle input:checked+.toggle-slider::before {
+  transform: translateX(22px);
+}
+
+.setting-toggle input:focus-visible+.toggle-slider {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.setting-toggle input:disabled+.toggle-slider {
+  opacity: 0.45;
+  cursor: not-allowed;
+  border-style: dashed;
+  border-color: var(--color-text-muted);
+}
+
+/* #276 review: a locked switch that is on is grey, not the accent, so it never reads as one that can be used. */
+.setting-toggle input:disabled:checked+.toggle-slider {
+  background: var(--color-text-muted);
+}
+
+/* Volume Slider */
+.volume-slider-container {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  flex: 1;
+}
+
+.volume-slider {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  /* The track is the Control boundary: the rows it sits on are Raised, which hid a Raised track. */
+  background: var(--color-control-border);
+  appearance: none;
+  cursor: pointer;
+}
+
+.volume-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  cursor: pointer;
+  transition: transform var(--transition-press);
+}
+
+.volume-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+.volume-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  cursor: pointer;
+  border: none;
+}
+
+#volume-value {
+  min-width: 40px;
+  text-align: right;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+/* Keyboard Shortcuts */
+.shortcuts-grid {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.shortcut {
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+}
+
+kbd {
+  display: inline-block;
+  padding: var(--space-2xs) var(--space-sm);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: var(--text-sm);
+}
