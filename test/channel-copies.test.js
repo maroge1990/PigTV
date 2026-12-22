@@ -15,7 +15,7 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db.mts');
 const sqlite = load('db/sqlite.mts');
-const links = load('services/channelLinks.mts');
+const links = { ...load('services/channelMatch.mts'), ...load('services/channelCopies.mts') };
 const routing = load('services/providerRouting.mts');
 const engine = load('services/recordingEngine.mts');
 

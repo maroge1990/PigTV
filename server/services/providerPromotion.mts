@@ -30,7 +30,7 @@ import { LISTED_SQL, VISIBLE_SQL } from './channelNumbers.mts';
 import { bumpLineupRev } from './libraryRev.mts';
 import * as hiddenChannels from './hiddenChannels.mts';
 import * as epgMapping from './epgMapping.mts';
-import { rawNameKey } from './channelLinks.mts';
+import { rawNameKey } from './channelMatch.mts';
 
 const { getDb } = sqlite;
 

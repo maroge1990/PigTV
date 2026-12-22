@@ -1,7 +1,7 @@
 
 /**
  * #265: a channel's picture quality, read from its name: the one rule behind every label a client sees (C-I sport
- * channels, C-X guide and channel rows) and behind the backup linker's quality classes (channelLinks.qualityOf).
+ * channels, C-X guide and channel rows) and behind the backup linker's quality classes (channelMatch.qualityOf).
  *
  * The name is folded first (NFKD, accents gone, lower case), so the superscript tags providers use ("ᵁᴴᴰ", "ᴴᴰ", "ᴿᴬᵂ")
  * read as letters. Before #265 the sport rule did not fold, so "SKY SPORTS F1 ᵁᴴᴰ" had no label, and it counted FHD as HD.

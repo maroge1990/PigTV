@@ -19,6 +19,7 @@ import * as sqlite from '../db/sqlite.mts';
 const SUMMARY_TTL_MS = 3600e3;
 const stats = { summaries: 0 }; // tests: how many times the summary was asked for
 let summaryCache: { at: number; rows: any[] } | null = null; // #129: { at, rows } of archiveSummary
+import { rawFeed } from './channelMatch.mts';
 import * as redactApi from '../redact.mts';
 import { XtreamApi } from './xtreamApi.mts';
 import { createRequire } from 'node:module';
@@ -140,4 +141,13 @@ function archiveSummary(now = Date.now()) {
     return rows.map((r: any) => ({ ...r }));
 }
 
-export { toRows, replaceAll, removeFor, count, loadMap, rowOf, fetchFor, fetchMissing, archiveSummary, archiveDaysOf, stats };
+/** rawFeed of a stream as last read from the provider (rowOf); null when not known. */
+function storedFeed(sourceId: number | string, streamId: string | null): string | null {
+    if (streamId === null) return null;
+    try { return rawFeed(rowOf(sourceId, streamId)); } catch { return null; }
+}
+
+/** The provider's stream id in a stable id (`s1562537` -> `1562537`), else null. */
+const streamIdOf = (stableId: unknown): string | null => { const m = /^s(\d+)$/.exec(String(stableId || '')); return m ? m[1]! : null; };
+
+export { toRows, replaceAll, removeFor, count, loadMap, rowOf, fetchFor, fetchMissing, archiveSummary, archiveDaysOf, stats, storedFeed, streamIdOf };

@@ -21,7 +21,7 @@ const auth = load('auth.mts');
 const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 const rawChannels = load('services/rawChannels.mts');
-const links = load('services/channelLinks.mts');
+const links = { ...load('services/channelMatch.mts'), ...load('services/channelLinks.mts') };
 
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/providers', name), 'utf8'));
 const S_EPG = fixture('strong8k-epgenius.json'), S_RAW = fixture('strong8k-xtream-raw.json');
@@ -199,7 +199,7 @@ test('both ways: Dream4K as the primary, Strong8K and Trex raw as the backups', 
 });
 
 test('no code path names a provider or needs the primary to be an M3U', () => {
-    for (const f of ['services/channelLinks.mts', 'services/rawChannels.mts']) {
+    for (const f of ['services/channelLinks.mts', 'services/channelMatch.mts', 'services/rawChannels.mts']) {
         const src = fs.readFileSync(path.join(sandbox, 'server', f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
         assert.ok(!/strong8k|trex|dream4k|epgenius/i.test(src), f);
     }
