@@ -3436,6 +3436,40 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /api/sources/{id}/disable-preview:
+    get:
+      operationId: getSourcesDisablePreview
+      tags:
+        - Admin
+      x-pigtv-clients:
+        - web
+      x-pigtv-admin: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - bookings
+                properties:
+                  bookings:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/sources/{id}/promotion-preview:
     get:
       operationId: getSourcesPromotionPreview

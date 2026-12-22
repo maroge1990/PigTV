@@ -3,6 +3,7 @@ const router = express.Router();
 import * as dbApi from '../db.mts';
 import type { Source } from '../services/providerFields.mts';
 import * as sqlite from '../db/sqlite.mts';
+import recordingsDb from '../db/recordingsDb.js';
 import syncService from '../services/syncService.mts';
 import * as m3uParser from '../services/m3uParser.mts';
 import * as auth from '../auth.mts';
@@ -284,6 +285,23 @@ router.get('/:id/promotion-preview', requireAdmin, async (req, res) => {
 });
 
 /**
+ * GET /api/sources/:id/disable-preview   (admin)   { bookings }
+ *
+ * What the admin is told before the main provider is disabled: how many recordings booked on its channels are still to
+ * record. They do, disabled or not (Mark, 22 Dec); only new bookings stop, with its channels out of the lists.
+ */
+router.get('/:id/disable-preview', requireAdmin, async (req, res) => {
+    try {
+        const source = await sources.getById(req.params.id as string);
+        if (!source || source.type === 'epg') return res.status(404).json({ error: 'Provider not found' });
+        res.json({ bookings: recordingsDb.scheduled.countPending(source.id) });
+    } catch (err) {
+        console.error('Error counting a provider\'s bookings:', (err as Error).message);
+        res.status(500).json({ error: 'Could not count the bookings' });
+    }
+});
+
+/**
  * PUT /api/sources/order   (admin; 0182)   body: { ids: [providerId, ...] }
  *
  * The order of the provider cards is the whole of their roles: the first is the primary
@@ -423,13 +441,9 @@ router.post('/:id/toggle', async (req, res) => {
             return res.status(404).json({ error: 'Source not found' });
         }
 
-        // If enabled, trigger sync (which bumps the guide version on its own);
-        // disabling drops its channels from the guide right away, so bump here.
-        if (updated.enabled) {
-            syncService.syncSource(parseInt(req.params.id as string)).catch(console.error);
-        } else {
-            bumpLibraryRev();
-        }
+        // Its channels leave the lists at once, or are back in them as they were; enabling then reads them again.
+        bumpLibraryRev();
+        if (updated.enabled) syncService.syncSource(parseInt(req.params.id as string)).catch(console.error);
 
         res.json(sourceSummary(updated));
     } catch (err) {

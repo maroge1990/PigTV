@@ -631,6 +631,12 @@ class ProvidersSettings {
 
     async toggle(p, button) {
         button.disabled = true;
+        // Disabling the main provider empties the lists: say so, and what is still going to record, before anything changes.
+        if (p.enabled && p.role !== 'backup') {
+            let bookings = null;
+            try { bookings = (await API.sources.disablePreview(p.id)).bookings; } catch (e) { /* the general wording */ }
+            if (!confirm(ProvidersSettings.disableText(p.name, bookings))) { button.disabled = false; return; }
+        }
         try {
             await API.sources.toggle(p.id);
             this.open.delete(p.id);
@@ -716,6 +722,16 @@ class ProvidersSettings {
 }
 
 window.ProviderFormat = ProviderFormat;
+/** The question before the main provider is disabled. `bookings`: recordings still to come on it, null when not known. */
+ProvidersSettings.disableText = (name, bookings) => {
+    const booked = bookings === null ? 'Recordings already booked on its channels will still record'
+        : bookings === 0 ? 'No recordings are booked on its channels'
+            : bookings === 1 ? '1 recording is booked on its channels and will still record'
+                : `${Number(bookings).toLocaleString()} recordings are booked on its channels and will still record`;
+    return `Disable ${name}?\n\nIts channels disappear from the Guide, channel lists, search and Sport on every device until you enable it again. `
+        + 'Favourites, channel numbers and hidden channels are kept.'
+        + `\n\n${booked}. Recording rules book nothing new on it while it is disabled.`;
+};
 /**
  * #15 (0375): the question asked before a backup becomes the primary, from GET /api/sources/:id/promotion-preview.
  * Without a report (an older server, a failed read) it says what happens in general.

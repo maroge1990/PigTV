@@ -314,6 +314,8 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   ([`architecture/recording.md`](architecture/recording.md) › Segmented recordings).
 
 - A sibling-link decision that changes what is listed bumps the guide version (0250).
+- **Disabling the main provider hides its channels** (D-88): `PROVIDER_ON_SQL` in `VISIBLE_SQL`. Numbers, links, favourites
+  and hidden choices ignore the switch, so enabling brings all of it back at once, and what is booked keeps its backups.
 - **Making a backup the primary keeps the lineup** (#15, 0372–0378, `providerPromotion.mts`). The lineup is keyed on the
   primary's identities, so the links carry it: per shown channel the best usable link to a channel in the backup's own
   playlist (`backup_channels.listed`: not the extra channels an M3U backup takes from the provider's whole list) gives

@@ -760,9 +760,10 @@ async function relink(onlyBackupId: number | string | null): Promise<RelinkResul
     const targets = backups.filter(b => b.enabled && (onlyBackupId == null || b.id === Number(onlyBackupId)));
     if (!backups.some(b => b.enabled) || (onlyBackupId != null && !targets.length)) return { skipped: true };
     const now = Date.now();
-    const channels = allVisible(primaries.filter(p => p.enabled));
+    // A disabled primary's channels too: they are only out of the lists, and what is booked on them still needs its backups.
+    const channels = allVisible(primaries);
     const result: Exclude<RelinkResult, { skipped: true }> = { channels: channels.length, siblings: {}, backups: {} };
-    for (const p of primaries.filter(x => x.enabled)) result.siblings[p.id] = linkSiblings(p, channels, now);
+    for (const p of primaries) result.siblings[p.id] = linkSiblings(p, channels, now);
     for (const b of targets) {
         await tick();
         result.backups[b.id] = await linkBackup(b, channels, now);

@@ -1075,3 +1075,11 @@ reviews.
   front page without cards. Hiding scores in the app and on the web is unchanged.
 - **Consequence:** the variable is ignored, whatever its value. The `sport_fixtures` table stays, read only for what an older build
   stored ([`architecture/sports.md`](architecture/sports.md) › One fetcher, one store).
+
+### D-88. Disabling the main provider hides its channels (22 Dec 2026; Mark)
+
+- **Context:** Disable only stopped the provider's syncs: its channels stayed in every list, with a guide going stale.
+- **Choice:** its channels leave the Guide, channel lists, search and Sport until it is enabled again. Favourites, numbers,
+  hidden choices and backup links are kept. Recordings already booked on it still record; rules book nothing new on it.
+- **Consequence:** the web asks before disabling it, with the number of recordings still to come
+  (`GET /api/sources/:id/disable-preview`). Disabling a backup is unchanged.

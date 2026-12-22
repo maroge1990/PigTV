@@ -321,7 +321,7 @@ router.get('/favourites', (req, res) => {
              AND ((f.stable_id IS NOT NULL AND p.stable_id = f.stable_id)
                   OR (f.stable_id IS NULL AND p.item_id = f.item_id))
             ${NUMBER_JOIN}
-            WHERE f.user_id = ? AND f.item_type = 'channel'
+            WHERE f.user_id = ? AND f.item_type = 'channel' AND ${channelNumbers.PROVIDER_ON_SQL}
             GROUP BY COALESCE(p.stable_id, p.item_id), p.source_id
             HAVING p.sort_order = MIN(p.sort_order) OR MIN(p.sort_order) IS NULL
             ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order ASC, p.name ASC

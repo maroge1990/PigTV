@@ -377,6 +377,17 @@ const scheduled = {
         return db.prepare(`SELECT * FROM scheduled_recordings ORDER BY program_start DESC LIMIT 500`).all();
     },
 
+    /** How many bookings on a provider's channels are still to record, or are recording now: not cancelled, not over. */
+    countPending(sourceId, nowMs = Date.now()) {
+        const db = getDb();
+        initSchema();
+        return db.prepare(`
+            SELECT COUNT(*) AS n FROM scheduled_recordings
+            WHERE source_id = ? AND status IN ('scheduled', 'recording', 'waiting') AND COALESCE(cancelling, 0) = 0
+              AND (program_end + (post_buffer_min * 60000)) >= ?
+        `).get(Number(sourceId), nowMs).n;
+    },
+
     /** Schedule id -> the sport game it records (#345), for the schedules that have one. */
     gameIds() {
         const db = getDb();

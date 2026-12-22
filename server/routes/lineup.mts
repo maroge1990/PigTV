@@ -18,7 +18,7 @@ import express from 'express';
 import { requireAuth, requireAdmin } from '../auth.mts';
 import * as sqlite from '../db/sqlite.mts';
 import libraryRev from '../services/libraryRev.js';
-import { CHANNEL_KEY_SQL, NUMBER_JOIN, VISIBLE_SQL, ensureChannelNumbers } from '../services/channelNumbers.mts';
+import { CHANNEL_KEY_SQL, NUMBERED_SQL, NUMBER_JOIN, VISIBLE_SQL, ensureChannelNumbers } from '../services/channelNumbers.mts';
 import type { Db } from '../db/types.mts';
 
 const router = express.Router();
@@ -106,8 +106,9 @@ router.put('/numbers', (req, res) => {
     }
 
     try {
+        // A disabled provider's channels hold their numbers too.
         const visibleKeys = new Set(db.prepare<[], KeyRow>(`
-            SELECT p.source_id, ${CHANNEL_KEY_SQL} AS channel_key FROM playlist_items p WHERE ${VISIBLE_SQL}
+            SELECT p.source_id, ${CHANNEL_KEY_SQL} AS channel_key FROM playlist_items p WHERE ${NUMBERED_SQL}
         `).all().map(r => `${r.source_id}\u0000${r.channel_key}`));
         const holderOf = db.prepare<[number], KeyRow>('SELECT source_id, channel_key FROM channel_numbers WHERE number = ?');
         const remove = db.prepare('DELETE FROM channel_numbers WHERE source_id = ? AND channel_key = ?');

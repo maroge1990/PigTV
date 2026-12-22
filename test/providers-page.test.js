@@ -543,3 +543,32 @@ test('#330: Save anyway is on the new provider\'s form only, hidden until a test
     assert.deepEqual(requests.map(r => [r.key, plain(r.body)]), [['POST /api/sources/test', { type: 'm3u', url: 'http://s.invalid/a.m3u' }]]);
     assert.ok(Number((html.match(/ProvidersSettings\.js\?v=(\d+)/) || [])[1]) >= 7, 'the script version was bumped');
 });
+
+// Mark, 22 Dec: disabling the main provider hides its channels everywhere, so the page says so, and what still records, first.
+test('Providers: disabling the main provider asks first, with the recordings still to come; a backup does not', async () => {
+    const asked = [];
+    const { context, requests } = harness({
+        'GET /api/sources/1/disable-preview': { bookings: 3 },
+        'POST /api/sources/1/toggle': { success: true }, 'POST /api/sources/4/toggle': { success: true },
+        'GET /api/sources/providers': [], 'GET /api/sources/status': [], 'GET /api/sources': []
+    });
+    context.confirm = (m) => { asked.push(m); return false; };
+    const panel = new context.ProvidersSettings();
+    const button = { disabled: false };
+    const posts = () => requests.filter(r => r.key.startsWith('POST')).map(r => r.key);
+    await panel.toggle({ id: 1, role: 'primary', name: 'Strong8K', enabled: true }, button);
+    assert.match(asked[0], /Disable Strong8K\?[\s\S]*disappear from the Guide, channel lists, search and Sport[\s\S]*3 recordings are booked on its channels and will still record/);
+    assert.deepEqual([posts(), button.disabled], [[], false], 'declined: nothing is sent');
+
+    context.confirm = (m) => { asked.push(m); return true; };
+    await panel.toggle({ id: 1, role: 'primary', name: 'Strong8K', enabled: true }, button);
+    assert.deepEqual(posts(), ['POST /api/sources/1/toggle']);
+    await panel.toggle({ id: 1, role: 'primary', name: 'Strong8K', enabled: false }, button);
+    await panel.toggle({ id: 4, role: 'backup', name: 'Dream4K', enabled: true }, button);
+    assert.equal(asked.length, 2, 'enabling, or disabling a backup, asks nothing');
+
+    const text = context.ProvidersSettings.disableText;
+    assert.match(text('A', 1), /1 recording is booked on its channels and will still record/);
+    assert.match(text('A', 0), /No recordings are booked/);
+    assert.match(text('A', null), /Recordings already booked on its channels will still record/);
+});
