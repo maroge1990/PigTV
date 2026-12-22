@@ -497,7 +497,7 @@ function backupUrl(source: Source, streamId: string): string | null {
  * while that is down, whichever is later. Earliest first is the one that failed longest ago (Opus M2: not by when the
  * hold ends, since a breaker's cooldown can run longer than a quarantine and would put a later failure first).
  */
-function lastFailedAt(candidate: Candidate, now: number): number {
+function lastFailedAt(candidate: Pick<Candidate, 'providerId' | 'channelKey'>, now: number): number {
     const k = qKey(candidate.providerId, candidate.channelKey);
     const q = (quarantined.get(k) || 0) > now ? (quarantinedAt.get(k) || 0) : 0;
     const b = breakers.get(Number(candidate.providerId));
@@ -681,6 +681,7 @@ export {
     channelIdentity,
     UNRESOLVED,
     providerState,
+    lastFailedAt,
     noteFailure,
     noteSuccess,
     noteProviderFailure,
