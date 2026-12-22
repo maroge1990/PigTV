@@ -902,6 +902,15 @@ export const favorites = {
         return result.changes > 0;
     },
 
+    /** What a write by position answers when it would have taken another favourite's place. */
+    HELD: 'Another favourite, missing from the channel list right now, still holds this place. Try again after the next channel update.',
+
+    /** Whether the position itself is a favourite: a row there with no identity (one with an identity is another channel's). */
+    savedAt(userId: Id, sourceId: Id, itemId: string): boolean {
+        return !!getDb().prepare("SELECT 1 FROM favorites WHERE user_id = ? AND source_id = ? AND item_type = 'channel' AND item_id = ? AND stable_id IS NULL")
+            .get(userId, sourceId, bareChannelId(itemId));
+    },
+
     /** The identity of the channel at a (bare or composite) position now, or null when it has none or nothing is there. */
     identityAt(sourceId: Id, itemId: string): string | null {
         return identityOf(sourceId, bareChannelId(itemId), 'channel');
@@ -948,7 +957,7 @@ export const favorites = {
                     }
                     if (has(row.stable_id, row.id)) { drop(row.id); break; } // a duplicate of a favourite already kept
                     const moved = favorites.currentItemId(sourceId, row.stable_id);
-                    if (!moved && keepUnlisted) throw Object.assign(new Error('Another favourite, missing from the channel list right now, still holds this place. Try again after the next channel update.'), { favouriteConflict: true });
+                    if (!moved && keepUnlisted) throw Object.assign(new Error(favorites.HELD), { favouriteConflict: true });
                     if (!moved) { drop(row.id); break; } // its channel is no longer listed: the library cannot show it here
                     if (visited.has(moved)) throw Object.assign(new Error('Your favourites could not be rearranged. Refresh the list and try again.'), { favouriteConflict: true });
                     visited.add(moved);

@@ -172,5 +172,19 @@ test('Sport never answers with the list from before a provider was switched: not
     sport.reset();
     let calls = 0;
     assert.deepEqual(await titles(() => { if (!calls++) turn(false); }), [], 'switched off while the list was built');
+
+    // Switched on again with a failing build: the list from before lacks its channels, but shows none it must not.
+    turn(true);
+    assert.deepEqual(await titles(() => { throw new Error('no build'); }), []);
+
+    // On when the queued build reads the channels, off when it was asked for and again when it ends.
+    turn(true);
+    sport.reset();
+    let second = null, n = 0;
+    await titles(() => {
+        n++;
+        if (n === 1) { turn(false); second = titles(() => { if (n++ === 1) turn(false); }); turn(true); }
+    });
+    assert.deepEqual(await second, []);
     turn(true);
 });

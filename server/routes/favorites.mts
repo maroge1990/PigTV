@@ -42,6 +42,10 @@ router.post('/', async (req, res) => {
         }
 
         favorites.add(userId(req), sourceId, itemId, itemType);
+        // The channel there now has no identity, and another favourite still holds its place: nothing was saved.
+        if (itemType === 'channel' && !favorites.savedAt(userId(req), sourceId, itemId)) {
+            return res.status(409).json({ error: favorites.HELD, code: 'favourite-not-saved' });
+        }
         res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: (err as Error).message });

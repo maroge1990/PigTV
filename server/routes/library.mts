@@ -333,12 +333,13 @@ router.get('/favourites', (req, res) => {
             ) ORDER BY sort_order IS NULL, sort_order, id LIMIT 1)
             ${NUMBER_JOIN}
             WHERE f.user_id = ? AND f.item_type = 'channel' AND ${channelNumbers.PROVIDER_ON_SQL}
-            GROUP BY COALESCE(p.stable_id, p.item_id), p.source_id
-            HAVING p.sort_order = MIN(p.sort_order) OR MIN(p.sort_order) IS NULL
-            ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order ASC, p.name ASC
+            ORDER BY CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END, p.sort_order ASC, p.name ASC, p.id ASC
         `).all(String(req.user!.id));
+        // An old favourite with no identity can name another copy of a channel already here: the first in order is kept.
+        const seen = new Set<string>();
+        const once = rows.filter((r: any) => { const k = `${r.source_id}:${r.stable_id ?? r.item_id}`; return !seen.has(k) && !!seen.add(k); });
 
-        res.json(decorate(rows));
+        res.json(decorate(once));
     } catch (err) {
         res.status(500).json({ error: (err as Error).message });
     }
