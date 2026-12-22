@@ -177,11 +177,12 @@ test('others: the other competitions today and tomorrow, live and at stumps, wit
     });
     const at = (iso) => Date.parse(iso);
     const ev = (title, start, end, id, league = 'Cricket') => ({ league, kind: 'event', title, aliases: [], start: at(start), end: at(end), channels: [{ sourceId: 8, id }] });
+    // each programme's league as sportsClassify files its title: the join compares it (Mark, 22 Dec: the shared join)
     const events = [
-        ev('WBBL: Adelaide Strikers v Melbourne Stars', '2026-10-31T04:15Z', '2026-10-31T08:00Z', 'fox-wbbl', 'BBL'),
-        ev('Sheffield Shield: Tasmania v New South Wales', '2026-10-31T23:00Z', '2026-11-01T07:00Z', 'kayo-day3'),
-        ev('Sheffield Shield: Tasmania v New South Wales', '2026-10-30T23:00Z', '2026-10-31T07:00Z', 'kayo-day2'),
-        ev('Sheffield Shield: South Australia v Western Australia', '2026-10-30T23:30Z', '2026-10-31T07:00Z', 'kayo-shield'),
+        ev('WBBL: Adelaide Strikers v Melbourne Stars', '2026-10-31T04:15Z', '2026-10-31T08:00Z', 'fox-wbbl', 'WBBL'),
+        ev('Sheffield Shield: Tasmania v New South Wales', '2026-10-31T23:00Z', '2026-11-01T07:00Z', 'kayo-day3', 'Sheffield Shield'),
+        ev('Sheffield Shield: Tasmania v New South Wales', '2026-10-30T23:00Z', '2026-10-31T07:00Z', 'kayo-day2', 'Sheffield Shield'),
+        ev('Sheffield Shield: South Australia v Western Australia', '2026-10-30T23:30Z', '2026-10-31T07:00Z', 'kayo-shield', 'Sheffield Shield'),
         ev('Test Cricket: South Africa v Australia, Day 5', '2026-10-31T08:00Z', '2026-10-31T16:00Z', 'fox-test'),
         ev('Test Cricket: South Africa v Australia, Day 4', '2026-10-30T08:00Z', '2026-10-30T16:00Z', 'fox-test-day4')
     ];
@@ -208,6 +209,21 @@ test('others: the other competitions today and tomorrow, live and at stumps, wit
     assert.deepEqual([windows.find(w => w.id === '1543947').inPlay, windows.find(w => w.id === '1544871').inPlay], [true, false]);
     const cached = await cricket.page(NOW + 1000, { leagues: ALL });
     assert.ok(cached.others.every(x => Array.isArray(x.channels) && !x.channels.length), 'channels belong to the request, not the cache');
+});
+
+// Mark, 22 Dec: the shared join on every page. The page's own matcher took any cricket league's programme naming the two
+// nations, and one naming a single side when it was the only one around.
+const DAY5 = { start: Date.parse('2026-10-31T08:00Z'), end: Date.parse('2026-10-31T16:00Z') }; // the lead, the men's Test
+const day5 = (league, title, id) => ({ id, league, kind: 'event', title, aliases: [], ...DAY5, channels: [{ sourceId: 8, id }] });
+const leadOf = async (events) => (await cricket.page(NOW, { leagues: ALL,
+    channelsFor: async (airings) => cricket.channelsForMatches(airings, events) })).lead.channels.map(c => c.id);
+test('the men\'s match gets no channel from the women\'s match of the same nations', async () => {
+    const men = day5('Cricket', 'Test Cricket: South Africa v Australia', 'men');
+    assert.deepEqual(await leadOf([day5("Women's Cricket", "Women's T20I: South Africa v Australia", 'women'), men]), ['men'], 'the women\'s match is not the men\'s');
+});
+
+test('a match gets no channel from a programme naming one of its teams, though the only one around', async () => {
+    assert.deepEqual(await leadOf([day5('Cricket', 'Australia Live Cricket', 'one-team')]), []);
 });
 
 // The route, its flag and its auth, in a sandbox (the database opens in it).

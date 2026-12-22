@@ -18,7 +18,7 @@
  */
 import { createPageCache } from './sportPageCache.mts';
 import * as espn from './sportsFixturesEspn.mts';
-import * as overrun from './sportOverrun.mts';
+import * as sportPageLeague from './sportPageLeague.mts';
 import { espnState, edgeKey } from './espnState.mts';
 import { period as periodOf, stateOf as periodState, countsOf, strip as stripWindow, NO_COUNTS } from './sportPeriods.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
@@ -196,48 +196,15 @@ function divisionOrder(rows: StandingRow[], teams: Teams) {
 }
 
 /**
- * C-I channels for each game. An event's title (and aliases) is read as the teams it names: a team by its nickname
- * ("Packers"), or by its city only where no other team has that city (#183: Los Angeles and New York each have two). A
- * game gets the NFL events overlapping its kick-off that name both its teams and no other; failing that, an event that
- * names exactly one team, one of this game's, when it is the only such event around. Best channels first, as C-I orders
- * them.
+ * C-I channels for each game, by the join every surface uses (sportPageLeague.channelsForGames): both teams named, never
+ * one alone. `teams` is every team the page knows, so a title that also names one without a game here (a bye) joins none.
  */
 function channelsForGames(games: Game[], events: Raw[] | null | undefined, teams: Teams, { now, observedAt }: { now?: number; observedAt?: number } = {}) {
-    const nfl = (events || []).filter(e => e.league === 'NFL' && e.kind === 'event');
-    const out = new Map<string | null, Raw[]>();
-    const words = (text: unknown) => ` ${String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
-    const cities = new Map<string, number>();
-    for (const t of teams.values()) if (t.location) cities.set(t.location.toLowerCase(), (cities.get(t.location.toLowerCase()) || 0) + 1);
-    const names = [...teams.values()].map(t => ({ abbr: t.abbr,
-        keys: [t.name, cities.get((t.location || '').toLowerCase()) === 1 ? t.location : null].filter(Boolean).map(n => words(n).trim()) }));
-    const mentions = (e: Raw) => {
-        const text = words(`${e.title} ${(e.aliases || []).join(' ')}`);
-        return new Set(names.filter(n => n.keys.some(k => k && text.includes(` ${k} `))).map(n => n.abbr));
-    };
-    const named = nfl.map(e => ({ e, teams: mentions(e) }));
-    for (const g of games) {
-        const near = named.filter(({ e }) => e.start <= g.start + HOUR_MS && e.end > g.start - HOUR_MS);
-        const ours = (t: string) => t === g.home.abbr || t === g.away.abbr;
-        let matched = near.filter(({ teams: t }) => t.has(g.home.abbr) && t.has(g.away.abbr) && [...t].every(ours));
-        if (!matched.length) {
-            const single = near.filter(({ teams: t }) => t.size === 1 && ours([...t][0]!));
-            if (single.length === 1) matched = single;
-        }
-        const seen = new Set<string>();
-        const list: Raw[] = [];
-        for (const { e } of matched) {
-            for (const ch of e.channels || []) {
-                const key = `${ch.sourceId}:${ch.id}`;
-                if (seen.has(key)) continue;
-                const kept = overrun.keep(ch, e, g.status === 'live', now!, observedAt!); // #191: a game on past its slot
-                if (!kept) continue;
-                seen.add(key);
-                list.push(kept);
-            }
-        }
-        if (list.length) out.set(g.id, list);
-    }
-    return out;
+    // the names sportsScoresEspn.teamAliases reads; a bare city is not one
+    const side = (abbr: string) => { const t = teams.get(abbr); return { id: abbr, aliases: [t?.full, t?.name, abbr].filter(Boolean) as string[] }; };
+    const league = 'NFL';
+    return sportPageLeague.channelsForGames(games.map(g => ({ id: g.id!, league, start: g.start, status: g.status, competitors: [side(g.home.abbr), side(g.away.abbr)] })),
+        events, { now, observedAt, known: [{ id: 'teams', league, start: 0, competitors: [...teams.keys()].map(side) }] });
 }
 
 /** The page's ESPN part at `now` (games with `channels: []`; page() attaches them). Never rejects; null on failure. */

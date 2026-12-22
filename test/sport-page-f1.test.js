@@ -107,10 +107,23 @@ test('a session gets the channels of the F1 event naming it whose own airing cov
         { league: 'F1', kind: 'event', title: 'Mexico City GP · Practice 3', start: at - 3.5 * 3600e3, end: at - 2.5 * 3600e3, channels: [ch('c', at - 3.5 * 3600e3, at - 2.5 * 3600e3)] },
         { league: 'MotoGP', kind: 'event', title: 'Qualifying', start: at, end: at + 3600e3, channels: [ch('m', at, at + 3600e3)] }
     ];
-    const got = f1.channelsForSessions(sessions, events);
+    const got = f1.channelsForSessions(sessions, events, { grandPrix: 'Mexico City Grand Prix' });
     assert.deepEqual(got.get('qualifying').map(c => c.id), ['a'], 'b\'s own airing ended 40 min before; the replay and MotoGP never count');
     assert.deepEqual(got.get('race').map(c => c.id), ['a'], 'the race as "Grand Prix"');
     assert.deepEqual(got.get('practice 3').map(c => c.id), ['c']);
+});
+
+// Mark, 22 Dec (the shared join on every page): the page took any Grand Prix's session airing at the time.
+test('a session never gets another Grand Prix\'s airing: the page passes its weekend\'s name to the join', async () => {
+    fakeEspn();
+    const at = Date.parse('2026-10-31T21:00:00Z'); // Mexico City's qualifying
+    const airing = (title, id) => ({ id, league: 'F1', kind: 'event', title, start: at, end: at + 3600e3,
+        channels: [{ sourceId: 1, id, name: id, start: at, end: at + 3600e3 }] });
+    const events = [airing('Formula 1: Qatar Grand Prix - Qualifying', 'qatar'), airing('Formula 1: Mexico City Grand Prix - Qualifying', 'mexico')];
+    const page = await f1.page(NOW, { registerImage, channelsFor: async (sessions, observedAt, grandPrix) =>
+        f1.channelsForSessions(sessions, events, { now: NOW, observedAt, grandPrix }) });
+    assert.deepEqual(page.weekend.sessions.map(s => [s.id, s.channels.map(c => c.id)]),
+        [['practice 1', []], ['practice 2', []], ['practice 3', []], ['qualifying', ['mexico']], ['race', []]]);
 });
 
 // #156: team lookups are optional; a stalled ESPN core endpoint must not hold a cold request for minutes.

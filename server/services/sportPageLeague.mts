@@ -29,6 +29,7 @@ import { period as periodOf, stateOf as periodState, countsOf, strip as stripWin
 import * as sportCatalog from './sportCatalog.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
+import type { GuideChannel, GuideEvent, JoinCandidate } from './sportsDashboard.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
 import * as sportGroups from './sportGroups.mts';
 import * as sportPageState from './sportPageState.mts';
@@ -609,19 +610,22 @@ function followingOf(teams: Record<string, Team | undefined> | null | undefined,
 /**
  * C-I channels for each game, by the dashboard's join (sportsDashboard.matchBroadcasts: both teams named, start within
  * 90 min; an airing that fits two games joins neither). Best channels first, as C-I orders them; #191's overrun rule
- * with the page's `updatedAt` as observedAt.
+ * with the page's `updatedAt` as observedAt. The NFL, Cricket and F1 pages' too (Mark, 22 Dec: one rule on every page),
+ * which pass `known` (matchBroadcasts') and `airs`, whether a joined event's channel is for the time the page shows.
  */
-function channelsForGames(joinGames: JoinGame[], events: Raw[] | null | undefined, { now, observedAt }: { now?: number; observedAt?: number } = {}) {
+function channelsForGames<G extends JoinCandidate & { status?: string }>(joinGames: G[], events: Raw[] | null | undefined, { now, observedAt, known, airs = () => true }: {
+    now?: number | undefined; observedAt?: number | undefined; known?: JoinCandidate[]; airs?: (game: G, event: GuideEvent, channel: GuideChannel) => boolean;
+} = {}) {
     const { matchBroadcasts } = sportsDashboard;
     const out = new Map<string, Raw[]>();
-    const matched = matchBroadcasts(joinGames.map(g => ({ id: g.id, league: g.league, start: g.start, competitors: g.competitors })), events || []);
+    const matched = matchBroadcasts(joinGames, (events || []) as GuideEvent[], undefined, undefined, undefined, known);
     for (const g of joinGames) {
         const seen = new Set<string>();
         const list: Raw[] = [];
         for (const e of matched.get(g.id) || []) {
             for (const ch of e.channels || []) {
                 const key = `${ch.sourceId}:${ch.id}`;
-                if (seen.has(key)) continue;
+                if (seen.has(key) || !airs(g, e, ch)) continue;
                 const kept = overrun.keep(ch, e, ongoing(g.status), now!, observedAt!);
                 if (!kept) continue;
                 seen.add(key);

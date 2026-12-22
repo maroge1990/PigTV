@@ -219,9 +219,9 @@ router.get('/pages/f1', pageRoute({ name: 'F1', error: 'Could not build the Form
         registerImage: logoCache.registerLogo,
         // #160: only F1's events around the sessions are ordered and built, not the whole 72 h answer.
         // #191: with the airings ended within the overrun window, which a live session's channels keep (sportOverrun.mts).
-        channelsFor: async (sessions, observedAt) => !sessions.length ? new Map() : f1.channelsForSessions(sessions,
+        channelsFor: async (sessions, observedAt, grandPrix) => !sessions.length ? new Map() : f1.channelsForSessions(sessions,
             await sportsEvents.leagueEvents({ league: 'F1', from: Math.min(...sessions.map(s => s.start)) - HOUR_MS,
-                to: Math.max(...sessions.map(s => s.end)) + HOUR_MS, userId: req.user!.id, now, decorateChannels, ended: true }), { now, observedAt })
+                to: Math.max(...sessions.map(s => s.end)) + HOUR_MS, userId: req.user!.id, now, decorateChannels, ended: true }), { now, observedAt, grandPrix })
     });
 }));
 

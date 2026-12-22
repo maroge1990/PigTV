@@ -22,10 +22,11 @@
  */
 import { createPageCache } from './sportPageCache.mts';
 import * as espn from './sportsFixturesEspn.mts';
-import * as overrun from './sportOverrun.mts';
+import * as sportPageLeague from './sportPageLeague.mts';
 import { espnState, edgeKey } from './espnState.mts';
 import { OTHER_CRICKET } from './sportCatalog.mts'; // #230
 import * as sportCatalog from './sportCatalog.mts';
+import { WOMENS_LEAGUES } from './sportsClassify.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
 import * as sportGroups from './sportGroups.mts';
@@ -45,10 +46,11 @@ export interface Match {
     id: string; seriesId: string | null; competition: string | null; label: string | null; format: string | null;
     venue: string | null; city: string | null; start: number; envelopeEnd: number | null; status: string;
     breakLabel: string | null | undefined; day: string | null; dayNumber: number | null;
-    teams: Team[]; keys: string[][]; innings: Innings[][]; scores: (string | null)[]; summary: string | null; winner: number;
+    teams: Team[]; keys: string[][]; aliases: string[][]; innings: Innings[][]; scores: (string | null)[]; summary: string | null; winner: number;
     international: boolean; league: string | undefined; card: string | null; sides: Side[];
 }
-export interface Airing { id: string; start: number; end: number; teams: string[]; inPlay: boolean }
+/** The window of a match's day, and what the guide join reads of the match (its league, format and first ball: `matchStart`). */
+export interface Airing { id: string; start: number; end: number; teams: string[]; inPlay: boolean; league: string | null; format: string | null; matchStart: number; aliases: string[][] }
 export interface Day { number: number; date: number; state: string }
 export interface Batter { name: string; runs: number | null; balls: number | null }
 export interface Lead extends Pick<Match, 'id' | 'seriesId' | 'competition' | 'label' | 'format' | 'venue' | 'city' | 'start' | 'status'
@@ -166,6 +168,12 @@ function leagueOfMatch(seriesId: string | null, event: Raw): string | undefined 
     return group === null ? OTHER_CRICKET : group; // undefined (class unknown) is counted as unclassified, as before
 }
 
+/** A side's names for the guide join. ESPN's "Adelaide Strikers Women" are the guide's "WBBL: Adelaide Strikers": in a women's league that name too. */
+function aliasesOf(team: Raw, league: string | undefined) {
+    const names = sportsScoresEspn.teamAliases(team);
+    return WOMENS_LEAGUES.has(league!) ? [...new Set([...names, ...names.map(n => n.replace(/\s+women$/i, ''))])] : names;
+}
+
 /** One scoreboard/scorepanel event as a match (internal: the page picks its public fields). Null when unreadable. */
 function matchOf(event: Raw, league: Raw, registerImage: RegisterImage): Match | null {
     const c = event?.competitions?.[0];
@@ -192,7 +200,7 @@ function matchOf(event: Raw, league: Raw, registerImage: RegisterImage): Match |
         venue: text(c.venue?.fullName), city: text(c.venue?.address?.city),
         start, envelopeEnd: ms(c.endDate || event?.endDate), status, breakLabel,
         day: dayNumber ? `Day ${dayNumber}` : null, dayNumber,
-        teams, keys, innings: raw.map(inningsOf),
+        teams, keys, aliases: raw.map(x => aliasesOf(x.team, leagueOfMatch(seriesId, event))), innings: raw.map(inningsOf),
         scores: raw.map(x => text(x.score)),
         summary: text(c.status?.summary),
         winner: raw.findIndex(x => isTrue(x.winner)),
@@ -251,7 +259,8 @@ function airingOf(m: Match, n: number, now: number): Airing | null {
     if (m.status === 'done') return null;
     const begin = inPlay(m) ? dayStart(m, currentDay(m, n, now)) : nextStartOf(m, n, now);
     // `inPlay`: a day in progress (live or a break within it, never stumps), for the overrun rule (#191, sportOverrun.mts).
-    return begin === null ? null : { id: m.id, start: begin - HOUR_MS, end: begin + dayLength(m), teams: m.teams.map(t => t.name), inPlay: inPlay(m) };
+    return begin === null ? null : { id: m.id, start: begin - HOUR_MS, end: begin + dayLength(m), teams: m.teams.map(t => t.name), inPlay: inPlay(m),
+        league: m.league ?? null, format: m.format, matchStart: m.start, aliases: m.aliases };
 }
 
 /** The lead's match days from the summary's note ("27,28,29,30,31 October 2026 (5-day match)"), else null. */
@@ -471,52 +480,16 @@ function ttlOf(value: { lead?: Lead | null; others?: OtherMatch[] } | null | und
 }
 
 /**
- * C-I channels for each airing ({ id, start, end, teams: [names] }): the cricket events overlapping its day's window
- * that name both its teams and no other team on the page; failing that, the only event around naming exactly one of
- * them. A team is named by its full name, that name without "Women", or its last word ("Sixers") where no other team
- * on the page shares it. Longer names are read first, so "South Australia" is not also "Australia".
+ * C-I channels for each airing, by the join every surface uses (sportPageLeague.channelsForGames): an event of the match's
+ * own league naming both its teams. That join takes a Test's every day; only the events overlapping this day's window stay.
+ * A day label closing a title ("South Africa v Australia, Day 5") would be read as part of the second team's name.
  */
+const DAY_LABEL_RE = /,?\s+day\s+\d+(?:,?\s+session\s+\d+)?\s*$/i;
 function channelsForMatches(airings: Airing[], events: Raw[] | null | undefined, { now, observedAt }: { now?: number; observedAt?: number } = {}) {
-    const cricket = (events || []).filter(e => LEAGUES.includes(e.league) && e.kind === 'event');
-    const out = new Map<string, Raw[]>();
-    const words = (s: unknown) => ` ${String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
-    const teams = [...new Set(airings.flatMap(a => a.teams))];
-    const keysOf = new Map(teams.map(t => [t, [...new Set([words(t).trim(), words(t.replace(/\s+women$/i, '')).trim()])]]));
-    const lastWord = (t: string) => { const w = words(t.replace(/\s+women$/i, '')).trim().split(' '); return w.length > 1 && w[w.length - 1]!.length >= 4 ? w[w.length - 1]! : null; };
-    const lastCount = new Map<string, number>();
-    for (const t of teams) { const w = lastWord(t); if (w) lastCount.set(w, (lastCount.get(w) || 0) + 1); }
-    const allKeys = new Set([...keysOf.values()].flat());
-    for (const t of teams) { const w = lastWord(t); if (w && lastCount.get(w) === 1 && !allKeys.has(w)) keysOf.get(t)!.push(w); }
-    const keyed = [...keysOf.entries()].flatMap(([team, keys]) => keys.map(k => ({ team, k }))).sort((a, b) => b.k.length - a.k.length);
-    const mentions = (e: Raw) => {
-        let s = words(`${e.title} ${(e.aliases || []).join(' ')}`);
-        const found = new Set<string>();
-        for (const { team, k } of keyed) {
-            if (!k || !s.includes(` ${k} `)) continue;
-            found.add(team);
-            s = s.split(` ${k} `).join(' | ');
-        }
-        return found;
-    };
-    const named = cricket.map(e => ({ e, teams: mentions(e) }));
-    for (const a of airings) {
-        const near = named.filter(({ e }) => e.start < a.end && e.end > a.start);
-        const ours = (t: string) => a.teams.includes(t);
-        let matched = near.filter(({ teams: t }) => a.teams.every(x => t.has(x)) && [...t].every(ours));
-        if (!matched.length) {
-            const single = near.filter(({ teams: t }) => t.size === 1 && ours([...t][0]!));
-            if (single.length === 1) matched = single;
-        }
-        const seen = new Set<string>();
-        const list: Raw[] = [];
-        for (const { e } of matched) for (const ch of e.channels || []) {
-            const key = `${ch.sourceId}:${ch.id}`;
-            const kept = seen.has(key) ? null : overrun.keep(ch, e, a.inPlay === true, now!, observedAt!); // #191: a day's play past its slot
-            if (kept) { seen.add(key); list.push(kept); }
-        }
-        if (list.length) out.set(a.id, list);
-    }
-    return out;
+    const bare = (title: unknown) => String(title || '').replace(DAY_LABEL_RE, '');
+    return sportPageLeague.channelsForGames(airings.map(a => ({ id: a.id, league: a.league, start: a.matchStart, format: a.format, status: a.inPlay ? 'live' : 'scheduled',
+        competitors: a.aliases.map(aliases => ({ aliases })), day: a })),
+        (events || []).map(e => ({ ...e, title: bare(e.title), aliases: (e.aliases || []).map(bare) })), { now, observedAt, airs: ({ day }, e) => e.start < day.end && e.end > day.start });
 }
 
 /**

@@ -946,6 +946,8 @@ on a race weekend, 1 h otherwise; nothing is fetched unless the page is asked fo
   its channels' own times; spoiler content stays hidden until the preferences are known. Since Apple 74 every C-I
   Watch/Record uses the chosen channel's `start`/`end` (#20). Since #278 the app only reads this route (`GET`): its
   Hide scores chip saves through `PUT /api/sports/follows` (C-U) and the app keeps no device copy.
+- Which programmes count as a session's `channels` (no shape change): the front page's rule (C-R), so the title must name
+  the session and this Grand Prix's place; a bare "Formula 1: Qualifying" or another Grand Prix's session is not offered.
 - Since #347 (additive, no flag): each `sessions[]` entry carries `card`, its C-R card id (`espn:racing/f1:<ESPN competition
   id>`), or null when ESPN gives the session none. Record sends it as `gameId`; a finished session's recording is found by
   it (C-R › #347).
@@ -982,6 +984,8 @@ The NFL page (mock-up "NFL · Apple TV", DESIGN.md › Sport pages), built like 
   with `detail` `"Suspended"` (0554; before 0548 `done`, `"Final"`); a game ESPN marks completed is `done`.
 - Since 0379 the preferences (C-P) carry `following.NFL`: a team abbreviation ("GB") or null, the household's. `PUT`
   takes it like `F1` (≤ 80 characters); a server before 0379 answers 400 to it, so send it only with this flag.
+- Which programmes count as a game's `channels` (no shape change): the front page's rule (C-R), so the title must name both
+  teams (by name or code); one naming a single team ("Rams Game Day Live") or only the cities is not offered.
 - Since #347 (additive, no flag): each `games[]` entry carries `card`, its C-R card id (`espn:football/nfl:<ESPN id>`).
   Record sends it as `gameId`; a finished game's recording is found by it (C-R › #347).
 
@@ -1138,6 +1142,9 @@ on demand (kept 2 min while the lead is in play, 10 min on a match day, 1 h othe
   `summary`, `crease` and `seriesLine`, every `result`, and each of `others[]`' `scores` and `line` (the feed's summary,
   which carries the match situation) are hidden; `day`, `status`, `breakLabel`, `days`, `nextStart` and the teams stay. Watch/Record use a
   channel's own times (C-I, #20).
+- Which programmes count as a match's `channels` (no shape change): the front page's rule (C-R), so a programme of the
+  match's own league whose title names both teams; one naming a single team, or the other sex's match of the same two
+  nations, is not offered.
 - Since 0386 (#191): a match whose day is in play (`live`, or a `break` other than stumps) keeps an airing that ended up
   to 4 h ago in its `channels`, `overrun: true`, as C-O.
 - Since 0548 (#272, the one ESPN status reading; the words are unchanged): a postponed match is `done` (its `summary`

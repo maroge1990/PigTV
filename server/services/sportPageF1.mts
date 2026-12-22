@@ -21,7 +21,7 @@
 import { createPageCache } from './sportPageCache.mts';
 import * as espn from './sportsFixturesEspn.mts';
 import { f1Session } from './sportsFixtures.mts';
-import * as overrun from './sportOverrun.mts';
+import * as sportPageLeague from './sportPageLeague.mts';
 import * as onAir from './sportOnAir.mts';
 import { espnState, edgeKey } from './espnState.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
@@ -97,7 +97,7 @@ interface Unavailable { available: false }
 type RegisterImage = (url: string) => string | null;
 export interface F1Deps {
     state?: StateDeps['state'] | undefined;
-    channelsFor?: ((sessions: PageSession[], updatedAt: number) => Promise<Map<string, Raw[]>>) | undefined;
+    channelsFor?: ((sessions: PageSession[], updatedAt: number, grandPrix: string | null) => Promise<Map<string, Raw[]>>) | undefined;
     registerImage?: RegisterImage | undefined;
     coldWaitMs?: number | undefined;
 }
@@ -290,36 +290,14 @@ function rowsOf(session: FeedSession, teams: Teams): ResultRow[] {
 
 const SESSION_GRACE_MS = 30 * 60 * 1000;
 /**
- * C-I's channels for each session (Map session id -> [channel]): an F1 event (C-I `league` "F1", kind event) naming the
- * session ("Practice 1", "Qualifying"; the race also as "Grand Prix"/"GP" without another session's name), on a channel
- * whose own airing (C-I channel start/end, 0337) covers the session's start within 30 min either way. Best first,
- * once each.
+ * C-I's channels for each session (Map session id -> [channel]), by the join every surface uses (sportPageLeague
+ * .channelsForGames): an F1 event naming the session (the race also as "Grand Prix"/"GP") and the place of `grandPrix`
+ * (the weekend's name), on a channel whose own airing (C-I channel start/end, 0337) covers the session's start within
+ * 30 min either way. Best first, once each.
  */
-function channelsForSessions(sessions: { id: string; name: string; start: number; status: string }[], events: Raw[] | null | undefined, { now, observedAt }: { now?: number | undefined; observedAt?: number | undefined } = {}) {
-    const f1 = (events || []).filter(e => e.league === 'F1' && e.kind === 'event');
-    const out = new Map<string, Raw[]>();
-    for (const s of sessions) {
-        const named = new RegExp(`\\b${s.name.replace(/\s+/g, '\\s+')}\\b`, 'i');
-        const seen = new Set<string>();
-        const list: Raw[] = [];
-        for (const e of f1) {
-            const race = s.id === 'race' && /\b(?:grand prix|gp)\b/i.test(e.title) && !/practice|qualifying|sprint/i.test(e.title);
-            if (!named.test(e.title) && !race) continue;
-            for (const ch of e.channels || []) {
-                const start = ch.start ?? e.start;
-                const end = ch.end ?? e.end;
-                if (!(start <= s.start + SESSION_GRACE_MS && end > s.start - SESSION_GRACE_MS)) continue;
-                const key = `${ch.sourceId}:${ch.id}`;
-                if (seen.has(key)) continue;
-                const kept = overrun.keep(ch, e, s.status === 'live', now!, observedAt!);
-                if (!kept) continue;
-                seen.add(key);
-                list.push(kept);
-            }
-        }
-        if (list.length) out.set(s.id, list);
-    }
-    return out;
+function channelsForSessions(sessions: { id: string; name: string; start: number; status: string }[], events: Raw[] | null | undefined, { now, observedAt, grandPrix }: { now?: number | undefined; observedAt?: number | undefined; grandPrix?: string | null } = {}) {
+    return sportPageLeague.channelsForGames(sessions.map(s => ({ id: s.id, league: 'F1', start: s.start, status: s.status, title: grandPrix || '', session: s.name, competitors: [] })),
+        events, { now, observedAt, airs: (s, e, ch) => (ch.start ?? e.start) <= s.start + SESSION_GRACE_MS && (ch.end ?? e.end) > s.start - SESSION_GRACE_MS });
 }
 
 /** The page's ESPN part, built at `now` (sessions with `channels: []`; page() attaches them). Never rejects. */
@@ -423,7 +401,7 @@ async function pageOf(now = Date.now(), deps: F1Deps = {}): Promise<F1Page | Una
     if (value.available && deps.state) value = await withState(value, now, deps);
     if (!value.available || !deps.channelsFor) return value;
     let channels = new Map<string, Raw[]>();
-    try { channels = await deps.channelsFor(value.weekend.sessions, value.updatedAt); } catch (err) { console.warn('[Sport] F1 page channels:', (err as Error).message); }
+    try { channels = await deps.channelsFor(value.weekend.sessions, value.updatedAt, value.weekend.name); } catch (err) { console.warn('[Sport] F1 page channels:', (err as Error).message); }
     // #203 (D-42 point 5): a scheduled session whose coverage is on air, starting within 30 min, is `onAir` (sportOnAir.mts).
     const out = { ...value, weekend: { ...value.weekend, sessions: value.weekend.sessions.map(s => {
         const list = channels.get(s.id) || [];
