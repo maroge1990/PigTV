@@ -1,0 +1,952 @@
+From 623d9e7d35a56d25f1c49af2f97066e01e91a99e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 06:33:13 +0000
+Subject: [PATCH 06/10] tools: choose UI suites by area (not the gate's choice
+ yet)
+
+Tools/test-areas.json names the areas whose behaviour each UI suite asserts. select --areas reads the repository's own
+paths, both sides of a move, and runs every suite for a shared area, an unknown path or a table that disagrees with the
+package. compare shows what the coverage map runs and the areas would not. The gate still uses the map.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ Tools/test-areas.json     | 555 ++++++++++++++++++++++++++++++++++++++
+ Tools/test-impact.py      | 135 +++++++++-
+ Tools/test_impact_test.py | 113 ++++++++
+ 3 files changed, 793 insertions(+), 10 deletions(-)
+ create mode 100644 Tools/test-areas.json
+
+diff --git a/Tools/test-areas.json b/Tools/test-areas.json
+new file mode 100644
+index 00000000..bf210074
+--- /dev/null
++++ b/Tools/test-areas.json
+@@ -0,0 +1,555 @@
++{
++ "version": 1,
++ "about": "The split by area: which areas' behaviour each UI suite asserts, not merely runs through (Tools/test-impact.py --areas). A change in an area runs every suite that names it; a change in a shared area runs every suite. A new suite always runs until it is named here.",
++ "shared": {
++  "PigShared": "the Top Shelf's data, in the extension too",
++  "PigBase": "shared looks, words and the server's models",
++  "PigState": "the app's state, which every screen reads",
++  "PigKit": "the root: tabs, pop-ups, links"
++ },
++ "areas": [
++  "GuideCore",
++  "GuideUI",
++  "PlayerCore",
++  "PlayerUI",
++  "RecordingsCore",
++  "RecordingsUI",
++  "SearchCore",
++  "SearchUI",
++  "SettingsUI",
++  "SportCore",
++  "SportUI"
++ ],
++ "suites": {
++  "CricketPageUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "the cricket page; Watch live plays the game"
++  },
++  "GuideCategoriesUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "SettingsUI"
++   ],
++   "asserts": "the Guide's category list; Edit categories opens the Settings page and the Guide follows it"
++  },
++  "GuideFastScrollUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "grid focus"
++  },
++  "GuideGridNavigationUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "grid focus; the hold menu and a programme's details return focus"
++  },
++  "GuideHeadingsUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "grid headings"
++  },
++  "GuidePagesUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "programme and channel cards; More options opens the Record page"
++  },
++  "IPadGuideUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "the iPad Guide, its category list and cards, a recording's mark"
++  },
++  "IPadParityUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "the iPad and wide iPhone Sport home"
++  },
++  "IPadPopUpMotionUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "GuideCore",
++    "GuideUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "pop-ups over Recordings, the Guide and a sport channel card"
++  },
++  "IPadRecordingsUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "SportCore",
++    "SportUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "the iPad Recordings pages, their game cards, the resume question"
++  },
++  "IPadSearchUITests": {
++   "areas": [
++    "SearchCore",
++    "SearchUI",
++    "GuideCore",
++    "GuideUI",
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "results from the Guide, Sport and Recordings"
++  },
++  "IPadSettingsSportPopUpsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Settings › Sport pop-ups on the iPad"
++  },
++  "IPadSettingsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "Settings pages; Sport edited in place, the Guide's categories"
++  },
++  "IPadSportCardsUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "a game's card with its recording"
++  },
++  "IPadSportHomeUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "the iPad Sport home, Catch up included"
++  },
++  "IPadSportUpcomingPagedUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Upcoming's later pages"
++  },
++  "IPadSportUpcomingUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "SearchCore",
++    "SearchUI"
++   ],
++   "asserts": "Upcoming; Record opens over it; Search's game rows"
++  },
++  "OfflineUITests": {
++   "areas": [
++    "SettingsUI"
++   ],
++   "asserts": "no server: countdown, then sign-in"
++  },
++  "OutsidePlayUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "a play link closes the Guide's page and opens the player"
++  },
++  "PadPlayerShotsUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "the iPad player with a game"
++  },
++  "PadPlayerUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "the iPad player; Sport's lists in it"
++  },
++  "PageHeaderPlacementUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "PlayerCore",
++    "PlayerUI",
++    "GuideCore",
++    "GuideUI",
++    "SearchCore",
++    "SearchUI",
++    "SettingsUI"
++   ],
++   "asserts": "every tab's header"
++  },
++  "PhoneGuideFilterUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "On now, its category and its menu's failed recording action"
++  },
++  "PhoneGuideOrientationUITests": {
++   "areas": [
++    "GuideCore",
++    "GuideUI",
++    "SettingsUI"
++   ],
++   "asserts": "the sideways Guide, then Settings upright"
++  },
++  "PlayerButtonsUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI",
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "live, sport and recording players' rows and cards"
++  },
++  "PlayerSlowStartUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "the tuning card"
++  },
++  "PlayerTuningSportUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "a play from Sport tunes on the game"
++  },
++  "PlayerTuningUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "the tuning card"
++  },
++  "RecordPageUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "the Record page for a programme and for a game"
++  },
++  "RecordingsUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "SportCore",
++    "SportUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "the Recordings pages, their game cards, the resume question"
++  },
++  "ReturnFromBackgroundUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "the page kept behind the background"
++  },
++  "SearchGameRowUITests": {
++   "areas": [
++    "SearchCore",
++    "SearchUI",
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "a game row in Search"
++  },
++  "SearchTabUITests": {
++   "areas": [
++    "SearchCore",
++    "SearchUI",
++    "GuideCore",
++    "GuideUI",
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "results from the Guide, Sport and Recordings"
++  },
++  "SettingsSportPopUpsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Settings › Sport pop-ups"
++  },
++  "SettingsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI",
++    "PlayerCore",
++    "PlayerUI"
++   ],
++   "asserts": "Settings' menu and pages, the Guide's speed line"
++  },
++  "SignInUITests": {
++   "areas": [
++    "SettingsUI"
++   ],
++   "asserts": "sign-in steps"
++  },
++  "SplashLaunchFrameUITests": {
++   "areas": [],
++   "asserts": "the splash (shared parts only)"
++  },
++  "SplashPageReadyUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "the splash hands over to the opening page"
++  },
++  "SportBannerUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "sport pages from the front page"
++  },
++  "SportFitUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "sport page sizes"
++  },
++  "SportFrontUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "the Sport home; the hold menu's Record; a card's recording and clash"
++  },
++  "SportHeaderPinUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "the pinned header"
++  },
++  "SportHomeUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "the Sport home, Catch up, Record by a press, the clock on Sport and the Guide"
++  },
++  "SportPagesUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "every sport's page"
++  },
++  "SportPhoneFrontUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "the iPhone's front page and a card's recording mark"
++  },
++  "SportSettingsUITests": {
++   "areas": [
++    "SettingsUI",
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Settings › Sport"
++  },
++  "SportTabReturnUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "GuideCore",
++    "GuideUI"
++   ],
++   "asserts": "back to Sport from another tab"
++  },
++  "SportTouchSkeletonUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "sport pages by touch"
++  },
++  "SportUpcomingPagedUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "Upcoming's later pages"
++  },
++  "SportUpcomingUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "Upcoming; a press records; Menu returns to the row"
++  },
++  "StagingF1UITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "F1 against the rig"
++  },
++  "StagingSportTVUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI"
++   ],
++   "asserts": "sport pages against the rig"
++  },
++  "TabPushUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "PlayerCore",
++    "PlayerUI",
++    "GuideCore",
++    "GuideUI",
++    "SearchCore",
++    "SearchUI",
++    "SettingsUI"
++   ],
++   "asserts": "every tab's page"
++  },
++  "TabSwitchUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "PlayerCore",
++    "PlayerUI",
++    "GuideCore",
++    "GuideUI",
++    "SearchCore",
++    "SearchUI",
++    "SettingsUI"
++   ],
++   "asserts": "every tab's page, timed"
++  },
++  "TouchColumnsUITests": {
++   "areas": [
++    "RecordingsCore",
++    "RecordingsUI",
++    "SportCore",
++    "SportUI",
++    "SettingsUI"
++   ],
++   "asserts": "column widths in Recordings, Sport and Settings"
++  },
++  "TouchLayoutUITests": {
++   "areas": [
++    "SportCore",
++    "SportUI",
++    "RecordingsCore",
++    "RecordingsUI",
++    "PlayerCore",
++    "PlayerUI",
++    "GuideCore",
++    "GuideUI",
++    "SearchCore",
++    "SearchUI",
++    "SettingsUI"
++   ],
++   "asserts": "one layout check or more in every tab"
++  },
++  "TouchPlayerButtonsUITests": {
++   "areas": [
++    "PlayerCore",
++    "PlayerUI",
++    "RecordingsCore",
++    "RecordingsUI"
++   ],
++   "asserts": "touch players, live and recording"
++  },
++  "UIFixtureTests": {
++   "areas": [],
++   "asserts": "the UI tests' own helper"
++  }
++ }
++}
+diff --git a/Tools/test-impact.py b/Tools/test-impact.py
+index 35ff59fa..afb27fbf 100644
+--- a/Tools/test-impact.py
++++ b/Tools/test-impact.py
+@@ -4,6 +4,8 @@
+     python3 Tools/test-impact.py select [--map F] [--base SHA | --worktree] [--state F] [--format text|env]
+     python3 Tools/test-impact.py merge  --platform tvos|iphone|ipad --dir build/impact/<platform> [--map F] [--commit SHA]
+     python3 Tools/test-impact.py suites --platform tvos|iphone|ipad
++    python3 Tools/test-impact.py select --areas [the options above]    choose by area instead of by the map
++    python3 Tools/test-impact.py compare --base SHA --head SHA         what the map runs and the areas would not
+ 
+ The map (Tools/test-impact-map.json, committed) says, per platform, which app source files each UI test suite ran
+ (code coverage, one suite at a time: `sh Tools/test.sh record <platform>`) and which files the app was built from there.
+@@ -17,6 +19,11 @@ the UI tests' shared helpers). A suite the map does not know (new) always runs w
+ failed always runs. It never decides for a release: before every tf tag the cloud tier runs Xcode Cloud's whole iPhone
+ plan.
+ 
++--areas (the split by area, not the gate's choice until it is proven): Tools/test-areas.json names, per UI suite, the areas
++whose behaviour it asserts. A change in PigKit/Sources/<area>/ runs the suites that name the area; one in a shared area
++(everything reads it), in a folder the table does not know, or a table that disagrees with the package's own list of areas,
++runs every suite. It reads the repository's own paths, both sides of a move, never the map's old names.
++
+ --state F (resume): F is the state the last changed run on an ancestor commit left (build/impact-state.json, written
+ by Tools/mac-gate.sh). A suite that passed there and that no change since that run touches is not run again; a suite
+ that failed there runs again. Without a map nothing is reused (any change could touch any suite).
+@@ -32,6 +39,10 @@ import sys
+ ROOT = os.environ.get("PIGTV_REPO_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+ DEFAULT_MAP = os.path.join(ROOT, "Tools", "test-impact-map.json")
+ MAP_VERSION = 1
++DEFAULT_AREAS = os.path.join(ROOT, "Tools", "test-areas.json")
++AREAS_VERSION = 1
++# A shared area's key in the area selection: never in a map, so it always runs every suite.
++SHARED = "PigTV/@shared:"
+ PLATFORMS = ("tvos", "iphone", "ipad")
+ # The compile condition each platform builds under.
+ PLATFORM_OS = {"tvos": "tvOS", "iphone": "iOS", "ipad": "iOS"}
+@@ -47,7 +58,7 @@ IGNORED = [r"^docs/", r"\.md$", r"^PigTVTests/(?!Fixtures/)", r"^\.github/", r"^
+            r"^Tools/test-impact-map\.json$"]
+ # Changed files that run every UI suite: what every UI test runs on, or the selection itself.
+ FULL = [r"^PigTVUITests/(?!.*UITests\.swift$)", r"\.xctestplan$", r"^Tools/(test\.sh|mac-gate\.sh|test-impact\.py|"
+-        r"test-contracts\.sh|RunContractChecks\.swift)$", r"^PigTV/Assets\.xcassets/", r"^PigTV\.xcodeproj/xcshareddata/",
++        r"test-contracts\.sh|RunContractChecks\.swift|test-areas\.json)$", r"^PigTV/Assets\.xcassets/", r"^PigTV\.xcodeproj/xcshareddata/",
+         r"\.plist$", r"\.entitlements$", r"^Shared/", r"^PigTVTopShelf/", r"^PigKit/(?!Sources/)"]
+ # Speed suites: only the perf tier runs them (Tools/test.sh PERF).
+ PERF_SUITES = {"GuidePerfUITests"}
+@@ -275,6 +286,8 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+             return full("fixture %s changed (UI suites read fixtures through shared helpers)" % os.path.basename(f))
+         if any(re.search(r, f) for r in IGNORED):
+             continue
++        if f.startswith(SHARED):
++            return full("%s changed (every screen uses it)" % f[len(SHARED):])
+         if re.match(r"^PigTV/.*\.swift$", f):
+             if f in known_here:
+                 for s, files in pm["suites"].items():
+@@ -295,7 +308,7 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+         elif pm["suites"][s] is None:
+             why.setdefault(s, []).append("(its recording failed)")
+     run = sorted(why)
+-    return {"mode": "selected" if run else "none", "reason": "from the map at %s" % mapping.get("commit", "?")[:9],
++    return {"mode": "selected" if run else "none", "reason": "by area" if mapping.get("commit") == "areas" else "from the map at %s" % mapping.get("commit", "?")[:9],
+             "run": run, "why": why}
+ 
+ 
+@@ -326,12 +339,74 @@ def _resume(entry, p, allp, since, mapping, suites, last):
+     entry["mode"] = "selected" if keep else "none"
+ 
+ 
+-def changed_files(base, worktree, head="HEAD"):
+-    files = set(x for x in git("diff", "--name-only", "%s..%s" % (base, head)).splitlines() if x)
++def changed_files(base, worktree, head="HEAD", name=None):
++    """--no-renames: a moved file is a change where it was and where it is."""
++    files = set(x for x in git("diff", "--name-only", "--no-renames", "%s..%s" % (base, head)).splitlines() if x)
+     if worktree:
+-        files.update(x for x in git("diff", "--name-only", "HEAD").splitlines() if x)
++        files.update(x for x in git("diff", "--name-only", "--no-renames", "HEAD").splitlines() if x)
+         files.update(x for x in git("ls-files", "--others", "--exclude-standard").splitlines() if x)
+-    return sorted(set(canonical(x) for x in files))
++    return sorted(set((name or canonical)(x) for x in files))
++
++
++def load_areas(path, rev=None):
++    """(the area table, None) or (None, why it can't be used)."""
++    def text(p):
++        if rev:
++            return git("show", "%s:%s" % (rev, os.path.relpath(os.path.abspath(p), ROOT)))
++        with open(p, encoding="utf-8") as f:
++            return f.read()
++    try:
++        table = json.loads(text(path))
++        manifest = text(os.path.join(ROOT, "PigKit", "Package.swift"))
++    except (OSError, ValueError, subprocess.CalledProcessError):
++        return None, "the area table or the package's manifest cannot be read"
++    problem = areas_problem(table, manifest)
++    return (None, problem) if problem else (table, None)
++
++
++def manifest_areas(text):
++    """{area: [areas it uses]} from PigKit/Package.swift's own list."""
++    m = re.search(r"(?ms)^let areas: .*?= \[\n(.*?)^\]", text)
++    return {} if not m else {a: re.findall(r'"(\w+)"', uses) for a, uses in re.findall(r'\("(\w+)", \[([^\]]*)\]\)', m.group(1))}
++
++
++def areas_problem(table, manifest):
++    """Why this table can't choose suites for this package; None when it can."""
++    if not isinstance(table, dict) or table.get("version") != AREAS_VERSION:
++        return "the area table has another version"
++    if not isinstance(table.get("suites"), dict) or not isinstance(table.get("shared"), dict) or not isinstance(table.get("areas"), list):
++        return "the area table is damaged"
++    areas, shared = set(table["areas"]), set(table["shared"])
++    built = set(manifest_areas(manifest))
++    if areas & shared or built != areas | shared:
++        return "the area table's areas are not the package's: %s" % " ".join(sorted(built ^ (areas | shared)) or sorted(areas & shared))
++    for suite, v in table["suites"].items():
++        if not isinstance(v, dict) or not isinstance(v.get("areas"), list) or not set(v["areas"]) <= areas:
++            return "%s names an area the package does not have" % suite
++    return None
++
++
++def area_name(table):
++    """A repository path -> its key in the area selection (`area_map`)."""
++    def name(path):
++        m = re.match(r"^PigKit/Sources/(\w+)/.*\.swift$", path)
++        if not m:
++            return path  # anything else in the package runs every suite, as it does with the map
++        area = m.group(1)
++        return "PigTV/@%s.swift" % area if area in table["areas"] else SHARED + area
++    return name
++
++
++def area_map(table, mapping):
++    """The table in the map's form, so both selections share one set of rules (fail open, new suites, resume). A suite that
++    skips itself whole on a device keeps the map's word for it."""
++    files = ["PigTV/@%s.swift" % a for a in table["areas"]]
++    out = {"version": MAP_VERSION, "commit": "areas", "platforms": {}}
++    for p in PLATFORMS:
++        old = (((mapping or {}).get("platforms") or {}).get(p) or {}).get("suites") or {}
++        out["platforms"][p] = {"files": files, "suites": {
++            s: "skip" if old.get(s) == "skip" else ["PigTV/@%s.swift" % a for a in v["areas"]] for s, v in table["suites"].items()}}
++    return out
+ 
+ 
+ def project_ok(base, worktree, head="HEAD"):
+@@ -341,13 +416,13 @@ def project_ok(base, worktree, head="HEAD"):
+     return project_change_is_harmless(d)
+ 
+ 
+-def read_state(path, head, worktree):
++def read_state(path, head, worktree, name=None):
+     """(state, files changed since its run or None, bad): bad when the file exists but cannot be placed before head."""
+     try:
+         with open(path, encoding="utf-8") as f:
+             state = json.load(f)
+         git("merge-base", "--is-ancestor", state["commit"], head)
+-        since = changed_files(state["commit"], worktree, head)
++        since = changed_files(state["commit"], worktree, head, name)
+         if not project_ok(state["commit"], worktree, head):
+             since = None
+         return state, since, False
+@@ -365,6 +440,10 @@ def cmd_select(a):
+         suites = ui_suites(rev=rev)
+     except subprocess.CalledProcessError:
+         sys.exit("select: cannot read the UI tests at %s" % head)
++    table = no_table = name = None
++    if a.areas:
++        table, no_table = load_areas(a.areas_file, rev)
++        name = area_name(table) if table else None
+     changed, ok, since, state, state_bad = None, True, None, None, False
+     base = a.base or (mapping or {}).get("commit")
+     try:
+@@ -374,15 +453,20 @@ def cmd_select(a):
+             if mapping and not a.base and age > MAX_MAP_AGE:
+                 mapping = None  # too old: record again
+             else:
+-                changed = changed_files(base, a.worktree, head)
++                changed = changed_files(base, a.worktree, head, name)
+                 ok = project_ok(base, a.worktree, head)
+     except (subprocess.CalledProcessError, ValueError):
+         changed = None
+     if a.state and os.path.exists(a.state):
+-        state, since, state_bad = read_state(a.state, head, a.worktree)
++        state, since, state_bad = read_state(a.state, head, a.worktree, name)
+     excluded = plan_skipped_suites(suites, rev)
+     never = never_suites(rev)
++    if a.areas:
++        mapping = area_map(table, mapping) if table and changed is not None else None
+     result = plan(changed, mapping, suites, ok, state, since, excluded, never)
++    if no_table:
++        for p in PLATFORMS:
++            result[p]["reason"] = no_table
+     if state_bad:
+         # Codex fix check (high): a state file whose run cannot be placed before this commit (history rewritten, a
+         # damaged file) may hold failures this selection would drop: run everything rather than guess.
+@@ -408,6 +492,29 @@ def cmd_select(a):
+                 print("  reused from the last run: %s" % " ".join(r["reused"]))
+ 
+ 
++def compare(base, head, mapping, table, suites, excluded=None, never=None):
++    """{platform: (suites the map runs, suites the areas run)} for the push base..head; None for a side that runs every suite."""
++    ok = project_ok(base, False, head)
++    by_map = plan(changed_files(base, False, head), mapping, suites, ok, excluded=excluded, never=never)
++    by_area = plan(changed_files(base, False, head, area_name(table)), area_map(table, mapping), suites, ok, excluded=excluded, never=never)
++    side = lambda r: None if r["mode"] == "full" else set(r["run"])
++    return {p: (side(by_map[p]), side(by_area[p])) for p in PLATFORMS}
++
++
++def cmd_compare(a):
++    table, problem = load_areas(a.areas_file, a.head)
++    if not table:
++        sys.exit("compare: %s" % problem)
++    suites = ui_suites(rev=a.head)
++    result = compare(a.base, a.head, load_map(a.map, a.head), table, suites, plan_skipped_suites(suites, a.head), never_suites(a.head))
++    for p, (by_map, by_area) in result.items():
++        count = lambda side: "all" if side is None else str(len(side))
++        print("%s: the map runs %s, the areas %s" % (p, count(by_map), count(by_area)))
++        every = set(platform_suites(p, suites, plan_skipped_suites(suites, a.head), never_suites(a.head)))
++        for s in sorted((every if by_map is None else by_map) - (every if by_area is None else by_area)):
++            print("  not run by area: %s (%s)" % (s, (table["suites"].get(s) or {}).get("asserts", "?")))
++
++
+ def env_lines(result):
+     out = []
+     for p in PLATFORMS:
+@@ -501,6 +608,8 @@ def main(argv=None):
+     s.add_argument("--worktree", action="store_true")
+     s.add_argument("--head", default="HEAD", help="the commit to select for (mac-gate.sh passes the one it tests)")
+     s.add_argument("--state")
++    s.add_argument("--areas", action="store_true", help="choose by area (Tools/test-areas.json) instead of by the map")
++    s.add_argument("--areas-file", default=DEFAULT_AREAS)
+     s.add_argument("--format", default="text", choices=["text", "env", "json"])
+     s.add_argument("--env-out", help="also write the env lines of this same selection to this file")
+     s.set_defaults(fn=cmd_select)
+@@ -510,6 +619,12 @@ def main(argv=None):
+     m.add_argument("--map", default=DEFAULT_MAP)
+     m.add_argument("--commit")
+     m.set_defaults(fn=cmd_merge)
++    c = sub.add_parser("compare")
++    c.add_argument("--base", required=True)
++    c.add_argument("--head", default="HEAD")
++    c.add_argument("--map", default=DEFAULT_MAP)
++    c.add_argument("--areas-file", default=DEFAULT_AREAS)
++    c.set_defaults(fn=cmd_compare)
+     u = sub.add_parser("suites")
+     u.add_argument("--platform", required=True, choices=PLATFORMS)
+     u.set_defaults(fn=cmd_suites)
+diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
+index 561b7b26..a46e5332 100644
+--- a/Tools/test_impact_test.py
++++ b/Tools/test_impact_test.py
+@@ -326,5 +326,118 @@ class MergeTests(unittest.TestCase):
+             self.assertIn("PigTV/Guide.swift", m["files"])
+ 
+ 
++
++TABLE = {
++    "version": 1, "shared": {"PigBase": "", "PigKit": ""}, "areas": ["GuideUI", "SportCore", "SportUI"],
++    "suites": {"GuideUITests": {"areas": ["GuideUI", "SportCore"], "asserts": "the Guide, its game marks"},
++               "SportUITests": {"areas": ["SportCore", "SportUI"], "asserts": "Sport"},
++               "IPadSportUITests": {"areas": ["SportCore", "SportUI"], "asserts": "Sport on the iPad"},
++               "SplashUITests": {"areas": [], "asserts": "the splash"}},
++}
++MANIFEST = """let areas: [(name: String, uses: [String])] = [
++    ("PigBase", []),
++    ("SportCore", ["PigBase"]),
++    ("SportUI", ["PigBase", "SportCore"]),
++    ("GuideUI", ["PigBase", "SportCore"]),
++    ("PigKit", ["PigBase", "SportUI", "GuideUI"]),
++]
++"""
++
++
++def by_area(raw, table=TABLE, suites=SUITES, **kw):
++    name = ti.area_name(table)
++    since = kw.pop("since_state", None)
++    return ti.plan(None if raw is None else [name(f) for f in raw], ti.area_map(table, MAP), suites,
++                   since_state=None if since is None else [name(f) for f in since], **kw)
++
++
++class AreaTests(unittest.TestCase):
++    """The split by area: a change runs the suites that assert that area's behaviour, and anything unclear runs them all."""
++
++    def test_a_screens_change_runs_its_own_suites_only(self):
++        r = by_area(["PigKit/Sources/SportUI/SportHomePage.swift"])
++        self.assertEqual(r["tvos"]["run"], ["SportUITests"])
++        self.assertEqual(r["ipad"]["run"], ["IPadSportUITests"])
++
++    def test_a_crossing_suite_runs_for_each_area_it_asserts(self):
++        for f in ("PigKit/Sources/SportCore/SportHomeRules.swift", "PigKit/Sources/SportCore/BrowseModel+SportCore.swift"):
++            self.assertEqual(by_area([f])["tvos"]["run"], ["GuideUITests", "SportUITests"], f)
++
++    def test_a_shared_area_or_the_package_or_an_unknown_folder_runs_everything(self):
++        for f in ("PigKit/Sources/PigBase/PigFocus.swift", "PigKit/Sources/PigBase/SportModels+PigBase.swift", "PigKit/Sources/PigKit/LibraryView.swift",
++                  "PigKit/Sources/NewArea/X.swift", "PigKit/Sources/SportUI/art.json", "PigKit/Package.swift", "PigTV/PigTVMain.swift",
++                  "Shared/X.swift", "PigTVTopShelf/ContentProvider.swift", "Tools/test-areas.json", "PigTVUITests/UIFixture.swift",
++                  "PigTVTests/Fixtures/x.json", "PigTV.xctestplan"):
++            r = by_area([f, "PigKit/Sources/SportUI/SportHomePage.swift"])
++            for p in ti.PLATFORMS:
++                self.assertEqual(r[p]["mode"], "full", "%s %s" % (p, f))
++
++    def test_two_parts_of_one_file_are_two_areas(self):
++        self.assertEqual(by_area(["PigKit/Sources/SportUI/SettingsPad+SportUI.swift"])["tvos"]["run"], ["SportUITests"])
++        self.assertEqual(by_area(["PigKit/Sources/GuideUI/SettingsPad+GuideUI.swift"])["tvos"]["run"], ["GuideUITests"])
++
++    def test_a_push_of_several_areas_runs_the_union_and_a_changed_suite(self):
++        r = by_area(["PigKit/Sources/GuideUI/GuideView.swift", "PigTVUITests/SportUITests.swift", "docs/x.md", "PigTVTests/A.swift"])
++        self.assertEqual(r["tvos"]["run"], ["GuideUITests", "SportUITests"])
++
++    def test_a_suite_the_table_does_not_name_always_runs(self):
++        t = dict(TABLE, suites={k: v for k, v in TABLE["suites"].items() if k != "SportUITests"})
++        self.assertEqual(by_area(["PigKit/Sources/GuideUI/GuideView.swift"], t)["tvos"]["run"], ["GuideUITests", "SportUITests"])
++
++    def test_the_last_runs_failure_runs_again_and_a_pass_after_a_change_is_not_reused(self):
++        change = ["PigKit/Sources/GuideUI/GuideView.swift"]
++        state = {"tvos": {"passed": ["GuideUITests"], "failed": ["SportUITests"]}}
++        r = by_area(change, state=state, since_state=[])
++        self.assertEqual((r["tvos"]["run"], r["tvos"]["reused"]), (["SportUITests"], ["GuideUITests"]))
++        self.assertEqual(by_area(change, state=state, since_state=change)["tvos"]["run"], ["GuideUITests", "SportUITests"])
++        self.assertEqual(by_area(change, state=state)["tvos"]["mode"], "full", "an unknown change since")
++        self.assertEqual(by_area(change, state=state, since_state=["PigKit/Sources/PigBase/X.swift"])["tvos"]["mode"], "full")
++
++    def test_a_table_that_disagrees_with_the_package_is_refused(self):
++        self.assertIsNone(ti.areas_problem(TABLE, MANIFEST))
++        for bad, why in ((dict(TABLE, version=2), "version"), (dict(TABLE, areas=["SportUI", "GuideUI"]), "SportCore"),
++                         (dict(TABLE, areas=TABLE["areas"] + ["Old"]), "Old"), (dict(TABLE, suites=None), "damaged"),
++                         (dict(TABLE, suites={"A": {"areas": ["PigBase"]}}), "A names")):
++            self.assertIn(why, ti.areas_problem(bad, MANIFEST))
++        self.assertIn("SportUI", ti.areas_problem(TABLE, "no list here"))
++
++    def test_the_real_table_names_every_suite_and_every_crossing_has_one(self):
++        table, problem = ti.load_areas(ti.DEFAULT_AREAS)
++        if not os.path.isdir(os.path.join(ti.ROOT, "PigKit", "Sources", "SportUI")):
++            self.skipTest("the package is not split yet")
++        self.assertIsNone(problem)
++        suites = ti.ui_suites()
++        gate = {p: set(ti.platform_suites(p, suites, ti.plan_skipped_suites(suites))) for p in ti.PLATFORMS}
++        every = set().union(*gate.values())
++        self.assertEqual(sorted(every - set(table["suites"])), [], "name the suite's areas in Tools/test-areas.json")
++        self.assertEqual(sorted(set(table["suites"]) - every), [], "no such suite in the gate")
++        with open(os.path.join(ti.ROOT, "PigKit", "Package.swift"), encoding="utf-8") as f:
++            uses = ti.manifest_areas(f.read())
++        for area, used in uses.items():
++            for low in set(used) & set(table["areas"]) if area in table["areas"] else ():
++                for p in ("tvos", "ipad"):
++                    self.assertTrue([s for s in gate[p] if {area, low} <= set(table["suites"][s]["areas"])],
++                                    "%s uses %s, and no %s suite asserts both" % (area, low, p))
++
++    def test_a_moved_file_is_a_change_in_both_areas(self):
++        import subprocess, tempfile
++        with tempfile.TemporaryDirectory() as root:
++            run_git = lambda *a: subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
++            os.makedirs(os.path.join(root, "PigKit/Sources/SportUI"))
++            os.makedirs(os.path.join(root, "PigKit/Sources/GuideUI"))
++            with open(os.path.join(root, "PigKit/Sources/SportUI/Card.swift"), "w") as f:
++                f.write("struct Card {}\n" * 30)
++            run_git("init", "-q")
++            run_git("add", "-A")
++            run_git("commit", "-qm", "a")
++            run_git("mv", "PigKit/Sources/SportUI/Card.swift", "PigKit/Sources/GuideUI/Card.swift")
++            run_git("commit", "-qm", "b")
++            saved, ti.ROOT = ti.ROOT, root
++            try:
++                self.assertEqual(ti.changed_files("HEAD~1", False, name=ti.area_name(TABLE)), ["PigTV/@GuideUI.swift", "PigTV/@SportUI.swift"])
++            finally:
++                ti.ROOT = saved
++
++
+ if __name__ == "__main__":
+     unittest.main()
+-- 
+2.43.0
+
