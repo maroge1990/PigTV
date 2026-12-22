@@ -62,3 +62,14 @@ selector (which screens cross), not treated as "run everything above".
 Seams: PageWords, RecordingSides, PigLogoContrast, LinkGate, ChannelArtwork->GuidePerf, SportFollowSettingsModel and RecordingDownloads ->
 AppPresenter, RecordingRuleOwner, SportHomeRules <-> RecordedRules, SportCardRules->SportHoldMenu, AppModel->LibraryView, AppPopUp->SportGamePress,
 AppModel/BrowseModel -> GuideFixtures, BrowseModel->GuidePerf. The pop-up hosts and page presenting move to the app target.
+
+## Result of layout.py and the replay (22 Dec, 04:00Z)
+- 14 areas, no reference points upward, 5 small seams (0400). The move (0401) loses no line: the multiset of source lines
+  before and after differs only by added imports, #if and blank lines. Source scans read a split file as one: over every
+  test that reads a split file, no literal is missing or miscounted, and 4 differ only in order (to confirm in the unit run).
+- replay.py, the last 160 app commits up to 62f13bd (area found from the changed lines' enclosing type, so approximate):
+  85 (53 %) stay inside areas and would run a median 25 of 65 screen suites (own area + 4 crossing journeys); 75 touch the
+  shared parts (PigState 38 alone, PigBase 22 alone, both 10) and run everything. A push of many commits runs the union.
+- So: a build scoped to one area gains most; mixed fix builds gain little until PigState (BrowseModel) is split by area.
+  That is the first follow-up after the split, before the rebuilds.
+- The coverage map can't do this narrowing: every suite covers files of nearly every area, because the app starts whole.
