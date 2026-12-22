@@ -1,4 +1,4 @@
-From 1cb92a9bbfc7a5e899b7a5896b35790d6d30a39b Mon Sep 17 00:00:00 2001
+From 86942aac57d7e5a378e40d2bf6faa740538a4610 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:42:23 +0000
 Subject: [PATCH] tools: a lighter level for a fix-only TestFlight
@@ -1302,7 +1302,7 @@ index 35ff59fa..df60618f 100644
      u.add_argument("--platform", required=True, choices=PLATFORMS)
      u.set_defaults(fn=cmd_suites)
 diff --git a/Tools/test.sh b/Tools/test.sh
-index dd0cf629..8faf702f 100755
+index 8db10c39..156d2e33 100755
 --- a/Tools/test.sh
 +++ b/Tools/test.sh
 @@ -24,6 +24,9 @@
@@ -1387,15 +1387,15 @@ index dd0cf629..8faf702f 100755
          xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan "$PLAN" -destination "$D" build-for-testing || return 1
          listed "changed-$P" "$ON" "$SOURCES" "$TARGETS" -testPlan "$PLAN" -destination "$D" "$@" || return 1
      fi
-@@ -269,7 +286,7 @@ changed_ui() {
-         -resultBundlePath "build/changed-$P.xcresult" test "$@" || RC=$?
-     RES="$(impact_results "$P" "build/changed-$P.xcresult" "$RC")"
+@@ -271,7 +288,7 @@ changed_ui() {
      printf '%s\n' "$RES"
--    if [ "$TIER" = release ]; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" || RC=1; fi
-+    if strict; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" "$SMOKE" || RC=1; fi
      # how long each screen test took, one TIME line each (a report only, never a reason to fail)
      /usr/bin/python3 Tools/test-times.py "$P" "build/changed-$P.xcresult" 2>/dev/null | grep "^TIME" || true
+-    if [ "$TIER" = release ]; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" || RC=1; fi
++    if strict; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" "$SMOKE" || RC=1; fi
      xcrun simctl shutdown all >/dev/null 2>&1 || true
+     if [ "$SEL" != "*" ] && [ "$RC" = 0 ]; then
+         for s in $SEL; do
 @@ -297,7 +314,7 @@ review_media() {
  # A release run that can no longer pass stops here: the long parts are still to come, and all of it has to run again.
  # Not used between the devices' parts: once those have begun, the run goes on so that one run shows every failure.

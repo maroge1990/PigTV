@@ -1,6 +1,6 @@
-From 5ea3863d8183b314a31eaeea5fb60acdb251e16c Mon Sep 17 00:00:00 2001
+From 79ec94e2396699d787f789abd51456b2ceaa96e4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Tue, 22 Dec 2026 20:22:10 +0000
+Date: Tue, 22 Dec 2026 22:52:32 +0000
 Subject: [PATCH 03/11] test: pages checked inside the app, without launching
  it
 
@@ -16,13 +16,13 @@ Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
  PigTVTests/RecordPageJourneyRulesTests.swift | 182 ++++++++
  PigTVTests/RecordingsJourneyRulesTests.swift | 324 +++++++++++++
  PigTVTests/SettingsJourneyRulesTests.swift   | 310 +++++++++++++
- PigTVTests/ShellJourneyRulesTests.swift      |  88 ++++
+ PigTVTests/ShellJourneyRulesTests.swift      |  87 ++++
  PigTVTests/SportHomeJourneyRulesTests.swift  | 210 +++++++++
  PigTVTests/SportPagesJourneyRulesTests.swift | 451 +++++++++++++++++++
- PigTVTests/Support/HostedScreen.swift        | 188 ++++++++
+ PigTVTests/Support/HostedScreen.swift        | 214 +++++++++
  PigTVTests/TouchJourneyRulesTests.swift      | 272 +++++++++++
  PigTVTests/TouchPagesJourneyRulesTests.swift | 378 ++++++++++++++++
- 11 files changed, 2565 insertions(+)
+ 11 files changed, 2590 insertions(+)
  create mode 100644 PigTVTests/CrossAreaJourneyRulesTests.swift
  create mode 100644 PigTVTests/GuideJourneyRulesTests.swift
  create mode 100644 PigTVTests/RecordPageJourneyRulesTests.swift
@@ -729,7 +729,7 @@ index 00000000..23c59ee1
 +#endif
 diff --git a/PigTVTests/SettingsJourneyRulesTests.swift b/PigTVTests/SettingsJourneyRulesTests.swift
 new file mode 100644
-index 00000000..4911ca4b
+index 00000000..d8926765
 --- /dev/null
 +++ b/PigTVTests/SettingsJourneyRulesTests.swift
 @@ -0,0 +1,310 @@
@@ -1028,7 +1028,7 @@ index 00000000..4911ca4b
 +    func testAddFavouriteOpensItsSearch() async throws {
 +        let screen = try await open(.sport)
 +        try await press(screen, "settings.sport.favourite.add")
-+        try await screen.find("settings.addFavourite.search")
++        try await screen.find(field: "settings.addFavourite.search", "Search")
 +        XCTAssertEqual(screen.element("settings.addFavourite.title")?.label, "Add favourite")
 +    }
 +
@@ -1039,16 +1039,16 @@ index 00000000..4911ca4b
 +        try await screen.find("settings.chooseSport.Football", "the sport choice did not open")
 +        XCTAssertTrue(screen.exists("settings.chooseSport.Cricket"))
 +        try await press(screen, "settings.chooseSport.Football")
-+        try await screen.find("settings.sport.search.field", "Football's name picker did not open")
++        try await screen.find(field: "settings.sport.search.field", "Search teams", "Football's name picker did not open")
 +    }
 +}
 +#endif
 diff --git a/PigTVTests/ShellJourneyRulesTests.swift b/PigTVTests/ShellJourneyRulesTests.swift
 new file mode 100644
-index 00000000..213f3623
+index 00000000..26945100
 --- /dev/null
 +++ b/PigTVTests/ShellJourneyRulesTests.swift
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,87 @@
 +import SwiftUI
 +import XCTest
 +@testable import PigBase
@@ -1090,9 +1090,9 @@ index 00000000..213f3623
 +        let pair = try await screen.find("signin.pair"), password = try await screen.find("signin.password")
 +        XCTAssertEqual(pair.frame.midY, password.frame.midY, accuracy: 20, "side by side (the focused one is lifted)")
 +        XCTAssertLessThan(pair.frame.maxX, password.frame.minX, "Pair with browser first")
-+        XCTAssertFalse(screen.exists("signin.address"), "the server is step 1, already done")
++        XCTAssertNil(screen.field("signin.address", "Server address"), "the server is step 1, already done")
 +        try await press(screen, "signin.server.change")
-+        try await screen.find("signin.address")
++        try await screen.find(field: "signin.address", "Server address")
 +        XCTAssertTrue(screen.exists("signin.continue"))
 +        try await screen.until("the tiles stay") { !screen.exists("signin.pair") }
 +    }
@@ -1101,17 +1101,16 @@ index 00000000..213f3623
 +    func testUsernameAndPasswordOpensItsFields() async throws {
 +        let screen = try signIn()
 +        try await press(screen, "signin.password")
-+        try await screen.find("signin.username")
-+        XCTAssertTrue(screen.exists("signin.passwordField"))
-+        for field in ["signin.username", "signin.passwordField"] { // the field style is another area's
-+            XCTAssertEqual(screen.element(field)?.isEnabled, true, "\(field) takes no typing")
-+        }
++        let username = try await screen.find(field: "signin.username", "Username")
++        let password = try await screen.find(field: "signin.passwordField", "Password")
++        XCTAssertTrue(username.isEnabled, "Username takes no typing") // the field style is another area's
++        XCTAssertTrue(password.isEnabled, "Password takes no typing")
 +    }
 +
 +    /// SignInUITests.testADifferentServerStartsAtTheServer.
 +    func testADifferentServerStartsAtTheServer() async throws {
 +        let screen = try signIn(atServer: true)
-+        try await screen.find("signin.address")
++        try await screen.find(field: "signin.address", "Server address")
 +        XCTAssertTrue(screen.exists("signin.continue"))
 +        XCTAssertFalse(screen.exists("signin.pair"))
 +    }
@@ -1133,7 +1132,7 @@ index 00000000..213f3623
 +        try await screen.until("the countdown never moved") { (seconds() ?? first) < first }
 +        XCTAssertTrue(screen.exists("offline.tryNow"))
 +        try await press(screen, "offline.otherServer")
-+        try await screen.find("signin.address", "Sign in should open at the server")
++        try await screen.find(field: "signin.address", "Server address", "Sign in should open at the server")
 +    }
 +}
 +#endif
@@ -1812,10 +1811,10 @@ index 00000000..b57c8c1c
 +}
 diff --git a/PigTVTests/Support/HostedScreen.swift b/PigTVTests/Support/HostedScreen.swift
 new file mode 100644
-index 00000000..004599dc
+index 00000000..85b4bda4
 --- /dev/null
 +++ b/PigTVTests/Support/HostedScreen.swift
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,214 @@
 +import SwiftUI
 +import UIKit
 +import XCTest
@@ -1938,6 +1937,32 @@ index 00000000..004599dc
 +    var words: [String] { elements.map(\.label).filter { !$0.isEmpty } }
 +    /// `text` is somewhere on screen, alone or inside a longer label.
 +    func says(_ text: String) -> Bool { words.contains { $0.contains(text) } }
++
++    /// A text field, by its identifier, or by its prompt or spoken label: tvOS 27.0 gives a test inside the app a text
++    /// field without its identifier (later versions, and UI automation on every version, give it).
++    struct Field { let isEnabled: Bool }
++    func field(_ identifier: String, _ prompt: String) -> Field? {
++        if let named = element(identifier) { return Field(isEnabled: named.isEnabled) }
++        var views: [UIView] = [window]
++        while let view = views.popLast() {
++            if view.isHidden || view.alpha < 0.01 { continue }
++            if let text = view as? UITextField,
++               [text.placeholder, text.attributedPlaceholder?.string, text.accessibilityLabel].contains(prompt) {
++                return Field(isEnabled: text.isEnabled)
++            }
++            views += view.subviews
++        }
++        return elements.first { !$0.isButton && $0.label == prompt }.map { Field(isEnabled: $0.isEnabled) }
++    }
++
++    @discardableResult
++    func find(field identifier: String, _ prompt: String, _ what: String = "", file: StaticString = #filePath,
++              line: UInt = #line) async throws -> Field {
++        try await until("\(what.isEmpty ? "no field" : what) (\(identifier), “\(prompt)”)", file: file, line: line) {
++            field(identifier, prompt) != nil
++        }
++        return try XCTUnwrap(field(identifier, prompt), file: file, line: line)
++    }
 +
 +    func button(_ label: String) -> Element? { elements.first { $0.isButton && $0.label == label } }
 +

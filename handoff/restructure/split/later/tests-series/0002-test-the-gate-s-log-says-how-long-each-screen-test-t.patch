@@ -1,6 +1,6 @@
-From d4ca7725f09108a075fb2db7b07593f055467fd9 Mon Sep 17 00:00:00 2001
+From e0c3ec333dd350c21dca5f34d1053197d1da3bb2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Tue, 22 Dec 2026 20:22:10 +0000
+Date: Tue, 22 Dec 2026 22:52:32 +0000
 Subject: [PATCH 02/11] test: the gate's log says how long each screen test
  took
 
@@ -54,18 +54,18 @@ index 00000000..0e627751
 +for top in json.loads(raw).get("testNodes", []):
 +    walk(top, None)
 diff --git a/Tools/test.sh b/Tools/test.sh
-index b4acbd41..dd0cf629 100755
+index b4acbd41..8db10c39 100755
 --- a/Tools/test.sh
 +++ b/Tools/test.sh
-@@ -270,6 +270,8 @@ changed_ui() {
+@@ -269,6 +269,8 @@ changed_ui() {
+         -resultBundlePath "build/changed-$P.xcresult" test "$@" || RC=$?
      RES="$(impact_results "$P" "build/changed-$P.xcresult" "$RC")"
      printf '%s\n' "$RES"
-     if [ "$TIER" = release ]; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" || RC=1; fi
 +    # how long each screen test took, one TIME line each (a report only, never a reason to fail)
 +    /usr/bin/python3 Tools/test-times.py "$P" "build/changed-$P.xcresult" 2>/dev/null | grep "^TIME" || true
+     if [ "$TIER" = release ]; then proven "changed-$P" "$ON" "$SOURCES" "$TARGETS" || RC=1; fi
      xcrun simctl shutdown all >/dev/null 2>&1 || true
      if [ "$SEL" != "*" ] && [ "$RC" = 0 ]; then
-         for s in $SEL; do
 -- 
 2.43.0
 
