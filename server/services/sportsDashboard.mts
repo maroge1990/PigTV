@@ -18,6 +18,8 @@ import * as sportPagePrefs from './sportPagePrefs.mts';
 import * as logoCache from './logoCache.mts';
 import * as sqlite from '../db/sqlite.mts';
 import * as sportsDashboardResponse from './sportsDashboardResponse.mts';
+import * as fixtureWatch from './fixtureWatch.mts';
+import * as seasonStore from './seasonStore.mts';
 import type { Db } from '../db/types.mts';
 import type { Coverage, DashboardSource, FeedGame, GameMeta, Observation, Progress, SourceGame, Store } from './sportsDashboardStore.mts';
 
@@ -76,6 +78,10 @@ export interface CollectorOptions {
     feedGames?: (league: string, o: { now: number }) => Promise<Raw>; recordFeed?: typeof fixtures.recordFeed;
     busy?: () => unknown; every?: (fn: () => void, ms: number) => Raw; windowDemand?: () => unknown;
     onCoverage?: (league: string) => void;
+    /** #458: read whole seasons too (seasonStore.mts; the server's own collector). */
+    season?: boolean;
+    /** #458: after each pass, every league wanted and when its days ahead were last read (null: no answer held). */
+    onReads?: (reads: Map<string, number | null>, now: number) => unknown;
 }
 export interface Collector { refresh(): Promise<void>; start(): void; liveGames(): boolean; stop(): void }
 export interface Cadence { everySec: number | null; why: string }
@@ -93,12 +99,12 @@ export interface JoinGame {
 /** The same as a caller may hold it: a game of no known league joins nothing. */
 export type JoinCandidate = Omit<JoinGame, 'league'> & { league: string | null };
 /** A game readied for the guide join (the lazily read fields are kept for the next airing tried). */
-interface Prepared {
+export interface Prepared {
     game: JoinGame; sides: Set<string>[]; title: Title | null; session: Title['session'];
     names?: LeagueNames; pairSquad?: string; aliasSides?: Side[][]; squad?: string;
 }
 /** A guide event readied for the same. */
-interface ParsedEvent {
+export interface ParsedEvent {
     event: GuideEvent; pair: Matchup | null; pairs: Matchup[]; title: Title | null; format: string | undefined; texts?: string[];
 }
 // #196: motorsport follows riders and drivers, who race in every session; F1 and MotoGP cards are sessions (joined by
@@ -210,6 +216,11 @@ const titlesJoin = (league: string, game: Title, event: Title) => classify.place
 function placeJoinTitles(league: string, gameTitle: unknown, eventTitle: unknown) {
     return titlesJoin(league, sessionTitle(league, String(gameTitle || '')), sessionTitle(league, String(eventTitle || '')));
 }
+/** A cricket listing that names a format the match is not. */
+function otherFormat({ game }: Prepared, { format }: ParsedEvent): boolean {
+    if (!format || !game.format) return false;
+    return (({ t20i: 't20', 'first class': 'first-class', 'list a': 'list-a' } as Record<string, string>)[format] || format) !== game.format;
+}
 function sameGame(prepared: Prepared, parsed: ParsedEvent): boolean {
     const { game } = prepared, { event } = parsed;
     if ((event.kind && event.kind !== 'event') || game.league !== event.league) return false;
@@ -219,10 +230,7 @@ function sameGame(prepared: Prepared, parsed: ParsedEvent): boolean {
         const limit = game.start + maximum * H;
         const end = limit; // Cricket endDate is an envelope in the captures, not trusted match duration.
         if (event.end <= game.start || event.start >= end) return false;
-        if (parsed.format && game.format) {
-            const format = ({ t20i: 't20', 'first class': 'first-class', 'list a': 'list-a' } as Record<string, string>)[parsed.format] || parsed.format;
-            if (format !== game.format) return false;
-        }
+        if (otherFormat(prepared, parsed)) return false;
     } else if (WEEKENDS.has(game.league)) {
         // #196: a Supercars card is the whole event weekend (no session times are published): an airing inside it joins
         // when it names the event's track or town (0403, Codex round 1: never another round's replay, nor a bare title).
@@ -400,22 +408,32 @@ function withNicknames<G extends { league: string | null; competitors: { name?: 
 }
 // a day label closing a cricket title ("South Africa v Australia, Day 5") would be read as part of the second team's name
 const DAY_LABEL_RE = /,?\s+day\s+\d+(?:,?\s+session\s+\d+)?\s*$/i;
+const bareDay = (title: unknown) => String(title || '').replace(DAY_LABEL_RE, '');
+/** A cricket listing without its day label; any other as it is. */
+const withoutDay = <E extends GuideEvent>(e: E): E => (!isCricket(e.league) ? e : { ...e, title: bareDay(e.title), aliases: (e.aliases || []).map(bareDay) });
 /** matchBroadcasts as the pages join (never a recording rule): cricket's nicknames and day labels; `events` come back as given. */
 function matchForPages<E extends GuideEvent>(games: JoinCandidate[], events: E[], represented?: Set<string>, unresolved?: Set<string>, endedAt?: Map<string, number | null>, known?: JoinCandidate[]): Map<string, E[]> {
-    const bare = (title: string) => title.replace(DAY_LABEL_RE, '');
     const given = new Map<E, E>();
     const read = events.map(e => {
-        const copy = !isCricket(e.league) ? e : { ...e, title: bare(String(e.title || '')), aliases: (e.aliases || []).map(t => bare(String(t))) };
+        const copy = withoutDay(e);
         given.set(copy, e);
         return copy;
     });
     const found = matchBroadcasts(withNicknames(games), read, represented, unresolved, endedAt, known && withNicknames(known));
     return new Map([...found].map(([id, on]) => [id, on.map(e => given.get(e)!)]));
 }
+/** Whether every game is between the same two sides, by their full names. */
+const sameSides = (games: JoinGame[]): boolean => new Set(games.map(g => (g.competitors || []).map(c => classify.normText(c.name || '')).sort().join('|'))).size === 1;
 // `known` (Codex review of #296, high): more games whose teams the nickname join must see, the league's whole catalogue
 // where `games` is a part of it (a team rule's own games, a recording's nearby ones): a name another team shares, or a
 // title that also names another game's teams, must not join just because that game was left out.
-function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E[], represented = new Set<string>(), unresolved = new Set<string>(), endedAt = new Map<string, number | null>(), known: JoinCandidate[] = []): Map<string, E[]> {
+function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E[], represented?: Set<string>, unresolved?: Set<string>, endedAt?: Map<string, number | null>, known?: JoinCandidate[]): Map<string, E[]> {
+    const join = guideJoin<E>(games, represented, unresolved, endedAt, known);
+    for (const event of events) join.take(event);
+    return join.found;
+}
+/** The join itself, taking one guide event at a time: fixtureListings.mts feeds it in slices. */
+function guideJoin<E extends GuideEvent>(games: JoinCandidate[], represented = new Set<string>(), unresolved = new Set<string>(), endedAt = new Map<string, number | null>(), known: JoinCandidate[] = []) {
     const found = new Map(games.map(g => [g.id, [] as E[]])), byLeague = new Map<string, Prepared[]>();
     for (const game of games as JoinGame[]) {
         if (!byLeague.has(game.league)) byLeague.set(game.league, []);
@@ -425,9 +443,8 @@ function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E
         const names = leagueNames([...prepared.map(p => p.game), ...(Array.isArray(known) ? known.filter(g => g?.league === league) as JoinGame[] : [])]);
         for (const p of prepared) p.names = names;
     }
-    for (const event of events) {
-        if (event.kind && event.kind !== 'event') continue;
-        const parsed = prepareEvent(event);
+    const take = (event: E, parsed = prepareEvent(event)): void => {
+        if (event.kind && event.kind !== 'event') return;
         const candidates = (byLeague.get(event.league) || []).filter(g => sameGame(g, parsed));
         // Mark even ambiguous/terminal candidates as represented. A fallback must not bypass
         // conservative joins or revive a final after its delayed retention expires.
@@ -443,6 +460,10 @@ function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E
             candidates.sort((a, b) => Math.abs(a.game.start - event.start) - Math.abs(b.game.start - event.start));
             const first = Math.abs(candidates[0]!.game.start - event.start), second = Math.abs(candidates[1]!.game.start - event.start);
             if (second - first >= H) candidates.splice(1);
+            // #458: ESPN lists some matches under two series (two ids, the same sides and start): one match, not two to tell
+            // apart. The same two sides never start two matches within an hour; the lower id is the one, every time.
+            else if (Math.abs(candidates[0]!.game.start - candidates[candidates.length - 1]!.game.start) < H && sameSides(candidates.map(c => c.game)))
+                candidates.sort((a, b) => (a.game.id < b.game.id ? -1 : 1)).splice(1);
         }
         // A later programme can be a new same-team game missing from the partial catalog.
         // Use only eligible delayed completion, never latest/raw completion or endDate. Without an
@@ -450,12 +471,12 @@ function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E
         if (candidates.length && candidates.every(g => endedAt.has(g.game.id) &&
             (endedAt.get(g.game.id)===null ? event.start>g.game.start : event.start>=endedAt.get(g.game.id)!))) {
             unresolved.add(event.id);
-            continue;
+            return;
         }
         if (candidates.length) represented.add(event.id);
         if (candidates.length === 1) found.get(candidates[0]!.game.id)!.push(event);
-    }
-    return found;
+    };
+    return { found, take, byLeague };
 }
 // #191 (0386): `ongoing` (the card's projected status is live, break or suspended) applies the overrun rule
 // (sportOverrun.mts): a channel whose airing of the game has ended within OVERRUN_MAX is projected as still airing,
@@ -820,7 +841,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
     followed=()=>sportPagePrefs.allTeams(),roster=league=>fixtures.teamsOf(league),
     feedGames=(league,o)=>feeds.games(league,{...o,registerImage:logoCache.registerLogo}),recordFeed=fixtures.recordFeed,
     busy=()=>demand(clock())!==null,every=(fn,ms)=>setInterval(fn,ms),windowDemand=()=>sportDemand.loopDemand(clock())!==null,
-    onCoverage=()=>{}}: CollectorOptions={} as CollectorOptions): Collector {
+    onCoverage=()=>{},onReads=()=>{},season=false}: CollectorOptions={} as CollectorOptions): Collector {
     /** A feed answer held: its JSON, when it came and (#272) the games it lists, per league and source. */
     interface Held { json: Raw; observedAt: number; ids?: Map<string, string[]> }
     interface Entry { data: Held | null; attemptAt: number; nextAt: number; failures: number }
@@ -1059,6 +1080,25 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
                 }
             }
         }
+        // #458: with a request to spare, one answer of the season store a pass (each about once a day; seasonStore.mts). Not
+        // kept in the cache: it is megabytes, and stored at once.
+        async function readSeason() {
+            if (!season || stopped || remaining <= 0 || clock() >= deadline || requestPolicy.blocked(clock())) return;
+            const sources = new Map(jobs.filter(j => j.date !== 'current' && !individual.has(j.league)).map(j => [`${j.league}|${j.source}`, [j.league, j.source] as [string, string]]));
+            const part = seasonStore.nextPart([...sources.values()], clock());
+            if (!part) return;
+            seasonStore.prune(wanted, clock());
+            remaining--;
+            let json: Raw;
+            try {
+                json = await fetchJson(`${espn.BASE}${part.source}/scoreboard?dates=${part.dates}&limit=1000`, { signal: controller.signal, maxBytes: seasonStore.MAX_BYTES,
+                    onParsed: (bytes: number, ms: number) => cost.parsed(counting, bytes, ms) });
+            } catch (error: Raw) {
+                if (!error?.hostBackoffRecorded) requestPolicy.observe(error?.status, error?.retryAfter, clock());
+                return;
+            }
+            if (!stopped && Array.isArray(json?.events)) seasonStore.save(part, json, espn.normalize(json, part.league, part.source), clock());
+        }
         /**
          * #272 (D-1): for each team league and International cricket group whose whole window is answered (every day of every
          * path or series; for a group, whole series lists too), the span it covers, its oldest answer's time and the games
@@ -1137,6 +1177,15 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
         await lookAhead();
         // #223: a followed team with nothing ahead: its own next game, from its schedule
         await teamsAhead();
+        // #458: when each league's days ahead were last answered; a cricket group's by the daily series lists
+        const reads = new Map<string, number | null>([...wanted].map(league => [league, null]));
+        const readOf = (league: string, urls: string[]) => {
+            const at = Math.max(...urls.map(url => cache.get(url)?.data?.observedAt ?? -Infinity));
+            if (Number.isFinite(at)) reads.set(league, at);
+        };
+        for (const league of wanted) readOf(league, CRICKET_GROUPS.includes(league) || league === OTHER_CRICKET
+            ? days.slice(1).map(date => `${espn.BASE}cricket/scorepanel?dates=${date}`)
+            : jobs.filter(j => j.league === league && (j.date === 'current' || j.date > days[0]!)).map(j => j.url));
         // #196 (D-41): the leagues ESPN does not cover, from their own feeds (sportFeeds.mts keeps each answer a while).
         for (const league of wanted) {
             if (!feeds.has(league) || stopped) continue;
@@ -1146,6 +1195,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
                 try { recordFeed!(league, answer, clock()); } catch { /* status is best-effort */ }
             }
             if (!answer.ok) continue;
+            reads.set(league, answer.observedAt);
             for (const game of answer.games) candidates.set(game.id, { game, priority: 0, observedAt: answer.observedAt });
         }
         if (!stopped) {
@@ -1165,6 +1215,8 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
             counting.tickMs = performance.now() - started;
             cost.record(counting);
         }
+        if (!stopped) try { Promise.resolve(onReads(reads, clock())).catch(() => {}); } catch { /* best-effort */ }
+        try { await readSeason(); } catch (err) { console.warn('[Sports] a season answer was not stored:', (err as Error).message); }
         for (const [key,value] of cache) if (value.nextAt < clock() - H) cache.delete(key);
     }
     return {
@@ -1196,7 +1248,7 @@ function store(): Store {
 }
 // #272 (D-1): a league's first whole window after start runs the 30-minute pass soon, for a roster only its scoreboards
 // give (cricket; sportsFixtures.refreshRoster), rather than up to 30 minutes later.
-function start(options: Partial<CollectorOptions> = {}): void { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),...options});runtime.start();} } // options: tests only
+function start(options: Partial<CollectorOptions> = {}): void { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),onReads:fixtureWatch.note,season:true,...options});runtime.start();} } // options: tests only
 function stop(): void {runtime?.stop();runtime=null;sportsDashboardResponse.close();}
 export const response: (options: Parameters<typeof sportsDashboardResponse.response>[0]) => Promise<Raw> = options => sportsDashboardResponse.response(options);
 /** What a test replaces (a module's own exports cannot be replaced): the exported names call through it. */
@@ -1205,5 +1257,5 @@ const buildDashboardExport = (...args: Parameters<typeof buildDashboard>) => stu
 const collectorEnabledExport = (...args: Parameters<typeof collectorEnabled>) => stubs.collectorEnabled(...args);
 export {
     teamKey, progressFor, playersFor, followMatchesFor, BREAK_POLL, collectorEnabledExport as collectorEnabled, localDay, timezone,
-    matchBroadcasts, matchForPages, withNicknames, placeJoinTitles, buildDashboardExport as buildDashboard, createCollector, store, onOff, start, stop, noteLook, cadence
+    matchBroadcasts, matchForPages, guideJoin, prepareEvent, prepareGame, sameGame, otherFormat, gameSquad, pairSquad, withoutDay, withNicknames, placeJoinTitles, buildDashboardExport as buildDashboard, createCollector, store, onOff, start, stop, noteLook, cadence
 };

@@ -289,6 +289,17 @@ establish an accurate live countdown. No new live-timing service is needed for t
 **Readiness:** sufficient evidence to scope an initial feature-gated server data build, with sport/field-level unavailable
 states; no claim of production readiness. **Mark has now authorized build; 0309 implements the server foundation only.**
 
+### Whole seasons (`seasonStore.mts`, #458)
+
+The collector also keeps every game still to come of each ESPN competition in use, in tables of their own
+(`sport_season_games`, `sport_season_reads`): one answer a pass, each about once a day, by calendar year (NBA, MLB and NHL
+by month: a year passes ESPN's 1,000 events). Only recording rules read it (`withSeason`): of a game both hold, the one
+read last counts, and a game the 72-hour reads have since not found on its day is left out. A time not settled is never
+booked from: ESPN's own flag, a side "TBD"/"TBC", or a whole round on one day at three times or fewer (AFL's unscheduled
+rounds, which ESPN does not flag). Not in it: competitions with their own feed, tennis, golf, UFC, IndyCar and NASCAR; an
+international cricket series joins once the daily series list names it (about three days before it starts).
+`fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for two days, and one when it is.
+
 ## Live now dashboard (C-O)
 
 Retired in 1161: the opt-in route (`GET /api/sports/dashboard`) is gone and `sportsDashboard` is always false. The
@@ -340,7 +351,10 @@ per-account revision settings and revalidated actions. Required Apple gates/revi
    match's own league, so a women's match never takes the men's programme, and keeps only the airings of the day it shows (the join takes a Test's every day). F1 has no two sides, so its page
    matches by session name and airing time, and refuses a title naming another Grand Prix's place (`sportsClassify.f1OtherPlace`: a place list and the season's
    calendar). The pages' guide joins (`sportsDashboard.matchForPages`: front, C-I overrun, the sport pages) add cricket
-   sides' nicknames and drop a title's closing "Day 5"; a recording rule's join does neither.
+   sides' nicknames and drop a title's closing "Day 5"; a team's or one game's recording rule does neither.
+   "Record every game", Search and the Guide's live marks must not lose a game to its wording, so there a game that join
+   leaves without a listing takes a likely one (`fixtureListings.mts`, whose header has the cases): both sides within 8
+   hours, one side on air at the start with the other in words no team is known by, or no sides named (with several games then it is taken as a listing, linked to none). It works in slices, once for all rules of a pass.
 3. Allow one game to join many broadcasts and one long cricket broadcast to cover appropriate daily sessions;
    deduplicate guide-backed and catalog-backed cards without merging unrelated doubleheaders/legs/sessions. Changes
    to guide matching must preserve existing classification tests and future league/team view behavior.
