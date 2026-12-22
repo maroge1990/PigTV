@@ -954,7 +954,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
             const key = `${league}|${source}`;
             if (told.get(held)?.has(key)) return;
             telling.push([held, key]);
-            const espnOwn = !individual.has(league), open = espnOwn ? espn.openIds(json, league, source) : new Set<string>(), read = new Set(games.map(g => g.id));
+            const espnOwn = !individual.has(league), open = espnOwn ? espn.openIds(json, league, source) : individual.openIds(json, league, source), read = new Set(games.map(g => g.id));
             for (const g of games) facts.push(officialGames.cardFact(g, held.asked, open.has(g.id), now));
             if (espnOwn) for (const [id, state] of espn.offIds(json, league, source)) if (!read.has(id)) facts.push({ id, league, asked: held.asked, state });
         };

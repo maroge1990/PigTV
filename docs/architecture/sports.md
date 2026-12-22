@@ -81,7 +81,8 @@ beats a nearer loose match, 0334): live when the airing starts at/near the fixtu
 worded with the real kickoff (`ESPN: the game started Sat 1:30 pm; this airing is 19 h later`); not matched, but both teams
 are known to the league and no such fixture exists: replay (`ESPN has no such game at this time`), unless the guide flags
 the airing live (an absence never outweighs an explicit flag, 0333); anything else (unknown
-teams, league not covered, no fixture data, ESPN down) falls through to (a)-(d) unchanged. A multi-day cricket Test (league
+teams, league not covered, no fixture data, ESPN down) falls through to (a)-(d); there an unflagged airing 20 h or more after the last is the next day of play in cricket that
+runs over days (International, Sheffield Shield; no one-day format in the title), so "Cricket: Surrey v Essex" is an event every day (#533). A multi-day cricket Test (league
 `Cricket` only - IPL/BBL are always a single day) is live on day one and later days when an airing overlaps the daily
 playing window: inferred first ball minus 30 minutes' pre-play grace until 8 hours after first ball (0296). A guide live
 flag during the fixture span also qualifies. Lunch, tea and delayed-start blocks stay live; wholly overnight blocks
@@ -313,10 +314,10 @@ recorder's start, Search, the Guide's live marks and which listing is a replay (
   comes or is looked at first. What an answer cannot say (no date, a state not readable) leaves the row's own.
 - A game played or over is "scheduled" again only with a new date. A game is its ESPN id: two ids are never merged.
 - A time not settled moves and cancels nothing, and is not booked from: a match of two known sides within 72 hours only takes a
-  listing that names both, once the other games have theirs. Not settled: ESPN's own flag, a side "TBD"/"TBC", or a whole round on one day at three times
+  listing that names both, once the other games have theirs. Not settled: ESPN's own flag, a side "TBD"/"TBC", a race or fight night at midnight US Eastern (ESPN's "no hour yet": `sportIndividual.noHour`), or a whole round on one day at three times
   or fewer (AFL's unscheduled rounds, which ESPN does not flag; only a season's answer shows it), or a new date over 72 hours
   ahead that only the collector gave (the season's next answer settles it).
-- A game an answer or a team's schedule leaves out stays as it was: rows go by age. So the table says which games there are,
+- A game an answer or a team's schedule leaves out stays as it was: rows go by age, 8 days after the end (at most 30 after the start: a Grand Slam runs over two weeks). So the table says which games there are,
   never that there is no other: whether a listing without a game may be dropped from Search is asked per listing of the collector's
   window alone (`sportsFixtures.covered`). A recording rule never books one, whatever has been read.
 - `take()` is where a change is seen: one in the next 8 days is told to the recording rules once written and gives the event
