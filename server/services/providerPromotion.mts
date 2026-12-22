@@ -206,25 +206,52 @@ function arriving(db: Db = getDb()): number | null {
     return change && !change.expired ? change.toId : null;
 }
 
-/** What is matched for the change: as the links are now, and what they were since it was asked for where the new list has lost the channel. */
-function matched(db: Db, { fromId, toId, promised }: Switch): Pairs {
+/**
+ * What is matched for the change: as the links are now, and what they were since it was asked for where the new list lacks
+ * the channel. An earlier match alone moves nothing onto a channel that is listed (`known` counts it): its id may be another channel's by now.
+ */
+function matched(db: Db, { fromId, toId, promised }: Switch, itemOf: Map<string, string>): { pairs: Pairs; known: number } {
     const { mapping } = plan(fromId, toId, db);
+    let known = mapping.size;
     const settled = new Set([ // hidden (every copy of it), or the match turned down, since
         ...db.prepare<[number], { k: string }>(`SELECT p.stable_id AS k FROM playlist_items p WHERE p.source_id = ? AND p.type = 'live' AND p.stable_id IS NOT NULL GROUP BY p.stable_id HAVING NOT MAX(${LISTED_SQL})`).all(fromId),
         ...db.prepare<[number, number], { k: string }>(`SELECT primary_key AS k FROM channel_links WHERE primary_source_id = ? AND backup_source_id = ? AND status = 'rejected'`).all(fromId, toId)
     ].map(r => r.k));
-    for (const [from, to] of Object.entries(promised)) if (!mapping.has(from) && !settled.has(from)) mapping.set(from, to);
-    return [...mapping.entries()];
+    for (const [from, to] of Object.entries(promised)) {
+        if (mapping.has(from) || settled.has(from)) continue;
+        known++;
+        if (!itemOf.has(to)) mapping.set(from, to);
+    }
+    return { pairs: [...mapping.entries()], known };
 }
 
-/** No change of primary is asked for any more. */
-/** An edit of the providers made here, in `work` (which writes before it returns): what is asked for stands. */
+/** The coming primary has been read as a backup and matched: what is matched now is waited for, whatever its next lists lack. */
+function remember(toId: number, db: Db = getDb()) {
+    const change = pending(db);
+    if (change?.toId !== toId) return;
+    const { mapping } = plan(change.fromId, toId, db);
+    db.prepare('UPDATE provider_switch SET promised = ?').run(JSON.stringify({ ...change.promised, ...Object.fromEntries(mapping) }));
+}
+
+/** Whose channels each provider lists: at another address or login the same channel id may be another channel. */
+const lists = () => new Map(sources.listParsed().map(s => [s.id, JSON.stringify([s.type, s.url, s.username ?? null, s.idOverlayUrl ?? null])]));
+
+/**
+ * An edit of the providers made here, in `work` (which writes before it returns): what is asked for stands. What was
+ * matched on the channels of one that has another list now does not: it is matched again when that is read.
+ */
 function keeping<T>(work: () => T, db: Db = getDb()): T {
-    const change = pending(db), result = work();
+    const change = pending(db), before = lists(), result = work(), after = lists();
+    for (const [id, was] of before) {
+        if (!after.has(id) || after.get(id) === was) continue;
+        dropLeft(db, 'to_source_id = ?', id);
+        if (change && (id === change.fromId || id === change.toId)) db.prepare(`UPDATE provider_switch SET promised = '{}'`).run();
+    }
     if (change) db.prepare('UPDATE provider_switch SET seen = ?').run(lastEdits(db, change.fromId, change.toId));
     return result;
 }
 
+/** No change of primary is asked for any more. */
 function clear(db: Db = getDb()) {
     ensure(db);
     db.prepare('DELETE FROM provider_switch').run();
@@ -536,9 +563,10 @@ function arrived(db: Db, sourceId: number | string) {
     const change = arriving(db) === toId ? pending(db) : null;
     if (!change && currentPrimary(db) !== toId) return null;
     const old = change ? undefined : db.prepare<[number], { fromId: number; mapping: string; own: number }>('SELECT from_source_id AS fromId, mapping, own_record AS own FROM provider_promotions WHERE to_source_id = ?').get(toId);
-    const pairs: Pairs = change ? matched(db, change) : old ? JSON.parse(old.mapping) : [];
-    const isListed = ([, to]: Pairs[number]) => itemOf.has(to);
-    if (pairs.length && !pairs.some(isListed)) return { fromSourceId: (change || old)!.fromId, unmatched: pairs.length };
+    const match = change ? matched(db, change, itemOf) : undefined;
+    const pairs: Pairs = match ? match.pairs : old ? JSON.parse(old.mapping) : [];
+    const isListed = ([, to]: Pairs[number]) => itemOf.has(to), known = match ? match.known : pairs.length;
+    if (known && !pairs.some(isListed)) return { fromSourceId: (change || old)!.fromId, unmatched: known };
     // Its own record (already re-applied by hiddenChannels.after) decides what a former primary shows: moving back
     // restores it exactly. Otherwise the carried channels are shown and every other one is hidden.
     const own = change ? ownRecord(db, toId) : old ? old.own === 1 : true;
@@ -572,4 +600,4 @@ function arrived(db: Db, sourceId: number | string) {
     return { fromSourceId: fromId, switched: !!change, ...moved };
 }
 
-export { plan, preview, ensure, keyOf, currentPrimary, request, clear, pending, keeping, arriving, arrived, forget, followMove, bookingWaits };
+export { plan, preview, ensure, keyOf, currentPrimary, request, clear, pending, keeping, arriving, arrived, remember, forget, followMove, bookingWaits };

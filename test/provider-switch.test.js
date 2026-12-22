@@ -1269,3 +1269,50 @@ test('the change is made in one short step with 20,000 channels', { skip: proces
     if (process.env.SHOW) process.stderr.write(`change ${change} mirror ${mirror} list ${list}\n`);
     assert.ok(change < 1000 && mirror < 100 && list < 500, `change ${Math.round(change)} ms, guide matches ${Math.round(mirror)} ms, their list ${Math.round(list)} ms`);
 });
+
+test('a match made when the new provider is read again is waited for when its list then fails', async () => {
+    const { primary, backup } = await lineup([]);
+    const placeholder = list(entry(9900, 'Placeholder', 'Other'), entry(9901, 'Another', 'Other'), entry(9902, 'A third', 'Other'));
+    const real = playlists['/b.m3u'], links = sync._links;
+    await stopped(() => putFirst(backup));
+    let reads = 0;
+    playlists['/b.m3u'] = () => (++reads === 1 ? real() : placeholder());
+    const relink = async () => { sqlite.getDb().prepare('DELETE FROM channel_links').run(); if (reads === 1) link(primary.id, 's100', backup.id, '9100'); };
+    sync._links = () => ({ ...links.call(sync), relinkAll: relink, relinkSource: relink });
+    sqlite.getDb().prepare('DELETE FROM backup_channels').run(); // never read
+    try {
+        await sync.syncSource(backup.id); // matched, then a placeholder where its channels were
+        assert.deepEqual([promotion.currentPrimary(), waiting()], [primary.id, [primary.id, backup.id]]);
+        await sync.syncSource(backup.id); // the placeholder both times: nothing is matched in it
+        assert.deepEqual([promotion.currentPrimary(), stars(primary.id), onScreen(primary.id).length], [primary.id, ['s100'], 3]);
+        assert.match(q(`SELECT error FROM sync_status WHERE source_id = ? AND type = 'all'`, backup.id)[0].error, /None of the 1 channels matched/);
+        playlists['/b.m3u'] = real; reads = 1;
+        await stopped(() => sync.syncSource(backup.id));
+        assert.deepEqual([promotion.currentPrimary(), stars(backup.id)], [backup.id, ['s9100']]);
+    } finally { playlists['/b.m3u'] = real; sync._links = links; }
+});
+
+test('an earlier match moves nothing onto a channel that has its id now', async () => {
+    const { primary, backup } = await lineup([['s100', '9100'], ['s101', '9101']]);
+    playlists['/moved.m3u'] = list(entry(9100, 'Somebody else', 'Intl'), entry(9101, 'Second', 'Intl'));
+    const gone = (key) => sqlite.getDb().prepare('DELETE FROM channel_links WHERE primary_key = ?').run(key);
+    const real = sync.syncSource;
+    try {
+        await stopped(() => putFirst(backup));
+        gone('s100'); // matched when it was asked for, and not since
+        await stopped(() => sync.syncSource(backup.id));
+        assert.deepEqual([promotion.currentPrimary(), stars(primary.id), stars(backup.id)], [backup.id, ['s100'], []], 'the id is listed, the match is not');
+        await clean();
+        // At another address nothing matched before counts, also not what waits after the move.
+        const next = await lineup([['s100', '9100'], ['s101', '9101']]);
+        await stopped(() => putFirst(next.backup));
+        spare = list(entry(9101, 'Second', 'Intl'));
+        await stopped(() => sync.syncSource(next.backup.id));
+        assert.deepEqual([promotion.currentPrimary(), stars(next.primary.id)], [next.backup.id, ['s100']]);
+        sync.syncSource = async () => {};
+        await api('PUT', `/api/sources/${next.backup.id}`, { url: `${providerBase}/moved.m3u` });
+        sync.syncSource = real;
+        await sync.syncSource(next.backup.id);
+        assert.deepEqual([listed(next.backup.id).map(r => r.k), stars(next.primary.id), stars(next.backup.id)], [['s9100', 's9101'], ['s100'], []]);
+    } finally { sync.syncSource = real; delete playlists['/moved.m3u']; }
+});
