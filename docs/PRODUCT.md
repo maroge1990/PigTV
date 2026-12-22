@@ -223,6 +223,8 @@ Problems a user would notice. Technical limits are on each area's page under ARC
 - Segmented recordings (R3) need room in appdata for the longest recording (twice that while someone watches an HEVC one
   from the start). Ad breaks are detected after the recording finishes, from its MP4.
 - Rules (R5) see as far as the guide does (sport 72 h, series 7 days); a series rule is per channel.
+- When the main provider changes, a programme booked on both is one recording only when that is certain: the same title (or game), at nearly
+  the same time, not known as two episodes. Guides that name it differently leave two bookings, and both record.
 - The recordings folder must be on a volume Docker sees live (§1 Deployment). The server checks it at startup and every
   15 min and warns on Status, but it can't fix a Docker mapping.
 - A viewer who chose "Keep watching" blocks a due recording for the whole programme (an unanswered prompt hands over after
