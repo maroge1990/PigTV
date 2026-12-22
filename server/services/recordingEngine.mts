@@ -425,7 +425,7 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
         if (active.has(schedule.id)) throw err;
         leaveFeed(feed);
         console.error(`[Recordings] Recording #${recording.id} could not start its capture (${(err as Error).message}); tried again next tick`);
-        resumeLater(schedule, { recordingId: recording.id, workDir, resumes: 0, why: 'the capture could not start' }, Date.now(), true);
+        resumeLater(schedule, { recordingId: recording.id, workDir, resumes: 0, why: 'the capture could not start', before: route.candidates }, Date.now(), true);
         return false;
     }
     return true;
@@ -543,7 +543,7 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
             if (active.get(schedule.id) === entry) active.delete(schedule.id);
             if (entry.leaveForRestart || active.has(schedule.id) || continuations.has(schedule.id)) return;
             if (entry.stopRequested) endSegmentCapture(schedule.id, recordingId);
-            else resumeLater(schedule, { recordingId, workDir, resumes: resumes + 1, why: 'the capture ended' }, entry.lastGrowthAt ?? entry.spawnedAt);
+            else resumeLater(schedule, { recordingId, workDir, resumes: resumes + 1, why: 'the capture ended', before: entry.route.candidates }, entry.lastGrowthAt ?? entry.spawnedAt);
         });
     });
 
@@ -677,7 +677,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
             schedule, lostAt, starting: false, waitingLogged: false,
             newGap: grew,
             outageSince: grew ? lostAt : (entry.segmented.outageSince ?? lostAt), lastTryAt: entry.spawnedAt ?? now,
-            resume: { recordingId: entry.recordingId, workDir: entry.segmented.workDir, resumes: entry.segmented.resumes + 1, shortRun,
+            resume: { recordingId: entry.recordingId, workDir: entry.segmented.workDir, resumes: entry.segmented.resumes + 1, shortRun, before: entry.route.candidates,
                 why: failover ? 'the provider dropped out' : `the capture ended (${why})` }
         });
         if (!atOnce) return;
@@ -767,7 +767,7 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
     try {
         const settings = await getSettings();
         let route = null;
-        try { route = await routeFor(schedule); } catch (e) { route = null; }
+        try { route = await routeFor(schedule, cont.resume.before); } catch (e) { route = null; }
         // (Backups removed meanwhile: the route is the primary alone, tried the same way.)
         let index = route ? freeCandidate(route, settings) : -1;
         // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).

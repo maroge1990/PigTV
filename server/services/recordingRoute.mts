@@ -117,23 +117,45 @@ function currentItemId(source: { type?: string } | null | undefined, schedule: S
 /**
  * { candidates: [{ providerId, providerName, role, via, url, channelKey }], primaryKey, multi }.
  * Throws what resolveStreamUrl throws (the schedule then fails, as before).
+ * `before`: the ways its last part had, when it goes on in a new one. Only a channel that moved to another provider needs
+ * them: the links that named them are gone (#527). They are kept in memory, so a restart goes by the links there are.
  */
-async function routeFor(row: ScheduledRow): Promise<Route> {
+async function routeFor(row: ScheduledRow, before: Candidate[] = []): Promise<Route> {
     const moved = followMove(row); // under way when its channel moved to another provider: it goes on there, unless that one has dropped it
-    if (moved === row || !providerRouting.lists(moved.source_id, moved.channel_stable_id!)) return routeOf(row);
-    let route: Route, own: Candidate;
-    try { route = await routeOf(moved); } catch (e) { return routeOf(row); }
+    if (moved === row) return routeOf(row);
+    if (!providerRouting.lists(moved.source_id, moved.channel_stable_id!)) return withAlso(await routeOf(row), await stillEnabled(before), row.channel_stable_id);
+    let route: Route;
+    try { route = await routeOf(moved); } catch (e) { return withAlso(await routeOf(row), await stillEnabled(before), row.channel_stable_id); }
     // It has not run there yet, so the channel it did run on stays a way to go on: what is not held back first, then the one that failed longest ago.
+    return withAlso(route, [await ownCandidate(row, route), ...await stillEnabled(before)], moved.channel_stable_id);
+}
+
+/** The channel the schedule was booked on, or null when it cannot be played now. */
+async function ownCandidate(row: ScheduledRow, route: Route): Promise<Candidate | null> {
     try {
         const source = await sourcesDb.getById(row.source_id);
-        if (!source?.enabled) return route;
+        if (!source?.enabled) return null;
         const ref = route.candidates[0]!.channelRef;
-        own = { providerId: row.source_id, providerName: source.name, role: 'backup', via: 'backup', channelKey: row.channel_stable_id || row.channel_item_id,
+        return { providerId: row.source_id, providerName: source.name, role: 'backup', via: 'backup', channelKey: row.channel_stable_id || row.channel_item_id,
             ...(ref ? { channelRef: ref } : {}), url: await resolveStreamUrl(row.source_id, row.channel_item_id, row.channel_stable_id || null) };
-    } catch (e) { return route; }
-    if (route.candidates.some(c => c.url === own.url)) return route;
-    const now = Date.now(), failedAt = new Map([...route.candidates, own].map(c => [c, providerRouting.lastFailedAt(c, now)]));
-    return { candidates: [...failedAt.keys()].sort((a, b) => failedAt.get(a)! - failedAt.get(b)!), primaryKey: route.primaryKey ?? moved.channel_stable_id ?? null, multi: true, oneProvider: false };
+    } catch (e) { return null; }
+}
+
+async function stillEnabled(candidates: Candidate[]): Promise<Candidate[]> {
+    const kept: Candidate[] = [];
+    for (const c of candidates) {
+        try { if (c.providerId != null && (await sourcesDb.getById(c.providerId))?.enabled) kept.push(c); } catch (e) { /* not a way to go on */ }
+    }
+    return kept;
+}
+
+/** The route with other ways to go on added, each stream once. */
+function withAlso(route: Route, also: (Candidate | null)[], primaryKey: string | null): Route {
+    const all = [...route.candidates];
+    for (const c of also) if (c && !all.some(o => o.url === c.url)) all.push(c);
+    if (all.length === route.candidates.length) return route;
+    const now = Date.now(), failedAt = new Map(all.map(c => [c, providerRouting.lastFailedAt(c, now)]));
+    return { candidates: all.sort((a, b) => failedAt.get(a)! - failedAt.get(b)!), primaryKey: route.primaryKey ?? primaryKey ?? null, multi: true, oneProvider: false };
 }
 
 async function routeOf(schedule: ScheduledRow): Promise<Route> {

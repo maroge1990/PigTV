@@ -713,6 +713,40 @@ test('#288: a provider down for longer than a quarantine is ordered by when it f
     assert.deepEqual(recording.candidates.map(c => c.providerId), [A.id, B.id, C.id], 'the one that failed longest ago first');
 });
 
+// #527: the links that named the third provider go with the change, so what the recording ran on is carried along.
+test('#527: a recording running on a third provider can go back to it after the main provider changed', async () => {
+    const d = sqlite.getDb(), links = d.prepare('SELECT * FROM channel_links').all();
+    tuning.endGraceMs = 0;
+    tuning.stallMs = 400;
+    tuning.stallCheckMs = 100;
+    setBehaviour(url.A(101), 'refuses');
+    setBehaviour(url.B(5001), 'refuses');
+    setBehaviour(url.C(7001), 'stall');
+    const s = due({ windowMs: 120000 });
+    try {
+        await until(() => inputs().includes(url.C(7001)) && activeFor(s.id), 'on the third provider');
+        // B is made the main provider, and its channel has no link to C.
+        load('services/providerPromotion.mts').bookingWaits(scheduled.getById(s.id)); // makes its tables
+        d.prepare(`INSERT INTO recording_moves (schedule_id, source_id, stable_id, item_id) VALUES (?, ?, 's5001', '5001')`).run(s.id, B.id);
+        d.prepare('DELETE FROM channel_links').run();
+        const from = inputs().length;
+        for (let k = 1; k <= 3; k++) {
+            await until(() => inputs().length >= from + k, `try ${k} after its feed ended`, 10000);
+        }
+        assert.ok(inputs().slice(from).includes(url.B(5001)), 'the new main provider is tried');
+        assert.ok(inputs().slice(from).includes(url.C(7001)), 'and so is the one it ran on');
+        const c = { providerId: C.id, providerName: 'Dream4K', role: 'backup', via: 'backup', url: url.C(7001), channelKey: '7001' };
+        const ways = async () => (await engine._routeFor(scheduled.getById(s.id), [c])).candidates.map(x => x.providerId);
+        assert.ok((await ways()).includes(C.id));
+        await db.sources.update(C.id, { enabled: false });
+        assert.ok(!(await ways()).includes(C.id), 'never a provider that was turned off');
+    } finally {
+        await engine.cancelScheduled(s.id);
+        d.prepare('DELETE FROM recording_moves').run();
+        for (const l of links) d.prepare(`INSERT OR IGNORE INTO channel_links (${Object.keys(l).join(', ')}) VALUES (${Object.keys(l).map(() => '?').join(', ')})`).run(...Object.values(l));
+    }
+});
+
 // ------------------------------------------------------------ no backup --
 // One provider refusing waits for the next tick each time (not at once): recording-segments.test.js's "#284: a
 // single-provider route that refuses at the start"; one dropping mid-recording continues (0499): its "0499" test.

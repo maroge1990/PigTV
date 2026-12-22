@@ -45,7 +45,8 @@ export interface Continuation {
     outageSince?: number | null; lastTryAt?: number;
     /** Its first part never ran: it takes a recording slot only when one is free, as a start does. */
     notStarted?: boolean;
-    resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null };
+    /** `before`: the ways the part before had (#527). */
+    resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null; before?: Candidate[] };
 }
 
 const { createStallWatchdog } = stallWatchdog;
