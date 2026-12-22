@@ -25,7 +25,8 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
   name the `.mts`; the last caller's area deletes the line.
 - **A route module** ends with `export default router`; `index.js` and tests mount `require('./routes/x.mts').default`.
 - **A `require` inside a function becomes a static import**, unless the imported module reaches back to this one through
-  top-level `require`s (Node then throws `ERR_REQUIRE_CYCLE_MODULE`): then keep it late with `createRequire`.
+  top-level `require`s (Node then throws `ERR_REQUIRE_CYCLE_MODULE`): then keep it late with `createRequire`,
+  exactly `const lazyRequire = createRequire(import.meta.url);` (the one `import.meta.url` `test/app-root.test.js` allows).
 - **Shared types:** `server/db/types.mts` (`Db`, for `const db: Db = getDb()`, whose statements are typed
   `db.prepare<[params], Row>(sql)`), `server/routes/types.mts` (`req.user`). Types a module's callers need are exported beside it.
 - **Types only, never behaviour:** a conversion adds annotations, `!` where the code already relied on it, and casts at

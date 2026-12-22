@@ -162,6 +162,8 @@ test('no server module uses __dirname or process.cwd() but appRoot.js; workers a
             if (!/\.[cm]?[jt]s$/.test(e.name) || full === path.join(REPO, 'server', 'appRoot.js')) continue;
             fs.readFileSync(full, 'utf8').split('\n').forEach((line, i) => {
                 if (/^\s*(\/\/|\*)/.test(line)) return;
+                // A TypeScript module's late require (docs/architecture/typescript.md): a require, not a data path.
+                if (line === 'const lazyRequire = createRequire(import.meta.url);') return;
                 if (/__dirname|__filename|import\.meta\.(dirname|filename|url)|process\.cwd\(/.test(line)) {
                     offenders.push(`${path.relative(REPO, full)}:${i + 1}: ${line.trim()}`);
                 }
