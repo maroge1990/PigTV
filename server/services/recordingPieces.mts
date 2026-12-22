@@ -100,6 +100,11 @@ function isRelisted(epochDir: string): boolean {
     try { return fs.readFileSync(path.join(epochDir, 'archive.m3u8'), 'utf8').includes(RELISTED); } catch (err) { return !missing(err); }
 }
 
+/** May nothing be taken out of this part? Its list was made again, lacks pieces that are there, or cannot be read. */
+function inDoubt(epochDir: string): boolean {
+    try { return isRelisted(epochDir) || readPart(epochDir).unlisted.length > 0; } catch (e) { return true; }
+}
+
 /** True while a work folder may hold footage that no list names, or cannot be read: nothing in it may be deleted then. */
 function footageLeft(workDir: string): boolean {
     try {
@@ -107,4 +112,4 @@ function footageLeft(workDir: string): boolean {
     } catch (err) { return !missing(err); }
 }
 
-export { FINAL, isRelisted, relist, secondsIn, footageLeft };
+export { FINAL, inDoubt, relist, secondsIn, footageLeft };

@@ -291,7 +291,7 @@ function trailingLowRate(epochDir: string, limitKbps: number): { trailing: numbe
  */
 function trimEpoch(epochDir: string, count: number): boolean {
     const listed = archiveOf(epochDir).segments;
-    if (!(count > 0) || count >= listed.length || pieces.isRelisted(epochDir)) return false;
+    if (!(count > 0) || count >= listed.length || pieces.inDoubt(epochDir)) return false;
     const keep = listed.slice(0, listed.length - count);
     try {
         const file = path.join(epochDir, 'archive.m3u8');
@@ -324,7 +324,7 @@ function epochKbps(epochDir: string): number | null {
  */
 function discardEpoch(recordingId: number, epochDir: string): boolean {
     const m = EPOCH_RE.exec(path.basename(String(epochDir || '')));
-    if (!m || pieces.isRelisted(epochDir)) return false;
+    if (!m || pieces.inDoubt(epochDir)) return false;
     // Fail closed (Codex sign-off): the playlist is emptied first; if that cannot be done nothing is deleted or stopped.
     try {
         const file = path.join(epochDir, 'archive.m3u8');

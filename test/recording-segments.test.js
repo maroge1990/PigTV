@@ -1496,6 +1496,29 @@ test('a share that fills up during the remux, or during the last-resort copy, do
     assert.equal(recordings.getById(rec.id).file_path, mp4.replace(/mp4$/, 'ts'));
 });
 
+// Codex round 3: a list that could not be made again, but a shorter one could: the placeholder clean-up marked that one final.
+test('nothing is taken out of a part while pieces of it are not listed, or it cannot be read', () => {
+    const { rec, workDir } = withLostList({ list: CUT_LIST.replace(/#EXTINF:4\.0$/, '#EXTINF:4.000000,\na000001.ts\n') });
+    const e1 = path.join(workDir, 'e1'), list = () => fs.readFileSync(path.join(e1, 'archive.m3u8'), 'utf8');
+    const before = list();
+    const real = fs.writeFileSync;
+    fs.writeFileSync = (p, text, ...a) => { if (/a000002/.test(text)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, text, ...a); };
+    try { segments.sealEpoch(e1); } finally { fs.writeFileSync = real; }
+    const readdir = fs.readdirSync;
+    for (const unreadable of [false, true]) {
+        if (unreadable) fs.readdirSync = (p, ...a) => { if (p === e1) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }); return readdir(p, ...a); };
+        try {
+            assert.equal(segments.trimEpoch(e1, 1), false);
+            assert.equal(segments.discardEpoch(rec.id, e1), false);
+        } finally { fs.readdirSync = readdir; }
+    }
+    assert.equal(pieceNames(workDir).length, 3, 'nothing is deleted');
+    assert.ok(list().startsWith(before.trimEnd()), 'and its list is as it was');
+    segments.sealEpoch(e1);
+    assert.equal(segments.epochSegmentCount(e1), 3, 'all are listed once there is room');
+    recordings.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed' });
+});
+
 // Codex round 2 (high): an end that could not be saved was kept in memory only, so a restart lost it.
 for (const status of ['cancelled', 'completed', 'failed', null]) {
     test(`a recording still capturing at start-up whose schedule is ${status || 'gone'} is finished with what it has`, async () => {
