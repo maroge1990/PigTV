@@ -468,6 +468,39 @@ test('stop, a viewer taking the stream, and low disk space never start a continu
     assert.ok(!routing.isQuarantined(A.id, 's101'), 'and nothing was held against the provider');
 });
 
+// Failure tests, d1_low_at_start (high): a recording due while appdata was low failed at its first check, for good.
+test('a recording due while appdata has too little room waits, asks no viewer, and starts once there is room', async () => {
+    const notify = load('services/notify.mts');
+    const realWait = notify.recordingWaitsForDisk;
+    const told = [];
+    replaceExport(notify, 'recordingWaitsForDisk', (...a) => { told.push(a); });
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    for (const src of [A, B, C]) await viewerOn(src.id);
+    const s = due();
+    try {
+        for (let i = 0; i < 3; i++) await engine.tick();
+        assert.equal(scheduled.getById(s.id).status, 'waiting');
+        assert.equal(scheduled.getById(s.id).error, 'Appdata has less than 1000000000 GB free.');
+        assert.equal(told.length, 1, 'told once, not every tick');
+        assert.equal(rowsOf(s.id).length, 0);
+        assert.equal(coordinator._prompts.has(s.id), false, 'no viewer is asked to stop');
+        assert.equal(coordinator.activeStreams().length, 3);
+        for (const v of transcodeSession.getAllSessions()) await transcodeSession.removeSession(v.id);
+        await db.settings.update({ minFreeSpaceGB: 0 });
+        await until(() => activeFor(s.id), 'it starts');
+        assert.equal(scheduled.getById(s.id).error, null);
+    } finally { replaceExport(notify, 'recordingWaitsForDisk', realWait); }
+});
+
+test('a recording that never had room in appdata has failed when its time is over, and says why', async () => {
+    await db.settings.update({ minFreeSpaceGB: 1e9 });
+    const s = due({ windowMs: 600 });
+    await engine.tick();
+    assert.equal(scheduled.getById(s.id).status, 'waiting');
+    await until(() => scheduled.getById(s.id).status === 'failed', 'failed', 5000);
+    assert.equal(scheduled.getById(s.id).error, 'Not recorded. Appdata has less than 1000000000 GB free.');
+});
+
 // #286 (Opus L6, L7): the low-disk pass looked only at running captures, so a recording waiting between parts (for hours
 // in an outage, #288) was left to start its next part into a full appdata; and the notice gave the count before the stops.
 test('#286: low disk space also ends a recording waiting between parts, and the notice counts every one stopped', async () => {

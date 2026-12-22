@@ -110,6 +110,15 @@ function recordingsStoppedLowDisk(count: number, freeGB: number | null): void {
     });
 }
 
+/** A recording is due and appdata cannot take it: it waits, and starts once there is room. */
+function recordingWaitsForDisk(title: string | null | undefined, why: string): void {
+    emit('disk-low', {
+        title: 'PigTV: a recording is waiting for disk space',
+        message: `"${title || 'A recording'}" is due but has not started. ${why} It starts as soon as that is put right.`,
+        key: 'disk-low-waiting'
+    });
+}
+
 /** `reminders` from providerAccounts.reminders(): one message per provider per day count. */
 function licencesExpiring(reminders: Reminder[] | null | undefined): void {
     for (const r of reminders || []) {
@@ -125,5 +134,5 @@ function licencesExpiring(reminders: Reminder[] | null | undefined): void {
 function _reset() { lastSent.clear(); }
 
 export {
-    send, emit, cleanUrl, providerDown, recordingFailed, recordingsStoppedLowDisk, licencesExpiring, EVENTS, DEDUPE_MS, _reset
+    send, emit, cleanUrl, providerDown, recordingFailed, recordingsStoppedLowDisk, recordingWaitsForDisk, licencesExpiring, EVENTS, DEDUPE_MS, _reset
 };

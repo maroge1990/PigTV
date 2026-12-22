@@ -18,7 +18,7 @@ import { getDb } from '../db/sqlite.mts';
 import streamCoordinator from './streamCoordinator.js';
 import { formatLocalStamp, sanitizeForFs } from './recordingNames.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
-import { checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, TINY_FS_BYTES } from './recordingsFolder.mts';
+import { checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, appdataWait, APPDATA_WAIT, TINY_FS_BYTES } from './recordingsFolder.mts';
 import * as shareFs from './shareFs.mts'; // #8: file calls on the recordings share, off the event loop
 import routing from './providerRouting.js';
 import { bareChannelId } from './channelIds.mts';
@@ -763,8 +763,7 @@ async function startRecording(schedule: ScheduledRow, choice: StartChoice | null
     return start(schedule, route, choice ? choice.index : 0, {
         lease,
         mustJoin: choice ? choice.mustJoin || null : null,
-        epoch: choice ? choice.epoch : undefined,
-        refuse: (msg) => setScheduleStatus(schedule.id, 'failed', { error: msg })
+        epoch: choice ? choice.epoch : undefined
     });
 }
 
@@ -852,6 +851,22 @@ function waitForSlot(schedule: ScheduledRow, reason = SLOT_REASON, winnerId: num
         setScheduleStatus(now, 'waiting', { error: reason, clash_winner: winnerId }, { pendingOnly: true });
     }
 }
+/** Can appdata take a recording now? If not, the schedule waits and is asked again each tick (told once). */
+function appdataReady(schedule: ScheduledRow, settings: Settings): boolean {
+    const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
+    try { fs.mkdirSync(segments.workRoot(), { recursive: true }); } catch (e) { /* reported by the check */ }
+    const check = checkRecordingsFolder(segments.workRoot(), minFreeGB);
+    if (check.ok) return true;
+    const why = appdataWait(check, minFreeGB);
+    const now = stillPending(schedule.id);
+    if (!now) return false;
+    waitForSlot(now, why, now.clash_winner ?? null);
+    if (now.error !== why) {
+        console.error(`[Recordings] Schedule #${schedule.id} is due but waits: ${refusalMessage(check, segments.workRoot(), minFreeGB)}`);
+        try { notify.recordingWaitsForDisk(now.title, why); } catch (e) { /* best-effort (R11) */ }
+    }
+    return false;
+}
 /** #347 (Codex): the schedule as it is now, while it is still the tick's to start (pending, not being cancelled), else null. */
 function stillPending(id: number): ScheduledRow | null {
     const now = scheduledDb.getById(id);
@@ -904,25 +919,17 @@ function abandonStart(schedule: ScheduledRow, feed: Feed | null): false {
 }
 
 /**
- * Check the folder, create the recording's one row and start its first epoch; false when it was not started
- * (`refuse(message)` is called when the folder check fails). Segments go to appdata, so it is the appdata folder that must
+ * Check the folder, create the recording's one row and start its first epoch; false when it was not started. Segments go to appdata, so it is the appdata folder that must
  * be usable and have room; the share is only needed at the end (a share that is down now is logged, and the MP4 waits).
  */
-async function startLeased(schedule: ScheduledRow, route: Route, index: number, { refuse, lease = null, mustJoin = null, epoch }: StartOptions): Promise<boolean> {
+async function startLeased(schedule: ScheduledRow, route: Route, index: number, { lease = null, mustJoin = null, epoch }: StartOptions): Promise<boolean> {
     const owner: StartOwner = { lease, generation: stopAllGeneration, mustJoin, epoch };
     const settings = await getSettings();
     // A viewer that forced the stream while this start was getting ready took the lease with it:
     // the connection is theirs, so this recording waits for the next tick instead.
     if (!startStillWanted(schedule, owner)) return false;
+    if (!appdataReady(schedule, settings)) return false;
     const minFreeGB = Number.isFinite(settings.minFreeSpaceGB) ? settings.minFreeSpaceGB : 10;
-    try { fs.mkdirSync(segments.workRoot(), { recursive: true }); } catch (e) { /* reported by the check */ }
-    const check = checkRecordingsFolder(segments.workRoot(), minFreeGB);
-    if (!check.ok) {
-        const msg = refusalMessage(check, segments.workRoot(), minFreeGB);
-        console.error(`[Recordings] Refusing to start schedule ${schedule.id}: ${msg}`);
-        refuse(msg);
-        return false;
-    }
     try {
         const root = await getRecordingsRoot();
         const share = await checkRecordingsFolderAsync(root, minFreeGB); // #8
@@ -1554,6 +1561,9 @@ async function tick(): Promise<void> {
                     continue;
                 }
 
+                // Before a connection is asked for: no viewer is prompted, or stopped, for a recording with no room.
+                if (!appdataReady(schedule, settings)) continue;
+
                 // The provider may allow only one connection, and a viewer may be
                 // using it. The coordinator decides; this loop just respects the
                 // answer and tries again next tick, which is what makes a declined
@@ -1613,6 +1623,10 @@ async function tick(): Promise<void> {
             // Say why it was missed. "The viewer kept watching" is actionable;
             // "the window passed" is not.
             const wasWaiting = schedule.status === 'waiting';
+            if (wasWaiting && String(schedule.error || '').startsWith(APPDATA_WAIT)) { // a failure, so it is notified as one
+                setScheduleStatus(schedule.id, 'failed', { error: `Not recorded. ${schedule.error}` });
+                continue;
+            }
             setScheduleStatus(schedule.id, 'missed', {
                 error: wasWaiting && schedule.error === SLOT_REASON ? SLOT_MISSED
                     : wasWaiting && String(schedule.error || '').startsWith(CLASH_PREFIX) ? `Not recorded. ${schedule.error}`

@@ -166,6 +166,14 @@ function refusalMessage(check: Pick<FolderCheck, 'problem' | 'freeBytes'>, dir: 
     return `The recordings folder is not usable: ${dir}`;
 }
 
+/** Why a due recording waits when appdata cannot take it: the same words each time, so the row changes once. */
+const APPDATA_WAIT = 'Appdata ';
+function appdataWait(check: Pick<FolderCheck, 'problem' | 'freeBytes'>, minFreeGB: number): string {
+    // A volume with nothing left refuses the test file too ('not-writable'): the room is what is missing.
+    const short = check.problem === 'low-space' || (check.freeBytes !== null && check.freeBytes < minFreeGB * GB);
+    return APPDATA_WAIT + (short ? `has less than ${minFreeGB} GB free.` : 'cannot be written to.');
+}
+
 /**
  * Validates a `recordingsPath` an admin is about to save (settings route, B.5).
  * Deliberately more lenient than checkRecordingsFolder(): a path that does not
@@ -215,6 +223,6 @@ async function validatePath(dir: string, share: FolderIo): Promise<PathCheck> {
 }
 
 export {
-    checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, formatBytes, validateRecordingsPathSetting,
+    checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, appdataWait, APPDATA_WAIT, formatBytes, validateRecordingsPathSetting,
     onTinyFilesystem, TINY_FS_BYTES, GB, MB
 };

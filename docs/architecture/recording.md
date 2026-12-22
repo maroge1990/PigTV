@@ -147,7 +147,9 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   (`discardEpoch`) only when every segment is in it. Programme read before the file in the same ffmpeg run stays.
   The Apple TV's watch copy (fMP4, `hvc1`) is made by a **local follower ffmpeg** per epoch, only when someone asks
   (`GET /:id/watch`); it never touches the provider. The watch playlist skips an epoch that recorded nothing, also one refused before its first
-  segment (no `archive.m3u8`) once a later epoch exists (#288). At the end the joined playlist is remuxed with preparation's own
+  segment (no `archive.m3u8`) once a later epoch exists (#288). A full appdata leaves `archive.m3u8` empty or cut off beside whole
+  pieces: it is made again from them when the epoch is sealed (`recordingPieces.mts`), and no work folder is deleted, nor
+  its MP4 made, while pieces are unlisted. At the end the joined playlist is remuxed with preparation's own
   arguments straight onto the share under `.partial`, checked (`checkPrepared`), renamed, `native_status` ready; then the
   work folder goes. Those arguments (`buildNativeRemuxArgs`) copy the video and AC-3/E-AC-3 and re-encode any other
   audio to AAC-LC through `aresample=async=1`, never with `first_pts=0` (#333): audio that changes format at a join (or
@@ -156,7 +158,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   audio packet that would start before the previous one ends (the rebuilt filter's first, up to a frame early) to that
   end: one packet per AAC frame, at most a frame's shift per such join. Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
   15 min; three failed remuxes deliver the joined `.ts` instead. Appdata gets the health and free-space checks; the share is
-  not needed to start. Appdata below half the minimum free space ends every segmented recording, running or waiting
+  not needed to start. A schedule due while appdata fails that check waits (`appdataReady`, before any connection is asked
+  for), is tried every tick and has `failed` once its window ends. Appdata below half the minimum free space ends every segmented recording, running or waiting
   between parts, with what it has (schedule error "Stopped early: free space in appdata ran low (N GB free)"), and one
   `disk-low` notice counts those stopped (#286). Measured on ffmpeg 9.0 with synthetic HEVC HDR10 / 50 fps / HE-AAC; **not yet on the reference
   feeds or production's 6.x**.
