@@ -155,6 +155,7 @@ function folderProblem(): 'low-space' | 'not-writable' | null {
 /** A new epoch folder after the last one, and where its timeline starts. */
 function nextEpoch(workDir: string): { n: number; dir: string; offsetSec: number } {
     fs.mkdirSync(workDir, { recursive: true });
+    pieces.markRunning(workDir);
     const all = epochs(workDir);
     const n = all.length ? all[all.length - 1]!.n + 1 : 1;
     const dir = path.join(workDir, `e${n}`);
