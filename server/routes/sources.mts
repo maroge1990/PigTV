@@ -307,7 +307,9 @@ router.put('/order', async (req, res) => {
         const waiting = promotion.pending();
         let carried = null;
         if (waiting) {
-            if (ids[0] === waiting.fromId) promotion.clear();
+            // A deleted old primary cannot be moved back, so its plan never holds the order up: it is dropped.
+            const fromDeleted = !known.has(waiting.fromId) && ids[0] !== waiting.toId;
+            if (ids[0] === waiting.fromId || fromDeleted) promotion.clear();
             else if (ids[0] !== waiting.toId) {
                 const name = (id: number | undefined) => providers.find(s => s.id === id)?.name || 'The new primary';
                 return res.status(409).json({ error: `${name(waiting.toId)} is still becoming the primary (its channels are being synced). `
@@ -369,6 +371,14 @@ router.delete('/:id', async (req, res) => {
             return res.status(404).json({ error: 'Source not found' });
         }
 
+        // With the primary gone the first backup takes its place, and the lineup goes with it as when the order is changed
+        // (#15): planned now, while the primary's channels and their links are still here to plan from. With no channel
+        // matched yet there is no plan: applied, an empty one would hide every channel of the new primary.
+        const heir = inOrder((await sources.getAll()).filter(s => s.type !== 'epg' && s.id !== sourceId))[0];
+        if (heir?.role === 'backup' && providerPromotion.currentPrimary() === sourceId && !providerPromotion.pending()) {
+            if (!providerPromotion.store(sourceId, heir.id).shown.carried) providerPromotion.clear();
+        }
+
         // Cascade delete: Clean up SQLite data for this source
         const db = getDb();
         const deleteCategories = db.prepare('DELETE FROM categories WHERE source_id = ?');
@@ -384,19 +394,20 @@ router.delete('/:id', async (req, res) => {
         const epgResult = deleteEpg.run(sourceId);
         deleteEpgState.run(sourceId);
         deleteSyncStatus.run(sourceId);
-        deleteNumbers.run(sourceId);
+        // A plan from it moves its numbers when the new primary's channels are written, and frees the rest then.
+        if (providerPromotion.pending()?.fromId !== sourceId) deleteNumbers.run(sourceId);
         libraryRev.bumpLineupRev(); // 0894: gone from the guide before the awaits below
         providerAccounts.remove(sourceId); // 0168
         backupChannels.removeFor(sourceId); // 0170
         rawChannels.removeFor(sourceId); // 0178
         channelLinks.removeFor(sourceId); // 0171
-        // #180: a plan from or to a deleted provider has nothing left to carry, or nowhere to go.
-        { const promotion = providerPromotion; const waiting = promotion.pending();
-            if (waiting && (waiting.fromId === sourceId || waiting.toId === sourceId)) promotion.clear(); }
+        // #180: a plan to a deleted provider has nowhere to go. One from it still has what it moves: only the channels,
+        // the guide and the links are gone.
+        if (providerPromotion.pending()?.toId === sourceId) providerPromotion.clear();
 
         console.log(`[Source] Cascade delete for source ${sourceId}: ${catResult.changes} categories, ${itemResult.changes} items, ${epgResult.changes} EPG programs`);
 
-        // Delete source config and related hidden items (favorites handled by db.js)
+        // Delete the config row (favourites, guide matches, rules and bookings stay: the plan above moves them)
         await sources.delete(sourceId);
 
         // 0182: the cards close up. With the primary gone, the first backup takes its place.

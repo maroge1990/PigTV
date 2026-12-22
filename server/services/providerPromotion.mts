@@ -229,6 +229,8 @@ function applyIfPlanned(db: Db, sourceId: number | string) {
         };
         moved.seriesRules = repoint('recording_rules', "kind = 'series'");
         moved.schedules = repoint('scheduled_recordings', "status IN ('scheduled', 'waiting')");
+        // The old primary was deleted (routes/sources.mts): its channels will not come back, so what is left of its numbers is free.
+        if (!db.prepare('SELECT 1 FROM app_sources WHERE id = ?').get(fromId)) db.prepare('DELETE FROM channel_numbers WHERE source_id = ?').run(fromId);
         db.prepare('DELETE FROM provider_promotions').run();
         db.prepare('DELETE FROM new_channel_groups WHERE source_id = ?').run(toId);
     })();
