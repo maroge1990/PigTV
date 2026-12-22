@@ -861,3 +861,36 @@ test('Codex medium: the requested channel is marked the placeholder only when ev
         health.reset();
     }
 });
+
+test('Codex medium: a copy whose feed to join had gone, and is busy when asked again, was not seen as the placeholder: no channel-wide verdict', async () => {
+    const dbh = sqlite.getDb();
+    const health = load('services/channelHealth.mts');
+    const strategy = load('services/playbackStrategy.mts');
+    const can = coordinator.canAdmitWithoutDisturbing, admit = coordinator.admitViewer, resolve = strategy.resolve;
+    const asked = new Map(); // provider -> times asked
+    dbh.prepare('DELETE FROM channel_health').run();
+    health.reset();
+    routing.reset();
+    sportsEvents._useBuilt(null);
+    try {
+        replaceExport(coordinator, 'canAdmitWithoutDisturbing', (ask) => {
+            asked.set(ask.providerId, (asked.get(ask.providerId) || 0) + 1);
+            return ask.providerId !== B.id || asked.get(B.id) === 1; // busy the second time
+        });
+        replaceExport(coordinator, 'admitViewer', async (ask) => (ask.providerId === B.id ? { allowed: true, joining: true, joinId: 1, release: [] } : admit(ask)));
+        replaceExport(strategy, 'resolve', async (opts) => {
+            if (opts.providerId === B.id) throw Object.assign(new Error('gone'), { ingestJoinGone: true, providerReason: false });
+            return resolve(opts);
+        });
+        const r = await play('pos_1', {}, 'device:c');
+        assert.equal(r.body.error, PLACEHOLDER_TEXT, JSON.stringify(r.body));
+        assert.equal(asked.get(B.id), 2, 'asked about again');
+        const rows = dbh.prepare(`SELECT reason FROM channel_health WHERE channel_key = 's101' AND ok = 0`).all();
+        assert.equal(rows.length, 1);
+        assert.notEqual(rows[0].reason, 'placeholder');
+    } finally {
+        replaceExport(coordinator, 'canAdmitWithoutDisturbing', can); replaceExport(coordinator, 'admitViewer', admit); replaceExport(strategy, 'resolve', resolve);
+        dbh.prepare('DELETE FROM channel_health').run();
+        health.reset();
+    }
+});
