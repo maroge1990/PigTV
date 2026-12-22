@@ -182,7 +182,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   appdata to the share is another file with another ETag: a download resumed across the move starts again.
 
 - **Rules** (R5, 0219, `recordingRules.mts`, tables `recording_rules`, `recording_rule_hits`; C-M): `sport` = a follow
-  keyword over Sport's events (never replays) on the best channel; `series` = a title on one channel (7 days, optionally new
+  keyword over the official fixtures (#458), each game on a listing joined to it or likely to be its (`sportCandidates`, `fixtureListings.mts`; a Test or tour event on every listing; a team's rule and a one-game rule read the same join, but never a listing several games fit), and its competition is read though nobody follows it; a competition that has fixtures to read (`sportsFixtures.hasFixtures`) never goes by the guide alone: in an outage its games are those last stored, and one never read yet has none (Mark, 23 Dec 2026). One with none (darts), or every one with `PIGTV_SPORT_FIXTURES=0`, goes by the guide's listings (72 h). A listing it follows and leaves out is logged once. Its games, a team's and a single game's come from the official
+  games (`officialGames.games`), 8 days ahead; `series` = a title on one channel (7 days, optionally new
   episodes only). De-duplicated by identity (event id; episode number/subtitle, kept at ingest in `epg_programs.data` as
   `{sub, ep}`; else channel + quarter hour), by any schedule of the same programme within 15 min (any channel for sport),
   and by hits: a schedule the viewer cancels never comes back, even when the guide moves it. Evaluated after each EPG sync
@@ -197,6 +198,19 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   schedule does not suppress); episode schedules are reserved from unidentified airings and follow their episode;
   series pair by the channel's stable identity.
   A name-derived event-slot programme belongs to its slot only (0247).
+
+- **A rule's booking is its official game's** (#458): linked by `sport_game_id` (a Test's day: by `schedule_fixture`), it passes
+  to no other game id, and a slot booked for another game is never given up to this one.
+  - One rule says what is not of a game (`fixtureListings.notOf`): for a settled start, a programme over by then, or one at a
+    time the game had before it was brought forward. It holds for listings (rules, Search, the Guide's marks) and for bookings.
+  - A game that moved: the first pass that sees its new listing moves the booking there. Until then the booking stays, so a
+    start ESPN soon corrects costs nothing; in the last hour before it would begin it is cancelled (`cancelMoved`), by the
+    fixtures at that moment and a settled guide (no sync under way or failed, none landed since the pass read it). Never one a viewer
+    made, chose in a clash or changed (`isKept`): that follows its game on its own channel, with its paddings, and is left to
+    the viewer, as a recording of its own slot, when the new listing is on another, which then goes first in a clash (`letGo`). Nor one
+    whose game is only late enough for the recording to wait for it (`ON_AIR_LEAD` past its end and Finish late). One whose game is called off is cancelled as before (`checkOffGames`).
+  - A capture under way is never stopped or shortened. When it is not of its game after all, the game is booked beside it
+    (`releaseHits`). Known limit: begun before ESPN corrected the time, it can keep the game waiting when there is one slot.
 
 - **One game, one active schedule** (#329; C-M). `scheduleFromProgram`, which the route and every rule use, checks for an
   active schedule of the same `gameId` (household-wide) and inserts in one synchronous SQLite transaction; a hit is

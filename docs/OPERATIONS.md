@@ -38,8 +38,17 @@ banner game weeks ahead), and the older server refuses to make them again. Befor
 `docker exec PigTV node -e "const d=new (require('better-sqlite3'))('/app/data/content.db',{readonly:true});console.table(d.prepare(\"SELECT id,game_id,match,datetime(game_start/1000,'unixepoch') AS start FROM recording_rules WHERE kind='game' AND game_start IS NOT NULL\").all())"`.
 Back on 3.8.0 or later, press Record on each again. On the older server, Record on each only once its game is on the Sport page
 (the catalogue holds it, a week or so ahead).
+Rolling back below the release that keeps the lineup when another provider is put first (`providerPromotion.arrived`, #15): the older
+build can't record a booking left on an M3U provider that is a backup now (#525). Before rolling back, look in Recordings for bookings on
+the old provider's channels and book them again on the main one's, or put the old provider first and wait until it has synced.
+
 Rolling back below server 3.16.2: the older build deletes a postponed game's rule 36 h after its old date and does not record it
 if it is played meanwhile. Nothing to do first: the rule comes back by itself once 3.16.2 or later runs again (table `postponed_rules`).
+Rolling back below server 4.4.0: the older build does not follow a game that has just moved, and can record its old time while the
+guide lists it. Before you roll back, look in Recordings for a rule (a team, one game) whose game moved in the last days and
+delete it, which cancels its bookings (switching it off does not: they would still record). Then stop the server, start the older
+version, and add the rule again once the guide lists the new time. A "Record every
+game" rule of a whole competition goes by the guide alone there.
 
 **Stream renewal (D-81):** on by default since 0924. To turn it off without a rollback: Settings → Playback → Stream
 recovery → untick "Renew timeline after a reconnect" (applies to new plays; plays then recover as at 0903). On an upgrade it goes by the stored value only: a stored off

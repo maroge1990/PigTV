@@ -199,11 +199,11 @@ test('#329 rules: a rule never changes another rule\'s (or a viewer\'s) schedule
     const gameId = 'espn:australian-football/afl:2';
     sqlite.getDb().prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
         .run('ff', source.id, NOW + 20 * H, NOW + 23 * H, 'AFL: Collingwood v Essendon', '["Sport"]', 8, null);
-    dashboard.store().ingest([game(gameId, 'AFL', NOW + 20 * H + 10 * 60000, 'Collingwood', 'Essendon')], NOW);
-    sportsEvents.reset();
     // Another rule's schedule of the game: on Fox Footy 2, an hour later than the airing the team rule picks.
     const s = await call('POST', '/api/recordings/schedule', on('pos_2', 'Fox Footy 2', NOW + 21 * H, { gameId }));
     assert.equal(s.status, 201);
+    dashboard.store().ingest([game(gameId, 'AFL', NOW + 20 * H + 10 * 60000, 'Collingwood', 'Essendon')], NOW);
+    sportsEvents.reset();
     const other = await call('POST', '/api/recordings/rules', { kind: 'team', match: 'Richmond', sport: 'australian football' });
     sqlite.getDb().prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ?').run(other.body.id, s.body.id);
     const before = row(s.body.id);

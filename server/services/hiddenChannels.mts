@@ -17,6 +17,10 @@
  * New groups: after a source's first sync, a group the provider adds arrives hidden and is listed for review
  * (`new_channel_groups`, "New on the provider", D-37), unless one of its channels was shown before the sync (a
  * renamed group keeps its channels on screen).
+ *
+ * A former primary put first again (`restore`) goes by the record of its time as the primary, and its first lists can be
+ * short: for 30 days no group is hidden for being new, and what is recorded of a channel not listed in its group yet is
+ * kept, also when it is listed in another. Shown there by hand meanwhile (`shown_while_restoring`), it stays so.
  */
 import * as sqlite from '../db/sqlite.mts';
 import * as libraryRev from './libraryRev.mts';
@@ -34,10 +38,28 @@ export function ensure(db: Db = getDb()): void {
     CREATE INDEX IF NOT EXISTS idx_hidden_channels_identity ON hidden_channels(source_id, identity);
     CREATE TABLE IF NOT EXISTS new_channel_groups (
         source_id INTEGER NOT NULL, category_id TEXT NOT NULL, name TEXT, channels INTEGER NOT NULL DEFAULT 0,
-        found_at INTEGER NOT NULL, PRIMARY KEY (source_id, category_id))`);
+        found_at INTEGER NOT NULL, PRIMARY KEY (source_id, category_id));
+    CREATE TABLE IF NOT EXISTS shown_while_restoring (
+        source_id INTEGER NOT NULL, category_id TEXT NOT NULL, identity TEXT NOT NULL, PRIMARY KEY (source_id, category_id, identity))`);
 }
 
 const markerKey = (sourceId: number): string => `hidden_channels_captured:${sourceId}`;
+
+const restoreKey = (sourceId: number): string => `hidden_channels_restoring:${sourceId}`;
+const RESTORE_MS = 30 * 24 * 60 * 60 * 1000; // as long as a match waits for its channel (providerPromotion.mts)
+
+/** `sourceId` is the primary again and shows what it showed then; `on` false: it is the primary no more, or gone. */
+export function restore(db: Db, sourceId: number, on = true): void {
+    ensure(db);
+    db.prepare('DELETE FROM shown_while_restoring WHERE source_id = ?').run(sourceId);
+    if (on) db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(restoreKey(sourceId), String(Date.now()));
+    else db.prepare('DELETE FROM meta WHERE key = ?').run(restoreKey(sourceId));
+}
+
+function restoring(db: Db, sourceId: number): boolean {
+    const row = db.prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(restoreKey(sourceId));
+    return !!row && Number(row.value) >= Date.now() - RESTORE_MS;
+}
 
 /** A live row and the key its record uses. */
 interface KeyedRow { id: string; category_id: string | null; is_hidden: Flag; identity: string; key: string }
@@ -70,12 +92,38 @@ function keyedRows(db: Db, sourceId: number): KeyedRow[] {
 export function capture(db: Db, sourceId: number): void {
     ensure(db);
     db.transaction(() => {
+        const rows = keyedRows(db, sourceId);
+        const { kept, elsewhere } = restoring(db, sourceId) ? notListedYet(db, sourceId, rows) : { kept: [], elsewhere: new Set<KeyedRow>() };
         db.prepare('DELETE FROM hidden_channels WHERE source_id = ?').run(sourceId);
         const insert = db.prepare('INSERT OR IGNORE INTO hidden_channels (source_id, category_id, identity) VALUES (?, ?, ?)');
-        for (const r of keyedRows(db, sourceId)) if (r.is_hidden) insert.run(sourceId, r.category_id, r.key);
+        for (const r of rows) if (r.is_hidden && !elsewhere.has(r)) insert.run(sourceId, r.category_id, r.key);
+        for (const r of kept) insert.run(sourceId, r.category_id, r.identity);
+        db.prepare('DELETE FROM shown_while_restoring WHERE source_id = ?').run(sourceId);
+        const show = db.prepare('INSERT OR IGNORE INTO shown_while_restoring (source_id, category_id, identity) VALUES (?, ?, ?)');
+        for (const r of elsewhere) if (!r.is_hidden) show.run(sourceId, r.category_id, r.key);
         db.prepare(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
             .run(markerKey(sourceId), String(Date.now()));
     })();
+}
+
+/** A whole group is about to be shown: that goes for its channels that are not listed yet too. `capture` follows. */
+export function showGroup(db: Db, sourceId: number, categoryId: string | number): void {
+    ensure(db);
+    db.prepare('DELETE FROM hidden_channels WHERE source_id = ? AND category_id = ?').run(sourceId, String(categoryId));
+}
+
+/**
+ * `kept`: what is recorded of channels not listed in that group. `elsewhere`: the rows of one whose whole group is missing,
+ * in groups it is not recorded in: hidden for now, as if its group was renamed (`after`), or shown since by hand.
+ */
+function notListedYet(db: Db, sourceId: number, rows: KeyedRow[]): { kept: { category_id: string; identity: string }[]; elsewhere: Set<KeyedRow> } {
+    const pair = (group: string | null, identity: string) => `${group}\u0000${identity}`;
+    const groups = new Set(rows.map(r => r.category_id)), listed = new Set(rows.map(r => pair(r.category_id, r.key)));
+    const record = db.prepare<[number], { category_id: string; identity: string }>('SELECT category_id, identity FROM hidden_channels WHERE source_id = ?').all(sourceId);
+    const recorded = new Set(record.map(h => pair(h.category_id, h.identity)));
+    const kept = record.filter(h => !listed.has(pair(h.category_id, h.identity)));
+    const missing = new Set(kept.filter(h => !groups.has(h.category_id)).map(h => h.identity));
+    return { kept, elsewhere: new Set(rows.filter(r => missing.has(r.key) && !recorded.has(pair(r.category_id, r.key)))) };
 }
 
 /** `capture` for every source named in `sourceIds` (strings or numbers), ignoring anything that is not an id. */
@@ -114,16 +162,17 @@ export function after(db: Db, sourceId: number, state?: BeforeSync | null): List
             record.get(h.identity)!.add(h.category_id);
         }
         const rows = keyedRows(db, sourceId);
+        const shownHere = new Set(db.prepare<[number], { k: string }>(`SELECT category_id || char(0) || identity AS k FROM shown_while_restoring WHERE source_id = ?`).all(sourceId).map(r => r.k));
         const occupied = new Set(rows.map(r => r.category_id));
         const setFlag = db.prepare('UPDATE playlist_items SET is_hidden = ? WHERE id = ?');
         for (const r of rows) {
             const groups = record.get(r.key);
-            const hidden = groups ? (groups.has(r.category_id) || [...groups].some(g => !occupied.has(g))) : false;
+            const hidden = groups ? (groups.has(r.category_id) || ([...groups].some(g => !occupied.has(g)) && !shownHere.has(`${r.category_id}\u0000${r.key}`))) : false;
             if (Number(hidden) !== r.is_hidden) setFlag.run(hidden ? 1 : 0, r.id);
         }
         const listed: ListedGroup[] = [];
         // The first sync of a source shows everything, as before: there is nothing yet to keep tidy.
-        if (!state || state.groups.size === 0) return listed;
+        if (!state || state.groups.size === 0 || restoring(db, sourceId)) return listed;
         const groups = db.prepare<[number], { category_id: string; name: string }>(`SELECT category_id, name FROM categories WHERE source_id = ? AND type = 'live'`).all(sourceId);
         const members = db.prepare<[number, string], { identity: string }>(`SELECT ${IDENTITY} AS identity FROM playlist_items p
             WHERE p.source_id = ? AND p.type = 'live' AND p.category_id = ?`);

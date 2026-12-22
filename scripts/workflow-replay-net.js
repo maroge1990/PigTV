@@ -1,6 +1,6 @@
 // Loaded into every node process of a replayed server (scripts/workflow-replay.js, NODE_OPTIONS): nothing leaves this
 // machine. A connection to any other host fails and is noted (REPLAY_NET_LOG), and the sport feeds are answered from
-// test/fixtures, moved to today, so both sides read the same games.
+// test/fixtures, moved to the hours before now, so both sides read the same games.
 'use strict';
 const fs = require('node:fs'), net = require('node:net'), path = require('node:path'), dgram = require('node:dgram');
 
@@ -34,13 +34,16 @@ const SPORT = {
     'cricket/scorepanel': 'sport-page-cricket/scorepanel-20261031.json', 'mma/ufc/scoreboard': 'espn-individual/ufc-2026-10-31.json',
     'golf/pga/scoreboard': 'espn-events/golf-pga-scoreboard-2026-11-01.json', 'tennis/atp/scoreboard': 'espn-individual/tennis-atp-2026-11-01.json'
 };
-const DAY = 24 * 3600e3;
+const HOUR = 3600e3;
+// The run's own start, the same for both sides: an hour that turns during the run moves no game.
+const START = Number(process.env.REPLAY_START) || Date.now();
 const ISO = /\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z/g;
-/** The stored answer with its dates moved by whole days, so that its first game is today. */
-function moved(text, now = Date.now()) {
+/** The stored answer with its dates moved by whole hours, so that its first game began about three hours ago: the sport
+ * page drops a finished game 12 hours after its start, so a fixed time of day would fail for half the day. */
+function moved(text, now = START) {
     const first = (JSON.parse(text).events || []).map(e => Date.parse(e.date)).filter(Number.isFinite).sort((a, b) => a - b)[0];
     if (!first) return text;
-    const by = (Math.floor(now / DAY) - Math.floor(first / DAY)) * DAY;
+    const by = (Math.floor(now / HOUR) - 3 - Math.floor(first / HOUR)) * HOUR;
     return text.replace(ISO, t => { const iso = new Date(Date.parse(t) + by).toISOString(); return /:\d\d:\d\d/.test(t) ? iso.replace('.000Z', 'Z') : iso.replace(/:\d\d\.\d+Z$/, 'Z'); });
 }
 const realFetch = globalThis.fetch;

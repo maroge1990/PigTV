@@ -129,3 +129,8 @@ test('the recording engine\'s parts never load the engine', () => {
     const lines = fs.readFileSync(file, 'utf8').split('\n').length;
     assert.ok(lines < 1260, `recordingEngine is ${lines} lines: split it rather than grow it back`);
 });
+
+test('the provider sync stays split: what it checks and what it writes are files of their own', () => {
+    const lines = fs.readFileSync(path.join(__dirname, '../server/services/syncService.mts'), 'utf8').split('\n').length;
+    assert.ok(lines < 1100, `syncService is ${lines} lines: split it rather than grow it back`);
+});

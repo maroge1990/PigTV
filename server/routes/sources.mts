@@ -85,8 +85,11 @@ router.get('/providers', requireAdmin, async (req, res) => {
         // 0184: whether an Xtream login is known for it (an M3U's is read out of its playlist):
         // the account check and the provider's full channel list both need one.
         const hasLogin = (s: Source) => { try { return Boolean(providerAccounts.deriveLogin(s)); } catch { return false; } };
+        const change = providerPromotion.pending();
         res.json(all.map(s => ({
             ...adminSummary(s), ...(s.role === 'backup' ? { backupChannels: backupChannels.count(s.id) } : {}),
+            // The next primary: until its channels are in, or not after all (`failed`: 30 days without them).
+            ...(change?.toId === s.id ? { takingOver: change.expired ? 'failed' : 'waiting' } : {}),
             hasLogin: hasLogin(s), sharesAccountWith: sharing(s) })));
     } catch (err) {
         console.error('Error getting providers:', err);
@@ -243,19 +246,25 @@ router.post('/', async (req, res) => {
 });
 
 /**
- * Save the providers in this order (first = primary, then backups 1..n) and sync the ones
- * whose role changed, in the background. Returns whether any role changed.
+ * The providers in this order: the first is the primary, the rest are backups 1..n. Another primary than now takes over once
+ * its channels are in (providerPromotion.request), so its sync starts here. Returns that change's dry run, or null.
  */
-async function applyOrder(providers: Source[], ids: number[]) {
-    const before = new Map(providers.map(s => [s.id, s]));
-    const places = ids.map((id: number, i: number) => ({ id, role: i === 0 ? 'primary' : 'backup', priority: i === 0 ? null : i }));
-    if (!places.some(p => before.get(p.id)!.role !== p.role || (before.get(p.id)!.priority ?? null) !== p.priority)) return false;
-    await sources.setOrder(places);
-    const changed = places.filter(p => before.get(p.id)!.role !== p.role);
-    // The demoted provider first, so its channels are out of the library before the new primary's arrive.
-    changed.sort((a: { role: string }, b: { role: string }) => (a.role === 'backup' ? 0 : 1) - (b.role === 'backup' ? 0 : 1));
-    (async () => { for (const p of changed) await syncService.syncSource(p.id); })().catch(console.error);
-    return changed.length > 0;
+function applyOrder(ids: number[]): ReturnType<typeof providerPromotion.request> {
+    const report = getDb().transaction(() => {
+        const change = providerPromotion.request(ids);
+        const primary = change ? change.fromSourceId : ids[0]!; // until then
+        saveOrder([primary, ...ids.filter(id => id !== primary)]);
+        return change;
+    })();
+    if (report) syncService.syncSwitched(ids[0]!).catch(console.error);
+    return report;
+}
+
+/** The roles and places as these ids say, now. */
+function saveOrder(ids: number[]) {
+    const places = ids.map((id, i) => ({ id, role: i === 0 ? 'primary' : 'backup', priority: i === 0 ? null : i }));
+    const now = new Map(sources.listParsed().map(s => [s.id, s]));
+    if (places.some(p => now.get(p.id)!.role !== p.role || (now.get(p.id)!.priority ?? null) !== p.priority)) providerPromotion.keeping(() => sources.setOrder(places));
 }
 
 /** Primary first, then the backups by priority (empty last), then id. */
@@ -274,10 +283,9 @@ router.get('/:id/promotion-preview', requireAdmin, async (req, res) => {
         const target = await sources.getById(req.params.id as string);
         if (!target || target.type === 'epg') return res.status(404).json({ error: 'Provider not found' });
         if (target.role !== 'backup') return res.status(400).json({ error: 'This provider is already the primary' });
-        const promotion = providerPromotion;
-        const fromId = promotion.currentPrimary();
-        if (fromId == null) return res.status(400).json({ error: 'There is no primary provider' });
-        res.json(promotion.plan(fromId, target.id).report);
+        const report = providerPromotion.preview(target.id);
+        if (!report) return res.status(400).json({ error: 'There is no primary provider' });
+        res.json(report);
     } catch (err) {
         console.error('Error previewing a promotion:', (err as Error).message);
         res.status(500).json({ error: 'Could not preview the change' });
@@ -306,8 +314,8 @@ router.get('/:id/disable-preview', requireAdmin, async (req, res) => {
  *
  * The order of the provider cards is the whole of their roles: the first is the primary
  * (its channels and guide are shown), the rest are backups tried in that order. Every
- * provider must be named once. Saved in one go; a provider whose role changed is synced
- * (the old primary leaves the library, the new one fills it).
+ * provider must be named once. Saved in one go. A new primary takes over once its channel
+ * list is in (GET /providers `takingOver`); until then the present one stays.
  */
 router.put('/order', async (req, res) => {
     try {
@@ -317,27 +325,8 @@ router.put('/order', async (req, res) => {
         if (!ids || ids.length !== providers.length || new Set(ids).size !== ids.length || !ids.every((id: number) => known.has(id))) {
             return res.status(400).json({ error: 'ids must list every provider exactly once' });
         }
-        // #15 (0374): a backup made the primary takes the lineup over (providerPromotion.mts).
-        // #180: until the new primary's first complete sync has used the plan, the lineup is still the old primary's:
-        // an order that keeps the new one first keeps the plan, the old one back first drops it, and any other
-        // primary would be built from a list not written yet, so it waits.
-        const promotion = providerPromotion;
-        const waiting = promotion.pending();
-        let carried = null;
-        if (waiting) {
-            if (ids[0] === waiting.fromId) promotion.clear();
-            else if (ids[0] !== waiting.toId) {
-                const name = (id: number | undefined) => providers.find(s => s.id === id)?.name || 'The new primary';
-                return res.status(409).json({ error: `${name(waiting.toId)} is still becoming the primary (its channels are being synced). `
-                    + `Try again once that has finished, or move ${name(waiting.fromId)} back to the top first.` });
-            }
-        } else {
-            const fromId = promotion.currentPrimary();
-            if (fromId != null && ids[0] !== fromId && providers.find(s => s.id === ids[0])?.role === 'backup') {
-                carried = promotion.store(fromId, ids[0]);
-            }
-        }
-        res.json({ success: true, primaryChanged: await applyOrder(providers, ids), ...(carried ? { promotion: carried } : {}) });
+        const promotion = applyOrder(ids);
+        res.json({ success: true, primaryChanged: !!promotion, ...(promotion ? { promotion } : {}) });
     } catch (err) {
         console.error('Error saving the provider order:', err);
         res.status(500).json({ error: 'Failed to save the provider order' });
@@ -358,13 +347,13 @@ router.put('/:id', async (req, res) => {
             others: (await sources.getAll()).filter(o => o.id !== existing.id), hasStreams
         });
         if (checked.error) return res.status(400).json({ error: checked.error });
-        const updated = await sources.update(req.params.id, {
+        const updated = await providerPromotion.keeping(() => sources.update(req.params.id, {
             name: name || existing.name,
             url: url || existing.url,
             username: username !== undefined ? username : existing.username,
             password: password !== undefined ? password : existing.password,
             ...checked.fields
-        });
+        }));
         // Trigger Sync (if critical fields changed? safely just trigger it). 0172: except when the
         // request only touched the failover order; that changes nothing a sync reads, and a
         // backup's sync is a big one.
@@ -408,19 +397,20 @@ router.delete('/:id', async (req, res) => {
         backupChannels.removeFor(sourceId); // 0170
         rawChannels.removeFor(sourceId); // 0178
         channelLinks.removeFor(sourceId); // 0171
-        // #180: a plan from or to a deleted provider has nothing left to carry, or nowhere to go.
-        { const promotion = providerPromotion; const waiting = promotion.pending();
-            if (waiting && (waiting.fromId === sourceId || waiting.toId === sourceId)) promotion.clear(); }
+        const change = providerPromotion.pending();
+        providerPromotion.forget(db, sourceId); // #180: a change from or to it has nothing left to carry, or nowhere to go
 
         console.log(`[Source] Cascade delete for source ${sourceId}: ${catResult.changes} categories, ${itemResult.changes} items, ${epgResult.changes} EPG programs`);
 
         // Delete source config and related hidden items (favorites handled by db.js)
         await sources.delete(sourceId);
 
-        // 0182: the cards close up. With the primary gone, the first backup takes its place.
+        // 0182: the cards close up. With the primary gone, the backup that was to take its place does, else the first one.
         if (existing.type !== 'epg') {
             const left = inOrder((await sources.getAll()).filter(s => s.type !== 'epg'));
-            if (left.length) await applyOrder(left, left.map(s => s.id));
+            const next = left[0]?.role === 'backup' ? left.find(s => s.id === change?.toId) || left[0] : undefined;
+            if (left.length) saveOrder((next ? [next, ...left.filter(s => s !== next)] : left).map(s => s.id));
+            if (next) syncService.syncSwitched(next.id).catch(console.error);
         }
 
         // Its channels are gone from the guide too, and nothing else here
@@ -436,7 +426,7 @@ router.delete('/:id', async (req, res) => {
 // Toggle source enabled/disabled
 router.post('/:id/toggle', async (req, res) => {
     try {
-        const updated = await sources.toggleEnabled(req.params.id);
+        const updated = await providerPromotion.keeping(() => sources.toggleEnabled(req.params.id));
         if (!updated) {
             return res.status(404).json({ error: 'Source not found' });
         }

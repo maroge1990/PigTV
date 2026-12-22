@@ -291,8 +291,8 @@ export const sources = {
     writeSources((db) => { db.prepare('DELETE FROM app_sources WHERE id = ?').run(parseInt(id as string)); });
   },
 
-  /** 0182: the role and failover place of every provider, saved together: [{ id, role, priority }]. */
-  async setOrder(places: Pick<Source, 'id' | 'role' | 'priority'>[]): Promise<void> {
+  /** 0182: the role and failover place of every provider, saved together: [{ id, role, priority }]. Synchronous, so it can be part of a larger transaction. */
+  setOrder(places: Pick<Source, 'id' | 'role' | 'priority'>[]): void {
     writeSources((db) => {
       const read = db.prepare<[number], DataRow>('SELECT data FROM app_sources WHERE id = ?');
       const save = db.prepare('UPDATE app_sources SET data = ? WHERE id = ?');

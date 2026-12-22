@@ -40,6 +40,7 @@ import * as sportsDashboard from './sportsDashboard.mts';
 import * as sportFeeds from './sportFeeds.mts';
 import * as sportIndividual from './sportIndividual.mts';
 import * as textFold from './textFold.mts';
+import * as officialGames from './officialGames.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
 import type { Db } from '../db/types.mts';
 import type { FixtureRecord, TeamFields } from './sportsFixturesEspn.mts';
@@ -175,19 +176,24 @@ function categoryLeagues(db: Db = getDb()) {
 function ruleLeagues(db: Db, now = Date.now()) {
     const out = new Set<string>();
     try {
+        // #458: "Record every game" goes by the fixtures, so its league is read though nobody follows it
+        for (const { match } of db.prepare<[], { match: string }>(`SELECT match FROM recording_rules WHERE kind = 'sport' AND enabled = 1`).all()) {
+            const league = sportsClassify.canonicalLeague(match) || sportsClassify.teamFollow(match)?.league;
+            if (league) out.add(league);
+        }
         const rows = db.prepare<[], { game_id: string | null; game_league: string }>(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1
             AND (game_league IS NOT NULL OR (postponed_at IS NOT NULL AND game_id LIKE 'espn:cricket/%'))`).all();
         if (!rows.length) return out;
-        const rules = gameRuleLife;
-        let store: ReturnType<typeof sportsDashboard.store> | null = null;
-        try { store = sportsDashboard.store(); } catch { store = null; }
-        for (const r of rows) if (!rules.gameRuleSpent(r, store && r.game_id ? store.game(r.game_id) : null, now)) {
+        for (const r of rows) if (!gameRuleLife.gameRuleSpent(r, officialGames.game(r.game_id), now)) {
             // #377: a postponed international whose league is not known (its series is found, not fixed): any cricket group's
             for (const l of r.game_league ? [r.game_league] : CRICKET_GROUPS) out.add(l);
         }
     } catch { /* no rules table (yet) or no such columns: none */ }
     return out;
 }
+
+/** Whether a league has official fixtures to read at all: ESPN's, its own feed's, or a tour's events. */
+const hasFixtures = (l: string | null | undefined): boolean => Boolean(l) && Boolean(ESPN_LEAGUE_PATHS[l!] || CRICKET_GROUPS.includes(l!) || sportFeeds.has(l!) || sportIndividual.has(l!));
 
 /**
  * The leagues to actually fetch: named by the follow list, a sport category or (`rules`, the default) a team-schedule
@@ -196,8 +202,33 @@ function ruleLeagues(db: Db, now = Date.now()) {
 function neededLeagues(db: Db = getDb(), { rules = true, now = Date.now() }: { rules?: boolean; now?: number } = {}) {
     const wanted = new Set([...followedLeagues(db), ...categoryLeagues(db), ...(rules ? ruleLeagues(db, now) : [])]);
     const out = new Set<string>();
-    for (const l of wanted) if (ESPN_LEAGUE_PATHS[l] || CRICKET_GROUPS.includes(l) || sportFeeds.has(l) || sportIndividual.has(l)) out.add(l);
+    for (const l of wanted) if (hasFixtures(l)) out.add(l);
     return out;
+}
+
+/**
+ * #458: has the server been told which games of a league there are at a time? By the collector's window as last
+ * answered, or for a competition without one (sportFeeds, sportIndividual, other cricket) its last answer: the window it
+ * reaches, and for a feed up to its last game. By the time asked about, never by the league alone. The stored season says
+ * which games there are, never that there is no other: an answer may leave one out. For Search; a recording rule never goes
+ * by the guide alone for a league with fixtures (hasFixtures), read or not.
+ */
+type Covers = (league: string | null | undefined, at: number) => boolean;
+const REACH_MS = 72 * HOUR_MS;
+function covered(db: Db = getDb()): Covers {
+    const windows = new Map<string, [number, number]>(), held = new Map<string, number>();
+    const answered = new Map(db.prepare<[], { league: string; read_at: number }>('SELECT league, read_at FROM sport_fixture_reads WHERE answered = 1').all().map(r => [r.league, r.read_at]));
+    try {
+        for (const r of db.prepare<[], CoverageRow & { league: string }>('SELECT league, covered_from, covered_to FROM sports_dashboard_coverage').all()) windows.set(r.league, [r.covered_from, r.covered_to]);
+        for (const r of db.prepare<[], { league: string; last: number }>('SELECT league, MAX(start) AS last FROM sports_dashboard_catalog GROUP BY league').all()) held.set(r.league, r.last);
+    } catch { /* the collector has stored nothing yet */ }
+    return (league, at) => {
+        if (!league) return false;
+        const window = windows.get(league);
+        if (window && at >= window[0] && at < window[1]) return true;
+        if (ESPN_LEAGUE_PATHS[league] || CRICKET_GROUPS.includes(league) || !answered.has(league)) return false;
+        return at < Math.max(answered.get(league)! + REACH_MS, sportFeeds.has(league) ? held.get(league) ?? 0 : 0);
+    };
 }
 
 // ---- state (for "only log a failure once") ----------------------------------------------------
@@ -593,15 +624,19 @@ function seenOver(gameId: string, db: Db = getDb()): boolean {
  * (sports_dashboard_coverage), the cards those answers listed, its span and its oldest answer's time; the roster as
  * before. A league with no such window yet (the first minutes after an upgrade) reads what an older build's fixture
  * refresh last stored, if anything (storedLeague): that store's own window and age bound it as they always did.
+ *
+ * #458 (Codex on 4.4.0, round 4): when a game is, is the official games' word (officialGames), not the card's: one the
+ * season gave another date is at that date here, listed by the collector or not, so its new listing is not called a replay.
  */
 function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFixtures> {
     if (!enabled() || !leagues || !leagues.size) return new Map();
     const db = getDb();
     const out = new Map<string, LeagueFixtures>();
-    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => CardRow[] } | null;
+    let coverage: { get: (league: string) => CoverageRow | undefined }, cards: { all: (listed: string) => CardRow[] } | null, dated: { get: (id: string) => { start: number } | undefined } | null = null;
     try {
         coverage = db.prepare<[string], CoverageRow>('SELECT covered_from, covered_to, observed_at, listed FROM sports_dashboard_coverage WHERE league = ?');
         cards = db.prepare<[string], CardRow>(CARDS_SQL);
+        dated = db.prepare<[string], { start: number }>('SELECT start FROM sports_dashboard_catalog WHERE id = ?');
     } catch { coverage = { get: () => null as unknown as undefined }; cards = null; } // the collector has not stored anything yet
     for (const league of leagues) {
         if (!ESPN_LEAGUE_PATHS[league] && !CRICKET_GROUPS.includes(league)) continue;
@@ -612,11 +647,18 @@ function snapshot(leagues: Set<string> | null | undefined): Map<string, LeagueFi
             continue;
         }
         const fixtures: Fixture[] = [];
+        const add = (card: ScheduleGame, over: number | null = null): void => { const fixture = cardFixture(card, over); if (fixture) fixtures.push(fixture); };
+        const official = new Map(officialGames.settledGames(db, league, row.covered_from, row.covered_to, row.listed).map(g => [g.id, g]));
         for (const r of cards!.all(row.listed)) {
             let card;
             try { card = JSON.parse(r.data); } catch { continue; }
-            const fixture = cardFixture(card, overAt(r));
-            if (fixture) fixtures.push(fixture);
+            const now = official.get(card.id);
+            official.delete(card.id);
+            add(now && Math.abs(now.start - card.start) > 60e3 ? { ...card, start: now.start, end: now.end, fixture: { ...card.fixture, end: now.end } } : card, overAt(r));
+        }
+        for (const g of official.values()) { // one the collector's answer had at this very time and has no more is gone
+            const card = dated!.get(g.id);
+            if (!card || Math.abs(card.start - g.start) > 60e3) add(g as unknown as ScheduleGame);
         }
         const teams = (loadTeams(db, league)?.teams || []).map(t => ({ id: t.id ?? null, aliases: teamAliasSides(t, league) })).filter(t => t.aliases);
         out.set(league, { fixtures, teamsAliases: teams.map(t => t.aliases!), teamIds: teams.map(t => t.id), coverage: { from: row.covered_from, to: row.covered_to, at: row.observed_at } });
@@ -721,7 +763,7 @@ const teamsOfExport = (...args: Parameters<typeof teamsOf>) => stubs.teamsOf(...
 const rosterForExport = (...args: Parameters<typeof rosterFor>) => stubs.rosterFor(...args);
 export {
     cricketNicknames,
-    enabledExport as enabled, neededLeagues, categoryLeagues, refreshAll, scheduleRefresh,
+    enabledExport as enabled, neededLeagues, hasFixtures, covered, categoryLeagues, refreshAll, scheduleRefresh,
     refreshPass, startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset, ESPN_LEAGUE_PATHS,
     INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames, seenOver,
     toFixture, cardFixture, teamAliasSides, f1Session

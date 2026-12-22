@@ -298,7 +298,7 @@ async function* parseStreaming(input: any, batchSize = 1000): AsyncGenerator<Bat
     // line - just a channel that silently "has no EPG today". A real queue
     // fixes the loss on its own; this limit is what keeps that queue from
     // growing unboundedly if the consumer (a synchronous DB insert per
-    // batch, in syncService.mts) is ever slower than parsing, which bursty
+    // batch, in guideWrite.mts) is ever slower than parsing, which bursty
     // gzip input can otherwise outrun by a wide margin.
     const BATCH_QUEUE_LIMIT = 3;
 

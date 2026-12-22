@@ -466,6 +466,24 @@ export function initSchema(): void {
     // R10: a mapping made by "Auto-map" carries its batch (null = the admin's own), so a batch can
     // be undone without touching anything chosen by hand.
     try { db.exec('ALTER TABLE epg_mappings ADD COLUMN batch TEXT'); } catch (e) { /* already present */ }
+    // The matches a new primary took over from the ones before it, the latest first by `place` (services/providerPromotion.mts).
+    // The first with programmes counts, only while the channel's own guide id has none (services/epgMapping.mts).
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS epg_inherited (
+            source_id INTEGER NOT NULL,
+            channel_key TEXT NOT NULL,
+            tvg_id TEXT NOT NULL,
+            place INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            batch TEXT,
+            mirrored INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (source_id, channel_key, tvg_id)
+        );
+    `);
+    // For a version before this one, which reads epg_mappings alone, the one in use is written there too (epgMapping.mirror).
+    // Such a row is no choice of the admin's while `mirrored` is still its updated_at; epg_own is the rest.
+    try { db.exec('ALTER TABLE epg_mappings ADD COLUMN mirrored INTEGER'); } catch (e) { /* already present */ }
+    db.exec('CREATE VIEW IF NOT EXISTS epg_own AS SELECT source_id, channel_key, tvg_id, updated_at, batch FROM epg_mappings WHERE mirrored IS NULL OR mirrored <> updated_at');
 
     // Sport categories (0146, contract C-H): the live categories an admin marked
     // as sport, for the Apple Home screen's "Sport on now" row. A row present =
@@ -531,6 +549,25 @@ export function initSchema(): void {
             last_error TEXT,
             last_error_at INTEGER,
             fixture_count INTEGER
+        );
+    `);
+    // #458: when each league's days ahead were last read, and when their being out of reach was last told (fixtureWatch.mts)
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS sport_fixture_reads (
+            league TEXT PRIMARY KEY,
+            read_at INTEGER NOT NULL,   -- when never answered: since when it is wanted
+            warned_at INTEGER,
+            answered INTEGER NOT NULL DEFAULT 0
+        );
+    `);
+    // #458: when each answer of a competition's whole season was read (seasonStore.mts; its games are officialGames' own table)
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS sport_season_reads (
+            league TEXT NOT NULL,
+            source TEXT NOT NULL,
+            dates TEXT NOT NULL,
+            read_at INTEGER NOT NULL,
+            PRIMARY KEY (league, source, dates)
         );
     `);
     // 0162: the [from, to) window the LAST SUCCESSFUL fetch actually covered, so
