@@ -1915,7 +1915,8 @@ client that gets 404 keeps building Upcoming from `/front` as before.
     own cards (C-R `games[]`, each with its channels and recording state), still to start (`status: "scheduled"`, on air
     before play included); a `/front` card from `horizon` on (a next round) is not. The near window always wins: a game it
     holds is never also a schedule card.
-  - Items from `horizon` on come from season schedules, read once a day per follow (kept 24 hours; a football read
+  - Items from `horizon` on come, with `scope=all`, from the server's stored games of every followed competition (below), and
+    for a follow from season schedules, read once a day per follow (kept 24 hours; a football read
     missing its games ahead, or any failed read, is retried after 15 minutes). Between seasons they are the next
     season's games, once ESPN lists them (4.2.1, #458).
   - `complete`: false when a season schedule or calendar could not be read (ESPN failure, including a failed refresh or
@@ -1935,12 +1936,15 @@ client that gets 404 keeps building Upcoming from `/front` as before.
   nothing else, until listings exist. Only games in a league the account follows in that sport (the near window holds
   only those).
 - With `scope=all` the International groups keep C-R's rule past `horizon`: with a followed nation, its games and the
-  tournaments only. These games come from what the server stores about once a day, so they never make `complete` false.
+  tournaments only. These games come from what the server stores about once a day, so they never make `complete` false. A
+  game with both sides undecided is left out until one is known, and one ESPN no longer lists goes within about two days.
 - A `calendar` card (a followed driver's or player's series or tour: F1, IndyCar, NASCAR, tennis, golf; with `scope=all`
-  also F1, tennis and golf nobody is followed in, `followed: false`) is one event of
+  every followed competition of individuals, MotoGP, Supercars and UFC too, `followed: false` where nobody followed takes
+  part) is one event of
   the season's calendar: `id` `"cal:<league>:<espnId>"` (an entry ESPN gives no id: `"cal:<league>:d<YYYYMMDD>-<name>"`,
   from its start and name), `league`, `title` (the event's name), `start`, `end` (its last day) or null,
-  `status: "scheduled"`, `competitors: []`, `venue` or null, `followed: true`, `competitionLogo`, `channels: []`,
-  `listed: false`. Once inside the horizon the near window's own cards (sessions, rounds) replace it.
+  `status: "scheduled"`, `competitors: []`, `venue` or null, `followed`, `competitionLogo`, `channels: []`,
+  `listed: false`. Once inside the horizon the near window's own cards (sessions, rounds) replace it; a race weekend
+  whose first session is inside the horizon has only those, so a race just past it appears as the horizon reaches it.
 - A postponed or cancelled game leaves at the next daily read; until then it can show at its old time.
 - Recording from a `schedule` or `calendar` card is not offered in 3.14.0: the client waits for listings (`listed`).

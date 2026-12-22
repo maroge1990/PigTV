@@ -91,7 +91,7 @@ function aflwGames(json: Raw, badges: Record<string, string> = {}, registerImage
             return side(t.id, t.name, [str(t.nickname), str(t.abbreviation), str(t.club?.name)].filter(n => n && n !== 'TBD'), badge ? registerImage(badge) : null);
         });
         const scores = [m.home?.score?.totalScore, m.away?.score?.totalScore].map(score);
-        out.push(game({ id: `aflw:${m.id}`, league: 'AFLW', start, title: competitors.map(c => c.name).join(' v '), competitors,
+        out.push(game({ id: `aflw:${m.id}`, league: 'AFLW', start, title: competitors.map(c => c.name).join(' v '), competitors, ...(m.status === 'PLACEHOLDER' ? { open: true as const } : {}),
             snapshot: { state, progress: {}, scores: ['live', 'finished'].includes(state) && scores.every(Boolean) ? scores as string[] : null, situation: null } }));
     }
     return out;

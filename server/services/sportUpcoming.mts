@@ -13,8 +13,8 @@
  *                holds only those, so a card keeps its identity as it enters it). `source: "schedule"`.
  *   calendar     a followed driver's or player's series or tour (F1, IndyCar, NASCAR, tennis, golf): the ESPN scoreboard's
  *                `leagues[0].calendar`, one card per event from the horizon on. `source: "calendar"`.
- *   season       #544, `scope=all` only: every other stored game of the followed competitions (officialGames.coming, read
- *                about once a day by the season store: never a request from here), AHEAD_DAYS ahead, and as far as it is
+ *   season       #544, `scope=all` only: every other stored game of the followed competitions (seasonStore.coming, read
+ *                about once a day: never a request from here), AHEAD_DAYS ahead, and as far as it is
  *                stored when the list is filtered to one competition. The same shapes and `source` as the two above, which
  *                win; the nations rule of the International groups holds (#195, sportGroups.mts), as in the near window.
  *
@@ -40,6 +40,8 @@ import * as sportCards from './sportCards.mts';
 import * as sportGroups from './sportGroups.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as officialGames from './officialGames.mts';
+import * as seasonStore from './seasonStore.mts';
+import { MOTOR } from './gameJoin.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
 import * as logoCache from './logoCache.mts';
 import type { Card, FollowMatch, FrontArgs, Prefs } from './sportFront.mts';
@@ -85,8 +87,9 @@ export interface UpcomingSources {
     rosterId(league: string, name: string): string | null;
     registerImage(url: string): string | null;
     season(leagues: string[], from: number, to: number | null): OfficialGame[];
-    roster(league: string): { id?: unknown; logo?: unknown }[];
-    nation(league: string, names: string[]): boolean;
+    roster(league: string): Parameters<typeof sportsFixtures.soundTeams>[0];
+    sides(league: string): string[];
+    entryLists(): { league: string; players?: string[] | undefined }[];
     competitionLogo(league: string): string | null;
 }
 
@@ -99,6 +102,7 @@ const KEPT_MAX_MS = 7 * 24 * HOUR_MS; // the longest a complete football read st
 const WAIT_MS = 2000; // as the banners' cold wait
 const TIMEOUT_MS = 10000;
 const DEFAULT_LIMIT = 40, MAX_LIMIT = 100;
+const SESSIONS = new Set(['F1', 'MotoGP']); // stored a game per session
 const WEEKEND_MS = 4 * 24 * HOUR_MS; // a race weekend, from its first session
 const CURSOR_VERSION = '1';
 const TENNIS_MAJOR = /^(?:Australian Open|Roland[- ]Garros|French Open|Wimbledon|U\.?S\.? Open)\b/i;
@@ -320,62 +324,72 @@ async function farItems(prefs: Prefs, { now, horizon, src }: { now: number; hori
 }
 
 /**
- * #544: adds the stored games of the followed competitions (or of `league` alone) that no follow's schedule or calendar
- * gave, from `horizon` up to `to` (null: as far as they are stored). Tennis, golf and F1 as a calendar gives them: a card
- * per tournament or race weekend; none of a competition whose followed person's calendar is among `items` already.
+ * #544: adds the stored games of the followed competitions (or of `league` alone) that no follow's schedule gave, from
+ * `horizon` up to `to` (null: as far as they are stored). A sport of individuals as its calendar would give it: a card per
+ * tournament, race weekend or fight night, and none where a followed person's calendar is read (farItems says when it was
+ * not: the card must not change its id between two pages).
  */
 function addSeason(items: Map<string, Found>, prefs: Prefs, { league, horizon, to, src }: { league: string | null; horizon: number; to: number | null; src: UpcomingSources }) {
-    const names: Record<string, string[]> = {}, persons = new Set<string>(), narrowed = new Set<string>(), wanted = new Set<string>();
+    const names: Record<string, string[]> = {}, narrowed = new Set<string>(), wanted = new Set<string>();
     for (const s of prefs.sports || []) for (const l of s.leagues) {
         if (league && l !== league) continue;
+        if (s.teams?.length && sportCatalog.followsOf(s.sport) === 'person' && calendarSource(l)) continue;
         wanted.add(l);
         if (!s.teams?.length) continue;
         names[l] = s.teams;
-        if (sportCatalog.followsOf(s.sport) === 'person') persons.add(l);
-        if (sportGroups.isGroup(l) && src.nation(l, s.teams)) narrowed.add(l);
+        // by the sides of its stored games too: cricket's stored roster is only who plays in the next three days
+        if (sportGroups.isGroup(l) && sportGroups.followsNation(l, s.teams, [...sportGroups.storedRoster(l), ...src.sides(l).map(name => ({ name }))])) narrowed.add(l);
     }
     if (!wanted.size) return;
-    const calendars = new Set([...items.values()].filter(x => x.card.source === 'calendar').map(x => x.card.league));
+    const listedBy = Object.keys(names).some(l => MOTOR.has(l)) ? sportCards.driversListed(src.entryLists()) : new Map<string, Set<string>>();
     const weekends = new Map<string, UpcomingItem>();
     // from a weekend's length before the horizon: a race weekend that starts inside it is the near window's, its later sessions too
     for (const g of src.season([...wanted], horizon - WEEKEND_MS, to)) {
-        if (items.has(g.id) || calendars.has(g.league) || (g.start < horizon && g.league !== 'F1')) continue;
-        const kind = sportIndividual.LEAGUES[g.league]?.kind;
-        const whole = g.league === 'F1' || kind === 'tennis' || kind === 'golf';
-        // names known before any result only (as with scores hidden); a series or tour is its followers' whole, as its calendar is
-        const matches = whole && persons.has(g.league) ? names[g.league]!.map(name => ({ name, competitor: null })) : sportCards.followMatchesFor(g, names, new Map(), true);
+        const sessions = SESSIONS.has(g.league), kind = sportIndividual.LEAGUES[g.league]?.kind;
+        if (items.has(g.id) || (g.start < horizon && !sessions)) continue;
+        if (g.competitors.length === 2 && g.competitors.every(c => officialGames.undecided(c.name))) continue; // a bracket's empty places, all alike
+        const matches = sportCards.followMatchesFor(g, names, listedBy, true); // by names known before any result, as with scores hidden
         if (narrowed.has(g.league) && !matches.length && !sportGroups.isTournament(g)) continue;
         const shared = { league: g.league, start: g.start, status: 'scheduled', followed: matches.length > 0, competitionLogo: null, channels: [], listed: false };
-        if (!whole) {
+        const found = { game: g, names: new Set(matches.map(m => m.name)) };
+        if (!kind && !MOTOR.has(g.league)) {
             const sides = matches.flatMap(m => (m.competitor === null ? [] : [m.competitor])).sort((a, b) => a - b);
-            items.set(g.id, { game: g, names: new Set(matches.map(m => m.name)), card: { ...shared, id: g.id, end: null, freshness: 'unavailable', title: g.title,
+            items.set(g.id, { ...found, card: { ...shared, id: g.id, end: null, freshness: 'unavailable', title: g.title,
                 competitors: [], venue: g.venue ?? null, ...(sides.length ? { followedSides: sides } : {}), source: 'schedule', ...(g.startKnown ? {} : { timeValid: false }) } });
             continue;
         }
-        const f1 = g.league === 'F1', title = f1 ? sportPageF1.raceName(g.title) || g.title : g.title, end = Math.max(g.start, g.end ?? g.start);
-        const weekend = f1 ? weekends.get(title) : undefined;
-        if (weekend && g.start - weekend.start <= WEEKEND_MS) { weekend.end = Math.max(weekend.end!, end); continue; }
-        const card: UpcomingItem = { ...shared, id: calendarId(g.league, { espnId: f1 ? null : /:(\d{1,15})$/.exec(g.id)?.[1] ?? null, label: title, start: g.start }),
+        const title = g.league === 'F1' ? sportPageF1.raceName(g.title) || g.title : sessions ? g.title.split(' · ')[0]! : g.title;
+        const key = `${g.league}|${title}`, weekend = sessions ? weekends.get(key) : undefined;
+        if (weekend && g.start - weekend.start <= WEEKEND_MS) { weekend.end = g.start; continue; }
+        // the last day: a race or a fight night has one (its end, hours later, may fall on the next), and golf's end is its last day's
+        const end = sessions ? g.start : kind === 'race' || kind === 'fight' ? null : kind === 'golf' && g.end ? g.end - 24 * HOUR_MS : g.end ?? null;
+        const card: UpcomingItem = { ...shared, id: calendarId(g.league, { espnId: sessions ? null : /^espn:.*:(\d{1,15})$/.exec(g.id)?.[1] ?? null, label: title, start: g.start }),
             title, end, competitors: [], venue: null, source: 'calendar' };
-        if (f1) weekends.set(title, card);
-        if (g.start >= horizon) items.set(card.id, { game: g, names: new Set(matches.map(m => m.name)), card });
+        if (sessions) weekends.set(key, card);
+        if (g.start >= horizon && !items.has(card.id)) items.set(card.id, { ...found, card });
     }
 }
 
-/** Page `cards` with the badges of the stored games among them (`games`), which keep none: the league's stored roster's, by ESPN id. */
+/** Page `cards` with the badges of the stored games among them (`games`): the league's stored roster's, by ESPN id, else the game's own (cricket has a roster only of who plays in the next days). */
 function dressed(cards: UpcomingItem[], games: Map<string, OfficialGame>, src: UpcomingSources): UpcomingItem[] {
-    const badges = new Map<string, Map<string, string>>();
-    const logo = (league: string, id: unknown): string | null => {
-        let of = badges.get(league);
-        if (!of) badges.set(league, of = new Map(src.roster(league).flatMap((t): [string, string][] => (typeof t.logo === 'string' && t.logo ? [[String(t.id), t.logo]] : []))));
-        const raw = of.get(String(id));
-        try { const l = raw ? src.registerImage(raw) : null; return l?.startsWith('/api/logo/') ? l : null; } catch { return null; }
+    const badges = new Map<string, { of: Map<string, unknown>; misnamed: (id: unknown, name: unknown) => boolean }>();
+    const logo = (league: string, { id, name, logo: own }: OfficialGame['competitors'][number]): string | null => {
+        let kept = badges.get(league);
+        if (!kept) {
+            const roster = src.roster(league);
+            badges.set(league, kept = { of: new Map(sportsFixtures.soundTeams(roster).map(t => [String(t.id), t.logo])), misnamed: sportsFixtures.misnamed(roster) });
+        }
+        if (kept.misnamed(id, name)) return null;
+        const raw = kept.of.get(String(id)) || own;
+        if (typeof raw !== 'string') return null;
+        if (raw.startsWith('/api/logo/')) return raw; // a feed's, registered as it was read
+        try { const l = src.registerImage(raw); return l?.startsWith('/api/logo/') ? l : null; } catch { return null; }
     };
     return cards.map(card => {
         const g = games.get(card.id);
         if (!g) return card;
         return { ...card, competitionLogo: card.competitionLogo ?? src.competitionLogo(card.league), competitors: card.source === 'calendar' ? []
-            : g.competitors.map(c => ({ name: c.name, abbreviation: c.abbreviation ?? null, logo: logo(g.league, c.id), homeAway: null })) };
+            : g.competitors.map(c => ({ name: c.name, abbreviation: c.abbreviation ?? null, logo: logo(g.league, c), homeAway: null })) };
     });
 }
 
@@ -428,9 +442,10 @@ function defaultSources({ userId, now, events, ended }: { userId: number; now: n
         calendar: (path) => readCalendar(path, now),
         rosterId: (league, name) => B.rosterId(league, name),
         registerImage: (u) => logoCache.registerLogo(u),
-        season: (leagues, from, to) => officialGames.coming(leagues, from, to),
-        roster: (league) => { try { return sportsFixtures.soundTeams(sportsFixtures.teamsOf(league)); } catch { return []; } },
-        nation: (league, names) => sportGroups.followsNation(league, names),
+        season: (leagues, from, to) => seasonStore.coming(leagues, from, to),
+        roster: (league) => { try { return sportsFixtures.teamsOf(league); } catch { return []; } },
+        sides: (league) => officialGames.sidesOf(league),
+        entryLists: () => sportsDashboard.store().catalog(),
         competitionLogo: (league) => (logos ??= sportFront.leagueLogos(sportsDashboard.store()))(league) ?? null
     };
 }

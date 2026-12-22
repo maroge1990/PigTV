@@ -610,21 +610,113 @@ test('#544: following Australia keeps other nations\' tours out past the near wi
     const tour = (n, sides, competition) => ({ id: `espn:cricket/${n}:${n}`, league: 'Cricket', start: NOW + 5 * DAY + n, sides, competition });
     store(tour(1, ['Australia', 'England'], 'The Ashes'), tour(2, ['India', 'Sri Lanka'], 'Sri Lanka tour of India'), tour(3, ['India', 'Pakistan'], 'ICC Men\'s T20 World Cup'), bbl(4, NOW + 6 * DAY));
     const n = out => ids(out).map(i => i.split(':').pop());
-    assert.deepEqual(n(await all({}, { prefs: CRICKET(['Australia']), nation: (l) => l === 'Cricket' })), ['1', '3', '4']);
+    // cricket's stored roster is who plays in the next three days: Australia is not among them
+    const fixtures = load('services/sportsFixtures.mts');
+    assert.ok(!fixtures.teamsOf('Cricket').some(t => t.displayName === 'Australia'));
+    assert.deepEqual(n(await all({}, { prefs: CRICKET(['Australia']), roster: () => [] })), ['1', '3', '4']);
+    assert.deepEqual(n(await all({}, { prefs: CRICKET(['Sydney Sixers']) })), ['1', '2', '3', '4'], 'a club is no nation');
     assert.deepEqual(n(await all()), ['1', '2', '3', '4'], 'no nation followed: every tour');
 });
 
-test('#544: a tournament or a race weekend is one calendar card; a followed person\'s calendar stays the only one of its series', async (t) => {
+test('#544: a tournament or a race weekend is one calendar card, its days first to last; a followed person\'s calendar stays the only one of its series', async (t) => {
     t.after(clearSeason);
     espnSeam();
     const f1 = (n, start, session, title = 'Qatar Airways Australian Grand Prix') => ({ id: `espn:racing/f1:${n}`, league: 'F1', start, end: start + H, title, session });
     store(f1(1, NOW + 5 * DAY, 'Practice 1'), f1(2, NOW + 6 * DAY, 'Qualifying'), f1(3, NOW + 7 * DAY, 'Race'),
         f1(4, NOW + 71 * H, 'Practice 1', 'Chinese Grand Prix'), f1(5, NOW + 90 * H, 'Race', 'Chinese Grand Prix'),
-        { id: 'espn:golf/pga:401811900', league: 'PGA Tour', start: NOW + 8 * DAY, end: NOW + 11 * DAY, title: 'The Sentry' });
+        { id: 'espn:golf/pga:401811900', league: 'PGA Tour', start: NOW + 8 * DAY, end: NOW + 12 * DAY, title: 'The Sentry' });
     const prefs = teams => ({ spoilerFree: false, sports: [{ sport: 'Motorsport', leagues: ['F1'], teams }, { sport: 'Golf', leagues: ['PGA Tour'], teams: [] }] });
     const out = await all({}, { prefs: prefs([]) });
     assert.deepEqual(out.items.map(i => [i.id, i.title, i.source, i.start, i.end, i.followed]), [
-        ['cal:F1:d20261224-australian-grand-prix', 'Australian Grand Prix', 'calendar', NOW + 5 * DAY, NOW + 7 * DAY + H, false],
+        ['cal:F1:d20261224-australian-grand-prix', 'Australian Grand Prix', 'calendar', NOW + 5 * DAY, NOW + 7 * DAY, false],
         ['cal:PGA Tour:401811900', 'The Sentry', 'calendar', NOW + 8 * DAY, NOW + 11 * DAY, false]], 'a weekend that starts inside the near window is not listed again');
     assert.deepEqual(ids(await all({ league: 'F1' }, { prefs: prefs(['Oscar Piastri']) })), ['cal:F1:600052114', 'cal:F1:d20270312-chinese-grand-prix']);
+});
+
+// ---- #544, the independent review's round 1 ------------------------------------------------------------------------------
+
+const seasonOf = (league, sport = league, teams = []) => ({ spoilerFree: false, sports: [{ sport, leagues: [].concat(league), teams }] });
+/** One answer of the season store, as ESPN gives it, asked for at `at`. */
+function answer(part, json, at) {
+    const official = load('services/officialGames.mts');
+    load('services/seasonStore.mts').keep(part, json, at, official.nextRead(official.getDb()));
+}
+const forgetReads = () => load('db/sqlite.mts').getDb().prepare('DELETE FROM sport_season_reads').run();
+
+test('#544 H2: a tennis tournament is listed before its draw, when ESPN gives it no matches and no status', async (t) => {
+    t.after(clearSeason); t.after(forgetReads);
+    const start = NOW + 6 * DAY;
+    answer({ league: 'Grand Slams', source: 'tennis/atp', dates: '202612', also: ['ATP Tour'] }, { events: [
+        { id: '7', date: iso(start), endDate: iso(start + 13 * DAY), major: true, name: 'Australian Open' }, { id: '8', date: iso(start + H), endDate: iso(start + 6 * DAY), major: false, name: 'Brisbane International' }] }, NOW);
+    const out = await all({}, { prefs: seasonOf(['Grand Slams', 'ATP Tour'], 'Tennis') });
+    assert.deepEqual(out.items.map(i => [i.id, i.title, i.source, i.end]), [['cal:Grand Slams:7', 'Australian Open', 'calendar', start + 13 * DAY], ['cal:ATP Tour:8', 'Brisbane International', 'calendar', start + 6 * DAY]]);
+});
+
+test('#544 M1: a game ESPN has dropped goes once a second daily read leaves it out, and stays while ESPN is out of reach', async (t) => {
+    t.after(clearSeason); t.after(forgetReads);
+    const part = { league: 'NFL', source: 'football/nfl', dates: '2026' }, at = NOW - 3 * DAY, prefs = seasonOf('NFL');
+    const n = async () => ids(await all({}, { prefs })).map(i => i.split(':').pop());
+    answer(part, { events: [nflEvent(10, NOW + 6 * DAY), nflEvent(12, NOW + 8 * DAY)] }, at);
+    answer(part, { events: [] }, at + DAY);
+    assert.deepEqual(await n(), ['10', '12'], 'one empty answer');
+    answer(part, { events: [nflEvent(11, NOW + 7 * DAY), nflEvent(12, NOW + 8 * DAY)] }, NOW);
+    assert.deepEqual(await n(), ['11', '12'], 'the same game under its new id alone');
+    // the year's end falls in both years' answers: the next one's has not been read since
+    answer({ ...part, dates: '2027' }, { events: [nflEvent(13, Date.UTC(2026, 11, 31, 20))] }, at);
+    assert.deepEqual(await n(), ['11', '12', '13']);
+});
+
+test('#544 M1: a competition with its own feed goes by that feed\'s last good read', async (t) => {
+    t.after(clearSeason);
+    const official = load('services/officialGames.mts'), db = official.getDb();
+    const take = (n, at) => official.take(db, [official.factOf({ id: `aflw:${n}`, league: 'AFLW', start: NOW + 5 * DAY + n, end: null, title: 'Carlton v Collingwood', snapshot: { state: 'scheduled' },
+        competitors: ['Carlton', 'Collingwood'].map((name, i) => ({ id: String(i), name, aliases: [name], logo: `/api/logo/${name}` })) }, official.nextRead(db), true)], at);
+    take(1, NOW - 3 * DAY); take(2, NOW);
+    const out = await all({}, { prefs: seasonOf('AFLW', 'Australian football') });
+    assert.deepEqual(ids(out), ['aflw:2']);
+    assert.equal(out.items[0].competitors[0].logo, '/api/logo/Carlton', 'the feed\'s own badge');
+});
+
+test('#544 M2-M4: motorsport is one card a round, followed only in its driver\'s series; a day alone is never a time; empty bracket places are left out', async (t) => {
+    t.after(clearSeason);
+    espnSeam();
+    const feeds = load('services/sportFeeds.mts');
+    const moto = (n, start, session) => ({ id: `motogp:${n}`, league: 'MotoGP', start, title: `Grand Prix of Qatar · ${session}`, session });
+    store(moto('a1', NOW + 80 * H, 'Practice'), moto('a2', NOW + 100 * H, 'Sprint'), moto('a3', NOW + 120 * H, 'Race'),
+        { id: 'supercars:sydney-500', league: 'Supercars', start: NOW + 6 * DAY, end: NOW + 8 * DAY, title: 'Sydney 500' },
+        { id: 'espn:mma/ufc:600', league: 'UFC', start: NOW + 7 * DAY, end: NOW + 7 * DAY + 9 * H, title: 'UFC 330' });
+    const leagues = ['F1', 'MotoGP', 'Supercars', 'UFC'];
+    const out = await all({}, { prefs: seasonOf(leagues, 'Motorsport', ['Oscar Piastri']), entryLists: () => [{ league: 'F1', players: ['Oscar Piastri'] }] });
+    assert.deepEqual(out.items.filter(i => i.league !== 'F1').map(i => [i.title, i.source, i.start, i.end, i.followed]), [
+        ['Grand Prix of Qatar', 'calendar', NOW + 80 * H, NOW + 120 * H, false], ['Sydney 500', 'calendar', NOW + 6 * DAY, NOW + 8 * DAY, false], ['UFC 330', 'calendar', NOW + 7 * DAY, null, false]]);
+    const rider = await all({ team: 'Jorge Martin' }, { prefs: seasonOf('MotoGP', 'Motorsport', ['Jorge Martin']), entryLists: () => [] });
+    assert.deepEqual(rider.items.map(i => i.followed), [true]);
+
+    clearSeason();
+    const afl = (id, status, home, away) => ({ id, status, utcStartTime: iso(NOW + 5 * DAY), home: { team: { id: id * 10, name: home } }, away: { team: { id: id * 10 + 1, name: away } } });
+    const [set, final] = feeds.aflwGames({ matches: [afl(1, 'SCHEDULED', 'Carlton', 'Collingwood'), afl(2, 'PLACEHOLDER', 'North Melbourne 4th', 'Geelong Cats 3rd')] });
+    assert.deepEqual([set.open, final.open], [undefined, true]);
+    store({ ...set, sides: ['Carlton', 'Collingwood'], settled: !set.open }, { ...final, sides: ['North Melbourne 4th', 'Geelong Cats 3rd'], settled: !final.open },
+        { id: 'espn:football/nfl:1', league: 'NFL', start: NOW + 5 * DAY, sides: ['TBD', 'TBD'] }, { id: 'espn:football/nfl:2', league: 'NFL', start: NOW + 5 * DAY, sides: ['Buffalo Bills', 'TBD'] });
+    const teams = await all({}, { prefs: seasonOf(['AFLW', 'NFL'], 'Australian football') });
+    assert.deepEqual(teams.items.map(i => [i.id, i.timeValid]), [['aflw:1', undefined], ['aflw:2', false], ['espn:football/nfl:2', undefined]]);
+});
+
+test('#544 L1, L2: months stored without a series name are read again after an upgrade; an unread followed calendar is not stood in for under other ids', async (t) => {
+    t.after(clearSeason); t.after(forgetReads);
+    const db = load('db/sqlite.mts').getDb(), season = load('services/seasonStore.mts');
+    const due = () => db.prepare("SELECT league FROM sport_season_reads WHERE read_at = 0").all().map(r => r.league);
+    for (const l of ['Cricket', 'BBL']) db.prepare('INSERT INTO sport_season_reads VALUES (?, ?, ?, ?)').run(l, 'cricket/scorepanel', '202612', NOW);
+    store({ id: 'espn:cricket/1:1', league: 'Cricket', start: NOW + 5 * DAY, sides: ['India', 'Pakistan'], competition: null }, bbl(1, NOW + 5 * DAY));
+    season.rereadUnnamed();
+    assert.deepEqual(due(), [], 'a series ESPN gives no name is read already');
+    store({ id: 'espn:cricket/1:2', league: 'Cricket', start: NOW + 5 * DAY, sides: ['India', 'Pakistan'] });
+    season.rereadUnnamed();
+    assert.deepEqual(due(), ['Cricket']);
+
+    clearSeason();
+    espnSeam({ scoreboard: () => ({ ok: false, error: 'HTTP 503' }) });
+    store({ id: 'espn:racing/nascar-premier:5', league: 'NASCAR', start: NOW + 5 * DAY, title: 'Daytona 500' });
+    const out = await all({}, { prefs: seasonOf('NASCAR', 'Motorsport', ['Kyle Larson']) });
+    assert.deepEqual([ids(out), out.complete], [[], false]);
 });
