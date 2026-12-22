@@ -222,7 +222,7 @@ class EpgGuide {
         try { version = (await API.library.guideVersion())?.version || null; } catch { /* reload as before */ }
         const { start } = this.renderWindow();
         if (!force && version && version === this.loadedVersion && this.window && this.window.start === start) return false;
-        const published = await this.fetchEpgData();
+        const published = await this.fetchEpgData({ version });
         if (published) {
             this.loadedVersion = version;
         }
@@ -235,9 +235,10 @@ class EpgGuide {
     async loadEpg() {
         try {
             UI.setState(this.container, 'loading', 'Loading the TV Guide…');
-            await this.refreshIfChanged({ force: true });
+            const published = await this.refreshIfChanged({ force: true });
             await this.loadSchedules();
-            this.render();
+            // Overtaken by a newer load before anything was there: that one draws, "Loading" stays until it does.
+            if (published || this.loaded) this.render();
 
             // The channel list's "now" line can use the loaded window from here on
             if (window.app?.channelList) {
@@ -298,15 +299,20 @@ class EpgGuide {
      * five-minute refresh overlapping a move, used to let the slower, older response replace
      * the newer window. Resolves true when this call's data is what the guide now holds,
      * false when a newer load superseded it. A failure throws and keeps the previous data.
+     *
+     * `version`: the guide version just read, if one was. A load that began under another version may hold what was there
+     * before (a provider disabled meanwhile), so it is superseded, never shared and taken for the new version.
      */
-    fetchEpgData() {
+    fetchEpgData({ version = null } = {}) {
         const { start, end } = this.renderWindow();
-        if (this._guideLoad && this._guideLoad.start === start) return this._guideLoad.promise;
+        const running = this._guideLoad;
+        if (running && running.start === start && (!version || running.version === version)) return running.promise;
         const generation = (this._guideGeneration || 0) + 1;
         this._guideGeneration = generation;
         const promise = this.loadGuideWindow(start, end, generation)
+            .catch((err) => { if (generation !== this._guideGeneration) return false; throw err; }) // nobody waits for it now
             .finally(() => { if (this._guideLoad?.promise === promise) this._guideLoad = null; });
-        this._guideLoad = { start, promise };
+        this._guideLoad = { start, promise, version: version || this.loadedVersion || null };
         return promise;
     }
 

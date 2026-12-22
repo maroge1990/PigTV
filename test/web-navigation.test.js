@@ -241,6 +241,44 @@ test('Opening the Guide or Live TV asks at once whether the guide changed, howev
     }
 });
 
+test('a guide load begun before a provider was disabled is not taken for the new guide', async () => {
+    const { epg, calls, server, c } = guideWithServer();
+    const answers = [];
+    c.API.library.guide = () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); });
+    Object.assign(epg, { startBackgroundRefresh() {}, loadSchedules: async () => false });
+    const answer = (n, id) => answers[n].resolve({ channels: [{ id, sourceId: 1, name: id }], nextCursor: null });
+    const settled = () => new Promise(resolve => setImmediate(resolve));
+
+    const opening = epg.loadEpg();                    // the Guide loads...
+    await settled();
+    server.version = 'v2';                            // ...a provider is disabled, and the Guide opened again
+    const again = epg.loadEpg();
+    await settled();
+    assert.equal(answers.length, 2, 'the guide is asked for again');
+    answer(0, 'old');
+    await opening;
+    assert.ok(!calls.includes('render'), 'the overtaken load draws no empty guide');
+    answer(1, 'new');
+    await again;
+    assert.deepEqual([...epg.rows.map(r => r.id)], ['new']);
+    assert.equal(epg.loadedVersion, 'v2');
+
+    server.version = 'v3';
+    const third = epg.refreshIfChanged();
+    await settled();
+    const shared = epg.refreshIfChanged();            // the same version: one download
+    await settled();
+    assert.equal(answers.length, 3);
+    server.version = 'v4';
+    const fourth = epg.refreshIfChanged();
+    await settled();
+    answer(3, 'v4');
+    await fourth;
+    answers[2].reject(new Error('no answer'));
+    assert.deepEqual([await third, await shared], [false, false], 'an overtaken load that fails says nothing');
+    assert.deepEqual([...epg.rows.map(r => r.id)], ['v4']);
+});
+
 test('F7: nothing runs while another page is showing or the browser tab is hidden', async () => {
     for (const setup of [{ page: 'recordings' }, { page: 'settings' }, { page: 'guide', visibility: 'hidden' }]) {
         const { epg, calls, c } = guideWithServer(setup);
