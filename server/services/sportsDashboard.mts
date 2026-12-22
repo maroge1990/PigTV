@@ -127,9 +127,9 @@ function weekendWords(game: JoinGame) {
 }
 const H = 3600000;
 const BREAK_POLL = 5 * 60000; // 0407: how often a tournament between matches or rounds is asked again
-// 0381 (D-39): the score collector runs by default (PIGTV_SPORTS_DASHBOARD=0 turns it off) whenever ESPN fixtures are on,
-// for the Sport front page and its score preferences. (1161: the legacy opt-in /dashboard route, =1, is retired.)
-const collectorEnabled = () => process.env.PIGTV_SPORTS_DASHBOARD !== '0' && fixtures.enabled();
+// 0381 (D-39): the score collector runs whenever ESPN fixtures are on (PIGTV_SPORT_FIXTURES), for the Sport front page and
+// its score preferences. It has no switch of its own.
+const collectorEnabled = () => fixtures.enabled();
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
 function localDay(ms: number, timezone: string): string {
     if (!dateFormats.has(timezone)) {

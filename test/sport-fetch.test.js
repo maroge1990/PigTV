@@ -6,7 +6,7 @@ const fs = require('node:fs'), path = require('node:path');
 // refresh and the four page builders (sportsFixturesEspn.getJson) had no size cap, followed redirects and only joined
 // the shared ESPN cooldown under a rule of their own; the leagues' own feeds (sportFeeds.getUrl) asked ESPN's AFL teams
 // list with no cooldown at all. No request here leaves the machine: global.fetch is a stub throughout.
-delete process.env.PIGTV_SPORTS_DASHBOARD; // the collector's default: on, so the shared cooldown applies
+delete process.env.PIGTV_SPORT_FIXTURES; // the collector is on, so the shared cooldown applies
 const policy = require('../server/services/espnRequestPolicy.mts');
 const fixturesEspn = require('../server/services/sportsFixturesEspn.mts');
 const scores = require('../server/services/sportsScoresEspn.mts');
@@ -160,7 +160,7 @@ test('each page builder\'s URL shapes still reach ESPN: scoreboards, standings a
 test('the fixture refresh, the collector, suggestions and the leagues\' own feeds: each URL shape they ask is allowed', async () => {
     const { allowed } = require('../server/services/sportFetch.mts');
     const asked = [
-        // sportsFixturesEspn: fetchScoreboard, fetchTeams, discoverCricketSeries
+        // sportsFixturesEspn.fetchTeams, and the collector's scoreboards and cricket panel
         `${SITE}/football/nfl/scoreboard?dates=20261101`, `${SITE}/football/nfl/teams`, `${SITE}/cricket/scorepanel`, `${SITE}/cricket/8048/scoreboard?dates=20261101`,
         // the collector: dated, current (tennis/golf), discovery, a team's schedule (football with ?fixture=true)
         `${scores.BASE}soccer/eng.1/scoreboard?dates=20261101&limit=1000`, `${scores.BASE}tennis/atp/scoreboard`, `${scores.BASE}cricket/scorepanel?dates=20261101`,
@@ -177,21 +177,21 @@ test('the fixture refresh, the collector, suggestions and the leagues\' own feed
     assert.deepEqual(asked.filter(u => !allowed(u)), []);
     // and through the real callers, with the stub answering
     const seen = counting(() => new Response('{"events":[],"scores":[],"sports":[]}', { status: 200 }));
-    assert.equal((await fixturesEspn.fetchScoreboard('football/nfl', Date.parse('2026-11-01T00:00Z'), Date.parse('2026-11-01T01:00Z'))).ok, true);
+    assert.equal((await fixturesEspn.getJson(`${SITE}/football/nfl/scoreboard?dates=20261101`)).ok, true);
     assert.equal((await fixturesEspn.fetchTeams('football/nfl')).ok, true);
-    assert.equal((await fixturesEspn.discoverCricketSeries()).ok, true);
+    await scores.fetchJson(`${scores.BASE}cricket/scorepanel?dates=20261101`);
     await scores.fetchJson(`${scores.BASE}soccer/eng.1/teams/359/schedule?fixture=true`);
     assert.equal((await feeds.getUrl('https://www.supercars.com/calendar', { as: 'text' })).ok, true);
     assert.equal(seen.length, 5);
     assert.equal(seen.at(-1).opts.headers['user-agent'], 'PigTV (self-hosted; fixtures)', 'the feeds keep their user agent');
 });
 
-test('a 5xx is recorded like a 429; with the collector off (=0) ESPN requests neither record nor honour the cooldown', async () => {
+test('a 5xx is recorded like a 429; with the collector off (PIGTV_SPORT_FIXTURES=0) ESPN requests neither record nor honour the cooldown', async () => {
     counting(() => new Response('', { status: 503 }));
     assert.deepEqual((await realGet.nfl(`${SITE}/football/nfl/scoreboard`)).error, 'HTTP 503');
     assert.equal(policy.blocked(), true);
     policy.reset();
-    process.env.PIGTV_SPORTS_DASHBOARD = '0';
+    process.env.PIGTV_SPORT_FIXTURES = '0';
     try {
         await realGet.nfl(`${SITE}/football/nfl/scoreboard`);
         assert.equal(policy.blocked(), false);
@@ -199,5 +199,5 @@ test('a 5xx is recorded like a 429; with the collector off (=0) ESPN requests ne
         const seen = counting(() => new Response('{}', { status: 200 }));
         assert.equal((await realGet.events(`${SITE}/golf/pga/scoreboard`)).ok, true);
         assert.equal(seen.length, 1);
-    } finally { delete process.env.PIGTV_SPORTS_DASHBOARD; }
+    } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
 });

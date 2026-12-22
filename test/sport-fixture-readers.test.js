@@ -16,7 +16,6 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
 process.chdir(sandbox);
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));

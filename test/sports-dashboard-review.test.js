@@ -139,35 +139,34 @@ test('L3: one collection tick batches all candidate writes into a single ingest 
 
 
 test('M2: 429/5xx cooldown is shared by the real scoreboard client and the existing fixture client',async()=>{
-    const original=global.fetch,flag=process.env.PIGTV_SPORTS_DASHBOARD;let calls=0;
-    process.env.PIGTV_SPORTS_DASHBOARD='1';
+    const original=global.fetch;let calls=0;
     try{
         global.fetch=async()=>{calls++;return new Response('{}',{status:429,headers:{'retry-after':'120'}});};
         await assert.rejects(()=>espn.fetchJson(espn.BASE+'football/nfl/scoreboard'));
         const after=calls;
-        const result=await require('../server/services/sportsFixturesEspn.mts').fetchScoreboard('basketball/nba',NOW,NOW);
+        const result=await require('../server/services/sportsFixturesEspn.mts').fetchTeams('basketball/nba');
         assert.equal(result.ok,false);assert.equal(calls,after,'fixture client must respect the scoreboard throttle');
-    }finally{global.fetch=original;if(flag===undefined)delete process.env.PIGTV_SPORTS_DASHBOARD;else process.env.PIGTV_SPORTS_DASHBOARD=flag;}
+    }finally{global.fetch=original;}
 });
 
-test('C-1: with the variable unset a 429 the scoreboard client recorded blocks the next fixture request; with =0 it does not',async()=>{
-    const original=global.fetch,flag=process.env.PIGTV_SPORTS_DASHBOARD;let calls=0;delete process.env.PIGTV_SPORTS_DASHBOARD;
+test('C-1: a 429 the scoreboard client recorded blocks the next fixture request; with PIGTV_SPORT_FIXTURES=0 it does not',async()=>{
+    const original=global.fetch;let calls=0;
     const fx=require('../server/services/sportsFixturesEspn.mts');
     try{
         global.fetch=async()=>{calls++;return new Response('{}',{status:429,headers:{'retry-after':'120'}});};
         await assert.rejects(()=>espn.fetchJson(espn.BASE+'football/nfl/scoreboard'));
         const after=calls;
         const result=await fx.getJson('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard',5000);
-        assert.equal(result.ok,false);assert.equal(calls,after,'fixture client must respect a cooldown recorded with the variable unset');
+        assert.equal(result.ok,false);assert.equal(calls,after,'fixture client must respect a recorded cooldown');
         require('../server/services/espnRequestPolicy.mts').reset();
         // its own 429 is recorded too, so the page builders stop as well
         await fx.getJson('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard',5000);
         assert.equal(require('../server/services/espnRequestPolicy.mts').blocked(),true);
         require('../server/services/espnRequestPolicy.mts').reset();
-        process.env.PIGTV_SPORTS_DASHBOARD='0';
+        process.env.PIGTV_SPORT_FIXTURES='0';
         await fx.getJson('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard',5000);
-        assert.equal(require('../server/services/espnRequestPolicy.mts').blocked(),false,'collector off: legacy client neither records nor consults');
-    }finally{global.fetch=original;if(flag===undefined)delete process.env.PIGTV_SPORTS_DASHBOARD;else process.env.PIGTV_SPORTS_DASHBOARD=flag;}
+        assert.equal(require('../server/services/espnRequestPolicy.mts').blocked(),false,'collector off: the client neither records nor consults');
+    }finally{global.fetch=original;delete process.env.PIGTV_SPORT_FIXTURES;}
 });
 
 test('M3: clearly nearest cricket start wins overlapping multi-day windows; equal starts remain ambiguous',()=>{

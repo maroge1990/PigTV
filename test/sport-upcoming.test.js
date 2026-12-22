@@ -13,7 +13,6 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-upcoming-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 const H = 3600000, DAY = 24 * H;
 const NOW = Date.UTC(2026, 11, 19, 12, 0, 0);

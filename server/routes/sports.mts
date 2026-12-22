@@ -63,11 +63,8 @@ const { applyLogoCache } = logoCache;
 router.use(requireAuth);
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
-// Opt-in additive dashboard API; the existing /events contract is unchanged.
-// 0446 (#49, Codex Apple batch 6): the front page applies each account's score delay, and it runs by default, so its
-// preferences are open whenever the collector is, and as before with PIGTV_SPORTS_DASHBOARD=1 even without fixtures: the
-// name searches still apply the saved delay then (Codex round 1). (1161: the legacy GET /dashboard, opt-in with PIGTV_SPORTS_DASHBOARD=1,
-// is retired with the Apple builds that called it.)
+// 0446 (#49, Codex Apple batch 6): the front page applies each account's score delay, so its preferences are open whenever
+// the score collector is on, that is unless ESPN fixtures are off (PIGTV_SPORT_FIXTURES=0).
 // #238: the pages that show live scores keep the score collector at its 30 s pace for 5 minutes (sportsDashboard.noteLook).
 const SCORE_PAGE = /^\/(front(\/banners)?|pages\/(?!preferences$)[^/]+(\/[^/]+)?)$/;
 router.use((req, res, next) => {
@@ -76,7 +73,7 @@ router.use((req, res, next) => {
     else if (req.method === 'GET' && req.path === '/events') { try { sportDemand.noteAsk(); } catch { /* never fails a page */ } }
     next();
 });
-const preferencesEnabled = (req: Request, res: Response, next: NextFunction) => dashboard.collectorEnabled() || process.env.PIGTV_SPORTS_DASHBOARD === '1' ? next()
+const preferencesEnabled = (req: Request, res: Response, next: NextFunction) => dashboard.collectorEnabled() ? next()
     : res.status(404).json({ error: 'Sports dashboard disabled' });
 router.get('/preferences', preferencesEnabled, (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -90,7 +87,7 @@ router.put('/preferences', preferencesEnabled, (req, res) => {
 });
 
 // 0381 (D-39): the Sport front page, from the household's followed sports and teams (sportPagePrefs) and the collector's
-// scores. 0503 (D-54): served with the collector off too, then without game cards (sportFront.front).
+// scores. 0503 (D-54): served with the collector off (ESPN fixtures off) too, then without game cards (sportFront.front).
 router.get('/front', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {

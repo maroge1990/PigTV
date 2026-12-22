@@ -30,9 +30,8 @@ test('the scripted game is scheduled, then live past its guide slot, then final,
     assert.equal(at(K + 20 * MIN)[0].snapshot.state, 'live', 'still live after the guide end (the overrun)');
     assert.deepEqual(at(K + 20 * MIN)[0].snapshot.scores, ['1', '1']);
     assert.equal(at(K + 25 * MIN)[0].snapshot.state, 'finished');
-    // the fixtures side reads the same answer (its teams; 0552: it no longer keeps ESPN's raw state, which nothing read)
-    const [rec] = fixturesEspn.recordsFromScoreboard(scoreboard(game, K + 5 * MIN));
-    assert.deepEqual(rec.teams.map(t => t.displayName), ['Everton', 'Fulham']);
+    // the fixtures side reads the same answer (the teams it names: a roster where /teams has none)
+    assert.deepEqual(fixturesEspn.teamsFromScoreboard(scoreboard(game, K + 5 * MIN)).map(t => t.displayName), ['Everton', 'Fulham']);
 });
 
 test('a recording of its guide programme links to it and rolls on while live, then stops at final + post-padding', () => {

@@ -13,7 +13,6 @@ fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'n
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-front-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
-delete process.env.PIGTV_SPORTS_DASHBOARD;
 delete process.env.PIGTV_SPORT_FIXTURES;
 // A zone where it is mid-morning now, so every game below (from 5 h before to 3 h after now) is on today's date.
 const H = 3600000, MIN = 60000;
@@ -659,16 +658,16 @@ test('#213: a followed cricket nation and AFL club with no card in range carry t
     clearGames();
 });
 
-test('features: sportFront on by default, the legacy dashboard off; PIGTV_SPORTS_DASHBOARD=0 turns sportFront off (the page is still served, 0503)', async () => {
+test('features: sportFront on by default, the legacy dashboard off; PIGTV_SPORT_FIXTURES=0 turns sportFront off (the page is still served, 0503)', async () => {
     let features = (await call('/api/info')).body.features;
     assert.equal(features.sportFront, true);
     assert.equal(features.sportsDashboard, false);
-    process.env.PIGTV_SPORTS_DASHBOARD = '0';
+    process.env.PIGTV_SPORT_FIXTURES = '0';
     try {
         features = (await call('/api/info')).body.features;
         assert.equal(features.sportFront, false);
         assert.equal((await call('/api/sports/front')).status, 200, 'D-54: served without cards (sport-front-scores-off.test.js)');
-    } finally { delete process.env.PIGTV_SPORTS_DASHBOARD; }
+    } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
 });
 
 // #198 (D-42 point 4): a game's recording rides on its card, flagged when it loses a clash and waits.
