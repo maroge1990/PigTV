@@ -197,6 +197,8 @@ test('no web file sends DELETE /recordings/scheduled/:id except Recent problems\
     walk(dir);
     const hits = files.filter(f => !/api\.js$/.test(f)).flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/deleteScheduled\(|'DELETE',\s*`\/recordings\/scheduled\/\$\{/g)].map(() => f));
     assert.deepEqual(hits.map(f => path.relative(root, f)), [path.join('public', 'js', 'pages', 'recordings', 'Undo.js')]);
+    const api = fs.readFileSync(path.join(dir, 'api.js'), 'utf8');
+    assert.deepEqual([...api.matchAll(/(\w+): \([^\n]*'DELETE',\s*[`'"]\/recordings\/scheduled\//g)].map(m => m[1]), ['deleteScheduled'], 'one call in api.js sends it, by a name that says so');
     const recordings = webSource('js/pages/RecordingsPage.js');
     const del = recordings.match(/\n    deleteProblem\(id\) \{([\s\S]*?)\n    \}/);
     assert.ok(del && del[1].includes('send: (options) => API.recordings.deleteScheduled(id, options) })') && !del[1].includes('cancel:'),
