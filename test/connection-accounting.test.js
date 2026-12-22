@@ -56,6 +56,7 @@ function packet(pid, n) {
     return p;
 }
 let provider, base;
+const silent = new Set(); // paths that take a request and answer nothing
 
 // ---- ffmpeg (sessions), ffprobe, and the recording's ffmpeg --------------------------------
 const log = path.join(sandbox, 'tools.log');
@@ -117,6 +118,7 @@ before(async () => {
         open[req.url] = (open[req.url] || 0) + 1;
         peak = Math.max(peak, Object.values(open).reduce((a, b) => a + b, 0));
         res.on('close', () => { open[req.url]--; });
+        if (silent.has(req.url)) return;
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
         responses.set(req.url, res);
         // '/slow.ts': headers, then nothing: whoever reads it waits until it is told to stop.
@@ -154,7 +156,7 @@ before(async () => {
 });
 
 afterEach(async () => {
-    holdProbes(false);
+    holdProbes(false); silent.clear();
     coordinator.setRecordingsSource(engine.listActive);
     await relay.closeAll();
     Object.assign(ingest.tuning, originalTuning);
@@ -622,6 +624,51 @@ test('#519: so does one whose recording had opened its feed but not started to c
     assert.equal(open['/4.ts'], 1);
     assert.equal(peak, 1, 'never two connections at a limit of 1');
 });
+
+/** A recording of channel 1 that lost its feed and is opening the next one, which the provider has not answered yet. */
+async function reconnectingRecording() {
+    const [rec] = await recordingsOfChannel1();
+    silent.add('/1.ts');
+    ingest.closeAll('the provider ended it');
+    await until(() => !engine.listActive().some(r => r.id === rec.id && r.ingestKey) && openNow() === 0, 'its part ended');
+    const ticked = engine.tick();
+    await until(() => open['/1.ts'] === 1, 'it is opening the next one');
+    return { rec, ticked };
+}
+const directCaptures = () => tools().filter(t => t.tool === 'record' && t.args.some(a => a.startsWith(base)));
+
+test('#510: a recording opening its next feed when a viewer takes the connection waits, and captures nothing beside them', async () => {
+    const { rec, ticked } = await reconnectingRecording();
+    const asked = await play('pos_2', 'phone');
+    assert.equal(asked.status, 409);
+    assert.equal(asked.body.conflict.type, 'recording-in-progress');
+    assert.equal((await play('pos_2', 'phone', { force: true })).status, 200);
+    await ticked;
+    assert.deepEqual(directCaptures(), [], 'no capture of its own');
+    assert.equal(scheduled.getById(rec.id).status, 'recording', 'it is tried again');
+    assert.equal(peak, 1);
+    // Once the viewer stops, it goes on.
+    silent.clear();
+    for (const s of sessionsNow()) await transcodeSession.removeSession(s.id);
+    await engine.tick();
+    await until(() => open['/1.ts'] === 1 && tools().filter(t => t.tool === 'record').length === 2, 'it goes on');
+    assert.equal(recordings.listBySchedule(rec.id).length, 1, 'in the same recording');
+});
+
+for (const analysis of ['known', 'unknown']) {
+    test(`#510: a viewer waiting for that feed (its analysis ${analysis}) when another takes the connection is told who has it`, async () => {
+        const { ticked } = await reconnectingRecording();
+        if (analysis === 'unknown') probeCache.clear();
+        const waiting = play('pos_1', 'ipad');
+        await until(() => [...ingest._registry.values()].some(i => i.waiters > 1), 'the viewer waits for it');
+        assert.equal((await play('pos_2', 'phone', { force: true })).status, 200);
+        const answer = await waiting;
+        assert.equal(answer.status, 409, JSON.stringify(answer.body));
+        assert.ok(answer.body.conflict, 'what is in the way');
+        await ticked;
+        assert.equal(peak, 1);
+    });
+}
 
 /** A schedule on this channel, not due for the engine: what a recording's start names itself by. */
 function scheduleOn(item, stable, id = 700) {

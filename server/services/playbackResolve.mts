@@ -369,7 +369,12 @@ async function resolvePlay({ user, request, locals, clientGone }: Ask): Promise<
                         ...(showProvider ? { timingNote: `, provider ${first.providerName} (${first.via})` } : {})
                     });
                 } catch (err: any) {
-                    if (joinLost(err, verdict, attempt)) { await beforeAskingAgain(verdict); continue; }
+                    if (joinLost(err, verdict, attempt)) {
+                        // Overtaken by its owner's newer play (another tab's too): not asked again, or it would take that one's place.
+                        if (isSuperseded(owner, generation)) throw playbackStrategy.supersededError();
+                        await beforeAskingAgain(verdict);
+                        continue;
+                    }
                     if (!err.superseded && routing && providerRouting.isProviderFailure(err)) providerRouting.noteStartFailure(first, routing.primaryKey);
                     const placeholder = !err.superseded && routing && (err.placeholder || providerRouting.isPlaceholder(first.providerId, first.channelKey));
                     // Codex (#348): the forced start tries the first copy only: a channel-wide verdict only when it is the only one.

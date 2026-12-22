@@ -202,7 +202,8 @@ function recordingWouldUse(route: Route | null, c: Candidate | null, settings: S
  * candidate's stream, or null for today's path (the switch is off, or the ingest was refused:
  * not MPEG-TS, or the first connection failed - the usual path then meets the same answer).
  */
-async function feedFor(settings: Settings, candidate: Candidate, route: Route | null, schedule: ScheduledRow, joinOnly: number | null = null): Promise<Feed | null> {
+async function feedFor(settings: Settings, candidate: Candidate, route: Route | null, schedule: ScheduledRow, joinOnly: number | null = null,
+    { noteTaken = () => {} }: { noteTaken?: () => void } = {}): Promise<Feed | null> {
     if (!ingest.enabled(settings) || !candidate || !/^https?:/i.test(String(candidate.url || ''))) return null;
     try {
         const feed = await ingest.subscribe({ pool: coordinator.poolOf(candidate.providerId), url: candidate.url, channelKey: candidate.channelKey ?? null,
@@ -214,6 +215,7 @@ async function feedFor(settings: Settings, candidate: Candidate, route: Route | 
         return feed;
     } catch (err) {
         console.warn(`[Recordings] Shared ingest not used for this recording: ${stripUrls((err as Error).message, [candidate.url])}`);
+        if ((err as { ingestCancelled?: boolean }).ingestCancelled === true) noteTaken();
         if ((err as { finite?: boolean }).finite === true) finiteAnswers.add(candidate); // #333: the direct capture's answer is likely a file too
         return null;
     }

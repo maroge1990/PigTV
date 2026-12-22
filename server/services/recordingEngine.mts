@@ -796,8 +796,11 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
             console.error(`[Recordings] #${rec.id} could not continue (${why}); tried again next tick`);
         };
         try { folder = segments.nextEpoch(rec.work_dir!); } catch (err) { return notNow((err as Error).message); }
-        feed = await feedFor(settings, route!.candidates[index]!, route, schedule); // Wave 5
+        let taken = false;
+        feed = await feedFor(settings, route!.candidates[index]!, route, schedule, null, { noteTaken: () => { taken = true; } }); // Wave 5
         if (!ours()) { removeEmpty(folder.dir); return abandonStart(schedule, feed); }
+        // #510: a viewer took its connection while it was opening: never a direct capture beside them.
+        if (taken) { removeEmpty(folder.dir); return notNow('its connection was taken while it opened'); }
         if (mustJoin && !(feed && ingestKeyOf(route!.candidates[index]!) === mustJoin)) { removeEmpty(folder.dir); return notNow('the recording it joins has ended'); }
         // #302 (Codex round 1): the gap ends when the next part is spawned, after the feed is awaited (a shared
         // ingest's subscribe can spend ~10 s timing out): that wait is missing too, and the next part's gap counts

@@ -915,7 +915,8 @@ async function subscribe({ pool, url, userAgent, providerId = null, purpose = nu
                 ingest.close(`nobody waits for it any more (${err.cut})`);
             }
             ingest.waiters++; // balanced by the finally
-        }
+        // #510: closed under a reader that was only let in to join it: the feed has gone, and the reader is asked about again.
+        } else if (err.ingestCancelled && joinOnly !== null) throw joinGone();
         throw err;
     } finally {
         clearTimeout(timer!);
