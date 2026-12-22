@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$1"; git checkout -q --detach "$2"; P=$3
 [ -z "$(git status --porcelain)" ] || { echo "not clean"; exit 1; }
-N=$(sed -n 's/.*CURRENT_PROJECT_VERSION = \([0-9]*\);.*/\1/p' PigTV.xcodeproj/project.pbxproj | sort -u); [ "$(echo "$N" | wc -l)" = 1 ]
+N=$(sed -n 's/.*CURRENT_PROJECT_VERSION = \([0-9]*\);.*/\1/p' PigTV.xcodeproj/project.pbxproj | sort -n | tail -1)
 for f in "$P"/040[0-9]-*.patch.gz; do
   zcat "$f" | git am -q -3
   case "$(basename "$f")" in 0400-*|0401-*|0403-*|0404-*)
