@@ -18,6 +18,7 @@ import * as sportPagePrefs from './sportPagePrefs.mts';
 import logoCache from './logoCache.js';
 import sqlite from '../db/sqlite.js';
 import * as sportsDashboardResponse from './sportsDashboardResponse.mts';
+import * as fixtureWatch from './fixtureWatch.mts';
 import type { Db } from '../db/types.mts';
 import type { Coverage, DashboardSource, FeedGame, GameMeta, Observation, Progress, SourceGame, Store } from './sportsDashboardStore.mts';
 
@@ -76,6 +77,8 @@ export interface CollectorOptions {
     feedGames?: (league: string, o: { now: number }) => Promise<Raw>; recordFeed?: typeof fixtures.recordFeed;
     busy?: () => unknown; every?: (fn: () => void, ms: number) => Raw; windowDemand?: () => unknown;
     onCoverage?: (league: string) => void;
+    /** #458: after each pass, every league wanted and when its days ahead were last read (null: no answer held). */
+    onReads?: (reads: Map<string, number | null>, now: number) => unknown;
 }
 export interface Collector { refresh(): Promise<void>; start(): void; liveGames(): boolean; stop(): void }
 export interface Cadence { everySec: number | null; why: string }
@@ -826,7 +829,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
     followed=()=>sportPagePrefs.allTeams(),roster=league=>fixtures.teamsOf(league),
     feedGames=(league,o)=>feeds.games(league,{...o,registerImage:logoCache.registerLogo}),recordFeed=fixtures.recordFeed,
     busy=()=>demand(clock())!==null,every=(fn,ms)=>setInterval(fn,ms),windowDemand=()=>sportDemand.loopDemand(clock())!==null,
-    onCoverage=()=>{}}: CollectorOptions={} as CollectorOptions): Collector {
+    onCoverage=()=>{},onReads=()=>{}}: CollectorOptions={} as CollectorOptions): Collector {
     /** A feed answer held: its JSON, when it came and (#272) the games it lists, per league and source. */
     interface Held { json: Raw; observedAt: number; ids?: Map<string, string[]> }
     interface Entry { data: Held | null; attemptAt: number; nextAt: number; failures: number }
@@ -1143,6 +1146,15 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
         await lookAhead();
         // #223: a followed team with nothing ahead: its own next game, from its schedule
         await teamsAhead();
+        // #458: when each league's days ahead were last answered; a cricket group's by the daily series lists
+        const reads = new Map<string, number | null>([...wanted].map(league => [league, null]));
+        const readOf = (league: string, urls: string[]) => {
+            const at = Math.max(...urls.map(url => cache.get(url)?.data?.observedAt ?? -Infinity));
+            if (Number.isFinite(at)) reads.set(league, at);
+        };
+        for (const league of wanted) readOf(league, CRICKET_GROUPS.includes(league) || league === OTHER_CRICKET
+            ? days.slice(1).map(date => `${espn.BASE}cricket/scorepanel?dates=${date}`)
+            : jobs.filter(j => j.league === league && (j.date === 'current' || j.date > days[0]!)).map(j => j.url));
         // #196 (D-41): the leagues ESPN does not cover, from their own feeds (sportFeeds.mts keeps each answer a while).
         for (const league of wanted) {
             if (!feeds.has(league) || stopped) continue;
@@ -1152,6 +1164,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
                 try { recordFeed!(league, answer, clock()); } catch { /* status is best-effort */ }
             }
             if (!answer.ok) continue;
+            reads.set(league, answer.observedAt);
             for (const game of answer.games) candidates.set(game.id, { game, priority: 0, observedAt: answer.observedAt });
         }
         if (!stopped) {
@@ -1171,6 +1184,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
             counting.tickMs = performance.now() - started;
             cost.record(counting);
         }
+        if (!stopped) try { Promise.resolve(onReads(reads, clock())).catch(() => {}); } catch { /* best-effort */ }
         for (const [key,value] of cache) if (value.nextAt < clock() - H) cache.delete(key);
     }
     return {
@@ -1202,7 +1216,7 @@ function store(): Store {
 }
 // #272 (D-1): a league's first whole window after start runs the 30-minute pass soon, for a roster only its scoreboards
 // give (cricket; sportsFixtures.refreshRoster), rather than up to 30 minutes later.
-function start(options: Partial<CollectorOptions> = {}): void { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),...options});runtime.start();} } // options: tests only
+function start(options: Partial<CollectorOptions> = {}): void { if(collectorEnabled() && !runtime) {runtime=createCollector({store:store(),onCoverage:()=>fixtures.scheduleRefresh(),onReads:fixtureWatch.note,...options});runtime.start();} } // options: tests only
 function stop(): void {runtime?.stop();runtime=null;sportsDashboardResponse.close();}
 export const response: (options: Parameters<typeof sportsDashboardResponse.response>[0]) => Promise<Raw> = options => sportsDashboardResponse.response(options);
 /** What a test replaces (a module's own exports cannot be replaced): the exported names call through it. */

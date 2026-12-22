@@ -533,6 +533,14 @@ export function initSchema(): void {
             fixture_count INTEGER
         );
     `);
+    // #458: when each league's days ahead were last read, and when their being out of reach was last told (fixtureWatch.mts)
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS sport_fixture_reads (
+            league TEXT PRIMARY KEY,
+            read_at INTEGER NOT NULL,
+            warned_at INTEGER
+        );
+    `);
     // 0162: the [from, to) window the LAST SUCCESSFUL fetch actually covered, so
     // sportsClassify.fixtureVerdict can tell "ESPN checked this exact moment and found no game"
     // from "ESPN has not checked this moment at all" (a fetch that never ran, or one that covered

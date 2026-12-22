@@ -662,6 +662,20 @@ async function sportCandidates(rule: Rule, now: number): Promise<AiringCandidate
     return out;
 }
 
+/** #458: the leagues the enabled rules record from (fixtureWatch: whose fixtures being out of reach matters). */
+function recordingLeagues(): Set<string> {
+    const out = gameRuleLeagues();
+    const rules = db().prepare<[], Rule>(`SELECT * FROM recording_rules WHERE enabled = 1 AND kind IN ('sport', 'team')`).all();
+    for (const rule of rules.filter(r => r.kind === 'team')) for (const league of teamLeagues(rule)) out.add(league);
+    const words = rules.filter(r => r.kind === 'sport').map(r => r.match);
+    if (!words.length) return out;
+    const follow = sportsEvents.compileFollow(words);
+    for (const league of sportsFixtures.neededLeagues()) if (sportsEvents.followedKeyword(follow, '', [], [league])) out.add(league);
+    for (const g of dashboard.store().catalog()) if (!out.has(g.league) && sportsEvents.followedKeyword(follow, g.title || '',
+        (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]).filter((x): x is string => typeof x === 'string'), [g.league])) out.add(g.league);
+    return out;
+}
+
 /** A match between two sides played in one day (not a Test or a first-class match, whose days are listings of their own). */
 const DAY_CRICKET = ['t20', 'odi', 'list-a'];
 const oneMatch = (g: Game): boolean => (g.competitors || []).length === 2 && !(sportCatalog.isCricket(g.league) && !DAY_CRICKET.includes(g.format as string));
@@ -1230,5 +1244,5 @@ export const _pairGames = (rule: Rule, c: AiringCandidate[]): Promise<Pairing> =
 export const _pairEvents = (c: AiringCandidate[], now: number): Pairing => pairEvents(c, now);
 export {
     followsStopped, checkOffGames, offBooking, teamMatcher, sharedIds, list, get, gameRules, gameClosed, gameRuleSpent, gameIdOf,
-    create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, minutes, KINDS, NEAR_MS
+    create, update, remove, validate, evaluate, evaluateIfDue, teamCandidates, gameCandidates, recordingLeagues, minutes, KINDS, NEAR_MS
 };
