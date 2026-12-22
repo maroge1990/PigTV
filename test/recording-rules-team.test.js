@@ -452,7 +452,7 @@ test('#377: a postponed game keeps its rule until its new date, which is then bo
     const store = dashboard.store();
     store.ingest([cup(gid, old, 'postponed'), cup(gone, old, 'cancelled', 'Arsenal', 'Derby')], old);
     t.mock.timers.enable({ apis: ['Date'], now: NOW });
-    const at = async (when) => { t.mock.timers.setTime(when); sportsEvents.reset(); await rules.evaluate({ now: when }); };
+    const at = async (when) => { t.mock.timers.setTime(when); sportsEvents.reset(); await rules.evaluate({ now: when, fresh: true }); };
     try {
         await at(old + H);
         await at(old + 48 * H);
@@ -687,6 +687,63 @@ test('#377: a game on again is booked at once; one whose booking the viewer move
     assert.deepEqual(pending().map(s => [s.program_start, s.rule_id]).sort((a, b) => a[0] - b[0]), [[old, null], [moved, made.id]], 'and the new date is booked');
     rules.remove(made.id);
     await engine.cancelScheduled(mine);
+});
+
+// Codex's check of 1151 and 1152: a postponed game whose old date the collector has pruned still has its league read, and is
+// booked at once when it comes back (its slot may start before the next 15-minute pass).
+test('#377: a postponed game pruned meanwhile keeps its league, and is booked as soon as it is back', async () => {
+    const rules = load('services/recordingRules'), scheduled = load('db/recordingsDb').scheduled, d = sqlite.getDb();
+    const gid = 'espn:australian-football/afl:740025', start = Date.now() + 40 * 60000;
+    let at = Date.now() - 60000;
+    const say = (state) => { const x = game(gid, 'AFL', start, 'Claremont', 'Subiaco'); x.snapshot.state = state; dashboard.store().ingest([x], at += 10); };
+    say('scheduled');
+    const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
+    d.prepare('UPDATE recording_rules SET postponed_at = ?, game_league = NULL WHERE id = ?').run(Date.now() - 10 * 24 * H, rule.id);
+    d.prepare('DELETE FROM postponed_rules WHERE game_id = ?').run(gid);
+    d.prepare('DELETE FROM sports_dashboard_catalog WHERE id = ?').run(gid);
+    d.prepare('DELETE FROM sports_score_history WHERE game_id = ?').run(gid);
+    rules.checkOffGames();
+    assert.equal(d.prepare('SELECT game_league FROM recording_rules WHERE id = ?').get(rule.id).game_league, 'AFL', 'by its id: no row is left to say');
+    d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run('ff', source.id, start, start + 2 * H, 'AFL: Claremont v Subiaco', '["Sport"]', 8, null);
+    sportsEvents.reset();
+    say('scheduled'); // back, and no pass is asked for here
+    const pending = () => scheduled.listUpcoming().filter(s => s.sport_game_id === gid);
+    for (const end = Date.now() + 5000; !pending().length && Date.now() < end;) await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(pending().map(s => [s.program_start, s.rule_id]), [[start, rule.id]]);
+    rules.remove(rule.id);
+});
+
+// A one-game rule and a team rule share one booking; it is cancelled to change channel while the game is called off.
+test('#377: a booking cancelled to change channel holds no other rule back from the game', async () => {
+    const rules = load('services/recordingRules'), scheduled = load('db/recordingsDb').scheduled, d = sqlite.getDb();
+    prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Glenelg'] }] });
+    const gid = 'espn:australian-football/afl:740026', start = Date.now() + 31 * H;
+    dashboard.store().ingest([game(gid, 'AFL', start, 'Glenelg', 'Norwood')], Date.now() - 1000);
+    const list = (ch) => { d.prepare("DELETE FROM epg_programs WHERE title = 'AFL: Glenelg v Norwood'").run();
+        d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(ch, source.id, start, start + 2 * H, 'AFL: Glenelg v Norwood', '["Sport"]', 8, null); sportsEvents.reset(); };
+    const pending = () => scheduled.listUpcoming().filter(s => s.sport_game_id === gid);
+    list('ff');
+    const one = rules.create({ kind: 'game', gameId: gid }, user.id).rule;
+    await rules.evaluate({ fresh: true });
+    const team = rules.create({ kind: 'team', match: 'Glenelg', sport: 'Australian football' }, user.id).rule;
+    await rules.evaluate({ fresh: true });
+    const first = pending()[0];
+    assert.equal(pending().length, 1);
+    assert.equal(first.rule_id, one.id);
+    const hits = () => d.prepare('SELECT rule_id FROM recording_rule_hits WHERE schedule_id = ? ORDER BY rule_id').all(first.id).map(h => h.rule_id);
+    assert.deepEqual(hits(), [one.id, team.id], 'both rules hold it');
+    list('ff2');
+    const engine = load('services/recordingEngine'), real = engine.scheduleFromProgram;
+    engine.scheduleFromProgram = async () => ({ refused: true }); // called off before the replacement was made
+    try { await rules.evaluate({ fresh: true }); } finally { engine.scheduleFromProgram = real; }
+    assert.equal(scheduled.getById(first.id).status, 'cancelled');
+    assert.deepEqual(hits(), []);
+    rules.remove(one.id);
+    await rules.evaluate({ fresh: true });
+    assert.deepEqual(pending().map(s => s.rule_id), [team.id], 'the team rule books it');
+    rules.remove(team.id);
 });
 
 // Codex round 2 on 1.4.3 (medium): a team schedule check the deadline cut short refused the rule as unknown (400). Now a
