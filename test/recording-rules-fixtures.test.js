@@ -163,6 +163,40 @@ test('upgrade: a game the viewer cancelled when rules went by the guide\'s listi
     assert.deepEqual(await rules.evaluate({ now: NOW }), []);
 });
 
+const booking = async (match, list, at = NOW) => { const r = every(match); events = list; await rules.evaluate({ now: at }); return booked(r.id).map(s => s.title); };
+
+test('a sport no fixtures are read for goes by the guide, as before: darts, and never a replay', async () => {
+    fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
+    assert.deepEqual(await booking('Darts', [listing('World Darts Championship', NOW + 20 * H, { league: 'Darts' }), { ...listing('World Darts Championship', NOW + 40 * H, { league: 'Darts' }), kind: 'replay' },
+        listing('AFL: Sydney v Richmond', NOW + 50 * H)]), ['World Darts Championship']);
+});
+
+test('PIGTV_SPORT_FIXTURES=0: every rule goes by the guide, and a game booked before the switch is not booked twice', async () => {
+    const r = every(), list = [listing('AFL: Collingwood v Carlton', NOW + 30 * H), listing('AFL: Essendon v Richmond', NOW + 50 * H)];
+    fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
+    events = list;
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(starts(r.id), [NOW + 30 * H], 'with fixtures, only the game they have');
+    process.env.PIGTV_SPORT_FIXTURES = '0';
+    try {
+        await rules.evaluate({ now: NOW });
+        assert.deepEqual(starts(r.id), [NOW + 30 * H, NOW + 50 * H]);
+    } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
+});
+
+test('a competition with fixtures is read for its rule though nobody follows it, and stays with them', async () => {
+    const needed = () => load('services/sportsFixtures.mts').neededLeagues();
+    assert.equal(needed().has('NRL'), false);
+    assert.deepEqual(await booking('NRL', [listing('NRL: Broncos v Storm', NOW + 20 * H, { league: 'NRL' })]), [], 'no fixture has it');
+    assert.equal(needed().has('NRL'), true);
+});
+
+test('a word the fixtures know a team by: no listing without a competition, but one of a competition that is not read', async () => {
+    fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
+    assert.deepEqual(await booking('Collingwood', [listing('Collingwood: The Classic Matches', NOW + 10 * H, { league: 'Sport' }),
+        listing('Super Netball: Collingwood v Giants', NOW + 20 * H, { league: 'Super Netball' })]), ['Super Netball: Collingwood v Giants']);
+});
+
 /** The stored season (seasonStore.mts) holds a game, read at `at`. */
 function seasonGame(n, start, a, b, { at = NOW, settled = 1 } = {}) {
     const d = sqlite.getDb();

@@ -174,7 +174,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   appdata to the share is another file with another ETag: a download resumed across the move starts again.
 
 - **Rules** (R5, 0219, `recordingRules.mts`, tables `recording_rules`, `recording_rule_hits`; C-M): `sport` = a follow
-  keyword over the official fixtures (#458), each game on a listing joined to it (`sportCandidates`; a Test or tour event on every listing). Its games, a team's and a single game's come from the collector's
+  keyword over the official fixtures (#458), each game on a listing joined to it (`sportCandidates`; a Test or tour event on every listing), and its competition is read though nobody follows it; a sport no fixtures are read for, or every one with `PIGTV_SPORT_FIXTURES=0`, goes by the guide's listings (72 h). Its games, a team's and a single game's come from the collector's
   catalogue and the stored season (`seasonStore.withSeason`), 8 days ahead; `series` = a title on one channel (7 days, optionally new
   episodes only). De-duplicated by identity (event id; episode number/subtitle, kept at ingest in `epg_programs.data` as
   `{sub, ep}`; else channel + quarter hour), by any schedule of the same programme within 15 min (any channel for sport),

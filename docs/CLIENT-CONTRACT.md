@@ -443,7 +443,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   400 `{error}` when invalid.
   - `sport`: `match` is a follow keyword (a team, `"NFL: Kansas City Chiefs"`; a league, `"AFL"`; any word). The games
     of the official fixtures (C-R's) it follows by competition, side or title in the next 8 days (a Test's days: 72 h), once the guide lists them,
-    never a listing no fixture has (#458). A match played in a day is recorded once, as a `team` rule's (its rows carry the
+    never a listing no fixture has (#458). A sport the server reads no fixtures for (darts) goes by the guide's listings, in the next 72 h. A match played in a day is recorded once, as a `team` rule's (its rows carry the
     game); a Test, tour event or race weekend on each of its listings until it is over. Before, every Sport event (C-I).
   - `series`: `match` is the programme title, on the channel `sourceId` + `channelId` (bare or composite id; since 1154
     an optional `stableId`, the channel as the client listed it, decides instead of `channelId`; 400 when it is gone). Every airing

@@ -644,29 +644,58 @@ const gamesAhead = (now: number): Game[] => seasonStore.withSeason(dashboard.sto
  *   - a match between two sides played in a day: as a team rule's game (gameAirings), one recording for the game;
  *   - anything longer or with sessions (a Test, a tour event, a race weekend): each of its listings, by the guide's
  *     event, as before, until the fixture says it is over.
+ * A sport no fixtures are read for (darts; every sport with PIGTV_SPORT_FIXTURES=0) has only the guide, and goes by its listings.
  */
 async function sportCandidates(rule: Rule, now: number): Promise<AiringCandidate[]> {
-    const follow = sportsEvents.compileFollow([rule.match]);
+    const follow = sportsEvents.compileFollow([rule.match]) as eventList.Follow;
     const follows = (title: string, others: unknown[], league: string | null | undefined): boolean => Boolean(sportsEvents.followedKeyword(follow, title,
         others.filter((x): x is string => typeof x === 'string'), league ? [league] : []));
     const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true });
+    const out: AiringCandidate[] = [];
+    // by the listing alone: as far as pairEvents looks. #207 (as gameAirings): the best channel whose own airing is still
+    // to start, on that airing's times
+    const byListing = (ev: SportEvent): void => {
+        const pick = (ev.channels || []).map(ch => airingOf(ev, ch)).find(a => a.start > now && a.end > a.start);
+        if (!pick || pick.start > now + SPORT_HOURS * 3600 * 1000) return;
+        const { ch } = pick;
+        out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
+            sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null });
+    };
+    const followsListing = (ev: SportEvent): boolean => follows(ev.title, ev.aliases || [], ev.league);
+    const isGame = (ev: SportEvent): boolean => !ev.kind || ev.kind === 'event';
+    if (!sportsFixtures.enabled()) { // what the collector read before it was switched off says nothing about today
+        events.filter(ev => isGame(ev) && followsListing(ev)).forEach(byListing);
+        return out;
+    }
     const catalogue = gamesAhead(now);
     const joined = dashboard.matchBroadcasts(catalogue, events, undefined, undefined, undefined, catalogue);
     const wanted = catalogue.filter(g => joined.get(g.id)?.length && (follows(g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]), g.league)
-        || joined.get(g.id)!.some(ev => follows(ev.title, ev.aliases || [], ev.league))));
-    const out = gameAirings(wanted.filter(g => oneMatch(g) && g.start > now - 12 * 3600 * 1000), joined, now);
+        || joined.get(g.id)!.some(followsListing)));
+    out.push(...gameAirings(wanted.filter(g => oneMatch(g) && g.start > now - 12 * 3600 * 1000), joined, now));
     for (const g of wanted) {
         if (oneMatch(g) || gameClosed(g.id)) continue;
-        for (const ev of joined.get(g.id)!) {
-            // #207 (as gameAirings): the best channel whose own airing is still to start, on that airing's times
-            const pick = (ev.channels || []).map(ch => airingOf(ev, ch)).find(a => a.start > now && a.end > a.start);
-            if (!pick || pick.start > now + SPORT_HOURS * 3600 * 1000) continue; // by the listing alone: as far as pairEvents looks
-            const { ch } = pick;
-            out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
-                sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null });
-        }
+        joined.get(g.id)!.forEach(byListing);
+    }
+    const read = sportsFixtures.neededLeagues(), taken = new Set([...joined.values()].flat().map(ev => ev.id));
+    const guide = events.filter(ev => isGame(ev) && !read.has(ev.league!) && !taken.has(ev.id) && followsListing(ev));
+    if (guide.length) {
+        const known = hasFixtures(follow, read);
+        guide.filter(ev => !known || sportsClassify.canonicalLeague(ev.league)).forEach(byListing);
     }
     return out;
+}
+
+/**
+ * Do the official fixtures of the leagues in `read` cover what a keyword rule follows: its league or its team's, or a word
+ * that names a team or a game of one? Then a listing that names no competition ("Arsenal: Classic Matches") is no game of
+ * it; only one of another competition PigTV knows and does not read is still taken from the guide.
+ */
+function hasFixtures(follow: eventList.Follow, read: Set<string>): boolean {
+    const named = follow.list.map(k => k.league || k.team?.league).filter(Boolean) as string[];
+    if (named.length) return named.some(l => read.has(l));
+    return dashboard.store().catalog().some(g => sportsEvents.followedKeyword(follow, g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])])
+        .filter((x): x is string => typeof x === 'string'), []))
+        || [...read].some(l => sportsFixtures.teamsOf(l).some(t => sportsEvents.followedKeyword(follow, String(t.displayName || t.name || ''), [], [])));
 }
 
 /** #458: the leagues the enabled rules record from (fixtureWatch: whose fixtures being out of reach matters). */
