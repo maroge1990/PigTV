@@ -411,7 +411,7 @@ class EpgGuide {
         return {
             title: prog.title || '', description: prog.description || '', start: prog.start, stop: prog.stop,
             recordable: String(canRecord && prog.stopMs > Date.now()),
-            ...(canRecord ? { sourceId: String(channel.sourceId), channelId: String(channel.id), stableId: channel.stableId || '', channelName: channel.name || '', channelLogo: channel.tvgLogo || '' } : {})
+            ...(canRecord ? { sourceId: String(channel.sourceId), channelId: String(channel.id), stableId: channel.stableId || '', guideId: channel.tvgId || '', channelName: channel.name || '', channelLogo: channel.tvgLogo || '' } : {})
         };
     }
 
@@ -911,7 +911,7 @@ class EpgGuide {
         // Recordable channels must actually map to a playable stream (source + bare id)
         const canRecord = !!(channel && channel.sourceId && channel.id);
         const channelAttrs = canRecord
-            ? `data-source-id="${UI.escape(channel.sourceId)}" data-channel-id="${UI.escape(channel.id)}" data-stable-id="${UI.escape(channel.stableId || '')}" data-channel-name="${UI.escape(channel.name || '')}" data-channel-logo="${UI.escape(channel.tvgLogo || '')}"`
+            ? `data-source-id="${UI.escape(channel.sourceId)}" data-channel-id="${UI.escape(channel.id)}" data-stable-id="${UI.escape(channel.stableId || '')}" data-guide-id="${UI.escape(channel.tvgId || '')}" data-channel-name="${UI.escape(channel.name || '')}" data-channel-logo="${UI.escape(channel.tvgLogo || '')}"`
             : '';
 
         if (programmes.length === 0) {
@@ -938,7 +938,7 @@ class EpgGuide {
             // D-85 (Q5 C): the part of the programme on now that has gone is shaded darker, up to now within this cell
             const elapsed = isCurrent ? EpgGuide.elapsedPercent(now, progStart, progEnd) : null;
             const isRecordable = canRecord && prog.stopMs > now; // can't record something already over
-            const schedule = canRecord ? this.scheduleFor(channel.sourceId, channel.id, prog.startMs, channel.stableId, prog.title) : null;
+            const schedule = canRecord ? this.scheduleFor(channel.sourceId, channel.id, prog.startMs, channel.stableId, prog.title, channel.tvgId) : null;
 
             html += `
         <div class="epg-program ${isCurrent ? 'current' : ''}"
@@ -1058,7 +1058,7 @@ class EpgGuide {
         if (!this.container) return;
         for (const cell of this.container.querySelectorAll('.epg-program[data-start]')) {
             const row = cell.dataset.sourceId && cell.dataset.channelId
-                ? this.scheduleFor(cell.dataset.sourceId, cell.dataset.channelId, Date.parse(cell.dataset.start), cell.dataset.stableId, cell.dataset.title) : null;
+                ? this.scheduleFor(cell.dataset.sourceId, cell.dataset.channelId, Date.parse(cell.dataset.start), cell.dataset.stableId, cell.dataset.title, cell.dataset.guideId) : null;
             const title = cell.querySelector('.epg-program-title');
             if (title) title.innerHTML = EpgGuide.recordingMarkHtml(row) + UI.escape(cell.dataset.title || 'Unknown');
             const base = `${cell.dataset.title || 'Unknown'}, ${UI.time(Date.parse(cell.dataset.start))}`;
@@ -1067,35 +1067,37 @@ class EpgGuide {
     }
 
     /** The active schedule for this airing (same channel, same start), or null. `startMs` in ms. */
-    scheduleFor(sourceId, channelId, startMs, stableId = null, title = null) {
-        return (this.schedules || []).find((row) => this.isBooking(row, sourceId, channelId, startMs, stableId, title)) || null;
+    scheduleFor(sourceId, channelId, startMs, stableId = null, title = null, guideId = null) {
+        return (this.schedules || []).find((row) => this.isBooking(row, sourceId, channelId, startMs, stableId, title, guideId)) || null;
     }
 
     /**
      * Whether `row` books this airing. A row with a stable id is matched by that alone (as SportsPage.rowOnChannel): its
      * list position may be another channel's since a reorder.
      */
-    isBooking(row, sourceId, channelId, startMs, stableId, title) {
+    isBooking(row, sourceId, channelId, startMs, stableId, title, guideId = null) {
         if (String(row.source_id) !== String(sourceId) || !(Math.abs(Number(row.program_start) - Number(startMs)) < 60000)) return false;
         if (!row.channel_stable_id) return String(row.channel_item_id) === String(channelId);
-        return String(row.channel_stable_id) === String(stableId || '') && this.bookedHere(row, channelId, title);
+        return String(row.channel_stable_id) === String(stableId || '') && this.bookedHere(row, channelId, title, guideId);
     }
 
     /**
      * One stream can be listed twice under different guide ids, so its two rows show different programmes at one time: whether
-     * `row`, a booking on that stream, is for the programme `title` of the listing `channelId`. The programme it names decides
-     * when only one listing has it, else the listing it was made on; when neither says, it is not (no Cancel on a guess).
+     * `row`, a booking on that stream, is for the programme `title` of the listing `channelId`. The guide id it was made on
+     * decides while that is listed, else the programme it names when only one listing has it. When neither says, it is not (no
+     * Cancel on a guess): its list position may be the other listing's since a reorder.
      */
-    bookedHere(row, channelId, title) {
+    bookedHere(row, channelId, title, guideId = null) {
         const listings = (this.byIdentity && this.byIdentity.get(`${row.source_id}:${row.channel_stable_id}`)) || [];
-        const mine = listings.find((l) => String(l.id) === String(channelId));
+        const mine = listings.find((l) => String(l.id) === String(channelId) && (!guideId || l.tvgId === guideId));
+        const here = guideId || (mine && mine.tvgId) || null;
+        if (row.guide_id && (here === row.guide_id || listings.some((l) => l.tvgId === row.guide_id))) return here === row.guide_id;
         const at = Number(row.program_start);
-        const others = listings.filter((l) => l !== mine && (!mine || (l.tvgId || null) !== (mine.tvgId || null)))
+        const others = listings.filter((l) => (l.tvgId || null) !== here)
             .map((l) => (l.programmes || []).find((p) => Math.abs(p.startMs - at) < 60000)).filter(Boolean);
         if (!others.length) return true;
         const names = (t) => String(t || '') === String(row.title || '');
-        const here = names(title), elsewhere = others.some((p) => names(p.title));
-        return here !== elsewhere ? here : String(row.channel_item_id) === String(channelId);
+        return names(title) && !others.some((p) => names(p.title));
     }
 
     /** Read the recordings that are scheduled or running (a failure keeps what was known). */
@@ -1126,7 +1128,7 @@ class EpgGuide {
         const hasChannel = !!(data.sourceId && data.channelId);
         const onAir = hasChannel && start.getTime() <= now && stop.getTime() > now;
         const canRecord = data.recordable === 'true' && hasChannel;
-        const scheduled = hasChannel ? this.scheduleFor(data.sourceId, data.channelId, start.getTime(), data.stableId, data.title) : null;
+        const scheduled = hasChannel ? this.scheduleFor(data.sourceId, data.channelId, start.getTime(), data.stableId, data.title, data.guideId) : null;
 
         // #276 (C2): the dialog opens at once with the usual buffers; the saved defaults replace them when they arrive
         // (unless they have been typed over by then).
@@ -1194,7 +1196,7 @@ class EpgGuide {
                 // Not known (the read failed): nothing is sent, and the menu stays to try again. Gone from the list: the server says it ended.
                 if (!await this.loadSchedules()) { UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
                 const row = this.schedules.find((r) => r.id === scheduled.id);
-                if (row && !this.isBooking(row, data.sourceId, data.channelId, start.getTime(), data.stableId, data.title)) {
+                if (row && !this.isBooking(row, data.sourceId, data.channelId, start.getTime(), data.stableId, data.title, data.guideId)) {
                     this.syncRecordingMarks?.();
                     close();
                     UI.toast(`${data.title} is no longer set to record here, so nothing was cancelled.`);
@@ -1268,6 +1270,7 @@ class EpgGuide {
                 sourceId: parseInt(data.sourceId),
                 channelItemId: data.channelId,
                 ...(data.stableId ? { stableId: data.stableId } : {}),
+                ...(data.guideId ? { guideId: data.guideId } : {}),
                 channelName: data.channelName,
                 channelLogo: data.channelLogo,
                 title: data.title,

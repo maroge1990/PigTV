@@ -62,13 +62,16 @@ function guideEndFor(schedule, programmes) {
  * for schedules that never had an identity.
  */
 function tvgIdFor(db, schedule) {
-    const row = schedule.channel_stable_id
-        ? db.prepare(`
+    if (schedule.channel_stable_id) {
+        const listed = db.prepare(`
             SELECT item_id, stable_id, tvg_id, data FROM playlist_items
             WHERE source_id = ? AND type = 'live' AND stable_id = ?
-            ORDER BY CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END, sort_order ASC LIMIT 1
-        `).get(schedule.source_id, schedule.channel_stable_id)
-        : db.prepare(`
+            ORDER BY CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END, sort_order ASC
+        `).all(schedule.source_id, schedule.channel_stable_id).map(r => epgMapping.rowTvgId(schedule.source_id, r));
+        // #480: listed under several guide ids: the one it was made on, while it is still listed
+        return listed.includes(schedule.guide_id) ? schedule.guide_id : listed[0] || null;
+    }
+    const row = db.prepare(`
             SELECT item_id, stable_id, tvg_id, data FROM playlist_items
             WHERE source_id = ? AND type = 'live' AND item_id = ? LIMIT 1
         `).get(schedule.source_id, schedule.channel_item_id);

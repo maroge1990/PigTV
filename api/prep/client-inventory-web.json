@@ -548,7 +548,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/VideoPlayer.js:1947"
+        "public/js/components/VideoPlayer.js:1948"
       ]
     },
     {
@@ -778,7 +778,7 @@
       ],
       "sites": [
         "public/js/api.js:259",
-        "public/js/components/EpgGuide.js:1186",
+        "public/js/components/EpgGuide.js:1188",
         "public/js/pages/SportsPage.js:1622"
       ]
     },

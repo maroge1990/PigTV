@@ -2931,6 +2931,7 @@ export interface components {
             endsWith?: string | null;
             error?: unknown;
             gameId?: string | null;
+            guide_id?: string | null;
             id?: number | null;
             image?: string | null;
             league?: string | null;
@@ -5939,6 +5940,8 @@ export interface operations {
                     sourceId: number | string;
                     channelItemId: string;
                     stableId?: string;
+                    /** @description The guide id (tvgId) of the listing it was asked on */
+                    guideId?: string;
                     channelName?: string;
                     channelLogo?: string;
                     title?: string;

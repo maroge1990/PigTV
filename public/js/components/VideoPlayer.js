@@ -1517,6 +1517,7 @@ class VideoPlayer {
                 sourceId: Number(channel.sourceId),
                 channelItemId: channel.id,
                 ...(channel.stableId ? { stableId: channel.stableId } : {}),
+                ...(channel.tvgId ? { guideId: channel.tvgId } : {}),
                 channelName: channel.name || channel.tvgName || '',
                 channelLogo: channel.tvgLogo || '',
                 title: programme.title,

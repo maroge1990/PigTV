@@ -574,6 +574,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   Since 1154 (additive) `POST /recordings/schedule` takes the same optional `stableId`, with the same 400; a channel no longer in
   the lineup is a 409 `{error, code: "channel_gone"}` and nothing is made (503 with `Retry-After` while that playlist is
   syncing, for a series rule too: try again). Before, it was ignored and `channelItemId` decided.
+  Since 1158 (additive) it also takes an optional `guideId`, the C-I `tvgId` of the listing it was asked on (one stream can be
+  listed under several guide ids); not a string is a 400. The schedule's `guide_id` says which listing it was made on, null when
+  not known (made before 1158, or nothing said which): match a programme to a schedule by it, never by `channel_item_id`.
   Since 1080 a target airing whose `programEnd` is already past is a 409 ("That airing has already ended. It still records
   on <channel>."), nothing changed.
 - C-M since 0439 (#207): a keyword `sport` rule records the best channel whose own airing (C-I channel `start`/`end`)
