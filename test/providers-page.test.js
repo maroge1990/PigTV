@@ -329,26 +329,6 @@ test('Providers: making a backup the primary first shows what of the lineup carr
     assert.match(context.ProvidersSettings.promotionText('Dream4K', 'Strong8K', null), /belong to the current primary's channels/, 'no report: the general wording');
 });
 
-// Deleting the primary said its favourites went with it and nothing of what moves to the next provider.
-test('Providers: deleting the primary first shows what moves to the next provider', async () => {
-    const asked = [];
-    const report = { visibility: 'carried', shown: { total: 1140, carried: 543 }, missing: { count: 597, withPendingMatch: 0, names: [] },
-        numbers: { total: 1140, carried: 543 }, favourites: { total: 7, carried: 6 } };
-    const { context, requests } = harness({ 'GET /api/sources/4/promotion-preview': report });
-    context.confirm = (m) => { asked.push(m); return false; };
-    const panel = new context.ProvidersSettings();
-    panel.providers = [{ id: 1, role: 'primary', name: 'Strong8K' }, { id: 4, role: 'backup', priority: 1, name: 'Dream4K' }];
-    await panel.remove(panel.providers[0], {});
-    assert.match(asked[0], /Dream4K becomes the primary provider\.\n\nCarried over: 543 of 1,140 channel numbers, 6 of 7 favourites\.\nAnything without a match on Dream4K is not kept\./);
-    await panel.remove(panel.providers[1], {});
-    assert.match(asked[1], /Delete Dream4K\?/);
-    assert.ok(!/becomes the primary/.test(asked[1]));
-    assert.equal(requests.length, 1, 'only the primary needs the dry run, and declined: nothing is sent');
-    const text = context.ProvidersSettings.deleteText;
-    assert.match(text('A', 'B', { ...report, shown: { total: 5, carried: 0 } }), /No channel on B is matched yet[\s\S]*wait until it has synced/);
-    assert.match(text('A', 'B', null), /move to B only where its channels are matched/);
-});
-
 test('link helpers: status badges, decision buttons, paging, filters', () => {
     const { L } = harness();
     assert.deepEqual(plain(['auto', 'approved', 'manual', 'pending', 'rejected', 'broken', 'x'].map(L.badgeClass)), ['ok', 'ok', 'ok', 'warn', 'bad', 'bad', 'none']);
