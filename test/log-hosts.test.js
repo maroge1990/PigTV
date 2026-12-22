@@ -45,9 +45,10 @@ async function captured(fn) {
     try { await fn(); } finally { Object.assign(console, saved); }
     return lines;
 }
+// The port is looked for as a number of its own: a session's random ID can hold the same digits.
 const noAddress = (lines, what) => {
     const text = lines.join('\n');
-    for (const bit of [HOST, PORT, IP, '://']) assert.ok(!text.includes(bit), `${what} shows "${bit}":\n${text}`);
+    for (const bit of [HOST, new RegExp(`(?<![0-9a-z])${PORT}(?![0-9a-z])`, 'i'), IP, '://']) assert.ok(!(bit instanceof RegExp ? bit.test(text) : text.includes(bit)), `${what} shows "${bit}":\n${text}`);
 };
 
 /** A stand-in ffmpeg: says what ffmpeg says when the provider is unreachable, then waits. */
