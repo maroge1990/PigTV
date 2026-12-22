@@ -1,3 +1,4 @@
+import '../start/logFilter.mts'; // this thread has a console of its own
 import { parentPort, workerData } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import { createStore } from './sportsDashboardStore.mts';
