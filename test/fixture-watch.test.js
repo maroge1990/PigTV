@@ -112,3 +112,15 @@ test('the collector reports when each league was last read: never while ESPN fai
     assert.deepEqual(reads[1], [{ NBA: null, AFLW: null }, T0 + 2 * H]);
     c.stop();
 });
+
+test('a league never answered: not counted as read, and the notice says rules go by the guide', async () => {
+    rule('NBA');
+    const read = () => load('services/sportsFixtures.mts').readLeagues(undefined, T0);
+    await pass(0, 47, () => ({ NBA: null }));
+    dashboard.store().putCoverage('NBA', { from: T0, to: T0 + H, at: T0 - 90 * 24 * H, listed: [], teams: [] }); // left from last season
+    assert.equal(read().has('NBA'), false);
+    await pass(47.5, 50, () => ({ NBA: null }));
+    assert.match(hooks[0]?.message || '', /never been read, so recording rules go by the TV guide/);
+    await pass(50.5, 50.5, () => ({ NBA: T0 + 50.5 * H }));
+    assert.equal(read().has('NBA'), true);
+});

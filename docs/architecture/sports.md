@@ -351,7 +351,10 @@ per-account revision settings and revalidated actions. Required Apple gates/revi
    match's own league, so a women's match never takes the men's programme, and keeps only the airings of the day it shows (the join takes a Test's every day). F1 has no two sides, so its page
    matches by session name and airing time, and refuses a title naming another Grand Prix's place (`sportsClassify.f1OtherPlace`: a place list and the season's
    calendar). The pages' guide joins (`sportsDashboard.matchForPages`: front, C-I overrun, the sport pages) add cricket
-   sides' nicknames and drop a title's closing "Day 5"; a recording rule's join does neither.
+   sides' nicknames and drop a title's closing "Day 5"; a team's or one game's recording rule does neither.
+   "Record every game", Search and the Guide's live marks must not lose a game to its wording, so there a game that join
+   leaves without a listing takes a likely one (`fixtureListings.mts`, whose header has the cases): both sides within 8
+   hours, one side on air at the start with the other in words no team is known by, or no sides named (with several games then it is taken as a listing, linked to none). It works in slices, once for all rules of a pass.
 3. Allow one game to join many broadcasts and one long cricket broadcast to cover appropriate daily sessions;
    deduplicate guide-backed and catalog-backed cards without merging unrelated doubleheaders/legs/sessions. Changes
    to guide matching must preserve existing classification tests and future league/team view behavior.

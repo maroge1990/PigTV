@@ -56,6 +56,7 @@ import * as eventChannels from './eventChannels.mts';
 import epgLogoFallback from './epgLogoFallback.js';
 import logoCache from './logoCache.js';
 import * as sportsDashboard from './sportsDashboard.mts';
+import * as fixtureListings from './fixtureListings.mts';
 import * as sportIndividual from './sportIndividual.mts';
 import zlib from 'zlib';
 import type { Db } from '../db/types.mts';
@@ -936,6 +937,7 @@ async function runJob(job: Job) {
         const { built, buildMs } = await computeBuild(job.bucket, getFollow().slice());
         await decorateBuilt(built, lastDecorateChannels);
         await prepareBuilt(built); // after the logos: the serialised channels carry them
+        await indexLive(built);
         if (job.generation === generation && built.off === job.off) { // not reset() meanwhile, nor a provider switched before it read
             cache = { key: job.key, bucket: job.bucket, built }; // atomically replaces the previous result
             stats.builds++;
@@ -1047,24 +1049,24 @@ function scheduleRebuild(now = Date.now(), decorateChannels: Decorate | null = l
 /**
  * #56: where each game airs, and whether it is played live there, from the last built list; it never builds one.
  * Map `${sourceId}:${stableId || id}` -> [[start, end, live], ...] (each channel's own airing, #20), or null when nothing
- * is built yet. Worked out once per build. #458: a replay is not live, whatever its channel flags, and neither is a
- * listing no official fixture has, in a league and at a time whose fixtures have been read (sportsFixtures.snapshot).
+ * is built yet. Worked out once per build, with it. #458: a replay is not live, whatever its channel flags, and neither is
+ * a listing no official fixture has, in a league and at a time whose fixtures have been read (sportsFixtures.snapshot).
  */
 const liveIndexes = new WeakMap<Built, Map<string, [number, number, boolean][]>>();
 function liveAirings() {
     const built = cache && cache.built;
-    if (!built || !Array.isArray(built.events)) return null;
-    let index = liveIndexes.get(built);
-    if (index) return index;
-    index = new Map();
+    return (built && liveIndexes.get(built)) || null;
+}
+async function indexLive(built: Built): Promise<void> {
+    const index = new Map<string, [number, number, boolean][]>();
     const games = built.events.filter(ev => ev.kind === 'event'), unknown = new Set<SportEvent>();
     try {
         const read = sportsFixtures.snapshot(new Set(games.map(ev => ev.league)));
         const asked = games.filter(ev => { const c = read.get(ev.league)?.coverage; return Boolean(c && ev.start >= c.from && ev.start < c.to); });
         if (asked.length) {
-            const catalogue = sportsDashboard.store().catalog();
-            const real = new Set([...sportsDashboard.matchForPages(catalogue, asked, undefined, undefined, undefined, catalogue).values()].flat());
-            for (const ev of asked) if (!real.has(ev)) unknown.add(ev);
+            const { joined, loose } = await fixtureListings.listingsOf(sportsDashboard.store().catalog(), asked);
+            const real = new Set([...joined.values()].flat());
+            for (const ev of asked) if (!real.has(ev) && !loose.has(ev)) unknown.add(ev);
         }
     } catch { /* the collector's store cannot be read: as listed */ }
     for (const ev of built.events) {
@@ -1079,7 +1081,6 @@ function liveAirings() {
         }
     }
     liveIndexes.set(built, index);
-    return index;
 }
 
 /**

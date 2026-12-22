@@ -1,0 +1,216 @@
+/**
+ * #458 (Mark, 22 Dec 2026: "ESPN should initiate when a game is, and who is playing"): the guide's listings of the
+ * official fixtures' games, for what must not lose a real one: "Record every game", Search and the Guide's live marks.
+ *
+ * The pages' join (sportsDashboard.matchForPages) is strict: both teams by ESPN's names, a start within 90 minutes. It was
+ * built for cards, where a missed listing is a missing button; a rule that misses one loses the game ("Spurs v Arsenal", a
+ * two-hour pre-game show, "AFL: Grand Final"). So a game that join leaves without a listing takes a likely one:
+ *   1. a listing of its two sides starting within SAME_DAY_MS of it (one over before it or long after its start: only after 2 and 3). Two games of the same sides in that time (a
+ *      doubleheader, whose second time ESPN often only guesses) take the listings in their order;
+ *   2. a listing on air at its start that names one of its sides, the other in words no team of the competition is known by;
+ *   3. a listing on air at its start that names no sides ("AFL: Qualifying Final").
+ * A listing several games fit (in 3, one during which any other game of the competition starts), or whose sides are both
+ * unknown, is `loose`: a game, but not known which.
+ * One that names another team, squad or cricket format is no listing of the game.
+ *
+ * It works in slices, so thousands of listings never hold the server for long.
+ */
+import * as dashboard from './sportsDashboard.mts';
+import type { GuideEvent, JoinCandidate, JoinGame, ParsedEvent, Prepared } from './sportsDashboard.mts';
+import * as classify from './sportsClassify.mts';
+import * as fixtures from './sportsFixtures.mts';
+import * as catalog from './sportCatalog.mts';
+
+const MIN = 60e3, H = 60 * MIN;
+const SAME_DAY_MS = 8 * H;
+const LATE_MS = 30 * MIN;           // a listing may start this much after its game
+const NEAR_MS = 90 * MIN;           // the strict join's own reach
+const ONE_SLOT_MS = 2 * H;          // two listings of one game, on two channels, start this close; a doubleheader's do not
+const SLICE_MS = 8;
+
+type Side = NonNullable<ReturnType<typeof classify.parseSide>>;
+interface Listing<E> { event: E; parsed: ParsedEvent }
+/** `joined`: each game's listings; `loose`: listings that are some game's, not known which. */
+export interface Listings<E> { joined: Map<string, E[]>; loose: Set<E> }
+
+/** Back to the event loop once this slice is used up. */
+function slicer(): () => Promise<void> | undefined {
+    let from = performance.now();
+    return () => {
+        if (performance.now() - from < SLICE_MS) return undefined;
+        return new Promise(resolve => setImmediate(() => { from = performance.now(); resolve(); }));
+    };
+}
+
+const sidesOf = (names: unknown[]): Side[] => names.map(n => (typeof n === 'string' ? classify.parseSide(n) : null)).filter(Boolean) as Side[];
+const isSide = (side: Side, names: Side[]): boolean => names.some(n => classify.teamMatch(side, n) || classify.clubNameMatch(side, n));
+const teamKey = (g: JoinGame): string => g.competitors.map(c => String(c.id ?? c.name)).sort().join('|');
+
+/** A game's teams and every other team of its competition, by the names the games and the stored roster give them. */
+function teamsOf(prepared: Prepared[], league: string): Map<string, Side[]> {
+    const teams = new Map<string, Side[]>();
+    for (const { game } of prepared) for (const c of game.competitors) {
+        const id = String(c.id ?? c.name);
+        if (!teams.has(id)) teams.set(id, sidesOf([c.name, ...c.aliases]));
+    }
+    for (const t of fixtures.teamsOf(league)) {
+        const id = String(t.id ?? t.displayName);
+        if (!teams.has(id)) teams.set(id, sidesOf([t.displayName, t.shortDisplayName, t.name]));
+    }
+    return teams;
+}
+
+/** How a listing fits a game by its sides: 'one' of them named, 'unknown' words, 'none' named; null when it is another's. */
+function fitOf(p: Prepared, { parsed, event }: Listing<GuideEvent>, teams: Map<string, Side[]>): 'one' | 'unknown' | 'none' | null {
+    if (dashboard.otherFormat(p, parsed)) return null;
+    if (!parsed.pairs.length) {
+        const squad = classify.titleSquad(event.title);
+        return !squad || squad === dashboard.gameSquad(p) ? 'none' : null;
+    }
+    const [one, two] = p.game.competitors.map(c => teams.get(String(c.id ?? c.name)) || []) as [Side[], Side[]];
+    const known = (side: Side) => [...teams.values()].some(names => isSide(side, names));
+    let fit: 'one' | 'unknown' | null = null;
+    for (const pair of parsed.pairs) {
+        const squad = dashboard.pairSquad(pair);
+        if (squad && squad !== dashboard.gameSquad(p)) continue;
+        const [a, b] = pair as [Side, Side];
+        const hits = [[isSide(a, one), isSide(b, two)], [isSide(a, two), isSide(b, one)]] as const;
+        if (hits.some(([x, y]) => (x && (y || !known(b))) || (y && !known(a)))) return 'one';
+        if (!known(a) && !known(b)) fit = 'unknown';
+    }
+    return fit;
+}
+
+/** Each game its slot of listings: in order when there are as many of both, else the nearest first. */
+function share<E extends GuideEvent>(games: Prepared[], listings: Listing<E>[], give: (p: Prepared, l: Listing<E>) => void): void {
+    games.sort((a, b) => a.game.start - b.game.start || (a.game.id < b.game.id ? -1 : 1));
+    listings.sort((a, b) => a.event.start - b.event.start);
+    const slots: Listing<E>[][] = [];
+    for (const l of listings) {
+        const last = slots.at(-1);
+        if (last && l.event.start - last[0]!.event.start < ONE_SLOT_MS) last.push(l); else slots.push([l]);
+    }
+    const gap = (p: Prepared, slot: Listing<E>[]) => Math.abs(slot[0]!.event.start - p.game.start);
+    const pairs = slots.length === games.length ? games.map((p, i) => ({ p, slot: slots[i]! }))
+        : games.flatMap(p => slots.map(slot => ({ p, slot }))).sort((a, b) => gap(a.p, a.slot) - gap(b.p, b.slot));
+    const used = new Set<unknown>();
+    for (const { p, slot } of pairs) {
+        if (used.has(p) || used.has(slot) || gap(p, slot) > SAME_DAY_MS) continue;
+        used.add(p).add(slot);
+        for (const l of slot) give(p, l);
+    }
+}
+
+/** The sport a listing with no competition says it is, for a game of `league`: its guide category names that sport, or none. */
+function sportFits(said: string | null | undefined, league: string): boolean {
+    const word = classify.normText(said), sport = classify.normText(catalog.sportOf(league) || '');
+    return !word || word === 'sport' || word === sport || (word === 'soccer' && sport === 'football');
+}
+
+async function listingsOf<E extends GuideEvent>(games: JoinCandidate[], events: E[]): Promise<Listings<E>> {
+    const joined = new Map<string, E[]>(games.map(g => [g.id, []])), loose = new Set<E>(), pause = slicer();
+    const gamesIn = new Map<string, JoinCandidate[]>(), eventsIn = new Map<string, E[]>(), unnamed: E[] = [];
+    for (const g of games) if (g.league) (gamesIn.get(g.league) || gamesIn.set(g.league, []).get(g.league)!).push(g);
+    for (const e of events) {
+        if (e.kind && e.kind !== 'event') continue;
+        if (gamesIn.has(e.league)) (eventsIn.get(e.league) || eventsIn.set(e.league, []).get(e.league)!).push(e);
+        else if (!classify.canonicalLeague(e.league)) unnamed.push(e);
+    }
+    for (const [league, own] of eventsIn) {
+        await pause();
+        const named = dashboard.withNicknames(gamesIn.get(league)!);
+        const join = dashboard.guideJoin<E>(named, undefined, undefined, undefined, named), given = new Map<E, Listing<E>>();
+        for (const event of own) {
+            const copy = dashboard.withoutDay(event), parsed = dashboard.prepareEvent(copy);
+            given.set(copy, { event, parsed });
+            join.take(copy, parsed);
+            await pause();
+        }
+        for (const [id, on] of join.found) for (const copy of on) { joined.get(id)!.push(given.get(copy)!.event); given.delete(copy); }
+        await likely(join.byLeague.get(league)!, [...given.values()], league, joined, loose, pause);
+    }
+    await unnamedListings(games, unnamed, joined, pause);
+    return { joined, loose };
+}
+
+async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E>[], league: string, joined: Map<string, E[]>, loose: Set<E>, pause: () => Promise<void> | undefined): Promise<void> {
+    const matches = all.filter(p => p.game.competitors.length === 2);
+    let bare = matches.filter(p => !joined.get(p.game.id)!.length);
+    if (!bare.length || !listings.length) return;
+    const taken = new Set<E>();
+    const give = (p: Prepared, l: Listing<E>): void => { joined.get(p.game.id)!.push(l.event); taken.add(l.event); };
+    const settle = (): void => { bare = bare.filter(p => !joined.get(p.game.id)!.length); listings = listings.filter(l => !taken.has(l.event)); };
+
+    // 1. both sides named, at another time. One over before the game starts, or starting long after it, may be a repeat:
+    // it waits until 2 and 3 have found no other listing. Not when the two sides meet twice that day (a doubleheader): its
+    // second game's time is often a guess.
+    const twin = (p: Prepared): boolean => matches.some(o => o !== p && teamKey(o.game) === teamKey(p.game) && Math.abs(o.game.start - p.game.start) <= 2 * SAME_DAY_MS);
+    const sameSides = async (from: Listing<E>[], games: Prepared[], any: boolean): Promise<void> => {
+        const bySides = new Map<string, { games: Set<Prepared>; listings: Set<Listing<E>> }>();
+        for (const l of from) {
+            await pause();
+            if (!l.parsed.pairs.length) continue;
+            const fits = games.filter(p => Math.abs(p.game.start - l.event.start) <= SAME_DAY_MS && (any || twin(p) || (l.event.end > p.game.start && l.event.start <= p.game.start + NEAR_MS))
+                && dashboard.sameGame({ ...p, game: { ...p.game, start: l.event.start } }, l.parsed));
+            if (!fits.length || new Set(fits.map(p => teamKey(p.game))).size > 1) continue;
+            const key = teamKey(fits[0]!.game), group = bySides.get(key) || bySides.set(key, { games: new Set(), listings: new Set() }).get(key)!;
+            fits.forEach(p => group.games.add(p));
+            group.listings.add(l);
+        }
+        for (const group of bySides.values()) share([...group.games], [...group.listings], give);
+        settle();
+    };
+    await sameSides(listings, bare, false);
+    if (!bare.length || !listings.length) return;
+
+    // 2 and 3. on air at the start (a match of several days: on any of them)
+    const reach = (p: Prepared): number => (['test', 'first-class'].includes(p.game.format!) ? catalog.MATCH_HOURS[p.game.format!]! * H : LATE_MS);
+    const during = (p: Prepared, e: GuideEvent): boolean => e.start <= p.game.start + reach(p) && e.end > p.game.start;
+    const teams = teamsOf(matches, league);
+    const fits = new Map<Listing<E>, { p: Prepared; fit: 'one' | 'unknown' | 'none' }[]>();
+    for (const l of listings) {
+        await pause();
+        const on = bare.filter(p => during(p, l.event)).map(p => ({ p, fit: fitOf(p, l, teams) })).filter(x => x.fit) as { p: Prepared; fit: 'one' | 'unknown' | 'none' }[];
+        if (on.length) fits.set(l, on);
+    }
+    for (const [l, on] of fits) {
+        const one = on.filter(x => x.fit === 'one');
+        if (one.length === 1) give(one[0]!.p, l);
+        else if (one.length || on.some(x => x.fit === 'unknown')) loose.add(l.event);
+    }
+    settle();
+    const perhaps = new Set<Prepared>(); // games a loose listing may be of
+    for (const [l, on] of fits) if (loose.has(l.event)) for (const { p } of on) perhaps.add(p);
+    for (const [l, on] of fits) {
+        if (taken.has(l.event) || loose.has(l.event)) continue;
+        const open = on.filter(({ p }) => bare.includes(p));
+        if (open.length === 1 && matches.filter(p => during(p, l.event)).length === 1) give(open[0]!.p, l);
+        else if (open.length) { loose.add(l.event); for (const { p } of open) perhaps.add(p); }
+    }
+    settle();
+    await sameSides(listings.filter(l => !loose.has(l.event)), bare.filter(p => !perhaps.has(p)), true);
+}
+
+/** A listing that names both sides but no competition ("Football: Arsenal v Chelsea") is the one game it fits, if any. */
+async function unnamedListings<E extends GuideEvent>(games: JoinCandidate[], events: E[], joined: Map<string, E[]>, pause: () => Promise<void> | undefined): Promise<void> {
+    if (!events.length) return;
+    const ready = new Map<string, Prepared>(), byHour = new Map<number, JoinGame[]>();
+    for (const g of games as JoinGame[]) if (g.league && g.competitors.length === 2) {
+        const hour = Math.floor(g.start / H);
+        (byHour.get(hour) || byHour.set(hour, []).get(hour)!).push(g);
+    }
+    for (const event of events) {
+        await pause();
+        const parsed = dashboard.prepareEvent(event);
+        if (!parsed.pairs.length) continue;
+        const hour = Math.floor(event.start / H), near = [-2, -1, 0, 1, 2].flatMap(d => byHour.get(hour + d) || []);
+        const fits = near.filter(g => {
+            if (Math.abs(g.start - event.start) > NEAR_MS || !sportFits(event.league, g.league)) return false;
+            if (!ready.has(g.id)) ready.set(g.id, dashboard.prepareGame(g));
+            return dashboard.sameGame(ready.get(g.id)!, { ...parsed, event: { ...event, league: g.league } });
+        });
+        if (fits.length === 1) joined.get(fits[0]!.id)!.push(event);
+    }
+}
+
+export { listingsOf, slicer };
