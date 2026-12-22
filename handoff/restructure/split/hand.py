@@ -15,3 +15,6 @@ del FILE['SportFollowSettingsModel']
 for n in('AppPresenter','AppPresentation','BackgroundWork','PendingUntil'): ITEM[('AppPresenter',n)]='PigBase'
 # extension members whose name others share, so the graph can't see their users (ambig.py lists them)
 ITEM_K.update({('DetailComponents','GuideProgramme','timeRange'):'PigBase',('RecordingProgress','Recording','progress'):'SportCore',('RecordPage','AppModel','record'):'PigState',('RecordPage','AppModel','recordWhenListed'):'PigState'})
+CUTS.clear()
+ITEM_K[('AppPresenter','View','appPopUpsOver')]='PigState'; ITEM_K[('AppPresenter','AppPopUpPages','install')]='PigKit'
+for n in('AppPopUpLayer','AppPopUpPages','UndoToast'): ITEM[('AppPresenter',n)]='PigState'

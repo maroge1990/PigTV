@@ -18,6 +18,6 @@ for w,ds in T.items():
     ex='package' in mod or 'public' in mod
     if not ex and not ind: print('HIDDEN',w,p.split('Sources/')[1],us[:4]); n+=1
     if ex and k in('struct','class') :
-        bu=[a for a in us if re.search(r'\b%s(<[\w., ]+>)?\('%w,allc[a])]
+        bu=[a for a in us if re.search(r'\b%s(<[\w., ]+>)?(?:\(| \{)'%w,allc[a])]
         if bu and not re.search(r'\b(package|public) (?:\w+ )*init',b): print('NOINIT',w,p.split('Sources/')[1],bu); n+=1
 print(n)
