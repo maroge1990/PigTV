@@ -86,7 +86,7 @@ const API = {
         getById: (id) => API.request('GET', `/sources/${id}`),
         create: (data) => API.request('POST', '/sources', data),
         update: (id, data) => API.request('PUT', `/sources/${id}`, data),
-        delete: (id) => API.request('DELETE', `/sources/${id}`),
+        delete: (id, abandon) => API.request('DELETE', `/sources/${id}?abandon=${abandon ? 1 : 0}`),
         toggle: (id) => API.request('POST', `/sources/${id}/toggle`),
         test: (id) => API.request('POST', `/sources/${id}/test`),
         testDetails: (details) => API.request('POST', '/sources/test', details), // #330: before a provider is saved
@@ -99,7 +99,7 @@ const API = {
         // R8 (pilot): live groups never imported
         importExclusions: (id) => API.request('GET', `/sources/${id}/import-exclusions`),
         setImportExclusions: (id, categoryIds) => API.request('PUT', `/sources/${id}/import-exclusions`, { categoryIds }),
-        setOrder: (ids) => API.request('PUT', '/sources/order', { ids }), // 0182: the card order is the roles
+        setOrder: (ids, abandon) => API.request('PUT', '/sources/order', { ids, ...(abandon ? { abandon: true } : {}) }), // 0182: the card order is the roles
         disablePreview: (id) => API.request('GET', `/sources/${encodeURIComponent(id)}/disable-preview`),
         promotionPreview: (id) => API.request('GET', `/sources/${encodeURIComponent(id)}/promotion-preview`), // #15
         account: (id) => API.request('GET', `/sources/${id}/account`),

@@ -3198,6 +3198,11 @@ paths:
           required: true
           schema:
             type: string
+        - name: abandon
+          in: query
+          description: '`1` gives up a deleted provider''s lineup that is still waiting to move to this one (409 `lineup-moving`).'
+          schema:
+            type: string
       responses:
         "200":
           description: OK
@@ -3209,6 +3214,8 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
@@ -3598,6 +3605,8 @@ paths:
               type: object
               properties:
                 ids: {}
+                abandon:
+                  type: boolean
       responses:
         "200":
           description: OK
