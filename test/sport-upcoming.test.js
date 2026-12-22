@@ -109,7 +109,7 @@ function upcoming({ query = {}, games = NEAR_GAMES(), matches = NEAR_MATCHES, pr
     return U.upcoming({ userId: 1, now, query: U.parseQuery(query), sources: {
         follows: () => prefs,
         front: front || (async (out) => { Object.assign(out, matches); return { now: NOW, timezone: 'Australia/Sydney', spoilerFree: false, games }; }),
-        fixturesOn: () => true, rosterId: () => null, registerImage: (u) => `/api/logo/${u.split('/').pop().replace(/\W/g, '')}`, ...rest } });
+        fixturesOn: () => true, rosterId: () => null, roster: () => [], registerImage: (u) => `/api/logo/${u.split('/').pop().replace(/\W/g, '')}`, ...rest } });
 }
 const ids = (out) => out.items.map(i => i.id);
 
@@ -245,6 +245,42 @@ test('filters: scope following by default, all adds the unfollowed cards; league
     const piastri = await upcoming({ query: { limit: '100', team: 'Oscar Piastri' } });
     assert.deepEqual(ids(piastri), ['cal:F1:600052114', 'cal:F1:d20270312-chinese-grand-prix']);
     assert.deepEqual(ids(await upcoming({ query: { team: 'Nobody' } })), []);
+});
+
+test('#543: whole=1: Following lists every near game of a followed competition with no followed team in it, and only there', async () => {
+    espnSeam();
+    const bbl = near('espn:cricket/8044:1545507', NOW + 20 * H, { league: 'BBL', title: 'Adelaide Strikers v Sydney Thunder', followed: false, followedSides: undefined });
+    const tour = near('espn:cricket/1:1', NOW + 21 * H, { league: 'Cricket', title: 'India v England', followed: false, followedSides: undefined });
+    const cup = near('espn:soccer/eng.fa:1', NOW + 22 * H, { league: 'FA Cup', title: 'Leeds v Hull', followed: false, followedSides: undefined });
+    const second = near('espn:soccer/eng.2:1', NOW + 23 * H, { league: 'Championship', title: 'Derby v Stoke', followed: false, followedSides: undefined });
+    const race = near('espn:racing/nascar-premier:1', NOW + 24 * H, { league: 'NASCAR', title: 'Race', followed: false, followedSides: undefined });
+    const games = [...NEAR_GAMES(), bbl, tour, cup, second, race];
+    const prefs = { ...PREFS(), sports: [...PREFS().sports.filter(s => s.sport !== 'Motorsport'),
+        { sport: 'Motorsport', leagues: ['F1', 'NASCAR'], teams: ['Oscar Piastri'] },
+        { sport: 'Cricket', leagues: ['Cricket', 'BBL'], teams: ['Australia'], teamIds: [{ name: 'Australia', espnId: '2', league: 'Cricket' }] },
+        { sport: 'Football', leagues: ['EPL', 'FA Cup', 'Championship'], teams: ['Arsenal'], teamIds: [{ name: 'Arsenal', espnId: '359', league: 'EPL' }] }] };
+    const roster = league => ({ BBL: [{ displayName: 'Adelaide Strikers' }, { displayName: 'Sydney Thunder' }],
+        'FA Cup': [{ displayName: 'Arsenal' }], Championship: [{ displayName: 'Derby' }] })[league] || [];
+    const ask = query => upcoming({ games, prefs, roster, query: { limit: '100', ...query } });
+    const out = await ask({ whole: '1' });
+    assert.deepEqual(out.items.filter(i => i.wholeCompetition).map(i => i.id), [bbl.id, second.id]);
+    assert.ok(out.items.every(i => i.followed === true || i.wholeCompetition === true));
+    assert.equal(out.items.find(i => i.id === bbl.id).followed, false, 'its star is still a followed team\'s only');
+    assert.ok(!ids(out).includes('espn:football/nfl:502'), 'a competition with a followed team still lists only its games (#423)');
+    // a client that does not ask gets what it always did
+    const old = await ask({});
+    assert.ok(old.items.every(i => i.followed === true && !('wholeCompetition' in i)));
+    // the followed team is in the competition's own games, no roster stored yet
+    const noRoster = await upcoming({ games, prefs: { spoilerFree: false, sports: [{ sport: 'American football', leagues: ['NFL'], teams: ['New York Jets'] }] },
+        query: { limit: '100', whole: '1' } });
+    assert.ok(!ids(noRoster).includes('espn:football/nfl:502'));
+    // no team followed in the sport at all: the whole competition
+    const none = await upcoming({ games, matches: {}, prefs: { spoilerFree: false, sports: [{ sport: 'Motorsport', leagues: ['NASCAR'], teams: [] }] }, query: { league: 'NASCAR', whole: '1' } });
+    assert.deepEqual(ids(none), [race.id]);
+    // a page and its cursor count the same list
+    const first = await ask({ whole: '1', limit: '2' });
+    const rest = await ask({ whole: '1', cursor: first.nextCursor });
+    assert.deepEqual([...ids(first), ...ids(rest)], ids(out));
 });
 
 test('ESPN failing: that follow\'s far items are missing and complete is false; the near window and the other follows still answer', async () => {
