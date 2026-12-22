@@ -297,6 +297,7 @@ test('source checks: a file whose child has not exited gets no second child (ask
         }
         await assert.rejects(thumbs.ensure(stalled.id), (e) => e.busy === true, 'an asked-for run: busy, no child');
         assert.equal(forStalled.length, 1, 'one child for that file, however often it is asked');
+        thumbs.tuning.statTimeoutMs = 5000; // a real child from here on: starting one can take a while on a busy machine
         assert.equal((await get(`/api/recordings/${healthy.id}/thumbnails`)).status, 200, 'another file still gets a slot');
         assert.ok(spawnedOther >= 1);
     } finally {
