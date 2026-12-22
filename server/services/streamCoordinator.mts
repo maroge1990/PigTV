@@ -130,7 +130,7 @@ export interface Conflict {
 }
 export interface Verdict {
     allowed: boolean; release: Release[]; joining?: boolean;
-    /** Not let in, because whoever asked left (ViewerRequest.cancelled). */
+    /** Not let in, because whoever asked left (ViewerRequest.cancelled) or its connection was given to someone else meanwhile. */
     cancelled?: boolean;
     /** The feed a joining viewer was let in for (ingest id; null: a recording names it but it is not open now, so there is nothing to join yet). It holds no lease, so it reads that feed or asks again. */
     joinId?: number | null; conflict?: Conflict; sacrificed?: (number | string | null)[]; closeIngests?: string[]; lease?: Lease;
@@ -1303,6 +1303,20 @@ function canAdmitWithoutDisturbing({ providerId = undefined, owner = null, setti
 const ADMIT_TRIES = 3;
 
 /**
+ * The recordings a viewer takes the place of that had not started when that was decided. #519: called once the viewers in
+ * the way are gone, so a recording keeps its place when the viewer it is for leaves meanwhile. One still starting must not
+ * start after all (its engine checks the lease); one that has started is stopped by the caller, like any running one, and
+ * the feed either of them reads by now is closed with the rest (`closeIngests`).
+ */
+function giveUpStarting(verdict: Verdict): void {
+    const ids = new Set((verdict.sacrificed || []).map(Number));
+    if (!ids.size) return;
+    const feeds = recordingsNow().filter(r => ids.has(Number(r.id)) && r.ingestKey).map(r => r.ingestKey!);
+    if (feeds.length) verdict.closeIngests = [...new Set([...(verdict.closeIngests || []), ...feeds])];
+    for (const l of leases.values()) if (l.purpose === 'recording' && ids.has(l.scheduleId!) && !isBound(l)) releaseLease(l);
+}
+
+/**
  * requestForViewer, plus actually stopping whatever it says must go. Streams
  * are released before the caller starts its own, so the provider never sees
  * two connections from us at once.
@@ -1324,15 +1338,17 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
         const adoptsWarmLease = opts.adopt && activeStreams().some(s => s.id === opts.adopt && s.warm
             && samePool(s.providerId, opts.providerId));
         if (!adoptsWarmLease && !verdict.joining) verdict.lease = takeLease(opts.providerId, 'viewer', { owner: opts.owner, relay: opts.relay || null });
-        // A recording that was admitted but has not started yet, and is forced out: it must not
-        // start after all (its engine checks the lease), and its count goes with it.
-        for (const id of verdict.sacrificed || []) {
-            for (const l of leases.values()) if (l.purpose === 'recording' && l.scheduleId === Number(id) && !isBound(l)) releaseLease(l);
-        }
+        // #520: this viewer's own connection may be given to someone else while the ones before it are ended: nothing more
+        // goes for it then, as when it left.
+        let lost = false;
+        const gone = (): boolean => {
+            if (verdict.lease && !leaseAlive(verdict.lease)) lost = true;
+            return lost || opts.cancelled?.() === true;
+        };
         const causes = new Map(verdict.release.map(r => [r.stream, r.cause]));
         const freed = await releasedFor(verdict.lease, [...causes.keys()], {
             giveUpRecordings: (verdict.sacrificed || []).length > 0,
-            cancelled: opts.cancelled,
+            cancelled: gone,
             before: (stream) => {
                 console.log(`[Coordinator] Releasing ${stream.id} (${causes.get(stream)}, ${idleText(stream)}) to admit a new viewer`);
                 // Before the release, while the owner is still known. Everything
@@ -1352,8 +1368,12 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
             member: (viewer) => { if (!viewer.warm) noteReplaced(viewer); }
         });
         verdict.release = [...released, ...verdict.release];
-        if (freed) return verdict;
-        if (opts.cancelled?.()) return left();
+        if (freed && !gone()) {
+            try { giveUpStarting(verdict); } catch (err) { if (verdict.lease) releaseLease(verdict.lease); throw err; }
+            return verdict;
+        }
+        if (freed && verdict.lease) releaseLease(verdict.lease);
+        if (lost || opts.cancelled?.()) return left();
         released.push(...verdict.release.slice(released.length));
         console.log('[Coordinator] No connection came free (a recording keeps the feed); the viewer is asked about again');
     }

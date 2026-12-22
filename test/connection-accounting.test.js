@@ -387,15 +387,15 @@ async function recordingsOfChannel1(count = 1) {
     return made;
 }
 const running = (s) => engine.listActive().some(r => r.id === s.id || (r.memberIds || []).includes(s.id));
-/** A play forced onto channel 2 that can hang up: `leave()` resolves once the server has seen it go. */
-function forcedPlay(token = tokenFor('phone')) {
+/** A forced play (of channel 2) that can hang up: `leave()` resolves once the server has seen it go. */
+function forcedPlay(token = tokenFor('phone'), channelId = 'pos_2') {
     const closed = once(server, 'connection').then(([socket]) => once(socket, 'close'));
     const it = { status: null, leave: async () => { ask.destroy(); await closed; } };
     const ask = http.request(`${routeBase}/api/playback/resolve`, { method: 'POST', agent: false,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } }, (res) => { it.status = res.statusCode; res.resume(); });
     ask.on('error', () => { /* it left */ });
     it.over = new Promise(resolve => { ask.on('close', resolve); });
-    ask.end(JSON.stringify({ sourceId: A.id, channelId: 'pos_2', capabilities: { segmentedDelivery: true }, force: true }));
+    ask.end(JSON.stringify({ sourceId: A.id, channelId, capabilities: { segmentedDelivery: true }, force: true }));
     return it;
 }
 /** The first call of `mod[name]` that `when` picks runs `during` before (or, `after`, once it has answered) it goes on. */
@@ -512,6 +512,115 @@ test('#517: another tab of the same browser login does not cancel it', async () 
     await at(coordinator, 'admitViewer', force, async () => assert.equal(await otherTab(), 200), async () => { it = forcedPlay(tab); await it.over; });
     assert.equal(it.status, 200);
     assert.ok(!running(rec), 'the recording gave way, as asked');
+});
+
+test('#520: a forced play whose connection is given to someone else while the first viewer is ended leaves the other one, and the feed', async () => {
+    for (const device of ['tv', 'ipad']) assert.equal((await play('pos_1', device)).status, 200);
+    let it;
+    await at(transcodeSession, 'removeSession', {}, () => { for (const l of viewerLeases()) if (!l.sessionId) coordinator.releaseLease(l.id); },
+        async () => { it = forcedPlay(); await settled(it); });
+    assert.equal(it.status, 499);
+    assert.equal(sessionsNow().length, 1, 'the other still plays');
+    const spared = coordinator.activeStreams()[0];
+    assert.equal(coordinator.terminalStatus(spared.id, spared.owner), 'none', 'and is not told that it was taken over');
+    assert.equal(open['/1.ts'], 1, 'on the same connection');
+    assert.equal(connections['/1.ts'], 1);
+    assert.equal(connections['/2.ts'] || 0, 0, 'nothing else was opened');
+});
+
+test('#520: at a limit of two, a second takeover that takes the first one\'s connection leaves two playing, not one', async () => {
+    await db.settings.update({ maxProviderStreams: 2 });
+    const tab = jwt.sign({ id: userId, username: 'owner', role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const idle = (path_, sec) => { for (const s of sessionsNow()) if (s.url.endsWith(path_)) transcodeSession.peekSession(s.id).lastAccess = Date.now() - sec * 1000; };
+    try {
+        for (const device of ['tv', 'ipad']) assert.equal((await play('pos_1', device)).status, 200);
+        assert.equal((await play('pos_2', 'den')).status, 200);
+        idle('/1.ts', 30); idle('/2.ts', 0); // the first takeover picks channel 1's feed
+        let first, second;
+        await at(transcodeSession, 'removeSession', {}, async () => {
+            idle('/1.ts', 0); idle('/2.ts', 30); // the second, by the same login, the first one's place and channel 2
+            second = forcedPlay(tab, 'pos_5');
+            await second.over;
+        }, async () => { first = forcedPlay(tab, 'pos_4'); await first.over; });
+        assert.equal(second.status, 200);
+        assert.equal(first.status, 499);
+        assert.deepEqual(sessionsNow().map(s => s.url.slice(base.length)).sort(), ['/1.ts', '/5.ts']);
+        assert.equal(open['/1.ts'], 1);
+        assert.ok(peak <= 2, `at most two connections: ${peak}`);
+    } finally { await db.settings.update({ maxProviderStreams: 1 }); }
+});
+
+test('both viewers of a shared feed that is taken over are told so', async () => {
+    for (const device of ['tv', 'ipad']) assert.equal((await play('pos_1', device)).status, 200);
+    const were = coordinator.activeStreams();
+    assert.equal((await play('pos_2', 'phone', { force: true })).status, 200);
+    for (const s of were) assert.equal(coordinator.terminalStatus(s.id, s.owner), 'taken-over', s.owner);
+});
+
+/**
+ * #519: the TV watches, nobody answers a due recording's question, and it takes the connection. While the TV's session is
+ * being ended for it, the phone forces another channel: `during({ it, rec, recorderGoesOn })` runs once the phone is ending that session
+ * too. `pausedOpen`: the recording's start is held once its feed is open, before it captures, until the phone is done.
+ */
+async function forcedDuringAStart(during, { pausedOpen = false } = {}) {
+    await db.settings.update({ recordingPromptTimeoutMin: 0 });
+    const real = { remove: transcodeSession.removeSession, subscribe: ingest.subscribe };
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    let recorderFree;
+    const recorder = new Promise(resolve => { recorderFree = resolve; });
+    try {
+        assert.equal((await play('pos_1', 'tv')).status, 200);
+        const now = Date.now();
+        const rec = scheduled.create({ title: 'Due', description: null, source_id: A.id, channel_item_id: 'pos_2', channel_stable_id: 's2', channel_name: 'Fox League',
+            channel_logo: null, program_start: now - 1000, program_end: now + 60000, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+        await engine.tick();
+        assert.ok(coordinator._prompts.has(rec.id), 'it asked first');
+        let calls = 0, it, ticked;
+        replaceExport(transcodeSession, 'removeSession', async (id) => {
+            const call = ++calls;
+            if (call === 1) { it = forcedPlay(tokenFor('phone'), 'pos_4'); await recorder; } // the recording's
+            if (call === 2) await during({ it, rec, recorderGoesOn: async () => { recorderFree(); if (!pausedOpen) await ticked; else await until(() => open['/2.ts'] === 1, 'its feed is open'); } });
+            return real.remove(id);
+        });
+        if (pausedOpen) replaceExport(ingest, 'subscribe', async (ask) => { const feed = await real.subscribe(ask); if (ask.purpose === 'recording') await held; return feed; });
+        ticked = engine.tick();
+        await until(() => it, 'the recording takes the connection');
+        await settled(it);
+        release();
+        await ticked;
+        return { it, rec };
+    } finally {
+        recorderFree(); release();
+        replaceExport(transcodeSession, 'removeSession', real.remove);
+        replaceExport(ingest, 'subscribe', real.subscribe);
+        await db.settings.update({ recordingPromptTimeoutMin: 3 });
+    }
+}
+
+test('#519: a viewer who takes the place of a starting recording and leaves before the way is clear does not put it off', async () => {
+    const { rec } = await forcedDuringAStart(async ({ it, recorderGoesOn }) => { await it.leave(); await recorderGoesOn(); });
+    assert.ok(running(rec), 'it started, without waiting for the next tick');
+    assert.equal(connections['/4.ts'] || 0, 0, 'the viewer opened nothing');
+    assert.equal(peak, 1);
+});
+
+test('#519: one who stays gets the connection: the recording that started meanwhile is stopped, and its feed closed', async () => {
+    const { it, rec } = await forcedDuringAStart(async ({ rec: due, recorderGoesOn }) => { await recorderGoesOn(); assert.ok(running(due)); });
+    assert.equal(it.status, 200);
+    assert.ok(!running(rec));
+    assert.equal(open['/2.ts'], 0);
+    assert.equal(open['/4.ts'], 1);
+    assert.equal(peak, 1, 'never two connections at a limit of 1');
+});
+
+test('#519: so does one whose recording had opened its feed but not started to capture', async () => {
+    const { it, rec } = await forcedDuringAStart(({ recorderGoesOn }) => recorderGoesOn(), { pausedOpen: true });
+    assert.equal(it.status, 200);
+    assert.equal(recordings.listBySchedule(rec.id).length, 0, 'it never started');
+    assert.equal(scheduled.getById(rec.id).status, 'waiting');
+    assert.equal(open['/4.ts'], 1);
+    assert.equal(peak, 1, 'never two connections at a limit of 1');
 });
 
 /** A schedule on this channel, not due for the engine: what a recording's start names itself by. */
