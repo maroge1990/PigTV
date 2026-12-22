@@ -73,3 +73,18 @@ AppModel/BrowseModel -> GuideFixtures, BrowseModel->GuidePerf. The pop-up hosts 
 - So: a build scoped to one area gains most; mixed fix builds gain little until PigState (BrowseModel) is split by area.
   That is the first follow-up after the split, before the rebuilds.
 - The coverage map can't do this narrowing: every suite covers files of nearly every area, because the app starts whole.
+
+## After Codex's review (22 Dec 06:23Z: proceed, keep the coverage gate until the area selector is proven)
+- Taken: 1 fixture labels fixed (0404), lits.py proves no string literal in the app changed. 2 the selector reads raw paths, both sides of a move
+  (0405, `select --areas`, Tools/test-areas.json: which areas' behaviour each suite asserts; it fails wide). 4 order_check.py, separate from
+  move.py: 5,066 declarations over four builds (tvOS/iOS, debug/release), each whole, under the same conditions and in its file's order. 5
+  init_check.py: 397 written initialisers against the memberwise ones (names, order, defaults, assignments); 10 shapes read by hand. 6 the
+  RecordingRuleOwner defaults sit beside their protocol in SportCore.
+- Faults: 35 in the hosted tests (/mnt/project-files/test-map/FAULTS.tsv) and 9 in split-faults.py (PlayerCore, PlayerUI, SearchCore, SearchUI,
+  and crossings Sport to player, Guide to Settings, Sport list to Record on TV and iPad, Guide to player). `choose` proves, with no Mac, that the
+  selector picks the test meant to catch each; the Mac then proves that test fails with the fault in. One fault goes through the real gate whole.
+- Numbers, suites per change on Apple TV of 45: player 11, Guide 16, Recordings about 13, Search 5. Sport is the wide one (55 of 104 suite runs over the
+  three devices), and over half of past changes are Sport, so its gain waits for the shorter journey suites. replay2.py: of 160 past commits 88 are
+  narrow; PigBase (38) and PigState (28) are why the rest are not.
+- Kept against Codex's advice: four-device screenshots for 1.23.0 (promised to Mark).
+- To add before 1.23.0: one Apple TV journey over the pop-up seam (edit a Record draft over Upcoming, Undo over the list).
