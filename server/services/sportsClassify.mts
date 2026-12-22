@@ -224,7 +224,7 @@ function detectLeague(text: unknown): string | null {
     const t = normText(text);
     if (!t) return null;
     const format = /^\s*(w\s+)?(?:test|odi|t20i?)(?:\s+(?:mini|classic))?\s*:/i.exec(String(text));
-    if (format && parseMatchup(text)) return format[1] ? "Women's Cricket" : 'Cricket';
+    if (format && parseMatchup(text)) return format[1] || /(?:^| )wom[ae]ns?(?= |$)/.test(t) ? "Women's Cricket" : 'Cricket';
     // An "ODI" anywhere in a match-up's title is cricket (TNT Sports: "Live 3rd ODI: Australia v England", "Australia v
     // England - 3rd ODI"); no other sport plays one-day internationals. A bare "Test" stays out: rugby has Tests too.
     if (/\bodis?\b/.test(t) && parseMatchup(text)) return /\bwom[ae]ns?\b/.test(t) ? "Women's Cricket" : 'Cricket';
@@ -983,7 +983,8 @@ function matchDay(title: unknown): number | null {
 function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerdict {
     const tz = liveHoursFor(a.league)?.tz;
     // An airing that starts once the game is over is a replay, whatever its flags or ESPN's envelope end say (a Test won on
-    // its fifth day kept an end a day later, and the next day's replays read as play). A finish seen before the start is no finish of this game.
+    // its fifth day kept an end a day later, and the next day's replays read as play). A finish seen before
+    // the start is no finish of this game.
     const over = Number.isFinite(best.over) && best.over! > best.start && a.start >= best.over!;
     const near = a.start <= best.start + ESPN_GRACE_MS && a.end > best.start;
     // ESPN gives one-day games an envelope end too (a T20's next day): only a match of several days has days of play

@@ -506,6 +506,7 @@ test('competitions that share a name are kept apart, and cricket wrap shows are 
         ['CAF Champions League: ES Tunis v Atletico Petroleos', null],
         ['UEFA Champions League: Arsenal v Inter', 'Champions League'],
         ["Women's One-Day International Cricket - South Africa vs. India", "Women's Cricket"],
+        ['T20I : New Zealand Women v Bangladesh Women', "Women's Cricket"], ['T20I : New Zealand v Bangladesh', 'Cricket'],
         ['One-Day International Cricket - South Africa vs. India', 'Cricket']
     ]) assert.equal(classify.detectLeague(title), league, title);
     for (const title of ['Test Wrap : Australia v New Zealand 2nd Test', "Keepin' It Cricket - Australia v New Zealand, 2nd Test Day 5"])
