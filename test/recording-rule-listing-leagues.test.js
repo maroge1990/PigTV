@@ -95,3 +95,14 @@ test('a one-day match\'s repeat the next night is a repeat, not another day of p
     assert.deepEqual(kinds('Cricket: Surrey v Essex'), ['event', 'event']);
     for (const title of ['T20 Cricket: Surrey v Essex', 'One-Day Cricket: Surrey v Essex', 'IPL: Chennai Super Kings v Delhi Capitals']) assert.deepEqual(kinds(title), ['event', 'replay'], title);
 });
+
+test('a tournament in its second week: a day of it is recorded, though the guide says only "Sport"', async () => {
+    const d = db.getDb(), at = AT, id = 'espn:tennis/atp:1-2027', start = AT - 11 * DAY;
+    d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES ('one', ?, ?, ?, 'Tennis: Australian Open', '["Sport"]', 0, NULL)`).run(source, at, at + 8 * H);
+    dashboard.store().putCoverage('Grand Slams', { from: NOW - 36 * H, to: NOW + 200 * H, at: NOW - 1000, listed: [id], teams: [] });
+    dashboard.store().ingest([{ id, league: 'Grand Slams', start, end: start + 15 * DAY, title: 'Australian Open', session: null, circuit: null, format: null, competitors: [],
+        snapshot: { state: 'break', progress: {}, scores: null, situation: null } }], NOW - 1000);
+    const rule = Number(d.prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', 'Grand Slams', 1, 1)").run().lastInsertRowid);
+    await rules.evaluate({ now: NOW, fresh: true });
+    assert.deepEqual(d.prepare('SELECT program_start AS at FROM scheduled_recordings WHERE rule_id = ?').all(rule).map(s => s.at), [at]);
+});

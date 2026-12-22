@@ -305,10 +305,10 @@ recorder's start, Search, the Guide's live marks and which listing is a replay (
   comes or is looked at first. What an answer cannot say (no date, a state not readable) leaves the row's own.
 - A game played or over is "scheduled" again only with a new date. A game is its ESPN id: two ids are never merged.
 - A time not settled moves and cancels nothing, and is not booked from: a match of two known sides within 72 hours only takes a
-  listing that names both, once the other games have theirs. Not settled: ESPN's own flag, a side "TBD"/"TBC", or a whole round on one day at three times
+  listing that names both, once the other games have theirs. Not settled: ESPN's own flag, a side "TBD"/"TBC", a race or fight night at midnight US Eastern (ESPN's "no hour yet": `sportIndividual.noHour`), or a whole round on one day at three times
   or fewer (AFL's unscheduled rounds, which ESPN does not flag; only a season's answer shows it), or a new date over 72 hours
   ahead that only the collector gave (the season's next answer settles it).
-- A game an answer or a team's schedule leaves out stays as it was: rows go by age. So the table says which games there are,
+- A game an answer or a team's schedule leaves out stays as it was: rows go by age, 8 days after the end (at most 30 after the start: a Grand Slam runs over two weeks). So the table says which games there are,
   never that there is no other: whether a listing without a game may be dropped from Search is asked per listing of the collector's
   window alone (`sportsFixtures.covered`). A recording rule never books one, whatever has been read.
 - `take()` is where a change is seen: one in the next 8 days is told to the recording rules once written and gives the event

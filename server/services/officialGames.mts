@@ -13,13 +13,16 @@
  */
 import * as sqlite from '../db/sqlite.mts';
 import type { Db } from '../db/types.mts';
+import { noHour } from './sportIndividual.mts';
 import type { Competitor, FeedGame, GameMeta } from './sportsDashboardStore.mts';
 
 const HOUR = 3600e3, DAY = 24 * HOUR;
 /** The collector reads this far ahead often: a start inside it that ESPN does not flag is settled. */
 const OFTEN_MS = 72 * HOUR;
-/** A game goes this long after its start, and one never dated this long after it was last heard of. */
+/** A game goes this long after its end (its start, where it has none), and one never dated this long after it was last heard of. */
 const KEEP_MS = 8 * DAY, UNDATED_KEEP_MS = 60 * DAY;
+/** The longest an end is believed to be after the start: a Grand Slam runs over two weeks, a wrong date for ever. */
+const LONGEST_MS = 30 * DAY;
 /** A change to a game this near is told at once, and raises the revision: as far ahead as a recording rule and the event list look. */
 const NEAR_MS = 8 * DAY;
 /** A start moved by less is the same start. */
@@ -42,6 +45,10 @@ interface Row {
 const undecided = (name: unknown): boolean => /^(?:TB[ACD]|to be (?:announced|confirmed|decided|determined))\b/i.test(String(name ?? '').trim());
 const isOff = (state: string | null | undefined): boolean => state === 'postponed' || state === 'cancelled';
 const isPlayed = (state: string): boolean => !isOff(state) && state !== 'scheduled' && state !== 'unknown';
+
+/** What `KEEP_MS` counts from. A tournament of two weeks must not go while it is played. (As LAST_SQL, for a row.) */
+const lastOf = (start: number, end: unknown): number => (typeof end === 'number' ? Math.max(start, Math.min(end, start + LONGEST_MS)) : start);
+const LAST_SQL = `MAX(start, MIN(COALESCE(json_extract(data, '$.end'), start), start + ${LONGEST_MS}))`;
 
 const ready = new WeakSet<Db>();
 /** The database, with the tables here ready: for a query that joins them to another module's. */
@@ -76,7 +83,7 @@ function prepare(db: Db): void {
     db.transaction(() => {
         for (const m of missing) {
             const game = JSON.parse(m.data) as GameMeta, same = m.start !== null && Math.abs(m.start - game.start) < SAME_MS; // (it cannot tell whether that start is settled)
-            take(db, [factOf({ ...game, snapshot: { state: m.state || 'unknown' } } as FeedGame, m.held ? later : 0, same ? undefined : game.start <= m.observed_at + OFTEN_MS)], m.observed_at);
+            take(db, [factOf({ ...game, snapshot: { state: m.state || 'unknown' } } as FeedGame, m.held ? later : 0, noHour(game.league, game.start) ? false : same ? undefined : game.start <= m.observed_at + OFTEN_MS)], m.observed_at);
             noteCard(db, m.id, m.observed_at);
         }
         db.prepare('DELETE FROM sport_cards WHERE id NOT IN (SELECT id FROM sports_dashboard_catalog)').run();
@@ -100,8 +107,8 @@ function factOf(game: FeedGame, asked: number, settled?: boolean): Fact {
         data: JSON.stringify({ title, end: end ?? null, competitors: game.competitors.map(({ id, name, aliases, abbreviation, shortName }) => ({ id, name, aliases, abbreviation, shortName })),
             session, circuit, venue, format, stage, players, safePlayers }) };
 }
-/** The collector's: a start its answer does not flag (`open`: not set) is settled once inside the days it reads often. */
-const cardFact = (game: FeedGame, asked: number, open: boolean, now: number): Fact => factOf(game, asked, open ? false : game.start <= now + OFTEN_MS || undefined);
+/** The collector's: a start its answer does not flag (`open`: not set), and that is not only a day (noHour), is settled once inside the days it reads often. */
+const cardFact = (game: FeedGame, asked: number, open: boolean, now: number): Fact => factOf(game, asked, open || noHour(game.league, game.start) ? false : game.start <= now + OFTEN_MS || undefined);
 
 const sidesOf = (data: string | null): string => (data ? (JSON.parse(data).competitors as Competitor[]).map(c => c.id ?? c.name).join('|') : '');
 
@@ -118,7 +125,7 @@ function take(db: Db, facts: Fact[], now: number): News {
         let changed = false;
         for (const f of facts) {
             const old = held.get(f.id);
-            if (!old && f.start !== undefined && f.start <= now - KEEP_MS) continue; // long over (a season's answer has them all)
+            if (!old && f.start !== undefined && f.start <= now - KEEP_MS && lastOf(f.start, f.data === undefined ? null : JSON.parse(f.data).end) <= now - KEEP_MS) continue; // long over (a season's answer has them all)
             const row: Row = old ? { ...old } : { id: f.id, league: f.league, start: null, settled: 0, was: '[]', start_asked: 0, state: 'unknown', state_asked: 0, data: null, data_asked: 0, seen_at: now };
             let newer = false;
             if (f.start !== undefined && (row.start === null || f.asked > row.start_asked)) {
@@ -165,7 +172,7 @@ function tell(news: News): void {
 
 /** Forget what is long over, and (`wanted`) the competitions nobody has needed for two days. Never a game because an answer lacks it. */
 function prune(db: Db, now: number, wanted: Set<string> | null = null): void {
-    db.prepare("DELETE FROM sport_games WHERE (start < ? AND (state NOT IN ('postponed', 'cancelled') OR seen_at < ?)) OR (start IS NULL AND seen_at < ?)").run(now - KEEP_MS, now - DAY, now - UNDATED_KEEP_MS);
+    db.prepare(`DELETE FROM sport_games WHERE (start < ? AND ${LAST_SQL} < ? AND (state NOT IN ('postponed', 'cancelled') OR seen_at < ?)) OR (start IS NULL AND seen_at < ?)`).run(now - KEEP_MS, now - KEEP_MS, now - DAY, now - UNDATED_KEEP_MS);
     if (!wanted) return;
     for (const { league } of db.prepare<[], { league: string }>('SELECT DISTINCT league FROM sport_games').all()) {
         if (!wanted.has(league)) db.prepare('DELETE FROM sport_games WHERE league = ? AND seen_at < ?').run(league, now - 2 * DAY);
@@ -208,7 +215,7 @@ function stateOf(id: string | null | undefined): string | null {
  */
 function games(now: number, aheadMs: number, { open = false } = {}): OfficialGame[] {
     const db = getDb(), far = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sports_dashboard_catalog'").get() ? ' OR id IN (SELECT id FROM sports_dashboard_catalog)' : '';
-    return db.prepare<[number, number], Row>(`SELECT * FROM sport_games WHERE start > ? AND (start < ?${far}) AND data IS NOT NULL ORDER BY start, id`).all(now - KEEP_MS, now + aheadMs)
+    return db.prepare<[number, number, number], Row>(`SELECT * FROM sport_games WHERE start > ? AND (start < ?${far}) AND data IS NOT NULL AND ${LAST_SQL} > ? ORDER BY start, id`).all(now - KEEP_MS - LONGEST_MS, now + aheadMs, now - KEEP_MS)
         .map(gameOf).filter(g => open || g.startKnown || isOff(g.state)
             || (g.start < now + OFTEN_MS && !isPlayed(g.state) && g.competitors.length === 2 && !g.competitors.some(c => undecided(c.name))));
 }
