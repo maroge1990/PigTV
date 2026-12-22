@@ -1,4 +1,4 @@
-From 24b7a6de4627c3c497e2a6a6a6194681749240b5 Mon Sep 17 00:00:00 2001
+From 1cb92a9bbfc7a5e899b7a5896b35790d6d30a39b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:42:23 +0000
 Subject: [PATCH] tools: a lighter level for a fix-only TestFlight
@@ -16,12 +16,12 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  Tools/mac-gate.sh               |  84 +++--
  Tools/release-evidence.py       |   6 +-
  Tools/test-areas.json           | 550 ++++++++++++++++++++++++++++++++
- Tools/test-impact.py            | 331 +++++++++++++++++--
+ Tools/test-impact.py            | 336 +++++++++++++++++--
  Tools/test.sh                   |  56 +++-
  Tools/test_impact_test.py       | 275 ++++++++++++++++
  Tools/test_release_gate_test.sh |  94 +++++-
  Tools/testflight.sh             |   9 +-
- 9 files changed, 1328 insertions(+), 81 deletions(-)
+ 9 files changed, 1333 insertions(+), 81 deletions(-)
  create mode 100644 Tools/test-areas.json
 
 diff --git a/AGENTS.md b/AGENTS.md
@@ -824,7 +824,7 @@ index 00000000..e1153c88
 + }
 +}
 diff --git a/Tools/test-impact.py b/Tools/test-impact.py
-index 35ff59fa..4a358c9b 100644
+index 35ff59fa..df60618f 100644
 --- a/Tools/test-impact.py
 +++ b/Tools/test-impact.py
 @@ -4,6 +4,8 @@
@@ -884,7 +884,7 @@ index 35ff59fa..4a358c9b 100644
          r"\.plist$", r"\.entitlements$", r"^Shared/", r"^PigTVTopShelf/", r"^PigKit/(?!Sources/)"]
  # Speed suites: only the perf tier runs them (Tools/test.sh PERF).
  PERF_SUITES = {"GuidePerfUITests"}
-@@ -109,12 +122,13 @@ def _ui_sources(root, rev):
+@@ -109,24 +122,30 @@ def _ui_sources(root, rev):
      """(name, text) of PigTVUITests/*.swift: from commit `rev` when given (Codex round 2: a commit run reads the commit,
      not the working tree), else from the folder."""
      if rev:
@@ -900,16 +900,25 @@ index 35ff59fa..4a358c9b 100644
          if name.endswith(".swift"):
              with open(os.path.join(folder, name), encoding="utf-8") as f:
                  yield name, f.read()
-@@ -127,7 +141,7 @@ def ui_suites(root=ROOT, rev=None):
+ 
+ 
++def _code(text):
++    """Without its comments and what its strings say: a suite named there is none."""
++    return re.sub(r"//.*", "", re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', text))
++
++
+ def ui_suites(root=ROOT, rev=None):
+     """{suite: {"file": path, "os": set of "tvOS"/"iOS"}} from PigTVUITests/*.swift, following #if os(...) blocks."""
+     out = {}
+     for name, text in _ui_sources(root, rev):
          stack = []  # each entry: set of OSes allowed by that #if branch
          current = None
-         for line in text.splitlines():
--            s = line.strip()
-+            s = re.sub(r"//.*", "", line).strip()  # a suite named in a comment is none
+-        for line in text.splitlines():
++        for line in _code(text).splitlines():
+             s = line.strip()
              m = re.match(r"#if\s+os\((\w+)\)\s*$", s)
              if m:
-                 stack.append({"cond": m.group(1), "neg": False})
-@@ -156,12 +170,32 @@ def ui_suites(root=ROOT, rev=None):
+@@ -156,12 +175,32 @@ def ui_suites(root=ROOT, rev=None):
      return out
  
  
@@ -923,7 +932,7 @@ index 35ff59fa..4a358c9b 100644
 +    per platform, say), of which it keeps one."""
 +    found, out = {}, set()
 +    for name, text in sources:
-+        code = re.sub(r"//.*", "", re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', text))
++        code = _code(text)
 +        suites = [m for line in code.splitlines() for m in re.findall(SUITE_LINE, line)]
 +        for s in suites:
 +            found.setdefault(s, []).append(name)
@@ -944,7 +953,7 @@ index 35ff59fa..4a358c9b 100644
          try:
              if rev:
                  data = json.loads(git("show", "%s:%s" % (rev, plan_file)))
-@@ -275,6 +309,8 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+@@ -275,6 +314,8 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
              return full("fixture %s changed (UI suites read fixtures through shared helpers)" % os.path.basename(f))
          if any(re.search(r, f) for r in IGNORED):
              continue
@@ -953,7 +962,7 @@ index 35ff59fa..4a358c9b 100644
          if re.match(r"^PigTV/.*\.swift$", f):
              if f in known_here:
                  for s, files in pm["suites"].items():
-@@ -295,7 +331,7 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
+@@ -295,7 +336,7 @@ def _plan_one(p, allp, changed, mapping, suites, project_ok):
          elif pm["suites"][s] is None:
              why.setdefault(s, []).append("(its recording failed)")
      run = sorted(why)
@@ -962,7 +971,7 @@ index 35ff59fa..4a358c9b 100644
              "run": run, "why": why}
  
  
-@@ -326,12 +362,175 @@ def _resume(entry, p, allp, since, mapping, suites, last):
+@@ -326,12 +367,175 @@ def _resume(entry, p, allp, since, mapping, suites, last):
      entry["mode"] = "selected" if keep else "none"
  
  
@@ -1142,7 +1151,7 @@ index 35ff59fa..4a358c9b 100644
  
  
  def project_ok(base, worktree, head="HEAD"):
-@@ -341,13 +540,13 @@ def project_ok(base, worktree, head="HEAD"):
+@@ -341,13 +545,13 @@ def project_ok(base, worktree, head="HEAD"):
      return project_change_is_harmless(d)
  
  
@@ -1158,7 +1167,7 @@ index 35ff59fa..4a358c9b 100644
          if not project_ok(state["commit"], worktree, head):
              since = None
          return state, since, False
-@@ -365,24 +564,62 @@ def cmd_select(a):
+@@ -365,24 +569,62 @@ def cmd_select(a):
          suites = ui_suites(rev=rev)
      except subprocess.CalledProcessError:
          sys.exit("select: cannot read the UI tests at %s" % head)
@@ -1237,7 +1246,7 @@ index 35ff59fa..4a358c9b 100644
      if state_bad:
          # Codex fix check (high): a state file whose run cannot be placed before this commit (history rewritten, a
          # damaged file) may hold failures this selection would drop: run everything rather than guess.
-@@ -408,6 +645,29 @@ def cmd_select(a):
+@@ -408,6 +650,29 @@ def cmd_select(a):
                  print("  reused from the last run: %s" % " ".join(r["reused"]))
  
  
@@ -1267,7 +1276,7 @@ index 35ff59fa..4a358c9b 100644
  def env_lines(result):
      out = []
      for p in PLATFORMS:
-@@ -501,6 +761,11 @@ def main(argv=None):
+@@ -501,6 +766,11 @@ def main(argv=None):
      s.add_argument("--worktree", action="store_true")
      s.add_argument("--head", default="HEAD", help="the commit to select for (mac-gate.sh passes the one it tests)")
      s.add_argument("--state")
@@ -1279,7 +1288,7 @@ index 35ff59fa..4a358c9b 100644
      s.add_argument("--format", default="text", choices=["text", "env", "json"])
      s.add_argument("--env-out", help="also write the env lines of this same selection to this file")
      s.set_defaults(fn=cmd_select)
-@@ -510,6 +775,12 @@ def main(argv=None):
+@@ -510,6 +780,12 @@ def main(argv=None):
      m.add_argument("--map", default=DEFAULT_MAP)
      m.add_argument("--commit")
      m.set_defaults(fn=cmd_merge)
@@ -1450,7 +1459,7 @@ index dd0cf629..8faf702f 100755
  esac
  echo "== $TIER: passed"
 diff --git a/Tools/test_impact_test.py b/Tools/test_impact_test.py
-index 20ac268c..eab17fcf 100644
+index 20ac268c..4c9f7090 100644
 --- a/Tools/test_impact_test.py
 +++ b/Tools/test_impact_test.py
 @@ -4,6 +4,7 @@ sys.dont_write_bytecode = True
@@ -1690,7 +1699,7 @@ index 20ac268c..eab17fcf 100644
 +        import tempfile
 +        with tempfile.TemporaryDirectory() as root:
 +            os.makedirs(os.path.join(root, "PigTVUITests"))
-+            for name, text in (("AUITests", ""), ("BUITests", "// Moved out: final class AUITests: XCTestCase\n")):
++            for name, text in (("AUITests", ""), ("BUITests", "// Moved out: final class AUITests: XCTestCase\nlet s = \"class AUITests: XCTestCase\"\n")):
 +                with open(os.path.join(root, "PigTVUITests", name + ".swift"), "w", encoding="utf-8") as f:
 +                    f.write("%sfinal class %s: XCTestCase {\n    func testA() {}\n}\n" % (text, name))
 +            self.assertEqual({s: v["file"] for s, v in ti.ui_suites(root).items()},
