@@ -204,7 +204,7 @@ class EpgGuide {
                 window.app.channelList.clearProgramInfoCache();
                 window.app.channelList.updateVisibleEpgInfo?.();
             }
-            if (window.app?.currentPage === 'guide') this.render();
+            if (window.app?.currentPage === 'guide') this.render({ keepScroll: true });
             return true;
         } catch (err) {
             console.error('[EPG] Display refresh failed:', err);
@@ -476,9 +476,12 @@ class EpgGuide {
     }
 
     /**
-     * Render the EPG grid
+     * Render the EPG grid. `keepScroll`: new data under somebody who is looking at it, so the grid stays where they
+     * scrolled to (sideways only while it starts at the same hour).
      */
-    render() {
+    render({ keepScroll = false } = {}) {
+        const at = keepScroll && this.scrollContainer
+            ? { top: this.scrollContainer.scrollTop, left: this.scrollContainer.scrollLeft, start: this.startTime?.getTime(), group: this.selectedGroup } : null;
         const allChannels = this.rows || [];
         // W2 (0239): the markup is rebuilt; keyboard focus goes back to the same channel or
         // programme (by identity, not by node), or the nearest row if that one has gone.
@@ -573,6 +576,11 @@ class EpgGuide {
         this.scrollContainer = this.container.querySelector('.epg-scroll-container');
         this.epgSpacer = this.container.querySelector('.epg-spacer');
         this.epgContainer = this.container.querySelector('.epg-channel-rows');
+
+        if (at && at.group === this.selectedGroup) {
+            this.scrollContainer.scrollTop = at.top;
+            if (at.start === win.start) this.scrollContainer.scrollLeft = at.left;
+        }
 
         // Clear visible rows cache
         this.visibleRows.clear();

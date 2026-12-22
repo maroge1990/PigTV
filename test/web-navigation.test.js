@@ -279,6 +279,31 @@ test('a guide load begun before a provider was disabled is not taken for the new
     assert.deepEqual([...epg.rows.map(r => r.id)], ['v4']);
 });
 
+test('new guide data under somebody scrolling leaves the grid where it was; opening the Guide starts at the top', async () => {
+    const { epg, server, c } = guideWithServer();
+    delete epg.render; // the real one
+    loadUi(c);
+    let start = 3600000;
+    epg.renderWindow = () => ({ start, end: start + 86400000 });
+    c.API.library.guide = async () => ({ channels: [{ id: 'a', sourceId: 1, name: 'A' }], nextCursor: null });
+    let grid = null; // each redraw makes a new one, at the top left
+    const node = () => ({ scrollTop: 0, scrollLeft: 0, addEventListener() {}, removeEventListener() {} });
+    epg.container = { set innerHTML(html) { grid = node(); }, querySelector: (q) => (q === '.epg-scroll-container' ? grid : node()), contains: () => false };
+    Object.assign(epg, { visibleRows: new Map(), selectedGroup: '', favorites: new Set(), categories: [], rowHeight: 60, pixelsPerMinute: 5, timeOffset: 0,
+        updateVisibleRows() {}, updateDateDisplay() {}, syncHeaderCornerWidth() {}, updateNowIndicator() {}, syncNowIndicatorTimer() {}, loadSchedules: async () => false });
+    await epg.refreshIfChanged({ force: true });
+    epg.render();
+    const change = async (version) => { server.version = version; Object.assign(grid, { scrollTop: 5000, scrollLeft: 600 }); assert.equal(await epg.refreshTick({ arriving: true }), true); };
+    await change('v2');
+    assert.deepEqual([grid.scrollTop, grid.scrollLeft], [5000, 600]);
+    start += 3600000;
+    await change('v3');
+    assert.deepEqual([grid.scrollTop, grid.scrollLeft], [5000, 0], 'the grid starts at a later hour: sideways it starts again');
+    Object.assign(grid, { scrollTop: 5000 });
+    epg.render();
+    assert.equal(grid.scrollTop, 0, 'as before for every other redraw');
+});
+
 test('F7: nothing runs while another page is showing or the browser tab is hidden', async () => {
     for (const setup of [{ page: 'recordings' }, { page: 'settings' }, { page: 'guide', visibility: 'hidden' }]) {
         const { epg, calls, c } = guideWithServer(setup);
