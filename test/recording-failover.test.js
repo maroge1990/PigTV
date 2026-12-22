@@ -748,6 +748,10 @@ test('#527: a recording running on a third provider can go back to it after the 
         try { assert.deepEqual(await ways(), [C.id], 'the only one left that has it'); } finally {
             for (const [t, r] of [['playlist_items', listed], ['backup_channels', other]]) d.prepare(`INSERT INTO ${t} (${Object.keys(r).join(', ')}) VALUES (${Object.keys(r).map(() => '?').join(', ')})`).run(...Object.values(r));
         }
+        const urls = async (...ran) => (await engine._routeFor(scheduled.getById(s.id), ran)).candidates.map(x => x.url);
+        assert.ok((await urls({ ...c, providerId: A.id, via: 'sibling', url: url.A(102), channelKey: '102' })).includes(url.A(102)), 'another copy on the booked provider');
+        assert.ok((await urls({ ...c, via: 'primary', role: 'primary', channelKey: 's7001', url: 'http://old-address.invalid/1.ts' })).includes(url.C(7001)), 'one that was the main provider meanwhile');
+        assert.ok((await urls({ ...c, via: 'primary', role: 'primary', channelKey: null })).includes(url.C(7001)), 'also when only its address is known');
         await db.sources.update(C.id, { enabled: false });
         assert.ok(!(await ways()).includes(C.id), 'never a provider that was turned off');
     } finally {

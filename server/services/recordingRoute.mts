@@ -150,19 +150,19 @@ async function ownCandidate(row: ScheduledRow, route: Route): Promise<Candidate 
 }
 
 /**
- * Of the ways a part had, those on another provider than the booked and the new one (they have their own) that can still be
- * taken, at their address now: the provider is on, and nobody has said since that it is the wrong channel.
+ * Of the ways a part had, those that can still be taken, at their address now: the provider is on, and nobody has said since
+ * that it is the wrong channel. The booked and the new provider have their own way, so of theirs only another copy of the channel.
  */
 async function stillAWay(before: Candidate[], channels: ScheduledRow[]): Promise<Candidate[]> {
     const kept: Candidate[] = [];
     for (const c of before) {
-        if (c.providerId == null || !c.channelKey || channels.some(x => x.source_id === c.providerId)) continue;
+        if (c.providerId == null || (c.via !== 'sibling' && c.via !== 'copy' && channels.some(x => x.source_id === c.providerId))) continue;
         try {
             const source = await sourcesDb.getById(c.providerId);
+            const key = c.channelKey?.replace(/^s(?=\d+$)/, ''); // an identity names its stream id
             const rejected = getDb().prepare("SELECT 1 FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND backup_source_id = ? AND backup_stream_id = ? AND status = 'rejected'");
-            if (!source?.enabled || channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, c.channelKey))) continue;
-            const url = providerRouting.backupUrl(source, c.channelKey);
-            if (url) kept.push({ ...c, url });
+            if (!source?.enabled || channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, key ?? null))) continue;
+            kept.push({ ...c, url: (key && providerRouting.backupUrl(source, key)) || c.url });
         } catch (e) { /* not a way to go on */ }
     }
     return kept;
