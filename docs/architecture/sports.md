@@ -82,7 +82,7 @@ worded with the real kickoff (`ESPN: the game started Sat 1:30 pm; this airing i
 are known to the league and no such fixture exists: replay (`ESPN has no such game at this time`), unless the guide flags
 the airing live (an absence never outweighs an explicit flag, 0333); anything else (unknown
 teams, league not covered, no fixture data, ESPN down) falls through to (a)-(d); there an unflagged airing 20 h or more after the last is the next day of play in cricket that
-runs over days (International, Sheffield Shield; no one-day format in the title), so "Cricket: Surrey v Essex" is an event every day (#533). A multi-day cricket Test (league
+runs over days (International, Sheffield Shield; no one-day format in the title), so "Cricket: Surrey v Essex" is an event every day (#533), and of several airings that morning the one nearest 24 h after the last day's start. A multi-day cricket Test (league
 `Cricket` only - IPL/BBL are always a single day) is live on day one and later days when an airing overlaps the daily
 playing window: inferred first ball minus 30 minutes' pre-play grace until 8 hours after first ball (0296). A guide live
 flag during the fixture span also qualifies. Lunch, tea and delayed-start blocks stay live; wholly overnight blocks
