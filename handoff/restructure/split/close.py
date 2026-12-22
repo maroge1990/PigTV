@@ -4,7 +4,7 @@ import tgraph as T
 root=sys.argv[1]; sp=json.load(open('/tmp/split/spec.json')); 
 exp=set()
 import glob,os
-code={f:T.G.strip(open(f).read()) for f in glob.glob(root+'/PigKit/Sources/Pig*/*.swift')}
+code={f:T.G.strip(open(f).read()) for f in glob.glob(root+'/PigKit/Sources/*/*.swift')}
 decl={}  # type -> (file, exported)
 for f,c in code.items():
   for m in re.finditer(r'(?m)^( *)((?:@[\w.]+(?:\([^)]*\))? +|\w+(?:\(\w+\))? +)*?)(struct|class|enum|protocol|actor|typealias) +(\w+)',c):

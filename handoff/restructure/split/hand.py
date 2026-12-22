@@ -10,3 +10,4 @@ ITEM_K={('PigPopUp','View','watchAskPopUp'):'RecordingsUI'}  # (file, first memb
 FILE.update({'BrowseStores':'PigState','SportFollowSettingsModel':'PigState'})
 ITEM.update({('StreamInfo','PlaybackModel'):'PlayerUI',('PagePlaceholders','GuideGridPlaceholder'):'GuideUI',('PagePlaceholders','RecordingsPlaceholder'):'RecordingsUI',
 ('PlayerTVModel','PlayerQualityList'):'PlayerUI',('LibrarySearch','LibrarySearchFollow'):'SearchUI',('ChannelQuality','PhoneChannelTap'):'SportCore',('ChannelQuality','ChannelGrouping'):'SportCore'})
+CUTS.clear(); CUTS|={('SportHomePage','View'),('AppModel','LibraryView')}
