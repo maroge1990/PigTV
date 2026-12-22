@@ -41,7 +41,7 @@ def put(s,ls):
     return s[:i]+''.join(ls)+s[i:]
 deps=collections.defaultdict(set); n=0
 for p,c in code.items():
-    w,up=wants(p,c,area(p)); deps[area(p)]|=w; n+=len(w)
+    w,up=wants(p,c,area(p)); w|={'PigBase'} if area(p) not in('PigShared','PigBase') else set(); deps[area(p)]|=w; n+=len(w)
     if up: print('UP',p,up)
     open(p,'w').write(put(raw[p],['import %s\n'%x for x in sorted(w)]))
 print(n,'imports'); 

@@ -13,3 +13,5 @@ ITEM.update({('StreamInfo','PlaybackModel'):'PlayerUI',('PagePlaceholders','Guid
 CUTS.clear(); CUTS|={('SportHomePage','View'),('AppModel','LibraryView')}
 del FILE['SportFollowSettingsModel']
 for n in('AppPresenter','AppPresentation','BackgroundWork','PendingUntil'): ITEM[('AppPresenter',n)]='PigBase'
+# extension members whose name others share, so the graph can't see their users (ambig.py lists them)
+ITEM_K.update({('DetailComponents','GuideProgramme','timeRange'):'PigBase',('RecordingProgress','Recording','progress'):'SportCore',('RecordPage','AppModel','record'):'PigState',('RecordPage','AppModel','recordWhenListed'):'PigState'})
