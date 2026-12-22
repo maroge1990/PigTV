@@ -1056,7 +1056,7 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
 }
 let runtime=null;
 const stores=new WeakMap();
-// #377 (Codex round 2): called when the collector says a game is postponed or cancelled, or on again (`resumed`). recordingRules asks for it: by the
+// #377 (Codex round 2): called when the collector says a game is postponed or cancelled, or on again (`resumed`), and the ids of games new to it (`appeared`). recordingRules asks for it: by the
 // recorder's own next look the new date may have replaced the postponement.
 let offListener=null;
 function onOff(listener) {offListener=listener;}
