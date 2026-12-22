@@ -367,7 +367,7 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
 }
 
 /**
- * A recording's MP4 at `partial`. #514: a Dolby one gets its stereo track too (`stereo`: a first attempt), and when that
+ * A finished recording's MP4 at `partial`, checked by the caller before it is published. #514: a Dolby one gets its stereo track too (`stereo`: a first attempt), and when that
  * cannot be made or labelled, the MP4 is made again without it: the web's sound never costs the recording.
  */
 async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, signal, io }: Signal & { stereo: boolean; io: FileIo }): Promise<FfmpegResult> {
@@ -587,7 +587,9 @@ async function remuxForNativePlayback(rec: RecordingRow, input: string, output: 
     const partial = owners.partialFor(output);
 
     const codecs = await nativeTools.codecs(input);
-    const stereo = (recordingsDb.getById(rec.id)?.native_attempts || 0) <= 1;
+    // #514: no stereo track here. This file is served before preparation has checked it, and one that failed its check would
+    // be made again without the track at the same address, under a player reading it by byte ranges.
+    const args = buildNativeRemuxArgs(input, partial, codecs);
 
     console.log(`[Recordings] Remuxing #${rec.id} for native playback -> ${output}`);
     // R5-D1, 0264: a writer of the recording - a deletion stops it and waits; one deleted while it ran
@@ -595,7 +597,7 @@ async function remuxForNativePlayback(rec: RecordingRow, input: string, output: 
     // Codex review of 0568: the publication too (owners.publishByRename), so a deletion waits for the rename.
     const outcome = await owners.write(rec.id, async (signal, made, until) => {
         made(partial);
-        const r = await makeMp4(input, partial, codecs, { stereo, signal, io });
+        const r = await nativeTools.ffmpeg(args, { watchFile: partial, signal, sizeOf: io.sizeOf });
         if (!owners.owned(rec.id)) {
             try { await io.unlink(partial); } catch (e) { /* never made, or stays journalled */ }
             return { deleted: true };

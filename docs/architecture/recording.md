@@ -172,7 +172,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   `recordingMedia.makeMp4` adds the sound again as AAC stereo after the Dolby track. ffmpeg puts two enabled tracks in two
   alternate groups, which Apple's player plays **both at once**, so `shareFs.labelSound` joins them in one group and makes the
   stereo track the Dolby one's fallback, on the partial file before it is published. If that cannot be done, or on a second
-  attempt, the MP4 has its Dolby track alone; never two unlabelled ones. The watch copy still has Dolby alone: hls.js cannot play
+  attempt, or on a disk with room for no more, the MP4 has its Dolby track alone; never two unlabelled ones. Preparation of an
+  older capture adds no track either: that file is served before its check. The watch copy still has Dolby alone: hls.js cannot play
   it, and the web player says so.
 - **A finished recording's file is never written in place** (D-83, #374): every writer makes a new file and renames it
   into place. `/stream` and `media.mp4` make a finished file read-only when they serve it, and only a finished one gets a
