@@ -200,6 +200,33 @@ test('a capture killed mid-way, then a second run: one timeline, a watch copy of
     if (hevc) assert.equal(fv.codec_tag_string, 'hvc1');
 });
 
+// Failure tests, d3_full_mid: a full disk leaves an empty (or cut-off) list beside whole pieces.
+test('a list made again from its pieces has the length ffmpeg wrote, and the MP4 made from it passes its check', { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {
+    const workDir = segments.workDirFor(77);
+    const epoch = segments.nextEpoch(workDir);
+    const made = await run(segments.captureArgs({ userAgent: 'x', url: base, epochDir: epoch.dir, offsetSec: 95440 })); // the 33-bit clock, high
+    assert.equal(made.code, 0, made.err);
+    const file = path.join(epoch.dir, 'archive.m3u8');
+    const whole = fs.readFileSync(file, 'utf8');
+    const lengths = parseMediaPlaylist(whole).segments;
+    const total = lengths.reduce((t, x) => t + x.duration, 0);
+    assert.ok(lengths.length >= 3, whole);
+    for (const list of ['', whole.slice(0, whole.indexOf('a000001.ts'))]) {
+        fs.writeFileSync(file, list);
+        segments.sealEpoch(epoch.dir);
+        const again = parseMediaPlaylist(fs.readFileSync(file, 'utf8'));
+        assert.deepEqual(again.segments.map(x => x.name), lengths.map(x => x.name));
+        assert.ok(again.ended);
+        assert.ok(Math.abs(segments.recordedSeconds(workDir) - total) < 0.25, `${segments.recordedSeconds(workDir)} of ${total}`);
+    }
+    const stitched = segments.stitchArchive(workDir);
+    const codecs = await media.probeCodecs(stitched.file);
+    const mp4 = path.join(workDir, 'final.mp4');
+    const remux = await run(media.buildNativeRemuxArgs(stitched.file, mp4, codecs));
+    assert.equal(remux.code, 0, remux.err);
+    assert.equal((await media.checkPrepared(stitched.file, mp4)).ok, true);
+});
+
 // M1/L1: reproduce FOX's ADTS profile-0 label independently of FFmpeg's encoder.
 // ffprobe still decodes this as HE-AAC, but a copied ASC advertises AAC Main.
 for (const unknown of [false, true]) test(`review ${unknown ? 'L1 unknown probe' : 'M1 profile-0'}: watch audio has an Apple-safe LC config`, { skip: !hasFfmpeg && 'no ffmpeg' }, async () => {

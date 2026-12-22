@@ -29,7 +29,8 @@ import * as media from './recordingMedia.mts';
 import { getFreeSpaceGB, compressionTargetPath, nativePlaybackTargetPath, verifiedNativeFiles } from './recordingMedia.mts';
 import { processAdDetectionQueue } from './recordingPost.mts';
 import { jobs } from './recordingJobs.mts';
-import * as segments from './recordingSegments.mts'; // R3: segmented recordings
+import * as segments from './recordingSegments.mts';
+import { footageLeft } from './recordingPieces.mts'; // R3: segmented recordings
 import * as owners from './recordingOwners.mts'; // R5-D1: recordings being deleted, for every job
 import { recordingWindow, stopOf } from './recordingWindow.mts';
 import { recordingSlots, clashOutcome } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
@@ -1242,7 +1243,7 @@ function writeCaptureEnd(scheduleId: number, recordingId: number, { exitCode = n
     const startedAt = rec.started_at || Date.now();
     // Both rows or neither: a kill between them left the schedule 'recording', which the restart then called a failure.
     const together = (write: () => void): void => getDb().transaction(write)();
-    if (count > 0) {
+    if (count > 0 || footageLeft(rec.work_dir!)) { // pieces without a list (appdata full): kept, and listed by the queue
         together(() => {
             recordingsDb.setSegmentFields(recordingId, {
                 segment_state: 'finishing', ended_at: Date.now(),

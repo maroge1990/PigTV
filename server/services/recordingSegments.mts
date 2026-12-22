@@ -35,6 +35,7 @@ import * as media from './recordingMedia.mts';
 import hlsPlaylist from './hlsPlaylist.js';
 import { checkRecordingsFolderAsync } from './recordingsFolder.mts';
 import * as shareFs from './shareFs.mts'; // #8
+import * as pieces from './recordingPieces.mts';
 import { uniqueFilePathAsync } from './recordingNames.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as owners from './recordingOwners.mts';
@@ -150,7 +151,7 @@ function nextEpoch(workDir: string): { n: number; dir: string; offsetSec: number
     const n = all.length ? all[all.length - 1]!.n + 1 : 1;
     const dir = path.join(workDir, `e${n}`);
     fs.mkdirSync(dir);
-    return { n, dir, offsetSec: recordedSeconds(workDir) };
+    return { n, dir, offsetSec: all.reduce((t, e) => t + pieces.secondsIn(e.dir), 0) };
 }
 
 /**
@@ -245,9 +246,12 @@ function captureGrowth(epochDir: string, state: Growth): number {
 /**
  * An epoch whose ffmpeg is gone (it was stopped, it died, the server restarted) is complete: a
  * graceful stop ends the playlist itself; anything else leaves it open, which a follower would
- * wait on for ever. Idempotent.
+ * wait on for ever. Pieces its list lost (a full disk) are listed again. Idempotent.
  */
 function sealEpoch(epochDir: string): void {
+    try { pieces.relist(epochDir); } catch (err) {
+        console.error(`[Recordings] ${path.basename(path.dirname(epochDir))}: its list could not be made again yet (${(err as Error).message}); its pieces are kept`);
+    }
     const file = path.join(epochDir, 'archive.m3u8');
     try {
         const text = fs.readFileSync(file, 'utf8');
@@ -287,13 +291,13 @@ function trailingLowRate(epochDir: string, limitKbps: number): { trailing: numbe
  */
 function trimEpoch(epochDir: string, count: number): boolean {
     const listed = archiveOf(epochDir).segments;
-    if (!(count > 0) || count >= listed.length) return false;
+    if (!(count > 0) || count >= listed.length || pieces.isRelisted(epochDir)) return false;
     const keep = listed.slice(0, listed.length - count);
     try {
         const file = path.join(epochDir, 'archive.m3u8');
         const { text } = renderMediaPlaylist({ segments: keep!.map(x => ({ name: x.name, duration: x.duration })), mediaSequence: 0, version: 3,
             playlistType: 'EVENT', endList: true, independentSegments: true });
-        fs.writeFileSync(`${file}.tmp`, text);
+        fs.writeFileSync(`${file}.tmp`, text.replace('#EXT-X-ENDLIST', `${pieces.FINAL}\n#EXT-X-ENDLIST`));
         fs.renameSync(`${file}.tmp`, file);
     } catch (e) { return false; }
     for (const seg of listed.slice(keep!.length)) { try { fs.unlinkSync(path.join(epochDir, seg.name)); } catch (e) { /* unlisted: left */ } }
@@ -320,11 +324,11 @@ function epochKbps(epochDir: string): number | null {
  */
 function discardEpoch(recordingId: number, epochDir: string): boolean {
     const m = EPOCH_RE.exec(path.basename(String(epochDir || '')));
-    if (!m) return false;
+    if (!m || pieces.isRelisted(epochDir)) return false;
     // Fail closed (Codex sign-off): the playlist is emptied first; if that cannot be done nothing is deleted or stopped.
     try {
         const file = path.join(epochDir, 'archive.m3u8');
-        fs.writeFileSync(`${file}.tmp`, '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n');
+        fs.writeFileSync(`${file}.tmp`, `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n${pieces.FINAL}\n#EXT-X-ENDLIST\n`);
         fs.renameSync(`${file}.tmp`, file);
     } catch (e) { return false; }
     const key = `${recordingId}:${Number(m[1])}`;
@@ -826,6 +830,9 @@ async function exclusive<T>(id: number, work: () => Promise<T>): Promise<T | und
 const finishOne = (rec: RecordingRow): Promise<void> => exclusive(rec.id, () => finishNow(rec));
 async function finishNow(rec: RecordingRow): Promise<void> {
     await owners.whenSwept(); // 0279
+    sealAll(rec.work_dir!);
+    // Pieces no list names (appdata still full, say): made now, the MP4 would lack them and they would go with the folder.
+    if (pieces.footageLeft(rec.work_dir!)) throw new Error('its pieces are not all listed yet; they are kept, and it is tried again');
     const stitched = stitchArchive(rec.work_dir!);
     if (stitched.segments === 0) {
         recordingsDb.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed', error: rec.error || 'Nothing was recorded.' });

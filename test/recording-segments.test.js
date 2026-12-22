@@ -1361,6 +1361,86 @@ test('a stop time that cannot be read when a part starts: it is never both runni
     await engine.cancelScheduled(s.id);
 });
 
+// Failure tests, d3_full_mid (high): on a full appdata ffmpeg leaves an empty list beside whole pieces, and the recording
+// was called empty and deleted.
+const pieceNames = (workDir) => fs.existsSync(path.join(workDir, 'e1')) ? fs.readdirSync(path.join(workDir, 'e1')).filter(f => /^a\d+\.ts$/.test(f)).sort() : [];
+function withLostList({ list = '', windowMs = 20000 } = {}) {
+    const left = leftByACrash({ windowMs });
+    for (const i of [1, 2]) fs.writeFileSync(path.join(left.workDir, 'e1', `a00000${i}.ts`), Buffer.alloc(3000));
+    fs.writeFileSync(path.join(left.workDir, 'e1', 'archive.m3u8'), list);
+    return left;
+}
+const CUT_LIST = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.000000,\na000000.ts\n#EXTINF:4.0';
+
+for (const [label, list] of [['empty', ''], ['only its first line', '#EXTM3U\n'], ['cut off', CUT_LIST]]) {
+    test(`a recording that ends with pieces on disk and a list that is ${label} is finished with every piece`, async () => {
+        const { s, rec, workDir } = withLostList({ list });
+        scheduled.setStatus(s.id, 'cancelled', { recording_id: rec.id });
+        engine._reconcileOnStartup();
+        const listed = segments.epochs(workDir).map(e => segments.epochSegmentCount(e.dir));
+        await until(() => recordings.getById(rec.id).status !== 'recording', 'finished', 10000);
+        assert.deepEqual(listed, [3], 'all three are listed');
+        assert.equal(recordings.getById(rec.id).status, 'completed');
+        assert.equal(recordings.getById(rec.id).duration_sec, 12);
+    });
+}
+
+test('pieces whose list cannot be made again (appdata still full) are kept, and finished once it can', async () => {
+    const { s, rec, workDir } = withLostList();
+    scheduled.setStatus(s.id, 'cancelled', { recording_id: rec.id });
+    const real = fs.writeFileSync;
+    fs.writeFileSync = (p, ...a) => { if (/archive\.m3u8\.tmp$/.test(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, ...a); };
+    try {
+        engine._reconcileOnStartup();
+        for (let i = 0; i < 5; i++) { await segments.processQueue(); await sleep(20); }
+        assert.equal(pieceNames(workDir).length, 3, 'nothing is deleted');
+        assert.equal(recordings.getById(rec.id).segment_state, 'finishing', 'it waits');
+    } finally { fs.writeFileSync = real; }
+    await until(() => recordings.getById(rec.id).status === 'completed', 'finished once there is room', 10000);
+    assert.equal(recordings.getById(rec.id).duration_sec, 12);
+});
+
+test('a work folder that cannot be read is not taken for an empty one', async () => {
+    const { s, rec, workDir } = withLostList();
+    scheduled.setStatus(s.id, 'cancelled', { recording_id: rec.id });
+    const real = fs.readdirSync;
+    fs.readdirSync = (p, ...a) => { if (String(p).startsWith(workDir)) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }); return real(p, ...a); };
+    try { engine._reconcileOnStartup(); await segments.processQueue(); await sleep(50); } finally { fs.readdirSync = real; }
+    assert.equal(pieceNames(workDir).length, 3, 'nothing is deleted');
+    await until(() => recordings.getById(rec.id).status === 'completed', 'finished once it can be read', 10000);
+});
+
+test('a recording that goes on after its list was lost starts where its pieces end', async () => {
+    tuning.endGraceMs = 0;
+    const { s, workDir } = withLostList();
+    engine._reconcileOnStartup();
+    await until(() => captures().length === 1, 'resumed');
+    const args = captures()[0];
+    assert.equal(args[args.indexOf('-output_ts_offset') + 1], '12.000');
+    assert.equal(segments.epochSegmentCount(path.join(workDir, 'e1')), 3);
+    await engine.cancelScheduled(s.id);
+});
+
+test('pieces taken out on purpose (the placeholder) are not listed again, and nothing is taken out by a list made again', () => {
+    const { rec, workDir } = withLostList();
+    const e1 = path.join(workDir, 'e1');
+    segments.sealEpoch(e1);
+    assert.equal(segments.epochSegmentCount(e1), 3);
+    assert.equal(segments.trimEpoch(e1, 1), false, 'its lengths are estimates');
+    assert.equal(segments.discardEpoch(rec.id, e1), false);
+    assert.equal(pieceNames(workDir).length, 3);
+    const text = fs.readFileSync(path.join(e1, 'archive.m3u8'), 'utf8');
+    for (const [take, left] of [[() => segments.trimEpoch(e1, 1), 2], [() => segments.discardEpoch(rec.id, e1), 0]]) {
+        fs.writeFileSync(path.join(e1, 'archive.m3u8'), text.replace('#PIGTV-RELISTED\n', ''));
+        const unlink = fs.unlinkSync;
+        fs.unlinkSync = () => { throw new Error('EBUSY'); };
+        try { assert.equal(take(), true); } finally { fs.unlinkSync = unlink; }
+        segments.sealEpoch(e1);
+        assert.equal(segments.epochSegmentCount(e1), left);
+    }
+    recordings.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed' });
+});
+
 // Codex round 2 (high): an end that could not be saved was kept in memory only, so a restart lost it.
 for (const status of ['cancelled', 'completed', 'failed', null]) {
     test(`a recording still capturing at start-up whose schedule is ${status || 'gone'} is finished with what it has`, async () => {
