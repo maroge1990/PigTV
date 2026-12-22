@@ -9,7 +9,7 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
-const dashboard = require('../server/services/sportsDashboard.mts');
+const sportCards = require('../server/services/sportCards.mts');
 const { annotateRecordings } = require('../server/services/sportFront.mts');
 const { browser, answer, NOW, page, stepTo, pressIn } = require('./helpers/sportWeb');
 
@@ -100,7 +100,7 @@ function testMatchCard(now, at = now) {
     const day = (i, start, end) => ({ id: `ev${i}`, league: 'Cricket', title: 'Australia v India - 1st Test', kind: 'event', start, end, live: false,
         channels: [{ sourceId: 1, id: 'pos_7', stableId: 's7', name: 'Fox Cricket', quality: 'HD', start, end }] });
     const events = [day(1, now + H, now + 8 * H), day(2, now + 25 * H, now + 32 * H)];
-    return dashboard.buildDashboard(s, { now: at, userId: '1', timezone: 'Etc/GMT', events, channelTimes: true, upcomingHours: 72 })
+    return sportCards.buildDashboard(s, { now: at, userId: '1', timezone: 'Etc/GMT', events, channelTimes: true, upcomingHours: 72 })
         .games.find(g => g.id === id);
 }
 

@@ -5,7 +5,7 @@ const path = require('node:path');
 const Database = require('better-sqlite3');
 const espn = require('../server/services/sportsScoresEspn.mts');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
-const dashboard = require('../server/services/sportsDashboard.mts');
+const dashboard = require('../server/services/sportsDashboard.mts'), sportCards = require('../server/services/sportCards.mts');
 
 // #421 (1.19.0, server part only; the card tint is still being designed): each side of a Sport card carries ESPN's team
 // colours, `color` and `alternateColor` (six lower-case hex digits), from the feed to the C-O/C-R card; absent (no key)
@@ -28,7 +28,7 @@ test('#421: sides carry ESPN team colours from the feed to the card; none, blank
     const db = new Database(':memory:'); databases.push(db);
     const s = createStore(db);
     s.ingest([{ ...g, start: NOW - H }], NOW - 1000);
-    const card = dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.find(x => x.id === g.id);
+    const card = sportCards.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.find(x => x.id === g.id);
     assert.ok(card, 'the game is on the dashboard');
     assert.equal(card.competitors[0].color, '97233f');
     assert.equal(card.competitors[0].alternateColor, '000000');
@@ -42,7 +42,7 @@ test('#421: a stored side colour that is not six hex digits never reaches a card
     const db = new Database(':memory:'); databases.push(db);
     const s = createStore(db);
     s.ingest([{ ...g, start: NOW - H }], NOW - 1000);
-    const card = dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.find(x => x.id === g.id);
+    const card = sportCards.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.find(x => x.id === g.id);
     assert.ok(!('color' in card.competitors[0]));
     assert.ok(!('color' in card.competitors[1]), 'upper case is not what the feed stores');
 });

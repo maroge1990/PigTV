@@ -2,7 +2,7 @@ import * as recordingWindowModule from './recordingWindow.mts';
 import * as sportFront from './sportFront.mts';
 import * as sqlite from '../db/sqlite.mts';
 import * as sportsClassify from './sportsClassify.mts';
-import * as sportsDashboard from './sportsDashboard.mts';
+import * as gameJoin from './gameJoin.mts';
 import * as sportWatchState from './sportWatchState.mts';
 import * as recordingsDb from '../db/recordingsDb.mts';
 import type { Db } from '../db/types.mts';
@@ -228,9 +228,9 @@ const DAY = 86400000;
  */
 function f1TitleFits(calendar: CalendarRace[] | null | undefined) {
     // Codex round 11 (high): the race's ESPN title (`title`, sponsored, as a card's) against the guide title by the
-    // guide join's own test (sportsDashboard.placeJoinTitles: both name a place once sponsors are dropped, and
+    // guide join's own test (gameJoin.placeJoinTitles: both name a place once sponsors are dropped, and
     // samePlace joins them), so the guard and the join cannot differ
-    const { placeJoinTitles } = sportsDashboard;
+    const { placeJoinTitles } = gameJoin;
     const read = Array.isArray(calendar) && calendar.length > 0;
     const races = (read ? calendar! : []).map(c => ({ title: String(c?.title || c?.name || ''), start: c?.start }));
     return (r: { title?: string | null | undefined; started_at?: number | null | undefined; program_start?: number | null | undefined } | null | undefined): boolean => {

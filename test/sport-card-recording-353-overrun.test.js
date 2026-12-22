@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const Database = require('better-sqlite3');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
-const dashboard = require('../server/services/sportsDashboard.mts');
+const sportCards = require('../server/services/sportCards.mts');
 const { annotateRecordings } = require('../server/services/sportFront.mts');
 
 const H = 3600000, MIN = 60000, NOW = Date.parse('2026-10-29T01:00Z');
@@ -26,7 +26,7 @@ function card(events = []) {
     s.ingest([{ id: ID, league: 'Cricket', format: 'test', start: NOW - 3.5 * H, end: null, title: 'Australia v India', session: null, circuit: null,
         competitors: [{ id: '1', name: 'Australia', aliases: ['Australia', 'AUS'], logo: null }, { id: '2', name: 'India', aliases: ['India', 'IND'], logo: null }],
         snapshot: { state: 'live', progress: { day: 'Day 1' }, scores: ['120/2', ''], situation: null } }], NOW - 100000);
-    return dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events, channelTimes: true, upcomingHours: 72,
+    return sportCards.buildDashboard(s, { now: NOW, userId: '1', timezone: 'Australia/Melbourne', events, channelTimes: true, upcomingHours: 72,
         endedEvents: [airing('ev-1', NOW - 3.5 * H, NOW - 30 * MIN)] }).games.find(g => g.id === ID);
 }
 const news = (o = {}) => ({ id: 21, title: 'The News', status: 'scheduled', rule_id: null, gameId: null, source_id: 1, channel_item_id: 'pos_1',
@@ -80,7 +80,7 @@ test('#353 r1: More options on an overrunning game never pads the programme that
     s.ingest([{ id: ID, league: 'Cricket', format: 'test', start: at(NOW - 3.5 * H), end: null, title: 'Australia v India', session: null, circuit: null,
         competitors: [{ id: '1', name: 'Australia', aliases: ['Australia', 'AUS'], logo: null }, { id: '2', name: 'India', aliases: ['India', 'IND'], logo: null }],
         snapshot: { state: 'live', progress: { day: 'Day 1' }, scores: ['120/2', ''], situation: null } }], WEB_NOW - 100000);
-    const c = dashboard.buildDashboard(s, { now: WEB_NOW, userId: '1', timezone: 'Etc/GMT', events: [airing('ev-k', at(NOW + 20 * H), at(NOW + 27 * H), KAYO)],
+    const c = sportCards.buildDashboard(s, { now: WEB_NOW, userId: '1', timezone: 'Etc/GMT', events: [airing('ev-k', at(NOW + 20 * H), at(NOW + 27 * H), KAYO)],
         channelTimes: true, upcomingHours: 72, endedEvents: [airing('ev-1', at(NOW - 3.5 * H), at(NOW - 30 * MIN))] }).games.find(g => g.id === ID);
     assert.equal(c.channels[0].overrun, true);
     const newsRow = news({ program_start: at(NOW - 30 * MIN), program_end: at(NOW + 30 * MIN), channel_name: 'Fox Cricket', pre_buffer_min: 2, post_buffer_min: 15 });
@@ -116,7 +116,7 @@ async function adjacent({ rows = [], annotate = rows } = {}) {
     s.ingest([{ id: ID, league: 'Cricket', format: 'test', start: shift(NOW - 3.5 * H), end: null, title: 'Australia v India', session: null, circuit: null,
         competitors: [{ id: '1', name: 'Australia', aliases: ['Australia', 'AUS'], logo: null }, { id: '2', name: 'India', aliases: ['India', 'IND'], logo: null }],
         snapshot: { state: 'live', progress: { day: 'Day 1' }, scores: ['120/2', ''], situation: null } }], WEB_NOW2 - 100000);
-    const c = dashboard.buildDashboard(s, { now: WEB_NOW2, userId: '1', timezone: 'Etc/GMT', events: [airing('ev-2', shift(NOW + 5 * MIN), shift(NOW + 3 * H))],
+    const c = sportCards.buildDashboard(s, { now: WEB_NOW2, userId: '1', timezone: 'Etc/GMT', events: [airing('ev-2', shift(NOW + 5 * MIN), shift(NOW + 3 * H))],
         channelTimes: true, upcomingHours: 72, endedEvents: [airing('ev-1', shift(NOW - 3.5 * H), shift(NOW - 30 * MIN))] }).games.find(g => g.id === ID);
     assert.deepEqual(c.slots.map(x => [x.start, x.end, x.guideEnd]), [[shift(NOW - 3.5 * H), WEB_NOW2 + 10 * MIN, shift(NOW - 30 * MIN)],
         [shift(NOW + 5 * MIN), shift(NOW + 3 * H), undefined]]);

@@ -833,8 +833,11 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
             if (first && a.start - first.start <= FIRST_AIRING_WINDOW_MS) {
                 const gap = a.start - first.start;
                 if (gap <= SAME_AIRING_MS) continue;
-                if (gap >= NEXT_GAME_MS && hours().hours && hours().inside) {
-                    a.why = `${a.why}, a day after the last airing and within ${a.league} hours (the next game)`;
+                // #533: a match of several days is on again the next day, though no title says which; one whose title names a
+                // one-day format is not
+                const nextDay = sportCatalog.isLongCricket(a.league) && !ONE_DAY_RE.test(a.title);
+                if (gap >= NEXT_GAME_MS && (nextDay || (hours().hours && hours().inside))) {
+                    a.why = `${a.why}, a day after the last airing${nextDay ? ' (the next day of play)' : ` and within ${a.league} hours (the next game)`}`;
                     first = a;
                     continue;
                 }
@@ -850,6 +853,8 @@ function resolveLive<A extends Airing>(airings: A[], fixturesByLeague?: Fixtures
     }
     return airings;
 }
+
+const ONE_DAY_RE = /\b(?:t20i?s?|twenty ?20|odis?|one[- ]day)\b/i;
 
 // ---- merging --------------------------------------------------------------------------------
 
@@ -916,8 +921,8 @@ function f1OtherPlace(grandPrix: string | null | undefined, title: unknown, seas
     return !placeJoin('F1', at(grandPrix), location) && season.some(race => placeJoin('F1', at(race), location));
 }
 /**
- * #377 (Codex round 11): THE session join's place test (sportsDashboard.sameGame, and the F1 season guard through
- * sportsDashboard.placeJoinTitles): both sides name a place once cleaned (F1: sponsors dropped), and samePlace joins them.
+ * #377 (Codex round 11): THE session join's place test (gameJoin.sameGame, and the F1 season guard through
+ * gameJoin.placeJoinTitles): both sides name a place once cleaned (F1: sponsors dropped), and samePlace joins them.
  */
 function placeJoin(league: string, a: string[], b: string[]): boolean {
     const clean = league === 'F1' ? f1PlaceWords : placeWords;
@@ -1044,7 +1049,7 @@ function fixtureLiveVerdict(a: Airing, best: Fixture, kind: string): FixtureVerd
  */
 /**
  * #377 (1041): an ESPN fixture of exactly these two teams (fixtureTeamsExact) that an airing from start to end covers live:
- * starting from 90 minutes before kick-off (sportsDashboard.sameGame's own limit) to a quarter of an hour after it, and
+ * starting from 90 minutes before kick-off (gameJoin.sameGame's own limit) to a quarter of an hour after it, and
  * still on at kick-off. Null when none.
  */
 const FIXTURE_LEAD_MS = 90 * 60000;
@@ -1280,7 +1285,7 @@ function finishItem<A extends Airing>(item: MergedItem<A>): MergedItem<A> {
 }
 
 export {
-    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup,
+    ESPN_GRACE_MS, LEAGUES, normText, canonicalLeague, detectLeague, teamFollow, parseTitle, parseSession, parseMatchup, titleSquad,
     parseSide, parseDates, teamMatch, pairMatch, clubNameMatch, classifyKind, channelTokens, loopedProgrammes,
     mergeAirings, cleanTitle, WOMENS_LEAGUES, FLAGS, LIVE_HOURS, liveHoursFor, inLiveHours, localClock,
     resolveLive, sessionMatch, locationMatch, fixtureVerdict, espnWhen, fixtureAt, foldText, samePlace,

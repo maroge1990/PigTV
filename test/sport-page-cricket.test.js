@@ -238,7 +238,7 @@ test('a side\'s nickname names it: both nicknames are both teams; one alone, or 
 
 // Codex, 22 Dec (medium), and the guide's own titles: the Sport front reads a nickname as the Cricket page does.
 test('nickname-only listings join on the Sport front as on the Cricket page; a recording rule\'s join is as before', () => {
-    const dashboard = require('../server/services/sportsDashboard.mts');
+    const dashboard = require('../server/services/sportsDashboard.mts'), gameJoin = require('../server/services/gameJoin.mts');
     const card = (id, league, teams, format = 't20') => ({ id, league, start: DAY5.start, format, competitors: teams.map(name => ({ name, aliases: [name, name.replace(/ Women$/, '')] })) });
     const cards = [card('bbl', 'BBL', ['Sydney Sixers', 'Melbourne Renegades']), card('tour', 'Cricket', ['Australia', 'New Zealand'], 'test'),
         card('ferns', 'Women\'s Cricket', ['New Zealand Women', 'Bangladesh Women'], 'odi'), card('shield', 'Sheffield Shield', ['Western Australia', 'South Australia'])];
@@ -246,9 +246,9 @@ test('nickname-only listings join on the Sport front as on the Cricket page; a r
     const events = [prog('nick', 'BBL', 'BBL: Sixers v Renegades'), prog('one', 'BBL', 'BBL: Sixers Live'),
         prog('caps', 'Cricket', 'Australia v BLACKCAPS: 2nd Test'), prog('ferns', 'Women\'s Cricket', 'White Ferns v Bangladesh: 2nd ODI'),
         prog('zealand', 'Cricket', 'Australia v Zealand')];
-    const front = dashboard.matchBroadcasts(dashboard.withNicknames(cards), events);
+    const front = gameJoin.matchBroadcasts(gameJoin.withNicknames(cards), events);
     assert.deepEqual([...front].map(([id, on]) => [id, on.map(e => e.id)]), [['bbl', ['nick']], ['tour', ['caps']], ['ferns', ['ferns']], ['shield', []]]);
-    assert.deepEqual(dashboard.matchBroadcasts(cards, events).get('bbl'), [], 'the join a recording rule uses is unchanged');
+    assert.deepEqual(gameJoin.matchBroadcasts(cards, events).get('bbl'), [], 'the join a recording rule uses is unchanged');
     assert.deepEqual(cards[0].competitors[0].aliases, ['Sydney Sixers', 'Sydney Sixers'], 'the cards are not changed');
     // the same titles on the Cricket page
     const airing = (g) => ({ id: g.id, league: g.league, teams: g.competitors.map(c => c.name), aliases: g.competitors.map(c => c.aliases), format: g.format, matchStart: g.start, ...DAY5, inPlay: false });
@@ -258,13 +258,13 @@ test('nickname-only listings join on the Sport front as on the Cricket page; a r
 
 // Codex round 2 (medium): only the Cricket page read a title ending in the Test's day.
 test('a title ending in the Test day joins on every page\'s join, giving back the guide\'s own event', () => {
-    const dashboard = require('../server/services/sportsDashboard.mts');
+    const dashboard = require('../server/services/sportsDashboard.mts'), gameJoin = require('../server/services/gameJoin.mts');
     const games = [{ id: 'tour', league: 'Cricket', start: DAY5.start, format: 'test', competitors: ['South Africa', 'New Zealand'].map(name => ({ name, aliases: [name] })) }];
     const event = { id: 'd5', league: 'Cricket', kind: 'event', title: 'Test Cricket: South Africa v Blackcaps, Day 5', aliases: [], ...DAY5, channels: [{ sourceId: 8, id: 'd5' }] };
-    assert.equal(dashboard.matchForPages(games, [event]).get('tour')[0], event, 'the front and C-I overrun');
+    assert.equal(gameJoin.matchForPages(games, [event]).get('tour')[0], event, 'the front and C-I overrun');
     const airing = { id: 'tour', league: 'Cricket', teams: ['South Africa', 'New Zealand'], aliases: [['South Africa'], ['New Zealand']], format: 'test', matchStart: DAY5.start, ...DAY5, inPlay: false };
     assert.deepEqual(cricket.channelsForMatches([airing], [event]).get('tour').map(c => c.id), ['d5'], 'the Cricket page');
-    assert.deepEqual(dashboard.matchBroadcasts(games, [event]).get('tour'), [], 'a recording rule\'s join is as before');
+    assert.deepEqual(gameJoin.matchBroadcasts(games, [event]).get('tour'), [], 'a recording rule\'s join is as before');
 });
 
 // The route, its flag and its auth, in a sandbox (the database opens in it).

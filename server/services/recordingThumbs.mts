@@ -33,8 +33,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import childProcess from 'node:child_process';
-import { recordings as recordingsDb, scheduled as scheduledDb } from '../db/recordingsDb.mts';
-import { recordingWindow } from './recordingWindow.mts';
+import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as media from './recordingMedia.mts';
 import * as owners from './recordingOwners.mts';
 import { jobs } from './recordingJobs.mts';
@@ -300,8 +299,9 @@ function completionRefusal(): string | null {
         const db = sqlite.getDb();
         if (db.prepare(`SELECT 1 FROM recordings WHERE status = 'recording' LIMIT 1`).get()) return 'recording';
         const now = Date.now();
-        const soon = (w: ReturnType<typeof recordingWindow>): boolean => w.startsAt <= now + tuning.dueSoonMs && w.floor >= now;
-        if (scheduledDb.listPending().some(s => soon(recordingWindow(s)))) return 'due';
+        if (db.prepare(`SELECT 1 FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting')
+            AND program_start - COALESCE(pre_buffer_min, 0) * 60000 <= ? AND program_end + COALESCE(post_buffer_min, 0) * 60000 >= ?
+            LIMIT 1`).get(now + tuning.dueSoonMs, now)) return 'due';
     } catch (e) { return 'unknown'; }
     return null;
 }

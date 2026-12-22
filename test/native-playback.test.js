@@ -90,6 +90,18 @@ test('the remux is written to the given path in mp4 format, with the index up fr
     assert.deepEqual(args.slice(-5, -1), ['-movflags', '+faststart', '-f', 'mp4'], '-f is needed because the temporary name has no .mp4 extension');
 });
 
+// #514, Codex round 1 (high): this file is served before preparation checks it. Failing that check with a second track, it was
+// made again without one at the same address, under a player reading it by byte ranges.
+test('a file made on demand keeps the Dolby sound alone, whatever the attempt', async () => {
+    const r = makeRecording();
+    const real = { codecs: engine._nativeTools.codecs, ffmpeg: engine._nativeTools.ffmpeg };
+    const runs = [];
+    engine._nativeTools.codecs = async () => ({ video: 'h264', audio: 'eac3', audioChannels: 6 });
+    engine._nativeTools.ffmpeg = async (a, opts) => { runs.push(a); return real.ffmpeg(a, opts); };
+    try { await engine.ensureNativePlayback(r.rec); } finally { Object.assign(engine._nativeTools, real); }
+    assert.deepEqual(runs.map(a => a.includes('-c:a:1')), [false]);
+});
+
 test('two requests for the same recording share one remux', async () => {
     const r = makeRecording();
     const [a, b, c] = await Promise.all([engine.ensureNativePlayback(r.rec), engine.ensureNativePlayback(r.rec), engine.ensureNativePlayback(r.rec)]);

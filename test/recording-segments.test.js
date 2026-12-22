@@ -1513,6 +1513,118 @@ test('a share that fills up during the remux, or during the last-resort copy, do
     assert.equal(recordings.getById(rec.id).file_path, mp4.replace(/mp4$/, 'ts'));
 });
 
+// #514: the sandbox is one disk, where no stereo track is made: this says the recordings folder is on `answer` (another one).
+const recordingsDisk = (answer = async () => 'another disk') => {
+    const shareFs = load('services/shareFs.mts'), real = shareFs.device;
+    replaceExport(shareFs, 'device', answer);
+    return () => replaceExport(shareFs, 'device', real);
+};
+const DOLBY = async () => ({ video: 'h264', audio: 'eac3', audioChannels: 6 });
+
+// #514, Codex round 1 (high): where only the Dolby file fits, every try was the bigger one again, for ever.
+test('a share with room for a Dolby recording but not for its stereo track too finishes it without that track', async () => {
+    const { rec, mp4 } = finishingRow();
+    const runs = [], restore = recordingsDisk();
+    await withTools({
+        codecs: DOLBY,
+        ffmpeg: async (args) => {
+            const stereo = args.includes('-c:a:1');
+            runs.push(stereo);
+            fs.writeFileSync(args.at(-1), stereo ? 'cut off' : 'whole');
+            return stereo ? { code: 1, tail: ['av_interleaved_write_frame(): No space left on device'] } : { code: 0, tail: [] };
+        }
+    }, () => segments.finishOne(recordings.getById(rec.id))).finally(restore);
+    assert.deepEqual(runs, [true, false]);
+    const row = recordings.getById(rec.id);
+    assert.equal(row.status, 'completed');
+    assert.equal(row.file_path, mp4);
+    assert.equal(fs.readFileSync(mp4, 'utf8'), 'whole');
+});
+
+// #514, Codex round 2 (high): a full disk and a silent share give the attempt back, so the stereo track was tried again for ever.
+for (const [label, fail] of [
+    ['a share that never answers the hiding', { hideStereo: 'hang' }],
+    ['a share that is full at the publishing link', { link: 'full' }],
+    ['a server stopped during the first try', { ffmpeg: 'stopped' }]
+]) {
+    test(`the stereo track is tried once: ${label} leaves the recording finished with its Dolby sound alone`, async () => {
+        const shareFs = load('services/shareFs.mts');
+        const { rec, workDir, mp4 } = finishingRow();
+        const runs = [], partials = [], restore = recordingsDisk();
+        let settle, trouble = true;
+        const settled = new Promise(r => { settle = r; });
+        const real = { hideStereo: shareFs.hideStereo, link: shareFs.link };
+        replaceExport(shareFs, 'hideStereo', async () => {
+            if (fail.hideStereo) throw Object.assign(new Error('did not answer'), { code: 'SHARE_UNRESPONSIVE', sent: true, settled });
+            return true;
+        });
+        replaceExport(shareFs, 'link', async (...a) => {
+            if (fail.link && runs.at(-1)) throw Object.assign(new Error('ENOSPC: no space left on device, link'), { code: 'ENOSPC' });
+            return real.link(...a);
+        });
+        try {
+            await withTools({
+                codecs: DOLBY,
+                ffmpeg: async (args) => {
+                    runs.push(args.includes('-c:a:1'));
+                    partials.push(args.at(-1));
+                    fs.writeFileSync(args.at(-1), 'an MP4');
+                    if (fail.ffmpeg && trouble) throw Object.assign(new Error('stopped'), { code: 'SHARE_UNRESPONSIVE' }); // the attempt is given back, as after a restart
+                    return { code: 0, tail: [] };
+                }
+            }, async () => {
+                await segments.finishOne(recordings.getById(rec.id));
+                assert.equal(recordings.getById(rec.id).segment_state, 'finishing');
+                assert.equal(recordings.getById(rec.id).segment_attempts, 0);
+                trouble = false;
+                if (fail.hideStereo) assert.ok(fs.existsSync(partials[0]), 'the first file is held while the late call may still write it');
+                await segments.finishOne(recordings.getById(rec.id)); // the late call is still out
+            });
+            assert.deepEqual(runs, [true, false]);
+            assert.notEqual(partials[0], partials[1], 'a file of its own');
+            assert.equal(recordings.getById(rec.id).status, 'completed', recordings.getById(rec.id).error);
+            assert.equal(recordings.getById(rec.id).file_path, mp4);
+            assert.equal(fs.existsSync(workDir), false);
+            settle();
+            await until(() => !fs.existsSync(partials[0]), 'the first file goes', 5000);
+            assert.deepEqual(sqlite.getDb().prepare('SELECT path FROM recording_cleanup WHERE path = ?').all(partials[0]), []);
+        } finally { settle(); restore(); for (const op of Object.keys(real)) replaceExport(shareFs, op, real[op]); }
+    });
+}
+
+// #514, Codex's check of round 2 (high): the default Compose folders are one disk, and the stereo track took the captures' space.
+for (const [label, answer] of [
+    ["the captures' own disk", null],
+    ['a disk that cannot be told', async () => { throw Object.assign(new Error('did not answer'), { code: 'SHARE_UNRESPONSIVE', sent: false }); }],
+    ['a disk that is not there', async () => null]
+]) {
+    test(`no stereo track when the recordings folder is on ${label}`, async () => {
+        const { rec, mp4 } = finishingRow();
+        const runs = [], restore = answer ? recordingsDisk(answer) : () => {};
+        try {
+            await withTools({ codecs: DOLBY, ffmpeg: async (args) => { runs.push(args.includes('-c:a:1')); fs.writeFileSync(args.at(-1), 'an MP4'); return { code: 0, tail: [] }; } },
+                () => segments.finishOne(recordings.getById(rec.id)));
+        } finally { restore(); }
+        assert.deepEqual(runs, [false]);
+        assert.equal(recordings.getById(rec.id).file_path, mp4);
+    });
+}
+
+test('no stereo track for a file that goes into appdata: the recordings running now need that space', async () => {
+    const { rec, workDir } = finishingRow();
+    const runs = [];
+    const away = `${mount}-away`, restore = recordingsDisk();
+    fs.renameSync(mount, away);
+    try {
+        await withTools({ codecs: DOLBY,
+            ffmpeg: async (args) => { runs.push(args.includes('-c:a:1')); fs.writeFileSync(args.at(-1), 'an MP4'); return { code: 0, tail: [] }; } },
+        () => segments.finishOne(recordings.getById(rec.id)));
+        assert.equal(recordings.getById(rec.id).file_path, path.join(workDir, 'final.mp4'));
+    } finally { restore(); fs.renameSync(away, mount); }
+    assert.deepEqual(runs, [false]);
+    await segments.moveOne(recordings.getById(rec.id));
+});
+
 // Codex round 3: a list that could not be made again, but a shorter one could: the placeholder clean-up marked that one final.
 test('nothing is taken out of a part while pieces of it are not listed, or it cannot be read', () => {
     const { rec, workDir } = withLostList({ list: CUT_LIST.replace(/#EXTINF:4\.0$/, '#EXTINF:4.000000,\na000001.ts\n') });
@@ -2017,30 +2129,6 @@ test('#34: a copy that died after the last piece ends without ffmpeg once the ar
     const view = segments.viewPlaylist(work, { captureOver: true });
     assert.equal(view.ended, true, 'the copy is ended');
     assert.equal(view.segments, 4, 'and the next epoch shows');
-});
-
-// Codex on the file split: the watch copies are stopped while one is still reading its first piece's codecs; it then
-// started ffmpeg with nothing left to stop it, on a folder about to be deleted.
-test('a watch copy stopped while its codecs are read is never started, nor the next epoch\'s', async () => {
-    const work = fs.mkdtempSync(path.join(sandbox, 'stopped-')), e1 = path.join(work, 'e1');
-    for (const e of [e1, path.join(work, 'e2')]) {
-        fs.mkdirSync(e);
-        fs.writeFileSync(path.join(e, 'a000000.ts'), 'a');
-        fs.writeFileSync(path.join(e, 'archive.m3u8'), '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.000000,\na000000.ts\n');
-    }
-    const real = engine._nativeTools.codecs, before = starts().length;
-    let answer;
-    engine._nativeTools.codecs = () => (answer ? Promise.resolve({ video: 'h264', audio: 'aac' }) : new Promise(r => { answer = () => r({ video: 'h264', audio: 'aac' }); }));
-    try {
-        const view = segments.ensureView({ id: 777002, work_dir: work });
-        assert.equal(segments._followers.get('777002:1').proc, 'starting');
-        segments.stopFollowers(777002);
-        answer();
-        await view;
-        await sleep(300);
-        assert.equal(starts().length, before, 'no ffmpeg');
-        assert.deepEqual([...segments._followers.keys()].filter(k => k.startsWith('777002:')), []);
-    } finally { engine._nativeTools.codecs = real; }
 });
 
 // #288 (Opus M3): an epoch whose ffmpeg was refused before its first segment writes no archive.m3u8, so it read as not

@@ -56,8 +56,6 @@ class RecordingsPage {
     }
 
     init() {
-        const form = document.getElementById('rule-add-form');
-        if (form) form.addEventListener('submit', (e) => { e.preventDefault(); this.addSportRule(); });
         this.draw();
     }
 

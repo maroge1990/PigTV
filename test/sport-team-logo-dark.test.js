@@ -6,7 +6,7 @@ const Database = require('better-sqlite3');
 const espnFixtures = require('../server/services/sportsFixturesEspn.mts');
 const espn = require('../server/services/sportsScoresEspn.mts');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
-const dashboard = require('../server/services/sportsDashboard.mts');
+const dashboard = require('../server/services/sportsDashboard.mts'), sportCards = require('../server/services/sportCards.mts');
 
 // #425 (1.19.0): Swansea's black crest was near invisible on a dark Sport card. ESPN's /teams answer gives each team
 // `logos` with a "dark" variant (drawn for dark backgrounds); a scoreboard gives only the default `logo`. The server now
@@ -58,7 +58,7 @@ test('a card side takes its league roster\'s dark badge by ESPN id; no roster, o
     const db = new Database(':memory:'); databases.push(db);
     const s = createStore(db);
     s.ingest([{ ...g, start: NOW - H }], NOW - 1000);
-    const card = options => dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [], ...options }).games.find(x => x.id === g.id);
+    const card = options => sportCards.buildDashboard(s, { now: NOW, userId: '1', events: [], ...options }).games.find(x => x.id === g.id);
     const before = card({});
     assert.ok(before, 'the game is on the dashboard');
     const idA = String(a.team.id), idB = String(b.team.id);
@@ -103,7 +103,7 @@ test('Codex R2 #425/#430: a card side under the misnamed roster entry\'s id and 
         const db = new Database(':memory:'); databases.push(db);
         const s = createStore(db);
         s.ingest([{ ...g, start: NOW - H, competitors: g.competitors.map((c, i) => i === 0 ? { ...c, name } : c) }], NOW - 1000);
-        return dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [], rosterOf }).games.find(x => x.id === g.id);
+        return sportCards.buildDashboard(s, { now: NOW, userId: '1', events: [], rosterOf }).games.find(x => x.id === g.id);
     };
     assert.equal(card('Sydney Swans').competitors[0].logo, null, 'the misnamed side: no Gold Coast crest');
     assert.equal(card('Gold Coast Suns').competitors[0].logo, SUNS_DARK, 'the same id under its own name keeps the dark badge');

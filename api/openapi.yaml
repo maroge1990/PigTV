@@ -2152,6 +2152,45 @@ paths:
         "503":
           description: Headers only (HEAD sends no body)
           x-pigtv-no-body: true
+  /api/recordings/{id}/stereo.mp4:
+    get:
+      operationId: getRecordingsStereoMp4
+      summary: A finished recording as MP4 with stereo AAC sound in place of its Dolby track, for browsers (the stereoUrl of playback?audio=1; 404 when it has none)
+      tags:
+        - Recordings
+      x-pigtv-clients:
+        - media
+      x-pigtv-caller: The web player's video element, at the stereoUrl of playback?audio=1
+      security:
+        - bearer: []
+        - tokenQuery: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The file (ranges supported)
+          content:
+            video/mp4:
+              schema: {}
+        "206":
+          description: A range
+          content:
+            video/mp4:
+              schema: {}
+        "401":
+          $ref: "#/components/responses/StreamUnauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
   /api/recordings/{id}/playback:
     get:
       operationId: getRecordingsPlayback
@@ -2174,6 +2213,13 @@ paths:
             enum:
               - "1"
           description: Answer 202 while preparing instead of waiting
+        - name: audio
+          in: query
+          schema:
+            type: string
+            enum:
+              - "1"
+          description: Add audioCodecs and stereoUrl, the sound of the file (the web app)
       responses:
         "200":
           description: OK
@@ -2194,6 +2240,8 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
         "500":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
   /api/recordings/{id}/position:
     get:
@@ -3610,8 +3658,6 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Error"
-        "409":
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
@@ -7063,6 +7109,14 @@ components:
           type:
             - integer
             - "null"
+        audioCodecs:
+          type: array
+          description: Only with audio=1, and only when it could be read. The codec of each sound track at url, in file order (ffprobe names, such as eac3, aac)
+          items:
+            type: string
+        stereoUrl:
+          type: string
+          description: Only with audio=1, and only when url has Dolby sound and the file also holds a stereo copy. The same recording with stereo AAC sound, for a player without Dolby
       required:
         - url
     RecordingPosition:
@@ -7128,6 +7182,11 @@ components:
           type:
             - boolean
             - "null"
+        noFixtures:
+          type:
+            - boolean
+            - "null"
+          description: "`sport` rules only (4.4.0): PigTV has no fixtures for it, so it records nothing"
         enabled:
           type:
             - boolean

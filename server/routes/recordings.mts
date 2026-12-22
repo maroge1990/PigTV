@@ -18,7 +18,7 @@ import * as sportsDashboard from '../services/sportsDashboard.mts';
 import * as sportFrontBanners from '../services/sportFrontBanners.mts';
 import type { Request, Response } from 'express';
 import type { RecordingRow, ScheduledRow } from '../db/recordingsDb.mts';
-import type { ScheduleGame } from '../services/recordingRules.mts';
+import type { ScheduleGame } from '../services/ruleShared.mts';
 
 /** What the errors this router answers carry (shareFs, recordingEngine and recordingThumbs set them). */
 type RouteError = Error & { code?: string; status?: number; scheduleId?: number; scheduleStatus?: string; busy?: boolean };
@@ -80,18 +80,23 @@ router.get('/:id/stream', async (req, res) => {
 // a complete, seekable file, unlike a live stream. Resolved via
 // /:id/playback below; served here directly too so a client that already
 // has the URL cached doesn't need a resolve round-trip on every play.
-router.get('/:id/media.mp4', async (req, res) => {
+// #514: stereo.mp4 is the same file for a browser, which cannot play Dolby: its hidden stereo copy in the Dolby track's
+// place. An address of its own, so no cache or range ever joins the two. /:id/playback?audio=1 says when there is one.
+router.get('/:id/media.mp4', (req, res) => sendMp4(req, res));
+router.get('/:id/stereo.mp4', (req, res) => sendMp4(req, res, { stereo: true }));
+
+async function sendMp4(req: Request, res: Response, { stereo = false } = {}): Promise<unknown> {
     thumbs.foreground(); // #378: a completion preview run gives way at once (never waited for)
     let rec: RecordingRow | null | undefined = null;
     try {
-        rec = recordingsDb.getById(parseInt(req.params.id));
+        rec = recordingsDb.getById(parseInt(String(req.params.id)));
         if (!rec) return res.status(404).json({ error: 'Recording not found' });
         if (rec.status !== 'completed') {
             return res.status(409).json({ error: 'Recording is not finished yet' });
         }
 
         const filePath = await recordingEngine.ensureNativePlayback(rec);
-        await serveWithRangeSupport(req, res, filePath, 'video/mp4', { movedAway: () => moved(rec!) });
+        await serveWithRangeSupport(req, res, filePath, 'video/mp4', { movedAway: () => moved(rec!), stereo });
     } catch (err) {
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
         if (changedWhileRead(err, res)) return;
@@ -99,9 +104,9 @@ router.get('/:id/media.mp4', async (req, res) => {
         // A file the share does not have is a 404, as for /stream and /download (not a server error).
         if ((err as Error).message === 'Recording file is missing' && !res.headersSent) return res.status(404).json({ error: (err as Error).message });
         console.error('[Recordings] Native media error:', (err as Error).message);
-        if (!res.headersSent) res.status(500).json({ error: (err as Error).message });
+        if (!res.headersSent) res.status(500).json({ error: stereo ? 'The stereo sound of this recording could not be read' : (err as Error).message });
     }
-});
+}
 
 // --- Watch from the start while recording (R3) -------------------------
 // A segmented recording in progress, as HLS: a one-variant master playlist (VIDEO-RANGE and
@@ -437,14 +442,23 @@ router.get('/:id/playback', async (req, res) => {
             await recordingEngine.ensureNativePlayback(rec);
         }
 
+        // #514: ?audio=1 (the web) adds the file's sound tracks and the address with stereo sound, if it has one. The answer without it, and its speed, are as they were.
+        const sound = req.query.audio === '1' ? await recordingEngine.playableSound(recordingsDb.getById(rec.id) || rec) : null;
+        if (sound === 'reading') { // never answered without it: the web would play a Dolby recording silently
+            res.set('Retry-After', '3');
+            return res.status(202).json({ status: 'preparing', retryAfterSec: 3 });
+        }
         res.json({
             url: `/api/recordings/${rec.id}/media.mp4`,
             container: 'mp4',
-            durationSec: rec.duration_sec || null
+            durationSec: rec.duration_sec || null,
+            ...(sound ? { audioCodecs: sound.codecs } : {}),
+            ...(sound?.stereo ? { stereoUrl: `/api/recordings/${rec.id}/stereo.mp4` } : {})
         });
         // #378: the scrubbing previews, made in the background so they are usually ready by the first scrub.
         thumbs.kick(rec);
     } catch (err) {
+        if (isUnresponsive(err) && req.query.audio === '1') return res.status(503).json({ error: NOT_RESPONDING });
         console.error('[Recordings] Playback resolve error:', (err as Error).message);
         res.status(500).json({ error: (err as Error).message });
     }

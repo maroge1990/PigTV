@@ -11,7 +11,7 @@ const PARTS = {
     'js/components/ChannelList.js': under('js/components/channels', 'Favourites ContextMenu LiveGames'),
     'js/components/EpgGuide.js': under('js/components/guide', 'Search Recording ProgrammeMenu'),
     'js/pages/RecordingsPage.js': under('js/pages/recordings', 'Recorded ComingUp Rules Undo Player'),
-    'js/pages/SportView.js': under('js/pages/sport', 'ChannelView CardView SkeletonView HomeView SportPageView FixtureView F1View CricketView EventsView PageView'),
+    'js/pages/SportView.js': under('js/pages/sport', 'ChannelView CardView SkeletonView HomeView SportPageView FixtureView F1View CricketView EventsView LeaguePageView'),
     'js/pages/SportsPage.js': under('js/pages/sport', 'LeaguePages Watch GameMenu RecordState RecordWindow'),
     'js/pages/Settings.js': under('js/pages/settings', 'Player Transcoding Hardware Lineup EpgMatching SportPreview Recording Appearance Devices Users ImportExclusions'),
     'css/main.css': 'live guide settings controls content states responsive admin live-controls recordings providers last'.split(' ').map(n => `css/${n}.css`)

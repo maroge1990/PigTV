@@ -6,7 +6,7 @@ const os = require('node:os');
 const Database = require('better-sqlite3');
 const espn = require('../server/services/sportsScoresEspn.mts');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
-const dashboard = require('../server/services/sportsDashboard.mts');
+const dashboard = require('../server/services/sportsDashboard.mts'), sportCards = require('../server/services/sportCards.mts'), gameJoin = require('../server/services/gameJoin.mts');
 const evidence = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/sports-feed-evidence.json')));
 const sample = label => evidence.samples.find(s => s.label === label);
 const H = 3600000, NOW = Date.parse('2026-10-29T01:00Z');
@@ -123,46 +123,46 @@ const airing = (extra={}) => ({id:'event1',league:'NFL',title:'Chiefs v Bills',k
 
 test('broadcast matching needs both teams, the right time, and a unique game; replays never match', () => {
     const games=[game()];
-    assert.equal(dashboard.matchBroadcasts(games,[airing()]).get(games[0].id).length,1);
-    assert.equal(dashboard.matchBroadcasts(games,[airing({title:'Bills v Chiefs'})]).get(games[0].id).length,1);
+    assert.equal(gameJoin.matchBroadcasts(games,[airing()]).get(games[0].id).length,1);
+    assert.equal(gameJoin.matchBroadcasts(games,[airing({title:'Bills v Chiefs'})]).get(games[0].id).length,1);
     for (const a of [airing({title:'Chiefs v Cowboys'}),airing({kind:'replay'}),airing({start:NOW+6*H,end:NOW+9*H}),airing({title:'Kansas v Buffalo'})])
-        assert.equal(dashboard.matchBroadcasts(games,[a]).get(games[0].id).length,0);
+        assert.equal(gameJoin.matchBroadcasts(games,[a]).get(games[0].id).length,0);
     const second=game({id:'espn:football/nfl:2',start:NOW-H+60000});
-    const matches=dashboard.matchBroadcasts([...games,second],[airing()]);
+    const matches=gameJoin.matchBroadcasts([...games,second],[airing()]);
     assert.equal(matches.get(games[0].id).length,0,'ambiguous doubleheader must not auto-tune');
 });
 
 test('today respects Melbourne midnight and DST; sport views retain a rolling 72 hours', () => {
-    assert.equal(dashboard.localDay(Date.parse('2026-10-28T23:00Z'),'Australia/Melbourne'),'2026-10-29');
-    assert.notEqual(dashboard.localDay(Date.parse('2026-10-03T13:30Z'),'Australia/Melbourne'),dashboard.localDay(Date.parse('2026-10-03T14:30Z'),'Australia/Melbourne'));
+    assert.equal(sportCards.localDay(Date.parse('2026-10-28T23:00Z'),'Australia/Melbourne'),'2026-10-29');
+    assert.notEqual(sportCards.localDay(Date.parse('2026-10-03T13:30Z'),'Australia/Melbourne'),sportCards.localDay(Date.parse('2026-10-03T14:30Z'),'Australia/Melbourne'));
     const s=store(); const future=game({id:'future',start:NOW+71*H,snapshot:{state:'scheduled',progress:{},scores:null,situation:null}});s.ingest([future],NOW);
-    assert.equal(dashboard.buildDashboard(s,{now:NOW,league:'NFL',timezone:'Australia/Melbourne',userId:'1',events:[]}).games.length,1);
-    assert.equal(dashboard.buildDashboard(s,{now:NOW,timezone:'Australia/Melbourne',userId:'1',events:[]}).games.length,0);
+    assert.equal(sportCards.buildDashboard(s,{now:NOW,league:'NFL',timezone:'Australia/Melbourne',userId:'1',events:[]}).games.length,1);
+    assert.equal(sportCards.buildDashboard(s,{now:NOW,timezone:'Australia/Melbourne',userId:'1',events:[]}).games.length,0);
 });
 
 test('spoiler projection removes all result fields, does not leak current final status, and keeps progress/actions', () => {
     const s=store();s.ingest([game()],NOW);s.updatePreferences('1',{avoidSpoilers:true,revision:0});
     const args={now:NOW+90000,userId:'1',timezone:'Australia/Melbourne',events:[airing()]};
-    const r=dashboard.buildDashboard(s,args);const card=r.games[0];
+    const r=sportCards.buildDashboard(s,args);const card=r.games[0];
     assert.equal(card.status,'live');assert.equal(card.progress.clock,'5:00');
     assert.equal(card.scores,undefined);assert.equal(card.situation,undefined);
     assert.equal(card.channels[0].stableId,'301');
     assert.ok(!JSON.stringify(card).includes('\"17\"'));
     assert.equal(card.aliases,undefined);
-    assert.deepEqual(dashboard.buildDashboard(s,{...args,userId:'2'}).games[0].scores,['17','14']);
+    assert.deepEqual(sportCards.buildDashboard(s,{...args,userId:'2'}).games[0].scores,['17','14']);
     s.ingest([game({snapshot:{state:'finished',progress:{period:4},scores:['24','21'],situation:null}})],NOW+100000);
-    const delayed=dashboard.buildDashboard(s,{...args,now:NOW+110000}).games[0];
+    const delayed=sportCards.buildDashboard(s,{...args,now:NOW+110000}).games[0];
     assert.equal(delayed.status,'live');assert.equal(delayed.channels.length,1,'undelayed completion must not change the delayed card eligibility');
 });
 
 test('unmatched and stale games remain visible; stale data loses clock/score, old finals disappear', () => {
     const s=store();s.ingest([game()],NOW);
     const args={now:NOW+90000,userId:'1',timezone:'Australia/Melbourne',events:[]};
-    let card=dashboard.buildDashboard(s,args).games[0];assert.equal(card.availability,'unmatched');assert.equal(card.status,'live');
-    card=dashboard.buildDashboard(s,{...args,now:NOW+90*1000+121000}).games[0];
+    let card=sportCards.buildDashboard(s,args).games[0];assert.equal(card.availability,'unmatched');assert.equal(card.status,'live');
+    card=sportCards.buildDashboard(s,{...args,now:NOW+90*1000+121000}).games[0];
     assert.equal(card.freshness,'stale');assert.equal(card.scores,undefined);assert.deepEqual(card.progress,{});
     s.ingest([game({snapshot:{state:'finished',progress:{},scores:['20','14'],situation:null}})],NOW+300000);
-    assert.equal(dashboard.buildDashboard(s,{...args,now:NOW+300000+90000+H}).games.length,0);
+    assert.equal(sportCards.buildDashboard(s,{...args,now:NOW+300000+90000+H}).games.length,0);
 });
 
 test('collector is opt-in, uses single UTC days, deduplicates overlapping refreshes and discovers future cricket series', async () => {
@@ -207,7 +207,7 @@ test('#212: an International cricket group\'s cards are only its own class\'s; m
     };
     const c=dashboard.createCollector({store:s,fetchJson,leagues:()=>new Set(['Cricket']),clock:()=>NOW,enabled:()=>true});
     await c.refresh();c.stop();
-    const shown=dashboard.buildDashboard(s,{now:NOW,userId:'1',timezone:'UTC',leagues:new Set(['Cricket']),events:[]}).games;
+    const shown=sportCards.buildDashboard(s,{now:NOW,userId:'1',timezone:'UTC',leagues:new Set(['Cricket']),events:[]}).games;
     assert.deepEqual(shown.map(g=>g.id),['espn:cricket/24203:1525661'],'only the men\'s international on the Cricket rail');
     assert.deepEqual(s.catalog().filter(g=>g.league==='Cricket').map(g=>g.id),['espn:cricket/24203:1525661'],'the misfiled cards are forgotten');
     // Following the women's too, their tour is theirs.
@@ -228,7 +228,7 @@ test('#212: a stored International group card from a fixed league\'s series (WBB
     s.ingest([card('21284','1543952','Hobart Hurricanes Women','Melbourne Renegades Women',NOW+7*H),
         card('8043','1544872','Queensland','Victoria',NOW-12*H),card('24469','1539437','New Zealand','India',NOW+H)],NOW-3*24*H);
     const args={now:NOW,userId:'1',timezone:'UTC',leagues:new Set(['Cricket']),events:[]};
-    assert.deepEqual(dashboard.buildDashboard(s,args).games.map(g=>g.id),['espn:cricket/24469:1539437'],'only the men\'s international is shown');
+    assert.deepEqual(sportCards.buildDashboard(s,args).games.map(g=>g.id),['espn:cricket/24469:1539437'],'only the men\'s international is shown');
     const fetchJson=async url=>url.includes('scorepanel') ? {scores:[{leagues:[{id:'24469'}],events:[{competitions:[{class:{internationalClassId:'2'}}]}]}]} : {events:[]};
     const c=dashboard.createCollector({store:s,fetchJson,leagues:()=>new Set(['Cricket']),clock:()=>NOW,enabled:()=>true});
     await c.refresh();c.stop();
@@ -282,7 +282,7 @@ test('#230: a live Other cricket match keeps its day\'s list polled every 30 s, 
     assert.ok(panels > before, 'the day\'s list read again within a minute');
     assert.ok(s.latest(id).observedAt > first, 'a newer observation');
     time += 200000; await c.refresh();
-    const card = dashboard.buildDashboard(s, { now: time, userId: '1', timezone: 'UTC', leagues: new Set(['Other cricket']), events: [] }).games.find(g => g.id === id);
+    const card = sportCards.buildDashboard(s, { now: time, userId: '1', timezone: 'UTC', leagues: new Set(['Other cricket']), events: [] }).games.find(g => g.id === id);
     assert.equal(card.freshness, 'fresh', 'still fresh four minutes on');
     c.stop();
 });
@@ -307,7 +307,7 @@ test('#235: cricket scores with overs, a target or a side yet to bat are kept; o
 test('#235: a final from today is fresh, with its result, however long ago it was last read', () => {
     const s = store();
     s.ingest([game({ start: NOW - 50 * 60000, snapshot: { state: 'finished', progress: {}, scores: ['24', '21'], situation: null } })], NOW - 20 * 60000);
-    const card = dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'UTC', events: [], keepFinishedToday: true }).games[0];
+    const card = sportCards.buildDashboard(s, { now: NOW, userId: '1', timezone: 'UTC', events: [], keepFinishedToday: true }).games[0];
     assert.equal(card.status, 'finished');
     assert.deepEqual(card.scores, ['24', '21']);
     assert.equal(card.freshness, 'fresh', 'clients draw the result');
@@ -328,7 +328,7 @@ test('cached future payloads never become new score observations, and malformed 
 
 test('future scheduled cards keep their scheduled label between the slower catalog polls', () => {
     const s=store();s.ingest([game({start:NOW+24*H,snapshot:{state:'scheduled',progress:{},scores:null,situation:null}})],NOW);
-    const r=dashboard.buildDashboard(s,{now:NOW+10*60000,userId:'1',league:'NFL',events:[]});
+    const r=sportCards.buildDashboard(s,{now:NOW+10*60000,userId:'1',league:'NFL',events:[]});
     assert.equal(r.games[0].status,'scheduled');assert.equal(r.games[0].scores,undefined);
 });
 
@@ -337,15 +337,15 @@ test('pruning retains last-known completion so old broadcasts cannot become play
     s.ingest([game({snapshot:{state:'finished',progress:{},scores:['20','14'],situation:null}})],NOW+1000);
     s.prune(NOW+H);
     assert.equal(s.latest(game().id).data.state,'finished');
-    assert.equal(dashboard.buildDashboard(s,{now:NOW+H,userId:'1',events:[airing({end:NOW+3*H})]}).games[0]?.canWatch || false,false);
+    assert.equal(sportCards.buildDashboard(s,{now:NOW+H,userId:'1',events:[airing({end:NOW+3*H})]}).games[0]?.canWatch || false,false);
 });
 
 test('unfollowed leagues and non-followed teams disappear without clearing the shared score catalog', () => {
     const s=store();s.ingest([game()],NOW);
     const args={now:NOW+90000,userId:'1',events:[]};
-    assert.equal(dashboard.buildDashboard(s,{...args,leagues:new Set(['NBA'])}).games.length,0);
-    assert.equal(dashboard.buildDashboard(s,{...args,follow:['NFL: Dallas Cowboys']}).games.length,0);
-    assert.equal(dashboard.buildDashboard(s,{...args,follow:['NFL: Kansas City Chiefs']}).games.length,1);
+    assert.equal(sportCards.buildDashboard(s,{...args,leagues:new Set(['NBA'])}).games.length,0);
+    assert.equal(sportCards.buildDashboard(s,{...args,follow:['NFL: Dallas Cowboys']}).games.length,0);
+    assert.equal(sportCards.buildDashboard(s,{...args,follow:['NFL: Kansas City Chiefs']}).games.length,1);
 });
 
 test('collector checks the previous UTC day for games still in progress across midnight', async () => {
@@ -359,10 +359,10 @@ test('F1 broadcast matching requires the right GP and the exact session, includi
     const games=parse('F1-final','F1','racing/f1');
     const practice=games[0],race=games[4];
     const event=airing({league:'F1',title:'United States GP · Practice 1',start:practice.start,end:practice.start+H});
-    assert.equal(dashboard.matchBroadcasts(games,[event]).get(practice.id).length,1);
-    assert.equal(dashboard.matchBroadcasts(games,[{...event,title:'United States GP · Qualifying'}]).get(practice.id).length,0);
-    assert.equal(dashboard.matchBroadcasts(games,[{...event,title:'Mexico GP · Practice 1'}]).get(practice.id).length,0);
-    assert.equal(dashboard.matchBroadcasts(games,[airing({league:'F1',title:'United States Grand Prix',start:race.start,end:race.start+3*H})]).get(race.id).length,1);
+    assert.equal(gameJoin.matchBroadcasts(games,[event]).get(practice.id).length,1);
+    assert.equal(gameJoin.matchBroadcasts(games,[{...event,title:'United States GP · Qualifying'}]).get(practice.id).length,0);
+    assert.equal(gameJoin.matchBroadcasts(games,[{...event,title:'Mexico GP · Practice 1'}]).get(practice.id).length,0);
+    assert.equal(gameJoin.matchBroadcasts(games,[airing({league:'F1',title:'United States Grand Prix',start:race.start,end:race.start+3*H})]).get(race.id).length,1);
 });
 
 test('a source outage cannot refresh old scores, and a stopped collector cannot publish in-flight data', async () => {
@@ -402,7 +402,7 @@ test('MLB preserves top/bottom inning as spoiler-safe progress and cricket never
     const [cricket]=parse('Cricket-international','Cricket','cricket/24203');
     assert.equal(cricket.format,'test');
     const e=airing({league:'Cricket',title:'South Africa v Australia · T20',start:cricket.start,end:cricket.start+4*H});
-    assert.equal(dashboard.matchBroadcasts([cricket],[e]).get(cricket.id).length,0);
+    assert.equal(gameJoin.matchBroadcasts([cricket],[e]).get(cricket.id).length,0);
 });
 
 test('location-only roster aliases cannot authorize a broadcast match', () => {
@@ -416,7 +416,7 @@ test('location-only roster aliases cannot authorize a broadcast match', () => {
 test('upcoming matched games retain channel choices and event references without becoming watchable', () => {
     const s=store();const future=game({start:NOW+2*H,snapshot:{state:'scheduled',progress:{},scores:null,situation:null}});s.ingest([future],NOW);
     const e=airing({start:NOW+2*H,end:NOW+5*H,live:false});
-    const card=dashboard.buildDashboard(s,{now:NOW+90000,userId:'1',events:[e]}).games[0];
+    const card=sportCards.buildDashboard(s,{now:NOW+90000,userId:'1',events:[e]}).games[0];
     assert.equal(card.channels[0]?.stableId,'301');assert.equal(card.canWatch,false);
     assert.equal(card.broadcastStatus,'scheduled');assert.equal(card.events[0].id,e.id);
 });
@@ -426,7 +426,7 @@ test('a partially malformed status cannot replace known completion and revive an
     s.ingest([game({snapshot:{state:'finished',progress:{},scores:['24','21'],situation:null}})],NOW+1000);
     s.ingest([game({snapshot:{state:'unknown',progress:{},scores:null,situation:null}})],NOW+2000);
     assert.equal(s.latest(game().id).data.state,'finished');
-    assert.equal(dashboard.buildDashboard(s,{now:NOW+100000,userId:'1',events:[airing()]}).games[0].canWatch,false);
+    assert.equal(sportCards.buildDashboard(s,{now:NOW+100000,userId:'1',events:[airing()]}).games[0].canWatch,false);
 });
 
 // #218: a weekly league with nothing within the 72-hour window shows its next round, asked ahead once every 6 hours.
@@ -485,11 +485,11 @@ test('#218: the front page\'s options show a league\'s next round past 72 hours 
     s.ingest([game({ id: 'espn:football/nfl:501', start: NOW + 5 * D, snapshot: sched }), game({ id: 'espn:football/nfl:502', start: NOW + 6 * D, snapshot: sched }),
         game({ id: 'espn:football/nfl:503', start: NOW + 10 * D, snapshot: sched })], NOW - 1000);
     const opts = { now: NOW, userId: '1', events: [], leagues: new Set(['NFL']), keepFinishedToday: true, channelTimes: true, upcomingHours: 72, guideCards: false };
-    const r = dashboard.buildDashboard(s, opts);
+    const r = sportCards.buildDashboard(s, opts);
     assert.deepEqual(r.games.map(g => [g.id, g.nextRound, g.channels]), [['espn:football/nfl:501', true, []], ['espn:football/nfl:502', true, []]]);
-    assert.equal(dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.length, 0, 'the legacy dashboard is unchanged');
+    assert.equal(sportCards.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.length, 0, 'the legacy dashboard is unchanged');
     s.ingest([game({ id: 'espn:football/nfl:500', start: NOW + 2 * D, snapshot: sched })], NOW - 1000);
-    assert.deepEqual(dashboard.buildDashboard(s, opts).games.map(g => [g.id, g.nextRound]), [['espn:football/nfl:500', undefined]],
+    assert.deepEqual(sportCards.buildDashboard(s, opts).games.map(g => [g.id, g.nextRound]), [['espn:football/nfl:500', undefined]],
         'a game within 72 hours: no next round');
 });
 
@@ -544,7 +544,7 @@ test('#223: a team whose next game is past the window is asked again after 6 hou
     time = NOW + 6 * H + 60000; await c.refresh();
     assert.equal(calls.filter(u => u.includes('/teams/22/schedule')).length, 2, 'asked again after 6 hours');
     assert.deepEqual(s.catalog().map(g => g.id).sort(), ['espn:football/nfl:701', 'espn:football/nfl:704'], 'the unlisted game is forgotten');
-    const r = dashboard.buildDashboard(s, { now: time, userId: '1', events: [], leagues: new Set(['NFL']), keepFinishedToday: true, channelTimes: true,
+    const r = sportCards.buildDashboard(s, { now: time, userId: '1', events: [], leagues: new Set(['NFL']), keepFinishedToday: true, channelTimes: true,
         upcomingHours: 72, guideCards: false, teams: { NFL: ['Arizona Cardinals'] } });
     assert.deepEqual(r.games.filter(g => g.nextRound).map(g => g.id), ['espn:football/nfl:704']);
     c.stop();
@@ -558,10 +558,10 @@ test('#223: the front page shows a followed team\'s next game past 72 hours (nex
         g('703', NOW + 25 * D, 'Arizona Cardinals', 'Green Bay Packers'), g('704', NOW + 9 * D, 'Chicago Bears', 'Detroit Lions')], NOW - 1000);
     const opts = teams => ({ now: NOW, userId: '1', events: [], leagues: new Set(['NFL']), keepFinishedToday: true, channelTimes: true,
         upcomingHours: 72, guideCards: false, teams });
-    assert.deepEqual(dashboard.buildDashboard(s, opts({ NFL: ['Arizona Cardinals'] })).games.map(x => [x.id, x.nextRound]),
+    assert.deepEqual(sportCards.buildDashboard(s, opts({ NFL: ['Arizona Cardinals'] })).games.map(x => [x.id, x.nextRound]),
         [['espn:football/nfl:701', undefined], ['espn:football/nfl:702', true]], 'its next game only, not the one after; no other team\'s');
-    assert.deepEqual(dashboard.buildDashboard(s, opts(null)).games.map(x => x.id), ['espn:football/nfl:701'], 'nobody follows it: unchanged');
-    assert.deepEqual(dashboard.buildDashboard(s, opts({ NFL: ['Green Bay Packers'] })).games.map(x => [x.id, x.nextRound]),
+    assert.deepEqual(sportCards.buildDashboard(s, opts(null)).games.map(x => x.id), ['espn:football/nfl:701'], 'nobody follows it: unchanged');
+    assert.deepEqual(sportCards.buildDashboard(s, opts({ NFL: ['Green Bay Packers'] })).games.map(x => [x.id, x.nextRound]),
         [['espn:football/nfl:701', undefined]], 'a team playing inside the window: nothing more');
 });
 
@@ -575,7 +575,7 @@ test('#334: competitors carry ESPN\'s abbreviation from the feed to the card, an
     assert.equal(g.competitors[0].abbreviation, 'ARI');
     const s = store();
     s.ingest([{ ...g, start: NOW - H }], NOW - 1000);
-    const card = dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.find(x => x.id === g.id);
+    const card = sportCards.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.find(x => x.id === g.id);
     assert.ok(card, 'the game is on the dashboard');
     assert.equal(card.competitors[0].abbreviation, 'ARI');
     assert.ok(!('abbreviation' in card.competitors[1]), 'a code that is not a team code is left out');
@@ -596,7 +596,7 @@ test('L5: competitors carry ESPN\'s shortDisplayName as shortName from the feed 
     assert.ok(!('shortName' in g.competitors[1]), 'absent in the catalogue when ESPN gives none');
     const s = store();
     s.ingest([{ ...g, start: NOW - H }], NOW - 1000);
-    const card = dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.find(x => x.id === g.id);
+    const card = sportCards.buildDashboard(s, { now: NOW, userId: '1', events: [] }).games.find(x => x.id === g.id);
     assert.ok(card, 'the game is on the dashboard');
     assert.equal(card.competitors[0].shortName, 'Cardinals');
     assert.ok(!('shortName' in card.competitors[1]), 'no key on the card when ESPN gives none');
@@ -628,7 +628,7 @@ test('O4: a card carries ESPN\'s venue and each side\'s ESPN record; no record w
 
     const s = store();
     s.ingest([{ ...g, start: NOW + H }], NOW - 3 * H);
-    const cardFor = (opts = {}) => dashboard.buildDashboard(s, { now: NOW, userId: '1', events: [], league: 'NFL', ...opts }).games.find(x => x.id === g.id);
+    const cardFor = (opts = {}) => sportCards.buildDashboard(s, { now: NOW, userId: '1', events: [], league: 'NFL', ...opts }).games.find(x => x.id === g.id);
     const shown = cardFor();
     assert.deepEqual(shown.venue, { name: 'Lambeau Field', city: 'Green Bay' });
     assert.deepEqual(shown.competitors.map(x => x.record), ['7-6', '3-3']);
@@ -667,7 +667,7 @@ test('O4: a team whose final is still under the score delay has no record on its
     s.ingest([final({ state: 'live', progress: { period: 4 }, scores: ['20', '17'], situation: null })], NOW - 100000);
     s.ingest([next], NOW - 90000);
     s.ingest([final({ state: 'finished', progress: {}, scores: ['27', '17'], situation: null })], NOW - 30000); // inside the 90 s delay
-    const records = (now) => dashboard.buildDashboard(s, { now, userId: '1', events: [], league: 'NFL' }).games
+    const records = (now) => sportCards.buildDashboard(s, { now, userId: '1', events: [], league: 'NFL' }).games
         .find(x => x.id === next.id).competitors.map(x => x.record);
     assert.deepEqual(records(NOW), [undefined, '6-7'], 'the Packers\' final is held: their record too; the Bears\' shows');
     assert.deepEqual(records(NOW + 5 * 60000), ['9-4', '6-7'], 'the final released: shown');
@@ -688,7 +688,7 @@ test('O4: a final whose first observation is already final, still under the dela
         session: null, circuit: null, competitors: [packers, lions],
         snapshot: { state: 'finished', progress: {}, scores: ['27', '17'], situation: null } }], NOW - 30000); // first seen final, inside the 90 s delay
     assert.equal(s.catalog().find(g => g.id === 'espn:football/nfl:811').finishedAt, null, 'the store has no finishedAt for it');
-    const records = (now) => dashboard.buildDashboard(s, { now, userId: '1', events: [], league: 'NFL' }).games
+    const records = (now) => sportCards.buildDashboard(s, { now, userId: '1', events: [], league: 'NFL' }).games
         .find(x => x.id === next.id).competitors.map(x => x.record);
     assert.deepEqual(records(NOW), [undefined, '6-7']);
     assert.deepEqual(records(NOW + 5 * 60000), ['9-4', '6-7'], 'released: shown');
@@ -700,12 +700,12 @@ test('#235: just after local midnight, a final from last evening keeps its resul
     const s = store(), now = Date.parse('2026-11-17T00:45+11:00'); // 13:45 UTC 16 Nov
     s.ingest([game({ start: now - 4 * H, snapshot: { state: 'live', progress: {}, scores: ['7', '3'], situation: null } })], now - 3 * H);
     s.ingest([game({ start: now - 4 * H, snapshot: { state: 'finished', progress: {}, scores: ['24', '17'], situation: null } })], now - 20 * 60000);
-    const card = dashboard.buildDashboard(s, { now, userId: '1', timezone: 'Australia/Melbourne', events: [], keepFinishedToday: true }).games[0];
+    const card = sportCards.buildDashboard(s, { now, userId: '1', timezone: 'Australia/Melbourne', events: [], keepFinishedToday: true }).games[0];
     assert.equal(card?.status, 'finished');
     assert.deepEqual(card.scores, ['24', '17']);
     assert.equal(card.freshness, 'fresh');
     // Once no longer recent, yesterday's final leaves the front page, as before.
-    assert.equal(dashboard.buildDashboard(s, { now: now + 2 * H, userId: '1', timezone: 'Australia/Melbourne', events: [], keepFinishedToday: true }).games.length, 0);
+    assert.equal(sportCards.buildDashboard(s, { now: now + 2 * H, userId: '1', timezone: 'Australia/Melbourne', events: [], keepFinishedToday: true }).games.length, 0);
 });
 
 // #343: a final shown on a league page or /dashboard (no keepFinishedToday) kept its score only while its last reading was
@@ -716,11 +716,11 @@ test('#343: a listed final keeps its score on a league page whatever the age of 
     s.ingest([game({ start: NOW - 3 * H, snapshot: { state: 'live', progress: {}, scores: ['7', '3'], situation: null } })], NOW - 2 * H);
     s.ingest([game({ start: NOW - 3 * H, snapshot: { state: 'finished', progress: {}, scores: ['24', '21'], situation: null } })], NOW - 20 * 60000);
     for (const opts of [{ league: 'NFL' }, {}]) {
-        const card = dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'UTC', events: [], ...opts }).games[0];
+        const card = sportCards.buildDashboard(s, { now: NOW, userId: '1', timezone: 'UTC', events: [], ...opts }).games[0];
         assert.equal(card.status, 'finished', JSON.stringify(opts));
         assert.deepEqual(card.scores, ['24', '21'], JSON.stringify(opts));
         assert.equal(card.freshness, 'fresh', 'clients draw the result');
     }
-    const hidden = dashboard.buildDashboard(s, { now: NOW, userId: '1', timezone: 'UTC', events: [], league: 'NFL', spoilerFree: true }).games[0];
+    const hidden = sportCards.buildDashboard(s, { now: NOW, userId: '1', timezone: 'UTC', events: [], league: 'NFL', spoilerFree: true }).games[0];
     assert.equal(hidden.scores, undefined, 'spoiler-free still hides it');
 });

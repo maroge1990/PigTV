@@ -26,7 +26,7 @@ F1 = Formula 1 = Formula One = FIA F1; AFLW = "Women's AFL" = "AFL Women's", apa
 followed keywords are the leagues accounts follow (D-42), each a canonical league, so the event list's reading
 (`classify`) follows leagues only (#291); a team ("NFL: Arizona Cardinals": its full name, or a shorter one inside its
 league) or any other keyword (whole words) is a sport recording rule's match (`compileFollow` + `followedKeyword` over
-C-I's events, `recordingRules.sportCandidates`). Cricket format prefixes (`Test`, `ODI`, `T20`, `T20I`, optionally `W`, `Mini` or
+C-I's events, `ruleCandidates.sportCandidates`). Cricket format prefixes (`Test`, `ODI`, `T20`, `T20I`, optionally `W`, `Mini` or
 `Classic`) followed by a colon and a match-up also name Cricket; so does a match-up on a channel containing "Cricket".
 The Cricket follow still applies; bare "test" is not a keyword. Test day/session and G1–G5 suffixes are stripped before
 reading the teams. **Kinds (0150, `sportsClassify.mts`, pure):** each programme is `placeholder` ("no event", "coming
@@ -81,7 +81,8 @@ beats a nearer loose match, 0334): live when the airing starts at/near the fixtu
 worded with the real kickoff (`ESPN: the game started Sat 1:30 pm; this airing is 19 h later`); not matched, but both teams
 are known to the league and no such fixture exists: replay (`ESPN has no such game at this time`), unless the guide flags
 the airing live (an absence never outweighs an explicit flag, 0333); anything else (unknown
-teams, league not covered, no fixture data, ESPN down) falls through to (a)-(d) unchanged. A multi-day cricket Test (league
+teams, league not covered, no fixture data, ESPN down) falls through to (a)-(d); there an unflagged airing 20 h or more after the last is the next day of play in cricket that
+runs over days (International, Sheffield Shield; no one-day format in the title), so "Cricket: Surrey v Essex" is an event every day (#533). A multi-day cricket Test (league
 `Cricket` only - IPL/BBL are always a single day) is live on day one and later days when an airing overlaps the daily
 playing window: inferred first ball minus 30 minutes' pre-play grace until 8 hours after first ball (0296). A guide live
 flag during the fixture span also qualifies. Lunch, tea and delayed-start blocks stay live; wholly overnight blocks
@@ -289,6 +290,34 @@ establish an accurate live countdown. No new live-timing service is needed for t
 **Readiness:** sufficient evidence to scope an initial feature-gated server data build, with sport/field-level unavailable
 states; no claim of production readiness. **Mark has now authorized build; 0309 implements the server foundation only.**
 
+### Whole seasons (`seasonStore.mts`, #458)
+
+The collector also reads every game still to come of each ESPN competition in use: one answer a pass, each about once a day
+(`sport_season_reads`), by calendar year (NBA, MLB and NHL by month: a year passes ESPN's 1,000 events). Not in it:
+competitions with their own feed, tennis, golf, UFC, IndyCar and NASCAR; an international cricket series joins once the
+daily series list names it (about three days before it starts).
+
+**The official games (`officialGames.mts`)** are one table, `sport_games`, a row per ESPN id, written by the collector's
+answers and the season's through `take()` alone. Everything that decides about a game reads it: recording rules, the
+recorder's start, Search, the Guide's live marks and which listing is a replay (pages and cards read the collector's catalogue, which keeps scores).
+- A row has three facts, each with the number of the request it came from (`sport_counters`, not the clock): the start and
+  whether it is settled, the state, the sides. A fact changes only by a higher number, so it does not matter which answer
+  comes or is looked at first. What an answer cannot say (no date, a state not readable) leaves the row's own.
+- A game played or over is "scheduled" again only with a new date. A game is its ESPN id: two ids are never merged.
+- A time not settled moves and cancels nothing, and is not booked from: a match of two known sides within 72 hours only takes a
+  listing that names both, once the other games have theirs. Not settled: ESPN's own flag, a side "TBD"/"TBC", a race or fight night at midnight US Eastern (ESPN's "no hour yet": `sportIndividual.noHour`), or a whole round on one day at three times
+  or fewer (AFL's unscheduled rounds, which ESPN does not flag; only a season's answer shows it), or a new date over 72 hours
+  ahead that only the collector gave (the season's next answer settles it).
+- A game an answer or a team's schedule leaves out stays as it was: rows go by age, 8 days after the end (at most 30 after the start: a Grand Slam runs over two weeks). So the table says which games there are,
+  never that there is no other: whether a listing without a game may be dropped from Search is asked per listing of the collector's
+  window alone (`sportsFixtures.covered`). A recording rule never books one, whatever has been read.
+- `take()` is where a change is seen: one in the next 8 days is told to the recording rules once written and gives the event
+  list another key (`revision`).
+- An upgrade fills it from the catalogue, as the oldest word. A catalogue row this build did not write (`sport_cards`: an
+  older one ran since a rollback) counts as the newest, though never of whether a start is settled.
+
+`fixtureWatch.mts` sends a notice when a league a recording rule needs has not been read for 24 hours, a critical one at 72 hours, and one when it is.
+
 ## Live now dashboard (C-O)
 
 Retired in 1161: the opt-in route (`GET /api/sports/dashboard`) is gone and `sportsDashboard` is always false. The
@@ -339,8 +368,11 @@ per-account revision settings and revalidated actions. Required Apple gates/revi
    the NFL page passes every team it knows, so a title naming a team on a bye joins no game; Cricket passes each
    match's own league, so a women's match never takes the men's programme, and keeps only the airings of the day it shows (the join takes a Test's every day). F1 has no two sides, so its page
    matches by session name and airing time, and refuses a title naming another Grand Prix's place (`sportsClassify.f1OtherPlace`: a place list and the season's
-   calendar). The pages' guide joins (`sportsDashboard.matchForPages`: front, C-I overrun, the sport pages) add cricket
-   sides' nicknames and drop a title's closing "Day 5"; a recording rule's join does neither.
+   calendar). The pages' guide joins (`gameJoin.matchForPages`: front, C-I overrun, the sport pages) add cricket
+   sides' nicknames and drop a title's closing "Day 5"; a team's or one game's recording rule does neither.
+   "Record every game", Search and the Guide's live marks must not lose a game to its wording, so there a game that join
+   leaves without a listing takes a likely one (`fixtureListings.mts`, whose header has the cases): both sides within 8
+   hours, one side on air at the start with the other in words no team is known by, or no sides named (with several games then it is taken as a listing, linked to none). It works in slices, once for all rules of a pass.
 3. Allow one game to join many broadcasts and one long cricket broadcast to cover appropriate daily sessions;
    deduplicate guide-backed and catalog-backed cards without merging unrelated doubleheaders/legs/sessions. Changes
    to guide matching must preserve existing classification tests and future league/team view behavior.
@@ -556,5 +588,5 @@ one is over, the next, from the scoreboard's calendar; everywhere else (soccer, 
 hockey, Super Rugby) games are grouped by the server's local day. ESPN's date ranges (`dates=A-B`) answer HTTP 400, so a
 day league asks for each US-Eastern scoreboard day overlapping local yesterday, today and tomorrow (three or four
 requests from Melbourne, the default scoreboard's day reused). Standings are fetched at most hourly. Channels come from
-the dashboard's join (`sportsDashboard.matchBroadcasts`, with `sportsScoresEspn.teamAliases`), so an airing that fits
+the dashboard's join (`gameJoin.matchBroadcasts`, with `sportsScoresEspn.teamAliases`), so an airing that fits
 two games joins neither. UEFA merges the Champions and Europa League paths, tagging each game's `competition`.

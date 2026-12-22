@@ -37,6 +37,7 @@ const { spawn, execFileSync, spawnSync } = require('node:child_process');
 const { startServer, stopServer, freePort } = require('../test/helpers/server');
 
 const REPO = path.join(__dirname, '..');
+const REPLAY_START = Date.now(); // both sides' games are placed from here (workflow-replay-net.js)
 const SETTLE_MS = 15000;
 const TIME_MS = 3000; // both sides do the same thing at the same moment (measured: 25 ms apart)
 const BIG = 20000; // a table with more rows is compared after each job, not after each step
@@ -57,8 +58,8 @@ const RULES = [
     at('time', String.raw`db\.(import_exclusion_stats\[\]\.at|provider_accounts\[\]\.checked_at|provider_raw_channels\[\]\.updated_at|sync_status\[\]\.last_sync)`),
     at('time', String.raw`db\.(recording_positions\[\]\.updated_at|recording_rule_hits\[\]\.created_at|recording_rules\[\]\.created_at|scheduled_recordings\[\]\.created_at)`),
     at('time', String.raw`(db\.recordings|body)\[\]\.(started|ended)_at|body\[\]\.created_at|body\.(createdAt|updatedAt|updated_at|created_at)|body\.user\.createdAt`),
-    at('time', String.raw`db\.app_sources\[\]\.data\.(created|updated)_at|db\.meta\.(app_data_migrated|segmented_always|films_series_cleanup|hidden_channels_captured:\d+)\.value`),
-    at('time', String.raw`db\.(sport_fixture_teams\[\]\.updated_at|sport_fixture_reads\[\]\.read_at|sports_(dashboard_catalog|score_history|score_confirmed|dashboard_coverage)\[\]\.(observed|confirmed)_at|sports_competition_aliases\[\]\.seen_at)`),
+    at('time', String.raw`db\.app_sources\[\]\.data\.(created|updated)_at|db\.meta\.(app_data_migrated|segmented_always|films_series_cleanup|hidden_channels_captured:\d+|was_primary:\d+)\.value`),
+    at('time', String.raw`db\.(sport_fixture_teams\[\]\.updated_at|sport_fixture_reads\[\]\.read_at|sports_(dashboard_catalog|score_history|score_confirmed|dashboard_coverage)\[\]\.(observed|confirmed)_at|sports_competition_aliases\[\]\.seen_at|sport_cards\[\]\.at|sport_games\[\]\.seen_at)`),
     at('time', String.raw`db\.sports_dashboard_coverage\[\]\.covered_(from|to)`), // a window around the moment it was asked
     at('near', String.raw`db\.feed_lag\[\]\.live_sec`, 2), at('near', String.raw`db\.feed_lag\[\]\.worst_behind_sec`, 1),
     at('time', String.raw`db\.feed_lag\[\]\.(started|ended)_at`),
@@ -254,7 +255,7 @@ class Side {
     async start() {
         this.server = await startServer({ cwd: this.dir, env: {
             PATH: `${path.join(this.dir, 'bin')}${path.delimiter}${process.env.PATH}`, REPLAY_TOOL_LOG: this.toolLog,
-            NODE_OPTIONS: `--require ${path.join(REPO, 'scripts/workflow-replay-net.js')}`, REPLAY_NET_LOG: this.netLog, REPLAY_FIXTURES: path.join(REPO, 'test/fixtures'),
+            NODE_OPTIONS: `--require ${path.join(REPO, 'scripts/workflow-replay-net.js')}`, REPLAY_NET_LOG: this.netLog, REPLAY_START: String(REPLAY_START), REPLAY_FIXTURES: path.join(REPO, 'test/fixtures'),
             JWT_SECRET: 'workflow-replay-only-secret-32-characters', TZ: 'Australia/Melbourne',
             PIGTV_DB_BACKUPS: this.backups } });
         const chunks = [this.server.output()];

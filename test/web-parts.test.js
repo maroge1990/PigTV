@@ -42,6 +42,15 @@ test('every script and stylesheet is linked once, and every link has its file', 
     assert.deepEqual(files.filter(f => !own.includes(f)), [], 'a file no page loads');
 });
 
+// 4.3.1 to 4.3.7 had pages/sport/PageView.js, which EasyPrivacy's general rule `/pageview.js` blocks: PigTV never started in a browser
+// with a blocker on. These are the words such lists stop in a file's own name, wherever the site is.
+test('no script has a name that ad and tracking blockers stop', () => {
+    const blocked = /^(pageviews?|trackpageview|track(er|ing)?|analytics|stats?|metrics|beacon|telemetry|ads?|adverts?|banners?|fingerprint)\.js$/i;
+    for (const page of ['index.html', 'login.html']) {
+        assert.deepEqual(scripts(page).filter(f => blocked.test(path.basename(f))), [], page);
+    }
+});
+
 test('no part defines a method or name that its main file or another part already has', () => {
     const { loadUi } = require('./helpers/webUi');
     const { createDocument } = require('./helpers/fakeDom');
@@ -125,13 +134,14 @@ test('the app starts when every script is there', () => {
     assert.equal(text.textContent, 'Loading PigTV…');
 });
 
-test('a script that did not load: the splash says so, with a Reload button, and names it in the console', () => {
+test('a script that did not load: the splash says so, with a Reload button, and names it there and in the console', () => {
     // theme.js only sets the colours, and says nothing the app waits for; app.js has its own line in index.html
     for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/') && !['js/theme.js', 'js/app.js'].includes(f))) {
         const { started, text, errors, reloads } = start(f);
         assert.equal(started, false, `${f}: the app does not start on half its code`);
         assert.match(text.textContent, /^PigTV didn’t load fully\./, f);
         assert.ok(errors.some(e => e.includes(f.replace(/^js\//, ''))), `${f} is named`);
+        assert.ok(text.querySelector('p').textContent.startsWith(`Missing: ${f.replace(/^js\//, '')}`), `${f} is named on screen`);
         text.querySelector('button').click();
         assert.equal(reloads(), 1, f);
     }

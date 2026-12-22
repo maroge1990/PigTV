@@ -1,0 +1,26 @@
+# Web app
+
+Plain scripts in `public/`, no build step. `index.html` lists them in load order; a new file needs its line there.
+
+| Looking for | File in `public/` |
+|---|---|
+| Start, navigation, server calls | `js/app.js`, `js/api.js`, `js/ui.js` (dialogs, toasts, shared pieces) |
+| Live TV list | `js/pages/LivePage.js`, `js/components/ChannelList.js`, `js/components/channels/` |
+| Player | `js/components/VideoPlayer.js`, `js/components/player/` (session, controls, recovery, tracks) |
+| Guide | `js/pages/Guide.js`, `js/components/EpgGuide.js`, `js/components/guide/` |
+| Recordings | `js/pages/RecordingsPage.js`, `js/pages/recordings/`, `js/recordingsFeed.js` |
+| Sport | `js/pages/SportsPage.js`, `js/pages/SportView.js`, `js/pages/sport/` |
+| Settings | `js/pages/Settings.js`, `js/pages/settings/`, `SportSettings.js`, `ProvidersSettings.js`, `BackupLinksSettings.js` |
+| Search, sources, status, first run | `js/components/SearchPanel.js`, `SourceManager.js`, `js/pages/StatusPage.js`, `js/components/FirstRun.js` |
+| Looks | `css/main.css` (tokens, base), then one file per page; `css/pig-*.css` come from the brand kit |
+
+**Read as needed:** [`DESIGN.md`](../DESIGN.md) › Web patterns (words, sizes, breakpoints) · [`architecture/playback.md`](../architecture/playback.md)
+› Web player · [`PARITY.md`](../PARITY.md): the row for the screen, not the file.
+
+**Tests** (`node --test test/<name>`): `web-*` for the page you changed, plus always `web-static-strings*`, `web-parts*`, `web-css-*`,
+`web-app-standards*`. Player: `player-*`, `web-player-*`. Recordings: `recordings-page*`, `recordings-player*`. In a real browser:
+`browser*`. `node scripts/web-compare.js` compares two versions page by page.
+
+**Watch for:** sizes and spacing come from tokens (`verify-build.sh` checks); never name a file like a tracker, or ad blockers drop
+it. A visible change needs before and after screenshots (T3). In a web batch only high review
+findings are fixed, except in recording, playback, providers, sign-in and the client contract (AGENTS.md › Reviews).

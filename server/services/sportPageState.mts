@@ -1,3 +1,4 @@
+import * as sportCards from './sportCards.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as sqlite from '../db/sqlite.mts';
 import type { Db } from '../db/types.mts';
@@ -24,7 +25,7 @@ import type { Snapshot } from './sportsScoresEspn.mts';
  * `covered`: the collector has wholly answered the league's window within the last 30 minutes, so a page need not
  * re-read ESPN's scoreboard every 2 minutes while a game is on (its state comes from here).
  */
-const FRESH_ALLOWANCE_MS = 120000; // sportsDashboard.buildDashboard's
+const FRESH_ALLOWANCE_MS = 120000; // sportCards.buildDashboard's
 const COVERED_MS = 30 * 60000;
 
 export interface Seen { snapshot: Snapshot; observedAt: number }
@@ -63,14 +64,14 @@ function deps(userId: unknown, now = Date.now()): StateDeps {
         const fresh = now - seen.observedAt <= delay * 1000 + FRESH_ALLOWANCE_MS;
         return fresh || seen.data.state === 'finished' ? { snapshot: seen.data, observedAt: seen.observedAt } : null;
     };
-    // #297: the Events page's cards (sportIndividual), fresh as the front reads them (sportsDashboard.buildDashboard)
+    // #297: the Events page's cards (sportIndividual), fresh as the front reads them (sportCards.buildDashboard)
     const event = (cardId: string | null | undefined): Seen | null => {
         if (!cardId) return null;
         let seen;
         try { seen = store.delayed(cardId, now, delay); } catch { return null; }
         const s = seen?.data?.state;
         if (typeof s !== 'string' || s === 'unknown') return null;
-        const allowance = s === 'break' ? dashboard.BREAK_POLL + FRESH_ALLOWANCE_MS : FRESH_ALLOWANCE_MS;
+        const allowance = s === 'break' ? sportCards.BREAK_POLL + FRESH_ALLOWANCE_MS : FRESH_ALLOWANCE_MS;
         const fresh = now - seen!.observedAt <= delay * 1000 + allowance;
         return fresh || s === 'finished' ? { snapshot: seen!.data, observedAt: seen!.observedAt } : null;
     };

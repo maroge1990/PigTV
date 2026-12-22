@@ -517,7 +517,7 @@ App.FILES = {
     'pages/sport/F1View.js': () => SportView.countdown,
     'pages/sport/CricketView.js': () => SportView.scoreboard,
     'pages/sport/EventsView.js': () => SportView.golfHtml,
-    'pages/sport/PageView.js': () => SportView.pageModel,
+    'pages/sport/LeaguePageView.js': () => SportView.pageModel,
     'pages/SportsPage.js': () => SportsPage,
     'pages/sport/LeaguePages.js': () => SportsPage.prototype.loadLeague,
     'pages/sport/Watch.js': () => SportsPage.prototype.watch,
@@ -558,6 +558,9 @@ App.showNotLoaded = (files) => {
     const text = document.querySelector('#app-splash .splash-text');
     if (!text) return;
     text.textContent = 'PigTV didn’t load fully.';
+    const which = document.createElement('p');
+    which.textContent = `Missing: ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ''}`;
+    text.appendChild(which);
     const reload = document.createElement('button');
     reload.type = 'button';
     reload.className = 'btn btn-primary';

@@ -8,7 +8,7 @@
  *   2. its sibling, the primary's own "(Backup)" feed of the same channel (D5) - only
  *      when the primary is not down (a whole provider down takes its siblings with it);
  *   2b. one same-provider copy (#332: another listing of the channel with the same normalised
- *      name and no different guide id, channelLinks.copiesOf), on the same terms as a sibling;
+ *      name and no different guide id, channelCopies.copiesOf), on the same terms as a sibling;
  *   3. each enabled backup with a usable link (channelLinks.usableLinks: rank 1,
  *      auto/approved/manual), in priority order, skipping expired and down providers and
  *      quarantined links.
@@ -37,6 +37,7 @@ import * as db from '../db.mts';
 import { getDb } from '../db/sqlite.mts';
 import * as xtreamApi from './xtreamApi.mts';
 import * as providerAccounts from './providerAccounts.mts';
+import * as channelCopies from './channelCopies.mts';
 import * as channelLinks from './channelLinks.mts';
 import { isStreamUrl } from './streamUrl.mts';
 import { MESSAGES as FAILURE_TEXT } from './playbackErrors.mts';
@@ -377,6 +378,12 @@ function unresolved(kind: UnresolvedKind, message: string, status: number, detai
     return Object.assign(new Error(message), { status, detail, unresolved: kind });
 }
 
+/** Whether this provider's list has the channel now: its own rows, or its list as a backup. */
+function lists(sourceId: number, stableId: string): boolean {
+    return !!channelRow(sourceId, null, stableId)
+        || !!getDb().prepare('SELECT 1 FROM backup_channels WHERE source_id = ? AND stream_id = ?').get(sourceId, stableId.replace(/^s(?=\d+$)/, ''));
+}
+
 /**
  * A channel's upstream address: the one owner for playback (plan) and recording (recordingEngine.resolveStreamUrl).
  *
@@ -388,6 +395,7 @@ function unresolved(kind: UnresolvedKind, message: string, status: number, detai
  *   without contacting the provider - a viewer's tap on a dead id must not reach it (#209). True (recording):
  *   the address is built anyway - a recording scheduled earlier is still attempted when a sync has since dropped
  *   the channel from the list, and the provider gives the answer.
+ *   An M3U source that is a backup now is asked for the identity in its backup list, for a recording only.
  * - The Xtream address carries the bare stream id (the matched row's item_id), never the composite spelling.
  *
  * Throws an Error with `status` 404/422 and the client-safe wording (0118, C-B; `detail` says what went wrong,
@@ -418,6 +426,9 @@ async function streamUrlFor({ sourceId, channelId, stableId = null, buildUnliste
     }
 
     const item = channelRow(sourceId, channelId, stableId);
+    // A recording booked while this provider was the primary: as a backup it still lists the channel, only elsewhere.
+    const kept = !item && stableId && buildUnlistedXtream ? backupUrl(source, stableId.replace(/^s(?=\d+$)/, '')) : null;
+    if (kept) return kept;
     if (!item) throw unresolved(UNRESOLVED.channel, FAILURE_TEXT.notInPlaylist(), 404, `Channel ${channelId} not found`);
     const url = urlOfItem(item);
     if (url) return url;
@@ -487,7 +498,7 @@ function backupUrl(source: Source, streamId: string): string | null {
  * while that is down, whichever is later. Earliest first is the one that failed longest ago (Opus M2: not by when the
  * hold ends, since a breaker's cooldown can run longer than a quarantine and would put a later failure first).
  */
-function lastFailedAt(candidate: Candidate, now: number): number {
+function lastFailedAt(candidate: Pick<Candidate, 'providerId' | 'channelKey'>, now: number): number {
     const k = qKey(candidate.providerId, candidate.channelKey);
     const q = (quarantined.get(k) || 0) > now ? (quarantinedAt.get(k) || 0) : 0;
     const b = breakers.get(Number(candidate.providerId));
@@ -601,7 +612,7 @@ async function plan(sourceId: number | string, channelId: ChannelId, now = Date.
 }
 
 /**
- * #332: the channel's same-provider copy for the walk (channelLinks.copiesOf: the same normalised name, no different
+ * #332: the channel's same-provider copy for the walk (channelCopies.copiesOf: the same normalised name, no different
  * guide id, a different identity), ranked like a sibling: one per channel, the first in playlist order that is not held back
  * (quarantined, or its provider down); with all held back, the first of them, as `held` (a recording's keepTrying).
  * Never one that is already a sibling, never when the provider has expired. { candidate, held } or null.
@@ -611,7 +622,7 @@ function copyCandidate(primary: Candidate, primarySource: Source, { primaryDown,
 }): { candidate: Candidate; held: boolean } | null {
     if (primaryExpired) return null;
     let copies: { identity: string }[] = [];
-    try { copies = channelLinks.copiesOf(primary.providerId, primary.channelKey); } catch { copies = []; }
+    try { copies = channelCopies.copiesOf(primary.providerId, primary.channelKey); } catch { copies = []; }
     let firstHeld: Candidate | null = null;
     for (const copy of copies) {
         if (siblings.has(copy.identity) || copy.identity === String(primary.channelKey)) continue;
@@ -666,11 +677,12 @@ export {
     candidatesFor,
     streamUrlFor,
     streamUrlForChannel,
-    channelRow,
+    channelRow, lists,
     urlOfItem,
     channelIdentity,
     UNRESOLVED,
     providerState,
+    lastFailedAt,
     noteFailure,
     noteSuccess,
     noteProviderFailure,

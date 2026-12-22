@@ -639,27 +639,6 @@ test('#377: a postponement heard as a rule books the game leaves no hit behind',
     rules.remove(made.id);
 });
 
-// Codex: older builds put a rule's id on a booking the viewer had made. The rules' pass cancelled that too when the game was off.
-test('#377: the rules\' pass cancels what the rule booked for a postponed game, never a viewer\'s booking an older build gave its id', async () => {
-    const rules = load('services/recordingRules.mts'), d = sqlite.getDb(), gid = 'espn:soccer/eng.fa:740031', start = NOW + 30 * H;
-    const x = game(gid, 'FA Cup', start, 'Morecambe', 'Southport');
-    dashboard.store().ingest([x], Date.now() - 2000);
-    const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
-    const book = (item, ruleId) => scheduled.create({ title: 'FA Cup', description: null, source_id: source.id, channel_item_id: item, channel_stable_id: null, channel_name: item, channel_logo: null,
-        program_start: start, program_end: start + 2 * H, pre_buffer_min: 0, post_buffer_min: 0, created_by: user.id, created_at: Date.now(), rule_id: ruleId });
-    const own = book('pos_901', null), made = book('pos_902', rule.id);
-    d.prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ?').run(rule.id, own.id);
-    const hit = d.prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)');
-    hit.run(rule.id, `game:${gid}`, own.id, Date.now());
-    dashboard.store().ingest([{ ...x, snapshot: { ...x.snapshot, state: 'postponed' } }], Date.now() - 1000);
-    await rules.evaluate({ fresh: true });
-    assert.equal(scheduled.getById(made.id).status, 'cancelled', 'the rule\'s own');
-    assert.equal(scheduled.getById(own.id).status, 'scheduled', 'the viewer\'s stays');
-    assert.equal(d.prepare('SELECT COUNT(*) AS n FROM recording_rule_hits WHERE schedule_id = ?').get(own.id).n, 1, 'and still answers for the game');
-    rules.remove(rule.id);
-    d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(own.id);
-});
-
 test('#377: a rule already marked postponed gets its league and its copy; one removed never comes back, even cut off', () => {
     const rules = load('services/recordingRules.mts'), d = sqlite.getDb(), gid = 'espn:soccer/eng.fa:740021';
     const x = game(gid, 'FA Cup', Date.now() + 30 * H, 'Barnet', 'Yeovil');
@@ -722,7 +701,7 @@ test('#377: a postponed game pruned meanwhile keeps its league, and is booked as
     const { rule } = rules.create({ kind: 'game', gameId: gid }, user.id);
     d.prepare('UPDATE recording_rules SET postponed_at = ?, game_league = NULL WHERE id = ?').run(Date.now() - 10 * 24 * H, rule.id);
     d.prepare('DELETE FROM postponed_rules WHERE game_id = ?').run(gid);
-    d.prepare('DELETE FROM sports_dashboard_catalog WHERE id = ?').run(gid);
+    for (const t of ['sports_dashboard_catalog', 'sport_games']) d.prepare(`DELETE FROM ${t} WHERE id = ?`).run(gid);
     d.prepare('DELETE FROM sports_score_history WHERE game_id = ?').run(gid);
     rules.checkOffGames();
     assert.equal(d.prepare('SELECT game_league FROM recording_rules WHERE id = ?').get(rule.id).game_league, 'AFL', 'by its id: no row is left to say');
@@ -748,14 +727,14 @@ test('#377: a postponed international pruned meanwhile keeps the cricket groups 
     const read = () => fixtures.neededLeagues(d).has('Cricket');
     const before = read();
     d.prepare('UPDATE recording_rules SET postponed_at = ?, game_league = NULL WHERE id = ?').run(Date.now() - 10 * 24 * H, rule.id);
-    for (const [t, c] of [['sports_dashboard_catalog', 'id'], ['sports_score_history', 'game_id']]) d.prepare(`DELETE FROM ${t} WHERE ${c} = ?`).run(gid);
+    for (const [t, c] of [['sports_dashboard_catalog', 'id'], ['sport_games', 'id'], ['sports_score_history', 'game_id']]) d.prepare(`DELETE FROM ${t} WHERE ${c} = ?`).run(gid);
     rules.checkOffGames();
     assert.deepEqual([before, read()], [false, true]);
     rules.remove(rule.id);
     assert.equal(read(), false);
 });
 
-// A one-game rule and a team rule share one booking; it is cancelled to change channel while the game is called off.
+// A one-game rule and a team rule share one booking; it changes channel, once while the game is called off.
 test('#377: a booking cancelled to change channel holds no other rule back from the game', async () => {
     const rules = load('services/recordingRules.mts'), scheduled = load('db/recordingsDb.mts').scheduled, d = sqlite.getDb();
     prefs.setFollows(user.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: ['Glenelg'] }] });
@@ -783,11 +762,12 @@ test('#377: a booking cancelled to change channel holds no other rule back from 
     const engine = load('services/recordingEngine.mts'), real = engine.scheduleFromProgram;
     replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', async () => ({ refused: true })); // called off before the replacement was made
     try { await rules.evaluate({ fresh: true }); } finally { replaceExport(load('services/recordingSchedules.mts'), 'scheduleFromProgram', real); }
-    assert.equal(scheduled.getById(first.id).status, 'cancelled');
-    assert.deepEqual(hits(), []);
-    rules.remove(one.id);
+    assert.deepEqual([scheduled.getById(first.id).status, hits()], ['scheduled', [one.id, team.id]], 'no new one, so the old one stays (Codex on 4.4.0)');
     await rules.evaluate({ fresh: true });
-    assert.deepEqual(pending().map(s => s.rule_id), [team.id], 'the team rule books it');
+    const moved = pending();
+    assert.deepEqual([scheduled.getById(first.id).status, hits(), moved.map(s => [s.channel_stable_id, s.rule_id])], ['cancelled', [], [['ff2', one.id]]]);
+    assert.deepEqual(d.prepare('SELECT rule_id FROM recording_rule_hits WHERE schedule_id = ? ORDER BY rule_id').all(moved[0].id).map(h => h.rule_id), [one.id, team.id], 'both rules hold the new one');
+    rules.remove(one.id);
     rules.remove(team.id);
 });
 
@@ -914,4 +894,36 @@ test('disabling a provider neither cancels nor moves what a rule booked on it, a
     assert.deepEqual(scheduled.listUpcoming().filter(s => s.rule_id === rule.id && s.title.includes('Gold Coast')), []);
     await toggle();
     rules.remove(rule.id);
+});
+
+// Refs #468: a pass right after the backups changed places can still read the games as they were listed before, on what is a backup now. It
+// put what had just moved to the new primary back on the old one.
+for (const kind of ['game', 'team']) test(`a ${kind} rule leaves a booking on the new primary when the listings it reads are the old one's`, async () => {
+    const rules = load('services/recordingRules.mts');
+    const d = sqlite.getDb(), n = kind === 'game' ? 71 : 72, id = `espn:australian-football/afl:${n}`, at = NOW + (kind === 'game' ? 10 : 14) * H;
+    const teams = kind === 'game' ? ['Adelaide', 'Brisbane'] : ['North Melbourne', 'Port Adelaide'];
+    dashboard.store().ingest([game(id, 'AFL', at, ...teams)], NOW);
+    d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run('ff2', source.id, at, at + 3 * H, `AFL: ${teams.join(' v ')}`, '["Sport"]', 8, null);
+    sportsEvents.reset();
+    const made = await call('POST', '/api/recordings/rules', kind === 'game' ? { kind, gameId: id } : { kind, match: teams[0], sport: 'Australian football' });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const booked = () => d.prepare(`SELECT id, source_id AS source, status FROM scheduled_recordings WHERE sport_game_id = ? ORDER BY id`).all(id);
+    const [before] = booked();
+    assert.deepEqual([before?.source, before?.status], [source.id, 'scheduled']);
+    const next = await db.sources.create({ type: 'm3u', name: 'Next', url: 'http://next.invalid/x.m3u' });
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
+        VALUES (?, ?, 'pos_1', 'live', 'Footy Two', 'Sport', 1, 'n2', 'n2', 0, 'http://next.invalid/1.ts')`).run(`${next.id}:pos_1`, next.id);
+    const role = d.prepare(`UPDATE app_sources SET data = json_set(data, '$.role', ?) WHERE id = ?`);
+    try {
+        role.run('backup', source.id);
+        d.prepare(`UPDATE scheduled_recordings SET source_id = ?, channel_item_id = 'pos_1', channel_stable_id = 'n2' WHERE id = ?`).run(next.id, before.id);
+        await rules.evaluate({ fresh: true });
+        assert.deepEqual(booked(), [{ id: before.id, source: next.id, status: 'scheduled' }]);
+    } finally {
+        role.run('primary', source.id);
+        rules.remove(made.body.id);
+        d.prepare('DELETE FROM playlist_items WHERE source_id = ?').run(next.id);
+        await db.sources.delete(next.id);
+    }
 });

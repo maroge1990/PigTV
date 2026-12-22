@@ -150,7 +150,7 @@ test('fixtures loop: creating a recording rule while idle refreshes at once', as
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     await countFetches(async () => { fixtures.refreshPass(); });
     assert.equal(sportDemand.status().fixtures.running, false);
-    const n = await countFetches(async () => { assert.ok(rules.create({ kind: 'sport', match: 'Bears' }).rule); });
+    const n = await countFetches(async () => { assert.ok(rules.create({ kind: 'sport', match: 'NFL: Bears' }).rule); });
     assert.ok(n > 0, 'the new rule woke the fixture refresh');
 });
 

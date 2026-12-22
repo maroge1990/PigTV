@@ -58,8 +58,8 @@ after(async () => {
 // ---------------------------------------------------------------- (b) --
 
 test('(b) the Xtream ingest path strips the badge from channel names', async () => {
-    const sync = load('services/syncService.mts').default;
-    await sync.saveStreams(7, 'live', [{ stream_id: 441360, name: `Sky Sports ${BADGE}`, category_id: '1' }], { skipPurge: true });
+    const { saveStreams } = load('services/channelWrite.mts');
+    await saveStreams(7, 'live', [{ stream_id: 441360, name: `Sky Sports ${BADGE}`, category_id: '1' }], { skipPurge: true });
     assert.equal(sqlite.getDb().prepare(`SELECT name FROM playlist_items WHERE id = '7:441360'`).get().name, 'Sky Sports');
 });
 

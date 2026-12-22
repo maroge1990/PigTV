@@ -1046,6 +1046,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recordings/{id}/stereo.mp4": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A finished recording as MP4 with stereo AAC sound in place of its Dolby track, for browsers (the stereoUrl of playback?audio=1; 404 when it has none) */
+        get: operations["getRecordingsStereoMp4"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/recordings/{id}/playback": {
         parameters: {
             query?: never;
@@ -2752,6 +2769,10 @@ export interface components {
             url: string;
             container?: string;
             durationSec?: number | null;
+            /** @description Only with audio=1, and only when it could be read. The codec of each sound track at url, in file order (ffprobe names, such as eac3, aac) */
+            audioCodecs?: string[];
+            /** @description Only with audio=1, and only when url has Dolby sound and the file also holds a stereo copy. The same recording with stereo AAC sound, for a player without Dolby */
+            stereoUrl?: string;
         };
         /** @description position_sec may be fractional (stored as REAL) */
         RecordingPosition: {
@@ -2775,6 +2796,8 @@ export interface components {
             createdBy?: number | null;
             createdByName?: string | null;
             dormant?: boolean | null;
+            /** @description `sport` rules only (4.4.0): PigTV has no fixtures for it, so it records nothing */
+            noFixtures?: boolean | null;
             enabled?: boolean | null;
             espnId?: unknown;
             espnLeague?: unknown;
@@ -5436,11 +5459,49 @@ export interface operations {
             };
         };
     };
+    getRecordingsStereoMp4: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file (ranges supported) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": unknown;
+                };
+            };
+            /** @description A range */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": unknown;
+                };
+            };
+            401: components["responses"]["StreamUnauthorized"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
     getRecordingsPlayback: {
         parameters: {
             query?: {
                 /** @description Answer 202 while preparing instead of waiting */
                 async?: "1";
+                /** @description Add audioCodecs and stereoUrl, the sound of the file (the web app) */
+                audio?: "1";
             };
             header?: never;
             path: {
@@ -5472,6 +5533,7 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     getRecordingsPosition: {
@@ -6757,7 +6819,6 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
-            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };

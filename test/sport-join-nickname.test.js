@@ -1,4 +1,4 @@
-// #296: the shared game↔guide join (sportsDashboard.matchBroadcasts, used by the Sport front page, the League pages, the
+// #296: the shared game↔guide join (gameJoin.matchBroadcasts, used by the Sport front page, the League pages, the
 // recording rules and a recording's game link) found no channel for a game whose guide title is only in another language
 // ("Packers de Green Bay c. Bears de Chicago", as RDS lists a game), where the NFL page's own matcher did. The shared join
 // now also accepts a title naming both teams by a nickname of theirs. Since Mark's decision of 22 Dec (both teams named, on
@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const espn = require('../server/services/sportsScoresEspn.mts');
 const nfl = require('../server/services/sportPageNFL.mts');
-const { matchBroadcasts } = require('../server/services/sportsDashboard.mts');
+const { matchBroadcasts } = require('../server/services/gameJoin.mts');
 
 const M = 60000;
 // The NFL fixtures' 28 games (weeks 7 and 8), read by both: the collector's catalogue for the shared join, the NFL page's
@@ -184,7 +184,7 @@ const aflGames = (secondAt) => [
     { id: 'afl:2', league: 'AFL', title: 'Sydney Swans v Carlton Blues', start: secondAt, competitors: [aflClub('3', 'Sydney Swans', 'Swans', 'GCS'), aflClub('4', 'Carlton Blues', 'Blues', 'CARL')] }
 ];
 
-test('#296 review: a team rule does not schedule a listing that also names another game, nor one by a shared nickname', async () => {
+test('#296 review: a team rule does not schedule a listing that also names another game, nor one by a nickname two games on then share', async () => {
     const rules = require('../server/services/recordingRules.mts');
     const { page: g, game } = byAbbr('GB', 'DET'), { page: other } = byAbbr('LAR', 'LV');
     assert.equal(other.start, g.start, 'the two games kick off together');
@@ -198,8 +198,10 @@ test('#296 review: a team rule does not schedule a listing that also names anoth
     const cats = { sport: 'Australian football', match: 'Geelong Cats', created_by: null };
     const swans = { id: 'x', league: 'AFL', kind: 'event', title: 'Les Swans de Sydney c. les Cats de Geelong', start: AFL_AT - 15 * M,
         end: AFL_AT + 3 * 3600e3, channels: [{ sourceId: 1, id: 'pos_5', name: 'Fox Footy' }] };
-    assert.deepEqual(await rules.teamCandidates(cats, AFL_AT - 6 * 3600e3, { games: aflGames(AFL_AT + 24 * 3600e3), events: [swans] }), [],
-        '"Swans" names two clubs, though the other plays tomorrow');
+    const swansOnly = { ...swans, title: 'AFL : les Swans' }, at = AFL_AT - 6 * 3600e3;
+    for (const title of [swans.title, swansOnly.title]) assert.equal((await rules.teamCandidates(cats, at, { games: aflGames(AFL_AT + 24 * 3600e3), events: [{ ...swans, title }] })).length, 1,
+        `#458: the only game on then, though the other Swans play tomorrow (${title})`);
+    assert.deepEqual(await rules.teamCandidates(cats, at, { games: aflGames(AFL_AT), events: [swansOnly] }), [], '"Swans" may be either game on then');
 });
 
 test('#296 review: a recording\'s game link does not take a title that also names a later game, nor a shared nickname', () => {

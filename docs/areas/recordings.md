@@ -1,0 +1,36 @@
+# Recordings
+
+A schedule (made by hand or by a rule) is started by the engine, captured in pieces, then joined and prepared for playing.
+
+| Looking for | File in `server/` |
+|---|---|
+| The addresses clients call | `routes/recordings.mts` |
+| The timer, a start, what an exit means | `services/recordingEngine.mts` |
+| Making, moving, cancelling a schedule | `services/recordingSchedules.mts`, `services/recordingRemoval.mts` |
+| File names | `services/recordingNames.mts` |
+| Clashes, and which one wins | `services/recordingClash.mts` |
+| "Record my team", "record this series" | `services/recordingRules.mts`, `services/gameRuleLife.mts` |
+| When it stops (guide end, game over) | `services/recordingGuideEnd.mts`, `services/recordingWindow.mts`, `services/sportOverrun.mts` |
+| The running capture and its provider | `services/recordingCapture.mts`, `services/recordingRoute.mts` |
+| Pieces, joining, work folders | `services/recordingSegments.mts`, `recordingEpochs.mts`, `recordingPieces.mts` |
+| Playable file, sound, breaks, thumbnails | `services/recordingMedia.mts`, `recordingPost.mts`, `adDetect.mts`, `recordingThumbs.mts` |
+| Watching while it records | `services/recordingWatchCopy.mts` |
+| Sending the file, share that hangs | `services/recordingFileServe.mts`, `recordingReader*.mts`, `shareFs*.mts` |
+| Deleting while a job runs, jobs keeping apart | `services/recordingOwners.mts`, `services/recordingJobs.mts` |
+| After a restart | `services/recordingStartup.mts` |
+| Rows as clients see them; the tables | `services/recordingRows.mts`; `db/recordingsDb.mts` |
+| Folder space and health | `services/recordingsFolder.mts`, `recordingFolderHealth.mts` |
+
+**Read as needed:** [`architecture/recording.md`](../architecture/recording.md) (its headings match the rows above) ·
+[`CLIENT-CONTRACT.md`](../CLIENT-CONTRACT.md) C-L (watch while recording), C-M (rules, clashes, cancel, rows), C-N (artwork).
+
+**Tests** (`node --test test/<name>`):
+- Schedules, clashes, names: `recording-schedule-edit*`, `recording-clashes*`, `recording-cancel*`, `recording-names*`, `recording-window*`
+- Rules: `recording-rule*`, `sport-stop-cancels*`, `sport-card-recording*`
+- Capture and joining: `recording-segments*`, `recording-failover*`, `segmented-always*`, `ingest-recordings*`, `recording-ffmpeg-stop*`, `recording-stop-timers*`, `recording-placeholder-file*`
+- Ends: `recording-guide-end*`, `recording-event-end*`, `recording-game-*`
+- Files and share: `recording-prepare*`, `recordings-async-io*`, `share-*`, `recording-download*`, `recording-thumbnails*`, `recording-mp4-audio-joins*`, `recording-codec-probe*`, `recording-artwork*`, `ad-detect*`
+- Lists and web: `recordings-*`, `web-recording*`
+
+**Neighbours:** a game's recording reads sport's data (`services/sportDue.mts`, `sportPageRec.mts`, `sportWatchState.mts`). Losing a
+recording is the worst fault here: always the Codex review (AGENTS.md › Reviews).

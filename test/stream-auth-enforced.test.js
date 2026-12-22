@@ -70,6 +70,7 @@ const MEDIA_ROUTES = [
     '/api/transcode/abc/master.m3u8',
     '/api/transcode/abc/seg0001.ts',
     '/api/recordings/1/media.mp4',
+    '/api/recordings/1/stereo.mp4',
     '/api/recordings/1/stream',
     '/api/recordings/1/download',
     '/api/recordings/1/index.m3u8',

@@ -159,8 +159,6 @@ async function startFollower(recordingId: number, epoch: Epoch): Promise<boolean
     followers.set(key, entry);
     entry.proc = 'starting';
     const codecs = await media.nativeTools.codecs(path.join(epoch.dir, first.name));
-    // Stopped while the codecs were read (stopFollowers: the recording was deleted, or its file is made): nothing would stop a copy started now.
-    if (followers.get(key) !== entry) return false;
     let proc;
     try {
         var plan = partInput(epoch.dir, nextPart(epoch.dir));
@@ -193,22 +191,16 @@ async function startFollower(recordingId: number, epoch: Epoch): Promise<boolean
     return true;
 }
 
-const viewing: Set<{ recordingId: number; stopped: boolean }> = new Set(); // ensureView's calls under way
-
-/** Make sure every epoch that has segments has (or is getting) its watch copy. Never throws. Ends early when stopFollowers is called meanwhile. */
+/** Make sure every epoch that has segments has (or is getting) its watch copy. Never throws. */
 async function ensureView(rec: RecordingRow | null | undefined): Promise<void> {
     if (!rec || !rec.work_dir) return;
-    const call = { recordingId: Number(rec.id), stopped: false };
-    viewing.add(call);
     for (const epoch of epochs(rec.work_dir)) {
-        if (call.stopped) break;
-        try { if (!viewOf(epoch.dir).ended) await startFollower(rec.id, epoch); } catch (e) { /* tried again on the next request */ }
+        if (viewOf(epoch.dir).ended) continue;
+        try { await startFollower(rec.id, epoch); } catch (e) { /* tried again on the next request */ }
     }
-    viewing.delete(call);
 }
 
 function stopFollowers(recordingId: number): void {
-    for (const call of viewing) if (call.recordingId === Number(recordingId)) call.stopped = true;
     for (const [key, entry] of followers) {
         if (!key.startsWith(`${recordingId}:`)) continue;
         if (entry.proc && entry.proc !== 'starting') { try { entry.proc.kill('SIGKILL'); } catch (e) { /* gone */ } }

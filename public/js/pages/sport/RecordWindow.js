@@ -311,7 +311,7 @@ Object.assign(SportsPage.prototype, {
             html += `<div class="rseg" role="radiogroup" aria-label="What to record" style="--n:${st.whats.length}">`;
             const offs = [];
             st.whats.forEach((w, i) => {
-                const on = i === st.what, off = w.kind === 'team' && !this.teamSport(w, g);
+                const on = i === st.what, off = (w.kind === 'team' && !this.teamSport(w, g)) || (w.kind === 'league' && Object.keys(this.catalog || {}).length > 0 && !Object.hasOwn(this.leagueSports, w.league)); // not in the catalogue: no fixtures
                 if (off) offs.push(this.whatLabel(w, st));
                 html += `<button type="button" class="rsegb${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-act="r-what" data-index="${i}" data-key="r:what:${i}"${off ? ' disabled' : ''}>${e(this.whatLabel(w, st))}</button>`;
             });

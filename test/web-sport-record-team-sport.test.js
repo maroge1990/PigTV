@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { browser, answer, NOW, page } = require('./helpers/sportWeb');
 
 const H = 3600000;
-async function harness({ catalog = true } = {}) {
+async function harness({ catalog = true, league = 'NRL' } = {}) {
     const calls = [];
     const f = answer();
     const b = browser({ request: async (m, url, body) => {
@@ -20,7 +20,7 @@ async function harness({ catalog = true } = {}) {
     await p.show('');
     await new Promise(setImmediate);
     // a league page's fixture: NRL is in no front-page `sports[]` entry, and nobody follows either side
-    const g = { id: 'fx:NRL:77', synthetic: true, league: 'NRL', title: 'Broncos v Storm', status: 'scheduled', start: NOW + 2 * H,
+    const g = { id: 'fx:NRL:77', synthetic: true, league, title: 'Broncos v Storm', status: 'scheduled', start: NOW + 2 * H,
         competitors: [{ name: 'Broncos' }, { name: 'Storm' }], followed: false,
         channels: [{ sourceId: 1, stableId: 'f9', id: '909', name: 'Fox League', start: NOW + 2 * H, end: NOW + 4 * H }] };
     p.game = (id) => (id === g.id ? g : null);
@@ -48,6 +48,13 @@ test('its sport unknown (no catalogue, not the page shown): the team choice is o
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'rule').length, 0);
     assert.match(h.body(), /<p class="rerr" role="alert">PigTV doesn’t know this league’s sport, so every game of the team can’t be recorded\.<\/p>/);
+});
+
+// Mark, 23 Dec 2026: "Only supported sports"
+test('every game of a competition the catalogue does not have is no choice; of one it has, it is', async () => {
+    const off = /data-index="3" data-key="r:what:3" disabled>/;
+    assert.match((await harness({ league: 'NBA G League' })).body(), off);
+    assert.doesNotMatch((await harness()).body(), off);
 });
 
 test('the Sport page the league is shown on names its sport when the catalogue does not', async () => {

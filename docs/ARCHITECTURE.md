@@ -27,7 +27,7 @@ Decisions behind the shape are numbered in [`DECISIONS.md`](DECISIONS.md); what 
   `pages/recordings/`, `SportView.js` and `SportsPage.js` + `pages/sport/`, `Settings.js` + `pages/settings/`, `main.css` +
   the sheets after it. Each Settings panel is a class of its own, made by `Settings.js`; every request is a named call in
   `api.js`. A new part is linked in `index.html` with its own `?v=`, and listed in `App.FILES` (`app.js`: if one did
-  not arrive, the app says so and offers Reload) and in `test/helpers/webSource.js`,
+  not arrive, the app names it and offers Reload) and in `test/helpers/webSource.js`,
   which the tests read whole pages through (`test/web-parts.test.js` holds the two together).
 - **Apple client** (tvOS first, iPad, iPhone; [PigTV-Swift](https://github.com/maroge1990/PigTV-Swift)): SwiftUI with a
   UIKit guide grid, AVFoundation playback and a Top Shelf extension. Everything it may rely on is in
@@ -305,10 +305,10 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   linker reads `LISTED_SQL` (it must see linked siblings); the guide reads `VISIBLE_SQL`, which hides them (0204/0205).
 - **Resolve** walks candidates: the primary (unless down, expired or this channel is quarantined there), its sibling, one
   same-provider **copy** (#332), then each backup in order. A copy is another live listing of the channel on the same
-  source with a different identity and the same normalised name (`channelLinks.copyName`: small capitals and
+  source with a different identity and the same normalised name (`channelCopies.copyName`: small capitals and
   superscripts folded, lower case, "(backup)" and quality words such as FHD, UHD, 4K, HDR, 1080p50 removed, punctuation
   gone); not when both have a guide id (the admin's mapping, else the row's own) and they differ (a regional variant),
-  and a shared guide id alone never makes one; hidden ones too (`channelLinks.copiesOf`, rebuilt
+  and a shared guide id alone never makes one; hidden ones too (`channelCopies.copiesOf`, rebuilt
   when the library changes); the first in playlist order that is not held back, on a sibling's terms (no profile is keyed
   by channel, so measured quality cannot order them yet). Admission is per provider (free, idle reclaim, own replacement); with none admitted the 409 is the
   first candidate's. A start that fails for a provider reason goes to the next candidate; anything else is returned. The
@@ -328,9 +328,26 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   primary's identities, so the links carry it: per shown channel the best usable link to a channel in the backup's own
   playlist (`backup_channels.listed`: not the extra channels an M3U backup takes from the provider's whole list) gives
   its key as a primary channel (`s<stream id>`, else the hash). `GET /api/sources/:id/promotion-preview` is the dry run
-  the web shows before the order changes. `PUT /order` stores the plan (`provider_promotions`, one at a time; until it is
-  used only the old primary back first, which drops it, may change the primary: 409 otherwise), and the new primary's
-  first **complete** live import applies it before numbers are refreshed: carried channels shown, every other hidden,
-  numbers moved, favourites, guide matches, series rules and pending recordings re-pointed. A provider that was the
-  primary before (its own `hidden_channels` record, judged when the plan is stored) keeps its own choice instead, so
-  moving back restores it. Links cover shown channels only; sport groups are marked again by hand.
+  the web shows before the order changes. **The channels come in first, then the switch:** `PUT /order` only notes the wish
+  (`provider_switch`; roles as they were, so an older version finds nothing to act on), and the primary keeps its channels,
+  guide, links and recordings. The backup's next sync reads it as a backup (fresh links), then as a primary, its rows on no
+  list and unnumbered (`PRIMARY_SQL`), and one transaction (`arrived`) then sets the roles, shows the carried channels, hides every
+  other, and moves numbers, favourites, guide matches, series rules and pending recordings. **No other source syncs from the backup read to that
+  transaction** (`syncService.turnToSwitch`); those asked for meanwhile run after it, once per source, and its guide is read after it. The old guide leaves in the write that puts the new one on screen (`guideGoesLive`),
+  also a guide source's when the new one has no guide, and the guide matches
+  with it (`withGuideMatches`, also when a guide is removed; matches that cannot be written keep the guide as it was).
+  A failed matching step holds the change. What was matched at an
+  earlier read (`promised`) only makes it wait for a channel that is not listed; another address or login drops it.
+  A match moves something only onto a channel that still has the name it was matched under (`fits`); a renamed one waits, then stays behind. An edit by an older version drops the wish (`provider_switch.seen`; this version's
+  own edits go through `keeping`). A provider disabled or edited while it is read does not take over from that list. A list with none of the matched channels is refused and tried again for 30 days (`takingOver: waiting`,
+  then `failed`). A provider that was the primary before (its own `hidden_channels` record, or the `was_primary` mark of one
+  that hid nothing) keeps its own choice instead, so
+  moving back restores it; for 30 days no group counts as new and the record of channels not listed is kept (`hiddenChannels.restore`). Links cover shown channels only; sport groups are marked again by hand. Matched
+  channels not listed at that import, and a star whose place is taken, wait in `lineup_left` (30 days) for a later one, which
+  only adds; with a third provider put first they go on to it where matched, and the question counts the rest (`waiting`). So does a series rule whose channel is hidden there, for as long as it is: a rule sees no hidden channel. One booking
+  is left of an airing booked on both, when that is certain (`sameAiring`). A recording under way keeps its channel, and goes on with the new one if its
+  feed ends (`recording_moves`), or with the old one while the new list lacks it or cannot play it. Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
+  or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
+  ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them).
+  The old primary always stays, as a backup. **Deleting** a provider moves nothing: with the primary gone, the one taking over, else the first backup,
+  is the primary at once, and what is still on the deleted one goes (the web question says to put another first).

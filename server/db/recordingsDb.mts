@@ -6,7 +6,6 @@
  * self-contained and easy to lift out or disable.
  */
 import { getDb } from './sqlite.mts';
-import { recordingWindow } from '../services/recordingWindow.mts';
 import type { Flag } from './types.mts';
 
 export type ScheduleStatus = 'scheduled' | 'waiting' | 'recording' | 'completed' | 'failed' | 'cancelled' | 'missed';
@@ -236,6 +235,7 @@ function initSchema() {
             created_at INTEGER NOT NULL,
             PRIMARY KEY (rule_id, identity)
         );
+        CREATE INDEX IF NOT EXISTS idx_rule_hits_schedule ON recording_rule_hits(schedule_id);
     `);
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN rule_id INTEGER');
@@ -243,7 +243,7 @@ function initSchema() {
     // #409 (Codex R2 on 1116 and its fix check, high): which rule's pass inserted a schedule, written in the same
     // transaction as the insert. A rule_id alone does not say so: before 1116, and on an older build after a rollback, a
     // rule could stamp its rule_id on a viewer's booking it found in the exact slot. Never backfilled (older rows have no
-    // entry), dropped by the triggers below whenever a rule_id changes, and only counted while it names the row's present rule_id:
+    // entry), dropped wherever this build clears a rule_id, and only counted while it names the row's present rule_id:
     // an unfollow (recordingRules.followsStopped) cancels only such rows. A table of its own, so no schedule row (and so
     // no answer the client sees) changes shape.
     db.exec(`
@@ -265,6 +265,22 @@ function initSchema() {
             BEGIN DELETE FROM schedule_rule_made WHERE schedule_id = OLD.id; END;
         `);
     } catch (e) { /* a partial test db: with no entries an unfollow cancels nothing */ }
+    // #458: the official game of a rule's booking that has no sport_game_id: a Test's day (rulePairing.noteFixture).
+    // A table of its own, so an older build after a rollback ignores it.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS schedule_fixture (
+            schedule_id INTEGER PRIMARY KEY,
+            game_id TEXT NOT NULL
+        );
+    `);
+    // ... and whether a viewer has changed a rule's booking since (its start early or finish late): then no rule cancels it for its game's new date
+    try {
+        db.exec('ALTER TABLE schedule_rule_made ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
+    } catch (e) { /* already present */ }
+    try {
+        db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_fixture_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_fixture WHERE schedule_id = OLD.id; END;`);
+    } catch (e) { /* a partial test db */ }
     // 0276: 'partial' (a file being written) or 'published' (a finished file under its final name, not
     // yet recorded in the database): see recordingOwners.
     try {
@@ -283,7 +299,7 @@ function initSchema() {
         db.exec('ALTER TABLE recording_rules ADD COLUMN sport TEXT');
     } catch (e) { /* already present */ }
     // 1.16.0: a 'team' rule's ESPN team id and the league it was chosen in (the match name stays, display only): the
-    // rule books the games of that id (recordingRules.teamCandidates). Additive: older builds ignore both and keep
+    // rule books the games of that id (ruleCandidates.teamCandidates). Additive: older builds ignore both and keep
     // matching by name. Filled for older rules by services/sportTeamIds.js where the name maps to one team.
     // espn_source: 'chosen' (a client picked that team: the rule books by the id) or 'migrated' (sportTeamIds.js inferred
     // it from the name: kept for the apps, the rule still books by name, so no later change of follows narrows it).
@@ -434,6 +450,16 @@ const scheduled = {
         `).get(Number(sourceId), nowMs)!.n;
     },
 
+    /** The official game a schedule is booked for: linked to it, or (a Test's day: a rule's) noted beside it. */
+    gameOf(schedule: Pick<ScheduledRow, 'id' | 'sport_game_id'>): string | null {
+        return schedule.sport_game_id || getDb().prepare<[number], { game_id: string }>('SELECT game_id FROM schedule_fixture WHERE schedule_id = ?').get(schedule.id)?.game_id || null;
+    },
+
+    /** Whether a viewer chose a booking in a clash, or changed the times of one a rule made: no rule cancels it for its game's new time (#458). */
+    isKept(id: number): boolean {
+        return Boolean(getDb().prepare('SELECT 1 FROM scheduled_recordings s LEFT JOIN schedule_rule_made m ON m.schedule_id = s.id WHERE s.id = ? AND (s.chosen_at IS NOT NULL OR m.changed = 1)').get(id));
+    },
+
     /** Schedule id -> the sport game it records (#345), for the schedules that have one. */
     gameIds(): Map<number, string> {
         const db = getDb();
@@ -441,23 +467,28 @@ const scheduled = {
         return new Map(db.prepare<[], { id: number; sport_game_id: string }>('SELECT id, sport_game_id FROM scheduled_recordings WHERE sport_game_id IS NOT NULL').all().map(r => [r.id, r.sport_game_id]));
     },
 
-    /** Pending schedules, in the order they were made: a reader judges their windows (recordingWindow). */
-    listPending(): ScheduledRow[] {
-        return getDb().prepare<unknown[], ScheduledRow>("SELECT * FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting')").all();
-    },
-
-    // Schedules due to start (their start-early counted) that haven't started yet, never one being cancelled.
+    // Find schedules due to start (accounting for pre-buffer) that haven't started yet.
     // 'waiting' is included deliberately: a recording held back because a viewer
     // is using the provider's only stream must be retried on every tick, which
     // is what makes it start the moment playback stops.
     findDueToStart(nowMs: number): ScheduledRow[] {
-        return this.listPending().filter(s => !s.cancelling && recordingWindow(s).startsAt <= nowMs);
+        const db = getDb();
+        return db.prepare<unknown[], ScheduledRow>(`
+            SELECT * FROM scheduled_recordings
+            WHERE status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0
+              AND (program_start - (pre_buffer_min * 60000)) <= ?
+        `).all(nowMs);
     },
 
-    // Schedules whose padded guide end passed without ever starting (e.g. server
-    // was off, or a viewer never released the stream): `floor`, since only a running one has an event stop
+    // Find schedules whose window fully passed without ever starting (e.g. server
+    // was off, or a viewer never released the stream)
     findMissed(nowMs: number): ScheduledRow[] {
-        return this.listPending().filter(s => recordingWindow(s).floor < nowMs);
+        const db = getDb();
+        return db.prepare<unknown[], ScheduledRow>(`
+            SELECT * FROM scheduled_recordings
+            WHERE status IN ('scheduled', 'waiting')
+              AND (program_end + (post_buffer_min * 60000)) < ?
+        `).all(nowMs);
     },
 
     // 0156: missed/failed schedules stay visible for a while after the fact
@@ -498,7 +529,7 @@ const scheduled = {
      * once recordingGuideEnd has moved the end; an event stop is never part of it), so a recording's extension does not
      * swallow a separately listed airing that starts inside it.
      */
-    findActiveByGame(gameId: string, start: number | null = null, end: number | null = null, excludeId: number | null = null): ScheduledRow | null {
+    findActiveByGame(gameId: string, start: number | null = null, end: number | null = null, excludeId: number | null = null, notOf: ((gameId: string, start: number, end: number) => boolean) | null = null): ScheduledRow | null {
         initSchema();
         const windowed = Number.isFinite(start) && Number.isFinite(end) && end! > start!;
         const params = [gameId, ...(windowed ? [end, start] : []), ...(excludeId != null ? [excludeId] : [])];
@@ -507,8 +538,8 @@ const scheduled = {
             WHERE sport_game_id = ? AND status IN ('scheduled', 'recording', 'waiting') AND COALESCE(cancelling, 0) = 0
               ${windowed ? 'AND program_start < ? AND COALESCE(program_end_original, program_end) > ?' : ''}
               ${excludeId != null ? 'AND id != ?' : ''}
-            ORDER BY id LIMIT 1
-        `).get(...params));
+            ORDER BY id
+        `).all(...params).find(s => !notOf?.(gameId, s.program_start, s.program_end_original ?? s.program_end)));
     },
 
     /**

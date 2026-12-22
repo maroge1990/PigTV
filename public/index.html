@@ -408,14 +408,6 @@
             <!-- R5: recording rules -->
             <section id="rules-section" class="rec-card" aria-labelledby="rules-heading">
               <div class="rec-card-head"><h3 id="rules-heading">Recording rules</h3><span id="rules-count" class="rec-count"></span></div>
-              <form id="rule-add-form" class="rec-form">
-                <label for="rule-add-match">Record every game of a team or league</label>
-                <div class="rec-form-row">
-                  <input type="text" id="rule-add-match" class="rec-input" maxlength="120" placeholder="Collingwood, AFL, NFL: Chiefs">
-                  <button type="submit" class="btn btn-secondary">Add rule</button>
-                </div>
-                <p id="rule-add-status" class="rec-hint" role="status"></p>
-              </form>
               <div id="recording-rules-list"></div>
             </section>
             <!-- 0156: missed/failed schedules from the last 7 days, only shown when there are any -->
@@ -1161,7 +1153,7 @@
   <script src="/js/pages/sport/F1View.js?v=1"></script>
   <script src="/js/pages/sport/CricketView.js?v=1"></script>
   <script src="/js/pages/sport/EventsView.js?v=1"></script>
-  <script src="/js/pages/sport/PageView.js?v=1"></script>
+  <script src="/js/pages/sport/LeaguePageView.js?v=1"></script>
   <script src="/js/pages/SportsPage.js?v=13"></script>
   <script src="/js/pages/sport/LeaguePages.js?v=2"></script>
   <script src="/js/pages/sport/Watch.js?v=2"></script>
@@ -1174,7 +1166,7 @@
   <script src="/js/pages/recordings/Rules.js?v=1"></script>
   <script src="/js/pages/recordings/Undo.js?v=2"></script>
   <script src="/js/pages/recordings/Player.js?v=1"></script>
-  <script src="/js/pages/ProvidersSettings.js?v=8"></script>
+  <script src="/js/pages/ProvidersSettings.js?v=9"></script>
   <script src="/js/pages/BackupLinksSettings.js?v=5"></script>
   <script src="/js/pages/SportSettings.js?v=8"></script>
   <script src="/js/pages/Settings.js?v=21"></script>
@@ -1192,7 +1184,7 @@
   <script src="/js/pages/StatusPage.js?v=10"></script>
   <script src="/js/providerReminders.js?v=3"></script>
   <script src="/js/recordingsFeed.js?v=1"></script>
-  <script src="/js/app.js?v=20" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
+  <script src="/js/app.js?v=21" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
 </body>
 
 </html>

@@ -2,7 +2,7 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 const { createStore } = require('../server/services/sportsDashboardStore.mts');
-const dashboard = require('../server/services/sportsDashboard.mts');
+const sportCards = require('../server/services/sportCards.mts');
 const { arrange } = require('../server/services/sportFront.mts');
 const f1 = require('../server/services/sportPageF1.mts');
 const { answers } = require('./fixtures/sport-page-f1.json');
@@ -27,7 +27,7 @@ const airing = (start, lead) => ({ id: 'ev-kc', league: 'NFL', title: 'Chiefs v 
 function card({ now, start, lead, snapshot = scheduled }) {
     const s = store();
     s.ingest([game(start, snapshot)], now - 100000);
-    return dashboard.buildDashboard(s, { now, userId: '1', timezone: 'Australia/Melbourne', events: [airing(start, lead)], channelTimes: true,
+    return sportCards.buildDashboard(s, { now, userId: '1', timezone: 'Australia/Melbourne', events: [airing(start, lead)], channelTimes: true,
         upcomingHours: 72 }).games.find(g => g.id === 'espn:football/nfl:1');
 }
 

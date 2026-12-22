@@ -12,7 +12,7 @@
  *   IndyCar, NASCAR  by date, one card per race, RACE_LENGTH long
  *
  * A card's `players` are the names in its draw, field, card or entry list, what a followed player, fighter or driver is
- * found by (sportsDashboard.followMatchesFor); they never reach a client. Tennis and golf ask for this week's events
+ * found by (sportCards.followMatchesFor); they never reach a client. Tennis and golf ask for this week's events
  * (no date): a tournament spans days, and its feed is large (a Grand Slam's is ~1.9 MB), so MAX_BYTES is its own.
  */
 export interface LeagueSpec { path: string; kind: 'tennis' | 'golf' | 'fight' | 'race'; major?: boolean; dated?: boolean }
@@ -90,7 +90,7 @@ function playersOf(competitions: Raw[]) {
 /**
  * #377 (Codex round 1 on 0997): while results are withheld (a score delay, spoilers hidden) a tennis name is shown, or a
  * follow matched by it, only when it was known before any result of the event. The one rule, for the events page
- * (sportPageEvents) and the front page's follows (sportsDashboard, through a card's `safePlayers`):
+ * (sportPageEvents) and the front page's follows (sportCards, through a card's `safePlayers`):
  *  - a round is an opening round by ESPN's round id (1 the main draw's first, 11 qualifying's first); by its name only
  *    when there is no id ("Round 1", "1st Round", "First Round", "Qualifying 1st Round", "Round Robin"); an id and a
  *    name that disagree (an opening id with a later round's name, or the reverse) are not an opening round (fail closed);
@@ -218,9 +218,31 @@ function normalize(json: Raw, league: string, source: string): CollectorGame[] {
     return out;
 }
 
+const EASTERN = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/**
+ * Whether a race's or a fight night's start is only its day: midnight US Eastern, which ESPN puts, called valid, where no hour
+ * is set. A tournament's start is a day by nature (its listings run on any of its days), so never.
+ */
+const noHour = (league: string, start: number): boolean => has(league) && LEAGUES[league]!.dated === true && EASTERN.format(start) === '00:00';
+/** The races and fight nights of an answer whose time ESPN says is not set (full ids): by what gives the card its start, so a night's first bout. */
+function openIds(json: Raw, league: string, source: string): Set<string> {
+    const out = new Set<string>();
+    if (!LEAGUES[league]!.dated) return out;
+    for (const e of json.events as Raw[]) {
+        const all = (Array.isArray(e?.competitions) ? e.competitions : []) as Raw[], fight = LEAGUES[league]!.kind === 'fight';
+        const dated = all.filter(c => time(c?.date) !== null).sort((a, b) => time(a.date)! - time(b.date)!);
+        const first = fight ? dated.filter(c => time(c.date) === time(dated[0]!.date)) : all.slice(0, 1);
+        if ((first.length ? first : [e]).some(c => {
+            const type = (c?.status ?? e?.status)?.type;
+            return (c?.timeValid ?? e?.timeValid) === false || /\bTB[ACD]\b/.test(`${type?.detail ?? ''} ${type?.shortDetail ?? ''}`);
+        })) out.add(`espn:${source}:${e?.id}`);
+    }
+    return out;
+}
+
 // 0428 (C-V): the events page (sportPageEvents.mts) reads the same events with the same helpers, so its ids, dates and
 // states are the cards'.
 export {
     LEAGUES, MAX_BYTES, GOLF_MAJOR, has, normalize, personKey, stateOf, place, text, time, roundClass, knownBefore,
-    safePlayersOf
+    safePlayersOf, noHour, openIds
 };

@@ -3,7 +3,7 @@ afterEach(()=>{try{require('../server/services/espnRequestPolicy.mts').reset();}
 const assert=require('node:assert/strict');
 const Database=require('better-sqlite3');
 const {performance}=require('node:perf_hooks');
-const dashboard=require('../server/services/sportsDashboard.mts');
+const dashboard=require('../server/services/sportsDashboard.mts'), sportCards = require('../server/services/sportCards.mts'), gameJoin = require('../server/services/gameJoin.mts');
 const {createStore}=require('../server/services/sportsDashboardStore.mts');
 const espn=require('../server/services/sportsScoresEspn.mts');
 const fixtures=require('../server/services/sportsFixtures.mts');
@@ -21,13 +21,13 @@ test('M1: latest completion cannot leak through delayed channel/availability/act
     const {store:s}=makeStore();s.updatePreferences('1',{avoidSpoilers:true,scoreDelaySeconds:300,revision:0});
     s.ingest([game()],NOW-301000);
     const opts={now:NOW,userId:'1',events:[event()]};
-    const before=dashboard.buildDashboard(s,opts).games[0];
+    const before=sportCards.buildDashboard(s,opts).games[0];
     s.ingest([game(0,{snapshot:{state:'finished',progress:{period:4},scores:['24','21'],situation:null}})],NOW-1000);
-    const after=dashboard.buildDashboard(s,opts).games[0];
+    const after=sportCards.buildDashboard(s,opts).games[0];
     assert.equal(after.status,'live');
     for(const field of ['channels','availability','broadcastStatus','canWatch','events']) assert.deepEqual(after[field],before[field],field);
     assert.equal(after.canWatch,true);assert.equal(after.scores,undefined);
-    assert.equal(dashboard.buildDashboard(s,{...opts,now:NOW+300000}).games[0].canWatch,false);
+    assert.equal(sportCards.buildDashboard(s,{...opts,now:NOW+300000}).games[0].canWatch,false);
 });
 
 test('M3: three short-format cricket matches two days apart each join their own airing',()=>{
@@ -35,7 +35,7 @@ test('M3: three short-format cricket matches two days apart each join their own 
         const games=[0,1,2].map(i=>game(i,{league:'Cricket',format,start:NOW+i*48*H,title:'Australia v India',
             competitors:[{id:'a',name:'Australia',aliases:['Australia'],logo:null},{id:'b',name:'India',aliases:['India'],logo:null}]}));
         const events=games.map((g,i)=>event(i,{league:'Cricket',title:`Australia v India · ${format.toUpperCase()}`,start:g.start,end:g.start+4*H}));
-        const joins=dashboard.matchBroadcasts(games,events);
+        const joins=gameJoin.matchBroadcasts(games,events);
         assert.deepEqual(games.map(g=>joins.get(g.id).map(e=>e.id)),[['event0'],['event1'],['event2']],format);
     }
 });
@@ -46,13 +46,13 @@ test('M3: cricket parent/day end is not a trustworthy match end, and short-forma
     const [g]=espn.normalize(p,'Cricket','cricket/123');assert.equal(g.end,null);
     p.events[0].competitions[0].endDate=p.events[0].endDate;
     const [untrusted]=espn.normalize(p,'Cricket','cricket/123');assert.equal(untrusted.end,null);
-    assert.equal(dashboard.matchBroadcasts([untrusted],[event(0,{league:'Cricket',title:'Australia v India · T20',start:NOW+48*H,end:NOW+52*H})]).get(untrusted.id).length,0);
+    assert.equal(gameJoin.matchBroadcasts([untrusted],[event(0,{league:'Cricket',title:'Australia v India · T20',start:NOW+48*H,end:NOW+52*H})]).get(untrusted.id).length,0);
 });
 
 test('H1: statements are prepared once, not twice per card on each poll',()=>{
     const {store:s,db}=makeStore();s.ingest(Array.from({length:300},(_,i)=>game(i)),NOW-100000);
     let prepared=0;const original=db.prepare;db.prepare=function(...args){prepared++;return original.apply(this,args);};
-    dashboard.buildDashboard(s,{now:NOW,userId:'1',events:Array.from({length:300},(_,i)=>event(i))});
+    sportCards.buildDashboard(s,{now:NOW,userId:'1',events:Array.from({length:300},(_,i)=>event(i))});
     assert.ok(prepared<=5,`request prepared ${prepared} statements`);
 });
 
@@ -69,7 +69,7 @@ test('H1/L4: realistic 300-game and 72-hour guide matching has a cold projection
     let ms=Infinity,wall=Infinity,result;
     for(let i=0;i<5;i++){
         const started=performance.now(),cpu=cpuMs();
-        result=dashboard.buildDashboard(s,{now:NOW,userId:'1',league:'NFL',events});
+        result=sportCards.buildDashboard(s,{now:NOW,userId:'1',league:'NFL',events});
         ms=Math.min(ms,cpuMs()-cpu);wall=Math.min(wall,performance.now()-started);
     }
     t.diagnostic(`projection=${ms.toFixed(1)}ms ${process.threadCpuUsage?'thread CPU':'wall'}, ${wall.toFixed(1)}ms wall (best of 5)`);assert.ok(result.games.length>0);
@@ -87,7 +87,7 @@ test('H1/L4 (1129): the guide join\'s team names cost a league linear work, not 
             {id:`b${i}`,name:`Beta${i}`,aliases:[`Beta${i}`,long(i+7)],logo:null}]}));
         let count=0;const patched=[[String.prototype,'includes'],[Array.prototype,'join'],[Array.prototype,'slice']].map(([o,k])=>[o,k,o[k]]);
         for(const [o,k,f] of patched)o[k]=function(...args){count++;return f.apply(this,args);};
-        try{dashboard.matchBroadcasts(games,[]);}finally{for(const [o,k,f] of patched)o[k]=f;}
+        try{gameJoin.matchBroadcasts(games,[]);}finally{for(const [o,k,f] of patched)o[k]=f;}
         return count;};
     const base=work(100,10),teams=work(400,10),longer=work(100,40);
     assert.ok(teams<=4*base+100,`100 games made ${base} comparisons, 400 made ${teams}`);
@@ -118,15 +118,15 @@ test('M2: one upstream throttle pauses every dashboard URL and bounds concurrent
 test('L1: category-wide selection is unioned with team follows; team-only follows remain narrow',()=>{
     const {store:s}=makeStore();s.ingest([game()],NOW-100000);
     const opts={now:NOW,userId:'1',follow:['NFL: Another Team'],leagues:new Set(['NFL']),events:[]};
-    assert.equal(dashboard.buildDashboard(s,opts).games.length,0);
-    assert.equal(dashboard.buildDashboard(s,{...opts,broadLeagues:new Set(['NFL'])}).games.length,1);
+    assert.equal(sportCards.buildDashboard(s,opts).games.length,0);
+    assert.equal(sportCards.buildDashboard(s,{...opts,broadLeagues:new Set(['NFL'])}).games.length,1);
 });
 
 test('L2: first-seen historic finals buffer without fabricating a recent finish, then disappear',()=>{
     const {store:s}=makeStore();s.ingest([game(0,{snapshot:{state:'finished',progress:{},scores:['24','21'],situation:null}})],NOW);
     assert.equal(s.catalog()[0].finishedAt,null);
-    assert.equal(dashboard.buildDashboard(s,{now:NOW+1000,userId:'1'}).games[0].freshness,'buffering');
-    assert.equal(dashboard.buildDashboard(s,{now:NOW+90000,userId:'1'}).games.length,0);
+    assert.equal(sportCards.buildDashboard(s,{now:NOW+1000,userId:'1'}).games[0].freshness,'buffering');
+    assert.equal(sportCards.buildDashboard(s,{now:NOW+90000,userId:'1'}).games.length,0);
 });
 
 test('L3: one collection tick batches all candidate writes into a single ingest transaction',async()=>{
@@ -173,8 +173,8 @@ test('M3: clearly nearest cricket start wins overlapping multi-day windows; equa
     const first=game(1,{league:'Cricket',format:'test',start:NOW-72*H});
     const second=game(2,{league:'Cricket',format:'test',start:NOW,competitors:first.competitors,title:first.title});
     const e=event(1,{league:'Cricket',title:first.title,start:NOW,end:NOW+8*H});
-    let joined=dashboard.matchBroadcasts([first,second],[e]);assert.equal(joined.get(second.id).length,1);assert.equal(joined.get(first.id).length,0);
-    joined=dashboard.matchBroadcasts([{...first,start:NOW},second],[e]);assert.equal(joined.get(second.id).length,0);
+    let joined=gameJoin.matchBroadcasts([first,second],[e]);assert.equal(joined.get(second.id).length,1);assert.equal(joined.get(first.id).length,0);
+    joined=gameJoin.matchBroadcasts([{...first,start:NOW},second],[e]);assert.equal(joined.get(second.id).length,0);
 });
 
 
@@ -188,10 +188,10 @@ test('M1: a newer correction cannot remove a delayed final card through latest f
     s.ingest([game()],NOW-400000);
     s.ingest([game(0,{snapshot:{state:'finished',progress:{period:4},scores:['24','21'],situation:null}})],NOW-350000);
     const opts={now:NOW,userId:'1',events:[event()]};
-    const before=dashboard.buildDashboard(s,opts).games;
+    const before=sportCards.buildDashboard(s,opts).games;
     assert.equal(before.length,1);assert.equal(before[0].status,'finished');
     s.ingest([game(0,{snapshot:{state:'postponed',progress:{},scores:null,situation:null}})],NOW-1000);
-    assert.deepEqual(dashboard.buildDashboard(s,opts).games,before);
+    assert.deepEqual(sportCards.buildDashboard(s,opts).games,before);
 });
 
 test('M1: existing 0309 history upgrades final-transition times without trusting a newer catalog correction',()=>{
@@ -205,6 +205,6 @@ test('M1: existing 0309 history upgrades final-transition times without trusting
         db.prepare('UPDATE sports_score_history SET data=? WHERE game_id=? AND observed_at=?').run(JSON.stringify(data),row.game_id,row.observed_at);
     }
     const upgraded=createStore(db);
-    const card=dashboard.buildDashboard(upgraded,{now:NOW,userId:'1',events:[event()]}).games[0];
+    const card=sportCards.buildDashboard(upgraded,{now:NOW,userId:'1',events:[event()]}).games[0];
     assert.equal(card.status,'finished');assert.equal(card.canWatch,false);
 });
