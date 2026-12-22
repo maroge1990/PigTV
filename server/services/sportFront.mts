@@ -19,7 +19,7 @@
  *
  * #194 (D-41): every card is a fixture's game. The guide only adds channels to one; it never makes a card of its own.
  */
-import channelIds from './channelIds.js';
+import { bareChannelId } from './channelIds.mts';
 import * as sportCatalog from './sportCatalog.mts';
 import * as sportPageCricket from './sportPageCricket.mts';
 import * as sportGroups from './sportGroups.mts';
@@ -160,7 +160,6 @@ const isLive: (g: Card) => boolean = g => ONGOING.has(g.status) || g.onAir === t
 const byStart = (a: Card, b: Card) => a.start - b.start || a.id.localeCompare(b.id);
 const HOUR = 3600000;
 const FOOTBALL = new Set(sportCatalog.sport('Football')!.leagues);
-const { bareChannelId } = channelIds;
 const TYPICAL_HOURS: Record<string, number> = { F1: 2, MotoGP: 1, NFL: 3.25, NBA: 2.5, AFL: 3, AFLW: 2.5, NRLW: 2, 'Super Netball': 1.5, MLB: 3.25 };
 const CRICKET_HOURS: Record<string, number> = { t20: 4.5, odi: 9, test: 120, 'first-class': 120 };
 
