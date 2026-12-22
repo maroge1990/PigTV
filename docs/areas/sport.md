@@ -8,7 +8,7 @@ Guide programmes are recognised as games, joined to fixtures and scores (mostly 
 | Is this programme sport, and which game? | `services/sportsClassify.mts` (pure rules), `services/sportsEvents.mts` (the build, on a worker) |
 | Which provider categories carry sport | `services/sportCategories.mts` |
 | Fixtures | `services/sportsFixtures.mts`, `sportsFixturesEspn.mts`, `sportFeeds.mts` (leagues ESPN lacks), `sportIndividual.mts`, `sportTeamSchedule.mts` (a team's season) |
-| Scores and game cards | `services/sportsDashboard.mts` (with `sportsDashboardStore`, `…Worker`, `…Response`); `sportsScoresEspn.mts`, `espnState.mts` |
+| Scores and game cards | `services/sportsDashboard.mts` collects, `gameJoin.mts` finds a game's listings, `sportCards.mts` makes the cards (with `sportsDashboardStore`, `…Worker`, `…Response`); `sportsScoresEspn.mts`, `espnState.mts` |
 | Fetching politely from feeds | `services/sportFetch.mts`, `espnRequestPolicy.mts`, `sportDemand.mts` |
 | Sport home and its banners | `services/sportFront.mts`, `services/sportFrontBanners.mts`, `sportStage.mts` ("Round 20") |
 | Upcoming, to the end of the season | `services/sportUpcoming.mts` |

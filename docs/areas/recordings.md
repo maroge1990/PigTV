@@ -9,7 +9,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 | Making, moving, cancelling a schedule | `services/recordingSchedules.mts`, `services/recordingRemoval.mts` |
 | File names | `services/recordingNames.mts` |
 | Clashes, and which one wins | `services/recordingClash.mts` |
-| "Record my team", "record this series" | `services/recordingRules.mts`, `services/gameRuleLife.mts` |
+| "Record my team", "record this series" | `services/recordingRules.mts` (its parts: `ruleShared`, `ruleCandidates`, `rulePairing`), `services/gameRuleLife.mts` |
 | When it stops (guide end, game over) | `services/recordingGuideEnd.mts`, `services/recordingWindow.mts`, `services/sportOverrun.mts` |
 | The running capture and its provider | `services/recordingCapture.mts`, `services/recordingRoute.mts` |
 | Pieces, joining, work folders | `services/recordingSegments.mts`, `recordingEpochs.mts`, `recordingPieces.mts` |
