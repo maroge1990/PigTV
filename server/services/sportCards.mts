@@ -150,6 +150,16 @@ export function playersFor(g: Pick<GameMeta, 'league' | 'players' | 'safePlayers
     const tennis=individual.LEAGUES[g?.league as keyof typeof individual.LEAGUES]?.kind==='tennis';
     return withheld && tennis ? (Array.isArray(g!.safePlayers) ? g!.safePlayers : []) : g?.players;
 }
+// #544: a page of a whole season asks this of the same few hundred names for each followed team, thousands of games over.
+const sideNorms = new Map<string, string>(), SIDE_NORMS_MAX = 20000;
+function sideNorm(name: string): string {
+    let key = sideNorms.get(name);
+    if (key === undefined) {
+        if (sideNorms.size >= SIDE_NORMS_MAX) sideNorms.clear();
+        sideNorms.set(name, key = norm(name));
+    }
+    return key;
+}
 export function followMatchesFor(g: Followable,teams: FollowedTeams | null | undefined,listedBy=new Map<string, Set<string>>(),withheld=false): FollowMatch[] {
     const names=(teams?.[g.league] || []).filter(n=>typeof n==='string' && n);
     if(!names.length) return [];
@@ -162,9 +172,9 @@ export function followMatchesFor(g: Followable,teams: FollowedTeams | null | und
         .map(name=>({name,competitor:null}));
     const out: FollowMatch[]=[];
     for(const name of names) {
-        const wanted=norm(name);
+        const wanted=sideNorm(name);
         if(!wanted) continue;
-        const competitor=g.competitors.findIndex(c=>[c.name,...(c.aliases || [])].some(a=>typeof a==='string' && norm(a)===wanted));
+        const competitor=g.competitors.findIndex(c=>[c.name,...(c.aliases || [])].some(a=>typeof a==='string' && sideNorm(a)===wanted));
         if(competitor>=0) out.push({name,competitor});
     }
     return out;
