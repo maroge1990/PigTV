@@ -47,8 +47,9 @@ function getDb(): Db {
 }
 
 /**
- * The tables, and the games the collector's catalogue has that they lack (an upgrade: as the oldest word) or has heard of
- * since (an older build ran on this database: as the newest).
+ * The tables, and the games the collector's catalogue has that they lack (an upgrade: as the oldest word) or an older build
+ * has heard of since (after a rollback: as the newest). `sport_cards`: the catalogue's rows this build wrote (noteCard), by
+ * their own time, so what is not among them is an older build's: no comparing of clocks (4.4.0, independent review).
  */
 function prepare(db: Db): void {
     db.exec(`CREATE TABLE IF NOT EXISTS sport_counters (name TEXT PRIMARY KEY, n INTEGER NOT NULL);
@@ -57,21 +58,28 @@ function prepare(db: Db): void {
             start INTEGER, settled INTEGER NOT NULL, was INTEGER, start_asked INTEGER NOT NULL,
             state TEXT NOT NULL, state_asked INTEGER NOT NULL,
             data TEXT, data_asked INTEGER NOT NULL, seen_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS sport_cards (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS sport_games_start ON sport_games(start);`);
     ready.add(db);
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sports_dashboard_catalog'").get()) return;
-    const missing = db.prepare<[], { data: string; observed_at: number; state: string | null; held: number }>(`SELECT c.data, c.observed_at, g.id IS NOT NULL AS held,
+    const missing = db.prepare<[], { id: string; data: string; observed_at: number; state: string | null; held: number; start: number | null }>(`SELECT c.id, c.data, c.observed_at, g.start, g.id IS NOT NULL AND s.at IS NOT c.observed_at AS held,
             (SELECT json_extract(h.data, '$.state') FROM sports_score_history h WHERE h.game_id = c.id ORDER BY h.observed_at DESC LIMIT 1) AS state
-        FROM sports_dashboard_catalog c LEFT JOIN sport_games g ON g.id = c.id WHERE g.start IS NULL OR c.observed_at > g.seen_at`).all();
+        FROM sports_dashboard_catalog c LEFT JOIN sport_games g ON g.id = c.id LEFT JOIN sport_cards s ON s.id = c.id
+        WHERE g.start IS NULL OR s.at IS NOT c.observed_at`).all();
     if (!missing.length) return;
     const later = missing.some(m => m.held) ? nextRead(db) : 0;
     db.transaction(() => {
         for (const m of missing) {
-            const game = JSON.parse(m.data) as GameMeta;
-            take(db, [factOf({ ...game, snapshot: { state: m.state || 'unknown' } } as FeedGame, m.held ? later : 0, game.start <= m.observed_at + OFTEN_MS)], m.observed_at);
+            const game = JSON.parse(m.data) as GameMeta, same = m.start !== null && Math.abs(m.start - game.start) < SAME_MS; // (it cannot tell whether that start is settled)
+            take(db, [factOf({ ...game, snapshot: { state: m.state || 'unknown' } } as FeedGame, m.held ? later : 0, same ? undefined : game.start <= m.observed_at + OFTEN_MS)], m.observed_at);
+            noteCard(db, m.id, m.observed_at);
         }
+        db.prepare('DELETE FROM sport_cards WHERE id NOT IN (SELECT id FROM sports_dashboard_catalog)').run();
     })();
 }
+
+/** The collector's catalogue row of a game is this build's, written with this time. */
+const noteCard = (db: Db, id: string, at: number): void => { db.prepare('INSERT OR REPLACE INTO sport_cards (id, at) VALUES (?, ?)').run(id, at); };
 
 /** One more on a stored counter: 'asked' (nextRead), 'revision' (a game changed). -> its new value */
 function count(db: Db, name: 'asked' | 'revision'): number {
@@ -188,4 +196,4 @@ function revision(): number {
     try { return getDb().prepare<[], { n: number }>("SELECT n FROM sport_counters WHERE name = 'revision'").get()?.n ?? 0; } catch { return 0; }
 }
 
-export { game, stateOf, games, isOff, revision, onChange, tell, take, factOf, cardFact, nextRead, prepare, prune, forget };
+export { game, stateOf, games, isOff, revision, onChange, tell, take, factOf, cardFact, nextRead, noteCard, prepare, prune, forget };

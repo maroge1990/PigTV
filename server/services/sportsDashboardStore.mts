@@ -275,6 +275,7 @@ function createStore(db: Db, { readOnly = false, onChange = null }: { readOnly?:
                 putHistory.run(game.id, at, record);
             }
             putCatalog.run(game.id, game.league, game.start, JSON.stringify(metadata), at, finishedAt);
+            officialGames.noteCard(db, game.id, at);
             for (const [prefix, alias] of aliasesOf(game.id, game.competitors)) putAlias.run(prefix, alias, at);
         }
         return officialGames.take(db, facts, now);

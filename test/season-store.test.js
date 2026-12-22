@@ -262,3 +262,28 @@ test('an upgrade starts from the collector\'s catalogue, and what an older build
     old(NOW + 3 * DAY, NOW + 5 * H); official.prepare(d);
     assert.equal(official.game(id(1)).start, NOW + 3 * DAY, 'a rollback: read by the older build after');
 });
+
+// 4.4.0, independent review: an answer comes after its pass began, so a row's own time is no sign of another build
+test('a restart changes nothing the fixtures said: not a time not settled, a postponement, nor the newer answer', () => {
+    const d = sqlite.getDb(), store = dashboard.store(), late = NOW + 5000;
+    const both = (n, start, { open = false, state } = {}) => { const [game] = espn.normalize({ events: [event(n, start, state ? { state } : {})] }, 'AFL', AFL.source), asked = store.nextRead();
+        store.ingestBatch([{ game, observedAt: late, asked }], { facts: [official.cardFact(game, asked, open, NOW)], now: NOW }); };
+    both(1, NOW + DAY, { open: true });
+    both(2, NOW + DAY);
+    save([event(2, NOW + 2 * DAY)]);
+    both(3, NOW + DAY);
+    save([event(3, NOW + DAY, { state: 'STATUS_POSTPONED' })]);
+    const all = () => d.prepare('SELECT id, start, settled, was, state FROM sport_games ORDER BY id').all(), was = all(), asked = store.nextRead();
+    for (let i = 0; i < 2; i++) official.prepare(d);
+    assert.deepEqual(all(), was);
+    assert.equal(store.nextRead(), asked + 1, 'and gives nothing a newer number');
+    // an older build did run: its row is the newest word, but says nothing of a time held as not settled
+    d.prepare('UPDATE sports_dashboard_catalog SET observed_at = observed_at + 1 WHERE id = ?').run(id(1));
+    official.prepare(d);
+    assert.equal(official.game(id(1)).startKnown, false);
+    // a game only the season had, which an older build then heard of: the newest word, for good
+    save([event(4, NOW + 2 * DAY)]);
+    d.prepare('INSERT INTO sports_dashboard_catalog SELECT ?, league, ?, json_set(data, \'$.id\', ?, \'$.start\', ?), observed_at, NULL FROM sports_dashboard_catalog WHERE id = ?').run(id(4), NOW + DAY, id(4), NOW + DAY, id(2));
+    official.prepare(d);
+    assert.equal(official.game(id(4)).start, NOW + DAY);
+});
