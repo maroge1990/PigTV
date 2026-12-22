@@ -1,1 +1,29 @@
-{"PigTVTests/SettingsRecordingLoadTests.swift":["PigState"],"PigTVTests/RecordingsPadTests.swift":["RecordingsCore"]}
+{
+"PigTVTests/SettingsRecordingLoadTests.swift": [
+"PigState"
+],
+"PigTVTests/RecordingsPadTests.swift": [
+"RecordingsCore"
+],
+"PigTVTests/GuideLoadReviewTests.swift": [
+"PigShared"
+],
+"PigTVTests/GuidePadTests.swift": [
+"SportCore"
+],
+"PigTVTests/RecordingsHeroHeightTests.swift": [
+"SportCore"
+],
+"PigTVTests/RealPlaybackTests.swift": [
+"PlayerCore"
+],
+"PigTVTests/GuideHeadingReviewTests.swift": [
+"PigShared"
+],
+"PigTVTests/GuideHeadingTests.swift": [
+"PigShared"
+],
+"PigTVTests/OnNowMenuChoiceTests.swift": [
+"SportUI"
+]
+}

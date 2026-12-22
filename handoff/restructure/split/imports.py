@@ -75,6 +75,7 @@ for p in sorted(glob.glob('PigTVTests/**/*.swift',recursive=True)):
     s=re.sub(r'\bPigKit\.(\w+)',lambda m:(sorted(types[m[1]])[0]+'.'+m[1]) if len(types.get(m[1],()))==1 else m[0],s)
     s=qualify(s)
     if not w: w={'PigKit'}
+    elif w!={'PigShared'}: w|={'PigBase'}
     tn+=len(w); open(p,'w').write(s.replace('@testable import PigKit\n',''.join('@testable import %s\n'%x for x in sorted(w))))
 print(tn,'test imports')
 P='PigKit/Package.swift'; z=open(P).read()
