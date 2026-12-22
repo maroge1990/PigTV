@@ -208,6 +208,8 @@ class EpgGuide {
             return true;
         } catch (err) {
             console.error('[EPG] Display refresh failed:', err);
+            // This check may have overtaken a move to other hours, which then drew nothing: show the hours asked for.
+            if (window.app?.currentPage === 'guide' && this.startTime && this.startTime.getTime() !== this.renderWindow().start) this.render({ keepScroll: true });
             return false;
         }
     }

@@ -314,6 +314,30 @@ test('Live TV, left while it loads, overtakes the Guide\'s first load: the Guide
     }
 });
 
+test('Later, overtaken by a check that then fails, still moves the grid to the hours asked for', async () => {
+    const { epg, calls, server, c } = guideWithServer();
+    Object.assign(epg, { loadSchedules: async () => false, timeOffset: 0, renderWindow() { const start = 1000 + this.timeOffset * 3600000; return { start, end: start + 86400000 }; } });
+    epg.render = function () { calls.push('render'); this.startTime = new Date(this.renderWindow().start); };
+    await epg.refreshIfChanged({ force: true });
+    epg.render();
+    const answers = [];
+    c.API.library.guide = () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); });
+    const settled = () => new Promise(resolve => setImmediate(resolve));
+    const later = epg.navigate(3);
+    await settled();
+    server.version = 'v2';
+    const check = epg.refreshTick({ arriving: true });
+    await settled();
+    answers[0].resolve({ channels: [], nextCursor: null });
+    answers[1].reject(new Error('no answer'));
+    await Promise.all([later, check]);
+    assert.equal(epg.startTime.getTime(), 1000 + 3 * 3600000);
+    calls.length = 0;
+    c.API.library.guide = async () => { throw new Error('no answer'); };
+    await epg.refreshTick({ arriving: true });
+    assert.ok(!calls.includes('render'), 'a failed check alone redraws nothing');
+});
+
 test('new guide data under somebody scrolling leaves the grid where it was; opening the Guide starts at the top', async () => {
     const { epg, server, c } = guideWithServer();
     delete epg.render; // the real one
