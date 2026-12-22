@@ -1893,7 +1893,8 @@ client that gets 404 keeps building Upcoming from `/front` as before.
     before play included); a `/front` card from `horizon` on (a next round) is not. The near window always wins: a game it
     holds is never also a schedule card.
   - Items from `horizon` on come from season schedules, read once a day per follow (kept 24 hours; a football read
-    missing its games ahead, or any failed read, is retried after 15 minutes).
+    missing its games ahead, or any failed read, is retried after 15 minutes). Between seasons they are the next
+    season's games, once ESPN lists them (4.2.1, #458).
   - `complete`: false when a season schedule or calendar could not be read (ESPN failure, including a failed refresh or
     a read over a day old), or a followed team's ESPN id is not known yet: those follows' items past the horizon are
     from their last good read while it is under 7 days old, else missing until a later read works; the near window is

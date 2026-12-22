@@ -7,7 +7,7 @@
  *                collector's 72 hours (a /front card from it on, a next round, is not the near window's). The near window
  *                always wins: a far game with one of its ids is dropped.
  *   schedule     each followed team's ESPN season schedule (sportFrontBanners.scheduleOf: football every competition
- *                PigTV knows), by the follow's ESPN team id (C-U `teamIds`, else the league's stored roster), normalised
+ *                PigTV knows; between seasons, the next one's once ESPN lists it), by the follow's ESPN team id (C-U `teamIds`, else the league's stored roster), normalised
  *                as the collector normalises it (sportsScoresEspn.normalize), so a card's id is the scoreboard's. Only
  *                games still scheduled, from the horizon on, in a league the follow's sport follows (the near window
  *                holds only those, so a card keeps its identity as it enters it). `source: "schedule"`.
@@ -346,7 +346,7 @@ function defaultSources({ userId, now, events, ended }: { userId: number; now: n
         follows: () => sportPagePrefs.follows(userId) as Prefs,
         front: (matches) => sportFront.front({ userId, events, ended, now, matches } as FrontArgs),
         fixturesOn: () => { try { return sportsFixtures.enabled(); } catch { return false; } },
-        schedule: (league, teamId) => B.scheduleOf(league, teamId, now, { cache: schedules, waitMs: WAIT_MS }),
+        schedule: (league, teamId) => B.scheduleOf(league, teamId, now, { cache: schedules, waitMs: WAIT_MS, nextSeason: true }),
         calendar: (path) => readCalendar(path, now),
         rosterId: (league, name) => B.rosterId(league, name),
         registerImage: (u) => logoCache.registerLogo(u)

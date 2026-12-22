@@ -259,7 +259,7 @@ function compileFollow(keywords: readonly string[], rosters: ReadonlyMap<string,
 const SHARED_NICKNAMES = new Set(['panthers', 'broncos', 'cowboys', 'titans', 'raiders', 'dolphins', 'lions', 'eagles', 'giants', 'saints']);
 const sharedNickname: (side: Pair[number]) => boolean = side => side.tokens.length === 1 && SHARED_NICKNAMES.has(side.tokens[0]!);
 // #24: a title that names a competition says which one it is, even one PigTV does not know.
-const OTHER_COMPETITION_RE = /\b(?:eredivisie|la ?liga|serie a|bundesliga|ligue 1|mls|a-?league|scottish premiership|carabao cup|league cup|copa)\b/i;
+const OTHER_COMPETITION_RE = /\b(?:eredivisie|la ?liga|serie a|bundesliga|ligue 1|mls|a-?league|scottish premiership|carabao cup|league cup|copa|constellation cup)\b/i;
 // #24, #154: a round number with two bare codes ("Round 21 CAR v BRI": AFL's Carlton v Brisbane) is too weak to infer a
 // league from abbreviations another code may share; named teams in a round are inferred as usual. #155: every round
 // marker parseSide drops (round 21, rd 21, rd21, r21), and a code is bare whatever punctuation follows it.
