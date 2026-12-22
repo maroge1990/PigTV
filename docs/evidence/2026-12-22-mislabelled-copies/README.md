@@ -24,6 +24,7 @@ Counted read-only on production's names: 16 of 3,970 copy pairs and 13 of 1,395 
 ## Codex on 1157 and 1158: 2 high, 2 medium, fixed in 1159
 - High: Live TV could save one listing's programme under another's guide id once two listings of a stream swapped places. The
   player now reads the listing by guide id, and sends the id of the row the programme came from.
+  Its fix check (high): an empty row for that listing let the other one in by position. Fixed in 1160: never the other's.
 - High: a pruned international's rule could lose its league (its series is found, not fixed). Both cricket groups are read
   while it waits. Only a rule marked by build 1149, never on `main`, can be in that state.
 - Medium: a first look at a returning game with no state used up the immediate booking. The first confirmed one books too.
