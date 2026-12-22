@@ -126,10 +126,11 @@ async function eventsFor(q: string, userId: number, limit: number, now: number, 
     const { events } = await lazyRequire('./sportsEvents').eventsFor({ hours: EVENT_HOURS, userId, now, decorateChannels });
     const named = events.filter((ev: any) => ev.kind === 'event' && ev.end > now && (match(ev.title) || (ev.aliases || []).some((a: string) => match(a))));
     if (!named.length) return [];
-    // #458: a game is one the official fixtures have (joined as Sport's pages join it); a guide listing alone, which may be
-    // a replay a channel marks live or a show, is only among the programmes
-    const dashboard = lazyRequire('./sportsDashboard'), catalogue = dashboard.store().catalog();
-    const real = new Set([...dashboard.matchForPages(catalogue, named, undefined, undefined, undefined, catalogue).values()].flat());
+    // #458: a game is one the official fixtures have (fixtureListings, with every listing of those competitions); a guide
+    // listing alone, which may be a replay a channel marks live or a show, is only among the programmes
+    const leagues = new Set(named.map((ev: any) => ev.league)), catalogue = lazyRequire('./sportsDashboard').store().catalog();
+    const { joined, loose } = await lazyRequire('./fixtureListings.mts').listingsOf(catalogue, events.filter((ev: any) => leagues.has(ev.league)));
+    const real = new Set([...[...joined.values()].flat(), ...loose]);
     return named
         .filter((ev: any) => real.has(ev))
         .sort((a: any, b: any) => a.start - b.start || a.title.localeCompare(b.title))

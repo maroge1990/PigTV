@@ -186,6 +186,14 @@ test('#57: a live game\'s airing is live; events, teams (followed first) and rec
     assert.deepEqual((await search('garden')).recordings.map(r => r.title), ['Gardening']);
 });
 
+test('#458: a game the guide words its own way is still among the games', async () => {
+    sqlite.getDb().prepare("UPDATE epg_programs SET title = 'NBA: Lakers v Green Team' WHERE title = 'NBA: Lakers v Celtics'").run();
+    load('services/sportsEvents.mts').reset();
+    assert.deepEqual((await search('green team')).events.map(e => e.league), ['NBA']);
+    sqlite.getDb().prepare("UPDATE epg_programs SET title = 'NBA: Lakers v Celtics' WHERE title = 'NBA: Lakers v Green Team'").run();
+    load('services/sportsEvents.mts').reset();
+});
+
 test('#57: channels by name in guide order, once each; % and _ are literal', async () => {
     assert.deepEqual((await search('drama')).channels.map(c => c.name), ['Drama Channel SD', 'Drama Channel HD']);
     assert.deepEqual((await search('entertainment')).channels.map(c => c.name), ['Entertainment One'], 'cross-listed: once');

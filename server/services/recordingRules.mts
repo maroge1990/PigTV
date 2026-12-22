@@ -30,6 +30,7 @@ import { gameRuleSpent } from './gameRuleLife.mts'; // #234: a game rule is spen
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as engine from './recordingEngine.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
+import * as fixtureListings from './fixtureListings.mts';
 import * as seasonStore from './seasonStore.mts';
 import * as pagePrefs from './sportPagePrefs.mts';
 import * as sportsCatalogue from './sportCatalog.mts';
@@ -646,11 +647,11 @@ const gamesAhead = (now: number): Game[] => seasonStore.withSeason(dashboard.sto
  *     event, as before, until the fixture says it is over.
  * A sport no fixtures are read for (darts; every sport with PIGTV_SPORT_FIXTURES=0) has only the guide, and goes by its listings.
  */
-async function sportCandidates(rule: Rule, now: number): Promise<AiringCandidate[]> {
+async function sportCandidates(rule: Rule, now: number, pass: Pass): Promise<AiringCandidate[]> {
     const follow = sportsEvents.compileFollow([rule.match]) as eventList.Follow;
     const follows = (title: string, others: unknown[], league: string | null | undefined): boolean => Boolean(sportsEvents.followedKeyword(follow, title,
         others.filter((x): x is string => typeof x === 'string'), league ? [league] : []));
-    const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true });
+    const { events, catalogue, listings } = await (pass.guide ??= guideOf(now));
     const out: AiringCandidate[] = [];
     // by the listing alone: as far as pairEvents looks. #207 (as gameAirings): the best channel whose own airing is still
     // to start, on that airing's times
@@ -663,32 +664,60 @@ async function sportCandidates(rule: Rule, now: number): Promise<AiringCandidate
     };
     const followsListing = (ev: SportEvent): boolean => follows(ev.title, ev.aliases || [], ev.league);
     const isGame = (ev: SportEvent): boolean => !ev.kind || ev.kind === 'event';
-    if (!sportsFixtures.enabled()) { // what the collector read before it was switched off says nothing about today
+    if (!listings) { // what the collector read before it was switched off says nothing about today
         events.filter(ev => isGame(ev) && followsListing(ev)).forEach(byListing);
         return out;
     }
-    const catalogue = gamesAhead(now);
-    const joined = dashboard.matchBroadcasts(catalogue, events, undefined, undefined, undefined, catalogue);
+    const { joined, loose } = listings;
     const wanted = catalogue.filter(g => joined.get(g.id)?.length && (follows(g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]), g.league)
         || joined.get(g.id)!.some(followsListing)));
     out.push(...gameAirings(wanted.filter(g => oneMatch(g) && g.start > now - 12 * 3600 * 1000), joined, now));
+    events.filter(ev => loose.has(ev) && followsListing(ev)).forEach(byListing);
     for (const g of wanted) {
         if (oneMatch(g) || gameClosed(g.id)) continue;
         joined.get(g.id)!.forEach(byListing);
     }
-    const read = sportsFixtures.neededLeagues(), taken = new Set([...joined.values()].flat().map(ev => ev.id));
-    const guide = events.filter(ev => isGame(ev) && !read.has(ev.league!) && !taken.has(ev.id) && followsListing(ev));
-    if (guide.length) {
-        const known = hasFixtures(follow, read);
-        guide.filter(ev => !known || sportsClassify.canonicalLeague(ev.league)).forEach(byListing);
-    }
+    const read = sportsFixtures.readLeagues(), taken = new Set([...joined.values()].flat().concat([...loose]).map(ev => ev.id));
+    const left = events.filter(ev => isGame(ev) && !taken.has(ev.id) && followsListing(ev));
+    const known = left.length > 0 && hasFixtures(follow, read);
+    const guide = (ev: SportEvent): boolean => !read.has(ev.league!) && (!known || Boolean(sportsClassify.canonicalLeague(ev.league) || sportsClassify.parseMatchup(ev.title)));
+    left.filter(guide).forEach(byListing);
+    sayLeftOut(rule, left.filter(ev => !guide(ev) && ev.start > now));
     return out;
+}
+
+/** What every keyword rule of a pass reads: the guide, the games, and which listings are whose (null: no fixtures, the switch is off). */
+interface Guide { events: SportEvent[]; catalogue: Game[]; listings: fixtureListings.Listings<SportEvent> | null }
+/** One evaluate(): worked out once, for the first keyword rule that asks. */
+interface Pass { guide?: Promise<Guide> }
+async function guideOf(now: number): Promise<Guide> {
+    const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true });
+    if (!sportsFixtures.enabled()) return { events, catalogue: [], listings: null };
+    const catalogue = gamesAhead(now);
+    const listings = await fixtureListings.listingsOf(catalogue, events as (SportEvent & { league: string })[]) as fixtureListings.Listings<SportEvent>;
+    // a listing hours from a game already played is a repeat of it, whatever the channel says
+    for (const g of catalogue) {
+        const on = listings.joined.get(g.id)!;
+        if (on.length && oneMatch(g) && on.some(ev => ev.start > g.start + 90 * 60e3) && sportsFixtures.seenOver(g.id)) listings.joined.set(g.id, on.filter(ev => ev.start <= g.start + 90 * 60e3));
+    }
+    return { events, catalogue, listings };
+}
+
+const leftOut = new Map<string, number>(); // rule and listing -> its start: each is said once
+/** The listings a rule follows that no fixture has, and so are not recorded: said once each, for "why was this not recorded?". */
+function sayLeftOut(rule: Rule, events: SportEvent[]): void {
+    for (const [key, start] of leftOut) if (start < Date.now() - 24 * 3600e3) leftOut.delete(key);
+    const fresh = events.filter(ev => !leftOut.has(`${rule.id}|${ev.id}`));
+    if (!fresh.length) return;
+    for (const ev of fresh) leftOut.set(`${rule.id}|${ev.id}`, ev.start);
+    const some = fresh.slice(0, 10).map(ev => `"${ev.title}" ${new Date(ev.start).toISOString().slice(0, 16)}Z`).join('; ');
+    console.log(`[Rules] Rule #${rule.id} (${rule.match}): ${fresh.length} listing(s) not recorded, no official game of their own: ${some}${fresh.length > 10 ? '; ...' : ''}`);
 }
 
 /**
  * Do the official fixtures of the leagues in `read` cover what a keyword rule follows: its league or its team's, or a word
  * that names a team or a game of one? Then a listing that names no competition ("Arsenal: Classic Matches") is no game of
- * it; only one of another competition PigTV knows and does not read is still taken from the guide.
+ * it; only one that names two sides, or is of another competition PigTV knows and does not read, is still taken from the guide.
  */
 function hasFixtures(follow: eventList.Follow, read: Set<string>): boolean {
     const named = follow.list.map(k => k.league || k.team?.league).filter(Boolean) as string[];
@@ -863,12 +892,14 @@ async function pairGames(rule: Rule, candidates: AiringCandidate[], priorHit: Pr
 
 /**
  * A keyword rule's candidates: a game by its identity (pairGames), its first time and every other listing by the instance
- * (pairEvents): a booking or a cancel made before games had identities here is still that game's. Never a schedule a
- * game's hit names.
+ * (pairEvents): a booking or a cancel made before games had identities here is still that game's. Never a schedule the
+ * hit of another of these games names.
  */
 async function pairSport(rule: Rule, candidates: AiringCandidate[], now: number, priorHit: PriorHit): Promise<Pairing> {
     const games = await pairGames(rule, candidates.filter(c => c.gameId), priorHit);
-    const named = db().prepare<[number], { schedule_id: number }>("SELECT schedule_id FROM recording_rule_hits WHERE rule_id = ? AND identity LIKE 'game:%' AND schedule_id IS NOT NULL").all(rule.id);
+    const ahead = new Set(candidates.filter(c => c.gameId).map(c => c.identity));
+    const named = db().prepare<[number], { identity: string; schedule_id: number }>("SELECT identity, schedule_id FROM recording_rule_hits WHERE rule_id = ? AND identity LIKE 'game:%' AND schedule_id IS NOT NULL").all(rule.id)
+        .filter(h => ahead.has(h.identity)); // a game no longer among them (its new id, fixtures off) leaves its booking to the listing
     const rest = candidates.filter(c => !(c.gameId && priorHit.get(rule.id, c.identity)));
     const events = pairEvents(rest, now, new Set(named.map(h => h.schedule_id)));
     return { pairs: new Map([...games.pairs, ...events.pairs]), declined: new Map([...games.declined, ...events.declined]) };
@@ -1115,8 +1146,9 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
         const hitStmt = db().prepare(`INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)
             ON CONFLICT (rule_id, identity) DO UPDATE SET schedule_id = excluded.schedule_id`);
         const hit = (ruleId: number, identity: string, scheduleId: number) => hitStmt.run(ruleId, identity, scheduleId, Date.now());
-        const priorHit = priorHits();
+        const priorHit = priorHits(), pass: Pass = {}, pause = fixtureListings.slicer();
         for (const rule of rules) {
+            await pause(); // many rules never hold the server for the sum of them
             const byEvent = rule.kind === 'sport' || rule.kind === 'team' || rule.kind === 'game';
             if (byEvent) releasePostponed(rule, now);
             // Codex round 2 on 1.4.3 (medium): the collector says the game is postponed or cancelled: what this rule
@@ -1128,7 +1160,7 @@ function evaluate({ now, fresh = false }: { now?: number | undefined; fresh?: bo
             }
             let candidates: AiringCandidate[] = [];
             try {
-                candidates = rule.kind === 'sport' ? await sportCandidates(rule, now) : rule.kind === 'team' ? await teamCandidates(rule, now)
+                candidates = rule.kind === 'sport' ? await sportCandidates(rule, now, pass) : rule.kind === 'team' ? await teamCandidates(rule, now)
                     : rule.kind === 'game' ? await gameCandidates(rule, now) : seriesCandidates(rule, now);
             } catch (err) {
                 console.warn(`[Rules] Rule #${rule.id} could not be evaluated: ${(err as Error).message}`);
