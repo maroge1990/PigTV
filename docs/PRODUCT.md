@@ -39,7 +39,7 @@ exists, not built).
 | Status page | What is playing and recording, providers, the last 7 days, "Needs attention", details on demand | admin | — | — | shipped |
 | Top Shelf | Favourites as rendered cards with play links | — | ✓ | — | shipped |
 | Device pairing | Pair an Apple device by approving a code in the web app | admin | ✓ | ✓ | shipped |
-| Backups and webhook | Nightly database backup; one webhook URL for provider down, recording failed, licence expiring, guide running out, recordings stopped for low disk space | admin | — | — | shipped |
+| Backups and webhook | Nightly database backup; one webhook URL for provider down, recording failed, licence expiring, guide running out, recordings stopped for low disk space, sport fixtures unreadable for two days and back | admin | — | — | shipped |
 
 ## Sport
 
@@ -220,6 +220,12 @@ Problems a user would notice. Technical limits are on each area's page under ARC
 
 ### Recordings
 
+- While ESPN cannot be read, rules record the games last stored, never a guide listing alone: a game moved or added since is
+  missed. PigTV warns after 12 hours and calls it critical after three days, if a notification address is set. Past the days last
+  read, Search and the Guide's live marks still take a listing as it is, so a replay may show as live (#458).
+- A game ESPN gives a new id may be recorded twice (#458).
+- When ESPN lists a day's second game hours too late, with a time it calls certain, a team's or one-game recording rule waits
+  until ESPN corrects it; "Record every game" records it by its listing (#458).
 - Segmented recordings (R3) need room in appdata for the longest recording (twice that while someone watches an HEVC one
   from the start). Ad breaks are detected after the recording finishes, from its MP4.
 - Rules (R5) see as far as the guide does (sport 72 h, series 7 days); a series rule is per channel.
