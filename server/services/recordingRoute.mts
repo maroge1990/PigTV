@@ -9,6 +9,7 @@ import * as streamCoordinator from './streamCoordinator.mts';
 import * as routing from './providerRouting.mts';
 import * as sharedIngest from './ingest.mts';
 import { bookingWaits, followMove } from './providerPromotion.mts';
+import { getDb } from '../db/sqlite.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 
 // What this module asks of modules not converted yet.
@@ -28,6 +29,7 @@ export interface Router {
     channelIdentity(sourceId: number | string, channelItemId: string): { stableId?: string | null } | null;
     channelRow(sourceId: number, channelId: string | null, stableId: string | null): { item_id: string } | null | undefined;
     lists(sourceId: number, stableId: string): boolean;
+    backupUrl(source: { type?: string }, streamId: string): string | null;
     streamUrlFor(ask: { sourceId: number; channelId: string; stableId: string | null; buildUnlistedXtream: boolean }): Promise<string>;
     plan(sourceId: number, channelId: string, now: number, opts: { keepTrying: boolean }): Promise<Plan>;
     lastFailedAt(candidate: Candidate, now: number): number;
@@ -123,11 +125,17 @@ function currentItemId(source: { type?: string } | null | undefined, schedule: S
 async function routeFor(row: ScheduledRow, before: Candidate[] = []): Promise<Route> {
     const moved = followMove(row); // under way when its channel moved to another provider: it goes on there, unless that one has dropped it
     if (moved === row) return routeOf(row);
-    if (!providerRouting.lists(moved.source_id, moved.channel_stable_id!)) return withAlso(await routeOf(row), await stillEnabled(before), row.channel_stable_id);
-    let route: Route;
-    try { route = await routeOf(moved); } catch (e) { return withAlso(await routeOf(row), await stillEnabled(before), row.channel_stable_id); }
-    // It has not run there yet, so the channel it did run on stays a way to go on: what is not held back first, then the one that failed longest ago.
-    return withAlso(route, [await ownCandidate(row, route), ...await stillEnabled(before)], moved.channel_stable_id);
+    const carried = await stillAWay(before, [row, moved]);
+    if (providerRouting.lists(moved.source_id, moved.channel_stable_id!)) {
+        let route: Route | null = null;
+        try { route = await routeOf(moved); } catch (e) { /* the booked one, below */ }
+        // It has not run there yet, so the channel it did run on stays a way to go on: what is not held back first, then the one that failed longest ago.
+        if (route) return withAlso(route, [await ownCandidate(row, route), ...carried], moved.channel_stable_id);
+    }
+    try { return withAlso(await routeOf(row), carried, row.channel_stable_id); } catch (err) {
+        if (!carried.length) throw err; // else the booked channel is gone too, and what it ran on is left
+        return withAlso({ candidates: [], primaryKey: null, multi: true, oneProvider: false }, carried, row.channel_stable_id);
+    }
 }
 
 /** The channel the schedule was booked on, or null when it cannot be played now. */
@@ -141,10 +149,21 @@ async function ownCandidate(row: ScheduledRow, route: Route): Promise<Candidate 
     } catch (e) { return null; }
 }
 
-async function stillEnabled(candidates: Candidate[]): Promise<Candidate[]> {
+/**
+ * Of the ways a part had, those on another provider than the booked and the new one (they have their own) that can still be
+ * taken, at their address now: the provider is on, and nobody has said since that it is the wrong channel.
+ */
+async function stillAWay(before: Candidate[], channels: ScheduledRow[]): Promise<Candidate[]> {
     const kept: Candidate[] = [];
-    for (const c of candidates) {
-        try { if (c.providerId != null && (await sourcesDb.getById(c.providerId))?.enabled) kept.push(c); } catch (e) { /* not a way to go on */ }
+    for (const c of before) {
+        if (c.providerId == null || !c.channelKey || channels.some(x => x.source_id === c.providerId)) continue;
+        try {
+            const source = await sourcesDb.getById(c.providerId);
+            const rejected = getDb().prepare("SELECT 1 FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND backup_source_id = ? AND backup_stream_id = ? AND status = 'rejected'");
+            if (!source?.enabled || channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, c.channelKey))) continue;
+            const url = providerRouting.backupUrl(source, c.channelKey);
+            if (url) kept.push({ ...c, url });
+        } catch (e) { /* not a way to go on */ }
     }
     return kept;
 }

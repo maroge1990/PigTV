@@ -738,6 +738,16 @@ test('#527: a recording running on a third provider can go back to it after the 
         const c = { providerId: C.id, providerName: 'Dream4K', role: 'backup', via: 'backup', url: url.C(7001), channelKey: '7001' };
         const ways = async () => (await engine._routeFor(scheduled.getById(s.id), [c])).candidates.map(x => x.providerId);
         assert.ok((await ways()).includes(C.id));
+        assert.deepEqual((await engine._routeFor(scheduled.getById(s.id), [{ ...c, url: 'http://old-address.invalid/1.ts' }])).candidates.filter(x => x.providerId === C.id).map(x => x.url), [url.C(7001)], 'at its address now');
+        const wrong = d.prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at) VALUES (?, 's5001', ?, '7001', 'exact', 'rejected', 1, 100, 1)`).run(B.id, C.id);
+        assert.ok(!(await ways()).includes(C.id), 'nor one said to be the wrong channel');
+        d.prepare('DELETE FROM channel_links WHERE rowid = ?').run(wrong.lastInsertRowid);
+        const listed = d.prepare("SELECT * FROM playlist_items WHERE stable_id = 's101'").get(), other = d.prepare("SELECT * FROM backup_channels WHERE stream_id = '5001'").get();
+        d.prepare("DELETE FROM playlist_items WHERE stable_id = 's101'").run();
+        d.prepare("DELETE FROM backup_channels WHERE stream_id = '5001'").run();
+        try { assert.deepEqual(await ways(), [C.id], 'the only one left that has it'); } finally {
+            for (const [t, r] of [['playlist_items', listed], ['backup_channels', other]]) d.prepare(`INSERT INTO ${t} (${Object.keys(r).join(', ')}) VALUES (${Object.keys(r).map(() => '?').join(', ')})`).run(...Object.values(r));
+        }
         await db.sources.update(C.id, { enabled: false });
         assert.ok(!(await ways()).includes(C.id), 'never a provider that was turned off');
     } finally {
