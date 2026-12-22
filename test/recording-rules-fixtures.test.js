@@ -1152,3 +1152,59 @@ test('PIGTV_SPORT_FIXTURES=0: the booking of a game moved just before the switch
     try { await rules.evaluate({ now: NOW + 29.5 * H, fresh: true }); } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
     assert.deepEqual(starts(r.id), [NOW + 30 * H]);
 });
+
+// independent check of #530 (B2, high; B3, medium)
+/** The collector reads what ESPN answers for a competition. */
+const collected = async (league, answer) => {
+    const c = dashboard.createCollector({ store: dashboard.store(), clock: () => NOW, enabled: () => true, leagues: () => new Set([league]), followed: () => new Map(),
+        windowDemand: () => false, busy: () => false, recordFeed: () => {}, fetchJson: async () => answer });
+    await c.refresh(); c.stop();
+};
+test('a tournament longer than eight days is recorded to its last day, and one long over is not kept', async () => {
+    const official = load('services/officialGames.mts'), DAY = 24 * H, id = 'espn:tennis/atp:1-2027';
+    const open = (from, to) => ({ events: [{ id: '1-2027', name: 'Australian Open', major: true, date: new Date(from).toISOString(), endDate: new Date(to).toISOString(),
+        groupings: [{ competitions: [{ competitors: [], status: { type: { name: 'STATUS_FINAL', state: 'post', completed: true } } }, { competitors: [], status: { type: { name: 'STATUS_SCHEDULED', state: 'pre' } } }] }] }] });
+    const start = NOW - 9 * DAY;
+    fixture(id, start, 'x', 'y', { league: 'Grand Slams', end: start + 15 * DAY }); // (read since before it began)
+    for (const known of [true, false]) {
+        if (!known) sqlite.getDb().prepare('DELETE FROM sport_games').run(); // read for the first time in its second week
+        await collected('Grand Slams', open(start, start + 15 * DAY));
+        official.prune(sqlite.getDb(), NOW);
+        forget();
+        const r = every('Grand Slams'), days = [10, 11, 12, 14].map(n => start + (n - 1) * DAY + 3 * H);
+        events = days.map((at, n) => listing(`Tennis: Australian Open, ${n}`, at, { league: 'Grand Slams', hours: 8 }));
+        for (const later of [0, 1, 2]) await rules.evaluate({ now: NOW + later * DAY, fresh: true });
+        assert.deepEqual(starts(r.id), days, String(known));
+    }
+    official.prune(sqlite.getDb(), start + 22 * DAY);
+    assert.ok(official.game(id));
+    official.prune(sqlite.getDb(), start + 24 * DAY);
+    assert.equal(official.game(id), null, 'eight days after its end');
+    fixture(id, NOW - 39 * DAY, 'x', 'y', { league: 'Grand Slams', end: NOW + 900 * DAY });
+    assert.equal(official.game(id), null, 'an end that cannot be right');
+});
+
+test('a race or fight night with no hour yet (midnight US Eastern) is not booked from it; once ESPN gives the hour, it is', async () => {
+    const eastern = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' });
+    let midnight = Math.ceil((NOW + 30 * H) / H) * H;
+    while (eastern.format(midnight) !== '00') midnight += H;
+    const iso = t => new Date(t).toISOString(), status = { type: { name: 'STATUS_SCHEDULED', state: 'pre', detail: 'Scheduled' } };
+    const race = (start, more = {}) => ({ events: [{ id: '7', name: 'NASCAR Cup Series at Atlanta', date: iso(start), status, competitions: [{ date: iso(start), timeValid: true, competitors: [], status, ...more }] }] });
+    const night = (...starts) => ({ events: [{ id: '7', name: 'UFC 400', date: iso(starts[0]), status, competitions: starts.map(at => ({ date: iso(at), timeValid: true, competitors: [], status })) }] });
+    const early = midnight - H, real = midnight + 15 * H;
+    for (const [league, title, unset, set] of [
+        ['NASCAR', 'NASCAR: Atlanta', [race(midnight), race(midnight + 15 * H, { timeValid: false }), race(real, { status: { type: { ...status.type, detail: 'TBD' } } })], race(real)],
+        ['UFC', 'UFC 400', [night(midnight + 20 * H, midnight)], night(real, real + H)]
+    ]) for (const answer of unset) {
+        forget();
+        sqlite.getDb().prepare('DELETE FROM sport_games').run();
+        const r = every(league);
+        events = [listing(title, early, { league }), listing(title, real, { league, channel: 'two', hours: 4 })];
+        await collected(league, answer);
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [], league);
+        await collected(league, set);
+        await rules.evaluate({ now: NOW, fresh: true });
+        assert.deepEqual(starts(r.id), [real], league);
+    }
+});
