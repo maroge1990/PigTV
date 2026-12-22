@@ -28,7 +28,7 @@ npm ci
 npm test                          # every test file, in parallel (~70 s); the push gate runs on the MacBook (D-77)
 node --test test/<name>.test.js   # one file; `node scripts/test-impact.js run --worktree`: the files your change needs (D-82)
 bash scripts/verify-build.sh .    # what tests can't check: placement, things that must not come back, image, CI, doc sizes (web strings: test/web-static-strings.test.js)
-npm run typecheck                 # tsc over server/**/*.mts (conventions: docs/architecture/typescript.md)
+npm run typecheck                 # tsc over server/**/*.mts and public/js (docs/architecture/typescript.md)
 npm start                         # http://localhost:3000
 ```
 

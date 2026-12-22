@@ -82,7 +82,7 @@ test('the publish workflow runs the type check before it builds the image (the i
     assert.ok(check < wf.indexOf('docker/build-push-action'), 'before the image is built');
 });
 
-test('tsc --noEmit passes', (t) => {
+for (const [what, config] of [['the server', 'tsconfig.json'], ['the web app', 'tsconfig.web.json']]) test(`tsc --noEmit passes for ${what}`, (t) => {
     let tsc;
     try {
         const manifest = require.resolve('typescript-7/package.json', { paths: [ROOT] }); // the package exports no bin path
@@ -93,7 +93,7 @@ test('tsc --noEmit passes', (t) => {
         return;
     }
     try {
-        execFileSync(process.execPath, [tsc, '-p', path.join(ROOT, 'tsconfig.json')], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' });
+        execFileSync(process.execPath, [tsc, '-p', path.join(ROOT, config)], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' });
     } catch (e) {
         assert.fail(`tsc found errors:\n${e.stdout}${e.stderr}`);
     }

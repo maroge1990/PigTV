@@ -82,3 +82,17 @@ together roughly **15–20 working days**, domain by domain (plan 3.3 order), ea
 | Schema, backups, status | `db/sqlite`, `services/dbBackup`, `routes/status` (`appRoot`, `version` and `index` go last) | the same |
 | Sport | the `sport*` and `sports*` services, `espnState`, `espnRequestPolicy`, `eventChannels` and route `sports` (`gameRuleLife` goes with Recording). Names a test replaces are in each module's exported `stubs`; `sportFetch` loads `sportsDashboard` late | its tests, `verify-build.sh`, the workflow replay |
 | Recording | `recordingsDb`; route `recordings`; `recordingEngine`, `recordingRules`, `recordingSegments` and the other `recording*` services, `shareFs`, `shareFsWorker`, `notify`, `adDetect`, `gameRuleLife` | its tests, `verify-build.sh`, the workflow replay |
+
+## The web app
+
+`public/` stays plain JavaScript with no build step; `tsc` only reads it (`tsconfig.web.json`, `npm run typecheck` and
+`test/typescript.test.js`). Declarations are in `types/web/`, which the page never loads.
+
+- **Not strict** (`strict: false`): no null checks and no implicit-`any` errors. It catches unknown names, wrong
+  argument counts and mismatched types.
+- **A part of a class** is `const <Class><Part> = { … }; Object.assign(<Class>.prototype, <Class><Part>);` with
+  `/** @satisfies {ThisType<Class>} */` above it, and is listed in `types/web/<area>.d.ts`, else `tsc` does not see its methods.
+- **State set outside the class's own file** (`this.x =` in a part) is declared in the same `.d.ts`, untyped.
+- **Elements** found by `querySelector`, `getElementById` or `event.target` carry the members listed in
+  `types/web/dom.d.ts`, untyped: casting each was not worth the noise.
+- **API answers are not yet typed** from `api/generated/pigtv-api.d.ts`: `API.request` returns `any`.

@@ -9,7 +9,7 @@
         "dev": "node --watch server/index.js",
         "test": "node --test test/*.test.js",
         "api:types": "openapi-typescript api/openapi.yaml -o api/generated/pigtv-api.d.ts",
-        "typecheck": "node node_modules/typescript-7/bin/tsc -p tsconfig.json"
+        "typecheck": "node node_modules/typescript-7/bin/tsc -p tsconfig.json && node node_modules/typescript-7/bin/tsc -p tsconfig.web.json"
     },
     "dependencies": {
         "@resvg/resvg-wasm": "2.6.2",
