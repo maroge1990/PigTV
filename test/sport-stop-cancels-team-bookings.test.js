@@ -185,7 +185,8 @@ test('Codex on 1113 (high): another account\'s booking in the exact slot, found 
     assert.equal(manual.status, 201, JSON.stringify(manual.body));
     const samRule = await call(sam, 'POST', '/api/recordings/rules', { kind: 'team', match: 'Essendon', sport: 'Australian football' });
     assert.equal(samRule.status, 201, JSON.stringify(samRule.body));
-    assert.equal(activeOfGame('espn:australian-football/afl:4').length, 1, 'one booking of the game: Kim\'s, found by Sam\'s rule');
+    assert.equal(pendingOf(samRule.body.id).length, 0, 'found, not booked a second time');
+    assert.equal(activeOfGame('espn:australian-football/afl:4').length, 0, 'and Kim\'s booking is not linked to the game: its end stays as Kim set it');
     assert.equal(madeBy(manual.body.id), null, 'found, not made: never marked');
     await stopAll(sam);
     assert.equal(status(manual.body.id), 'scheduled', 'Kim\'s booking stays');
