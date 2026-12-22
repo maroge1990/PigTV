@@ -255,16 +255,20 @@ function captureGrowth(epochDir: string, state: Growth): number {
  * An epoch whose ffmpeg is gone (it was stopped, it died, the server restarted) is complete: a
  * graceful stop ends the playlist itself; anything else leaves it open, which a follower would
  * wait on for ever. Pieces its list lost (a full disk) are listed again. Idempotent.
+ * -> why they could not be (logged here unless `quiet`: the finishing queue says it once), or null.
  */
-function sealEpoch(epochDir: string): void {
+function sealEpoch(epochDir: string, { quiet = false }: { quiet?: boolean } = {}): string | null {
+    let why: string | null = null;
     try { pieces.relist(epochDir); } catch (err) {
-        console.error(`[Recordings] ${path.basename(path.dirname(epochDir))}: its list could not be made again yet (${(err as Error).message}); its pieces are kept`);
+        why = (err as Error).message;
+        if (!quiet) console.error(`[Recordings] ${path.basename(path.dirname(epochDir))}: its list could not be made again yet (${why}); its pieces are kept`);
     }
     const file = path.join(epochDir, 'archive.m3u8');
     try {
         const text = fs.readFileSync(file, 'utf8');
         if (!text.includes('#EXT-X-ENDLIST')) fs.appendFileSync(file, `${text.endsWith('\n') ? '' : '\n'}#EXT-X-ENDLIST\n`);
     } catch (e) { /* nothing was written in this epoch */ }
+    return why;
 }
 
 /** #333: an epoch's listed media seconds, or null when nothing is listed (or its playlist cannot be read). */
@@ -360,8 +364,8 @@ function discardEpoch(recordingId: number, epochDir: string): boolean {
     return true;
 }
 
-function sealAll(workDir: string): void {
-    for (const e of epochs(workDir)) sealEpoch(e.dir);
+function sealAll(workDir: string, opts: { quiet?: boolean } = {}): string | null {
+    return epochs(workDir).map(e => sealEpoch(e.dir, opts)).find(Boolean) ?? null;
 }
 
 /** Every epoch's archive segments as one VOD playlist (recording.m3u8), for the remux. */
@@ -857,9 +861,9 @@ async function exclusive<T>(id: number, work: () => Promise<T>): Promise<T | und
 const finishOne = (rec: RecordingRow): Promise<void> => exclusive(rec.id, () => finishNow(rec));
 async function finishNow(rec: RecordingRow): Promise<void> {
     await owners.whenSwept(); // 0279
-    sealAll(rec.work_dir!);
+    const unsealed = sealAll(rec.work_dir!, { quiet: true });
     // Pieces no list names (appdata still full, say): made now, the MP4 would lack them and they would go with the folder.
-    if (pieces.footageLeft(rec.work_dir!)) throw new Error('its pieces are not all listed yet');
+    if (pieces.footageLeft(rec.work_dir!)) throw new Error(`its pieces are not all listed yet (${unsealed || 'its folder cannot be read'})`);
     const stitched = stitchArchive(rec.work_dir!);
     if (stitched.segments === 0) {
         recordingsDb.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed', error: rec.error || 'Nothing was recorded.' });

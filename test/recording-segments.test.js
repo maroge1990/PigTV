@@ -1392,7 +1392,11 @@ test('pieces whose list cannot be made again (appdata still full) are kept, and 
     fs.writeFileSync = (p, ...a) => { if (/archive\.m3u8\.tmp$/.test(p)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return real(p, ...a); };
     try {
         engine._reconcileOnStartup();
+        const from = logLines.length;
+        await engine._owners.whenSwept();
         for (let i = 0; i < 5; i++) { await segments.processQueue(); await sleep(20); }
+        const said = logLines.slice(from).filter(l => /ENOSPC/.test(l));
+        assert.equal(said.length, 1, `once, not at every try: ${said.join(' | ')}`); // Codex round 3 (low)
         assert.equal(pieceNames(workDir).length, 3, 'nothing is deleted');
         assert.equal(recordings.getById(rec.id).segment_state, 'finishing', 'it waits');
     } finally { fs.writeFileSync = real; }
