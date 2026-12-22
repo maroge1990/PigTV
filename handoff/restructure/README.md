@@ -20,6 +20,7 @@ Apply 0200 to 0215 in order with `git am -3` on PigTV-Swift main 8687124.
   `PIGTV_SNAPSHOT_DEVICES="ipad13 ipad11" PIGTV_SNAPSHOT_ONLY=SnapshotBaselineUITests/testEveryFixtureScreenInLandscapeOnIPad`,
   twice. The pictures lie on their side but are whole (probed 21 Dec; `app.screenshot()` cuts them off).
 
-Nothing from 0200 on has been compiled with Xcode or run on a simulator yet, only parsed off the Mac.
+0200 to 0216 compile on GitHub for tvOS and iOS on main 92711c1 (22 Dec, compile/move-main-1).
 
-App commits get their build number just before the push to main.
+`number.sh <clone> <main> <this folder>` applies the chain and numbers the app commits 780-783, then adds `784: app version 1.22.0`.
+The gate runs on that exact commit.
