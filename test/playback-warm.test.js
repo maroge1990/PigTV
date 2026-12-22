@@ -1,22 +1,18 @@
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R12: POST /api/playback/warm starts the channel a viewer will probably play next on a
 // connection nobody wants, and a following resolve adopts it. Off by default.
 //
 // The real routes, strategy, coordinator and session registry run in a copy of the server;
 // the provider routing plan, the probe (seeded) and ffmpeg (session.start does nothing) are faked.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-warm-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('warm');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -120,9 +116,7 @@ afterEach(async () => {
 after(() => {
     server.closeAllConnections?.();
     server.close();
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it for the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('warming is off by default: 204 and nothing is started', async () => {

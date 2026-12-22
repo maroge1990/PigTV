@@ -1,14 +1,12 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // D-87: PIGTV_SPORTS_DASHBOARD, which used to turn the score collector alone off (and run a second reader of ESPN's
 // scoreboards into sport_fixtures instead), has no effect. PIGTV_SPORT_FIXTURES=0 is the one switch: the collector never
 // starts, and neither it nor the 30-minute pass asks ESPN anything or stores anything.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-scores-off-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sport-scores-off');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_SPORT_FIXTURES;
@@ -20,7 +18,7 @@ after(() => {
     dashboard.stop();
     fixtures.stopBackgroundRefresh();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
     delete process.env.PIGTV_SPORTS_DASHBOARD;
     delete process.env.PIGTV_SPORT_FIXTURES;
 });

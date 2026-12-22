@@ -1,17 +1,13 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #217: a recording of a sport event ends when the score feed says the event has; the guide end + post-padding is the
 // fallback and the floor. Before 0434 a recording always stopped at the guide end + post-padding, however long the game
 // ran past it. The rule with fixed times and a fake score store; then the real engine in a sandboxed database with the
 // collector's real store (filled directly: nothing here asks ESPN) and a fake ffmpeg.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-rec-event-end-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('rec-event-end');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -56,9 +52,7 @@ after(async () => {
     await engine.stopAllActive(3000);
     Object.assign(console, realConsole);
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 const side = (name, ...aliases) => ({ id: name, name, logo: null, aliases: [name, ...aliases] });

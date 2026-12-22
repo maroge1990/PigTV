@@ -1,21 +1,17 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const { sqlCount } = require('./helpers/sqlCount');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // I-4 (#273): the provider list was read and JSON-parsed from SQLite on every admission question (the
 // coordinator's directory, the failover plan's provider map, the Status page's per-provider read): about a
 // dozen times for one resolve. It is now one parsed, frozen list in db.js (sources.listParsed), dropped on
 // every source write, and the coordinator's directory and the routing map are built once per list. Same
 // pools, limits, merged accounts and order as before: the directory is compared with the old code's.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-provider-list-cache-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('provider-list-cache');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -154,9 +150,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 test('50 rounds of every admission, routing and status read after a warm-up read the source table 0 times', async () => {

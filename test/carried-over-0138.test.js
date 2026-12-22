@@ -1,11 +1,11 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const { Readable } = require('node:stream');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0138: the items carried over from the old blueprint ((a), /api/info surviving a throwing
 // feature check, went with the last switchable flag that had one).
@@ -19,10 +19,7 @@ const express = require('express');
 //       playback-arbitration.test.js ("a device changing channel replaces its own old
 //       stream without a prompt") and stream-coordinator.test.js, so is not repeated.
 // On the old code: an Xtream channel keeps its badge, and a suffix or over-long Range is a 416.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-0138-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('0138');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -55,9 +52,7 @@ after(async () => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // ---------------------------------------------------------------- (b) --

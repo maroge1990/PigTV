@@ -2,11 +2,11 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0118 (roadmap A1.3, contract C-B): the Apple client shows a resolve `error`
 // only when it starts with one of three prefixes and holds no URL. Every
@@ -18,10 +18,7 @@ const jwt = require('jsonwebtoken');
 // "The provider's server refused", a timeout "Transcode failed to produce a
 // playlist in time", a missing channel "Channel pos_x not found", and a failed
 // ffprobe returned its stderr - the stream's URL included.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-resolve-errors-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('resolve-errors');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -78,9 +75,7 @@ after(async () => {
     for (const s of transcodeSession.getAllSessions()) await transcodeSession.removeSession(s.id);
     server?.closeAllConnections?.();
     server?.close();
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('every reason ffmpeg can give starts with an allowed prefix and holds no URL', () => {

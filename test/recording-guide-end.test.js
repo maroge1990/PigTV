@@ -1,16 +1,12 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R4 (Plan B1, 0214): a recording's end follows the guide. The real engine in a sandboxed
 // database; ffmpeg is a node script that writes until it is told to stop ("q"). On 0213 the end
 // was fixed at scheduling and the hard stop fired at it whatever the guide said later.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-rec-guide-end-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('rec-guide-end');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -53,9 +49,7 @@ after(async () => {
     await engine.stopAllActive(3000);
     Object.assign(console, realConsole);
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 function guide(rows) {

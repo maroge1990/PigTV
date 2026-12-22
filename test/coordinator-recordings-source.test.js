@@ -1,17 +1,13 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // C-2 (#274 item 5): the coordinator counted the running recordings from a list each caller handed in, with a
 // default of none, so a caller that forgot it saw a recording's connection as free. Now the coordinator reads them
 // from one source, which the recording engine registers when it loads. Here a real schedule row is recording on
 // the provider's only connection and the coordinator is asked the way a forgetful caller asked: with no list.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-recsource-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('recsource');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -37,9 +33,7 @@ afterEach(() => { coordinator._leases.clear(); });
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* never opened */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 test('C-2: a caller that hands in no recordings still sees the recording on the only connection', async () => {

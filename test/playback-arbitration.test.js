@@ -1,20 +1,18 @@
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Drive the real /api/playback/resolve route with real device tokens, so what
 // is under test includes who the route decides is asking. Copy the server so its
 // relative data paths never touch real data (same approach as access.test.js;
 // a junction rather than a symlink so it also works on Windows without admin).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-arbitration-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('arbitration');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox); // transcode-cache lands in the sandbox, not the repo
 
@@ -87,8 +85,7 @@ after(() => {
     process.chdir(os.tmpdir());
     // Best effort: on Windows the still-open SQLite file cannot be deleted, and
     // a temp-dir leftover must not fail a passing test.
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it for the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('resolve still refuses a request with no token', async () => {

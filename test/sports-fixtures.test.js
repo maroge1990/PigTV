@@ -1,8 +1,8 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0161-0163 (C-I): ESPN's free public scoreboard JSON as the source of truth for real
 // kickoff/session times, so sportsClassify.resolveLive does not have to guess live vs replay
@@ -17,10 +17,7 @@ const path = require('node:path');
 // to what these tests need), not fabricated - so the shapes this code has to survive (missing
 // `location`, no `endDate`, F1's per-session competitions, cricket's embedded `teams`) are the
 // real ones, not a convenient guess at them.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sports-fixtures-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sports-fixtures');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -33,9 +30,7 @@ const fixtures = load('services/sportsFixtures.mts');
 after(() => {
     fixtures.stopBackgroundRefresh();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const FX = path.join(__dirname, 'fixtures/espn');

@@ -2,15 +2,13 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0503 (D-54): with ESPN fixtures off (PIGTV_SPORT_FIXTURES=0), and so the score collector (D-87: it has no switch of its
 // own), GET /api/sports/front still answers, in its usual shape, with the account's follows and leagues and no game card:
 // it never reads the collector's (possibly frozen) catalogue, nor the games an older build stored (sport_fixtures), and
 // never makes an outbound request. /api/info's features.sportFront still reports whether scores are collected.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-front-off-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sport-front-off');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-front-off-key-at-least-32-chars';
 process.env.PIGTV_DB_BACKUPS = '0';
@@ -42,7 +40,7 @@ after(async () => {
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
     delete process.env.PIGTV_SPORT_FIXTURES;
 });
 async function call(url, body) {

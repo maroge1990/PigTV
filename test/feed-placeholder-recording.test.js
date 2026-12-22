@@ -2,20 +2,17 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #332: a recording on a feed that is the provider's placeholder (a still slate on a connection closed within a
 // second, again on every reconnect). The real engine, routing and shared ingest over a sandboxed database, a fake
 // provider on local HTTP; ffmpeg is a script that writes pipe:0 into its one segment. The feed ends as `placeholder`;
 // with another feed the recording carries on there in the same row; with none it keeps trying (D-59), and a part that
 // held nothing but the slate is not kept; a part that recorded the programme before the slate came keeps it.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-placeholder-rec-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('placeholder-rec');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -153,9 +150,7 @@ after(() => {
     replaceExport(routing, 'plan', realPlan);
     server?.closeAllConnections?.(); server?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 function schedule(item, stableId, name) {

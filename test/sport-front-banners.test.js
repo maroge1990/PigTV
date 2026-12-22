@@ -2,13 +2,11 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #21 (C-Z): GET /api/sports/front/banners, a banner per follow for the new Sport front page: order, featured event,
 // server-side spoilers (spoiler-free, recordings not fully watched), fail closed, F1 drivers, the route and its flag.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-banners-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sport-banners');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-banners-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
@@ -33,7 +31,7 @@ after(async () => {
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
     load('db/sqlite').getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 // ---- stubbed data -----------------------------------------------------------------------------------------------------

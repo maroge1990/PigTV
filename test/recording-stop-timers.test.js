@@ -1,19 +1,15 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Audit (Dec 2026, 0912): stopping a capture armed a SIGKILL (8 s) and a give-up (9 s) and never cleared them, and the
 // wait for its exit handling left its bound running too: each stop held the process open for up to 9 s after the capture
 // had closed. A capture here is a stand-in process on a controlled clock, so each path is pinned exactly: it closes when
 // asked (no timer left), it ignores "q" (SIGKILL at killAfterMs, then it closes), it never closes (the stop still ends at
 // giveUpAfterMs).
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-stop-timers-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('stop-timers');
 process.chdir(sandbox);
 const engine = require(path.join(sandbox, 'server/services/recordingEngine.mts'));
 const shareFs = require(path.join(sandbox, 'server/services/shareFs.mts'));
@@ -100,7 +96,5 @@ test('the wait for the exit handling clears its bound once the exit is handled, 
 });
 
 test.after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
