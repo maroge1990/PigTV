@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import express from 'express';
 import { settings } from '../db.mts';
-import syncService from '../services/syncService.js';
+import syncService from '../services/syncService.mts';
 import { requireAuth, requireAdmin } from '../auth.mts';
 
 const lazyRequire = createRequire(import.meta.url);
@@ -45,7 +45,7 @@ router.put('/', requireAdmin, async (req, res) => {
         // R8: only through PUT /api/sources/:id/import-exclusions, which guards favourites and schedules.
         delete updates.importExclusions;
         if ('notifyWebhookUrl' in updates) {
-            const clean = lazyRequire('../services/notify').cleanUrl(updates.notifyWebhookUrl);
+            const clean = lazyRequire('../services/notify.mts').cleanUrl(updates.notifyWebhookUrl);
             if (clean === null) return res.status(400).json({ error: 'The notification webhook must be an http or https address.' });
             updates.notifyWebhookUrl = clean;
         }
@@ -53,7 +53,7 @@ router.put('/', requireAdmin, async (req, res) => {
             return res.status(400).json({ error: 'The notification format must be json or text.' });
         }
         if (typeof updates.recordingsPath === 'string' && updates.recordingsPath.trim()) {
-            const { validateRecordingsPathSetting } = lazyRequire('../services/recordingsFolder');
+            const { validateRecordingsPathSetting } = lazyRequire('../services/recordingsFolder.mts');
             const check = await validateRecordingsPathSetting(updates.recordingsPath.trim());
             if (!check.ok) return res.status(400).json({ error: check.reason });
         }
@@ -91,7 +91,7 @@ router.get('/sync-status', async (req, res) => {
  */
 router.get('/hw-info', requireAdmin, async (req, res) => {
     try {
-        const hwDetect = lazyRequire('../services/hwDetect');
+        const hwDetect = lazyRequire('../services/hwDetect.mts');
         let capabilities = hwDetect.getCapabilities();
 
         // If not yet detected, run detection now
@@ -115,7 +115,7 @@ router.get('/hw-info', requireAdmin, async (req, res) => {
  * POST /api/settings/notify-test -> { sent, status?, error?, skipped? }
  */
 router.post('/notify-test', requireAdmin, async (req, res) => {
-    const result = await lazyRequire('../services/notify').send('test', {
+    const result = await lazyRequire('../services/notify.mts').send('test', {
         title: 'PigTV test notification', message: 'Notifications from PigTV reach this address.', force: true
     });
     res.json(result);
@@ -123,7 +123,7 @@ router.post('/notify-test', requireAdmin, async (req, res) => {
 
 router.post('/hw-info/refresh', requireAdmin, async (req, res) => {
     try {
-        const hwDetect = lazyRequire('../services/hwDetect');
+        const hwDetect = lazyRequire('../services/hwDetect.mts');
         const capabilities = await hwDetect.refresh();
         res.json(capabilities);
     } catch (err) {

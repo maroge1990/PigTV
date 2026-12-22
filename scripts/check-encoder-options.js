@@ -3,6 +3,7 @@
 // software encode variants. This never opens a provider or a hardware device.
 const { spawnSync } = require('node:child_process');
 const { TranscodeSession } = require('../server/services/transcodeSession.mts');
+const { addVideoEncoderArgs } = require('../server/services/ffmpegArgs.mts');
 const generic = new Set(['fps_mode', 'vf', 'c', 'profile', 'level', 'pix_fmt', 'bf', 'global_quality', 'force_key_frames']);
 function optionNames(help) { return new Set([...help.matchAll(/^\s+-([\w-]+)(?:[:\w]*)\s/gm)].map(m => m[1])); }
 function privateOptions(args) {
@@ -36,7 +37,7 @@ function run(binary = 'ffmpeg', softwareOnly = false) {
         if (mode === 'amf' && !encoders.has('h264_amf')) { console.log('AMF unavailable in this build (also absent in the deployed Ubuntu profile); options not checked'); continue; }
         // #322: one quality and resolution now (medium, up to 1080p), so one set of arguments per encoder.
         const session = new TranscodeSession('http://offline.invalid/unused', { hwEncoder: mode, live: true });
-        const args = []; session.addVideoEncoderArgs(args, mode);
+        const args = []; addVideoEncoderArgs(session, args, mode);
         const encoder = args[args.indexOf('-c:v') + 1];
         if (!encoders.has(encoder)) {
             throw new Error(`Required encoder missing: ${encoder}`);

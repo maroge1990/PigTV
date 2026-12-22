@@ -51,7 +51,7 @@ never require a router. Sport may reach the core through the recording engine, n
 - **Transcode tmpfs** (2 GB, `/app/transcode-cache`): live HLS sessions. **Recordings**: the share mounted at
   `/app/recordings`, plus `data/recordings-work/` for segmented recordings in progress.
 - **Where each root comes from:** every data, work, cache and secret folder under `data/` (and `public/`) is a constant in
-  `server/appRoot.js`, never a module's own `__dirname` steps, so a module can move folder without moving its data
+  `server/appRoot.mts`, never a module's own `__dirname` steps, so a module can move folder without moving its data
   (`test/app-root.test.js`). The transcode cache is still `transcode-cache/` under the working directory (`/app` in the image).
 - **Background jobs**: source sync (playlist and guide at 04:30 local and every `epgRefreshInterval` hours from it, a failed
   or held feed retried after 15 min, 1 h and 3 h, and on "Sync now"; #11), a guide-reach check (hourly), provider account checks (startup,
@@ -233,7 +233,7 @@ address and the host (with port) of each `known` address are replaced (#315). ff
 tails a stalled or timed-out session prints, the proxy's lines (it knows no provider, so they name no address at all), a failed
 sync's log line and stored error, and error texts that can quote an address all go through it.
 
-**Crashes** (#44, `services/crashLog.mts`): `index.js` installs the `uncaughtException`/`unhandledRejection` handlers first.
+**Crashes** (#44, `services/crashLog.mts`): `index.mts` installs the `uncaughtException`/`unhandledRejection` handlers first.
 Each writes one record to `data/crashes.jsonl` (sync, capped at 50, message and frames through `stripUrls()` and
 `secretMask.js` (best effort; message cut at 300), counts of
 active plays and recordings only), logs one line and exits 1; the container restarts it. A corrupt or missing file reads
@@ -279,7 +279,7 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
 - Sources, settings and users live in SQLite since 0135 (`app_sources`, `app_users`, `app_settings`, `meta.next_id`; objects
   kept as JSON). A `db.json` is no longer imported: beside a database it was moved into it is ignored and logged, else
   the start is refused. **Oldest database (D-57):** `services/dbMinimum.mts` reads meta `schema_build` (written at every open
-  since 0213) first thing in `index.js` and in `getDb()`, before the pre-migration copy, and refuses one below 0476, data
+  since 0213) first thing in `index.mts` and in `getDb()`, before the pre-migration copy, and refuses one below 0476, data
   with no build, or an unmoved `db.json`, leaving the folder untouched. `settings.get()` returns one deep-frozen object, rebuilt only after a write: copy
   it before adding to it. A failed write is one rolled-back transaction and a plain "could not save its data" error.
 - Auth is `jsonwebtoken` + `bcryptjs` directly (0136; passport removed): `requireAuth` (bearer, 401 "Unauthorized"),
@@ -333,16 +333,15 @@ Client events carry no session id, so the mapping is owner → last resolve (as 
   guide, links and recordings. The backup's next sync reads it as a backup (fresh links), then as a primary, its rows on no
   list and unnumbered (`PRIMARY_SQL`), and one transaction (`arrived`) then sets the roles, shows the carried channels, hides every
   other, and moves numbers, favourites, guide matches, series rules and pending recordings. The old one leaves the library after
-  the new one's guide. A list with none of the matched channels is refused and tried again for 30 days (`takingOver: waiting`,
+  the new one's guide. A provider disabled or edited while it is read does not take over from that list. A list with none of the matched channels is refused and tried again for 30 days (`takingOver: waiting`,
   then `failed`). A provider that was the primary before (its own `hidden_channels` record, or the `was_primary` mark of one
   that hid nothing) keeps its own choice instead, so
   moving back restores it; for 30 days no group counts as new and the record of channels not listed is kept (`hiddenChannels.restore`). Links cover shown channels only; sport groups are marked again by hand. Matched
   channels not listed at that import, and a star whose place is taken, wait in `lineup_left` (30 days) for a later one, which
-  only adds. A recording under way keeps its channel and goes on with the new one if its
-  feed ends (`recording_moves`). Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
+  only adds. So does a series rule whose channel is hidden there, for as long as it is: a rule sees no hidden channel. One booking
+  is left of an airing booked on both (`sameAiring`). A recording under way keeps its channel, and goes on with the new one if its
+  feed ends (`recording_moves`), or with the old one while the new list lacks it. Guide matches go to `epg_inherited`, the latest first, and the first with a programme on now
   or to come stands in while the channel's own guide id has none (`epgMapping.effectiveTvgId`); one the admin sets or clears
-  ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them). **Deleting** the primary (`providerRemoval.mts`) is that same change, `removing`: the old one is the
-  primary until the switch, then a backup, and is deleted once nothing a person has on it can still move (`neededBy`: the waiting lineup, or a star, booking or
-  series rule in `lineup_left`), the new guide has not failed, no recording runs on it and it is not syncing (after each sync, every minute, at start-up).
-  `DELETE ?now=1` does not wait: the new primary is empty until its first list. An edit or putting it first again keeps it, and so does a provider put first that its lineup
-  does not match (`strandedBy`; `kept` in the preview, which the question names).
+  ends that. The one in use is also written to `epg_mappings` for a version put back (`epgMapping.mirror`; `epg_own` is without them).
+  The old primary always stays, as a backup. **Deleting** a provider moves nothing: with the primary gone, the one taking over, else the first backup,
+  is the primary at once, and what is still on the deleted one goes (the web question says to put another first).

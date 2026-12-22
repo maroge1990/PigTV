@@ -2,26 +2,23 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0124 (W2.2): GET /api/status for the web Status page. The real routes in a sandbox
 // copy of the server: a live session whose URL carries provider credentials, a sync
 // error that quotes a URL, scheduled recordings, and plays reported through the real
 // client-event and resolve routes. The old code has no /api/status (404).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-status-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('status');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const playbackEvents = load('services/playbackEvents.mts');
 
@@ -79,9 +76,9 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
+    app.use('/api/auth', load('routes/auth.mts').default); // configures the jwt strategy
     app.use('/api/playback', load('routes/playback.mts').default);
-    app.use('/api/status', load('routes/status'));
+    app.use('/api/status', load('routes/status.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -92,9 +89,7 @@ after(async () => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('admin only: no token is a 401, a viewer a 403', async () => {
@@ -116,7 +111,7 @@ test('the status document has the build, live sessions, recordings, recent plays
 
     const { status, body } = await get('/api/status', adminToken);
     assert.equal(status, 200);
-    assert.equal(body.build.build, load('version').build);
+    assert.equal(body.build.build, load('version.mts').default.build);
     assert.ok(body.build.display);
 
     assert.equal(body.sessions.length, 1);
@@ -256,7 +251,7 @@ test('#19: live sessions and recent plays name the paired device (and what its a
         .run('tv-1', String(admin.id), 'PigTV tvOS', 'tvOS', 1, 2, 'PigTV/84 (tvOS 26.1; AppleTV14,1)');
     d.prepare(`INSERT INTO devices (id, user_id, name, platform, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)`)
         .run('pad-1', String(admin.id), 'PigTV iOS', 'iOS', 1, 2);
-    load('routes/status')._resetMemo(); // I-6: owner names are memoised for 10 s; these devices were inserted straight into the table
+    load('routes/status.mts').default._resetMemo(); // I-6: owner names are memoised for 10 s; these devices were inserted straight into the table
     playbackEvents.reset();
     playbackEvents.record({ type: 'play-start', owner: 'device:tv-1', channel: 'Seven' });
     playbackEvents.record({ type: 'play-start', owner: 'device:pad-1', channel: 'Nine' });
@@ -328,7 +323,7 @@ test('#44: crash restarts show to an admin (count in 24 h, last time and error n
         { at: now - 7200e3, kind: 'unhandledRejection', name: 'RangeError', message: `fetch failed ${STREAM_URL}` },
         { at: now - 600e3, kind: 'uncaughtException', name: 'TypeError', message: `boom ${STREAM_URL}` }
     ].map(r => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n');
-    load('services/crashLog')._reset();
+    load('services/crashLog.mts')._reset();
     const { status, body, text } = await get('/api/status?details=0', adminToken);
     assert.equal(status, 200);
     assert.deepEqual(body.crashes, { last24h: 2, lastAt: now - 600e3, lastName: 'TypeError', lastKind: 'uncaughtException' });
@@ -339,7 +334,7 @@ test('#44: crash restarts show to an admin (count in 24 h, last time and error n
 });
 
 test('#43: Status carries the backup state: a copy waiting for a play (no second folder since 0900)', async () => {
-    const dbBackup = load('services/dbBackup');
+    const dbBackup = load('services/dbBackup.mts');
     try {
         dbBackup._resetState();
         const t = Date.now() + 400 * 86400e3;
@@ -355,7 +350,7 @@ test('#43: Status carries the backup state: a copy waiting for a play (no second
 });
 
 test('#45: the admin backup download streams the newest backup byte for byte, one at a time, audited; refused to anyone else', async () => {
-    const dbBackup = load('services/dbBackup');
+    const dbBackup = load('services/dbBackup.mts');
     dbBackup._resetState();
     const first = await dbBackup.backup(sqlite.databasePath(), { reason: 'manual', now: Date.UTC(2090, 0, 1) });
     const dir = path.dirname(first);
@@ -413,7 +408,7 @@ test('review of 0898: a malformed JSON sign-in with a password never reaches the
     const app = express();
     app.use(express.json());
     app.post('/api/auth/login', (req, res) => res.json({ ok: true }));
-    app.use(load('services/serverErrors').errorHandler);
+    app.use(load('services/serverErrors.mts').errorHandler);
     const srv = app.listen(0, '127.0.0.1');
     await once(srv, 'listening');
     try {

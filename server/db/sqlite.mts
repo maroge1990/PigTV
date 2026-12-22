@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { isMainThread, workerData } from 'node:worker_threads';
-import roots from '../appRoot.js';
+import roots from '../appRoot.mts';
 import { bareChannelId, COMPOSITE } from '../services/channelIds.mts';
 import * as dbBackup from '../services/dbBackup.mts';
 import * as minimum from '../services/dbMinimum.mts';
@@ -35,7 +35,7 @@ export function getDb(): Db {
     }
     if (!db) {
         // D-57: a database older than this version supports is refused before anything touches it (the copy
-        // below included). Every opener comes through here; server/index.js also runs it first thing, to exit.
+        // below included). Every opener comes through here; server/index.mts also runs it first thing, to exit.
         const verdict = minimum.check(dbPath);
         if (!verdict.ok) throw Object.assign(new Error(minimum.message(verdict)), { code: 'PIGTV_DB_UNSUPPORTED' });
         if (verdict.warning) console.warn(verdict.warning);
@@ -45,7 +45,7 @@ export function getDb(): Db {
         copied = false;
         let failed = false;
         try {
-            build = lazyRequire('../version').build as string; // late: a sandbox without package.json has no version
+            build = lazyRequire('../version.mts').default.build as string; // late: a sandbox without package.json has no version
             if (process.env.PIGTV_DB_BACKUPS !== '0') {
                 const copy = dbBackup.beforeMigrations(dbPath, build);
                 copied = copy.taken === true;
@@ -273,7 +273,7 @@ export function initSchema(): void {
 
     // Sources, settings and users (0135, roadmap S4.3a), formerly data/db.json.
     // Objects are kept as JSON so their shape stays exactly what db.json held;
-    // server/db.js owns them.
+    // server/db.mts owns them.
     // `username` is a column only for the lookup.
     db.exec(`
         CREATE TABLE IF NOT EXISTS app_sources (
@@ -549,36 +549,6 @@ export function initSchema(): void {
             last_error TEXT,
             last_error_at INTEGER,
             fixture_count INTEGER
-        );
-    `);
-    // #458: when each league's days ahead were last read, and when their being out of reach was last told (fixtureWatch.mts)
-    db.exec(`
-        CREATE TABLE IF NOT EXISTS sport_fixture_reads (
-            league TEXT PRIMARY KEY,
-            read_at INTEGER NOT NULL,   -- when never answered: since when it is wanted
-            warned_at INTEGER,
-            answered INTEGER NOT NULL DEFAULT 0
-        );
-    `);
-    // #458: the games to come of each competition's whole season, and when each answer they are in was read (seasonStore.mts)
-    db.exec(`
-        CREATE TABLE IF NOT EXISTS sport_season_games (
-            id TEXT PRIMARY KEY,
-            league TEXT NOT NULL,
-            source TEXT NOT NULL,       -- ESPN's path
-            dates TEXT NOT NULL,        -- the year or month asked for
-            start INTEGER NOT NULL,
-            settled INTEGER NOT NULL,   -- 1 a time to go by, 0 not settled yet, -1 postponed or cancelled
-            data TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS sport_season_start ON sport_season_games(start);
-        CREATE INDEX IF NOT EXISTS sport_season_part ON sport_season_games(league, source);
-        CREATE TABLE IF NOT EXISTS sport_season_reads (
-            league TEXT NOT NULL,
-            source TEXT NOT NULL,
-            dates TEXT NOT NULL,
-            read_at INTEGER NOT NULL,
-            PRIMARY KEY (league, source, dates)
         );
     `);
     // 0162: the [from, to) window the LAST SUCCESSFUL fetch actually covered, so

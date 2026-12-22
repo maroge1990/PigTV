@@ -4,7 +4,7 @@ const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const { createLimiter } = require('../server/services/rateLimit');
+const { createLimiter } = require('../server/services/rateLimit.mts');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // --- the limiter itself, on a clock the test controls ---
@@ -58,9 +58,9 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const authRouter = load('routes/auth');
-const devicesRouter = load('routes/devices');
+const db = load('db.mts');
+const authRouter = load('routes/auth.mts').default;
+const devicesRouter = load('routes/devices.mts').default;
 
 let server, base;
 const login = async (username, password) => {

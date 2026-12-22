@@ -1,10 +1,9 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0148 (contract C-I): sport is recognised per programme - (a) an EPG category in the sport
 // vocabulary, (b) a followed keyword in the title or a category, (c) a C-H sport category's
@@ -13,10 +12,7 @@ const express = require('express');
 // are ordered by quality, health, favourite, guide order. GET /api/sports/events (any user),
 // GET /api/sports/follow and GET /api/sports/preview (admin), flag sportsEvents.
 // The old code has none of it (no flag, and every route is a 404).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sports-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sports');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 // R09: builds normally run on a worker thread, which has its own copy of the modules. This file
 // neutralises sportsClassify.LIVE_HOURS in THIS thread (below), which a worker would not see, so
@@ -28,9 +24,9 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true); // see the R09 note above
 const perf = require('./helpers/perf'); // a speed budget: see helpers/perf.js
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 
 let server, base, adminToken, viewerToken, viewer, adminUser, source;
@@ -146,7 +142,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -158,9 +154,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('/api/info advertises sportsEvents', async () => {

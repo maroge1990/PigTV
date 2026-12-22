@@ -14,7 +14,7 @@
 const { getDb } = sqlite;
 import * as catalog from './sportCatalog.mts';
 import { personKey as fold } from './textFold.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
 import * as sportPagePrefs from './sportPagePrefs.mts';

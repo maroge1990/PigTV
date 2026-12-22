@@ -1,23 +1,20 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #272 (D-1): the score collector is the one fetcher of ESPN's scoreboards; the 30-minute fixture refresh no longer asks
 // for them while the collector is on (it keeps a league's /teams roster, once a day). This runs the server's two loops
 // over a simulated day (the collector's 30 s heartbeat and the fixture refresh's 30-minute pass, each with its own demand
 // rule) for three demand profiles and counts what is asked of ESPN. Before (0551) the fixture refresh asked every
 // scoreboard day of its window every 30 minutes whenever sportDemand.loopDemand() held, on top of the collector.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-espn-requests-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('espn-requests');
 process.chdir(sandbox);
 delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const fixtures = load('services/sportsFixtures.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const sportDemand = load('services/sportDemand.mts');
@@ -25,9 +22,7 @@ const requestPolicy = load('services/espnRequestPolicy.mts');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const FX = path.join(__dirname, 'fixtures/espn');

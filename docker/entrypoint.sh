@@ -4,7 +4,7 @@
 # Starts as root for the few things only root can do, then drops to PUID:PGID
 # (default 99:100, Unraid's nobody:users) and replaces itself with node, so the
 # server is PID 1's direct child-by-exec and SIGTERM reaches it for the
-# graceful recording shutdown in server/index.js.
+# graceful recording shutdown in server/index.mts.
 #
 # Deliberately NOT done here: touching the recordings share. It is a network
 # mount that can be huge, slow or refuse chown; it is only probed (see below).

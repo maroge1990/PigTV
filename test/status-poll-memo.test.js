@@ -1,26 +1,23 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const { sqlCount } = require('./helpers/sqlCount');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // I-6 (#273): the collapsed Status page polls GET /api/status every 5 s. leastReliable, the interruptions summary,
 // the free-bytes read and the owner-name lookups run at most once per TTL; the segmented-recording counts stay live.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-status-memo-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('status-memo');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
-const statusRoute = load('routes/status');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
+const statusRoute = load('routes/status.mts').default;
 const segments = load('services/recordingSegments.mts');
 
 let server, base, adminToken, counter, clockNow;
@@ -40,7 +37,7 @@ before(async () => {
     sqlite.getDb().prepare(`INSERT INTO devices (id, user_id, name, platform, created_at, last_seen_at) VALUES ('d1', '1', 'Lounge', 'tvOS', 1, 2)`).run();
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/status', statusRoute);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -55,9 +52,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const counts = () => ({

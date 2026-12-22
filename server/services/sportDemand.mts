@@ -1,4 +1,4 @@
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 /**
  * #238 / #272 (C-5, I-5): "is anyone looking at sport?", one rule for the three background sport loops.
  *

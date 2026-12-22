@@ -15,15 +15,10 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
   `as const` objects and unions. `import type` for types (`verbatimModuleSyntax`).
 - **Explicit extensions everywhere.** CommonJS callers write `require('./textFold.mts')`; TypeScript writes
   `import { x } from './y.mts'`. An extensionless `require('./textFold')` no longer resolves.
-- **Importing a not-yet-converted `.js` module:** the default import, `import dep from './dep.js'` (= its
-  `module.exports`; it sees a test's later stub of `dep.fn`). Named imports from CommonJS work only where Node's lexer can
-  see the name (`module.exports = { a, b }`), not `{ a: () => … }`, and fail at load otherwise. Types come from the
-  JavaScript, inferred and unchecked (`allowJs`, `checkJs: false`).
-- **Areas convert side by side.** A converted module that another area still requires by its old name leaves exactly one line
-  there, `module.exports = require('./x.mts'); // until its last caller is converted` (a route: `require('./x.mts').default`),
-  so no area edits another's files; `module-boundaries` accepts that line and nothing more. The area's own callers and tests
-  name the `.mts`; the last caller's area deletes the line.
-- **A route module** ends with `export default router`; `index.js` and tests mount `require('./routes/x.mts').default`.
+- **Every server module is `.mts`** and is named by that name everywhere; `test/typescript.test.js` refuses a `.js` under
+  `server/`. A module is imported as a namespace (`import * as dep from './dep.mts'`) or by name: only the
+  routes, `version`, `appRoot`, `authSecret`, `retiredSettings` and `syncService` have a default export. ES modules are not in `require.cache`.
+- **A route module** ends with `export default router`; `index.mts` and tests mount `require('./routes/x.mts').default`.
 - **A `require` inside a function becomes a static import**, unless the imported module reaches back to this one through
   top-level `require`s (Node then throws `ERR_REQUIRE_CYCLE_MODULE`): then keep it late with `createRequire`,
   exactly `const lazyRequire = createRequire(import.meta.url);` (the one `import.meta.url` `test/app-root.test.js` allows).
@@ -32,7 +27,7 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
 - **Types only, never behaviour:** a conversion adds annotations, `!` where the code already relied on it, and casts at
   the edges (`req.body as …`, unchecked). Anything better goes in a later commit with its own test.
 - **No top-level `await`** in a server module: CommonJS callers `require()` it, which cannot wait.
-- **Paths:** never `__dirname` or `import.meta.dirname`: roots come from `server/appRoot.js`, a worker or child file from
+- **Paths:** never `__dirname` or `import.meta.dirname`: roots come from `server/appRoot.mts`, a worker or child file from
   `require.resolve('./x.js')` or `import.meta.resolve` (`test/app-root.test.js`). `new Worker()` and `fork()` take a
   `.mts` entry as they are.
 - **Strict type check, no emit:** `npm run typecheck` (`tsc -p tsconfig.json`): `strict`, `noUncheckedIndexedAccess`,
@@ -64,9 +59,9 @@ pilot module is `server/services/textFold.mts` (pure, ten requirers, loaded in t
 
 ## Pilot record (21 Dec 2026, WSL, ~50 min)
 
-Proven: `node server/index.js` starts; the textFold tests and every requirer's pass (sport, library search, recording
+Proven: `node server/index.mts` starts; the textFold tests and every requirer's pass (sport, library search, recording
 rules, the sport worker); `tsc` fails on an `enum`, a type error and a stray `.ts`. Not provable here (no Docker): the
-image copies `server/` whole (`COPY . .`) and starts with `node server/index.js`, so the `.mts` is in it and the
+image copies `server/` whole (`COPY . .`) and starts with `node server/index.mts`, so the `.mts` is in it and the
 in-image test run on CI is the proof. **Estimate for the whole server** (167 files, ~50k lines): the mechanical part
 (rename, ESM syntax, callers, paths, test doubles) about 1 day per 25 files; strict types about 1 day per 3–4k lines;
 together roughly **15–20 working days**, domain by domain (plan 3.3 order), each a server release behind the Mac gate.
@@ -79,6 +74,7 @@ together roughly **15–20 working days**, domain by domain (plan 3.3 order), ea
 | Playback and providers | `adtsProfile`, `channelHealth`, `channelMeasurements`, `channelProfiles`, `channelQuality`, `channelWarming`, `feedLag`, `feedLagLimit`, `feedLoop`, `feedPace`, `feedPlaceholder`, `hlsPlaylist`, `hwDetect`, `ingest`, `mediaToolVersions`, `playbackErrors`, `playbackEvents`, `playbackHandles`, `playbackInterruptions`, `playbackStart`, `playbackStrategy`, `providerRouting`, `sessionAccess`, `stallWatchdog`, `startPhases`, `streamCoordinator`, `streamProbe`, `streamRelay`, `streamUrl`, `transcodeSession`, `tsKeyframes`; routes `playback`, `proxy`, `transcode` | its tests, `verify-build.sh`, the workflow replay |
 | Sources, guide and library | routes `epg`, `library`, `logo`, `sources`; `backupChannels`, `epgLogoFallback`, `epgMapping`, `epgParser`, `feedCheck`, `guideIndex`, `libraryRev`, `librarySearch`, `logoCache`, `m3uParser`, `programmeFields`, `programmeSearch`, `providerFetch`, `providerFields`, `providerPromotion`, `rawChannels`, `sourceTest`, `svgRaster`, `syncService`, `textCleanup`, `xtreamApi` | its tests, `verify-build.sh`, the workflow replay |
 | Database, sign-in, settings | `db`, `auth`, `authSecret`, `redact`, `providerLabel`, `retiredSettings`; services `deviceAuth`, `providerAccounts`, `accountKey`, `secretMask`, `rateLimit`, `crashLog`, `serverErrors`, `slowRequestLog`, `compressionFilter`, `dbMinimum`, `loopDelay`; routes `auth`, `devices`, `me`, `info`, `providers`, `settings` | the same |
-| Schema, backups, status | `db/sqlite`, `services/dbBackup`, `routes/status` (`appRoot`, `version` and `index` go last) | the same |
+| Schema, backups, status | `db/sqlite`, `services/dbBackup`, `routes/status` |
+| Start-up | `index`, `start/crashGuard`, `start/databaseGuard`, `appRoot`, `version`: static imports, in the order the start needs | the same |
 | Sport | the `sport*` and `sports*` services, `espnState`, `espnRequestPolicy`, `eventChannels` and route `sports` (`gameRuleLife` goes with Recording). Names a test replaces are in each module's exported `stubs`; `sportFetch` loads `sportsDashboard` late | its tests, `verify-build.sh`, the workflow replay |
 | Recording | `recordingsDb`; route `recordings`; `recordingEngine`, `recordingRules`, `recordingSegments` and the other `recording*` services, `shareFs`, `shareFsWorker`, `notify`, `adDetect`, `gameRuleLife` | its tests, `verify-build.sh`, the workflow replay |

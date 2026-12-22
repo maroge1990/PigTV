@@ -1,27 +1,24 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // iPad offline downloads: the client downloads a recording's media.mp4 in a background URLSession, which can resume an
 // interrupted download only when the answer carries a validator (ETag or Last-Modified), and resumes with If-Range.
 // On the old code media.mp4 and /stream sent neither validator, and ignored If-Range (a stale one got a range of the
 // changed file).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-dlresume-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('dlresume');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 
 let server, base, token;
 
@@ -40,9 +37,7 @@ after(async () => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 function completedMp4(name, content) {

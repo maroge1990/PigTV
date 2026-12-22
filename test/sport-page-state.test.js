@@ -1,21 +1,17 @@
 const { test, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #272 (batch D): a sport page's games take their state from the score collector's store for the asking account
 // (services/sportPageState.mts), laid over the page's own cached ESPN answer per request. The cache stays one per league
 // and account-independent; where the collector has nothing usable the page answers exactly as before.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-page-state-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('page-state');
 process.chdir(sandbox);
 delete process.env.PIGTV_SPORT_FIXTURES;
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const espn = load('services/sportsScoresEspn.mts');
 const pageState = load('services/sportPageState.mts');
@@ -24,9 +20,7 @@ const { scriptedGame, scoreboard } = require('../scripts/fake-scores');
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const MIN = 60000;

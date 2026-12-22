@@ -1,18 +1,15 @@
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0156: every status change of a scheduled recording writes one log line, and
 // missed/failed schedules stay listable for 7 days via ?include=recent - both
 // invisible before this build, which is exactly how schedule #3's overnight
 // failure went unnoticed (blueprint.md background). Same sandbox approach as
 // recordings-waiting.test.js: a real server tree, a real (temp) database.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-observability-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('observability');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -21,9 +18,7 @@ const { scheduled, initSchema } = load('db/recordingsDb.mts');
 initSchema();
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const inOneHour = Date.now() + 3600 * 1000;

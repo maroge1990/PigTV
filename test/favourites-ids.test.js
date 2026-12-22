@@ -36,11 +36,11 @@ fs.mkdirSync(path.join(sandbox, 'data'));
 }
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
-const db = load('db');
-const auth = load('auth');
+const sqlite = load('db/sqlite.mts');
+const db = load('db.mts');
+const auth = load('auth.mts');
 const sync = load('services/syncService.mts').default;
-const { bareChannelId } = load('services/channelIds');
+const { bareChannelId } = load('services/channelIds.mts');
 
 let server, base, token, source;
 const favs = (userId) => sqlite.getDb().prepare('SELECT source_id, item_id, item_type FROM favorites WHERE user_id = ? ORDER BY source_id, item_id').all(userId);
@@ -67,7 +67,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth')); // loading it is what registers the JWT strategy
+    app.use('/api/auth', load('routes/auth.mts').default); // loading it is what registers the JWT strategy
     app.use('/api/favorites', load('routes/favorites.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');

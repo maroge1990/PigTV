@@ -13,9 +13,9 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 
 let server, base, token;
 const get = async route => (await fetch(`${base}${route}`, { headers: { Authorization: `Bearer ${token}` } })).json();
@@ -43,8 +43,8 @@ before(async () => {
         insert.run(`${source.id}:pos_${i}`, source.id, `pos_${i}`, name, i + 1, `s${i}`, `http://provider.invalid/live/u/p/${i}.ts`));
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/auth', load('routes/auth.mts').default);
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

@@ -1,10 +1,10 @@
-import recordingWindowModule from './recordingWindow.js';
+import * as recordingWindowModule from './recordingWindow.mts';
 import * as sportFront from './sportFront.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
-import * as sportFrontBanners from './sportFrontBanners.mts';
-import recordingsDb from '../db/recordingsDb.js';
+import * as sportWatchState from './sportWatchState.mts';
+import * as recordingsDb from '../db/recordingsDb.mts';
 import type { Db } from '../db/types.mts';
 /**
  * #377 (Codex round 7, on main): the DVR's side of a game's watch state, ONE reading for the sport pages
@@ -31,7 +31,7 @@ export interface Schedule {
     pre_buffer_min?: number | null | undefined; post_buffer_min?: number | null | undefined; event_stop?: number | null | undefined;
     stopsAt?: number | null | undefined; cancelling?: unknown; gameId?: string | null | undefined; sport_game_id?: string | null | undefined;
 }
-/** A recording row of the watch index (sportFrontBanners.watchIndex). */
+/** A recording row of the watch index (sportWatchState.watchIndex). */
 export interface WatchRow {
     gameId?: string | null | undefined; watched?: unknown; position_sec?: number | null | undefined; title?: string | null | undefined;
 }
@@ -103,7 +103,7 @@ function cardSchedules<S extends Schedule>(target: Raw, schedules: S[] | null | 
 }
 
 /**
- * `base` (the recordings' state, sportFrontBanners.watchOf) made stronger by the target's schedules: 'unwatched' or
+ * `base` (the recordings' state, sportWatchState.watchOf) made stronger by the target's schedules: 'unwatched' or
  * 'partial' when one blocks a begun game, else `base`.
  */
 function stateOf<B extends string | null | undefined>(base: B, target: Raw, { schedules, index, now }: { schedules?: Schedule[] | null | undefined; index: Watches | null | undefined; now: number }): B | 'partial' | 'unwatched' {
@@ -208,7 +208,7 @@ function catalogWords(prefixes: string[] | null | undefined): string[] {
  */
 // Codex round 10 (medium): THE rival-series predicate, on the title as the guide's place parser normalises it
 // (sportsClassify.normText: "Moto-GP", "Formula-2", "Indy-Car" are "moto gp", "formula 2", "indy car"); the season
-// guard (competitionBlocked, f1TitleFits) and the session guard (sportFrontBanners.f1Fits) alike.
+// guard (competitionBlocked, f1TitleFits) and the session guard (sportWatchState.f1Fits) alike.
 const RIVAL_RE = / (?:moto ?gp|moto ?[23]|indy ?car|nascar|supercars?|formula ?e|formula ?(?:2|3|two|three)|f[234]|wec|world endurance|le mans|imsa|btcc|dtm|w ?series|f1 academy|extreme e|wrc|rally) /;
 function rivalSeries(title: unknown): boolean { return RIVAL_RE.test(` ${sportsClassify.normText(title)} `); }
 const F1_SEASON: Readonly<{ words: string[]; calendarTitles: boolean; exclude: (title: unknown) => boolean; catalogAliases: boolean }> = Object.freeze({ words: ['formula 1', 'formula one', 'f1', 'formula1', 'formule 1', 'formule1'], calendarTitles: true,
@@ -247,7 +247,7 @@ function f1TitleFits(calendar: CalendarRace[] | null | undefined) {
 /**
  * Codex round 5: THE competition-wide guard, one function for C-AA's sport pages and C-Z's banners (ladder, F1 season):
  * whether this login has, of the competition (`guard`: { prefixes, words, since, exclude }), a recording not fully
- * watched (sportFrontBanners.competitionUnwatched, its words with the catalogue's names of every team: catalogWords) or a
+ * watched (sportWatchState.competitionUnwatched, its words with the catalogue's names of every team: catalogWords) or a
  * due linked schedule with no recording, leaving out only a game known not to have begun (upcoming: `known(id)` the shown
  * item { status, start }, else the catalogue), for recordings and schedules alike.
  */
@@ -267,7 +267,7 @@ function competitionBlocked<R extends WatchRow>(index: Watches<R> | null | undef
     if (guard.catalogAliases !== false) { try { extra = typeof wordsOf === 'function' ? wordsOf(prefixes) || [] : []; } catch { extra = []; } }
     const words = [...new Set([...(guard.words || []), ...extra])];
     const fits = guard.calendarTitles ? f1TitleFits(guard.calendar as CalendarRace[] | null | undefined) : null;
-    return sportFrontBanners.competitionUnwatched({ ...index, byGame, unnamed } as unknown as Parameters<typeof sportFrontBanners.competitionUnwatched>[0], { ...guard, words, fits } as unknown as Parameters<typeof sportFrontBanners.competitionUnwatched>[1]);
+    return sportWatchState.competitionUnwatched({ ...index, byGame, unnamed } as unknown as Parameters<typeof sportWatchState.competitionUnwatched>[0], { ...guard, words, fits } as unknown as Parameters<typeof sportWatchState.competitionUnwatched>[1]);
 }
 
 /** The account's active schedules (recordingsDb). Throws when they cannot be read: callers fail closed. */

@@ -1,6 +1,6 @@
 /** Dashboard projection never falls back onto the serving/HLS loop. One read-only worker, bounded queue. */
 import { Worker } from 'node:worker_threads';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 
 /** A dashboard job for the worker: the events as cached JSON bytes, and buildDashboard's options. */
 export interface JobOptions { eventsBody: Uint8Array | string; options: Record<string, unknown> }

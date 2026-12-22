@@ -49,7 +49,7 @@ fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
     raw.close();
 }
 
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const d = () => sqlite.getDb();
 const types = (table) => d().prepare(`SELECT type, COUNT(*) n FROM ${table} GROUP BY type ORDER BY type`).all().map(r => `${r.type}:${r.n}`);
 const hasTable = (name) => !!d().prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
@@ -91,7 +91,7 @@ test('a new database no longer has playlist_items.is_favorite or watch_history',
         fs.cpSync(path.join(__dirname, '../package.json'), path.join(fresh, 'package.json'));
         fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(fresh, 'node_modules'), 'junction');
         const out = require('node:child_process').execFileSync(process.execPath, ['-e', `
-            const d = require(${JSON.stringify(path.join(fresh, 'server/db/sqlite'))}).getDb();
+            const d = require(${JSON.stringify(path.join(fresh, 'server/db/sqlite.mts'))}).getDb();
             console.log(JSON.stringify({
                 cols: d.prepare('PRAGMA table_info(playlist_items)').all().map(c => c.name),
                 history: !!d.prepare("SELECT 1 FROM sqlite_master WHERE name = 'watch_history'").get()

@@ -21,11 +21,11 @@ import { currentGuideVersion } from '../services/libraryRev.mts';
 import * as logoCache from '../services/logoCache.mts';
 import * as channelNumbers from '../services/channelNumbers.mts';
 const { NUMBER_JOIN, NUMBER_SENTINEL } = channelNumbers;
-import channelHealth from '../services/channelHealth.js';
+import * as channelHealth from '../services/channelHealth.mts';
 import * as epgMapping from '../services/epgMapping.mts';
-import channelQuality from '../services/channelQuality.js';
-import channelMeasurements from '../services/channelMeasurements.js';
-import sportCategories from '../services/sportCategories.js';
+import * as channelQuality from '../services/channelQuality.mts';
+import * as channelMeasurements from '../services/channelMeasurements.mts';
+import * as sportCategories from '../services/sportCategories.mts';
 import * as guideCategories from '../services/guideCategories.mts';
 import * as programmeFields from '../services/programmeFields.mts';
 import * as librarySearch from '../services/librarySearch.mts';
@@ -564,7 +564,7 @@ router.get('/search', async (req, res) => {
             channelRow: guideChannelRow,
             decorate: decorateGuideChannels,
             // C-I's own channel decoration (EPG logo fallback, the logo cache), so the events are as /sports/events has them.
-            decorateChannels: lazyRequire('./sports').decorateChannels
+            decorateChannels: lazyRequire('./sports.mts').default.decorateChannels
         }));
     } catch (err) {
         console.error('[Library] search failed:', (err as Error).message);

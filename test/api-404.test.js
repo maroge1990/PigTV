@@ -5,7 +5,7 @@ const path = require('node:path');
 const { startServer, stopServer } = require('./helpers/server');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
-// The real server (server/index.js), started as a child process in a copy with its own data/
+// The real server (server/index.mts), started as a child process in a copy with its own data/
 // folder, so what is tested is exactly what the fallback ordering in index.js does.
 const sandbox = serverSandbox('api404', { web: true });
 

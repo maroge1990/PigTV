@@ -25,7 +25,7 @@ const sandbox = serverSandbox('relay-model');
 process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
+const db = load('db.mts');
 const sessions = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const routing = load('services/providerRouting.mts');
@@ -39,7 +39,7 @@ const realTimers = { setInterval: global.setInterval, clearInterval: global.clea
 after(async () => {
     Object.assign(global, realTimers);
     try { await relay.closeAll(); } catch { /* model over */ }
-    try { load('db/sqlite').getDb().close(); } catch { /* never opened */ }
+    try { load('db/sqlite.mts').getDb().close(); } catch { /* never opened */ }
     removeSandbox(sandbox);
 });
 

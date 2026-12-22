@@ -13,7 +13,7 @@
  * A database that cannot be opened (ownership, another process) or that SQLite says is not a database is refused too,
  * each with its own message. All refusals change nothing.
  *
- * A process that cannot know its own build (version.js needs package.json, which some tests leave out) writes no stamp,
+ * A process that cannot know its own build (version.mts needs package.json, which some tests leave out) writes no stamp,
  * so it does not check either: it opens as before D-57.
  *
  * Read-only, and it leaves the folder as it found it: a read-only open of a WAL database creates empty -wal and -shm
@@ -40,9 +40,9 @@ export function buildNumber(value: unknown): number | null {
     return m ? Number(m[1]) : null;
 }
 
-/** This process's own build, or null when it cannot be known (version.js cannot load). */
+/** This process's own build, or null when it cannot be known (version.mts cannot load). */
 function ownBuild(): string | null {
-    try { return lazyRequire('../version').build || null; } catch { return null; }
+    try { return lazyRequire('../version.mts').default.build || null; } catch { return null; }
 }
 
 /** SQLite's own word that the file is not a database or is damaged (not: cannot be opened). */

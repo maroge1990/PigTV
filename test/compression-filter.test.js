@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const express = require('express');
 const compression = require('compression');
-const { shouldCompress } = require('../server/services/compressionFilter');
+const { shouldCompress } = require('../server/services/compressionFilter.mts');
 
 // 0108: JSON (and the small set of text assets the web app serves) should be
 // gzip-encoded when the client accepts it; HLS playlists, MP2T segments and

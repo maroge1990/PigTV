@@ -15,8 +15,8 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const perf = require('./helpers/perf'); // a speed budget: see helpers/perf.js
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const backupChannels = load('services/backupChannels.mts');
 const rawChannels = load('services/rawChannels.mts');
 const links = load('services/channelLinks.mts');

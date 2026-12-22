@@ -14,8 +14,8 @@ const sandbox = serverSandbox('logo-limits');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
-const { registerLogo } = load('services/logoCache');
+const sqlite = load('db/sqlite.mts');
+const { registerLogo } = load('services/logoCache.mts');
 const logoRoute = load('routes/logo.mts').default;
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);

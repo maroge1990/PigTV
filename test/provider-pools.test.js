@@ -1,12 +1,11 @@
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0173 (multi-provider P5): per-provider connection pools in the stream coordinator
 // (default path). Every rule of the single pool - free slot, idle reclaim, own
@@ -14,16 +13,13 @@ const jwt = require('jsonwebtoken');
 // provider asked for; a device watches one thing across all of them; and with no
 // backup configured everything is exactly as before. Sources live in a sandboxed
 // database, as the coordinator reads them from an open one.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-provider-pools-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('provider-pools');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox); // transcode-cache lands in the sandbox
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const recordingEngine = load('services/recordingEngine.mts');
@@ -102,9 +98,7 @@ afterEach(async () => {
 after(() => {
     server?.closeAllConnections?.(); server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 // ------------------------------------------------------------------ limits --

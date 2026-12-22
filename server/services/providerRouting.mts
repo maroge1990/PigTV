@@ -41,7 +41,7 @@ import * as channelLinks from './channelLinks.mts';
 import { isStreamUrl } from './streamUrl.mts';
 import { MESSAGES as FAILURE_TEXT } from './playbackErrors.mts';
 import { bareChannelId } from './channelIds.mts';
-import notify from './notify.js';
+import * as notify from './notify.mts';
 import * as coordinator from './streamCoordinator.mts';
 import * as ingest from './ingest.mts';
 import type { Settings, Source } from '../db.mts';
@@ -377,6 +377,12 @@ function unresolved(kind: UnresolvedKind, message: string, status: number, detai
     return Object.assign(new Error(message), { status, detail, unresolved: kind });
 }
 
+/** Whether this provider's list has the channel now: its own rows, or its list as a backup. */
+function lists(sourceId: number, stableId: string): boolean {
+    return !!channelRow(sourceId, null, stableId)
+        || !!getDb().prepare('SELECT 1 FROM backup_channels WHERE source_id = ? AND stream_id = ?').get(sourceId, stableId.replace(/^s(?=\d+$)/, ''));
+}
+
 /**
  * A channel's upstream address: the one owner for playback (plan) and recording (recordingEngine.resolveStreamUrl).
  *
@@ -670,7 +676,7 @@ export {
     candidatesFor,
     streamUrlFor,
     streamUrlForChannel,
-    channelRow,
+    channelRow, lists,
     urlOfItem,
     channelIdentity,
     UNRESOLVED,

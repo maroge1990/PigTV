@@ -4,12 +4,12 @@
  * Dec 2026): the engine spawns a part and decides what its exit means; this module watches it while it runs.
  */
 import { stripUrls } from '../redact.mts';
-import providerRouting from './providerRouting.js';
+import * as providerRouting from './providerRouting.mts';
 import * as shareFs from './shareFs.mts';
 import * as segments from './recordingSegments.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
-import stallWatchdog from './stallWatchdog.js';
-import feedPlaceholder from './feedPlaceholder.js';
+import * as stallWatchdog from './stallWatchdog.mts';
+import * as feedPlaceholder from './feedPlaceholder.mts';
 import type { ChildProcess } from 'node:child_process';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Candidate, Choice, Feed, Lease, Route } from './recordingRoute.mts';

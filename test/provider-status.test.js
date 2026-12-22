@@ -96,7 +96,7 @@ test('the Status page shows a Providers panel with state, connections, expiry an
 test('the banner script loads before app.js and the old duplicate reminders route is gone', () => {
     const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
     assert.ok(html.indexOf('/js/providerReminders.js') > -1 && html.indexOf('/js/providerReminders.js') < html.indexOf('/js/app.js'));
-    assert.equal(fs.existsSync(path.join(__dirname, '../server/routes/providerReminders.js')), false);
+    assert.equal(fs.existsSync(path.join(__dirname, '../server/routes/providerReminders.mts')), false);
     assert.match(js('app.js'), /this\.showProviderReminders\(\)/);
     assert.match(js('app.js'), /closeBtn\.onclick = /);
 });

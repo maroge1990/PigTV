@@ -1,25 +1,21 @@
 const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #272 (audit C-5 / I-5): the sport event list rebuilt every 5 minutes (288 a day) and the fixture refresh ran every
 // 30 minutes whether or not anyone looked; only the score collector was gated (#238). They now share the collector's
 // "is anyone looking" rule (services/sportDemand.mts), plus one reason the collector does not need: an enabled sport
 // recording rule schedules future games from these two outputs with nobody looking, so it keeps both running.
 // The old code has no sportDemand module and builds / fetches on every pass.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-loops-idle-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('loops-idle');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const sportsEvents = load('services/sportsEvents.mts');
 sportsEvents._buildInline(true);
 const fixtures = load('services/sportsFixtures.mts');
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const { initSchema } = load('db/recordingsDb.mts');
 const rules = load('services/recordingRules.mts');
 const sportDemand = (() => { try { return load('services/sportDemand.mts'); } catch { return null; } })();
@@ -49,9 +45,7 @@ after(() => {
     fixtures.stopBackgroundRefresh();
     sportsEvents.shutdown();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const addRule = (kind = 'team', enabled = 1) => sqlite.getDb().prepare(

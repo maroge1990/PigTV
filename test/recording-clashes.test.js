@@ -1,25 +1,22 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #12 (D-28: one connection, one stream; same-channel recordings share it; clashes are shown, never silent).
 // The real engine, coordinator and shared ingest over a sandboxed database and a fake MPEG-TS provider on local
 // HTTP; ffmpeg is a script that copies its input. At the default cap of one recording: a second recording of the
 // same channel joins the first's connection instead of being held; another channel waits with the slot as its
 // reason and, if never started, is missed with that reason; the schedule list and the schedule answer name clashes.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-clash-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('clash');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const ingest = load('services/ingest.mts');
@@ -116,9 +113,7 @@ afterEach(async () => {
 after(() => {
     server?.closeAllConnections?.(); server?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;
@@ -273,7 +268,7 @@ test('scheduling answers with the clash (POST /api/recordings/schedule)', async 
     const app = express();
     app.use(express.json());
     app.use('/api/recordings', load('routes/recordings.mts').default);
-    const token = load('auth').generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
+    const token = load('auth.mts').generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     const web = app.listen(0, '127.0.0.1');
     await once(web, 'listening');
     try {
@@ -456,7 +451,7 @@ test('1.18.0: POST choose/checked { beatenBy } chooses only over the winners nam
     const app = express();
     app.use(express.json());
     app.use('/api/recordings', load('routes/recordings.mts').default);
-    const token = load('auth').generateToken(await db.users.create({ username: `checker${n}`, role: 'admin' }));
+    const token = load('auth.mts').generateToken(await db.users.create({ username: `checker${n}`, role: 'admin' }));
     const web = app.listen(0, '127.0.0.1');
     await once(web, 'listening');
     try {

@@ -11,7 +11,7 @@
  *                                         roster (sportsFixtures.teamsOf)
  */
 import * as sportsFixtures from './sportsFixtures.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 const GROUPS = new Set(['Internationals', "Women's Internationals", 'Cricket', "Women's Cricket"]);
 const ICC_EVENT = /\b(?:ICC|World Cup|Champions Trophy|World Test Championship)\b/i;
 

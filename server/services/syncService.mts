@@ -20,7 +20,6 @@ import * as rawChannels from './rawChannels.mts';
 import * as programmeSearch from './programmeSearch.mts';
 import * as providerPromotion from './providerPromotion.mts';
 import * as epgMapping from './epgMapping.mts';
-import * as providerRemoval from './providerRemoval.mts';
 import { createRequire } from 'node:module';
 
 const { getDb } = sqlite;
@@ -154,6 +153,13 @@ const linesKey = (sourceId: number) => `playlist_lines:${sourceId}`;
 
 function heldError(message: string) {
     return Object.assign(new Error(message), { held: true });
+}
+
+/** Whether a provider is on and has the settings it was read with; its name and place in the order do not matter. */
+function asRead(source: Source): boolean {
+    const now = sources.listParsed().find(s => s.id === source.id);
+    const settings = ({ name, role, priority, enabled, updated_at, created_at, ...rest }: Source) => JSON.stringify(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)));
+    return !!now?.enabled && settings(now) === settings(source);
 }
 
 /** Throws a held error when `count` lines is a shrink against the last good sync's; remembers nothing itself. */
@@ -358,7 +364,7 @@ class SyncService {
             this._guideAlerted.add(source.id);
             const hours = Math.max(0, Math.round((reach.get(source.id)! - now) / 3600e3));
             try {
-                lazyRequire('./notify').send('guide-stale', { key: `guide-stale:${source.id}`, title: 'PigTV guide running out',
+                lazyRequire('./notify.mts').send('guide-stale', { key: `guide-stale:${source.id}`, title: 'PigTV guide running out',
                     message: `${source.name}'s guide covers only ${hours} hours ahead. Sport pages and recording rules see less until it syncs.` });
             } catch (e) { /* best-effort */ }
         }
@@ -370,9 +376,6 @@ class SyncService {
         if (this._guideTimer) return;
         this.checkGuide().catch(() => {});
         this.mirrorGuideMatches();
-        // A provider being deleted may have waited for a recording, or for this start.
-        this.finishRemovals();
-        setInterval(() => this.finishRemovals(), 60 * 1000).unref();
         this._guideTimer = setInterval(() => this.checkGuide().catch(() => {}), SCHEDULE.guideCheckMs);
         if (this._guideTimer.unref) this._guideTimer.unref();
     }
@@ -574,16 +577,12 @@ class SyncService {
         try { epgMapping.mirror(); } catch (e) { console.warn('[Sync] The inherited guide matches were not written for an older version:', (e as Error).message); }
     }
 
-    /** Delete the providers whose lineup has moved (providerRemoval.mts). */
-    finishRemovals() {
-        try { providerRemoval.finish(id => activeSyncs.has(id)); } catch (e) { console.warn('[Sync] A provider could not be deleted yet:', stripUrls((e as Error).message)); }
-    }
-
     async _syncSource(sourceId: number, options: SyncOptions) {
 
         activeSyncs.add(sourceId);
         const relinkRunsBefore = this._relinkRuns;
         let outgoing: number | null = null; // the primary this one has taken over from
+        let snapshot: Source | null = null; // the settings a coming primary is read with
         let ran = false; // I-7: the sync got past its checks (a missing or disabled source settles nothing)
         let known: (string | null | undefined)[] = []; // #315: the source's addresses, whose hosts a logged or stored error never shows
 
@@ -622,6 +621,7 @@ class SyncService {
                 await holding(() => this.syncBackup(source, options));
             } else if (arriving) {
                 outgoing = providerPromotion.currentPrimary(db);
+                snapshot = source;
                 try {
                     // Read as a backup first, so its channels are matched as they are now.
                     await holding(() => this.relinkingNow(() => this.syncBackup(source, options)));
@@ -666,7 +666,7 @@ class SyncService {
             // 0168: the provider's account (expiry, connections) is re-read after a good sync,
             // in the background: it never slows or fails the sync.
             if (source.type !== 'epg') {
-                try { lazyRequire('./providerAccounts').refresh(sourceId).catch(() => {}); } catch (e) { /* best-effort */ }
+                try { lazyRequire('./providerAccounts.mts').refresh(sourceId).catch(() => {}); } catch (e) { /* best-effort */ }
             }
             console.log(`[Sync] Completed sync for source ${source.name}`);
 
@@ -680,10 +680,9 @@ class SyncService {
                 try { await this.settleRelinkDebt(relinkRunsBefore); } catch (e) { console.warn('[Sync] Owed relink failed:', stripUrls(e && (e as Error).message)); }
             }
             activeSyncs.delete(sourceId);
-            // Deleted while it synced: what it wrote since goes too.
-            if (ran && !await sources.getById(sourceId)) { providerRemoval.dropRows(getDb(), sourceId); bumpLibraryRev(); }
             if (ran) this.mirrorGuideMatches();
-            this.finishRemovals();
+            // Edited while it was read as the coming primary: what was read is not used, and the edit's own sync found this one running.
+            if (snapshot && !asRead(snapshot) && providerPromotion.arriving() === sourceId) this.syncSwitched(sourceId).catch(console.error);
             // The old primary leaves the library last, once the new one and its guide are in.
             if (outgoing !== null) this.syncSwitched(outgoing).catch(console.error);
         }
@@ -825,7 +824,7 @@ class SyncService {
         db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
         epgMapping.reset();
         console.log(`[Sync] Removed ${removed} guide programmes of source ${sourceId}`);
-        try { lazyRequire('./sportsEvents').scheduleRebuild(); } catch (e) { /* best-effort */ }
+        try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
     }
 
     /**
@@ -932,7 +931,7 @@ class SyncService {
                 }
             }
             if (credentialsLine) {
-                try { lazyRequire('./providerAccounts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
+                try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
             }
             // 0183: the playlist (an EPGenius M3U is a curated cut) is not all the provider has.
             // With the login the playlist names, the provider's whole list is read too, and the
@@ -991,7 +990,7 @@ class SyncService {
      * there is no login or the provider could not be read (then the playlist alone is used).
      */
     async addUnlistedChannels(source: Source, rows: any[]) {
-        const accounts = lazyRequire('./providerAccounts');
+        const accounts = lazyRequire('./providerAccounts.mts');
         const login = accounts.deriveLogin(source) || rows.map((r: any) => accounts.loginFromStreamUrl(r.urlData)).find(Boolean);
         if (!login) return null;
         try {
@@ -1379,17 +1378,17 @@ class SyncService {
             // other things), which just moved - rebuild it now in the background
             // rather than leaving the first request after this sync to pay for a
             // synchronous build inline.
-            try { lazyRequire('./sportsEvents').scheduleRebuild(); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
             // #57: the programme search index follows the guide that just landed (built in the background, swapped whole).
             try { programmeSearch.scheduleRebuild(); } catch (e) { /* best-effort */ }
             // R4: a recording's end follows the guide that just landed.
-            try { lazyRequire('./recordingEngine').followGuide(); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./recordingEngine.mts').followGuide(); } catch (e) { /* best-effort */ }
             // R5: recording rules act on the guide that just landed.
-            try { lazyRequire('./recordingRules').evaluate({ fresh: true }).catch(() => {}); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./recordingRules.mts').evaluate({ fresh: true }).catch(() => {}); } catch (e) { /* best-effort */ }
             // 0161: an EPG sync landing is also one of the three fixture-refresh triggers
             // (services/sportsFixtures.js) - a newly-synced guide may sport-recognise a league
             // for the first time, and its fixtures should not wait up to 30 minutes for it.
-            try { lazyRequire('./sportsFixtures').scheduleRefresh(); } catch (e) { /* best-effort */ }
+            try { lazyRequire('./sportsFixtures.mts').scheduleRefresh(); } catch (e) { /* best-effort */ }
         } catch (err) {
             // The live guide was never touched; just discard the half-loaded one.
             await this.purgeEpgRows(sourceId, '=', newGen).catch(e =>
@@ -1464,6 +1463,7 @@ class SyncService {
             const listed = hiddenChannels.after(db, source.id, state);
             if (listed.length) console.log(`[Sync] ${listed.length} new group(s) on ${source.name} arrive hidden, listed for review: ${listed.map(g => g.name).join(', ')}`);
             if (!complete) return;
+            if (arriving && !asRead(source)) throw heldError('It was disabled or edited while its channels were read: the primary provider stays as it is until they are read again');
             // #15 (0374): the backup that is to be the primary is it from here on, with the old one's lineup through its links.
             try {
                 const carried = providerPromotion.arrived(db, source.id);
@@ -1473,7 +1473,7 @@ class SyncService {
                 } else if (carried) {
                     console.log(`[Sync] ${source.name} ${carried.switched ? 'is the primary now' : 'has more of the lineup'}: ${carried.shown} channels shown (${carried.visibility === 'own' ? 'its own choice' : 'as on the old primary'}; ${carried.hidden} hidden), ${carried.numbers} numbers, ${carried.favourites} favourites${carried.favouritesLeft ? ` (${carried.favouritesLeft} tried again at the next sync: another favourite holds the place)` : ''}, ${carried.seriesRules} series rules and ${carried.schedules} recordings carried over`);
                     // A pass that began before the move read the rules on their old channels: an airing about to start needs one after it.
-                    try { lazyRequire('./recordingRules').evaluate({ fresh: true }).catch(() => {}); } catch (e) { /* best-effort */ }
+                    try { lazyRequire('./recordingRules.mts').evaluate({ fresh: true }).catch(() => {}); } catch (e) { /* best-effort */ }
                 }
             } catch (e) {
                 if (arriving) throw e; // nothing was switched
@@ -1579,7 +1579,7 @@ class SyncService {
             pending.length = 0;
 
             if (credentialsLine) {
-                try { lazyRequire('./providerAccounts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
+                try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
             }
             importFilters.recordSkipped(source.id, excluded, skipped);
 

@@ -2,28 +2,25 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0133 (roadmap S4.1, contract C-G): every start attempt is kept per channel
 // identity for 30 days; library/guide and library/channels rows carry `health`
 // ("ok" | "flaky" | null over the last 7 days); /api/info advertises
 // `channelHealth`; the Status page lists the least reliable channels. The old
 // code kept nothing: no table, no `health` field, no flag, no status list.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-channel-health-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('channel-health');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const { loadUi } = require('./helpers/webUi');
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const strategy = load('services/playbackStrategy.mts');
 const recordingEngine = load('services/recordingEngine.mts');
 replaceExport(recordingEngine, 'listActive', () => []);
@@ -74,11 +71,11 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth')); // configures the jwt strategy
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/auth', load('routes/auth.mts').default); // configures the jwt strategy
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/playback', load('routes/playback.mts').default);
-    app.use('/api/status', load('routes/status'));
+    app.use('/api/status', load('routes/status.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -88,9 +85,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 test('/api/info advertises channelHealth', async () => {
@@ -214,7 +209,7 @@ test('the status document lists the least reliable channels with attempts, failu
     insertAttempt('s1002', { ok: false, name: 'Bravo' });
     insertAttempt('s1003', { ok: true, fps: 3, name: 'Charlie' }); // never failed: not listed
 
-    load('routes/status')._resetMemo(); // I-6: the Status page memoises leastReliable for 60 s
+    load('routes/status.mts').default._resetMemo(); // I-6: the Status page memoises leastReliable for 60 s
     const { status, body } = await call('GET', '/api/status');
     assert.equal(status, 200);
     assert.deepEqual(body.leastReliable, [
@@ -256,7 +251,7 @@ test('play-end stores watched time and stalls on the owner\'s last attempt, once
     } finally { replaceExport(strategy, 'resolve', real); }
     assert.deepEqual(attempts().map(r => [r.channel_key, r.ok, r.watched_sec, r.stalls]), [['s1003', 1, 1800, 4]]);
 
-    load('routes/status')._resetMemo(); // I-6: the Status page memoises leastReliable for 60 s
+    load('routes/status.mts').default._resetMemo(); // I-6: the Status page memoises leastReliable for 60 s
     const { body } = await call('GET', '/api/status');
     assert.deepEqual(body.leastReliable.map(c => [c.name, c.failures, c.stalls, c.watchedMin, c.stallsPerHour, c.health]),
         [['Charlie', 0, 4, 30, 8, 'flaky']], 'a channel that only stalls is listed');

@@ -1,7 +1,9 @@
-// The real server (server/index.js) as a child process, for the tests that need what index.js
+// The real server (server/index.mts) as a child process, for the tests that need what index.js
 // itself does (mounts, ordering, headers). One way to start it, so none of them can pass while
 // the server never came up, or fail with nothing but "fetch failed" when it didn't.
+const fs = require('node:fs');
 const net = require('node:net');
+const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const freePort = () => new Promise((resolve, reject) => {
@@ -12,13 +14,13 @@ const freePort = () => new Promise((resolve, reject) => {
     probe.on('error', reject);
 });
 
-// What server/index.js prints once it has bound its port, and when another process holds it.
+// What server/index.mts prints once it has bound its port, and when another process holds it.
 const LISTENING = /PigTV server running on http:\/\/localhost:(\d+)/;
 const PORT_IN_USE = /Could not listen on port \d+:.*(?:EADDRINUSE|address already in use)/i;
 const ATTEMPTS = 3;
 
 /**
- * Start server/index.js in `cwd` (a sandbox copy that has server/, package.json and
+ * Start server/index.mts in `cwd` (a sandbox copy that has server/, package.json and
  * node_modules). Resolves { base, child, output() } once /api/version answers AND the child has
  * said it is listening on that port; rejects with the server's own last output if it exits or
  * has not answered within `timeoutMs`.
@@ -44,7 +46,9 @@ async function startServer({ cwd, env = {}, timeoutMs = 60000, port: firstPort }
 
 async function startOnce({ cwd, env, timeoutMs, port }) {
     const base = `http://127.0.0.1:${port}`;
-    const child = spawn(process.execPath, ['server/index.js'], {
+    // scripts/workflow-replay.js also starts versions from before the start-up files were TypeScript
+    const entry = fs.existsSync(path.join(cwd, 'server/index.mts')) ? 'server/index.mts' : 'server/index.js';
+    const child = spawn(process.execPath, [entry], {
         cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env, PORT: String(port) }
     });
     let out = '';

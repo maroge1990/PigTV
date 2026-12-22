@@ -33,9 +33,9 @@ import * as espn from './sportsFixturesEspn.mts';
 import { CRICKET_GROUPS, isCricket, MATCH_HOURS } from './sportCatalog.mts';
 import * as requestPolicy from './espnRequestPolicy.mts';
 import * as sportDemand from './sportDemand.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import * as sportPagePrefs from './sportPagePrefs.mts';
-import gameRuleLife from './gameRuleLife.js';
+import * as gameRuleLife from './gameRuleLife.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
 import * as sportFeeds from './sportFeeds.mts';
 import * as sportIndividual from './sportIndividual.mts';
@@ -175,11 +175,6 @@ function categoryLeagues(db: Db = getDb()) {
 function ruleLeagues(db: Db, now = Date.now()) {
     const out = new Set<string>();
     try {
-        // #458: "Record every game" goes by the fixtures, so its league is read though nobody follows it
-        for (const { match } of db.prepare<[], { match: string }>(`SELECT match FROM recording_rules WHERE kind = 'sport' AND enabled = 1`).all()) {
-            const league = sportsClassify.canonicalLeague(match) || sportsClassify.teamFollow(match)?.league;
-            if (league) out.add(league);
-        }
         const rows = db.prepare<[], { game_id: string | null; game_league: string }>(`SELECT * FROM recording_rules WHERE kind = 'game' AND enabled = 1
             AND (game_league IS NOT NULL OR (postponed_at IS NOT NULL AND game_id LIKE 'espn:cricket/%'))`).all();
         if (!rows.length) return out;
@@ -203,25 +198,6 @@ function neededLeagues(db: Db = getDb(), { rules = true, now = Date.now() }: { r
     const out = new Set<string>();
     for (const l of wanted) if (ESPN_LEAGUE_PATHS[l] || CRICKET_GROUPS.includes(l) || sportFeeds.has(l) || sportIndividual.has(l)) out.add(l);
     return out;
-}
-
-/**
- * #458: those of the needed leagues whose fixtures the server has really been given: a season read, the collector's window
- * (one kept from long before is not enough: its league may have been dropped and just been asked for again), or for a
- * competition with neither (sportFeeds, sportIndividual, other cricket) an answer. Until then the guide is all there is.
- */
-const WINDOW_AGE_MS = 3 * DAY_MS;
-function readLeagues(db: Db = getDb(), now = Date.now()): Set<string> {
-    const list = (sql: string, ...args: number[]) => new Set(db.prepare<number[], { league: string }>(sql).all(...args).map(r => r.league));
-    const answered = list('SELECT league FROM sport_fixture_reads WHERE answered = 1'), season = list('SELECT DISTINCT league FROM sport_season_reads');
-    let recent = new Set<string>(), window = recent, held = recent;
-    try {
-        window = list('SELECT league FROM sports_dashboard_coverage');
-        recent = list('SELECT league FROM sports_dashboard_coverage WHERE observed_at > ?', now - WINDOW_AGE_MS);
-        held = list('SELECT DISTINCT league FROM sports_dashboard_catalog WHERE start > ?', now);
-    } catch { /* the collector has stored nothing yet */ }
-    return new Set([...neededLeagues(db, { now })].filter(l => season.has(l) || recent.has(l)
-        || (ESPN_LEAGUE_PATHS[l] || CRICKET_GROUPS.includes(l) ? window.has(l) && answered.has(l) : answered.has(l) || held.has(l))));
 }
 
 // ---- state (for "only log a failure once") ----------------------------------------------------
@@ -745,7 +721,7 @@ const teamsOfExport = (...args: Parameters<typeof teamsOf>) => stubs.teamsOf(...
 const rosterForExport = (...args: Parameters<typeof rosterFor>) => stubs.rosterFor(...args);
 export {
     cricketNicknames,
-    enabledExport as enabled, neededLeagues, readLeagues, categoryLeagues, refreshAll, scheduleRefresh,
+    enabledExport as enabled, neededLeagues, categoryLeagues, refreshAll, scheduleRefresh,
     refreshPass, startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset, ESPN_LEAGUE_PATHS,
     INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames, seenOver,
     toFixture, cardFixture, teamAliasSides, f1Session

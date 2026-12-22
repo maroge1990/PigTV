@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const Database = require('better-sqlite3');
-const dbBackup = require('../server/services/dbBackup');
+const dbBackup = require('../server/services/dbBackup.mts');
 
 // #43 (0897): backups kept a shared newest-7 (a run of deploys left a day or two of history), were plain .db files on
 // the same disk, and the nightly copy waited only for a sync, never for a play or recording. Now: 7 daily + 4 weekly,

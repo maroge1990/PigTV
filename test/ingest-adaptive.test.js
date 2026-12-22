@@ -11,7 +11,7 @@ fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'pac
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'));
 process.env.PIGTV_DB_BACKUPS = '0';
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 after(() => { sqlite.getDb().close(); fs.rmSync(sandbox, { recursive: true, force: true }); });
 
 // Pauses are advanced with Date only; actual HTTP reads and reconnects still happen over loopback.

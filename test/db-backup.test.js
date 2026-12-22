@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Database = require('better-sqlite3');
-const dbBackup = require('../server/services/dbBackup');
+const dbBackup = require('../server/services/dbBackup.mts');
 
 // R12 (Plan B1): the server copies content.db before a new build's migrations and once a day,
 // through the same service scripts/backup-db.js uses. On 0212 none of this existed: the only
@@ -97,7 +97,7 @@ test('the server opens the database through the pre-migration copy and records i
     assert.ok(open.indexOf('beforeMigrations(') > -1 && open.indexOf('beforeMigrations(') < open.indexOf('initSchema()'),
         'the copy is taken before the schema runs');
     assert.ok(open.indexOf('recordBuild(') > open.indexOf('initSchema()'));
-    assert.match(fs.readFileSync(path.join(__dirname, '../server/index.js'), 'utf8'), /dbBackup'\)\.startNightly\(/);
+    assert.match(fs.readFileSync(path.join(__dirname, '../server/index.mts'), 'utf8'), /dbBackup\.startNightly\(/);
 });
 
 test('S3: two copies at once (same second, same reason) both complete under their own names', async () => {

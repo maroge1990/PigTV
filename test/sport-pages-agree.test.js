@@ -1,8 +1,7 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #272 (batch D, owner's call of 11 Nov 2026): on the rig the Premier League page said a game was live at +2:57 and over
 // at +0:51 while the front page said +2:07 and +2:11: the league pages read ESPN on their own cache (10 min on a game day,
@@ -12,16 +11,13 @@ const path = require('node:path');
 // spoiler-free switch is on; the pages always send them and the client hides them by that same switch (C-P, C-Q, C-T).
 // This replays one scripted game (scripts/fake-scores.js, the rig's) through the collector and both answers, for an
 // account with the default 90 s delay and one with none, at instants before, at kick-off, mid-game, at the final, after.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-pages-agree-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('pages-agree');
 process.chdir(sandbox);
 delete process.env.PIGTV_SPORT_FIXTURES;
 process.env.TZ = 'UTC';
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const dashboard = load('services/sportsDashboard.mts');
 const requestPolicy = load('services/espnRequestPolicy.mts');
 const { scriptedGame, scoreboard } = require('../scripts/fake-scores');
@@ -30,9 +26,7 @@ const pageDeps = (userId, now) => { try { return load('services/sportPageState.m
 
 after(() => {
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const MIN = 60000;

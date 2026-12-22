@@ -14,11 +14,11 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true); // this thread's LIVE_HOURS change (below) must apply to the build
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
-const { keyForUrl } = load('services/logoCache');
+const { keyForUrl } = load('services/logoCache.mts');
 
 const H = 3600000;
 const M = 60000;
@@ -50,7 +50,7 @@ before(async () => {
     for (const league of Object.keys(LIVE_HOURS)) delete LIVE_HOURS[league];
 
     const app = express();
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -101,28 +101,6 @@ test('#56: a live sport game\'s airing is live, its replay is not (from the buil
     assert.equal(espn[0].live, true);
     assert.equal(espn[1].title, 'Classic: Lakers v Celtics 2019');
     assert.ok(!('live' in espn[1]), 'a replay is not live');
-});
-
-test('#458: a sport listing its channel flags live is not live when it is a replay, or when the fixtures read for its time have no such game', async () => {
-    const events = load('services/sportsEvents.mts'), d = sqlite.getDb();
-    d.prepare('UPDATE epg_programs SET flags = 8 WHERE channel_id = ?').run('espn'); // the channel flags both, the 2019 classic too
-    const store = load('services/sportsDashboard.mts').store();
-    load('services/sportPagePrefs.mts').setFollows((await db.users.getAll())[0].id, { sports: [{ sport: 'Basketball', leagues: ['NBA'], teams: [] }] });
-    d.prepare(`INSERT INTO sport_fixture_teams (league, data, updated_at) VALUES ('NBA', ?, ?)`).run(JSON.stringify([
-        { id: '13', displayName: 'Los Angeles Lakers', shortDisplayName: 'Lakers', name: 'Lakers' }, { id: '2', displayName: 'Boston Celtics', shortDisplayName: 'Celtics', name: 'Celtics' }]), NOW);
-    const marks = async () => { events.reset(); await events.eventsFor({ hours: 72 }); return (await guide()).byName.ESPN.map(p => p.live === true); };
-    assert.deepEqual(await marks(), [true, false], 'no fixtures read yet: the game as listed; a replay never');
-    const side = (id, name) => ({ id, name, aliases: [name, name.split(' ').pop()], logo: null });
-    const covered = (listed) => store.putCoverage('NBA', { from: NOW - 24 * H, to: NOW + 72 * H, at: Date.now(), listed, teams: [] });
-    covered([]);
-    assert.deepEqual(await marks(), [false, false], 'the fixtures have no Lakers v Celtics now');
-    store.ingest([{ id: 'espn:basketball/nba:1', league: 'NBA', start: NOW, end: null, title: 'Los Angeles Lakers v Boston Celtics', session: null, circuit: null,
-        format: null, competitors: [side('13', 'Los Angeles Lakers'), side('2', 'Boston Celtics')], snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], Date.now());
-    covered(['espn:basketball/nba:1']);
-    assert.deepEqual(await marks(), [true, false]);
-    d.prepare("UPDATE epg_programs SET title = 'NBA: Lakers v Green Team' WHERE title = 'NBA: Lakers v Celtics'").run();
-    assert.deepEqual(await marks(), [true, false], 'the game in the guide\'s own words');
-    assert.equal((await guide()).byName['Entertainment One'][2].live, true, 'the news keeps its own flag');
 });
 
 test('#56: episode text from the forms <episode-num> takes', () => {

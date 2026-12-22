@@ -27,19 +27,19 @@ import * as sportsDashboard from './sportsDashboard.mts';
 import * as sportPagePrefs from './sportPagePrefs.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
 import * as sportDue from './sportDue.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as sportIndividual from './sportIndividual.mts';
 import * as sportFrontBanners from './sportFrontBanners.mts';
-import recordingsDb from '../db/recordingsDb.js';
-import logoCache from './logoCache.js';
-import legacyDb from '../db.js';
-import recordingEngine from './recordingEngine.js';
-import recordingRules from './recordingRules.js';
+import * as recordingsDb from '../db/recordingsDb.mts';
+import * as logoCache from './logoCache.mts';
+import * as legacyDb from '../db.mts';
+import * as recordingEngine from './recordingEngine.mts';
+import * as recordingRules from './recordingRules.mts';
 import * as sportsFixturesEspn from './sportsFixturesEspn.mts';
 import type { Db } from '../db/types.mts';
 import type { FollowState } from './sportPagePrefs.mts';
-import type { WatchRow } from './sportFrontBanners.mts';
+import type { WatchRow } from './sportWatchState.mts';
 
 /** A side of a card. */
 export interface Competitor {
@@ -576,7 +576,7 @@ function safeFollows(response: DashboardResponse, teams: ReturnType<typeof sport
 
 /**
  * Codex on r50-mainfix (high): each begun card's watch state for this account, as the banners and the sport pages judge
- * it (sportFrontBanners.watchOf over the full card, then sportDue.stateOf over every eligible schedule of it: a due one
+ * it (sportWatchState.watchOf over the full card, then sportDue.stateOf over every eligible schedule of it: a due one
  * linked by game id, each one matched to its card on its own). A due linked schedule its channels did not match marks
  * the card (`recording`). While any part is unwatched or partial (a recording not fully watched, or a schedule with
  * none here: an untagged guide recording included) the card carries no score and no situation, spoilers on or off.

@@ -11,8 +11,8 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('shrink');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.PIGTV_DB_BACKUPS = '0';
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 
 const playlist = (n) => ['#EXTM3U', ...Array.from({ length: n }, (_, i) =>

@@ -1,32 +1,28 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const { sqlCount } = require('./helpers/sqlCount');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // I-4 (#273): the provider list was read and JSON-parsed from SQLite on every admission question (the
 // coordinator's directory, the failover plan's provider map, the Status page's per-provider read): about a
 // dozen times for one resolve. It is now one parsed, frozen list in db.js (sources.listParsed), dropped on
 // every source write, and the coordinator's directory and the routing map are built once per list. Same
 // pools, limits, merged accounts and order as before: the directory is compared with the old code's.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-provider-list-cache-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('provider-list-cache');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const routing = load('services/providerRouting.mts');
 const recordingEngine = load('services/recordingEngine.mts');
-const auth = load('auth');
-const statusRoute = load('routes/status');
+const auth = load('auth.mts');
+const statusRoute = load('routes/status.mts').default;
 
 const S = { maxProviderStreams: 1, viewerIdleTimeoutSec: 60 };
 const LEGACY = { multi: false, primary: null, backups: new Map() };
@@ -52,7 +48,7 @@ function oldDirectory() {
         if (!multi) return LEGACY_DIRECTORY;
         const primaries = all.filter(src => src.role !== 'backup');
         const primary = primaries.find(src => src.enabled !== false) || primaries[0] || null;
-        const { accountKeyFor } = load('services/accountKey');
+        const { accountKeyFor } = load('services/accountKey.mts');
         const poolOf = new Map();
         const merged = new Map();
         const firstOfKey = new Map();
@@ -154,9 +150,7 @@ after(() => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 test('50 rounds of every admission, routing and status read after a warm-up read the source table 0 times', async () => {
@@ -254,7 +248,7 @@ test('the directory follows an account key that changes without a source write (
     sqlite.getDb().prepare(`INSERT INTO provider_accounts (source_id, m3u_login) VALUES (?, ?)
         ON CONFLICT(source_id) DO UPDATE SET m3u_login = excluded.m3u_login`)
         .run(M.id, JSON.stringify({ url: 'http://strong.invalid', username: 'u', password: 'p' }));
-    load('services/accountKey').reset(); // its 30 s cache, as time passing would
+    load('services/accountKey.mts').reset(); // its 30 s cache, as time passing would
     assert.equal(coordinator.poolOf(M.id), 'primary', 'now the primary\'s account');
     assertSameDirectory('after the learned login');
     await db.sources.delete(M.id);

@@ -2,25 +2,21 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 1140: the first open by this build of a database an older one left keeps the logos on disk and forgets the rest; the
 // listings register what the server shows again, under the same path. A stored recording row registers nothing.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-relist-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('relist');
 after(() => {
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 /** Runs `body` in a server process of its own (one open of the database); what it returns, as JSON. */
 function open(body) {
     const code = `const fs = require('fs'), path = require('path');
         const load = p => require(path.join(${JSON.stringify(sandbox)}, 'server', p));
-        const db = load('db/sqlite').getDb(), cache = load('services/logoCache'), dir = load('appRoot').LOGOS_DIR;
+        const db = load('db/sqlite.mts').getDb(), cache = load('services/logoCache.mts'), dir = load('appRoot.mts').default.LOGOS_DIR;
         (async () => { ${body} })().then(out => { fs.writeFileSync(${JSON.stringify(path.join(sandbox, 'out.json'))}, JSON.stringify(out ?? null)); process.exit(0); });`;
     execFileSync(process.execPath, ['-e', code], { cwd: sandbox, env: { ...process.env, PIGTV_DB_BACKUPS: '0', DATA_DIR: '' }, stdio: 'pipe' });
     return JSON.parse(fs.readFileSync(path.join(sandbox, 'out.json'), 'utf8'));
@@ -65,7 +61,7 @@ test('1143: a logo with its usual file only is served from it, and other sizes w
     const got = open(`
         const asked = [], real = fetch;
         const app = require('express')();
-        app.use('/api/logo', load('routes/logo'));
+        app.use('/api/logo', load('routes/logo.mts').default);
         const server = app.listen(0, '127.0.0.1');
         await new Promise(r => server.once('listening', r));
         const url = 'http://logos.invalid/usual.png', at = 'http://127.0.0.1:' + server.address().port + '/api/logo/' + cache.keyForUrl(url);

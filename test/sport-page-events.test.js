@@ -248,19 +248,19 @@ test('route: GET /api/sports/pages/events: the flag, signed in only, 400 outside
     process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-events-page-key-at-least-32-characters';
     process.env.PIGTV_DB_BACKUPS = '0';
     delete process.env.PIGTV_SPORT_FIXTURES;
-    const auth = load('auth'), db = load('db');
+    const auth = load('auth.mts'), db = load('db.mts');
     const token = auth.generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
     const sandboxed = load('services/sportPageEvents.mts');
     const urls = [];
     sandboxed.fetcher.get = async (url) => { urls.push(url); return /mma\/ufc\/scoreboard\?dates=/.test(url) ? { ok: true, json: fx('ufc-2026-10-29-2026-11-08') } : { ok: false, error: 'HTTP 404' }; };
     const app = express(); app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     const server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     t.after(async () => {
         try { load('services/sportsEvents.mts').shutdown(); } catch { /* never started */ }
         await new Promise(r => server.close(r));
-        load('db/sqlite').getDb().close();
+        load('db/sqlite.mts').getDb().close();
         fs.rmSync(sandbox, { recursive: true, force: true });
     });
     const base = `http://127.0.0.1:${server.address().port}`;

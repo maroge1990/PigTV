@@ -14,7 +14,7 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const auth = load('auth');
+const auth = load('auth.mts');
 const router = load('routes/playback.mts').default;
 
 let server, base, token;
@@ -23,7 +23,7 @@ const realWarn = console.warn;
 
 before(async () => {
     // Stream auth (R01) looks the user up, so the token has to belong to a real account.
-    token = auth.generateToken(await load('db').users.create({ username: 'owner', role: 'admin' }));
+    token = auth.generateToken(await load('db.mts').users.create({ username: 'owner', role: 'admin' }));
     const app = express();
     app.use(express.json());
     app.use('/api/playback', router);

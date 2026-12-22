@@ -10,8 +10,8 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // A copy of the server with its own data/ folder.
 const sandbox = serverSandbox('retired');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
-const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite'));
-const db = require(path.join(sandbox, 'server', 'db'));
+const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite.mts'));
+const db = require(path.join(sandbox, 'server', 'db.mts'));
 const quiet = async (fn) => { const log = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = log; } };
 
 after(() => {
@@ -50,7 +50,7 @@ test('shared ingest defaults on and a stored false survives a settings reload', 
     assert.equal((await db.settings.get()).sharedIngestEnabled, true);
     await quiet(() => db.settings.update({ sharedIngestEnabled: false }));
     // Another process on the same data, as the next start is: nothing it answers comes from this one's memory.
-    const read = `require(${JSON.stringify(path.join(sandbox, 'server', 'db'))}).settings.get().then(s => { process.stderr.write('stored:' + s.sharedIngestEnabled); process.exit(0); })`;
+    const read = `require(${JSON.stringify(path.join(sandbox, 'server', 'db.mts'))}).settings.get().then(s => { process.stderr.write('stored:' + s.sharedIngestEnabled); process.exit(0); })`;
     const next = spawnSync(process.execPath, ['-e', read], { cwd: sandbox, encoding: 'utf8' });
     assert.match(next.stderr, /stored:false$/);
 });

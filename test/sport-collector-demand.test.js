@@ -75,10 +75,8 @@ test('someone looking: every 30 s, as before', async () => {
 // The module's own demand window and the routes that open it, in a sandbox with a database and real sign-in.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const express = require('express');
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-collector-demand-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
+const sandbox = serverSandbox('collector-demand');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-collector-demand-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
@@ -87,12 +85,12 @@ const settle = () => new Promise(r => setTimeout(r, 50)); // for "nothing happen
 after(() => {
     try { load('services/sportsDashboard.mts').stop(); } catch { /* not started */ }
     try { load('services/sportsEvents.mts').shutdown(); } catch { /* not loaded */ }
-    try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    try { load('db/sqlite.mts').getDb().close(); } catch { /* closed */ }
+    removeSandbox(sandbox);
 });
 
 test('the score pages keep the busy pace for 5 minutes and, after a quiet spell, fetch at once; settings do not', async () => {
-    const auth = load('auth'), db = load('db'), sandboxed = load('services/sportsDashboard.mts');
+    const auth = load('auth.mts'), db = load('db.mts'), sandboxed = load('services/sportsDashboard.mts');
     const token = auth.generateToken(await db.users.create({ username: 'viewer', role: 'viewer' }));
     const fetches = [];
     sandboxed.start({ leagues: () => new Set(['AFLW']), fetchJson: async () => ({ events: [] }), recordFeed: () => {},
@@ -132,6 +130,6 @@ test('a recording running keeps the busy pace (its end can follow the game, #217
     const row = scheduled.create({ title: 'Cats v Swans', description: null, source_id: 1, channel_item_id: 'x', channel_stable_id: null,
         channel_name: 'Fox', channel_logo: null, program_start: Date.now(), program_end: Date.now() + 3600e3,
         pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: Date.now() });
-    load('db/sqlite').getDb().prepare(`UPDATE scheduled_recordings SET status = 'recording' WHERE id = ?`).run(row.id ?? row.lastInsertRowid ?? row);
+    load('db/sqlite.mts').getDb().prepare(`UPDATE scheduled_recordings SET status = 'recording' WHERE id = ?`).run(row.id ?? row.lastInsertRowid ?? row);
     assert.deepEqual(sandboxed.cadence(later), { everySec: 30, why: 'recording' });
 });

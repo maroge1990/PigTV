@@ -5,16 +5,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0157: the recordings folder is checked for real - missing, not writable, an
 // unmounted network share (which reads back as a filesystem too small to be
 // real rather than as "missing"), or genuinely low on space - instead of just
 // "not enough free space", which is what a stale Docker bind of an Unraid SMB
 // share looked like in production (a 1 MB tmpfs standing in for the share).
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-recfolder-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('recfolder');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -22,9 +20,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const { checkRecordingsFolder, refusalMessage, validateRecordingsPathSetting, formatBytes } = load('services/recordingsFolder.mts');
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // A scratch area outside the sandboxed server tree, for real directories to probe.
@@ -132,7 +128,7 @@ test('validateRecordingsPathSetting: refused on a tiny filesystem, existing or n
 
 test('getRecordingsRoot only creates the final segment, never a whole missing tree (0157)', async () => {
     const engine = load('services/recordingEngine.mts');
-    const db = load('db');
+    const db = load('db.mts');
 
     const parentMissing = path.join(scratch, 'unmounted-share', 'recordings');
     await db.settings.update({ recordingsPath: parentMissing });
@@ -149,7 +145,7 @@ test('getRecordingsRoot only creates the final segment, never a whole missing tr
 
 test('getRecordingsRoot never creates the folder inside a disconnected share, and a minimum of 0 still refuses it (0160)', () => withTinyFilesystem(async () => {
     const engine = load('services/recordingEngine.mts');
-    const db = load('db');
+    const db = load('db.mts');
     const target = path.join(tinyRoot, 'SERVER01_Video', 'Recordings');
     await db.settings.update({ recordingsPath: target });
     await assert.rejects(() => engine.getRecordingsRoot(), /isn't reachable/);
@@ -165,7 +161,7 @@ test('getRecordingsRoot never creates the folder inside a disconnected share, an
 
 test('the recordings-folder health check logs a warning only when the state changes, and once on recovery', async () => {
     const engine = load('services/recordingEngine.mts');
-    const db = load('db');
+    const db = load('db.mts');
     const lines = [];
     const realWarn = console.warn;
     const realLog = console.log;
@@ -200,14 +196,14 @@ test('the recordings-folder health check logs a warning only when the state chan
 // ---- settings route validation (B.5) ---------------------------------------
 
 test('PUT /api/settings refuses an unusable recordingsPath with 400 and a plain message; a good one saves', async () => {
-    const auth = load('auth');
-    const db = load('db');
+    const auth = load('auth.mts');
+    const db = load('db.mts');
     const admin = await db.users.create({ username: 'settings-admin', role: 'admin' });
     const token = auth.generateToken(admin);
 
     const app = express();
     app.use(express.json());
-    app.use('/api/settings', load('routes/settings'));
+    app.use('/api/settings', load('routes/settings.mts').default);
     const server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}`;

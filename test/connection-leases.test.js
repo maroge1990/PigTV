@@ -1,26 +1,23 @@
 const { replaceExport } = require('./helpers/replaceExport'); // before any server module
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R11: provider connections are leased by the decision that admits somebody, before the probe,
 // so two near-simultaneous contenders cannot both be admitted. The real resolve route runs here
 // (a copy of the server, as playback-arbitration does); only the ffmpeg start and the probe
 // are faked: the probe is seeded into the cache, the session's start() does nothing.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-leases-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('leases');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
-const db = load('db');
+const sqlite = load('db/sqlite.mts');
+const db = load('db.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const recordingEngine = load('services/recordingEngine.mts');
 const playbackStrategy = load('services/playbackStrategy.mts');
@@ -120,9 +117,7 @@ afterEach(async () => {
 after(() => {
     server.closeAllConnections?.();
     server.close();
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it for the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 // --------------------------------------------------------------- the race --

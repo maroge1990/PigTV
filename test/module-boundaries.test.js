@@ -12,17 +12,6 @@ const SERVER = path.join(__dirname, '../server');
 const SOURCE = /\.(js|mts|ts|cts)$/; // a server module, JavaScript or TypeScript
 
 /**
- * While areas convert side by side, a converted module that another area still requires by its old name leaves one line
- * under that name (docs/architecture/typescript.md): exactly this, so nothing else can hide in it.
- */
-function isForwarder(file) {
-    const m = /^(.*)\.js$/.exec(file);
-    if (!m || !fs.existsSync(`${m[1]}.mts`)) return false;
-    const target = `require('./${path.basename(m[1])}.mts')`;
-    return [target, `${target}.default`].some(t => fs.readFileSync(file, 'utf8') === `module.exports = ${t}; // until its last caller is converted\n`);
-}
-
-/**
  * The require/import graph, keyed by module id: the path under server/ without its extension, so a module keeps its
  * id (and every rule below keeps guarding it) when it becomes TypeScript (docs/architecture/typescript.md).
  */
@@ -37,7 +26,6 @@ function graph(root = SERVER) {
     const id = f => path.relative(root, f).split(path.sep).join('/').replace(SOURCE, '');
     const g = new Map();
     for (const f of files) {
-        if (isForwarder(f)) continue; // the module itself is the .mts beside it
         assert.ok(!g.has(id(f)), `${id(f)} exists twice (.js and TypeScript)`);
         const out = [];
         // CommonJS requires and, in TypeScript modules, imports and re-exports.
@@ -100,11 +88,6 @@ test('the rules still hold when a core module becomes TypeScript (a renamed root
         assert.deepEqual(coreViolations(graph(copy)), ['services/streamCoordinator reaches services/sportsDashboard']);
         put('services/ingest.mts', 'export {};\n');
         assert.throws(() => graph(copy), /services\/ingest exists twice/);
-        put('services/ingest.js', "module.exports = require('./ingest.mts'); // until its last caller is converted\n");
-        put('services/ingest.mts', "import x from './sportsDashboard.js';\nexport default x;\n");
-        assert.ok(coreViolations(graph(copy)).includes('services/ingest reaches services/sportsDashboard'), 'a forwarder is not the module');
-        put('services/ingest.js', "module.exports = require('./ingest.mts'); // until its last caller is converted\nrequire('./sportsDashboard');\n");
-        assert.throws(() => graph(copy), /services\/ingest exists twice/, 'and nothing more fits in one');
         fs.rmSync(path.join(copy, 'services/ingest.mts'));
         fs.rmSync(path.join(copy, 'services/feedLag.js'));
         assert.throws(() => coreViolations(graph(copy)), /services\/feedLag: no such module/);

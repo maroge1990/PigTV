@@ -14,10 +14,10 @@ const sandbox = serverSandbox('hidden-ch');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-hidden-channels-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
-const auth = load('auth');
+const auth = load('auth.mts');
 
 const line = (name, group, id) => [`#EXTINF:-1 tvg-id="${id}" group-title="${group}",${name}`, `http://p.invalid/live/u/p/${id}.ts`];
 const playlistOf = (entries) => ['#EXTM3U', ...entries.flatMap(e => line(...e))].join('\n');

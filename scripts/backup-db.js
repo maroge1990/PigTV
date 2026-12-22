@@ -4,7 +4,7 @@
 // The server also takes one nightly and one before a new build's migrations (R12,
 // services/dbBackup.mts); this is the same copy, on demand, sharing the newest-7 rotation.
 const path = require('path');
-const dbBackup = require('../server/services/dbBackup');
+const dbBackup = require('../server/services/dbBackup.mts');
 
 const dataDir = process.env.PIGTV_DATA_DIR || path.join(__dirname, '..', 'data');
 

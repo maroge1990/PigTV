@@ -1,20 +1,18 @@
 const { test, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Break detection after a recording finishes, with a fake Comskip standing in for the binary.
 // Same sandbox as recording-prepare.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-addetect-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('addetect');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const adDetect = load('services/adDetect.mts');
-const db = load('db');
+const db = load('db.mts');
 const { recordings } = load('db/recordingsDb.mts');
 
 const dir = path.join(sandbox, 'recordings');
@@ -48,9 +46,7 @@ beforeEach(async () => {
 
 after(() => {
     adDetect._setForTests();
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;
@@ -87,7 +83,7 @@ test('post-recording runs: timeout scales with the recording, never below 30 min
 test('a stored Comskip tuning path is not used: detection runs with the bundled tuning', async () => {
     const custom = path.join(sandbox, 'custom-comskip.ini');
     fs.writeFileSync(custom, '[x]\n');
-    const sqlite = load('db/sqlite');
+    const sqlite = load('db/sqlite.mts');
     sqlite.getDb().prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').run('comskipIniPath', JSON.stringify(custom));
     await db.settings.update({ adDetectionEnabled: true }); // a write: the next read sees the stored path
     const r = makeRecording({ status: 'completed' });

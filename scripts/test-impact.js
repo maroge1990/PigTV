@@ -48,7 +48,7 @@ function testFiles(root = ROOT) {
 
 /**
  * changed: repo-relative paths (null when the diff could not be had). map: a recorded map (or null).
- * opts.buildOnly: server/version.js changed in its build number only. opts.exists(file), opts.allTests.
+ * opts.buildOnly: server/version.mts changed in its build number only. opts.exists(file), opts.allTests.
  * Returns { mode: 'full' | 'selected' | 'none', reason, run: [test files], why: { test: [changed files] } }.
  */
 function plan(changed, map, opts = {}) {
@@ -77,7 +77,7 @@ function plan(changed, map, opts = {}) {
     for (const f of changed) {
         if (typeof f !== 'string' || !f || f.startsWith('/') || f.split('/').includes('..')) return full(`not a repo path: ${f}`);
         if (FULL.some((re) => re.test(f))) return full(`${f} changed (every test depends on it)`);
-        if (f === 'server/version.js' && opts.buildOnly) continue;
+        if (f === 'server/version.mts' && opts.buildOnly) continue;
         for (const a of ALWAYS) if (a.re.test(f)) add(a.test, f);
         if (/^test\/[^/]+\.test\.js$/.test(f)) {
             // It runs itself if it is still there; a test that reads it or lists test/ (one that pins the test
@@ -125,7 +125,7 @@ function changedSince(base, worktree, head = 'HEAD') {
 
 const BUILD_LINES = /^const BUILD = '\d{4}';$/gm;
 
-/** The two versions of server/version.js differ in the BUILD number only, on the line it was on (#375: a moved
+/** The two versions of server/version.mts differ in the BUILD number only, on the line it was on (#375: a moved
  *  declaration is a real change: version.js then throws before it). */
 function buildOnlyChange(before, after) {
     if (typeof before !== 'string' || typeof after !== 'string' || before === after) return false;
@@ -135,8 +135,8 @@ function buildOnlyChange(before, after) {
 
 function buildOnly(base, worktree, head = 'HEAD') {
     try {
-        const before = git(['show', `${base}:server/version.js`]);
-        const after = worktree ? fs.readFileSync(path.join(ROOT, 'server', 'version.js'), 'utf8') : git(['show', `${head}:server/version.js`]);
+        const before = git(['show', `${base}:server/version.mts`]);
+        const after = worktree ? fs.readFileSync(path.join(ROOT, 'server', 'version.mts'), 'utf8') : git(['show', `${head}:server/version.mts`]);
         return buildOnlyChange(before, after);
     } catch { return false; }
 }

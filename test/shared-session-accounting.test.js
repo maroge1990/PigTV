@@ -1,6 +1,5 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
@@ -8,15 +7,13 @@ const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // R1-M1: actual sessions, actual ffmpeg, actual recording engine and Status route.
 const available = spawnSync('ffmpeg', ['-version']).status === 0;
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-real-accounting-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(tmp, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(tmp, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(tmp, 'node_modules'), 'junction');
+const tmp = serverSandbox('real-accounting');
 process.chdir(tmp); process.env.JWT_SECRET = 'offline-accounting-test-secret-'.repeat(3);
 const load = p => require(path.join(tmp, 'server', p));
-const db = load('db'), sql = load('db/sqlite');
+const db = load('db.mts'), sql = load('db/sqlite.mts');
 const sessions = load('services/transcodeSession.mts'), ingest = load('services/ingest.mts'), c = load('services/streamCoordinator.mts');
 const engine = load('services/recordingEngine.mts'); engine._setPrepareQueue(false);
 const { scheduled, recordings } = load('db/recordingsDb.mts');
@@ -31,8 +28,9 @@ before(async () => {
     provider = http.createServer((req, res) => {
         connections++;
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
-        const p = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25',
-            '-f', 'lavfi', '-i', 'sine=frequency=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-f', 'mpegts', 'pipe:1']);
+        // Paced, but at five times real time: segments of several seconds are written that much sooner.
+        const p = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-readrate', '5', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25',
+            '-readrate', '5', '-f', 'lavfi', '-i', 'sine=frequency=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-f', 'mpegts', 'pipe:1']);
         generators.add(p); p.stdout.pipe(res); p.stderr.resume();
         res.on('close', () => { p.kill('SIGKILL'); generators.delete(p); });
     });
@@ -46,7 +44,7 @@ before(async () => {
     token = jwt.sign({ id: user.id, username: 'admin', role: 'admin' }, process.env.JWT_SECRET);
     sql.getDb().prepare(`INSERT INTO playlist_items (id,source_id,item_id,stable_id,type,name,stream_url) VALUES (?,?,? ,?,'live','Other',?)`).run(`${A.id}:pos_2`, A.id, 'pos_2', 's2', base.replace('/a.ts', '/b.ts'));
     const app = express(); app.use(express.json()); app.locals.ffmpegPath = 'ffmpeg'; app.locals.ffprobePath = 'ffprobe';
-    app.use('/api/playback', load('routes/playback.mts').default); app.use('/api/status', load('routes/status')); api = app.listen(0, '127.0.0.1'); await once(api, 'listening'); apiBase = `http://127.0.0.1:${api.address().port}`;
+    app.use('/api/playback', load('routes/playback.mts').default); app.use('/api/status', load('routes/status.mts').default); api = app.listen(0, '127.0.0.1'); await once(api, 'listening'); apiBase = `http://127.0.0.1:${api.address().port}`;
     engine.init({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' }); engine.shutdown();
 });
 afterEach(async () => {
@@ -59,7 +57,7 @@ after(() => {
     provider?.closeAllConnections(); provider?.close(); api?.closeAllConnections(); api?.close();
     for (const p of generators) p.kill('SIGKILL');
     try { sql.getDb().close(); } catch {}
-    process.chdir(os.tmpdir()); fs.rmSync(tmp, { recursive: true, force: true });
+    process.chdir(os.tmpdir()); removeSandbox(tmp);
 });
 async function viewer(mode = {}) {
     const s = await sessions.createSession(base, { ffmpegPath: 'ffmpeg', live: true, videoMode: 'copy', audioMode: 'copy',

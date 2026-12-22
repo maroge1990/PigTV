@@ -12,12 +12,12 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
-const db = load('db');
-const auth = load('auth');
+const sqlite = load('db/sqlite.mts');
+const db = load('db.mts');
+const auth = load('auth.mts');
 const sync = load('services/syncService.mts').default;
 const libraryRouter = load('routes/library.mts').default;
-const { keyForUrl } = load('services/logoCache');
+const { keyForUrl } = load('services/logoCache.mts');
 
 let server, base, token, source, epg;
 const get = async (route) => (await fetch(`${base}${route}`, { headers: { Authorization: `Bearer ${token}` } })).json();
@@ -59,7 +59,7 @@ before(async () => {
     ins.run(`${epg.id}:blank`, epg.id, 'blank', 'No Match Anywhere Else', '');   // an EPG channel with no icon
 
     const app = express();
-    app.use('/api/auth', load('routes/auth')); // registers the JWT strategy
+    app.use('/api/auth', load('routes/auth.mts').default); // registers the JWT strategy
     app.use('/api/library', libraryRouter);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

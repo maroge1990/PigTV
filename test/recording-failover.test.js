@@ -3,9 +3,9 @@ const replaceExports = (mod, fakes) => { for (const [name, value] of Object.entr
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue, until: untilWith } = require('./helpers/fakeSegmentFfmpeg');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0177 (multi-provider P7): recordings choose a provider with a free connection, move to the next provider when ffmpeg
 // cannot start on one, and continue when their provider dies (or stalls) mid-recording. #271 (D-48): every recording is
@@ -13,15 +13,12 @@ const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue, until: unti
 // coordinator and routing in a sandboxed database; ffmpeg is the shared fake (test/helpers/fakeSegmentFfmpeg.js),
 // which behaves per stream URL. What one recording's ends do with one provider, and the #284 pace of starts on a route
 // whose providers all refuse, are in recording-segments.test.js.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-rec-failover-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('rec-failover');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const engine = load('services/recordingEngine.mts');
@@ -99,9 +96,7 @@ after(() => {
     Object.assign(console, realConsole);
     for (const [, f] of segments._followers) { try { f.proc?.kill?.('SIGKILL'); } catch { /* gone */ } }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;
@@ -830,7 +825,7 @@ for (const how of ['cancel', 'shutdown']) {
                 await engine.cancelScheduled(s.id);
                 assert.equal(scheduled.getById(s.id).status, 'cancelled', 'the cancel is seen at once');
             } else {
-                await engine.stopAllActive(200, { forRestart: true }); // the container's stop (server/index.js)
+                await engine.stopAllActive(200, { forRestart: true }); // the container's stop (server/index.mts)
             }
             const feed = lateFeed();
             held.resolve(feed);
@@ -984,7 +979,7 @@ test('#217: a recording waiting for a provider past the guide end keeps waiting 
     tuning.endGraceMs = 0;
     setBehaviour(url.A(101), 'dies');
     // #358: no Settings padding, so no safety net past the guide end while its game is unknown: only the live game keeps it
-    const settingsDb = load('db').settings;
+    const settingsDb = load('db.mts').settings;
     await settingsDb.update({ defaultPostBufferMin: 0 });
     await engine.tick();
     const now = Date.now();

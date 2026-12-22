@@ -2,12 +2,12 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Wave 5 (R2, phase 5b): live channel plays read the shared ingest - the probe and the session
 // both, so a cold play is ONE provider connection - and the coordinator counts one connection per
@@ -16,16 +16,13 @@ const jwt = require('jsonwebtoken');
 // is reclaimed for somebody else. The real route, strategy, sessions, coordinator and engine over a
 // sandboxed database and a fake MPEG-TS provider; ffmpeg and ffprobe are scripts that read stdin
 // when given pipe:0. With the switch off nothing changes.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ingest-play-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('ingest-play');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const engine = load('services/recordingEngine.mts');
@@ -172,9 +169,7 @@ after(() => {
     server?.closeAllConnections?.(); server?.close();
     provider?.closeAllConnections?.(); provider?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 test('a cold play: the probe and the session both read the ingest - one provider connection', async () => {
@@ -339,11 +334,11 @@ for (const drops of [1, 3]) test(`FR-22: ${drops} HTTP reconnect(s) renew one vi
     replaceExport(routing, 'noteFailure', () => { failures++; });
     const recordBefore = tools().filter(t => t.tool === 'record').length;
     try {
-        if (drops === 3) relay.tuning.reconnectSettleMs = originalRelayTuning.reconnectSettleMs;
+        if (drops === 3) relay.tuning.reconnectSettleMs = 2500; // each flap comes well inside it
         for (let i = 0; i < drops; i++) {
             responses.get('/1.ts').destroy();
             await until(() => connections['/1.ts'] === i + 2 && feed.ingest.state === 'live', 'reconnected');
-            if (i + 1 < drops) await sleep(3500); // spaced flaps: quicker retries alone are not enough to coalesce
+            if (i + 1 < drops) await sleep(1000); // spaced flaps: quicker retries alone are not enough to coalesce
         }
         await until(() => followed.switches === 1 && !followed.switching, 'one timeline restart', 12000);
         await followed.tick();

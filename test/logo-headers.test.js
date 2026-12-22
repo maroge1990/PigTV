@@ -15,8 +15,8 @@ const sandbox = serverSandbox('logo-headers');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
-const { registerLogo } = load('services/logoCache');
+const sqlite = load('db/sqlite.mts');
+const { registerLogo } = load('services/logoCache.mts');
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

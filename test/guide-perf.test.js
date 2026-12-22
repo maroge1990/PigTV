@@ -36,10 +36,10 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
-const { shouldCompress } = load('services/compressionFilter');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
+const { shouldCompress } = load('services/compressionFilter.mts');
 const channelNumbers = load('services/channelNumbers.mts');
 const guideIndex = load('services/guideIndex.mts');
 
@@ -133,7 +133,7 @@ test('guide paging on a production-shaped database: GUIDE-PERF', { ...perf, time
     assert.equal(d.prepare('SELECT COUNT(*) n FROM playlist_items').get().n, PLAYLIST_ROWS);
     assert.equal(d.prepare('SELECT COUNT(*) n FROM epg_live').get().n, EPG_CHANNELS * PROGRAMMES_PER_CHANNEL, 'epg_live sees every guide row');
 
-    // As server/index.js mounts it: gzip for JSON through shouldCompress, then the real library router and its auth.
+    // As server/index.mts mounts it: gzip for JSON through shouldCompress, then the real library router and its auth.
     const app = express();
     app.use(compression({ filter: shouldCompress }));
     app.use(express.json({ limit: '2mb' }));

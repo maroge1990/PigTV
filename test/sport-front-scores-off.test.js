@@ -2,21 +2,19 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0503 (D-54): with ESPN fixtures off (PIGTV_SPORT_FIXTURES=0), and so the score collector (D-87: it has no switch of its
 // own), GET /api/sports/front still answers, in its usual shape, with the account's follows and leagues and no game card:
 // it never reads the collector's (possibly frozen) catalogue, nor the games an older build stored (sport_fixtures), and
 // never makes an outbound request. /api/info's features.sportFront still reports whether scores are collected.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-front-off-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sport-front-off');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-front-off-key-at-least-32-chars';
 process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_SPORT_FIXTURES;
 const H = 3600000;
-const auth = load('auth'), db = load('db'), dashboard = load('services/sportsDashboard.mts');
+const auth = load('auth.mts'), db = load('db.mts'), dashboard = load('services/sportsDashboard.mts');
 let server, base, token;
 const outbound = [], realFetch = globalThis.fetch;
 
@@ -31,7 +29,7 @@ before(async () => {
     load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
     load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -41,8 +39,8 @@ after(async () => {
     dashboard.stop();
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
-    load('db/sqlite').getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    load('db/sqlite.mts').getDb().close();
+    removeSandbox(sandbox);
     delete process.env.PIGTV_SPORT_FIXTURES;
 });
 async function call(url, body) {
@@ -88,7 +86,7 @@ test('front with scores off: 200, follows and leagues, no cards, no frozen score
     assert.equal((await call('/api/info')).body.features.sportFront, true);
 
     // a game an older build's fixture refresh stored
-    load('db/sqlite').getDb().prepare('INSERT INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)').run('NFL', '501', now + H,
+    load('db/sqlite.mts').getDb().prepare('INSERT INTO sport_fixtures (league, fixture_id, start, data, updated_at) VALUES (?, ?, ?, ?, ?)').run('NFL', '501', now + H,
         JSON.stringify({ id: '501', source: 'football/nfl', start: now + H, end: null, teams: [{ id: '9', displayName: 'Green Bay Packers' }, { id: '8', displayName: 'Detroit Lions' }] }), now);
     process.env.PIGTV_SPORT_FIXTURES = '0';
     await scoresOffFront('fixtures off');

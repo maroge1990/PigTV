@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { redact } = require('../server/redact');
+const { redact } = require('../server/redact.mts');
 const { XtreamApi } = require('../server/services/xtreamApi.mts');
 
 // redact() against every URL shape a provider login can appear in: the Xtream

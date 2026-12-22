@@ -19,7 +19,7 @@ process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const m = load('services/channelMeasurements.mts');
-const { getDb } = load('db/sqlite');
+const { getDb } = load('db/sqlite.mts');
 
 after(() => {
     process.chdir(os.tmpdir());

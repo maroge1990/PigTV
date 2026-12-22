@@ -2,19 +2,16 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R8 (Plan B, pilot, 0217): live groups a sync never imports. The real M3U sync in a sandbox
 // against a local playlist. On 0216 every group was imported whatever the setting.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-import-excl-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('import-excl');
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 const filters = load('services/importFilters.mts');
 
@@ -44,7 +41,7 @@ after(async () => {
     playlist.closeAllConnections(); await new Promise(r => playlist.close(r));
     try { sqlite.getDb().close(); } catch { /* closed */ }
     try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 const rows = () => sqlite.getDb().prepare(`SELECT item_id, name, category_id FROM playlist_items WHERE source_id = ? AND type = 'live' ORDER BY sort_order`).all(source.id);

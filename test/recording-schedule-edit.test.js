@@ -1,25 +1,21 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #49 (0444, C-M): "Change recording": PUT /api/recordings/scheduled/:id changes a schedule's start-early / finish-late
 // minutes. The real engine and routes over a sandboxed database; ffmpeg is a node script that writes until told "q".
 // On 0443 there was no such route: a second POST /recordings/schedule answered the existing schedule unchanged.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sched-edit-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sched-edit');
 process.chdir(sandbox);
 
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
-const auth = load('auth');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
+const auth = load('auth.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const segments = load('services/recordingSegments.mts');
@@ -71,11 +67,11 @@ before(async () => {
     const a = await db.users.create({ username: 'alice', role: 'admin', passwordHash: await auth.hashPassword('alice-password') });
     const b = await db.users.create({ username: 'bob', role: 'user', passwordHash: await auth.hashPassword('bob-password') });
     tokenA = auth.generateToken(b); // an ordinary user: schedules are the household's (as DELETE)
-    const deviceAuth = load('services/deviceAuth');
+    const deviceAuth = load('services/deviceAuth.mts');
     const code = 'TESTCODE';
     sqlite.getDb().prepare('INSERT INTO pairing_codes (code, created_at, expires_at) VALUES (?, ?, ?)').run(code, Date.now(), Date.now() + 60000);
     const pairing = deviceAuth.approvePairing(code, a, { name: 'Living room', platform: 'tvos' });
-    deviceToken = require('jsonwebtoken').sign({ id: a.id, username: a.username, role: a.role, deviceId: pairing.deviceId }, load('authSecret'), { expiresIn: '1h' });
+    deviceToken = require('jsonwebtoken').sign({ id: a.id, username: a.username, role: a.role, deviceId: pairing.deviceId }, load('authSecret.mts').default, { expiresIn: '1h' });
 
     const app = express();
     app.use(express.json());
@@ -95,9 +91,7 @@ after(async () => {
     if (server) { server.closeAllConnections(); await new Promise(r => server.close(r)); }
     Object.assign(console, realConsole);
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;

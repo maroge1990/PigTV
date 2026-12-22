@@ -1,28 +1,24 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R5 (Wave 4): recording rules. "Record my team" (a follow keyword over Sport's events, never a
 // replay, on the event's best channel) and "record this series" (a title on one channel, episodes
 // told apart by the guide's episode number or subtitle, now kept at ingest). De-duplicated by
 // identity, by an existing schedule within 15 minutes, and by hits: a cancelled one never comes
 // back, not even after the guide nudges its time. The old code has no rules at all.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-rules-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('rules');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true);
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sportsEvents = load('services/sportsEvents.mts');
 const rules = load('services/recordingRules.mts');
 const { scheduled, initSchema } = load('db/recordingsDb.mts');
@@ -33,11 +29,6 @@ const M = 60 * 1000;
 const D = 24 * H;
 const NOW = Date.now();
 let source, server, base, token;
-/** #458: a sport rule records only games of the official fixture: the collector's catalogue holds (or moves) one. */
-const side = (name) => ({ id: name.toLowerCase(), name, aliases: [name], logo: null });
-const fixture = (n, start, a, b) => load('services/sportsDashboard.mts').store().ingest([{ id: `espn:australian-football/afl:${n}`, league: 'AFL', start, end: null,
-    title: `${a} v ${b}`, session: null, circuit: null, format: null, competitors: [side(a), side(b)],
-    snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }], Date.now());
 
 before(async () => {
     initSchema();
@@ -62,16 +53,13 @@ before(async () => {
     prog.run('abc', source.id, NOW + 4 * D, NOW + 4 * D + 30 * M, garden, null, 1, null); // no episode data: a repeat by its flag only
     prog.run('abc', source.id, NOW + 1 * D + H, NOW + 1 * D + 2 * H, 'Gardening Australia Extra', null, 0, null);
 
-    fixture('1', NOW + 2 * H, 'Collingwood', 'Carlton');
-    fixture('2', NOW + 50 * H, 'Richmond', 'Geelong');
-
     const user = await db.users.create({ username: 'owner', role: 'admin' });
     token = auth.generateToken(user);
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -82,9 +70,7 @@ after(() => {
     server?.close();
     try { sportsEvents.shutdown(); } catch { /* never started */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 async function call(method, route, body, { withToken = true } = {}) {
@@ -162,7 +148,6 @@ test('DVR-3: a cancelled Sport recording stays cancelled when the guide moves th
     for (const shift of [20 * M, 2 * H]) {
         sqlite.getDb().prepare(`UPDATE epg_programs SET start_time = start_time + ?, end_time = end_time + ? WHERE title = 'AFL: Collingwood v Carlton' AND start_time < ?`)
             .run(shift, shift, NOW + 24 * H);
-        fixture('1', NOW + 2 * H + 10 * M + shift, 'Collingwood', 'Carlton');
         sportsEvents.reset();
         assert.deepEqual((await rules.evaluate()).filter(m => /Collingwood/.test(m.title)), [], `still cancelled after a further ${shift / M} min`);
     }
@@ -173,12 +158,11 @@ test('DVR-3: the same teams\' next match (a later day) is still recorded', async
     const d = sqlite.getDb();
     d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data)
                VALUES ('ff', ?, ?, ?, 'AFL: Collingwood v Carlton', '["Sport","AFL"]', 8, null)`).run(source.id, NOW + 60 * H, NOW + 63 * H);
-    fixture('3', NOW + 60 * H, 'Collingwood', 'Carlton');
     sportsEvents.reset();
     const made = (await rules.evaluate()).filter(m => /Collingwood/.test(m.title));
-    // #458: each game goes by its own fixture, so the cancel is still the first game's and only the rematch is new (F4's
-    // policy recorded both: the listings alone could not say which one the viewer had cancelled)
-    assert.deepEqual(made.map(m => m.start), [NOW + 60 * H], 'the rematch is a new game');
+    // F4 policy (A2) with R5-F1: the cancel (stored at 2 h) could now be either game inside the 72-hour
+    // horizon, so both are recorded - the earlier, clear pairing with the moved game no longer decides it.
+    assert.deepEqual(made.map(m => m.start), [NOW + 4.5 * H, NOW + 60 * H], 'the rematch is a new game; the unsure one is recorded too');
     assert.deepEqual((await rules.evaluate()).filter(m => /Collingwood/.test(m.title)), [], 'once');
 });
 

@@ -9,7 +9,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // the flag was dropped: provider_raw_channels had no column for it.
 const sandbox = serverSandbox('catchup');
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
+const sqlite = load('db/sqlite.mts');
 const raw = load('services/rawChannels.mts');
 
 after(() => {

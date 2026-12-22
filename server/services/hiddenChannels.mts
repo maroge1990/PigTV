@@ -23,7 +23,7 @@
  * kept, also when it is listed in another. Shown there by hand meanwhile (`shown_while_restoring`), it stays so.
  */
 import * as sqlite from '../db/sqlite.mts';
-import libraryRev from './libraryRev.js';
+import * as libraryRev from './libraryRev.mts';
 import type { Db, Flag } from '../db/types.mts';
 
 const { getDb } = sqlite;

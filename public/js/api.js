@@ -87,7 +87,7 @@ const API = {
         getById: (id) => API.request('GET', `/sources/${id}`),
         create: (data) => API.request('POST', '/sources', data),
         update: (id, data) => API.request('PUT', `/sources/${id}`, data),
-        delete: (id, now) => API.request('DELETE', `/sources/${id}?now=${now ? 1 : 0}`), // now: without waiting for its lineup to move
+        delete: (id) => API.request('DELETE', `/sources/${id}`),
         toggle: (id) => API.request('POST', `/sources/${id}/toggle`),
         test: (id) => API.request('POST', `/sources/${id}/test`),
         testDetails: (details) => API.request('POST', '/sources/test', details), // #330: before a provider is saved

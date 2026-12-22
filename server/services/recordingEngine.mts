@@ -15,14 +15,14 @@ import * as db from '../db.mts';
 import { getUserAgent } from '../db.mts';
 import { scheduled as scheduledDb, recordings as recordingsDb, initSchema } from '../db/recordingsDb.mts';
 import { getDb } from '../db/sqlite.mts';
-import streamCoordinator from './streamCoordinator.js';
+import * as streamCoordinator from './streamCoordinator.mts';
 import { formatLocalStamp, sanitizeForFs } from './recordingNames.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 import { checkRecordingsFolder, checkRecordingsFolderAsync, refusalMessage, appdataWait, TINY_FS_BYTES } from './recordingsFolder.mts';
 import * as shareFs from './shareFs.mts'; // #8: file calls on the recordings share, off the event loop
-import routing from './providerRouting.js';
+import * as routing from './providerRouting.mts';
 import { bareChannelId } from './channelIds.mts';
-import transcodeSession from './transcodeSession.js';
+import * as transcodeSession from './transcodeSession.mts';
 // Split out in the simplification build: making recordings playable (media) and what runs
 // after one (post); jobs is what each is busy with. Everything is re-exported below.
 import * as media from './recordingMedia.mts';
@@ -37,11 +37,10 @@ import { recordingSlots, clashOutcome } from './recordingClash.mts'; // #12, D-4
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withChannelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
 import * as folderHealth from './recordingFolderHealth.mts'; // 0157
-import sharedIngest from './ingest.js'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
+import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
-import { bookingWaits } from './providerPromotion.mts';
-import { channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
+import { bookingWaits, channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
     announceProviderFor, finiteAnswers } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
@@ -756,10 +755,7 @@ async function startRecording(schedule: ScheduledRow, choice: StartChoice | null
                 console.log(`[Recordings] Schedule #${schedule.id}: moved or cancelled while it got ready; its old channel's failure is dropped`);
                 return;
             }
-            if (bookingWaits(now)) {
-                console.log(`[Recordings] Schedule #${schedule.id}: its channel is moving to another provider; tried again next tick`);
-                return;
-            }
+            if (bookingWaits(now)) return; // its channel is moving to another provider: tried again next tick
             console.error(`[Recordings] Could not resolve stream for schedule ${schedule.id}:`, (err as Error).message);
             setScheduleStatus(now, 'failed', { error: (err as Error).message }, { pendingOnly: true });
             return;

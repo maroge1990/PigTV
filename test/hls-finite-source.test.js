@@ -23,7 +23,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const strategy = load('services/playbackStrategy.mts');
 const { probeCache, analyzeProbeResult, probeStream } = load('services/streamProbe.mts');
 const transcodeSession = load('services/transcodeSession.mts');
-const db = load('db');
+const db = load('db.mts');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-finite-run-'));
 after(() => {

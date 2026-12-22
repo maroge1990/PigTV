@@ -16,9 +16,9 @@ fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { rec
 fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'),
     process.platform === 'win32' ? 'junction' : 'dir');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
-const db = require(path.join(sandbox, 'server/db'));
-const auth = require(path.join(sandbox, 'server/auth'));
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+const db = require(path.join(sandbox, 'server/db.mts'));
+const auth = require(path.join(sandbox, 'server/auth.mts'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
 const sync = require(path.join(sandbox, 'server/services/syncService.mts')).default;
 const hw = require(path.join(sandbox, 'server/services/hwDetect.mts'));
 const upstreamCalls = [];
@@ -52,9 +52,9 @@ before(async () => {
     const app = express();
     app.use(express.json());
     // Mount the actual auth/router implementations, not mocked authorization.
-    app.use('/api/auth', require(path.join(sandbox, 'server/routes/auth')));
+    app.use('/api/auth', require(path.join(sandbox, 'server/routes/auth.mts')).default);
     app.use('/api/sources', require(path.join(sandbox, 'server/routes/sources.mts')).default);
-    app.use('/api/settings', require(path.join(sandbox, 'server/routes/settings')));
+    app.use('/api/settings', require(path.join(sandbox, 'server/routes/settings.mts')).default);
     app.use('/api/library', require(path.join(sandbox, 'server/routes/library.mts')).default);
     app.use('/api/channels', auth.requireAuth, require(path.join(sandbox, 'server/routes/channels.mts')).default);
     server = app.listen(0, '127.0.0.1');
@@ -170,7 +170,7 @@ test('admin create/toggle/delete and settings writes remain usable', async () =>
 });
 
 test('paired device tokens share the signing key and revocation still works', async () => {
-    const devices = require(path.join(sandbox, 'server/services/deviceAuth'));
+    const devices = require(path.join(sandbox, 'server/services/deviceAuth.mts'));
     const pairing = devices.startPairing({ name: 'Test TV', platform: 'tvos' });
     const device = devices.approvePairing(pairing.code, viewer);
     const { token } = devices.pollPairing(pairing.code);
@@ -226,7 +226,7 @@ test('HE-AAC still requires audio conversion and HEVC compatibility follows the 
 });
 
 test('lineup changes under /api/channels require an admin', async () => {
-    const devices = require(path.join(sandbox, 'server/services/deviceAuth'));
+    const devices = require(path.join(sandbox, 'server/services/deviceAuth.mts'));
     const pairing = devices.startPairing({ name: 'PigTV tvOS', platform: 'tvOS' });
     devices.approvePairing(pairing.code, viewer);
     const viewerDevice = devices.pollPairing(pairing.code).token;

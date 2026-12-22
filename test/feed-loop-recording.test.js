@@ -2,11 +2,11 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const { haveFfmpeg, makeFeeds } = require('./helpers/loopFeeds');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #324 (Opus review): a recording on a provider feed that loops the same clip, end to end. The real engine, coordinator,
 // routing and shared ingest over a sandboxed database; the provider serves a clip looped by ffmpeg (fresh timestamps,
@@ -15,15 +15,12 @@ const { haveFfmpeg, makeFeeds } = require('./helpers/loopFeeds');
 // somewhere the recording would really go (its route, a connection for it), so the feed ends and the recording carries
 // on in the same row on the backup; the looping provider is quarantined for the channel only. Skips without libx264.
 const skip = !haveFfmpeg && 'ffmpeg with libx264 is not installed here';
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-loop-rec-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('loop-rec');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const ingest = load('services/ingest.mts');
@@ -121,9 +118,7 @@ after(() => {
     replaceExport(routing, 'plan', realPlan);
     server?.closeAllConnections?.(); server?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 test('a recording on a looping provider feed carries on in the same recording on the backup; the loop is the channel\'s alone', { skip }, async () => {

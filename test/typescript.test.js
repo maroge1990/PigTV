@@ -30,9 +30,9 @@ test('TypeScript and the Node types are pinned exactly', () => {
     assert.match(pkg.devDependencies['typescript-7'] || '', /^npm:typescript@7\.\d+\.\d+$/, 'typescript-7');
 });
 
-test('server TypeScript is .mts only: one module format, never left to detection', () => {
-    assert.ok(tsModules.length > 0, 'the pilot module is there');
-    assert.deepEqual(tsModules.filter((f) => !f.endsWith('.mts')).map((f) => path.relative(ROOT, f)), []);
+test('every server module is .mts: one module format, never left to detection, and no JavaScript comes back', () => {
+    assert.ok(tsModules.length > 0, 'server/ was read');
+    assert.deepEqual(walk(SERVER).filter((f) => /\.(c|m)?(js|ts)$/.test(f) && !f.endsWith('.mts')).map((f) => path.relative(ROOT, f)), []);
 });
 
 // A worker or child entry point may need its launch context (workerData, an IPC channel) at load, so it is only parsed
@@ -44,7 +44,9 @@ const ENTRY = /(Worker|Child)\.mts$/;
 const launched = new Set(walk(SERVER).filter((x) => /\.(js|mts)$/.test(x)).flatMap((f) =>
     [...fs.readFileSync(f, 'utf8').matchAll(/(?:(?:lazyR|r)equire|import\.meta)\.resolve\(\s*['"](\.\/[\w.-]+)['"]\s*[,)]/g)]
         .map((m) => path.join(path.dirname(f), m[1]))));
-const isEntry = (f) => ENTRY.test(f) && launched.has(f);
+// index.mts and start/ are the start itself: loading them starts a server (test/helpers/server.js does).
+const START = [path.join(SERVER, 'index.mts'), path.join(SERVER, 'start') + path.sep];
+const isEntry = (f) => (ENTRY.test(f) && launched.has(f)) || START.some((s) => f.startsWith(s));
 
 test('every worker and child entry point the server starts is named <name>Worker or <name>Child', () => {
     // What a module hands to new Worker()/fork()/spawn(), it require.resolve()s (test/app-root.test.js): a check on the

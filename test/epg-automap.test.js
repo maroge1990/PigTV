@@ -14,9 +14,9 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const epgMapping = load('services/epgMapping.mts');
 
 let server, base, token, source;
@@ -59,7 +59,7 @@ before(async () => {
     token = auth.generateToken(user);
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/epg', load('routes/epg.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');

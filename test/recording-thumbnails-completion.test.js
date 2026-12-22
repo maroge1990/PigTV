@@ -1,29 +1,26 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 const { once } = require('node:events');
 const express = require('express');
 const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue, until: untilWith } = require('./helpers/fakeSegmentFfmpeg');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #378 (Mark): previews are made when a recording completes, and never block or delay playback. Real segmented
 // completions (recordingSegments.finishOne / moveOne) in a sandbox copy of the server, the share helper real; the
 // recording's ffmpeg is the segment fake and the previews' ffmpeg a script that writes one sheet.
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-thumbs-done-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('thumbs-done');
 process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 delete process.env.PIGTV_THUMBS_MAX_MB;
 delete process.env.PIGTV_TEST_SHARE_HANG;
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
-const auth = load('auth');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
+const auth = load('auth.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const segments = load('services/recordingSegments.mts');
@@ -105,9 +102,7 @@ after(() => {
     for (const [, f] of segments._followers) { try { f.proc?.kill?.('SIGKILL'); } catch { /* gone */ } }
     try { shareFs.reset(); } catch { /* none started */ }
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 let n = 0;

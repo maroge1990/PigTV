@@ -17,7 +17,7 @@
  * The Status page reads summary(): crashes in the last 24 h and the last one's time, kind and error name (never the
  * message). A missing or corrupt file reads as the valid lines in it, so it can never stop a start.
  */
-import roots from '../appRoot.js';
+import roots from '../appRoot.mts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -75,12 +75,15 @@ export function write(rec: CrashRecord, { file = DEFAULT_FILE }: FileOption = {}
     cached = null;
 }
 
-/** Counts only, and only from modules already loaded: a crash handler must not load (or start) anything. */
+/** What is running, asked of the modules index.mts names once they are loaded: a crash handler must not load (or start) anything. */
+let running: { sessions: () => number; recordings: () => number } | null = null;
+export function countWith(counters: NonNullable<typeof running>): void { running = counters; }
+
+/** Counts only. */
 function activeCounts(): CrashRecord['active'] {
-    const loaded = (rel: string) => lazyRequire.cache[lazyRequire.resolve(rel)] ? lazyRequire(rel) : null;
     let sessions = 0, recordings = 0;
-    try { sessions = loaded('./transcodeSession')?.getAllSessions().length || 0; } catch { /* unknown: 0 */ }
-    try { recordings = loaded('./recordingEngine')?.listActive().length || 0; } catch { /* unknown: 0 */ }
+    try { sessions = running?.sessions() || 0; } catch { /* unknown: 0 */ }
+    try { recordings = running?.recordings() || 0; } catch { /* unknown: 0 */ }
     return { sessions, recordings };
 }
 
@@ -94,7 +97,7 @@ export function buildRecord(kind: string, thrown: unknown, { now = Date.now() }:
     const isError = thrown instanceof Error || (thrown && typeof thrown === 'object' && 'message' in thrown);
     const err = thrown as Error;
     let build = 'unknown';
-    try { build = lazyRequire('../version').build; } catch { /* no package.json beside a sandbox copy */ }
+    try { build = lazyRequire('../version.mts').default.build; } catch { /* no package.json beside a sandbox copy */ }
     return {
         at: now,
         build,

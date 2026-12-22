@@ -37,7 +37,7 @@ import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as media from './recordingMedia.mts';
 import * as owners from './recordingOwners.mts';
 import { jobs } from './recordingJobs.mts';
-import appRoot from '../appRoot.js';
+import appRoot from '../appRoot.mts';
 import * as shareFs from './shareFs.mts';
 import * as recordingSegments from './recordingSegments.mts';
 import * as shareFsWorker from './shareFsWorker.mts';

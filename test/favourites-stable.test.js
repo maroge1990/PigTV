@@ -7,7 +7,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // rather than described.
 const sandbox = serverSandbox('favstable');
 process.chdir(sandbox);
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
 const { favorites } = sqlite;
 
 after(() => {

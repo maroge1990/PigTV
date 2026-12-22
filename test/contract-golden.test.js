@@ -5,6 +5,7 @@ const { once } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #52: golden answers from the real handlers, so the Apple client's contract checks decode what the server really
 // emits (test/golden/README.md). The real routers on a sandboxed database, a real Xtream sync of the fake provider
@@ -16,10 +17,7 @@ const UPDATE = process.env.GOLDEN_UPDATE === '1';
 const GOLDEN = path.join(__dirname, 'golden');
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('ffprobe', ['-version']).status === 0;
 
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-golden-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('golden');
 process.env.JWT_SECRET = 'test-only-golden-signing-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
 delete process.env.PIGTV_SPORT_FIXTURES;
@@ -58,8 +56,8 @@ globalThis.Date = ShiftedDate;
 async function atClock(ms, fn) { shift = ms - RealDate.now(); try { return await fn(); } finally { shift = runShift; } }
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 const sportsEvents = load('services/sportsEvents.mts');
 const dashboard = load('services/sportsDashboard.mts');
@@ -100,7 +98,7 @@ before(async () => {
     segments._setWorkRoot(path.join(sandbox, 'work'));
 
     // The mounts index.js makes for these routes, in its order, with what index.js puts in front of them.
-    const { streamAuth } = load('auth');
+    const { streamAuth } = load('auth.mts');
     const app = express();
     app.locals.ffmpegPath = 'ffmpeg';
     app.locals.ffprobePath = 'ffprobe';
@@ -109,7 +107,7 @@ before(async () => {
     app.use('/api/playback', load('routes/playback.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/recordings', streamAuth, load('routes/recordings.mts').default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -127,9 +125,7 @@ after(async () => {
     try { sqlite.getDb().close(); } catch { /* closed */ }
     globalThis.fetch = realFetch;
     globalThis.Date = RealDate;
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 async function call(method, route, { body, token = tokenA } = {}) {
@@ -599,9 +595,6 @@ test('resolve: 200 on the fake provider, a C-B provider error, and the 409 anoth
 // ---- #57 (C-Y): search ------------------------------------------------------------------------------------------
 
 test('search: channels, programmes, events, teams and recordings for one query', async () => {
-    // #458: its games are the official fixtures': the Test the fake guide lists by the day (Day 2 is its first here)
-    const day2 = sqlite.getDb().prepare("SELECT MIN(start_time) AS at FROM epg_programs WHERE title LIKE 'Australia v India%Day 2'").get().at;
-    load('services/sportsDashboard.mts').store().ingest([game('espn:cricket/1:1', 'Cricket', day2 - 24 * H, [team('2', 'Australia'), team('6', 'India')], liveSnap(null), { format: 'test' })], Date.now() - 100000);
     const body = await get('library-search', '/api/library/search?q=australia');
     assert.ok(body.programmes.length && body.events.length, 'the fake guide has Australia playing');
     assert.doesNotMatch(JSON.stringify(body), /https?:\/\//, 'no provider address');

@@ -1,27 +1,23 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 1136: a play names a channel of the household's playlist (sourceId + channelId), for every account. An address in the
 // body is not read: alone it is a 400, next to a channel the channel's own address is what plays. A provider on the home
 // network, and one that redirects, still play.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-by-channel-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('by-channel');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 const strategy = load('services/playbackStrategy.mts');
-const auth = load('auth');
-const db = load('db');
-const sqlite = load('db/sqlite');
+const auth = load('auth.mts');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 load('services/recordingEngine.mts').listActive = () => [];
 load('services/streamCoordinator.mts').setRecordingsSource(() => []);
 
@@ -63,9 +59,7 @@ beforeEach(() => { hits = []; });
 
 after(() => {
     for (const s of [upstream, server]) { s?.closeAllConnections?.(); s?.close(); }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 async function resolve(role, body) {

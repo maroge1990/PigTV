@@ -8,7 +8,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // on Windows without admin).
 const sandbox = serverSandbox('stableid');
 process.chdir(sandbox);
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
 
 after(() => {
     removeSandbox(sandbox);

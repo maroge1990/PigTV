@@ -1,22 +1,19 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Copy the server so its relative data paths never touch real data, and
 // recordings routes can use temporary test files.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-async-io-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'),
-    process.platform === 'win32' ? 'junction' : 'dir');
+const sandbox = serverSandbox('async-io');
 
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
-const db = require(path.join(sandbox, 'server/db'));
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
-const auth = require(path.join(sandbox, 'server/auth'));
+const db = require(path.join(sandbox, 'server/db.mts'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
+const auth = require(path.join(sandbox, 'server/auth.mts'));
 
 let server, base, adminToken, recordingDir;
 
@@ -55,7 +52,7 @@ after(async () => {
         await new Promise(resolve => server.close(resolve));
     }
     sqlite.getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 test('a Range request returns 206 with correct Content-Range', async () => {

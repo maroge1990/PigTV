@@ -11,7 +11,7 @@
  */
 import * as sqlite from '../db/sqlite.mts';
 import { foldText, personKey } from './textFold.mts';
-import channelQuality from './channelQuality.js';
+import * as channelQuality from './channelQuality.mts';
 import * as channelNumbers from './channelNumbers.mts';
 import { currentGuideVersion } from './libraryRev.mts';
 import * as epgMapping from './epgMapping.mts';
@@ -90,14 +90,14 @@ function teamsFor(q: string, userId: number, limit: number) {
     const match = matcher(q);
     let rows = [];
     try { rows = getDb().prepare<unknown[], { league: string; data: string }>('SELECT league, data FROM sport_fixture_teams ORDER BY league').all(); } catch (e) { return []; }
-    const catalog = lazyRequire('./sportCatalog');
+    const catalog = lazyRequire('./sportCatalog.mts');
     let followed = new Map(); // sport -> Set of personKey
     try {
-        for (const s of lazyRequire('./sportPagePrefs').follows(userId).sports || []) {
+        for (const s of lazyRequire('./sportPagePrefs.mts').follows(userId).sports || []) {
             followed.set(s.sport, new Set((s.teams || []).map(personKey)));
         }
     } catch (e) { followed = new Map(); }
-    const { registerLogo } = lazyRequire('./logoCache');
+    const { registerLogo } = lazyRequire('./logoCache.mts');
     const out = [];
     const seen = new Set();
     for (const { league, data } of rows) {
@@ -123,25 +123,16 @@ function teamsFor(q: string, userId: number, limit: number) {
 
 async function eventsFor(q: string, userId: number, limit: number, now: number, decorateChannels: unknown) {
     const match = matcher(q);
-    const { events } = await lazyRequire('./sportsEvents').eventsFor({ hours: EVENT_HOURS, userId, now, decorateChannels });
-    const named = events.filter((ev: any) => ev.kind === 'event' && ev.end > now && (match(ev.title) || (ev.aliases || []).some((a: string) => match(a))));
-    if (!named.length) return [];
-    // #458: a game is one the official fixtures have (fixtureListings, with every listing of those competitions); a guide
-    // listing alone, which may be a replay a channel marks live or a show, is only among the programmes
-    // Where no fixtures are read (darts; the switch is off) the listing is all there is, as for a recording rule.
-    const fixtures = lazyRequire('./sportsFixtures.mts'), read: Set<string> = fixtures.enabled() ? fixtures.readLeagues() : new Set();
-    const leagues = new Set(named.map((ev: any) => ev.league)), catalogue = lazyRequire('./sportsDashboard').store().catalog();
-    const { joined, loose } = await lazyRequire('./fixtureListings.mts').listingsOf(catalogue, events.filter((ev: any) => leagues.has(ev.league)));
-    const real = new Set([...[...joined.values()].flat(), ...loose]);
-    return named
-        .filter((ev: any) => real.has(ev) || !read.has(ev.league))
+    const { events } = await lazyRequire('./sportsEvents.mts').eventsFor({ hours: EVENT_HOURS, userId, now, decorateChannels });
+    return events
+        .filter((ev: any) => ev.kind === 'event' && ev.end > now && (match(ev.title) || (ev.aliases || []).some((a: string) => match(a))))
         .sort((a: any, b: any) => a.start - b.start || a.title.localeCompare(b.title))
         .slice(0, limit);
 }
 
 function recordingsFor(q: string, userId: number, limit: number) {
     const match = matcher(q);
-    return lazyRequire('./recordingEngine').listRecordings(userId)
+    return lazyRequire('./recordingEngine.mts').listRecordings(userId)
         .filter((r: any) => (r.status === 'completed' || r.status === 'recording') && match(r.title))
         .slice(0, limit);
 }

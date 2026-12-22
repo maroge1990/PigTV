@@ -1,22 +1,18 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0119 (roadmap S2.1 / P1-4, contract C-D): a `direct` resolve used to answer
 // `/api/proxy/stream?url=<the provider's URL, credentials and all>`. It now
 // answers `?h=<32 hex>`, an in-memory handle the proxy maps back to the URL.
 // On the old code the resolve JSON carries the provider URL and the proxy
 // answers `?h=` with 400 "URL required".
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-handles-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('handles');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
@@ -24,7 +20,7 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const load = p => require(path.join(sandbox, 'server', p));
 const strategy = load('services/playbackStrategy.mts');
 const recordingEngine = load('services/recordingEngine.mts');
-const db = load('db');
+const db = load('db.mts');
 replaceExport(recordingEngine, 'listActive', () => []);
 load('services/streamCoordinator.mts').setRecordingsSource(() => []); // C-2: what the coordinator counts as recording
 
@@ -50,11 +46,11 @@ before(async () => {
     const owner = await db.users.create({ username: 'owner', role: 'admin' });
     token = jwt.sign({ id: owner.id, username: 'owner', role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '1h' });
     source = await db.sources.create({ type: 'm3u', name: 'Household', url: 'http://provider.invalid/list.m3u' });
-    load('db/sqlite').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
+    load('db/sqlite.mts').getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
         VALUES (?, ?, 'pos_1', 'live', 'One', 'Sport', 1, 'sOne', ?)`).run(`${source.id}:pos_1`, source.id, STREAM);
     const app = express();
     app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/playback', load('routes/playback.mts').default);
     app.use('/api/proxy', load('routes/proxy.mts').default);
     server = app.listen(0, '127.0.0.1');
@@ -64,9 +60,7 @@ before(async () => {
 
 after(() => {
     for (const s of [upstream, server]) { s?.closeAllConnections?.(); s?.close(); }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 async function primeDirectProbe(url, capabilities) {

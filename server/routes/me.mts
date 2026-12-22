@@ -9,7 +9,7 @@
 import express from 'express';
 import { requireAuth } from '../auth.mts';
 import * as guideCategories from '../services/guideCategories.mts';
-import sportCategories from '../services/sportCategories.js';
+import * as sportCategories from '../services/sportCategories.mts';
 
 const router = express.Router();
 

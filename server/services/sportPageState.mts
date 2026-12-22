@@ -1,5 +1,5 @@
 import * as sportsDashboard from './sportsDashboard.mts';
-import sqlite from '../db/sqlite.js';
+import * as sqlite from '../db/sqlite.mts';
 import type { Db } from '../db/types.mts';
 import type { Snapshot } from './sportsScoresEspn.mts';
 /**

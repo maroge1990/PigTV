@@ -10,7 +10,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const dashboard = load('services/sportsDashboard.mts');
-after(() => { process.chdir(os.tmpdir()); try { load('db/sqlite').getDb().close(); } catch {} fs.rmSync(sandbox, { recursive: true, force: true }); });
+after(() => { process.chdir(os.tmpdir()); try { load('db/sqlite.mts').getDb().close(); } catch {} fs.rmSync(sandbox, { recursive: true, force: true }); });
 
 const NOW = Date.now(), H = 3600000;
 const game = (state, scores) => ({ id: 'espn:football/nfl:77', league: 'NFL', title: 'Chiefs v Bills', start: NOW - 5 * H, end: null, session: null, circuit: null,

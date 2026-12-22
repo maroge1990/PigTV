@@ -16,8 +16,8 @@ process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345'
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
+const db = load('db.mts');
+const auth = load('auth.mts');
 const sync = load('services/syncService.mts').default;
 
 let server, base, token, source;
@@ -47,7 +47,7 @@ before(async () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/api/auth', load('routes/auth'));
+    app.use('/api/auth', load('routes/auth.mts').default);
     app.use('/api/favorites', load('routes/favorites.mts').default);
     app.use('/api/library', load('routes/library.mts').default);
     server = app.listen(0, '127.0.0.1');
@@ -58,7 +58,7 @@ before(async () => {
 after(() => {
     server?.closeAllConnections?.();
     server?.close();
-    try { load('db/sqlite').getDb().close(); } catch { /* already closed */ }
+    try { load('db/sqlite.mts').getDb().close(); } catch { /* already closed */ }
     removeSandbox(sandbox);
 });
 

@@ -21,7 +21,7 @@ const strategy = load('services/playbackStrategy.mts');
 const { probeCache, analyzeProbeResult, probeStream } = load('services/streamProbe.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const { TranscodeSession } = transcodeSession;
-const db = load('db');
+const db = load('db.mts');
 
 after(() => {
     removeSandbox(sandbox);

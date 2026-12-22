@@ -9,7 +9,7 @@ const { once } = require('node:events');
 const express = require('express');
 
 // R01: media and session control always require a signed-in user. Two halves:
-//   A. the real server/index.js in a child process (the mounts, the Referrer-Policy header, the
+//   A. the real server/index.mts in a child process (the mounts, the Referrer-Policy header, the
 //      proxy refusing ?url=, admin-only session control, the user store deciding the role);
 //   B. the routers in-process behind streamAuth, with a stand-in transcode session, for the
 //      cases that need to reach into the process (revoked device, a throwing settings store,
@@ -85,7 +85,7 @@ test('no token: every media route is a 401, with no setting to change that', asy
     // The old opt-in setting is simply ignored: switching it off (or leaving a stored value) changes nothing.
     assert.equal((await fetch(`${base}/api/settings`, { method: 'PUT', ...json(adminToken, { requireStreamAuth: false }) })).status, 200);
     assert.equal((await fetch(`${base}/api/recordings/1/media.mp4`)).status, 401);
-    const defaults = load('db').getDefaultSettings();
+    const defaults = load('db.mts').getDefaultSettings();
     assert.equal('requireStreamAuth' in defaults, false, 'the setting is gone from the defaults');
 });
 
@@ -160,9 +160,9 @@ const PLAYLIST = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-MAP:URI="init.mp4"', '#
 const MASTER = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nstream.m3u8\n';
 
 before(async () => {
-    const db = load('db');
-    const auth = load('auth');
-    const deviceAuth = load('services/deviceAuth');
+    const db = load('db.mts');
+    const auth = load('auth.mts');
+    const deviceAuth = load('services/deviceAuth.mts');
     const transcodeSession = load('services/transcodeSession.mts');
     owner = await db.users.create({ username: 'owner', role: 'admin' });
     ownerToken = auth.generateToken(owner);
@@ -194,7 +194,7 @@ before(async () => {
 after(() => {
     appServer?.closeAllConnections?.();
     appServer?.close();
-    try { load('db/sqlite').getDb().close(); } catch { /* already closed */ }
+    try { load('db/sqlite.mts').getDb().close(); } catch { /* already closed */ }
     rm(sandbox);
 });
 
@@ -216,14 +216,14 @@ test('a transcode playlist fetched with ?token= carries the token on every segme
 test('a revoked device\'s token is refused on playlist and segment, a live one is not', async () => {
     const q = `token=${encodeURIComponent(deviceToken)}`;
     assert.equal((await fetch(`${appBase}/api/transcode/live1/stream.m3u8?${q}`)).status, 200);
-    load('services/deviceAuth').revokeDevice(owner.id, deviceId);
+    load('services/deviceAuth.mts').revokeDevice(owner.id, deviceId);
     assert.equal((await fetch(`${appBase}/api/transcode/live1/stream.m3u8?${q}`)).status, 401);
     assert.equal((await fetch(`${appBase}/api/transcode/live1/seg0001.m4s?${q}`)).status, 401);
     assert.equal((await fetch(`${appBase}/api/recordings/1/media.mp4`, json(deviceToken))).status, 401);
 });
 
 test('a throwing settings store changes nothing: stream auth no longer reads settings, so it is still a 401 without a token', async () => {
-    const db = load('db');
+    const db = load('db.mts');
     const realGet = db.settings.get;
     db.settings.get = async () => { throw new Error('settings store is down'); };
     try {
@@ -236,11 +236,11 @@ test('a throwing settings store changes nothing: stream auth no longer reads set
 });
 
 test('a throwing user store is a 401, never a pass', async () => {
-    const auth = load('auth');
+    const auth = load('auth.mts');
     auth.configureJwtStrategy(async () => { throw new Error('user store is down'); });
     try {
         assert.equal((await fetch(`${appBase}/api/transcode/live1/stream.m3u8?token=${encodeURIComponent(ownerToken)}`)).status, 401);
     } finally {
-        auth.configureJwtStrategy(async (id) => load('db').users.getById(id));
+        auth.configureJwtStrategy(async (id) => load('db.mts').users.getById(id));
     }
 });

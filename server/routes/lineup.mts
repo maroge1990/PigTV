@@ -17,7 +17,7 @@
 import express from 'express';
 import { requireAuth, requireAdmin } from '../auth.mts';
 import * as sqlite from '../db/sqlite.mts';
-import libraryRev from '../services/libraryRev.js';
+import * as libraryRev from '../services/libraryRev.mts';
 import { CHANNEL_KEY_SQL, NUMBERED_SQL, NUMBER_JOIN, VISIBLE_SQL, ensureChannelNumbers } from '../services/channelNumbers.mts';
 import type { Db } from '../db/types.mts';
 

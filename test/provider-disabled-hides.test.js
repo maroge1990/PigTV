@@ -1,27 +1,23 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // Mark, 21 Dec: disabling the main provider takes its channels out of the guide, the lists, search and sport until it is
 // enabled again; favourites, numbers and hidden choices are kept, so everything is back at once. Before this the switch
 // only stopped the syncs: every channel stayed listed.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-provider-off-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('provider-off');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.env.PIGTV_DB_BACKUPS = '0';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
 load('services/sportsEvents.mts')._buildInline(true);
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 
 const PLAYLIST = '#EXTM3U\n' + [['ent.au', 'Entertainment', 'Entertainment One', 1], ['espn.au', 'Sport', 'ESPN', 2], ['hid', 'Sport', 'Hidden HD', 3]]
@@ -70,8 +66,7 @@ after(async () => {
     server?.closeAllConnections?.();
     server?.close();
     try { sqlite.getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 test('a disabled provider\'s channels leave every list, and all of it is back when it is enabled', async () => {
@@ -101,8 +96,8 @@ test('a disabled provider\'s channels leave every list, and all of it is back wh
 
 test('what is booked on a disabled provider stays booked, with its backups, and a series rule books nothing new', async () => {
     const d = sqlite.getDb(), now = Date.now(), H = 3600e3;
-    const { scheduled } = load('db/recordingsDb');
-    const rules = load('services/recordingRules');
+    const { scheduled } = load('db/recordingsDb.mts');
+    const rules = load('services/recordingRules.mts');
     const airing = (days) => d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data, gen)
         VALUES ('ent.au', 99, ?, ?, 'Quiz Night', NULL, 0, NULL, 0)`).run(now + days * 24 * H, now + days * 24 * H + H);
     const pending = () => scheduled.listUpcoming().map(s => [s.title, s.status]);

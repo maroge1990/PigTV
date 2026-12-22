@@ -1023,9 +1023,7 @@
     {
       "method": "DELETE",
       "path": "/api/sources/{p}",
-      "queries": [
-        "now={p}"
-      ],
+      "queries": [],
       "kinds": [
         "API.request"
       ],

@@ -23,7 +23,7 @@ const load = p => require(path.join(sandbox, 'server', p));
 const transcodeSession = load('services/transcodeSession.mts');
 const strategy = load('services/playbackStrategy.mts');
 const { probeCache, analyzeProbeResult } = load('services/streamProbe.mts');
-const db = load('db');
+const db = load('db.mts');
 
 after(() => {
     removeSandbox(sandbox);

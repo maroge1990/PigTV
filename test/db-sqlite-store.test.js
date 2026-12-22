@@ -15,8 +15,8 @@ const sandbox = serverSandbox('dbstore');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 
 const dbFile = path.join(sandbox, 'data', 'db.json');
-const db = require(path.join(sandbox, 'server', 'db'));
-const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite'));
+const db = require(path.join(sandbox, 'server', 'db.mts'));
+const sqlite = require(path.join(sandbox, 'server', 'db', 'sqlite.mts'));
 
 // Saved the way the server saves them: sources and users share one id counter (ids 1-4).
 const saved = (async () => {
@@ -38,7 +38,7 @@ const result = (out) => JSON.parse(out.slice(out.lastIndexOf('\nRESULT ') + 8));
 
 /** What a freshly started server in this sandbox reads (a separate process: nothing cached). */
 function readInChild(expr) {
-    const code = `const db = require(${JSON.stringify(path.join(sandbox, 'server', 'db'))});
+    const code = `const db = require(${JSON.stringify(path.join(sandbox, 'server', 'db.mts'))});
         (async () => { process.stdout.write('\\nRESULT ' + JSON.stringify(await (${expr}))); })();`;
     return result(execFileSync(process.execPath, ['-e', code], { cwd: sandbox, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
 }
@@ -145,7 +145,7 @@ test('a fresh install (no db.json) starts with the default settings and no sourc
     try {
         fs.cpSync(path.join(sandbox, 'server'), path.join(fresh, 'server'), { recursive: true });
         fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(fresh, 'node_modules'), 'junction');
-        const code = `const db = require(${JSON.stringify(path.join(fresh, 'server', 'db'))});
+        const code = `const db = require(${JSON.stringify(path.join(fresh, 'server', 'db.mts'))});
             (async () => process.stdout.write('\\nRESULT ' + JSON.stringify({ s: await db.sources.getAll(), u: await db.users.count(),
                 q: (await db.settings.get()).epgRefreshInterval, id: (await db.sources.create({ name: 'x' })).id })))();`;
         const out = result(execFileSync(process.execPath, ['-e', code], { cwd: fresh, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));

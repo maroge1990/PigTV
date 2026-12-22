@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import appRootModule from './appRoot.js';
+import appRootModule from './appRoot.mts';
 const { DATA_DIR, AUTH_SECRET_FILE } = appRootModule;
 
 // Keep one signing key across container rebuilds using the existing data mount.

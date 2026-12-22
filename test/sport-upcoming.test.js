@@ -2,14 +2,12 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #437 (C-AC): GET /api/sports/upcoming, the account's coming games to the end of each followed season, paged: the near
 // window (C-R's own cards) merged with each followed team's ESPN season schedule and each followed driver's or player's
 // series calendar, the cursor, the filters, ESPN failing, and the contract's shapes. ESPN only through the fetcher seams.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sport-upcoming-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.copyFileSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('sport-upcoming');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.JWT_SECRET = 'test-only-sport-upcoming-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS = '0';
@@ -20,12 +18,12 @@ const HORIZON = NOW + 72 * H;
 let server, base, token;
 
 before(async () => {
-    const auth = load('auth'), db = load('db');
+    const auth = load('auth.mts'), db = load('db.mts');
     token = auth.generateToken(await db.users.create({ username: 'owner', role: 'admin' }));
     load('services/sportsEvents.mts').stubs.eventsResponse= async () => ({ body: Buffer.from(JSON.stringify({ events: [] })) });
     load('db/recordingsDb.mts').initSchema();
     const app = express(); app.use(express.json());
-    app.use('/api/info', load('routes/info'));
+    app.use('/api/info', load('routes/info.mts').default);
     app.use('/api/sports', load('routes/sports.mts').default);
     server = await new Promise((resolve, reject) => { const s = app.listen(0, '127.0.0.1', err => err ? reject(err) : resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -34,8 +32,8 @@ after(async () => {
     load('services/sportsDashboard.mts').stop();
     load('services/sportsEvents.mts').shutdown();
     if (server?.listening) await new Promise(r => server.close(r));
-    load('db/sqlite').getDb().close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    load('db/sqlite.mts').getDb().close();
+    removeSandbox(sandbox);
 });
 beforeEach(() => { load('services/sportUpcoming.mts').reset(); });
 

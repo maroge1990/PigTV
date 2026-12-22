@@ -80,16 +80,16 @@ const nextStart = () => {
     fs.cpSync(path.join(sandbox, 'server'), path.join(root, 'server'), { recursive: true });
     fs.copyFileSync(path.join(sandbox, 'package.json'), path.join(root, 'package.json'));
     for (const shared of ['data', 'node_modules']) fs.symlinkSync(path.join(sandbox, shared), path.join(root, shared), 'junction');
-    return require(path.join(root, 'server/db/sqlite'));
+    return require(path.join(root, 'server/db/sqlite.mts'));
 };
-let sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+let sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
 const columns = table => sqlite.getDb().prepare('SELECT name FROM pragma_table_info(?)').all(table).map(c => c.name);
 const hasTable = name => !!sqlite.getDb().prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
 const backups = path.join(sandbox, 'data', 'backups');
 const copies = () => (fs.existsSync(backups) && fs.statSync(backups).isDirectory() ? fs.readdirSync(backups).filter(f => f.endsWith('.db')) : []);
 after(() => { sqlite.getDb().close(); fs.rmSync(sandbox, { recursive: true, force: true }); });
 
-const build = require(path.join(sandbox, 'server/version')).build;
+const build = require(path.join(sandbox, 'server/version.mts')).default.build;
 const recorded = () => sqlite.getDb().prepare(`SELECT value FROM meta WHERE key = 'schema_build'`).get().value;
 const history = () => sqlite.getDb().prepare('SELECT channel_name FROM channel_history').all().map(r => r.channel_name);
 /** Close it and open it as the next start does; `from`: as if that build had it last. */

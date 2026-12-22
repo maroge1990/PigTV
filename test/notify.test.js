@@ -2,23 +2,20 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // R11 (Plan B1, 0215): one webhook for provider down, recording failed and licence expiring.
 // The real settings route and services in a sandbox; the webhook is a local HTTP server.
 // On 0214 there was no webhook: services/notify.mts and the setting did not exist.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-notify-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('notify');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const auth = load('auth');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const auth = load('auth.mts');
+const sqlite = load('db/sqlite.mts');
 const notify = load('services/notify.mts');
 const routing = load('services/providerRouting.mts');
 
@@ -47,7 +44,7 @@ before(async () => {
     const viewer = await db.users.create({ username: 'viewer', role: 'viewer' });
     adminToken = auth.generateToken(admin); viewerToken = auth.generateToken(viewer);
     const app = express(); app.use(express.json());
-    app.use('/api/settings', load('routes/settings'));
+    app.use('/api/settings', load('routes/settings.mts').default);
     api = app.listen(0, '127.0.0.1'); await once(api, 'listening');
     apiBase = `http://127.0.0.1:${api.address().port}`;
     console.warn = (...a) => logs.push(a.join(' ')); console.log = (...a) => logs.push(a.join(' '));
@@ -59,7 +56,7 @@ after(async () => {
     hook.closeAllConnections(); await new Promise(r => hook.close(r));
     try { sqlite.getDb().close(); } catch { /* closed */ }
     try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeSandbox(sandbox);
 });
 
 test('the setting: admins save a valid http(s) address; viewers never see it', async () => {
@@ -115,5 +112,5 @@ test('a provider tripping its breaker sends "provider down"; recordings and lice
     const engine = fs.readFileSync(path.join(sandbox, 'server/services/recordingEngine.mts'), 'utf8');
     assert.match(engine.slice(engine.indexOf('function setScheduleStatus')), /status === 'failed'[\s\S]{0,120}\bnotify\.recordingFailed/);
     const accounts = fs.readFileSync(path.join(sandbox, 'server/services/providerAccounts.mts'), 'utf8');
-    assert.match(accounts.slice(accounts.indexOf('async function refreshAll')), /notify'\)\.licencesExpiring\(reminders\(/);
+    assert.match(accounts.slice(accounts.indexOf('async function refreshAll')), /notify\.mts'\)\.licencesExpiring\(reminders\(/);
 });

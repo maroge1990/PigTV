@@ -16,8 +16,8 @@ const sandbox = serverSandbox('logo-cache');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const sqlite = load('db/sqlite');
-const { registerLogo, keyForUrl } = load('services/logoCache');
+const sqlite = load('db/sqlite.mts');
+const { registerLogo, keyForUrl } = load('services/logoCache.mts');
 
 let server, base;
 let imageServer, imageBase, fetchCount;

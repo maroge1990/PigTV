@@ -10,7 +10,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('dblegacy');
 fs.mkdirSync(path.join(sandbox, 'data'), { recursive: true });
 
-const db = require(path.join(sandbox, 'server', 'db'));
+const db = require(path.join(sandbox, 'server', 'db.mts'));
 
 after(() => {
     removeSandbox(sandbox);

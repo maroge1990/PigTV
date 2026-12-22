@@ -2,14 +2,12 @@ const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const express=require('express');
-const sandbox=fs.mkdtempSync(path.join(os.tmpdir(),'pigtv-dashboard-api-'));
-fs.cpSync(path.join(__dirname,'../server'),path.join(sandbox,'server'),{recursive:true});
-fs.copyFileSync(path.join(__dirname,'../package.json'),path.join(sandbox,'package.json'));
-fs.symlinkSync(path.resolve(__dirname,'../node_modules'),path.join(sandbox,'node_modules'),'junction');
+const { serverSandbox } = require('./helpers/sandbox');
+const sandbox = serverSandbox('dashboard-api');
 const load=p=>require(path.join(sandbox,'server',p));
 process.env.JWT_SECRET='test-only-sports-dashboard-key-at-least-32-characters';
 process.env.PIGTV_DB_BACKUPS='0';
-const auth=load('auth'),db=load('db'),dashboard=load('services/sportsDashboard.mts');
+const auth=load('auth.mts'),db=load('db.mts'),dashboard=load('services/sportsDashboard.mts');
 let server,base,one,two,first,now;
 before(async()=>{
     first=await db.users.create({username:'first',role:'viewer'});
@@ -28,7 +26,7 @@ before(async()=>{
     const app=express();app.use(express.json());app.use('/api/sports',load('routes/sports.mts').default);
     server=await new Promise((resolve,reject)=>{const s=app.listen(0,'127.0.0.1',err=>err?reject(err):resolve(s));});base=`http://127.0.0.1:${server.address().port}`;
 });
-after(async()=>{dashboard.stop();load('services/sportsEvents.mts').shutdown();if(server?.listening) await new Promise(r=>server.close(r));load('db/sqlite').getDb().close();fs.rmSync(sandbox,{recursive:true,force:true});});
+after(async()=>{dashboard.stop();load('services/sportsEvents.mts').shutdown();if(server?.listening) await new Promise(r=>server.close(r));load('db/sqlite.mts').getDb().close();fs.rmSync(sandbox,{recursive:true,force:true});});
 async function request(url,token=one,body){const r=await fetch(base+url,{method:body?'PUT':'GET',headers:{...(token?{authorization:`Bearer ${token}`} : {}),'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});return {status:r.status,cache:r.headers.get('cache-control'),text:await r.text()};}
 
 test('preferences authenticate and are open while the collector runs; with PIGTV_SPORT_FIXTURES=0 no collector starts',async()=>{
@@ -55,7 +53,7 @@ test('two devices for one account share preferences; other accounts cannot read/
     const a=await request('/api/sports/preferences');assert.equal(a.status,200);assert.match(a.cache,/private.*no-store/);
     const revision=JSON.parse(a.text).revision;
     assert.equal((await request('/api/sports/preferences',one,{avoidSpoilers:true,revision})).status,200);
-    const paired=load('services/deviceAuth');
+    const paired=load('services/deviceAuth.mts');
     // A second valid bearer for this account uses the same server-backed preference row.
     const pairing=paired.startPairing({name:'Second TV',platform:'tvOS'});
     paired.approvePairing(pairing.code,first,{});

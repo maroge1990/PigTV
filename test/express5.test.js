@@ -6,7 +6,7 @@ const { spawn } = require('node:child_process');
 const helper = require('./helpers/server');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
-// 0137 (roadmap S4.3c): Express 5. The real server (server/index.js) in a sandbox, checked
+// 0137 (roadmap S4.3c): Express 5. The real server (server/index.mts) in a sandbox, checked
 // where Express 5 differs from 4 and the server was adjusted to keep answering as before:
 // the SPA fallback's wildcard ('*' is not valid Express 5 path syntax), a POST with no JSON
 // body (Express 5 leaves req.body undefined), and a port
@@ -17,7 +17,7 @@ const sandbox = serverSandbox('express5', { web: true });
 let child, base, port;
 
 function startServer(p) {
-    const proc = spawn(process.execPath, ['server/index.js'], { cwd: sandbox, env: { ...process.env, PORT: String(p), JWT_SECRET: 'test-only-signing-key-not-used-outside-fixtures-12345' } });
+    const proc = spawn(process.execPath, ['server/index.mts'], { cwd: sandbox, env: { ...process.env, PORT: String(p), JWT_SECRET: 'test-only-signing-key-not-used-outside-fixtures-12345' } });
     let out = '';
     proc.stdout.on('data', (d) => { out += d; });
     proc.stderr.on('data', (d) => { out += d; });

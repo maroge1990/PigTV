@@ -6,7 +6,7 @@
  *                "scheduled"`, on air before play included), each `source: "scoreboard"`. It ends at `horizon`, the
  *                collector's 72 hours (a /front card from it on, a next round, is not the near window's). The near window
  *                always wins: a far game with one of its ids is dropped.
- *   schedule     each followed team's ESPN season schedule (sportFrontBanners.scheduleOf: football every competition
+ *   schedule     each followed team's ESPN season schedule (sportTeamSchedule.scheduleOf: football every competition
  *                PigTV knows; between seasons, the next one's once ESPN lists it), by the follow's ESPN team id (C-U `teamIds`, else the league's stored roster), normalised
  *                as the collector normalises it (sportsScoresEspn.normalize), so a card's id is the scoreboard's. Only
  *                games still scheduled, from the horizon on, in a league the follow's sport follows (the near window
@@ -27,14 +27,15 @@ import * as sportIndividual from './sportIndividual.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
 import * as sportsFixturesEspn from './sportsFixturesEspn.mts';
 import * as sportFrontBanners from './sportFrontBanners.mts';
+import * as sportTeamSchedule from './sportTeamSchedule.mts';
 import * as sportCatalog from './sportCatalog.mts';
 import * as sportPageF1 from './sportPageF1.mts';
 import * as sportPagePrefs from './sportPagePrefs.mts';
 import * as sportFront from './sportFront.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
-import logoCache from './logoCache.js';
+import * as logoCache from './logoCache.mts';
 import type { Card, FollowMatch, FrontArgs, Prefs } from './sportFront.mts';
-import type { ScheduleAnswer } from './sportFrontBanners.mts';
+import type { ScheduleAnswer } from './sportTeamSchedule.mts';
 import type { Build, CacheEntry } from './sportPageCache.mts';
 
 type Raw = any; // an untrusted feed's JSON, checked where it is read
@@ -194,7 +195,7 @@ async function readCalendar(path: string, now: number, { waitMs = WAIT_MS }: { w
  */
 function scheduleGames(answer: ScheduleAnswer) {
     const espn = sportsScoresEspn;
-    const { leagueOfPath } = sportFrontBanners;
+    const { leagueOfPath } = sportTeamSchedule;
     const football = answer.path.startsWith('soccer/');
     const out: { g: ReturnType<typeof sportsScoresEspn.normalize>[number]; side: number; homeAway: (string | null)[]; timeValid: boolean }[] = [];
     for (const e of Array.isArray(answer.json?.events) ? answer.json.events.slice(0, 400) : []) {
@@ -215,7 +216,7 @@ function scheduleGames(answer: ScheduleAnswer) {
 
 /** Which (league, ESPN team id) pairs a followed team name is: its C-U `teamIds` in team leagues, else the stored roster's. */
 function teamsOf(s: Prefs['sports'][number], name: string, rosterId: UpcomingSources['rosterId']) {
-    const { teamLeague } = sportFrontBanners;
+    const { teamLeague } = sportTeamSchedule;
     const leagues = s.leagues.filter(teamLeague);
     const ids = (s.teamIds || []).filter(t => t && norm(t.name) === norm(name) && leagues.includes(t.league) && /^\d{1,12}$/.test(String(t.espnId ?? '')))
         .map(t => ({ league: t.league, teamId: String(t.espnId) }));
@@ -275,7 +276,7 @@ async function farItems(prefs: Prefs, { now, horizon, src }: { now: number; hori
         for (const name of s.teams) {
             const teams = teamsOf(s, name, src.rosterId);
             if (!teams.length) {
-                if (s.leagues.some(sportFrontBanners.teamLeague)) complete = false; // a team league, its team not known yet
+                if (s.leagues.some(sportTeamSchedule.teamLeague)) complete = false; // a team league, its team not known yet
                 continue;
             }
             for (const { league, teamId } of teams) {
@@ -341,7 +342,7 @@ function pageOf<T extends Cursor>(items: T[], { after = null, limit = DEFAULT_LI
 // ---- the answer -------------------------------------------------------------------------------------------------------
 
 function defaultSources({ userId, now, events, ended }: { userId: number; now: number; events: FrontArgs['events']; ended: FrontArgs['ended'] | null }): UpcomingSources {
-    const B = sportFrontBanners;
+    const B = sportTeamSchedule;
     return {
         follows: () => sportPagePrefs.follows(userId) as Prefs,
         front: (matches) => sportFront.front({ userId, events, ended, now, matches } as FrontArgs),

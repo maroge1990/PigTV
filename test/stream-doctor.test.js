@@ -118,7 +118,7 @@ test('captured samples land on the mounted volume, not the writable layer', () =
 test('a provider URL never reaches the output, even in an error', () => {
     // capture/probecost print the URL they are about to use; redact() is the server's
     // own, so a credentialed path cannot be echoed into a terminal or a pasted log.
-    const { redact } = require('../server/redact');
+    const { redact } = require('../server/redact.mts');
     const url = 'http://pro.speed8k.top/live/myuser/mypass/1239048.ts';
     const out = redact(url);
     assert.ok(!out.includes('myuser') && !out.includes('mypass'), out);

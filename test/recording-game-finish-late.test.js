@@ -1,14 +1,11 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #358 (Mark, 20 Nov): a schedule linked to a game ESPN follows stops when ESPN says the game is over, with no added
 // minutes, unless the request names a Finish late; a programme not linked to a game keeps the Settings padding.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-game-post-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('game-post');
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
@@ -17,9 +14,7 @@ const { initSchema } = load('db/recordingsDb.mts');
 initSchema();
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const inOneHour = Date.now() + 3600 * 1000;

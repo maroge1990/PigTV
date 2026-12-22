@@ -2,11 +2,11 @@ const { replaceExport } = require('./helpers/replaceExport'); // before any serv
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const { haveFfmpeg, makeFeeds } = require('./helpers/loopFeeds');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #324: a provider feed that loops the same clip with fresh timestamps is a feed failure. The real shared
 // ingest reads an HTTP provider that serves a clip looped by ffmpeg (fresh timestamps, the same payloads);
@@ -16,15 +16,12 @@ const { haveFfmpeg, makeFeeds } = require('./helpers/loopFeeds');
 // say why - by the provider's name, never its address. A reconnect's resend is never compared with what
 // came before it, and PIGTV_INGEST_LOOP_CHECK=0 turns the check off. Skips without ffmpeg (libx264).
 const skip = !haveFfmpeg && 'ffmpeg with libx264 is not installed here';
-const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-feed-loop-')));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('feed-loop');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
+const db = load('db.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const ingest = load('services/ingest.mts');
@@ -152,10 +149,8 @@ afterEach(async () => {
 after(() => {
     replaceExport(routing, 'plan', realPlan);
     provider?.closeAllConnections?.(); provider?.close();
-    try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    try { load('db/sqlite.mts').getDb().close(); } catch { /* closed */ }
+    removeSandbox(sandbox);
 });
 
 const settingsNow = async () => ({ ...(await db.settings.get()), ffmpegPath: FFMPEG });
@@ -411,7 +406,7 @@ test('a start that fails on a feed just found repeating is held against the chan
     routing.noteStartFailure(candB, 'fox-footy');
     assert.equal(routing._breakers.get(B.id)?.failures.length ?? 0, 1, 'any other start failure still counts');
     // The play route's two start paths and the relay's legs note start failures this way.
-    const route = fs.readFileSync(path.join(sandbox, 'server/routes/playback.mts'), 'utf8');
+    const route = fs.readFileSync(path.join(sandbox, 'server/services/playbackResolve.mts'), 'utf8');
     const relaySrc = fs.readFileSync(path.join(sandbox, 'server/services/streamRelay.mts'), 'utf8');
     assert.equal((route.match(/providerRouting\.noteStartFailure\(/g) || []).length, 2);
     assert.ok(!/providerRouting\.noteFailure\((candidate|first), routing\.primaryKey\)/.test(route));
@@ -421,8 +416,8 @@ test('a start that fails on a feed just found repeating is held against the chan
 // Opus #324: plan() falls back to the primary even when that provider is down or expired, and otherFeedFor took it.
 for (const [label, setUp, undo] of [
     ['down', () => routing._breakers.set(B.id, { state: 'down', until: Date.now() + 600000, cooldownMs: 600000, failures: [] }), () => routing._breakers.delete(B.id)],
-    ['expired', () => load('db/sqlite').getDb().prepare('INSERT OR REPLACE INTO provider_accounts (source_id, exp_date, ok) VALUES (?, ?, 1)').run(B.id, Date.now() - 86400000),
-        () => load('db/sqlite').getDb().prepare('DELETE FROM provider_accounts WHERE source_id = ?').run(B.id)]
+    ['expired', () => load('db/sqlite.mts').getDb().prepare('INSERT OR REPLACE INTO provider_accounts (source_id, exp_date, ok) VALUES (?, ?, 1)').run(B.id, Date.now() - 86400000),
+        () => load('db/sqlite.mts').getDb().prepare('DELETE FROM provider_accounts WHERE source_id = ?').run(B.id)]
 ]) test(`a provider that is ${label} is not somewhere to go, even when the plan lists it`, { skip }, async () => {
     gate = Promise.resolve();
     setUp();

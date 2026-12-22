@@ -3,11 +3,11 @@ const replaceExports = (mod, fakes) => { for (const [name, value] of Object.entr
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0174 (multi-provider P6): resolve with failover. A play that fails on the primary
 // for a provider reason goes to the primary's sibling "(Backup)" feed, then to each
@@ -19,16 +19,13 @@ const jwt = require('jsonwebtoken');
 //
 // The real route, strategy and session classes, in a sandboxed database; ffmpeg and
 // ffprobe are node scripts that behave per stream URL, as in start-failure.test.js.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-failover-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('failover');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
 const load = p => require(path.join(sandbox, 'server', p));
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const recordingEngine = load('services/recordingEngine.mts');
@@ -185,9 +182,7 @@ after(() => {
     Object.assign(console, realConsole);
     server?.closeAllConnections?.(); server?.close();
     try { sqlite.getDb().close(); } catch { /* already closed */ }
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+    removeSandbox(sandbox);
 });
 
 const noUrl = (text, label) => {
@@ -196,6 +191,23 @@ const noUrl = (text, label) => {
 };
 
 // ------------------------------------------------------------ failover on start --
+
+test('a channel whose name is an address is not named by it in the failover lines', async () => {
+    linkAll();
+    sqlite.getDb().prepare('DELETE FROM channel_links WHERE backup_source_id = ?').run(A.id);
+    routing.quarantine(A.id, 's109');
+    const name = sqlite.getDb().prepare("SELECT name FROM playlist_items WHERE source_id = ? AND item_id = 'pos_1'").get(A.id).name;
+    const rename = (to) => sqlite.getDb().prepare("UPDATE playlist_items SET name = ? WHERE source_id = ? AND item_id = 'pos_1'").run(to, A.id);
+    rename(url.A(101));
+    const from = logLines.length;
+    try {
+        behaviour.set(url.A(101), '502');
+        assert.equal((await play('pos_1')).status, 200);
+    } finally { rename(name); }
+    const lines = logLines.slice(from).filter(l => l.includes('[Playback] failover:'));
+    assert.equal(lines.length, 2, lines.join('\n'));
+    for (const l of lines) noUrl(l, 'log');
+});
 
 test('502 on the primary (ffmpeg): plays on the backup, provider.via "backup", failover true (C-J)', async () => {
     linkAll();

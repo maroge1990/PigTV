@@ -15,11 +15,11 @@ const MAP = {
     clean: true,
     tests: {
         'test/a.test.js': ['server/db.js', 'server/services/x.js', 'docs/CLIENT-CONTRACT.md'],
-        'test/b.test.js': ['server/db.js', 'public/js/app.js', 'server/version.js'],
+        'test/b.test.js': ['server/db.js', 'public/js/app.js', 'server/version.mts'],
         'test/c.test.js': ['public/js/', 'test/fixtures/clip.ts'],
     },
 };
-const EXISTS = new Set(['server/db.js', 'server/services/x.js', 'public/js/app.js', 'public/js/new.js', 'server/version.js',
+const EXISTS = new Set(['server/db.js', 'server/services/x.js', 'public/js/app.js', 'public/js/new.js', 'server/version.mts',
     'test/a.test.js', 'test/new.test.js', 'scripts/relay-rig.js', 'docs/PRODUCT.md', 'README.md', 'test/fixtures/clip.ts']);
 const opts = (extra = {}) => ({ allTests: ALL, exists: (f) => EXISTS.has(f), ...extra });
 
@@ -55,8 +55,8 @@ test('a map from a failed run, or from a dirty tree, is not trusted (Codex high)
 
 test('docs and a build-number-only version.js need no test, unless a test reads them', () => {
     assert.equal(plan(['docs/PRODUCT.md', 'README.md'], MAP, opts()).mode, 'none');
-    assert.equal(plan(['server/version.js'], MAP, opts({ buildOnly: true })).mode, 'none');
-    assert.deepEqual(plan(['server/version.js'], MAP, opts()).run, ['test/b.test.js'], 'any other change to it runs its readers');
+    assert.equal(plan(['server/version.mts'], MAP, opts({ buildOnly: true })).mode, 'none');
+    assert.deepEqual(plan(['server/version.mts'], MAP, opts()).run, ['test/b.test.js'], 'any other change to it runs its readers');
     assert.deepEqual(plan(['docs/CLIENT-CONTRACT.md'], MAP, opts()).run, ['test/a.test.js'], 'a doc a test reads runs that test');
 });
 
@@ -304,14 +304,14 @@ test('the build-number exemption is judged on the two files, through the selecto
     const mapFile = path.join(r.repo, '..', `${path.basename(r.repo)}-map.json`);
     try {
         const ver = (b, moved) => moved ? `const x = BUILD;\nconst BUILD = '${b}';\n` : `const BUILD = '${b}';\nconst x = BUILD;\n`;
-        fs.writeFileSync(path.join(r.repo, 'server', 'version.js'), ver('0001'));
-        fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), "require('../server/version.js');\n");
+        fs.writeFileSync(path.join(r.repo, 'server', 'version.mts'), ver('0001'));
+        fs.writeFileSync(path.join(r.repo, 'test', 'a.test.js'), "require('../server/version.mts');\n");
         r.git('add', '-A'); r.git('commit', '-qm', 'A');
         fs.writeFileSync(mapFile, JSON.stringify({ version: MAP_VERSION, passed: true, clean: true, commit: r.git('rev-parse', 'HEAD'),
-            tests: { 'test/a.test.js': ['server/version.js'] } }));
-        fs.writeFileSync(path.join(r.repo, 'server', 'version.js'), ver('0002'));
+            tests: { 'test/a.test.js': ['server/version.mts'] } }));
+        fs.writeFileSync(path.join(r.repo, 'server', 'version.mts'), ver('0002'));
         assert.match(r.impact('select', '--map', mapFile, '--worktree').stdout, /^mode: none/);
-        fs.writeFileSync(path.join(r.repo, 'server', 'version.js'), ver('0002', true));
+        fs.writeFileSync(path.join(r.repo, 'server', 'version.mts'), ver('0002', true));
         assert.match(r.impact('select', '--map', mapFile, '--worktree').stdout, /^mode: selected/);
         r.git('commit', '-qam', 'B (moved)');
         assert.match(r.impact('select', '--map', mapFile).stdout, /^mode: selected/);
@@ -382,6 +382,6 @@ test("1.6.1 B3: a client-visible or stylesheet change always runs contract-golde
     assert.deepEqual(plan(["public/js/app.js"], MAP, o).run, ["test/b.test.js", "test/c.test.js", "test/web-css-tokens.test.js"]);
     const css = plan(["public/css/main.css"], { ...MAP, tests: { ...MAP.tests, "test/c.test.js": ["public/css/main.css"] } }, o);
     assert.deepEqual(css.run, ["test/c.test.js", "test/web-css-tokens.test.js"]);
-    assert.equal(plan(["server/version.js"], MAP, { ...o, buildOnly: true }).mode, "none", "a build number alone still needs nothing");
+    assert.equal(plan(["server/version.mts"], MAP, { ...o, buildOnly: true }).mode, "none", "a build number alone still needs nothing");
     assert.equal(plan(["docs/PRODUCT.md"], MAP, o).mode, "none");
 });

@@ -14,7 +14,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 const cwd = process.cwd();
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
-const auth = load('auth');
+const auth = load('auth.mts');
 const router = load('routes/playback.mts').default;
 const playbackEvents = load('services/playbackEvents.mts');
 const startPhases = load('services/startPhases.mts');
@@ -23,7 +23,7 @@ let server, base, token;
 const logged = [];
 const realLog = console.log;
 before(async () => {
-    token = auth.generateToken(await load('db').users.create({ username: 'owner', role: 'admin' }));
+    token = auth.generateToken(await load('db.mts').users.create({ username: 'owner', role: 'admin' }));
     const app = express(); app.use(express.json()); app.use('/api/playback', router);
     server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;
@@ -33,7 +33,7 @@ after(() => {
     console.log = realLog;
     server?.closeAllConnections?.(); server?.close();
     process.chdir(cwd);
-    try { load('db/sqlite').getDb().close(); } catch { /* closed */ }
+    try { load('db/sqlite.mts').getDb().close(); } catch { /* closed */ }
     removeSandbox(sandbox);
 });
 const post = (body) => fetch(`${base}/api/playback/client-event`, { method: 'POST',

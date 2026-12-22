@@ -1,20 +1,17 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // A real database in a sandbox: the schedule resolution is the thing under test,
 // and it is a query.
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-recstable-'));
-fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
-fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+const sandbox = serverSandbox('recstable');
 process.chdir(sandbox);
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
 // resolveStreamUrl reads the source to decide Xtream vs M3U, so the sandbox needs
 // one, with id 2 (the rows below name it). M3U is the case that has positions to lose.
 {
-    const { sources } = require(path.join(sandbox, 'server/db'));
+    const { sources } = require(path.join(sandbox, 'server/db.mts'));
     sources.create({ name: 'Placeholder', type: 'm3u', url: 'http://provider.invalid/0.m3u' }); // id 1 (a write is synchronous)
     sources.create({ name: 'Test M3U', type: 'm3u', url: 'http://provider.invalid/list.m3u' }); // id 2
     sources.delete(1);
@@ -22,9 +19,7 @@ const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
 const recordingsDb = require(path.join(sandbox, 'server/db/recordingsDb.mts'));
 
 after(() => {
-    process.chdir(os.tmpdir());
-    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* junction already gone */ }
-    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* leave it to the OS temp cleaner */ }
+    removeSandbox(sandbox);
 });
 
 const URL_505 = 'http://pro.speed8k.top/live/u/p/441360.ts';

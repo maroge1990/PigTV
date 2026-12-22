@@ -1,5 +1,5 @@
 // A copy of the server in a folder of its own, so that what a test's server writes (data/, transcode-cache/) stays out of
-// the repo: server/ finds its data beside itself (server/appRoot.js).
+// the repo: server/ finds its data beside itself (server/appRoot.mts).
 'use strict';
 
 const fs = require('node:fs');
@@ -10,7 +10,7 @@ const REPO = path.resolve(__dirname, '../..');
 
 /**
  * A new temporary folder `pigtv-<name>-XXXXXX` holding server/, package.json and node_modules (a link), and the web app too
- * with `{ web: true }`. Returns its path. Load modules from it, `require(path.join(sandbox, 'server/db'))`, never from the repo.
+ * with `{ web: true }`. Returns its path. Load modules from it, `require(path.join(sandbox, 'server/db.mts'))`, never from the repo.
  */
 function serverSandbox(name, { web = false } = {}) {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `pigtv-${name}-`)));

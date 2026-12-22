@@ -11,9 +11,9 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // exactly as sent.
 const sandbox = serverSandbox('pairing-name');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
-const db = require(path.join(sandbox, 'server/db'));
-const sqlite = require(path.join(sandbox, 'server/db/sqlite'));
-const devices = require(path.join(sandbox, 'server/services/deviceAuth'));
+const db = require(path.join(sandbox, 'server/db.mts'));
+const sqlite = require(path.join(sandbox, 'server/db/sqlite.mts'));
+const devices = require(path.join(sandbox, 'server/services/deviceAuth.mts'));
 
 let server, base, owner;
 
@@ -21,7 +21,7 @@ before(async () => {
     owner = await db.users.create({ username: 'owner', role: 'admin' });
     const app = express();
     app.use(express.json());
-    app.use('/api/devices', require(path.join(sandbox, 'server/routes/devices')));
+    app.use('/api/devices', require(path.join(sandbox, 'server/routes/devices.mts')).default);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${server.address().port}`;

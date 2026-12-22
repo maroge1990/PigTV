@@ -13,8 +13,8 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('sync-schedule');
 const load = p => require(path.join(sandbox, 'server', p));
 process.env.PIGTV_DB_BACKUPS = '0';
-const db = load('db');
-const sqlite = load('db/sqlite');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 
 const fmt = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
@@ -109,6 +109,18 @@ test('a guide reaching less than 36 h ahead is raised once by webhook and shows 
     await sync.checkGuide();
     await sleep(100);
     assert.equal(state.hooks.length, 1, 'the webhook itself dedupes the same key for an hour');
+    // Past that hour: still nothing more in the same episode, and a new shortage does alert.
+    const notify = load('services/notify.mts');
+    notify._reset();
+    await sync.checkGuide();
+    await sleep(100);
+    assert.equal(state.hooks.length, 1, 'once per episode, however long it lasts');
+    for (const hours of [96, 10]) {
+        state.guideHours = hours;
+        await sync.syncSource(source.id, { acceptSmaller: true });
+        await sync.checkGuide();
+    }
+    await until(() => state.hooks.length === 2, 'the alert of the next shortage');
 });
 
 // #61 (0368): Settings' "Last full sync" read "Just now" after every restart, because the start-up check set the time
