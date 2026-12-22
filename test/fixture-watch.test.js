@@ -172,3 +172,12 @@ test('a league never answered: not counted as read, and the notice says its game
     dashboard.store().putCoverage('NBA', { from: T0, to: T0 + 72 * H, at: T0, listed: [], teams: [] });
     assert.deepEqual([read(), read(T0 + 80 * H)], [true, false], 'for the days it answered, no others');
 });
+
+test('the second lists\' own record cannot be read: the outage is told all the same (#532, independent review)', async () => {
+    rule('NBA');
+    await pass(0, 12, () => ({ NBA: T0 }));
+    load('services/fixtureBackup.mts').covered(['NBA'], T0);
+    sqlite.getDb().exec('DROP TABLE sport_backup_reads');
+    await pass(12.5, 24, () => ({ NBA: T0 }));
+    assert.deepEqual(events(), ['fixtures-stale']);
+});

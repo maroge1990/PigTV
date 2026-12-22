@@ -31,6 +31,8 @@ const WAS_MS = 15 * 60e3;
 export interface OfficialGame extends GameMeta { state: string; startKnown: boolean; was: number[] }
 /** What one answer says of a game. `asked`: its request's number; `settled` undefined: it cannot tell (the row's own holds while the start does; another start is not settled). */
 export interface Fact { id: string; league: string; asked: number; start?: number; settled?: boolean | undefined; state?: string | undefined; data?: string }
+/** Games and the starts to suppose for them. */
+export type Moves = [id: string, start: number][];
 /** What changed, among the games near enough: `on`: a new game, or one on again, or with another start, or sides; `off`: one is off now; `appeared`: ids not known before, however far ahead. */
 export interface News { on: boolean; off: boolean; appeared: string[] }
 interface Row {
@@ -208,11 +210,14 @@ function game(id: string | null | undefined): OfficialGame | null {
 /**
  * The games of a league with a settled start from `from` to `to`, and those of `ids` wherever they are now: by plain reads,
  * for the event list's build, which has a read-only connection (sportsFixtures.snapshot). None before the table is there.
+ * `moves`: games as they would be at other starts, nothing stored (#532).
  */
-function settledGames(db: Db, league: string, from: number, to: number, ids: string): OfficialGame[] {
+function settledGames(db: Db, league: string, from: number, to: number, ids: string, moves: Moves = []): OfficialGame[] {
+    const at = new Map(moves);
     try {
-        return db.prepare<unknown[], Row>(`SELECT * FROM sport_games WHERE league = ? AND settled = 1 AND data IS NOT NULL
-            AND ((start BETWEEN ? AND ? AND state NOT IN ('postponed', 'cancelled')) OR id IN (SELECT value FROM json_each(?)))`).all(league, from, to, ids).map(gameOf);
+        return db.prepare<unknown[], Row>(`SELECT * FROM sport_games WHERE league = ? AND data IS NOT NULL AND ((settled = 1
+            AND ((start BETWEEN ? AND ? AND state NOT IN ('postponed', 'cancelled')) OR id IN (SELECT value FROM json_each(?)))) OR id IN (SELECT value FROM json_each(?)))`)
+            .all(league, from, to, ids, JSON.stringify([...at.keys()])).map(gameOf).map(g => (at.has(g.id) ? { ...g, start: at.get(g.id)!, startKnown: true } : g));
     } catch { return []; }
 }
 

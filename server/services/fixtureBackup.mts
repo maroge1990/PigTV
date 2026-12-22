@@ -8,7 +8,8 @@
  * read once a day while ESPN answers too, and each game is paired with ESPN's then, not guessed in an outage.
  *
  * A wrong time would lose the game (its real listing would count as another day's), so a change is followed only once
- * the guide lists both sides at the new time and no longer at the old one. Nothing could be recorded before that anyway.
+ * the guide, read as the recorder reads it, lists both sides at the new time and has nothing the recorder would take for
+ * the game nearer the old one. Nothing could be recorded at the new time before that anyway.
  *
  * Not here: cricket (cricket.com.au does not allow it; seasonTours.mts stores the tours months ahead instead), F1 (a
  * session has no two sides to confirm it by), and everything with no free list.
@@ -20,6 +21,7 @@ import * as officialGames from './officialGames.mts';
 import { personKey } from './textFold.mts';
 import { fetchFeed } from './sportFetch.mts';
 import type { Raw } from './sportFetch.mts';
+import type { GuideEvent } from './sportsDashboard.mts';
 
 const lazyRequire = createRequire(import.meta.url); // the guide and the join load this one's callers
 
@@ -31,9 +33,13 @@ const READ_EVERY_MS = DAY, READ_EVERY_SILENT_MS = 6 * H, RETRY_MS = H;
 const SAME_MS = 5 * MIN;
 /** A game the lists date differently is still one this close, when it is the only one of its sides; and a move is no longer than this. */
 const PAIR_MS = 4 * DAY, MOVE_MS = 10 * DAY;
+/** The recorder and the event list look this far ahead: a time beyond it is nothing the guide can confirm yet. */
+const AHEAD_MS = 8 * DAY;
 /** As the strict join (sportsDashboard): a listing of the game starts this near it. */
 const LISTED_MS = 90 * MIN;
-const KEEP_MS = 8 * DAY;
+const KEEP_MS = 8 * DAY, UNREAD_KEEP_MS = 30 * DAY;
+/** More than a season of any of these, and further ahead: not a list to work through. */
+const MOST_GAMES = 3000, FAR_MS = 400 * DAY;
 /** MLB's terms allow individual, non-bulk use: only the days a rule can record are read. */
 const MLB_DAYS = 10;
 
@@ -46,20 +52,22 @@ const usDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' })
 interface Listed { key: string; home: string; away: string; start: number; settled: boolean }
 interface Row extends Omit<Listed, 'settled'> { league: string; settled: number; seen_asked: number; agreed: number | null; espn_id: string | null; read_at: number }
 type Get = (url: string) => Promise<Raw | null>;
-interface GuideListing { id: string; league: string; title: string; start: number; end: number }
-export interface Seams { get?: Get; guide?: (leagues: string[], now: number) => Promise<GuideListing[]> }
+
+/** The guide's sport events; with `moves`, as they would read with those games at those starts. */
+type Guide = (leagues: string[], now: number, moves?: officialGames.Moves) => Promise<GuideEvent[]>;
+export interface Seams { get?: Get; guide?: Guide }
 
 const HEADERS = { 'user-agent': 'PigTV (self-hosted; fixtures)' };
 const getJson: Get = async (url) => { const r = await fetchFeed(url, { headers: HEADERS }); return r.ok ? r.json : null; };
-const guideNow = async (leagues: string[], now: number): Promise<GuideListing[]> =>
-    (await (lazyRequire('./sportsEvents.mts') as typeof import('./sportsEvents.mts')).dvrEvents({ reach: true, now, leagues })).events as unknown as GuideListing[];
+const guideNow: Guide = async (leagues, now, moves) =>
+    (await (lazyRequire('./sportsEvents.mts') as typeof import('./sportsEvents.mts')).dvrEvents({ reach: true, now, leagues, ...(moves ? { moves } : {}) })).events as unknown as GuideEvent[];
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, 120) : '');
 /** A list's row, or none when it lacks an id, a time or a side. */
 function listed(id: unknown, home: unknown, away: unknown, when: unknown, settled = true): Listed[] {
     const [h, a] = [text(home), text(away)], start = typeof when === 'string' ? Date.parse(when) : NaN;
     // (the sides are part of the key: a list renumbered then gives other games, not these at other times)
-    return (typeof id === 'number' || (typeof id === 'string' && id)) && h && a && Number.isFinite(start) ? [{ key: `${id}|${personKey(h)}|${personKey(a)}`, home: h, away: a, start, settled }] : [];
+    return (typeof id === 'number' || (typeof id === 'string' && id && id.length <= 40)) && h && a && Number.isFinite(start) ? [{ key: `${id}|${personKey(h)}|${personKey(a)}`, home: h, away: a, start, settled }] : [];
 }
 
 /** fixturedownload.com: a whole season, named by the year it starts in. It marks no unset time; the guide is what confirms one. */
@@ -83,6 +91,7 @@ async function mlb(get: Get, now: number): Promise<Listed[] | null> {
     const day = (n: number) => new Date(now + n * DAY).toISOString().slice(0, 10);
     const dates = (await get(`https://statsapi.mlb.com/api/v1/schedule?sportId=1&startDate=${day(-1)}&endDate=${day(MLB_DAYS)}`))?.dates;
     return Array.isArray(dates) ? dates.flatMap((d: Raw) => (Array.isArray(d?.games) ? d.games : []))
+        .filter((g: Raw) => !/postponed|cancel/i.test(String(g?.status?.detailedState))) // (one put off is listed on its old day too)
         .flatMap((g: Raw) => listed(g?.gamePk, g?.teams?.home?.team?.name, g?.teams?.away?.team?.name, g?.gameDate, g?.status?.startTimeTBD !== true)) : null;
 }
 const SOURCES: Record<string, (get: Get, now: number) => Promise<Listed[] | null>> = {
@@ -114,15 +123,25 @@ function getDb(): Db {
 
 const same = (a: number, b: number): boolean => Math.abs(a - b) < SAME_MS;
 
-/** Is `game` one of these two sides, either way round: by a name ESPN gives them, or by TEAM_IDS? */
-function isOf(game: officialGames.OfficialGame, row: Pick<Row, 'home' | 'away' | 'league'>): boolean {
-    const [one, two] = game.competitors;
-    if (game.competitors.length !== 2 || !one || !two) return false; // (a race, a tournament)
-    const is = (c: typeof one, name: string): boolean => {
-        const key = personKey(name), id = SOCCER.has(row.league) ? TEAM_IDS[key] : undefined;
-        return (id !== undefined && String(c.id) === id) || [c.name, ...(c.aliases || [])].some(n => typeof n === 'string' && personKey(n) === key);
+/** A league's stored games by the names ESPN gives their sides, and by their ids (`#393`). */
+function bySide(held: officialGames.Held[]): Map<string, Map<officialGames.Held, number>> {
+    const out = new Map<string, Map<officialGames.Held, number>>();
+    for (const h of held) if (h.game.competitors.length === 2) h.game.competitors.forEach((c, i) => { // (not a race or a tournament)
+        for (const key of new Set([`#${c.id}`, ...[c.name, ...(c.aliases || [])].filter(n => typeof n === 'string').map(personKey)])) {
+            const games = out.get(key) || out.set(key, new Map()).get(key)!;
+            games.set(h, (games.get(h) ?? 0) | (i + 1)); // which side: 1, 2, or a name both have
+        }
+    });
+    return out;
+}
+/** The games of a row's two sides, either way round. */
+function gamesOf(sides: Map<string, Map<officialGames.Held, number>>, row: Row): officialGames.Held[] {
+    const of = (name: string): Map<officialGames.Held, number> => {
+        const key = personKey(name), id = SOCCER.has(row.league) ? TEAM_IDS[key] : undefined, named = sides.get(key), known = id === undefined ? undefined : sides.get(`#${id}`);
+        return named && known ? new Map([...named, ...known]) : named || known || new Map();
     };
-    return (is(one, row.home) && is(two, row.away)) || (is(one, row.away) && is(two, row.home));
+    const home = of(row.home), away = of(row.away);
+    return [...home].filter(([h, side]) => ((away.get(h) ?? 0) | side) === 3 && away.has(h)).map(([h]) => h);
 }
 
 /**
@@ -139,20 +158,23 @@ function pair(db: Db, league: string, now: number): void {
         // one the list no longer has (renumbered) gives its game up to the one that took its place; MLB's leaves by age alone
         if (r.espn_id && (r.read_at === latest || league === 'MLB')) taken.add(r.espn_id); else if (r.read_at === latest) open.push(r); else r.espn_id = null;
     }
-    const fits = open.map(row => ({ row, games: held.filter(h => !taken.has(h.game.id) && Math.abs(h.game.start - row.start) <= PAIR_MS && isOf(h.game, row)) }));
+    const sides = bySide(held), fits = open.map(row => ({ row, games: gamesOf(sides, row).filter(h => !taken.has(h.game.id) && Math.abs(h.game.start - row.start) <= PAIR_MS) }));
+    const rivals = new Map<officialGames.Held, Row[]>(); // each game's rows
+    for (const { row, games } of fits) for (const h of games) (rivals.get(h) || rivals.set(h, []).get(h)!).push(row);
+    const alone = (row: Row, h: officialGames.Held, is: (start: number) => boolean = () => true): boolean => !rivals.get(h)!.some(o => o !== row && !o.espn_id && is(o.start));
     const take = (row: Row, id: string): void => { row.espn_id = id; taken.add(id); };
     const matching = (is: (a: number, b: number) => boolean): void => {
         for (const { row, games } of fits) {
             if (row.espn_id) continue;
             const at = games.filter(h => !taken.has(h.game.id) && is(h.game.start, row.start));
-            if (at.length === 1 && !fits.some(o => o.row !== row && !o.row.espn_id && o.games.includes(at[0]!) && is(at[0]!.game.start, o.row.start))) take(row, at[0]!.game.id);
+            if (at.length === 1 && alone(row, at[0]!, start => is(at[0]!.game.start, start))) take(row, at[0]!.game.id);
         }
     };
     matching(same);
     if (league === 'MLB') matching((a, b) => usDay.format(a) === usDay.format(b));
     for (const { row, games } of fits) {
         const left = row.espn_id ? [] : games.filter(h => !taken.has(h.game.id));
-        if (left.length === 1 && !fits.some(o => o.row !== row && !o.row.espn_id && o.games.includes(left[0]!))) take(row, left[0]!.game.id);
+        if (left.length === 1 && alone(row, left[0]!)) take(row, left[0]!.game.id);
     }
     const put = db.prepare('UPDATE sport_backup_games SET espn_id = ?, agreed = ? WHERE league = ? AND key = ?');
     for (const r of rows) {
@@ -166,19 +188,21 @@ function keep(db: Db, league: string, games: Listed[], asked: number, now: numbe
     db.transaction(() => {
         const put = db.prepare(`INSERT INTO sport_backup_games (league, key, home, away, start, settled, seen_asked, read_at) VALUES (@league, @key, @home, @away, @start, @settled, @asked, @now)
             ON CONFLICT(league, key) DO UPDATE SET read_at = @now, seen_asked = CASE WHEN start = @start AND settled = @settled THEN seen_asked ELSE @asked END, start = @start, settled = @settled`);
-        for (const g of games) if (g.start > now - DAY) put.run({ ...g, league, settled: Number(g.settled), asked, now });
-        db.prepare('DELETE FROM sport_backup_games WHERE start < ?').run(now - KEEP_MS);
+        for (const g of games) if (g.start > now - DAY && g.start < now + FAR_MS) put.run({ ...g, league, settled: Number(g.settled), asked, now });
+        db.prepare('DELETE FROM sport_backup_games WHERE start < ? OR read_at < ?').run(now - KEEP_MS, now - UNREAD_KEEP_MS);
         pair(db, league, now);
     })();
 }
 
 /** The paired games of `leagues` whose list has moved them since ESPN last spoke of them. */
-function movedIn(db: Db, leagues: string[], now: number): { row: Row; held: officialGames.Held }[] {
+interface Moved { row: Row; held: officialGames.Held }
+function movedIn(db: Db, leagues: string[], now: number): Moved[] {
     return leagues.flatMap(league => {
         const byId = new Map(officialGames.held(db, league).map(h => [h.game.id, h]));
         const at = db.prepare<[string, number], { n: number }>('SELECT COUNT(*) AS n FROM sport_backup_games WHERE league = ? AND start = ?');
         const isSet = (row: Row): boolean => MARKS_UNSET.has(league) || at.get(league, row.start)!.n < STAND_IN_GAMES;
         return db.prepare<[string, number], Row>('SELECT * FROM sport_backup_games WHERE league = ? AND settled = 1 AND espn_id IS NOT NULL AND start > ?').all(league, now)
+            .filter(row => row.start < now + AHEAD_MS)
             .flatMap(row => { const held = byId.get(row.espn_id!); return held ? [{ row, held }] : []; })
             .filter(({ row, held: { game, asked, seenAt } }) => row.seen_asked > asked && now - seenAt >= SILENT_MS
                 && (game.state === 'scheduled' || game.state === 'unknown') && game.start > now && Math.abs(row.start - game.start) <= MOVE_MS
@@ -186,14 +210,33 @@ function movedIn(db: Db, leagues: string[], now: number): { row: Row; held: offi
     });
 }
 
-/** Does the guide list both sides at the new time, and nowhere nearer the old one? */
-function guideAgrees(game: officialGames.OfficialGame, start: number, listings: GuideListing[]): boolean {
+/** What a listing gives the recorder: each channel's own times, not only the event's (overlapping ones are one event). */
+const airings = (e: GuideEvent): { start: number; end: number }[] => (e.channels?.length ? e.channels : [e]).map(c => ({ start: c.start ?? e.start, end: c.end ?? e.end }));
+
+/**
+ * Those of `moved` the guide confirms, asked as the recorder asks (fixtureListings), twice:
+ * - as things stand: nothing it takes for the game is nearer the old time than the new;
+ * - as it would be with the games moved (a listing far from ESPN's start is a replay until then): the game has a listing
+ *   that names both sides, near the new time.
+ */
+async function confirmed(moved: Moved[], now: number, guide: Guide): Promise<Moved[]> {
+    const { listingsOf } = lazyRequire('./fixtureListings.mts') as typeof import('./fixtureListings.mts');
     const join = lazyRequire('./sportsDashboard.mts') as typeof import('./sportsDashboard.mts');
-    const at = (when: number) => { const ready = join.prepareGame({ ...game, start: when }); return (e: GuideListing) => Math.abs(e.start - when) <= LISTED_MS && e.end > when && join.sameGame(ready, join.prepareEvent(join.withoutDay(e))); };
-    const [isNew, isOld] = [at(start), at(game.start)], near = (e: GuideListing) => Math.abs(e.start - start) < Math.abs(e.start - game.start);
-    const own = listings.filter(e => e.league === game.league);
-    if (same(start, game.start)) return own.some(isNew);
-    return own.some(e => isNew(e) && near(e)) && !own.some(e => isOld(e) && !near(e));
+    const names = (game: officialGames.OfficialGame, e: GuideEvent): boolean => join.sameGame(join.prepareGame({ ...game, start: e.start }), join.prepareEvent(join.withoutDay(e)));
+    const newer = ({ row, held: { game } }: Moved, a: { start: number }): boolean => Math.abs(a.start - row.start) < Math.abs(a.start - game.start);
+    const inPlace = ({ row, held: { game } }: Moved): boolean => same(row.start, game.start);
+
+    const leagues = [...new Set(moved.map(m => m.row.league))], ids = new Set(moved.map(m => m.held.game.id));
+    const others = officialGames.games(now, AHEAD_MS).filter(g => leagues.includes(g.league) && !ids.has(g.id));
+    const today = await guide(leagues, now), asIs = await listingsOf([...others, ...moved.map(m => m.held.game)], today);
+    const left = moved.filter(m => inPlace(m) || ![...asIs.joined.get(m.held.game.id)!, ...[...asIs.loose].filter(e => names(m.held.game, e))].some(e => airings(e).some(a => !newer(m, a))));
+    if (!left.length) return [];
+
+    const after = left.map(({ row, held: { game } }) => ({ ...game, start: row.start, startKnown: true, was: game.startKnown ? [...game.was, game.start] : game.was }));
+    const then = await guide(leagues, now, left.map(m => [m.held.game.id, m.row.start]));
+    const moves = await listingsOf([...others, ...moved.filter(m => !left.includes(m)).map(m => m.held.game), ...after], then);
+    return left.filter(m => moves.joined.get(m.held.game.id)!.some(e => names(m.held.game, e)
+        && airings(e).some(a => Math.abs(a.start - m.row.start) <= LISTED_MS && a.end > m.row.start && (inPlace(m) || newer(m, a)))));
 }
 
 /**
@@ -215,15 +258,13 @@ async function look(wanted: string[], silent: Set<string>, recorded: () => Set<s
         const asked = officialGames.nextRead(db); // before the request, as ESPN's own readers do
         let games: Listed[] | null = null;
         try { games = await SOURCES[league]!(get, now); } catch { /* not the shape it had */ }
-        const good = Boolean(games?.length);
+        let good = Boolean(games?.length) && games!.length <= MOST_GAMES;
+        if (good) try { keep(db, league, games!, asked, now); } catch (err) { good = false; console.warn(`[Sports] ${league}: the second fixture list was not kept:`, (err as Error).message); }
         db.prepare('INSERT INTO sport_backup_reads (league, tried_at, read_at) VALUES (@league, @now, @read) ON CONFLICT(league) DO UPDATE SET tried_at = @now, read_at = COALESCE(@read, read_at)').run({ league, now, read: good ? now : null });
-        if (good) keep(db, league, games!, asked, now);
     }
     const away = known.filter(league => silent.has(league)), moved = movedIn(db, away, now);
     if (!moved.length) return;
-    const listings = await guide([...new Set(moved.map(m => m.row.league))], now);
-    for (const { row, held } of moved) {
-        if (!guideAgrees(held.game, row.start, listings)) continue;
+    for (const { row, held } of await confirmed(moved, now, guide)) {
         const news = officialGames.correct(db, { id: held.game.id, asked: held.asked, start: row.start }, now); // (null: ESPN has answered since)
         if (!news) continue;
         db.prepare('UPDATE sport_backup_games SET agreed = ? WHERE league = ? AND key = ?').run(row.start, row.league, row.key);

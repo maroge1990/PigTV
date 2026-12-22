@@ -15,10 +15,10 @@ const dashboard = load('services/sportsDashboard.mts'), watch = load('services/f
 load('db/recordingsDb.mts').initSchema();
 
 const MIN = 60e3, H = 3600e3, DAY = 24 * H, NOW = Math.floor(Date.now() / H) * H;
-const log = console.log;
+const log = console.log, warn = console.warn;
 let source, guide = [];
 before(async () => {
-    console.log = () => {};
+    console.log = console.warn = () => {};
     dashboard.store();
     source = await db.sources.create({ type: 'm3u', name: 'Provider', url: 'http://provider.invalid/list.m3u' });
     sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, stream_url)
@@ -31,7 +31,7 @@ beforeEach(() => {
     official.getDb();
     for (const { name } of sqlite.getDb().prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sport_games', 'sport_backup_games', 'sport_backup_reads', 'sport_fixture_reads')").all()) sqlite.getDb().prepare(`DELETE FROM ${name}`).run();
 });
-after(() => { console.log = log; try { sqlite.getDb().close(); } catch { /* closed */ } removeSandbox(sandbox); });
+after(() => { console.log = log; console.warn = warn; try { sqlite.getDb().close(); } catch { /* closed */ } removeSandbox(sandbox); });
 
 const iso = t => new Date(t).toISOString();
 const NAMES = { 'Collingwood Magpies': 5, 'Carlton Blues': 3, 'Boston Celtics': 2, 'Utah Jazz': 26, 'Nottingham Forest': 393, Arsenal: 359 };
@@ -217,6 +217,38 @@ test('MLB: a series with no times at ESPN is paired by the day in the United Sta
     sqlite.getDb().exec('DELETE FROM sport_backup_games; DELETE FROM sport_backup_reads');
     await look(0, { mlb: mlb([1, midnight + 13 * H], [2, midnight + 18 * H]) }, { leagues: ['MLB'] });
     assert.deepEqual(pairs(), [null, null]);
+});
+
+// The independent review of cf62a880
+test('MLB lists a game put off twice, on its old day and its new: only the new counts', async () => {
+    const old = NOW + 5 * DAY, sides = { home: { team: { name: 'Boston Celtics' } }, away: { team: { name: 'Utah Jazz' } } };
+    const g = (when, detailedState) => ({ games: [{ gamePk: 5, gameDate: iso(when), status: { startTimeTBD: false, detailedState }, teams: sides }] });
+    espn(1, 'MLB', old, 'Boston Celtics', 'Utah Jazz');
+    await look(0, { mlb: { dates: [g(old, 'Scheduled')] } }, { leagues: ['MLB'] });
+    await look(25, { mlb: { dates: [g(old - DAY, 'Scheduled'), g(old, 'Postponed')] } }, { leagues: ['MLB'], silent: ['MLB'], listed: [listing(old - DAY, 'MLB')] });
+    assert.equal(start(1), old - DAY);
+});
+
+test('a list that cannot be kept, or is far too long, is asked again in an hour and does not stop the others', async () => {
+    const at = NOW + 5 * DAY, kept = () => sqlite.getDb().prepare('SELECT league FROM sport_backup_games GROUP BY league').all().map(r => r.league), both = { leagues: ['NFL', 'NBA'] };
+    await look(0, {}, both);
+    sqlite.getDb().exec("CREATE TRIGGER no_nfl BEFORE INSERT ON sport_backup_games WHEN NEW.league = 'NFL' BEGIN SELECT RAISE(ABORT, 'no'); END");
+    try {
+        assert.equal((await look(1, { nfl: [nba(1, at)], nba: [nba(1, at)] }, both)).length, 2);
+        assert.deepEqual(kept(), ['NBA']);
+    } finally { sqlite.getDb().exec('DROP TRIGGER no_nfl'); }
+    assert.equal((await look(2, { nfl: Array.from({ length: 3001 }, (_, i) => nba(i, at)) }, both)).length, 1);
+    assert.deepEqual(kept(), ['NBA']);
+    assert.equal((await look(3, { nfl: [nba(1, at)] }, both)).length, 1);
+    assert.deepEqual(kept(), ['NBA', 'NFL']);
+});
+
+test('nothing with an endless id or a date years off is kept, and what a list dropped a month ago goes', async () => {
+    const at = NOW + 60 * DAY, left = () => sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM sport_backup_games').get().n;
+    await look(0, { nba: [{ ...nba(1, at), MatchNumber: 'x'.repeat(41) }, nba(2, Date.UTC(9999, 0, 1)), nba(3, at)] });
+    assert.equal(left(), 1);
+    await look(31 * 24, { nba: [nba(4, at)] });
+    assert.equal(left(), 1);
 });
 
 test('a club the list calls by its short name is ESPN\'s', async () => {

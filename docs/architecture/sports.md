@@ -332,7 +332,9 @@ a day while a rule records from it, every six hours in an outage. It only moves 
 cancels or renames one.
 - A list can lag behind ESPN by days, so only a change it makes after ESPN's last word on the game counts, and only if both had
   the game alike before. Each is paired with ESPN's game while ESPN still answers; a pair in doubt is left alone.
-- A wrong time would drop the game's real listing, so the guide must show both sides at the new time and not at the old.
+- A wrong time would drop the game's real listing, so the guide is asked with the recorder's own join, twice: as it stands,
+  nothing taken for the game may be nearer the old time; built as if the game were moved (`dvrEvents({ moves })`, not kept: a
+  listing far from ESPN's start is a replay until then), a listing naming both sides must be at the new one.
 - `officialGames.correct` keeps the row's request number, so whatever ESPN says next wins.
 - Left out: cricket (cricket.com.au's terms bar it; the months above cover it), F1 (no two sides to confirm by), FA Cup (no free list).
 

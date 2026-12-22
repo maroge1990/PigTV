@@ -28,13 +28,13 @@ import type { WorkerRequest } from './sportsEvents.mts';
 
 const PART = 250; // channels or events per message: a few ms to receive
 
-parentPort!.on('message', ({ id, from, follow }: WorkerRequest) => {
+parentPort!.on('message', ({ id, from, follow, moves }: WorkerRequest) => {
     try {
         sportCategories.reset();
         epgMapping.reset();
         channelHealth.reset();
         const t0 = process.hrtime.bigint();
-        const built = sportsEvents.buildEvents({ from, follow });
+        const built = sportsEvents.buildEvents({ from, follow, moves });
         const buildMs = Number(process.hrtime.bigint() - t0) / 1e6;
         // the channels once each (events share them), then the events
         const channels = new Map();

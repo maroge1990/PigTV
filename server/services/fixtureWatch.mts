@@ -83,7 +83,8 @@ async function check(now: number, send: Send = lazyRequire('./notify.mts').send)
     if (!critical && !due(late, WARN_AFTER_MS)) return;
     const hours = Math.round((now - Math.min(...late.map(r => r.read_at))) / HOUR);
     const leagues = late.map(r => r.league);
-    const second = fixtureBackup.covered(leagues, now);
+    let second: string[] = [];
+    try { second = fixtureBackup.covered(leagues, now); } catch { /* only a sentence of the notice */ }
     const res = await send('fixtures-stale', { key: critical ? 'fixtures-critical' : 'fixtures-stale', now, title: `${critical ? 'CRITICAL: ' : ''}PigTV: sport fixtures can't be read`,
         message: `${critical ? 'Critical: ' : ''}PigTV has not been able to read the official fixtures for ${names(leagues)} for ${hours} hours. `
             + (late.every(r => !r.answered) ? 'They have never been read, so recording rules record none of their games until they are.'
