@@ -230,6 +230,10 @@ function run(op: string, file: string, extra: Extra = {}): unknown {
             // #141: null when nothing is there; any other error is the caller's to see.
             try { return identityOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
         }
+        // #514: which file system it is on; null when nothing is there. Two bind mounts of one disk give the same answer.
+        case 'device': {
+            try { return String(fs.statSync(file, { bigint: true }).dev); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }
+        }
         case 'version': {
             // #374: as identity, with the change time (versionOfStat); null when nothing is there.
             try { return versionOfStat(fs.statSync(file, { bigint: true })); } catch (e) { if ((e as ShareError).code === 'ENOENT') return null; throw e; }

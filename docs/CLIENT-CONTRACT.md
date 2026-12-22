@@ -130,7 +130,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   Since 1181 (#514) a recording with Dolby sound (AC-3/E-AC-3) has two sound tracks in `media.mp4`: the Dolby one, unchanged and
   first, then the same sound as AAC-LC stereo for browsers. They share an alternate group and the Dolby track names the stereo one
   as its fallback, so AVPlayer offers one audible option. Any recording may have the Dolby
-  track alone: one finished before 1181, prepared from an older capture, or whose stereo track could not be made. `audioCodecs` says which.
+  track alone: one finished before 1181, prepared from an older capture, on a server whose recordings folder shares appdata's disk, or whose stereo track could not be made. `audioCodecs` says which.
   `?audio=1` (the web) adds `audioCodecs`, the tracks' codecs in order, when they could be read; without it the answer is unchanged.
 - Favourites: `POST/DELETE /api/favorites` with the **bare** id; listed via `library/favourites`.
   Since #377 (Codex r7) the body may also carry the channel's `stableId` (optional, additive). With it the server writes

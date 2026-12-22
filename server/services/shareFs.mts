@@ -44,7 +44,7 @@ export interface FileIo {
     identity(file: string): Promise<string | null>; version(file: string): Promise<string | null>; protect(file: string): Promise<boolean>;
     unlink(file: string): Promise<boolean>; link(file: string, to: string): Promise<true>; nlink(file: string): Promise<number | null>;
     rename(file: string, to: string): Promise<true>; readdir(file: string): Promise<string[] | null>; sizeOf(file: string): Promise<number | null>;
-    labelSound(file: string): Promise<true>;
+    labelSound(file: string): Promise<true>; device(file: string): Promise<string | null>;
 }
 export interface OwnIo extends Pick<FileIo, 'exists' | 'stat' | 'statfs'> { writeProbe(file: string): Promise<boolean> }
 
@@ -265,6 +265,8 @@ const nlink = (file: string, opts?: CallOptions): Promise<number | null> => call
 const rename = (file: string, to: string, opts?: CallOptions): Promise<true> => call('rename', file, opts, { to: String(to) });
 /** #514: one alternate group and the fallback link for an MP4's Dolby and stereo tracks (shareFsWorker.labelSound). */
 const labelSound = (file: string, opts?: CallOptions): Promise<true> => call('labelSound', file, opts);
+/** #514: which file system a path is on, or null when nothing is there. */
+const device = (file: string, opts?: CallOptions): Promise<string | null> => call('device', file, opts);
 /** #289: the names in a folder, or null when it is not there. */
 const readdir = (file: string, opts?: CallOptions): Promise<string[] | null> => call('readdir', file, opts);
 /**
@@ -284,7 +286,7 @@ const local: FileIo = {
     exists: (f) => runHere('exists', f), stat: (f) => runHere('stat', f), statfs: (f) => runHere('statfs', f), identity: (f) => runHere('identity', f), version: (f) => runHere('version', f),
     protect: (f) => runHere('protect', f),
     unlink: (f) => runHere('unlink', f), link: (f, to) => runHere('link', f, { to: String(to) }), nlink: (f) => runHere('nlink', f),
-    rename: (f, to) => runHere('rename', f, { to: String(to) }), readdir: (f) => runHere('readdir', f), labelSound: (f) => runHere('labelSound', f),
+    rename: (f, to) => runHere('rename', f, { to: String(to) }), readdir: (f) => runHere('readdir', f), labelSound: (f) => runHere('labelSound', f), device: (f) => runHere('device', f),
     async sizeOf(f: string): Promise<number | null> { try { const s = await runHere<FileSize | null>('stat', f); return s ? s.size : 0; } catch (e) { return null; } }
 };
 
@@ -416,6 +418,6 @@ function _inProcess(on: boolean): void { inProcess = !!on; }
 
 export {
     _inProcess, spawner as _spawner, stuck as _stuck, ownHelpers as _ownHelpers, call, copyInto, sameBytes, exists, stat, statfs,
-    mkdir, writeProbe, identity, version, protect, unlink, link, nlink, rename, readdir, sizeOf, labelSound, local, withOwnHelper, diskInfo,
+    mkdir, writeProbe, identity, version, protect, unlink, link, nlink, rename, readdir, sizeOf, labelSound, device, local, withOwnHelper, diskInfo,
     unresponsive, reset, tuning
 };

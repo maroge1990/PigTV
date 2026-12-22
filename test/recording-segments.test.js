@@ -1513,19 +1513,27 @@ test('a share that fills up during the remux, or during the last-resort copy, do
     assert.equal(recordings.getById(rec.id).file_path, mp4.replace(/mp4$/, 'ts'));
 });
 
+// #514: the sandbox is one disk, where no stereo track is made: this says the recordings folder is on `answer` (another one).
+const recordingsDisk = (answer = async () => 'another disk') => {
+    const shareFs = load('services/shareFs.mts'), real = shareFs.device;
+    replaceExport(shareFs, 'device', answer);
+    return () => replaceExport(shareFs, 'device', real);
+};
+const DOLBY = async () => ({ video: 'h264', audio: 'eac3', audioChannels: 6 });
+
 // #514, Codex round 1 (high): where only the Dolby file fits, every try was the bigger one again, for ever.
 test('a share with room for a Dolby recording but not for its stereo track too finishes it without that track', async () => {
     const { rec, mp4 } = finishingRow();
-    const runs = [];
+    const runs = [], restore = recordingsDisk();
     await withTools({
-        codecs: async () => ({ video: 'h264', audio: 'eac3', audioChannels: 6 }),
+        codecs: DOLBY,
         ffmpeg: async (args) => {
             const stereo = args.includes('-c:a:1');
             runs.push(stereo);
             fs.writeFileSync(args.at(-1), stereo ? 'cut off' : 'whole');
             return stereo ? { code: 1, tail: ['av_interleaved_write_frame(): No space left on device'] } : { code: 0, tail: [] };
         }
-    }, () => segments.finishOne(recordings.getById(rec.id)));
+    }, () => segments.finishOne(recordings.getById(rec.id))).finally(restore);
     assert.deepEqual(runs, [true, false]);
     const row = recordings.getById(rec.id);
     assert.equal(row.status, 'completed');
@@ -1542,7 +1550,7 @@ for (const [label, fail] of [
     test(`the stereo track is tried once: ${label} leaves the recording finished with its Dolby sound alone`, async () => {
         const shareFs = load('services/shareFs.mts');
         const { rec, workDir, mp4 } = finishingRow();
-        const runs = [], partials = [];
+        const runs = [], partials = [], restore = recordingsDisk();
         let settle, trouble = true;
         const settled = new Promise(r => { settle = r; });
         const real = { labelSound: shareFs.labelSound, link: shareFs.link };
@@ -1556,7 +1564,7 @@ for (const [label, fail] of [
         });
         try {
             await withTools({
-                codecs: async () => ({ video: 'h264', audio: 'eac3', audioChannels: 6 }),
+                codecs: DOLBY,
                 ffmpeg: async (args) => {
                     runs.push(args.includes('-c:a:1'));
                     partials.push(args.at(-1));
@@ -1580,21 +1588,39 @@ for (const [label, fail] of [
             settle();
             await until(() => !fs.existsSync(partials[0]), 'the first file goes', 5000);
             assert.deepEqual(sqlite.getDb().prepare('SELECT path FROM recording_cleanup WHERE path = ?').all(partials[0]), []);
-        } finally { settle(); for (const op of Object.keys(real)) replaceExport(shareFs, op, real[op]); }
+        } finally { settle(); restore(); for (const op of Object.keys(real)) replaceExport(shareFs, op, real[op]); }
+    });
+}
+
+// #514, Codex's check of round 2 (high): the default Compose folders are one disk, and the stereo track took the captures' space.
+for (const [label, answer] of [
+    ["the captures' own disk", null],
+    ['a disk that cannot be told', async () => { throw Object.assign(new Error('did not answer'), { code: 'SHARE_UNRESPONSIVE', sent: false }); }],
+    ['a disk that is not there', async () => null]
+]) {
+    test(`no stereo track when the recordings folder is on ${label}`, async () => {
+        const { rec, mp4 } = finishingRow();
+        const runs = [], restore = answer ? recordingsDisk(answer) : () => {};
+        try {
+            await withTools({ codecs: DOLBY, ffmpeg: async (args) => { runs.push(args.includes('-c:a:1')); fs.writeFileSync(args.at(-1), 'an MP4'); return { code: 0, tail: [] }; } },
+                () => segments.finishOne(recordings.getById(rec.id)));
+        } finally { restore(); }
+        assert.deepEqual(runs, [false]);
+        assert.equal(recordings.getById(rec.id).file_path, mp4);
     });
 }
 
 test('no stereo track for a file that goes into appdata: the recordings running now need that space', async () => {
     const { rec, workDir } = finishingRow();
     const runs = [];
-    const away = `${mount}-away`;
+    const away = `${mount}-away`, restore = recordingsDisk();
     fs.renameSync(mount, away);
     try {
-        await withTools({ codecs: async () => ({ video: 'h264', audio: 'eac3', audioChannels: 6 }),
+        await withTools({ codecs: DOLBY,
             ffmpeg: async (args) => { runs.push(args.includes('-c:a:1')); fs.writeFileSync(args.at(-1), 'an MP4'); return { code: 0, tail: [] }; } },
         () => segments.finishOne(recordings.getById(rec.id)));
         assert.equal(recordings.getById(rec.id).file_path, path.join(workDir, 'final.mp4'));
-    } finally { fs.renameSync(away, mount); }
+    } finally { restore(); fs.renameSync(away, mount); }
     assert.deepEqual(runs, [false]);
     await segments.moveOne(recordings.getById(rec.id));
 });

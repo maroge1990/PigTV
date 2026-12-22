@@ -357,6 +357,14 @@ function hasRoom(dir: string, need: number): boolean {
     try { const st = fs.statfsSync(dir); return st.bavail * st.bsize >= need; } catch (e) { return true; }
 }
 
+/** Is the recordings folder on another disk than the captures? False when that cannot be told: it is then taken to be theirs. */
+async function apartFromCaptures(dir: string, workDir: string): Promise<boolean> {
+    try {
+        const [there, here] = await Promise.all([shareFs.device(dir), shareFs.local.device(workDir)]);
+        return Boolean(there && here && there !== here);
+    } catch (e) { return false; }
+}
+
 async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: number): Promise<void> {
     const need = piecesSize(rec);
     const { dir, problem: shareProblem } = await shareFolderCheck(rec, need);
@@ -375,8 +383,8 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     // 0264: the remux, its check and (#287) the publication are a writer of the recording: a deletion stops it and waits
     // until it has ended - its partial removed (a problem, or deleted meanwhile) or its MP4 published or withdrawn.
     const mp4Name = path.basename(target, '.mp4');
-    // #514: the stereo track is an extra: tried once, and never in appdata, whose space the recordings running now need.
-    const stereo = Boolean(dir) && media.isDolby(codecs.audio) && pieces.firstStereoTry(rec.work_dir!);
+    // #514: the stereo track is an extra: tried once, and never on the captures' own disk, whose space the recordings running now need.
+    const stereo = Boolean(dir) && media.isDolby(codecs.audio) && await apartFromCaptures(dir!, rec.work_dir!) && pieces.firstStereoTry(rec.work_dir!);
     const outcome = await write(rec.id, async (signal, made, until) => {
         made(partial);
         try {
