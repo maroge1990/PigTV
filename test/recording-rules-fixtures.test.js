@@ -39,9 +39,12 @@ before(async () => {
 });
 beforeEach(() => {
     const d = sqlite.getDb();
-    for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_season_games', 'sport_season_reads']) d.prepare(`DELETE FROM ${t}`).run();
+    for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog', 'sports_score_history', 'sport_season_games', 'sport_season_reads', 'sports_dashboard_coverage']) d.prepare(`DELETE FROM ${t}`).run();
     events = [];
+    for (const league of ['AFL', 'Cricket', 'NRL', 'EPL', 'BBL', 'NFL', 'MLB']) read(league);
 });
+/** The collector has read a league's days ahead. */
+const read = (league) => dashboard.store().putCoverage(league, { from: 0, to: 1, at: NOW - 1000, listed: [], teams: [] });
 after(() => {
     console.log = realLog;
     try { sqlite.getDb().close(); } catch { /* closed */ }
@@ -195,6 +198,156 @@ test('a word the fixtures know a team by: no listing without a competition, but 
     fixture(AFL, NOW + 30 * H, 'Collingwood', 'Carlton');
     assert.deepEqual(await booking('Collingwood', [listing('Collingwood: The Classic Matches', NOW + 10 * H, { league: 'Sport' }),
         listing('Super Netball: Collingwood v Giants', NOW + 20 * H, { league: 'Super Netball' })]), ['Super Netball: Collingwood v Giants']);
+});
+
+// ---- 4.4.0, the first review: a real game is not lost because the guide words it differently ----
+
+const ALIASES = { 'Tottenham Hotspur': ['Tottenham', 'TOT'], 'Manchester United': ['Man United', 'MAN'], Arsenal: ['ARS'], Everton: ['EVE'], 'Sydney Sixers': ['SIX'], 'Melbourne Renegades': ['REN'],
+    'Kansas City Chiefs': ['Chiefs', 'KC'], 'Seattle Seahawks': ['Seahawks', 'SEA'], 'New York Yankees': ['Yankees', 'NYY'], 'Boston Red Sox': ['Red Sox', 'BOS'] };
+/** One game of `league`, its teams with the names ESPN gives them. */
+const real = (n, league, start, a, b, { format = null, end = null, state = 'scheduled' } = {}) => {
+    const team = (name) => ({ ...side(name), aliases: [name, ...(ALIASES[name] || [])] });
+    dashboard.store().ingest([{ id: `espn:x/${league.toLowerCase()}:${n}`, league, start, end, title: `${a} v ${b}`, session: null, circuit: null, format, competitors: [team(a), team(b)],
+        snapshot: { state, progress: {}, scores: null, situation: null } }], stamp += 1000);
+};
+const T = NOW + 20 * H;
+for (const [name, league, fixtures, listed] of [
+    ['Spurs', 'EPL', [[T, 'Tottenham Hotspur', 'Arsenal']], [['Premier League: Spurs v Arsenal', T]]],
+    ['Man Utd', 'EPL', [[T, 'Manchester United', 'Arsenal'], [T, 'Everton', 'Tottenham Hotspur']], [['Premier League: Man Utd v Arsenal', T]]],
+    ['two nicknames', 'BBL', [[T, 'Sydney Sixers', 'Melbourne Renegades', { format: 't20' }]], [['BBL: Sixers v Renegades', T]]],
+    ['the days of a Test', 'Cricket', [[T, 'Australia', 'South Africa', { format: 'test', end: T + 104 * H }]], [1, 2, 3].map(d => [`Test Cricket: Australia v South Africa, Day ${d}`, T + (d - 1) * 24 * H])],
+    ['a national nickname', 'Cricket', [[T, 'Australia', 'New Zealand', { format: 'test' }]], [['Test Cricket: Australia v Blackcaps', T]]],
+    ['96 minutes of pre-game', 'AFL', [[T, 'Collingwood', 'Carlton']], [['AFL: Collingwood v Carlton', T - 1.6 * H]]],
+    ['two hours of pre-game', 'AFL', [[T, 'Collingwood', 'Carlton']], [['AFL: Collingwood v Carlton', T - 2 * H]]],
+    ['no sides named', 'AFL', [[T, 'Collingwood', 'Carlton']], [['AFL: Grand Final', T - 0.5 * H]]],
+    ['a Super Bowl, two hours early', 'NFL', [[T, 'Kansas City Chiefs', 'Seattle Seahawks']], [['Super Bowl LXI: Chiefs v Seahawks', T - 2 * H]]],
+    ['a doubleheader ESPN times six minutes apart', 'MLB', [[T, 'New York Yankees', 'Boston Red Sox'], [T + 0.1 * H, 'New York Yankees', 'Boston Red Sox']], [['MLB: Yankees v Red Sox', T], ['MLB: Yankees v Red Sox', T + 3.5 * H]]],
+    ['a doubleheader whose second game ESPN has 6.5 h late', 'MLB', [[T, 'New York Yankees', 'Boston Red Sox'], [T + 10 * H, 'New York Yankees', 'Boston Red Sox']], [['MLB: Yankees v Red Sox', T], ['MLB: Yankees v Red Sox', T + 3.5 * H]]]
+]) test(`recorded: ${name}`, async () => {
+    fixtures.forEach(([start, a, b, more], i) => real(i + 1, league, start, a, b, more));
+    const r = every(league);
+    events = listed.map(([title, start]) => listing(title, start, { league }));
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(starts(r.id), listed.map(([, start]) => start));
+    if (league !== 'Cricket') assert.equal(new Set(booked(r.id).map(s => s.sport_game_id)).size, fixtures.length === 1 || league === 'EPL' ? 1 : 2, 'each linked to its game');
+    assert.deepEqual(await rules.evaluate({ now: NOW }), [], 'once');
+});
+
+test('not taken for a game: other teams, a women\'s side, a show, the same sides next day, a repeat once it is over', async () => {
+    real(1, 'EPL', T, 'Tottenham Hotspur', 'Arsenal'); real(2, 'EPL', T, 'Manchester United', 'Everton');
+    real(3, 'AFL', NOW - 4 * H, 'Collingwood', 'Carlton', { state: 'live' });
+    real(3, 'AFL', NOW - 4 * H, 'Collingwood', 'Carlton', { state: 'finished' });
+    dashboard.store().ingest([{ id: 'espn:x/afl:3', league: 'AFL', start: NOW - 4 * H, end: null, title: 'Collingwood v Carlton', session: null, circuit: null, format: null,
+        competitors: [side('Collingwood'), side('Carlton')], snapshot: { state: 'finished', progress: {}, scores: null, situation: null } }], stamp += 6 * 60000);
+    const said = [], log = console.log;
+    console.log = (...a) => said.push(a.join(' '));
+    try {
+        assert.deepEqual(await booking('EPL', [listing('Premier League: Everton v Arsenal', T, { league: 'EPL' }), listing('Premier League: Spurs v Arsenal [W]', T, { league: 'EPL' }),
+            { ...listing('Premier League: Goal Rush', T, { league: 'EPL' }), kind: 'show' }, listing('Premier League: Tottenham v Arsenal', T + 24 * H, { league: 'EPL' })]), []);
+        assert.match(said.find(l => /\(EPL\)/.test(l)) || '', /3 listing\(s\) not recorded.*Everton v Arsenal/, 'and the log says so');
+        assert.deepEqual(await booking('AFL', [listing('AFL: Collingwood v Carlton', NOW + 2 * H)]), []);
+    } finally { console.log = log; }
+});
+
+for (const [name, league, fixtures, title] of [
+    ['the next final starts three hours later', 'AFL', [[T, 'Collingwood', 'Carlton'], [T + 3 * H, 'Sydney', 'Geelong']], 'AFL: Qualifying Final'],
+    ['two ties 15 minutes apart', 'EPL', [[T, 'Tottenham Hotspur', 'Arsenal'], [T + H / 4, 'Manchester United', 'Everton']], 'FA Cup: Quarter-Final'],
+    ['a postponed fixture has the same start', 'AFL', [[T, 'Collingwood', 'Carlton'], [T, 'Sydney', 'Geelong', { state: 'postponed' }]], 'AFL: Semi Final']
+]) test(`a final listed without its teams is recorded by its listing though ${name}`, async () => {
+    fixtures.forEach(([start, a, b, more], i) => real(i + 1, league, start, a, b, more));
+    assert.deepEqual(await booking(league, [listing(title, T, { league, hours: 3.5 })]), [title]);
+});
+
+test('a repeat over before the game starts never takes it from its own listing, named or not', async () => {
+    real(1, 'AFL', T, 'Collingwood', 'Carlton');
+    const repeat = listing('AFL: Collingwood v Carlton', T - 6 * H, { channel: 'two' });
+    const r = every();
+    events = [repeat, listing('AFL: Grand Final', T - H / 2)];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => [s.title, s.sport_game_id]), [['AFL: Grand Final', 'espn:x/afl:1']]);
+    real(2, 'AFL', T + H, 'Sydney', 'Geelong'); // and with a second final on, when the listing is linked to neither
+    for (const t of ['recording_rule_hits', 'scheduled_recordings']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => s.title), ['AFL: Grand Final']);
+});
+
+test('a repeat hours after the start never takes the game from its own listing', async () => {
+    real(1, 'AFL', T, 'Collingwood', 'Carlton');
+    const r = every();
+    events = [listing('AFL: Grand Final', T - H / 2), listing('AFL: Collingwood v Carlton', T + 5 * H, { channel: 'two' })];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => [s.title, s.sport_game_id]), [['AFL: Grand Final', 'espn:x/afl:1']]);
+});
+
+test('a doubleheader\'s second game, hours before ESPN\'s time, is not lost to another game\'s listing then', async () => {
+    real(1, 'MLB', T, 'New York Yankees', 'Boston Red Sox'); real(2, 'MLB', T + 10 * H, 'New York Yankees', 'Boston Red Sox'); real(3, 'MLB', T + 10 * H, 'Kansas City Royals', 'Seattle Mariners');
+    const r = every('MLB');
+    events = [listing('MLB: Yankees v Red Sox', T, { league: 'MLB' }), listing('MLB: Yankees v Red Sox', T + 3.5 * H, { league: 'MLB' }), listing('MLB: Sunday Night Baseball', T + 10 * H, { league: 'MLB' })];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(starts(r.id).slice(0, 2), [T, T + 3.5 * H]);
+    assert.equal(booked(r.id)[1].sport_game_id, 'espn:x/mlb:2');
+});
+
+test('sides no team is known by, with several games on: recorded by the listing, linked to none', async () => {
+    real(1, 'EPL', T, 'Tottenham Hotspur', 'Arsenal'); real(2, 'EPL', T, 'Manchester United', 'Everton');
+    const r = every('EPL');
+    events = [listing('Premier League: Spurs v Gunners', T, { league: 'EPL' })];
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(r.id).map(s => [s.title, s.sport_game_id]), [['Premier League: Spurs v Gunners', null]]);
+});
+
+test('a word rule takes a listing with no competition when it names two sides, once for the game it is', async () => {
+    real(1, 'EPL', T, 'Arsenal', 'Everton');
+    assert.deepEqual(await booking('Arsenal', [listing('Football: Arsenal v Everton', T, { league: 'Football' }), listing('Premier League: Arsenal v Everton', T, { league: 'EPL', channel: 'two' }),
+        listing('Soccer: Arsenal v PSG', T + 30 * H, { league: 'Soccer' }), listing('Arsenal: Classic Matches', T + 10 * H, { league: 'Sport' })]), ['Premier League: Arsenal v Everton', 'Soccer: Arsenal v PSG']);
+});
+
+test('a competition whose fixtures were never read goes by the guide until they are', async () => {
+    sqlite.getDb().prepare("DELETE FROM sports_dashboard_coverage WHERE league = 'NRL'").run();
+    const list = [listing('NRL: Broncos v Storm', T, { league: 'NRL' })];
+    assert.deepEqual(await booking('NRL', list), ['NRL: Broncos v Storm']);
+    read('NRL');
+    assert.deepEqual(await booking('NRL', [listing('NRL: Eels v Knights', T, { league: 'NRL' })]), ['NRL: Broncos v Storm'], 'nothing new, and what is booked stays');
+});
+
+test('a booked game whose listing shifts stays one booking: fixtures switched off, its competition no longer read, a new ESPN id', async () => {
+    const clear = () => { for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sports_dashboard_catalog']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run(); };
+    const later = [listing('AFL: Collingwood v Carlton', T + H / 3)];
+    const forget = () => sqlite.getDb().prepare('DELETE FROM sports_dashboard_catalog').run();
+    for (const [what, change] of [['off', () => { process.env.PIGTV_SPORT_FIXTURES = '0'; }],
+        ['not read', () => { forget(); sqlite.getDb().prepare('DELETE FROM sports_dashboard_coverage').run(); }],
+        ['a new id', () => { read('AFL'); forget(); fixture('espn:australian-football/afl:77', T, 'Collingwood', 'Carlton'); }]]) {
+        clear();
+        fixture(AFL, T, 'Collingwood', 'Carlton');
+        const r = every();
+        events = [listing('AFL: Collingwood v Carlton', T)];
+        await rules.evaluate({ now: NOW });
+        try {
+            change();
+            events = later;
+            await rules.evaluate({ now: NOW });
+        } finally { delete process.env.PIGTV_SPORT_FIXTURES; }
+        assert.deepEqual(starts(r.id), [T + H / 3], what);
+    }
+});
+
+test('five rules over 3,000 listings and 700 games never hold the server for long', { skip: process.env.PIGTV_SKIP_PERF === '1' }, async () => {
+    const leagues = ['AFL', 'NRL', 'EPL', 'NFL', 'MLB'], word = (n) => String.fromCharCode(...[n / 676, n / 26, n].map(x => 97 + Math.floor(x) % 26)) + 'ton';
+    const teams = (l, i) => [`${l} ${word(i * 2)}`, `${l} ${word(i * 2 + 1)}`];
+    leagues.forEach((league, l) => dashboard.store().ingest(Array.from({ length: 140 }, (_, i) => ({ id: `espn:x/${league.toLowerCase()}:${i}`, league, start: NOW + (1 + i % 70) * H, end: null, title: teams(l, i % 20).join(' v '),
+        session: null, circuit: null, format: null, competitors: teams(l, i % 20).map(side), snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } })), stamp += 1000));
+    events = Array.from({ length: 3000 }, (_, i) => ({ ...listing(`${leagues[i % 5]}: ${i % 3 ? teams(i % 5, i % 20).join(' v ') : `Foo ${word(i)} v Bar`}`, NOW + (1 + i % 100) * H, { league: leagues[i % 5] }), id: `e${i}`, aliases: [`Live ${i}`] }));
+    for (const league of leagues) sqlite.getDb().prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', ?, 1, 1)").run(league);
+    const began = performance.now();
+    let last = began, worst = 0, on = true;
+    const tick = () => { const at = performance.now(); worst = Math.max(worst, at - last); last = at; if (on) setImmediate(tick); };
+    setImmediate(tick);
+    await rules.evaluate({ now: NOW });
+    on = false;
+    worst = Math.max(worst, performance.now() - last);
+    realLog(`# longest hold: ${worst.toFixed(0)} ms, ${(performance.now() - began).toFixed(0)} ms in all`);
+    assert.ok(booked(sqlite.getDb().prepare('SELECT MIN(id) AS id FROM recording_rules').get().id).length > 5, 'and books');
+    assert.ok(worst < 150, `held for ${worst.toFixed(0)} ms`);
 });
 
 /** The stored season (seasonStore.mts) holds a game, read at `at`. */

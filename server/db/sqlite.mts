@@ -537,8 +537,9 @@ export function initSchema(): void {
     db.exec(`
         CREATE TABLE IF NOT EXISTS sport_fixture_reads (
             league TEXT PRIMARY KEY,
-            read_at INTEGER NOT NULL,
-            warned_at INTEGER
+            read_at INTEGER NOT NULL,   -- when never answered: since when it is wanted
+            warned_at INTEGER,
+            answered INTEGER NOT NULL DEFAULT 0
         );
     `);
     // #458: the games to come of each competition's whole season, and when each answer they are in was read (seasonStore.mts)

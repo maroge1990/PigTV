@@ -120,6 +120,8 @@ test('#458: a sport listing its channel flags live is not live when it is a repl
         format: null, competitors: [side('13', 'Los Angeles Lakers'), side('2', 'Boston Celtics')], snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], Date.now());
     covered(['espn:basketball/nba:1']);
     assert.deepEqual(await marks(), [true, false]);
+    d.prepare("UPDATE epg_programs SET title = 'NBA: Lakers v Green Team' WHERE title = 'NBA: Lakers v Celtics'").run();
+    assert.deepEqual(await marks(), [true, false], 'the game in the guide\'s own words');
     assert.equal((await guide()).byName['Entertainment One'][2].live, true, 'the news keeps its own flag');
 });
 

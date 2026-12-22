@@ -19,7 +19,7 @@ const JOIN_MS = HOUR;
 const TRIED_MS = HOUR;
 const CHECK_EVERY_MS = 10 * 60e3;
 
-interface Row { league: string; read_at: number; warned_at: number | null }
+interface Row { league: string; read_at: number; warned_at: number | null; answered: number }
 interface Sent { sent: boolean; skipped?: string }
 type Send = (event: string, notice: { title: string; message: string; key: string; now: number }) => Promise<Sent>;
 
@@ -42,8 +42,8 @@ function note(reads: Map<string, number | null>, now: number): Promise<void> {
     for (const [league, at] of reads) {
         if (!triedSince.has(league)) triedSince.set(league, now);
         const row = held.get(league);
-        if (!row) db.prepare('INSERT INTO sport_fixture_reads (league, read_at) VALUES (?, ?)').run(league, at ?? now);
-        else if (at !== null && at - row.read_at >= CHECK_EVERY_MS) db.prepare('UPDATE sport_fixture_reads SET read_at = ? WHERE league = ?').run(at, league);
+        if (!row) db.prepare('INSERT INTO sport_fixture_reads (league, read_at, answered) VALUES (?, ?, ?)').run(league, at ?? now, at === null ? 0 : 1);
+        else if (at !== null && (!row.answered || at - row.read_at >= CHECK_EVERY_MS)) db.prepare('UPDATE sport_fixture_reads SET read_at = ?, answered = 1 WHERE league = ?').run(at, league);
     }
     if (checking) return checking;
     if (now - checkedAt < CHECK_EVERY_MS) return Promise.resolve();
@@ -70,7 +70,8 @@ async function check(now: number, send: Send = lazyRequire('./notify.mts').send)
     const leagues = late.map(r => r.league);
     const res = await send('fixtures-stale', { key: 'fixtures-stale', now, title: "PigTV: sport fixtures can't be read",
         message: `PigTV has not been able to read the official fixtures for ${names(leagues)} for ${hours} hours. `
-            + 'Recording rules still go by the season as last read, so a game moved or added since then may be missed.' });
+            + (late.every(r => !r.answered) ? 'They have never been read, so recording rules go by the TV guide until they are.'
+                : 'Recording rules still go by the season as last read, so a game moved or added since then may be missed.') });
     // The outage may be this server's own connection: a notice that did not get out is tried again (at most hourly).
     if (res.sent) for (const league of leagues) mark.run(now, league);
 }

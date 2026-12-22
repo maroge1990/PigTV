@@ -99,12 +99,12 @@ export interface JoinGame {
 /** The same as a caller may hold it: a game of no known league joins nothing. */
 export type JoinCandidate = Omit<JoinGame, 'league'> & { league: string | null };
 /** A game readied for the guide join (the lazily read fields are kept for the next airing tried). */
-interface Prepared {
+export interface Prepared {
     game: JoinGame; sides: Set<string>[]; title: Title | null; session: Title['session'];
     names?: LeagueNames; pairSquad?: string; aliasSides?: Side[][]; squad?: string;
 }
 /** A guide event readied for the same. */
-interface ParsedEvent {
+export interface ParsedEvent {
     event: GuideEvent; pair: Matchup | null; pairs: Matchup[]; title: Title | null; format: string | undefined; texts?: string[];
 }
 // #196: motorsport follows riders and drivers, who race in every session; F1 and MotoGP cards are sessions (joined by
@@ -216,6 +216,11 @@ const titlesJoin = (league: string, game: Title, event: Title) => classify.place
 function placeJoinTitles(league: string, gameTitle: unknown, eventTitle: unknown) {
     return titlesJoin(league, sessionTitle(league, String(gameTitle || '')), sessionTitle(league, String(eventTitle || '')));
 }
+/** A cricket listing that names a format the match is not. */
+function otherFormat({ game }: Prepared, { format }: ParsedEvent): boolean {
+    if (!format || !game.format) return false;
+    return (({ t20i: 't20', 'first class': 'first-class', 'list a': 'list-a' } as Record<string, string>)[format] || format) !== game.format;
+}
 function sameGame(prepared: Prepared, parsed: ParsedEvent): boolean {
     const { game } = prepared, { event } = parsed;
     if ((event.kind && event.kind !== 'event') || game.league !== event.league) return false;
@@ -225,10 +230,7 @@ function sameGame(prepared: Prepared, parsed: ParsedEvent): boolean {
         const limit = game.start + maximum * H;
         const end = limit; // Cricket endDate is an envelope in the captures, not trusted match duration.
         if (event.end <= game.start || event.start >= end) return false;
-        if (parsed.format && game.format) {
-            const format = ({ t20i: 't20', 'first class': 'first-class', 'list a': 'list-a' } as Record<string, string>)[parsed.format] || parsed.format;
-            if (format !== game.format) return false;
-        }
+        if (otherFormat(prepared, parsed)) return false;
     } else if (WEEKENDS.has(game.league)) {
         // #196: a Supercars card is the whole event weekend (no session times are published): an airing inside it joins
         // when it names the event's track or town (0403, Codex round 1: never another round's replay, nor a bare title).
@@ -406,12 +408,14 @@ function withNicknames<G extends { league: string | null; competitors: { name?: 
 }
 // a day label closing a cricket title ("South Africa v Australia, Day 5") would be read as part of the second team's name
 const DAY_LABEL_RE = /,?\s+day\s+\d+(?:,?\s+session\s+\d+)?\s*$/i;
+const bareDay = (title: unknown) => String(title || '').replace(DAY_LABEL_RE, '');
+/** A cricket listing without its day label; any other as it is. */
+const withoutDay = <E extends GuideEvent>(e: E): E => (!isCricket(e.league) ? e : { ...e, title: bareDay(e.title), aliases: (e.aliases || []).map(bareDay) });
 /** matchBroadcasts as the pages join (never a recording rule): cricket's nicknames and day labels; `events` come back as given. */
 function matchForPages<E extends GuideEvent>(games: JoinCandidate[], events: E[], represented?: Set<string>, unresolved?: Set<string>, endedAt?: Map<string, number | null>, known?: JoinCandidate[]): Map<string, E[]> {
-    const bare = (title: string) => title.replace(DAY_LABEL_RE, '');
     const given = new Map<E, E>();
     const read = events.map(e => {
-        const copy = !isCricket(e.league) ? e : { ...e, title: bare(String(e.title || '')), aliases: (e.aliases || []).map(t => bare(String(t))) };
+        const copy = withoutDay(e);
         given.set(copy, e);
         return copy;
     });
@@ -423,7 +427,13 @@ const sameSides = (games: JoinGame[]): boolean => new Set(games.map(g => (g.comp
 // `known` (Codex review of #296, high): more games whose teams the nickname join must see, the league's whole catalogue
 // where `games` is a part of it (a team rule's own games, a recording's nearby ones): a name another team shares, or a
 // title that also names another game's teams, must not join just because that game was left out.
-function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E[], represented = new Set<string>(), unresolved = new Set<string>(), endedAt = new Map<string, number | null>(), known: JoinCandidate[] = []): Map<string, E[]> {
+function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E[], represented?: Set<string>, unresolved?: Set<string>, endedAt?: Map<string, number | null>, known?: JoinCandidate[]): Map<string, E[]> {
+    const join = guideJoin<E>(games, represented, unresolved, endedAt, known);
+    for (const event of events) join.take(event);
+    return join.found;
+}
+/** The join itself, taking one guide event at a time: fixtureListings.mts feeds it in slices. */
+function guideJoin<E extends GuideEvent>(games: JoinCandidate[], represented = new Set<string>(), unresolved = new Set<string>(), endedAt = new Map<string, number | null>(), known: JoinCandidate[] = []) {
     const found = new Map(games.map(g => [g.id, [] as E[]])), byLeague = new Map<string, Prepared[]>();
     for (const game of games as JoinGame[]) {
         if (!byLeague.has(game.league)) byLeague.set(game.league, []);
@@ -433,9 +443,8 @@ function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E
         const names = leagueNames([...prepared.map(p => p.game), ...(Array.isArray(known) ? known.filter(g => g?.league === league) as JoinGame[] : [])]);
         for (const p of prepared) p.names = names;
     }
-    for (const event of events) {
-        if (event.kind && event.kind !== 'event') continue;
-        const parsed = prepareEvent(event);
+    const take = (event: E, parsed = prepareEvent(event)): void => {
+        if (event.kind && event.kind !== 'event') return;
         const candidates = (byLeague.get(event.league) || []).filter(g => sameGame(g, parsed));
         // Mark even ambiguous/terminal candidates as represented. A fallback must not bypass
         // conservative joins or revive a final after its delayed retention expires.
@@ -462,12 +471,12 @@ function matchBroadcasts<E extends GuideEvent>(games: JoinCandidate[], events: E
         if (candidates.length && candidates.every(g => endedAt.has(g.game.id) &&
             (endedAt.get(g.game.id)===null ? event.start>g.game.start : event.start>=endedAt.get(g.game.id)!))) {
             unresolved.add(event.id);
-            continue;
+            return;
         }
         if (candidates.length) represented.add(event.id);
         if (candidates.length === 1) found.get(candidates[0]!.game.id)!.push(event);
-    }
-    return found;
+    };
+    return { found, take, byLeague };
 }
 // #191 (0386): `ongoing` (the card's projected status is live, break or suspended) applies the overrun rule
 // (sportOverrun.mts): a channel whose airing of the game has ended within OVERRUN_MAX is projected as still airing,
@@ -1248,5 +1257,5 @@ const buildDashboardExport = (...args: Parameters<typeof buildDashboard>) => stu
 const collectorEnabledExport = (...args: Parameters<typeof collectorEnabled>) => stubs.collectorEnabled(...args);
 export {
     teamKey, progressFor, playersFor, followMatchesFor, BREAK_POLL, collectorEnabledExport as collectorEnabled, localDay, timezone,
-    matchBroadcasts, matchForPages, withNicknames, placeJoinTitles, buildDashboardExport as buildDashboard, createCollector, store, onOff, start, stop, noteLook, cadence
+    matchBroadcasts, matchForPages, guideJoin, prepareEvent, prepareGame, sameGame, otherFormat, gameSquad, pairSquad, withoutDay, withNicknames, placeJoinTitles, buildDashboardExport as buildDashboard, createCollector, store, onOff, start, stop, noteLook, cadence
 };

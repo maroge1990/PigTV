@@ -205,6 +205,25 @@ function neededLeagues(db: Db = getDb(), { rules = true, now = Date.now() }: { r
     return out;
 }
 
+/**
+ * #458: those of the needed leagues whose fixtures the server has really been given: a season read, the collector's window
+ * (one kept from long before is not enough: its league may have been dropped and just been asked for again), or for a
+ * competition with neither (sportFeeds, sportIndividual, other cricket) an answer. Until then the guide is all there is.
+ */
+const WINDOW_AGE_MS = 3 * DAY_MS;
+function readLeagues(db: Db = getDb(), now = Date.now()): Set<string> {
+    const list = (sql: string, ...args: number[]) => new Set(db.prepare<number[], { league: string }>(sql).all(...args).map(r => r.league));
+    const answered = list('SELECT league FROM sport_fixture_reads WHERE answered = 1'), season = list('SELECT DISTINCT league FROM sport_season_reads');
+    let recent = new Set<string>(), window = recent, held = recent;
+    try {
+        window = list('SELECT league FROM sports_dashboard_coverage');
+        recent = list('SELECT league FROM sports_dashboard_coverage WHERE observed_at > ?', now - WINDOW_AGE_MS);
+        held = list('SELECT DISTINCT league FROM sports_dashboard_catalog WHERE start > ?', now);
+    } catch { /* the collector has stored nothing yet */ }
+    return new Set([...neededLeagues(db, { now })].filter(l => season.has(l) || recent.has(l)
+        || (ESPN_LEAGUE_PATHS[l] || CRICKET_GROUPS.includes(l) ? window.has(l) && answered.has(l) : answered.has(l) || held.has(l))));
+}
+
 // ---- state (for "only log a failure once") ----------------------------------------------------
 
 const failingLogged = new Set<string>(); // the leagues whose failure has been logged
@@ -726,7 +745,7 @@ const teamsOfExport = (...args: Parameters<typeof teamsOf>) => stubs.teamsOf(...
 const rosterForExport = (...args: Parameters<typeof rosterFor>) => stubs.rosterFor(...args);
 export {
     cricketNicknames,
-    enabledExport as enabled, neededLeagues, categoryLeagues, refreshAll, scheduleRefresh,
+    enabledExport as enabled, neededLeagues, readLeagues, categoryLeagues, refreshAll, scheduleRefresh,
     refreshPass, startBackgroundRefresh, stopBackgroundRefresh, snapshot, statusSummary, reset, ESPN_LEAGUE_PATHS,
     INTERNATIONAL_PATHS, teamsOfExport as teamsOf, soundTeams, misnamed, rosterForExport as rosterFor, recordFeed, refreshRoster, scheduleGames, seenOver,
     toFixture, cardFixture, teamAliasSides, f1Session
