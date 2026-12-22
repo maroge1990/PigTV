@@ -1,7 +1,6 @@
 /**
  * R11 (Plan B1): one webhook for the things worth a phone notification without opening the
- * Status page: a provider going down, a recording failing, a provider licence about to end, the
- * official fixtures out of reach (fixtureWatch.mts).
+ * Status page: a provider going down, a recording failing, a provider licence about to end.
  *
  * Settings (System): `notifyWebhookUrl` (http/https; empty = off) and `notifyWebhookFormat`:
  *   'json'  POST {event, title, message, at, server} (Home Assistant, most automation tools)
@@ -22,7 +21,7 @@ interface Sent { sent: boolean; status?: number; error?: string; skipped?: strin
 
 const DEDUPE_MS = 60 * 60 * 1000;
 const TIMEOUT_MS = 10000;
-const EVENTS = ['provider-down', 'recording-failed', 'licence-expiring', 'guide-stale', 'disk-low', 'fixtures-stale', 'fixtures-back', 'test']; // #11: guide-stale
+const EVENTS = ['provider-down', 'recording-failed', 'licence-expiring', 'guide-stale', 'disk-low', 'test']; // #11: guide-stale
 const lastSent: Map<string, number> = new Map(); // key -> ms
 
 /** '' or a usable http(s) URL, else null (invalid). */
