@@ -197,7 +197,9 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   programme does not fit). A moved one moves to the new listing; until the guide has it the booking is held where it is, never
   started (`offBooking`), and two minutes before it would start the guide is read once more: moved, or cancelled then
   (`settleMoved`). A listing that fits only a former time is never taken (`oldSlots`). A look whose guide could not be read is taken again. A capture under way is left alone and the
-  new date booked beside it; so is the game's own listing after a recording of a repeat that was over before the game starts. A slot booked for another game, a Test's day too, is never given up to this one.
+  new date booked beside it; so is the game's own listing after a recording of a repeat or
+  show that was over before the game starts. That recording then follows the game no more and ends when the game's booking starts
+  (`endRepeats`): with one slot or connection the game would never be recorded otherwise. A slot booked for another game, a Test's day too, is never given up to this one.
 
 - **One game, one active schedule** (#329; C-M). `scheduleFromProgram`, which the route and every rule use, checks for an
   active schedule of the same `gameId` (household-wide) and inserts in one synchronous SQLite transaction; a hit is

@@ -40,6 +40,7 @@ import * as sportDemand from './sportDemand.mts';
 import * as eventList from './sportsEvents.mts';
 import * as textFold from './textFold.mts';
 import * as recordingRows from './recordingRows.mts';
+import { recordingWindow } from './recordingWindow.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Flag } from '../db/types.mts';
 import type { Competitor, Game, ScoreStore } from './recordingGuideEnd.mts';
@@ -171,6 +172,7 @@ function checkOffGames(now = Date.now()): number {
         if (rule.kind === 'game') notePostponed(rule, now);
         releasePostponed(rule, now);
     }
+    endRepeats(now);
     return pendingMade().filter(s => calledOff(s.game) && engine.cancelOffBooking(s.id, s.rule_id)).length + settleMoved(now);
 }
 
@@ -358,6 +360,27 @@ function releasePostponed(rule: Rule, now: number): void {
         console.log(`[Rules] Rule #${rule.id} ("${rule.match}"): schedule #${h.schedule_id} is not of its game (${g?.state === 'postponed' || later ? 'postponed since' : 'over before the game starts'}); the game's own listing will be booked`);
     }
 }
+
+/**
+ * A recording a rule made of a programme over before its game starts (a repeat, a show before it), once the game's own
+ * listing is booked: it no longer follows the game and ends when that booking starts, at the latest. With one recording
+ * slot or one connection the game's booking would wait for it otherwise, and a clash it had lost would hold it for good. One
+ * that runs on into the game (it was the only one booked) is left to until that booking is due.
+ */
+function endRepeats(now: number): void {
+    for (const s of db().prepare<[], ScheduledRow>(`SELECT s.* FROM scheduled_recordings s JOIN schedule_rule_made m ON m.schedule_id = s.id AND m.rule_id = s.rule_id
+        WHERE s.status = 'recording' AND s.sport_game_id IS NOT NULL AND COALESCE(s.cancelling, 0) = 0`).all()) {
+        let g: officialGames.OfficialGame | null = null;
+        try { g = officialGames.game(s.sport_game_id); } catch (e) { continue; }
+        if (!g?.startKnown || s.program_end > g.start) continue;
+        const own = db().prepare<unknown[], ScheduledRow>(`SELECT * FROM scheduled_recordings WHERE id <> ? AND status IN ('scheduled', 'waiting', 'recording') AND COALESCE(cancelling, 0) = 0 AND program_end > ?
+            AND (sport_game_id = ? OR id IN (SELECT schedule_id FROM recording_rule_hits WHERE identity = ?)) ORDER BY program_start LIMIT 1`).get(s.id, g.start, g.id, `game:${g.id}`);
+        if (!own) continue;
+        const until = recordingWindow(own).startsAt - FREE_MS;
+        if (now < recordingWindow(s).floor || until <= now) engine.endRepeat(s.id, until);
+    }
+}
+const FREE_MS = 5 * 1000; // its connection is free again by then
 
 /**
  * #409: an account stopped following a sport or one of its competitions (sportPagePrefs). The bookings its own team

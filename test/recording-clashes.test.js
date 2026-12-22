@@ -564,3 +564,45 @@ test('a schedule due during another\'s event overrun waits for a slot and starts
     await until(() => recordings.listBySchedule(later.id)[0]?.status === 'recording', 'the second one starts once the first stops at its event stop', 8000);
     assert.equal(recordings.listBySchedule(first.id)[0]?.status === 'recording', false, 'the first has stopped');
 });
+
+// #458 (4.4.0, independent review): a show before the game, recorded as the game while the guide had nothing else, held the
+// one slot or connection: the game's own booking lost its clash with it and was never recorded.
+test('a show or repeat recorded before its game makes way for the game\'s own booking; a viewer\'s own never does', async () => {
+    const rules = load('services/recordingRules.mts'), dashboard = load('services/sportsDashboard.mts'), guide = load('services/sportsEvents.mts').stubs;
+    const d = sqlite.getDb(), GAME = 'espn:australian-football/afl:1', side = name => ({ id: name.toLowerCase(), name, aliases: [name], logo: null });
+    let events = [];
+    guide.eventsFor = guide.dvrEvents = async () => ({ events });
+    dashboard.store();
+    for (const [what, cap, mine] of [['one slot', 1, false], ['one connection', 5, false], ['a viewer\'s own', 1, true]]) {
+        for (const t of ['recording_rule_hits', 'recording_rules', 'schedule_rule_made', 'schedule_fixture', 'sport_games']) d.prepare(`DELETE FROM ${t}`).run();
+        await db.settings.update({ maxConcurrentRecordings: cap, maxProviderStreams: 1 });
+        const now = Date.now(), start = now + 69000; // the game's booking starts a minute early: in 9 s, while the show is still on
+        dashboard.store().ingestBatch([{ observedAt: now, asked: dashboard.store().nextRead(), game: { id: GAME, league: 'AFL', start, end: null, title: 'Collingwood v Carlton', session: null, circuit: null, format: null,
+            competitors: [side('Collingwood'), side('Carlton')], snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } } }]);
+        const show = schedule('pos_1', 'ff', { startIn: -2000, lengthMs: 70500 }), rule = rules.create({ kind: 'game', gameId: GAME, preBufferMin: 1, postBufferMin: 0 }).rule.id;
+        d.prepare('UPDATE scheduled_recordings SET sport_game_id = ?, rule_id = ? WHERE id = ?').run(GAME, mine ? null : rule, show.id);
+        if (!mine) d.prepare('INSERT OR REPLACE INTO schedule_rule_made (schedule_id, rule_id) VALUES (?, ?)').run(show.id, rule);
+        d.prepare('INSERT INTO recording_rule_hits (rule_id, identity, schedule_id, created_at) VALUES (?, ?, ?, ?)').run(rule, `game:${GAME}`, show.id, now);
+        await until(() => recordings.listBySchedule(show.id)[0]?.status === 'recording', `${what}: the show records`);
+        assert.equal(scheduled.getById(show.id).sport_game_id, GAME, `${what}: it follows the game while nothing else is booked`);
+        events = [{ id: 'game', kind: 'event', title: 'AFL: Collingwood v Carlton', aliases: [], league: 'AFL', start, end: start + 3600000, channels: [{ sourceId: A.id, id: 'pos_2', stableId: 'fl', name: 'Fox League' }] }];
+        await rules.evaluate({ fresh: true });
+        const own = scheduled.listUpcoming().find(s => s.rule_id === rule && s.id !== show.id);
+        assert.equal(own?.program_start, start, `${what}: the game is booked`);
+        await engine.tick();
+        if (mine) {
+            assert.deepEqual([scheduled.getById(show.id).sport_game_id, scheduled.getById(show.id).program_end], [GAME, show.program_end]);
+        } else {
+            assert.deepEqual([scheduled.getById(show.id).sport_game_id, recordings.listBySchedule(show.id)[0].sport_game_id], [null, null], `${what}: no recording of the game`);
+            assert.equal(recordings.listBySchedule(show.id)[0].status, 'recording', `${what}: it goes on until the game's booking needs its place`);
+            assert.equal(engine.followEvent(show.id, show.program_end - 1000), false, `${what}: and follows the game no more`);
+            await until(() => recordings.listBySchedule(own.id)[0]?.status === 'recording', `${what}: the game records`, 14000);
+            assert.ok(Date.now() < start - 45000, `${what}: from its own start`);
+            assert.notEqual(recordings.listBySchedule(show.id)[0].status, 'recording');
+            assert.equal(connections['/fl.ts'], 1, `${what}: asked for once`);
+        }
+        await engine.stopAllActive(3000);
+        for (const s of scheduled.listUpcoming()) { await engine.cancelScheduled(s.id); scheduled.setStatus(s.id, 'cancelled'); }
+        ingest.closeAll('next'); connections = {};
+    }
+});
