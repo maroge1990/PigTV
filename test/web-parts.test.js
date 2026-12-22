@@ -9,8 +9,12 @@ const { PUBLIC, PARTS, webFiles } = require('./helpers/webSource');
 // a part that is not linked, or linked in the wrong place, breaks the app without any other test seeing it: the others read
 // the parts from helpers/webSource.js. This one holds that list, the folders and the pages together.
 const html = (f) => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
-const scripts = (f) => [...html(f).matchAll(/<script src="\/(js\/[^"?]+)/g)].map(m => m[1]);
-const sheets = (f) => [...html(f).matchAll(/<link rel="stylesheet" href="\/?(css\/[^"?]+)/g)].map(m => m[1]);
+// Only tags the browser acts on: a link in a comment loads nothing.
+const live = (f) => html(f).replace(/<!--[\s\S]*?-->/g, '');
+const tags = (f) => [...live(f).matchAll(/<script\b[^>]*\bsrc="\/?(js\/[^"]+)"|<link\b(?=[^>]*\brel="stylesheet")[^>]*\bhref="\/?(css\/[^"]+)"/g)].map(m => m[1] || m[2]);
+const bare = (url) => url.split('?')[0];
+const scripts = (f) => tags(f).map(bare).filter(u => u.startsWith('js/'));
+const sheets = (f) => tags(f).map(bare).filter(u => u.startsWith('css/'));
 const walk = (dir) => fs.readdirSync(path.join(PUBLIC, dir), { withFileTypes: true })
     .flatMap(d => (d.isDirectory() ? walk(`${dir}/${d.name}`) : [`${dir}/${d.name}`]));
 
@@ -26,9 +30,13 @@ for (const main of Object.keys(PARTS)) {
 }
 
 test('every script and stylesheet is linked once, and every link has its file', () => {
-    const linked = [...scripts('index.html'), ...sheets('index.html')];
-    assert.deepEqual(linked.filter((f, i) => linked.indexOf(f) !== i), [], 'linked twice');
-    const own = [...linked, ...scripts('login.html'), ...sheets('login.html')];
+    for (const page of ['index.html', 'login.html']) {
+        const linked = tags(page).map(bare);
+        assert.deepEqual(linked.filter((f, i) => linked.indexOf(f) !== i), [], `${page} links it twice`);
+        // without one, a browser keeps the old file after an update (#64); a vendor file has its version in its name
+        assert.deepEqual(tags(page).filter(u => !/\?v=\d+$/.test(u) && !u.startsWith('js/vendor/')), [], `${page}: a link with no ?v=`);
+    }
+    const own = [...tags('index.html'), ...tags('login.html')].map(bare);
     for (const f of own) assert.ok(fs.existsSync(path.join(PUBLIC, f)), `${f} exists`);
     const files = [...walk('js'), ...walk('css')].filter(f => /\.(js|css)$/.test(f) && !f.startsWith('js/vendor/'));
     assert.deepEqual(files.filter(f => !own.includes(f)), [], 'a file no page loads');
@@ -84,4 +92,48 @@ test('no two scripts of the page declare the same name', () => {
     }
     assert.ok(seen.size > 40, `${seen.size} names`);
     assert.deepEqual(twice, []);
+});
+
+// Codex on the split (high): the app is many files, and one that does not arrive left the splash up for good.
+const compiled = new Map();
+function start(leftOut = null) {
+    const { createDocument } = require('./helpers/fakeDom');
+    const document = createDocument();
+    const splash = document.createElement('div'), text = document.createElement('div');
+    splash.id = 'app-splash'; text.className = 'splash-text'; text.textContent = 'Loading PigTV…';
+    splash.appendChild(text); document.body.appendChild(splash);
+    const ready = [], errors = [];
+    let reloads = 0;
+    const listen = document.addEventListener.bind(document);
+    document.addEventListener = (type, fn, ...rest) => (type === 'DOMContentLoaded' ? ready.push(fn) : listen(type, fn, ...rest));
+    const context = vm.createContext({ console: { ...console, log() {}, warn() {}, error: (...a) => errors.push(a.join(' ')) }, document, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
+        localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {}, navigator: {},
+        location: { hash: '', reload: () => { reloads++; } }, fetch: async () => ({ json: async () => ({}) }) });
+    context.window = context;
+    for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/') && f !== leftOut)) {
+        if (!compiled.has(f)) compiled.set(f, new vm.Script(html(f), { filename: f }));
+        try { compiled.get(f).runInContext(context); } catch { /* as a browser does: the next script still runs */ }
+        if (f === 'js/app.js') vm.runInContext('App = class extends App { constructor() { window.started = true; return {}; } }', context); // whether it starts, not the start
+    }
+    ready.forEach(fn => fn());
+    return { started: !!context.started, text, errors, reloads: () => reloads };
+}
+
+test('the app starts when every script is there', () => {
+    const { started, text } = start();
+    assert.equal(started, true);
+    assert.equal(text.textContent, 'Loading PigTV…');
+});
+
+test('a script that did not load: the splash says so, with a Reload button, and names it in the console', () => {
+    // theme.js only sets the colours, and says nothing the app waits for; app.js has its own line in index.html
+    for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/') && !['js/theme.js', 'js/app.js'].includes(f))) {
+        const { started, text, errors, reloads } = start(f);
+        assert.equal(started, false, `${f}: the app does not start on half its code`);
+        assert.match(text.textContent, /^PigTV didn’t load fully\./, f);
+        assert.ok(errors.some(e => e.includes(f.replace(/^js\//, ''))), `${f} is named`);
+        text.querySelector('button').click();
+        assert.equal(reloads(), 1, f);
+    }
+    assert.match(live('index.html'), /<script src="\/js\/app\.js\?v=\d+" onerror="[^"]*PigTV didn’t load fully/);
 });

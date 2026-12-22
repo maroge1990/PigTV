@@ -51,6 +51,7 @@
   position: absolute; left: 0; right: 0; top: calc(50% + 80px + var(--space-md));
   text-align: center; color: var(--color-text-muted);
 }
+.page-splash .splash-text p { margin: var(--space-md) 0 0; } /* app.js: Reload, when a file did not load */
 
 /* Playback menus and the now-playing panel stay on a protected dark surface in either page appearance. */
 .watch-captions-menu,

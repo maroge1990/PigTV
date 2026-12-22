@@ -26,7 +26,8 @@ Decisions behind the shape are numbered in [`DECISIONS.md`](DECISIONS.md); what 
   `ChannelList.js` + `components/channels/`, `EpgGuide.js` + `components/guide/`, `pages/RecordingsPage.js` +
   `pages/recordings/`, `SportView.js` and `SportsPage.js` + `pages/sport/`, `Settings.js` + `pages/settings/`, `main.css` +
   the sheets after it. Each Settings panel is a class of its own, made by `Settings.js`; every request is a named call in
-  `api.js`. A new part is linked in `index.html` with its own `?v=` and listed in `test/helpers/webSource.js`,
+  `api.js`. A new part is linked in `index.html` with its own `?v=`, and listed in `App.FILES` (`app.js`: if one did
+  not arrive, the app says so and offers Reload) and in `test/helpers/webSource.js`,
   which the tests read whole pages through (`test/web-parts.test.js` holds the two together).
 - **Apple client** (tvOS first, iPad, iPhone; [PigTV-Swift](https://github.com/maroge1990/PigTV-Swift)): SwiftUI with a
   UIKit guide grid, AVFoundation playback and a Top Shelf extension. Everything it may rely on is in
