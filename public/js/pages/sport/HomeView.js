@@ -5,7 +5,7 @@
 Object.assign(SportView, (() => {
     const {
         followKey, followTrailing, badge, e, ICON, headerLine, label, railGames, card, alsoInYourSports, alsoLine, game, hero, NO_HERO, sportOf,
-        banner, backdrop, heroButtons, sections, allSports, showsLive, unique, terminal, dot, sportTitle, xrow, cardItem, nextStart, emptyLine,
+        banner, backdrop, heroButtons, sections, showsLive, unique, terminal, dot, sportTitle, xrow, cardItem, nextStart, emptyLine,
         rowTime, twoSided, followedSides, scores, cardClock, isOnAir, channelLine, capitalized, statusWord, startLine, shortScore, star, leagueBadge,
         onAirLine, action, event, staleNote, scoresNote
     } = SportView;
@@ -59,7 +59,7 @@ Object.assign(SportView, (() => {
             listTitle: '<span class="up">Following</span> · your order, playing now on top', selected: followIndex,
             art: backdrop(g, front, followIndex, map), actions: heroButtons(g, now, links ? sport : null, ctx) });
         // round 50 (rule 48): four sport sections side by side, three rows each; the rest are More sports tiles
-        const secs = nothingOn(front, now) ? `<p class="xnote fquiet" role="status">${e(NOTHING_ON)}</p>`
+        const secs = nothingOn(front) ? `<p class="xnote fquiet" role="status">${e(NOTHING_ON)}</p>`
             : `<div class="fsecs">${prioritySections(front).map(s => frontSection(s, ctx, { link: links })).join('')}</div>`;
         return html + secs + moreTiles(front, now, { link: links }, ctx);
     }
@@ -67,32 +67,19 @@ Object.assign(SportView, (() => {
     // ---------- round 50: the front page's sections by priority (rule 48) and More sports (rule 40) ----------
 
     /**
-     * Rule 48: four sport sections. The server's `sections` (C-X r50: the account's priority order, a sport qualifying with a
-     * game live or starting in 12 hours, the rest filled by priority); without them, the first four sports in the order
-     * their rails come.
+     * Rule 48, build 2 D1: the server's `sections` (at most four, in the account's order: a sport with a game live or starting
+     * in 12 hours) are the page's, an empty list included; each with the rails its sport has.
      */
     function prioritySections(front) {
-        const all = sections(front), by = new Map(all.map(s => [s.sport, s]));
-        // Build 2 D1: a server that sends `sections` decides them, an empty list included (nothing live or soon)
-        if (Array.isArray(front.sections)) {
-            return front.sections.filter(s => s && typeof s.sport === 'string').slice(0, 4).map(s => by.get(s.sport) || { sport: s.sport, rails: [] });
-        }
-        return all.slice(0, 4);
+        const by = new Map(sections(front).map(s => [s.sport, s]));
+        return front.sections.map(s => by.get(s.sport) || { sport: s.sport, rails: [] });
     }
     const sportLive = (front, sport) => (front.sports || []).filter(s => (s.sport || s.league) === sport).reduce((n, s) => n + (s.live || 0), 0);
-    /** Rule 40: every other sport as a tile, live first: the server's `more`, else the followed sports not in a section. */
-    function moreSports(front) {
-        const shown = prioritySections(front).map(s => s.sport);
-        if (Array.isArray(front.more)) return front.more.filter(m => m && typeof m.sport === 'string' && !shown.includes(m.sport)).map(m => ({ sport: m.sport, live: m.live || 0, next: Number.isFinite(m.next) ? m.next : null }));
-        const rest = allSports(front).filter(s => !shown.includes(s)).map(sport => ({ sport, live: sportLive(front, sport) }));
-        return [...rest.filter(x => x.live > 0), ...rest.filter(x => !(x.live > 0))];
-    }
+    /** Rule 40: every other sport as a tile, live first: the server's `more`. */
+    const moreSports = (front) => front.more.map(m => ({ sport: m.sport, live: m.live || 0, next: Number.isFinite(m.next) ? m.next : null }));
     const NOTHING_ON = 'No games live or starting in the next 12 hours';
-    /** Build 2 D1: `sections` from a 1017+ server (never a "fill" one) decide what shows; an older server's (filled) do not. */
-    const serverDecides = (front) => Array.isArray(front.sections) && !front.sections.some(s => s && s.reason === 'fill');
-    /** Nothing on: no game live, and none starting in the next 12 hours. Build 2 D1 (Codex high): a server that sends
-     *  `sections` has decided it (a Test resuming within 12 h qualifies though its card's start is past). */
-    const nothingOn = (front, now) => serverDecides(front) ? front.sections.length === 0 : !(front.games || []).some(g => showsLive(g) || (g.status === 'scheduled' && g.start >= now - 60000 && g.start - now <= 12 * 3600000));
+    /** Nothing on, as the server decided it (a Test resuming within 12 h has a section though its card's start is past). */
+    const nothingOn = (front) => front.sections.length === 0;
     /** A section's games: live first, then the next to start, then the latest finished. */
     function sectionGames(sec, front) {
         const games = unique(sec.rails.flatMap(r => railGames(front, r)));
@@ -222,7 +209,7 @@ Object.assign(SportView, (() => {
         if (follows.length) {
             html += `<div class="carousel" data-carousel="follows" aria-label="Your follows">${follows.map((_, i) => phoneCard(i, ctx)).join('')}</div>${dots(follows.length)}`;
         }
-        if (nothingOn(front, now)) html += `<p class="xnote fquiet" role="status">${e(NOTHING_ON)}</p>`;
+        if (nothingOn(front)) html += `<p class="xnote fquiet" role="status">${e(NOTHING_ON)}</p>`;
         else for (const sec of prioritySections(front)) {
             const games = sectionGames(sec, front).slice(0, ROWS_PER_SPORT);
             const note = headerLine(sec, front, now, labels);
