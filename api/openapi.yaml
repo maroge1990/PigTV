@@ -4351,6 +4351,13 @@ paths:
           in: query
           schema:
             type: integer
+        - name: whole
+          in: query
+          schema:
+            type: string
+            enum:
+              - "1"
+          description: 1 also lists the games of a followed competition with no followed team in it (scope following)
         - name: cursor
           in: query
           schema:
@@ -9902,6 +9909,8 @@ components:
             type: object
         freshness:
           type: string
+        wholeCompetition:
+          type: boolean
         timeValid:
           type: boolean
       required:
