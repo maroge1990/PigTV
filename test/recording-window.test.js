@@ -122,3 +122,45 @@ test('padding is a number once it is saved, and an older row kept as text is mad
     assert.deepEqual(windowed(scheduled.getById(old.id)), right);
     for (const x of [s, old]) d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(x.id);
 });
+
+// 2-RECORDING S5: nothing else drops the entry when a rule lets go of a booking, so the database must.
+test('a schedule stops being a rule\'s own making when its rule_id changes or the row goes', () => {
+    const d = sqlite.getDb(), at = Date.now() + 40 * 3600000;
+    const make = (n) => {
+        const s = scheduled.create({ title: `Made ${n}`, description: null, source_id: 1, channel_item_id: `made_${n}`, channel_name: 'X', channel_logo: null,
+            program_start: at, program_end: at + 3600000, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: Date.now() });
+        d.prepare('UPDATE scheduled_recordings SET rule_id = 77 WHERE id = ?').run(s.id);
+        d.prepare('INSERT INTO schedule_rule_made (schedule_id, rule_id) VALUES (?, 77)').run(s.id);
+        return s.id;
+    };
+    const entry = (id) => d.prepare('SELECT COUNT(*) AS n FROM schedule_rule_made WHERE schedule_id = ?').get(id).n;
+    const [cleared, handed, gone, kept] = [1, 2, 3, 4].map(make);
+    d.prepare('UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ?').run(cleared);
+    d.prepare('UPDATE scheduled_recordings SET rule_id = 78 WHERE id = ?').run(handed);
+    d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(gone);
+    d.prepare("UPDATE scheduled_recordings SET status = 'waiting', rule_id = 77 WHERE id = ?").run(kept);
+    assert.deepEqual([cleared, handed, gone, kept].map(entry), [0, 0, 0, 1]);
+    for (const id of [cleared, handed, kept]) scheduled.delete(id);
+});
+
+// 2-RECORDING S4: the tick's two readings of a pending schedule's window, each with what sets it apart.
+test('due counts the start-early and skips one being cancelled; missed is judged to the padded guide end', () => {
+    const T = Date.now() + 80 * 3600000, MIN = 60000;
+    const make = (over = {}) => scheduled.create({ title: 'Edge', description: null, source_id: 1, channel_item_id: `edge_${Math.random()}`, channel_name: 'X',
+        channel_logo: null, program_start: T, program_end: T + 60 * MIN, pre_buffer_min: 5, post_buffer_min: 10, created_by: 1, created_at: Date.now(), ...over }).id;
+    const plain = make(), cancelling = make(), overtime = make(), recording = make();
+    scheduled.setCancelling(cancelling, true);
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET event_stop = ? WHERE id = ?').run(T + 200 * MIN, overtime);
+    scheduled.setStatus(recording, 'recording');
+    const mine = [plain, cancelling, overtime, recording];
+    const ids = (rows) => rows.map(r => r.id).filter(id => mine.includes(id));
+    const sooner = make({ program_start: T - MIN });
+    mine.push(sooner);
+    assert.deepEqual(ids(scheduled.findDueToStart(T)), [sooner, plain, overtime], 'the earliest first');
+    scheduled.delete(mine.pop());
+    assert.deepEqual(ids(scheduled.findDueToStart(T - 5 * MIN - 1)), []);
+    assert.deepEqual(ids(scheduled.findDueToStart(T - 5 * MIN)), [plain, overtime]);
+    assert.deepEqual(ids(scheduled.findMissed(T + 70 * MIN)), []);
+    assert.deepEqual(ids(scheduled.findMissed(T + 70 * MIN + 1)), [plain, cancelling, overtime]);
+    for (const id of mine) scheduled.delete(id);
+});

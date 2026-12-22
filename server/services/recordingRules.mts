@@ -26,6 +26,7 @@ import { getDb } from '../db/sqlite.mts';
 import { bareChannelId } from './channelIds.mts';
 import { disabledProviders } from './channelNumbers.mts';
 import { scheduled as scheduledDb, initSchema } from '../db/recordingsDb.mts';
+import { recordingWindow } from './recordingWindow.mts';
 import { gameRuleSpent } from './gameRuleLife.mts'; // #234: a game rule is spent 36 h after its game's start
 import * as engine from './recordingEngine.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
@@ -278,9 +279,9 @@ async function followsStopped(userId: number | null | undefined, now = Date.now(
         // Codex on 1113 (high): only a booking this rule made (rule_id: the rule pass never takes one it found, an exact
         // slot's included) under its present maker (created_by); (medium) not started: pending for the recorder (waiting
         // for a provider too) until its recording window has passed, not by its nominal start
-        const pending = db().prepare<[number, number | null, number], ScheduledRow>(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND created_by IS ? AND EXISTS (SELECT 1 FROM schedule_rule_made m WHERE m.schedule_id = scheduled_recordings.id AND m.rule_id = scheduled_recordings.rule_id)
-            AND status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0
-            AND program_end + COALESCE(post_buffer_min, 0) * 60000 >= ?`).all(rule.id, rule.created_by, now);
+        const pending = db().prepare<[number, number | null], ScheduledRow>(`SELECT * FROM scheduled_recordings WHERE rule_id = ? AND created_by IS ? AND EXISTS (SELECT 1 FROM schedule_rule_made m WHERE m.schedule_id = scheduled_recordings.id AND m.rule_id = scheduled_recordings.rule_id)
+            AND status IN ('scheduled', 'waiting') AND COALESCE(cancelling, 0) = 0`)
+            .all(rule.id, rule.created_by).filter(s => recordingWindow(s).floor >= now);
         for (const s of pending) {
             const league = leagueOf(rule, s);
             if (league ? leagues.includes(league) : leagues.length > 0) continue;
@@ -308,7 +309,6 @@ async function followsStopped(userId: number | null | undefined, now = Date.now(
                 continue;
             }
             if (!db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE id = ? AND status = 'cancelled'`).run(s.id).changes) continue;
-            db().prepare('DELETE FROM schedule_rule_made WHERE schedule_id = ?').run(s.id);
             // no viewer cancelled it: every team rule's hit on it goes, so one that wants the game again books it afresh
             db().prepare(`DELETE FROM recording_rule_hits WHERE schedule_id = ? AND rule_id IN (SELECT id FROM recording_rules WHERE kind = 'team')`).run(s.id);
             cancelled++;
@@ -601,14 +601,13 @@ function remove(id: number | string): { cancelled: number } | null {
     for (const s of pending) engine.cancelScheduled(s.id).catch(() => {});
     // Cancelled by deleting the rule, not by the viewer: no longer the rule's, so a later rule may record them.
     db().prepare(`UPDATE scheduled_recordings SET rule_id = NULL WHERE rule_id = ? AND status IN ('scheduled', 'waiting', 'cancelled')`).run(rule.id);
-    db().prepare('DELETE FROM schedule_rule_made WHERE rule_id = ? AND schedule_id NOT IN (SELECT id FROM scheduled_recordings WHERE rule_id = ?)').run(rule.id, rule.id);
     db().prepare('DELETE FROM recording_rule_hits WHERE rule_id = ?').run(rule.id);
     dropRule(rule);
     console.log(`[Rules] Rule #${rule.id} deleted; ${pending.length} upcoming schedule(s) cancelled`);
     return { cancelled: pending.length };
 }
 
-// ---- what a rule would record ------------------------------------------------------------
+// ---- the pass ----------------------------------------------------------------------------
 
 let running: Promise<Made[]> | null = null;
 let lastRun = 0, retries = 0;
@@ -702,13 +701,13 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 // D3 (0253): an existing schedule is reconciled first, so a correction back to a time
                 // seen before (A -> B -> A, its identity already a hit) still moves it; the hit only
                 // stops a second schedule being made.
-                const existing = paired(c) ? events.get(c) || null : episodes.resolved.get(c) || null;
-                if (existing) {
+                const known = paired(c) ? events.get(c) || null : episodes.resolved.get(c) || null;
+                if (known) {
+                    // As it is now: a viewer may have moved or cancelled it since this pass read it, and one they moved is theirs.
+                    const existing = scheduledDb.getById(known.id);
+                    if (!existing) continue;
                     // #377: cancelled since this pass paired it, its game being off (cancelOffBooking): no hit, so the new date is booked
-                    if (c.gameId && existing.rule_id && existing.status !== 'cancelled') {
-                        const live = scheduledDb.getById(existing.id);
-                        if (!live || (live.status === 'cancelled' && !live.rule_id)) continue;
-                    }
+                    if (known.rule_id && known.status !== 'cancelled' && existing.status === 'cancelled' && !existing.rule_id) continue;
                     // F4: a moved programme's pending schedule follows it (the viewer's cancel just holds).
                     // #329 (Codex round 1, high): only this rule's own schedule: one it found already set (a viewer's, or
                     // another rule's, by game or programme) is never changed by it.
