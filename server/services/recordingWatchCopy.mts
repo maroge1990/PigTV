@@ -159,6 +159,8 @@ async function startFollower(recordingId: number, epoch: Epoch): Promise<boolean
     followers.set(key, entry);
     entry.proc = 'starting';
     const codecs = await media.nativeTools.codecs(path.join(epoch.dir, first.name));
+    // Stopped while the codecs were read (stopFollowers: the recording was deleted, or its file is made): nothing would stop a copy started now.
+    if (followers.get(key) !== entry) return false;
     let proc;
     try {
         var plan = partInput(epoch.dir, nextPart(epoch.dir));

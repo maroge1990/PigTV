@@ -2019,6 +2019,28 @@ test('#34: a copy that died after the last piece ends without ffmpeg once the ar
     assert.equal(view.segments, 4, 'and the next epoch shows');
 });
 
+// Codex on the file split: the watch copies are stopped while one is still reading its first piece's codecs; it then
+// started ffmpeg with nothing left to stop it, on a folder about to be deleted.
+test('a watch copy stopped while its codecs are read is never started', async () => {
+    const work = fs.mkdtempSync(path.join(sandbox, 'stopped-')), e1 = path.join(work, 'e1');
+    fs.mkdirSync(e1);
+    fs.writeFileSync(path.join(e1, 'a000000.ts'), 'a');
+    fs.writeFileSync(path.join(e1, 'archive.m3u8'), '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.000000,\na000000.ts\n');
+    const real = engine._nativeTools.codecs, before = starts().length;
+    let answer;
+    engine._nativeTools.codecs = () => new Promise(r => { answer = () => r({ video: 'h264', audio: 'aac' }); });
+    try {
+        const view = segments.ensureView({ id: 777002, work_dir: work });
+        assert.equal(segments._followers.get('777002:1').proc, 'starting');
+        segments.stopFollowers(777002);
+        answer();
+        await view;
+        await sleep(300);
+        assert.equal(starts().length, before, 'no ffmpeg');
+        assert.equal(segments._followers.has('777002:1'), false);
+    } finally { engine._nativeTools.codecs = real; }
+});
+
 // #288 (Opus M3): an epoch whose ffmpeg was refused before its first segment writes no archive.m3u8, so it read as not
 // ended and the watch playlist stopped at it: a capturing recording could not be watched past an outage.
 test('#288: watching a capturing recording goes on past an epoch that was refused before it wrote anything', async () => {
