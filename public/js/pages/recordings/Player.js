@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(RecordingsPage.prototype, {
+/** @satisfies {ThisType<RecordingsPage>} */
+const RecordingsPagePlayer = {
     /**
      * Open the player. #62: the page asks the server for the address (`/playback?async=1`, or `/watch` for a recording
      * still in progress), shows "Preparing…" while the server gets it ready, then plays it; every failure is written in
@@ -136,7 +137,7 @@ Object.assign(RecordingsPage.prototype, {
         const note = overlay.querySelector('.go-live-note');
         const back = overlay.querySelector('.go-live-back');
         if (!button || !video) return;
-        const state = overlay._goLive = { finished: false, away: false, from: null, timer: null, poll: null };
+        const state = overlay._goLive = /** @type {any} */ ({ finished: false, away: false, from: null, timer: null, poll: null });
         // the newest point: hls.js's live edge, else the end of what can be seeked less a few seconds
         const newest = () => {
             const hls = overlay._hls;
@@ -375,4 +376,5 @@ Object.assign(RecordingsPage.prototype, {
             if (opener && opener.focus && opener.isConnected !== false) opener.focus();
         }
     }
-});
+};
+Object.assign(RecordingsPage.prototype, RecordingsPagePlayer);

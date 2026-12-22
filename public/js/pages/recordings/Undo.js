@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(RecordingsPage.prototype, {
+/** @satisfies {ThisType<RecordingsPage>} */
+const RecordingsPageUndo = {
     // ---- delete and cancel, with Undo ----------------------------------------
 
     /**
@@ -229,4 +230,5 @@ Object.assign(RecordingsPage.prototype, {
         this.defer({ key: `schedule:${id}`, message: 'Recording cancelled', failText: 'Could not cancel it',
             send: (options) => API.recordings.cancelScheduled(id, options), cancel: { id, title: item && item.title } });
     }
-});
+};
+Object.assign(RecordingsPage.prototype, RecordingsPageUndo);

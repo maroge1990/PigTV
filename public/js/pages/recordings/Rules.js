@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(RecordingsPage.prototype, {
+/** @satisfies {ThisType<RecordingsPage>} */
+const RecordingsPageRules = {
     // ---- R5: recording rules -------------------------------------------------
 
     drawRules() {
@@ -91,4 +92,5 @@ Object.assign(RecordingsPage.prototype, {
             UI.toast(UI.errorText(err, 'Could not change the rule.'), { kind: 'error' });
         }
     }
-});
+};
+Object.assign(RecordingsPage.prototype, RecordingsPageRules);

@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(RecordingsPage.prototype, {
+/** @satisfies {ThisType<RecordingsPage>} */
+const RecordingsPageRecorded = {
     drawRecorded() {
         const el = this.recordingsList;
         if (!el) return;
@@ -155,7 +156,7 @@ Object.assign(RecordingsPage.prototype, {
         const started = (r) => Number(r.started_at) || 0;
         const newest = (a, b) => (started(b) - started(a)) || (Number(b.id) - Number(a.id));
         const sorts = {
-            newest: (a, b) => ((b.status === 'recording') - (a.status === 'recording')) || newest(a, b),
+            newest: (a, b) => (/** @type {any} */ (b.status === 'recording') - /** @type {any} */ (a.status === 'recording')) || newest(a, b),
             oldest: (a, b) => (started(a) - started(b)) || (Number(a.id) - Number(b.id)),
             title: (a, b) => String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base', numeric: true }) || newest(a, b)
         };
@@ -351,4 +352,5 @@ Object.assign(RecordingsPage.prototype, {
         };
         return labels[status] || status;
     }
-});
+};
+Object.assign(RecordingsPage.prototype, RecordingsPageRecorded);

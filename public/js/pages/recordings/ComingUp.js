@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(RecordingsPage.prototype, {
+/** @satisfies {ThisType<RecordingsPage>} */
+const RecordingsPageComingUp = {
     drawComingUp() {
         const el = this.scheduledList;
         if (!el) return;
@@ -131,4 +132,5 @@ Object.assign(RecordingsPage.prototype, {
             UI.toast(UI.errorText(err, 'Could not record this one instead.'), { kind: 'error' });
         }
     }
-});
+};
+Object.assign(RecordingsPage.prototype, RecordingsPageComingUp);
