@@ -154,7 +154,7 @@ interface ResponseEntry { rev: number; minute: number; bytes: number; out: Event
 export interface CategoryCount { category: string; programmes: number }
 
 export interface EventsOptions {
-    hours?: unknown; userId?: UserId; now?: number; withRule?: boolean; include?: string | undefined;
+    hours?: unknown; userId?: UserId; now?: number; withRule?: boolean; include?: string | undefined; reach?: boolean;
     decorateChannels?: Decorate; pastSlot?: boolean;
     /** Also games to come that ESPN does not list (offList): the recording rules' reading. */
     unlisted?: boolean;
@@ -1045,25 +1045,37 @@ function scheduleRebuild(now = Date.now(), decorateChannels: Decorate | null = l
 }
 
 /**
- * #56: where each live game (an event of kind `event`, never a replay) airs, from the last built list; it never builds
- * one. Map `${sourceId}:${stableId || id}` -> [[start, end], ...] (each channel's own airing, #20), or null when nothing
- * is built yet. Worked out once per build.
+ * #56: where each game airs, and whether it is played live there, from the last built list; it never builds one.
+ * Map `${sourceId}:${stableId || id}` -> [[start, end, live], ...] (each channel's own airing, #20), or null when nothing
+ * is built yet. Worked out once per build. #458: a replay is not live, whatever its channel flags, and neither is a
+ * listing no official fixture has, in a league and at a time whose fixtures have been read (sportsFixtures.snapshot).
  */
-const liveIndexes = new WeakMap<Built, Map<string, [number, number][]>>();
+const liveIndexes = new WeakMap<Built, Map<string, [number, number, boolean][]>>();
 function liveAirings() {
     const built = cache && cache.built;
     if (!built || !Array.isArray(built.events)) return null;
     let index = liveIndexes.get(built);
     if (index) return index;
     index = new Map();
+    const games = built.events.filter(ev => ev.kind === 'event'), unknown = new Set<SportEvent>();
+    try {
+        const read = sportsFixtures.snapshot(new Set(games.map(ev => ev.league)));
+        const asked = games.filter(ev => { const c = read.get(ev.league)?.coverage; return Boolean(c && ev.start >= c.from && ev.start < c.to); });
+        if (asked.length) {
+            const catalogue = sportsDashboard.store().catalog();
+            const real = new Set([...sportsDashboard.matchForPages(catalogue, asked, undefined, undefined, undefined, catalogue).values()].flat());
+            for (const ev of asked) if (!real.has(ev)) unknown.add(ev);
+        }
+    } catch { /* the collector's store cannot be read: as listed */ }
     for (const ev of built.events) {
-        if (ev.kind !== 'event' || !ev.airingTimes) continue;
+        if (!DEFAULT_KINDS.has(ev.kind) || !ev.airingTimes) continue;
+        const live = ev.kind === 'event' && !unknown.has(ev);
         for (const ch of ev.channels || []) {
             const t = ev.airingTimes[ch.key];
             if (!t) continue;
             const key = `${ch.sourceId}:${ch.stableId || ch.id}`;
             if (!index.has(key)) index.set(key, []);
-            index.get(key)!.push(t);
+            index.get(key)!.push([t[0], t[1], live]);
         }
     }
     liveIndexes.set(built, index);
@@ -1302,8 +1314,8 @@ async function endedEvents({ leagues, userId, now = Date.now(), decorateChannels
  * adds `rule` and `match` (how it was recognised) and `kindRule` (why it is that kind;
  * the admin preview).
  */
-async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, unlisted = false }: EventsOptions = {}) {
-    const span = clampHours(hours) * HOUR_MS;
+async function eventsFor({ hours, userId, now = Date.now(), withRule = false, include, decorateChannels, pastSlot = false, reach = false, unlisted = false }: EventsOptions = {}) {
+    const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS; // `reach`: the server's own readers, never a query
     const built = await cachedEvents(now, decorateChannels);
     const isFav = favouriteTest(userId);
 
@@ -1331,10 +1343,10 @@ async function eventsFor({ hours, userId, now = Date.now(), withRule = false, in
  * leagues), so the public shelves never change; no extra league is C-I's own list. -> { now, events } as eventsFor.
  */
 let dvrCache: { key: string; promise: Promise<Built> } | null = null; // { key, promise } of the one extra-league build
-async function dvrEvents({ hours, now = Date.now(), leagues = [] }: { hours?: unknown; now?: number; leagues?: string[] } = {}) {
+async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false }: { hours?: unknown; now?: number; leagues?: string[]; reach?: boolean } = {}) {
     const follow = getFollow();
     const extra = [...new Set(leagues)].filter(l => typeof l === 'string' && l && !follow.includes(l)).sort();
-    if (!extra.length) return eventsFor({ hours, now, unlisted: true });
+    if (!extra.length) return eventsFor({ hours, now, reach, unlisted: true });
     const { bucket, key } = buildKeyFor(now);
     const wanted = `${key}|${extra.join('\u0001')}`;
     if (!dvrCache || dvrCache.key !== wanted) {
@@ -1348,7 +1360,7 @@ async function dvrEvents({ hours, now = Date.now(), leagues = [] }: { hours?: un
         dvrCache = entry;
     }
     const built = await dvrCache.promise;
-    const span = clampHours(hours) * HOUR_MS, after = keptFrom(built), isFav = favouriteTest(null);
+    const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS, after = keptFrom(built), isFav = favouriteTest(null);
     const events = built.events.filter(ev => DEFAULT_KINDS.has(ev.kind) && ev.end > now && ev.start < now + span && ev.end > after)
         .map(ev => eventOut(ev, now, isFav));
     return { now, events };

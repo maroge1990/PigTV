@@ -5,7 +5,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // #458, Codex on 4.2.1 (high): between seasons ESPN lists no AFL game at all. A round or final the guide flags live is
 // nearly always an archive game (Fox Footy flags them so), but it may be a final moved or a first round not listed yet: it
-// stays off a viewer's list until it starts, and is never lost to a recording rule. Before, it was a replay everywhere.
+// stays off a viewer's list until it starts, and is an event a recording rule can book. Before, it was a replay everywhere.
 process.env.PIGTV_DB_BACKUPS = '0';
 const sandbox = serverSandbox('sport-unlisted-live');
 const load = p => require(path.join(sandbox, 'server', p));
@@ -52,9 +52,15 @@ test('one the guide does not flag live is an ordinary repeat, and stays on the l
     assert.deepEqual(list.map(e => [e.kind, e.start]), [['replay', AIRS + 24 * H]]);
 });
 
-test('...and a recording rule still records it', async () => {
+test('...and a recording rule records it once ESPN has the game, though its last whole list does not name it yet', async () => {
     const rules = load('services/recordingRules.mts');
+    const booked = () => sqlite.getDb().prepare('SELECT title, program_start FROM scheduled_recordings').all();
     rules.create({ kind: 'sport', match: 'AFL' });
     await rules.evaluate({ now: NOW });
-    assert.deepEqual(sqlite.getDb().prepare('SELECT title, program_start FROM scheduled_recordings').all(), [{ title: SHOWN, program_start: AIRS }]);
+    assert.deepEqual(booked(), [], 'the fixture says which games are real');
+    const side = (id, name) => ({ id, name, aliases: [name], logo: null });
+    dashboard.store().ingest([{ id: 'espn:australian-football/afl:9', league: 'AFL', start: AIRS + 10 * 60e3, end: null, title: 'Sydney v Richmond', session: null, circuit: null, format: null,
+        competitors: [side('1', 'Sydney'), side('2', 'Richmond')], snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }], NOW);
+    await rules.evaluate({ now: NOW });
+    assert.deepEqual(booked(), [{ title: SHOWN, program_start: AIRS }]);
 });
