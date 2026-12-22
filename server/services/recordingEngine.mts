@@ -863,8 +863,7 @@ function appdataReady(schedule: ScheduledRow, settings: Settings): boolean {
     const now = stillPending(schedule.id);
     if (!now) return false;
     waitForSlot(now, why, now.clash_winner ?? null);
-    // A viewer already asked would stop for nothing. One who chose Keep watching is asked no more, and that is remembered.
-    if (!coordinator._prompts.get(now.id)?.declinedAt) coordinator.clearPrompt(now.id);
+    coordinator.pausePrompt(now.id); // a viewer already asked would stop for nothing; Keep watching still counts
     if (now.error !== why) {
         console.error(`[Recordings] Schedule #${schedule.id} is due but waits: ${refusalMessage(check, segments.workRoot(), minFreeGB)}`);
         try { notify.recordingWaitsForDisk(now.title, why); } catch (e) { /* best-effort (R11) */ }
