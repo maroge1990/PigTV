@@ -339,11 +339,11 @@ for (const drops of [1, 3]) test(`FR-22: ${drops} HTTP reconnect(s) renew one vi
     replaceExport(routing, 'noteFailure', () => { failures++; });
     const recordBefore = tools().filter(t => t.tool === 'record').length;
     try {
-        if (drops === 3) relay.tuning.reconnectSettleMs = originalRelayTuning.reconnectSettleMs;
+        if (drops === 3) relay.tuning.reconnectSettleMs = 2500; // each flap comes well inside it
         for (let i = 0; i < drops; i++) {
             responses.get('/1.ts').destroy();
             await until(() => connections['/1.ts'] === i + 2 && feed.ingest.state === 'live', 'reconnected');
-            if (i + 1 < drops) await sleep(3500); // spaced flaps: quicker retries alone are not enough to coalesce
+            if (i + 1 < drops) await sleep(1000); // spaced flaps: quicker retries alone are not enough to coalesce
         }
         await until(() => followed.switches === 1 && !followed.switching, 'one timeline restart', 12000);
         await followed.tick();

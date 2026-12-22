@@ -31,8 +31,9 @@ before(async () => {
     provider = http.createServer((req, res) => {
         connections++;
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
-        const p = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25',
-            '-f', 'lavfi', '-i', 'sine=frequency=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-f', 'mpegts', 'pipe:1']);
+        // Paced, but at five times real time: segments of several seconds are written that much sooner.
+        const p = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-readrate', '5', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25',
+            '-readrate', '5', '-f', 'lavfi', '-i', 'sine=frequency=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-f', 'mpegts', 'pipe:1']);
         generators.add(p); p.stdout.pipe(res); p.stderr.resume();
         res.on('close', () => { p.kill('SIGKILL'); generators.delete(p); });
     });
