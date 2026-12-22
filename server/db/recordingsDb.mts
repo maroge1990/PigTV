@@ -265,7 +265,7 @@ function initSchema() {
             BEGIN DELETE FROM schedule_rule_made WHERE schedule_id = OLD.id; END;
         `);
     } catch (e) { /* a partial test db: with no entries an unfollow cancels nothing */ }
-    // #458: the official game of a rule's booking that has no sport_game_id: a Test's day (recordingRules.noteFixture).
+    // #458: the official game of a rule's booking that has no sport_game_id: a Test's day (rulePairing.noteFixture).
     // A table of its own, so an older build after a rollback ignores it.
     db.exec(`
         CREATE TABLE IF NOT EXISTS schedule_fixture (
@@ -299,7 +299,7 @@ function initSchema() {
         db.exec('ALTER TABLE recording_rules ADD COLUMN sport TEXT');
     } catch (e) { /* already present */ }
     // 1.16.0: a 'team' rule's ESPN team id and the league it was chosen in (the match name stays, display only): the
-    // rule books the games of that id (recordingRules.teamCandidates). Additive: older builds ignore both and keep
+    // rule books the games of that id (ruleCandidates.teamCandidates). Additive: older builds ignore both and keep
     // matching by name. Filled for older rules by services/sportTeamIds.js where the name maps to one team.
     // espn_source: 'chosen' (a client picked that team: the rule books by the id) or 'migrated' (sportTeamIds.js inferred
     // it from the name: kept for the apps, the rule still books by name, so no later change of follows narrows it).

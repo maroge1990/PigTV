@@ -470,7 +470,7 @@ function moveRules(db: Db, fromId: number, { toId, names }: Listed, mapping: Map
     }
 }
 
-const SAME_AIRING_MS = 15 * 60 * 1000; // recordingRules.NEAR_MS
+const SAME_AIRING_MS = 15 * 60 * 1000; // ruleShared.NEAR_MS
 
 interface Booking { id: number; k: string; status: string; title: string; start: number; end: number; pre: number; post: number; rule_id: number | null; created_by: number | null; sport_game_id: string | null; cancelling: number | null }
 

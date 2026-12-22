@@ -506,7 +506,7 @@ test('hours defaults to 6 and is clamped to 1-72 (0153: a whole weekend; was 24)
 });
 
 // #291: since D-42 the event list follows leagues only (classify); a team written "League: Team" is a sport recording
-// rule's match (recordingRules.sportCandidates: compileFollow + followedKeyword over C-I's events), as the Apple and web
+// rule's match (ruleCandidates.sportCandidates: compileFollow + followedKeyword over C-I's events), as the Apple and web
 // clients' "Record every ..." send it.
 test('0185: a sport rule\'s team ("NFL: Arizona Cardinals") follows its games by full name, or by a short name inside its league', async () => {
     const ev = load('services/sportsEvents.mts');
