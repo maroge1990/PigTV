@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(EpgGuide.prototype, {
+/** @satisfies {ThisType<EpgGuide>} */
+const EpgGuideRecording = {
     /** Put the record marks right on the cells on screen, after the schedules changed (no redraw of the grid). */
     syncRecordingMarks() {
         if (!this.container) return;
@@ -94,9 +95,11 @@ Object.assign(EpgGuide.prototype, {
             UI.toast(UI.errorText(err, 'Could not schedule the recording.'), { kind: 'error' });
         }
     }
-});
+};
+Object.assign(EpgGuide.prototype, EpgGuideRecording);
 
-Object.assign(EpgGuide, {
+/** @satisfies {ThisType<typeof EpgGuide>} */
+const EpgGuideRecordingStatics = {
     /** The schedules that still matter to the guide: waiting to start, or recording now. */
     isActiveSchedule(row) {
         return !!row && ['scheduled', 'waiting', 'recording'].includes(row.status);
@@ -113,4 +116,5 @@ Object.assign(EpgGuide, {
         const text = EpgGuide.recordingText(row);
         return `<span class="epg-rec-mark${row.status === 'recording' ? ' recording-now' : ''}" role="img" aria-label="${text}" title="${text}"></span>`;
     }
-});
+};
+Object.assign(EpgGuide, EpgGuideRecordingStatics);

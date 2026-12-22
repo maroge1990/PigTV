@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(EpgGuide.prototype, {
+/** @satisfies {ThisType<EpgGuide>} */
+const EpgGuideSearch = {
     /** #321 (5): programmes whose title holds `term`, on air or starting in the next 24 h, soonest first. */
     findProgrammes(term, { limit = 30 } = {}) {
         const needle = String(term || '').toLowerCase().trim();
@@ -56,4 +57,5 @@ Object.assign(EpgGuide.prototype, {
             this.container.insertAdjacentHTML?.('afterbegin', html);
         }
     }
-});
+};
+Object.assign(EpgGuide.prototype, EpgGuideSearch);

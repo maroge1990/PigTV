@@ -984,7 +984,7 @@ class EpgGuide {
         if (existing) existing.remove();
 
         // Calculate position relative to EPG start time
-        const minutesFromStart = (now - this.startTime) / 60000;
+        const minutesFromStart = (/** @type {any} */ (now) - /** @type {any} */ (this.startTime)) / 60000;
         if (minutesFromStart < 0 || minutesFromStart > 1440) return; // Not in visible 24h range
 
         // Get sidebar width to offset the indicator

@@ -4,7 +4,8 @@
  */
 'use strict';
 
-Object.assign(EpgGuide.prototype, {
+/** @satisfies {ThisType<EpgGuide>} */
+const EpgGuideProgrammeMenu = {
     /**
      * The programme menu (Apple's ProgrammeMenu): what is on, when and where; Watch now when it is on air; Record or
      * Cancel recording as it already is or not; Record every episode; the buffers under Options.
@@ -154,4 +155,5 @@ Object.assign(EpgGuide.prototype, {
             footer.querySelector('#modal-record-series').onclick = addSeries(false);
         }
     }
-});
+};
+Object.assign(EpgGuide.prototype, EpgGuideProgrammeMenu);
