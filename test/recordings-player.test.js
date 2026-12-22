@@ -289,11 +289,15 @@ test('#514: watching a recording in progress whose Dolby sound the browser canno
     t.page.play(7, { watch: true });
     await settle();
     // any other codec trouble keeps its one recovery, and is not called Dolby
-    for (const other of [{ details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=hvc1.2.4.L153.B0,mp4a.40.2' }, { details: 'bufferIncompatibleCodecsError' }]) {
+    let playsDolby = true; // then it is the picture it refused
+    t.context.MediaSource = { isTypeSupported: (type) => playsDolby || !/ac-3|ec-3/.test(type) };
+    for (const other of [{ details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=hvc1.2.4.L153.B0,mp4a.40.2' }, { details: 'bufferIncompatibleCodecsError' },
+        { details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=ec-3,hvc1.2.4.L153.B0' }]) {
         handlers.error({}, { fatal: true, type: 'mediaError', ...other });
         assert.equal(recovered, 1);
         assert.doesNotMatch(t.status().innerHTML, /Dolby/);
     }
+    playsDolby = false;
     t.page.closePlayer();
     t.page.play(7, { watch: true });
     await settle();
