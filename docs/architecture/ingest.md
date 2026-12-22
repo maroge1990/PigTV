@@ -49,6 +49,12 @@ becomes a managed viewer. 0191's direct-read protection is unchanged. The coordi
 lease. Relay legs and standbys also use the ingest (0282); warm channels and direct plays keep their own connections. `stream-doctor bench
 --via-ingest <sample>` compares the session's output from the URL and through the ingest (SAME expected).
 
+**A start whose connection is taken.** A warm or standby start (or a viewer's, forced out) holds only a lease while it probes. Giving
+the lease up cancels the probe (`beginReading`, `probedOnLease`): ffprobe is killed, a wait on the shared feed is dropped, and a
+feed only that probe read closes without its linger. The lease **counts until that is done**, and `releaseStream` waits for it (5 s
+at most, logged), so the newcomer never opens a second connection beside it. The start then ends as superseded, never as a provider
+failure. A lease that expires cancels its probe too; one bound to its session meanwhile is released as that session.
+
 **The ingest in detail**
 
 An **ingest** reads one provider stream once and hands the bytes to any number of **subscribers**.

@@ -1,0 +1,238 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
+const { test, before, after, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { once } = require('node:events');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+
+// What the provider sees while connections change hands: never more
+// connections than its limit. A warm or standby start whose lease is taken stops its probe, and the lease counts until that
+// has closed.
+// The real route, relay, strategy, warming, coordinator, engine and ingest over a fake provider that counts what is open;
+// ffmpeg and ffprobe are scripts.
+const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-conn-count-')));
+fs.cpSync(path.join(__dirname, '../server'), path.join(sandbox, 'server'), { recursive: true });
+fs.cpSync(path.join(__dirname, '../package.json'), path.join(sandbox, 'package.json'));
+fs.symlinkSync(path.resolve(__dirname, '../node_modules'), path.join(sandbox, 'node_modules'), 'junction');
+process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
+process.chdir(sandbox);
+
+const load = p => require(path.join(sandbox, 'server', p));
+const db = load('db');
+const sqlite = load('db/sqlite');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const engine = load('services/recordingEngine');
+engine._setPrepareQueue(false);
+const ingest = load('services/ingest.mts');
+const relay = load('services/streamRelay.mts');
+const routing = load('services/providerRouting.mts');
+const interruptions = load('services/playbackInterruptions.mts');
+const strategy = load('services/playbackStrategy.mts');
+const warming = load('services/channelWarming.mts');
+const originalTuning = { ...ingest.tuning };
+const originalRelayTuning = { ...relay.tuning };
+const responses = new Map();
+const { probeCache } = load('services/streamProbe.mts');
+const { scheduled, recordings } = load('db/recordingsDb');
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+async function until(cond, label, ms = 10000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { if (await cond()) return; await sleep(50); }
+    assert.fail(`timed out waiting for: ${label}`);
+}
+
+// ---- the provider -------------------------------------------------------------------------
+let connections = {};
+let open = {}; // provider connections open now, per path
+let peak = 0; // the most provider connections open at once, all paths together
+let seq = 0;
+function packet(pid, n) {
+    const p = Buffer.alloc(188, 0xff);
+    p[0] = 0x47; p[1] = (pid === 0 ? 0x40 : 0) | ((pid >> 8) & 0x1f); p[2] = pid & 0xff; p[3] = 0x10 | (n & 0x0f);
+    p.writeUInt32BE(n, 4);
+    return p;
+}
+let provider, base;
+
+// ---- ffmpeg (sessions), ffprobe, and the recording's ffmpeg --------------------------------
+const log = path.join(sandbox, 'tools.log');
+const tools = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
+const FFMPEG = path.join(sandbox, 'ffmpeg-fake');
+fs.writeFileSync(FFMPEG, `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ tool: 'ffmpeg', args }) + '\\n');
+const out = args[args.length - 1];
+const playlist = () => fs.writeFileSync(out, '#EXTM3U\\n#EXTINF:4,\\nseg0000.ts\\n');
+if (args[args.indexOf('-i') + 1] === 'pipe:0') {
+  let got = 0;
+  process.stdin.on('data', d => { got += d.length; if (got > 4000 && !fs.existsSync(out)) playlist(); });
+  process.stdin.on('end', () => process.exit(0));
+} else { playlist(); setInterval(() => {}, 1000); }
+`);
+const FFPROBE = path.join(sandbox, 'ffprobe-fake');
+fs.writeFileSync(FFPROBE, `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ tool: 'ffprobe', args }) + '\\n');
+const answer = () => { process.stdout.write(JSON.stringify({ streams: [
+  { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '25/1' },
+  { codec_type: 'audio', codec_name: 'aac', profile: 'LC', channels: 2 } ], format: { format_name: 'mpegts' } })); process.exit(0); };
+if (args[args.length - 1] === 'pipe:0') { let got = 0; process.stdin.on('data', d => { got += d.length; if (got > 2000) answer(); }); }
+else require('http').get(args[args.length - 1], res => { let got = 0; res.on('data', d => { got += d.length; if (got > 2000) answer(); }); });
+`);
+const RECFF = path.join(sandbox, 'rec-ffmpeg-fake');
+fs.writeFileSync(RECFF, `#!${process.execPath}
+const fs = require('fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ tool: 'record', args }) + '\\n');
+const out = fs.createWriteStream(args[args.length - 1]);
+if (args[args.indexOf('-i') + 1] === 'pipe:0') { process.stdin.pipe(out); process.stdin.on('end', () => out.end(() => process.exit(0))); }
+else { out.write(Buffer.alloc(4000)); setInterval(() => out.write(Buffer.alloc(500)), 50); }
+`);
+for (const f of [FFMPEG, FFPROBE, RECFF]) fs.chmodSync(f, 0o755);
+
+let A, server, routeBase, userId;
+function tokenFor(deviceId) {
+    sqlite.getDb().prepare('INSERT OR IGNORE INTO devices (id, user_id, name, platform, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(deviceId, String(userId), deviceId, 'test', Date.now(), Date.now());
+    return jwt.sign({ id: userId, username: 'owner', role: 'admin', deviceId }, process.env.JWT_SECRET, { expiresIn: '1h' });
+}
+async function play(channelId, device, { force = false } = {}) {
+    const response = await fetch(`${routeBase}/api/playback/resolve`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenFor(device)}` },
+        body: JSON.stringify({ sourceId: A.id, channelId, capabilities: { segmentedDelivery: true }, ...(force ? { force: true } : {}) })
+    });
+    return { status: response.status, body: await response.json() };
+}
+const sessionsNow = () => transcodeSession.getAllSessions();
+
+before(async () => {
+    provider = http.createServer((req, res) => {
+        connections[req.url] = (connections[req.url] || 0) + 1;
+        open[req.url] = (open[req.url] || 0) + 1;
+        peak = Math.max(peak, Object.values(open).reduce((a, b) => a + b, 0));
+        res.on('close', () => { open[req.url]--; });
+        res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+        responses.set(req.url, res);
+        // '/slow.ts': headers, then nothing: whoever reads it waits until it is told to stop.
+        if (req.url === '/slow.ts') return res.flushHeaders();
+        const timer = setInterval(() => { res.write(Buffer.concat(Array.from({ length: 30 }, () => { const n = seq++; return packet(n % 20 === 0 ? 0 : 256, n); }))); }, 20);
+        res.on('close', () => clearInterval(timer));
+    });
+    provider.listen(0, '127.0.0.1');
+    await once(provider, 'listening');
+    base = `http://127.0.0.1:${provider.address().port}`;
+
+    userId = (await db.users.create({ username: 'owner', role: 'admin' })).id;
+    A = await db.sources.create({ type: 'm3u', name: 'Strong8K', url: 'http://provider.invalid/list.m3u' });
+    const item = sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+                                         VALUES (?, ?, ?, 'live', ?, 'Sport', 0, ?, ?, ?)`);
+    item.run(`${A.id}:pos_1`, A.id, 'pos_1', 'Fox Footy', 1, 's1', `${base}/1.ts`);
+    item.run(`${A.id}:pos_2`, A.id, 'pos_2', 'Fox League', 2, 's2', `${base}/2.ts`);
+    item.run(`${A.id}:pos_3`, A.id, 'pos_3', 'Slow Starter', 3, 's3', `${base}/slow.ts`);
+    await db.settings.update({ maxProviderStreams: 1, sharedIngestEnabled: true, recordingsPath: path.join(sandbox, 'recordings'),
+        minFreeSpaceGB: 0, maxConcurrentRecordings: 3 });
+
+    engine.init({ ffmpegPath: RECFF, ffprobePath: FFPROBE });
+    engine.shutdown();
+    const app = express();
+    app.use(express.json());
+    app.locals.ffmpegPath = FFMPEG;
+    app.locals.ffprobePath = FFPROBE;
+    app.use('/api/playback', load('routes/playback.mts').default);
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    routeBase = `http://127.0.0.1:${server.address().port}`;
+});
+
+afterEach(async () => {
+    await relay.closeAll();
+    Object.assign(ingest.tuning, originalTuning);
+    Object.assign(relay.tuning, originalRelayTuning);
+    interruptions.reset();
+    await engine.stopAllActive(3000);
+    for (const s of scheduled.listUpcoming()) { await engine.cancelScheduled(s.id); scheduled.setStatus(s.id, 'cancelled'); }
+    for (const s of sessionsNow()) await transcodeSession.removeSession(s.id);
+    for (const id of [...coordinator._prompts.keys()]) coordinator.clearPrompt(id);
+    coordinator._leases.clear();
+    ingest.closeAll('test over');
+    probeCache.clear();
+    await until(() => Object.values(open).every(n => n === 0), 'every connection closed');
+    connections = {}; peak = 0;
+    try { fs.unlinkSync(log); } catch { /* none */ }
+    await db.settings.update({ sharedIngestEnabled: true, relayEnabled: false });
+});
+
+after(() => {
+    server?.closeAllConnections?.(); server?.close();
+    provider?.closeAllConnections?.(); provider?.close();
+    try { sqlite.getDb().close(); } catch { /* closed */ }
+    process.chdir(os.tmpdir());
+    try { fs.rmdirSync(path.join(sandbox, 'node_modules')); } catch { /* gone */ }
+    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch { /* left to the OS */ }
+});
+
+const settingsNow = () => db.settings.get();
+const openNow = () => Object.values(open).reduce((a, b) => a + b, 0);
+
+// ---- A: a start whose connection is taken -----------------------------------------------------
+
+/** Warm the slow channel for the TV: its probe opens the provider's one connection and waits on it. */
+async function warmingStart() {
+    const settings = { ...await settingsNow(), warmNextChannel: true };
+    const warmed = warming.warm({ owner: 'device:tv', sourceId: A.id, channelId: 'pos_3', capabilities: { segmentedDelivery: true }, settings, ffprobePath: FFPROBE });
+    await until(() => open['/slow.ts'] === 1, 'the warm probe is connected');
+    return { warmed };
+}
+
+/** A standby's start as the relay makes it: its lease taken only when free, the shared feed read by the probe. */
+async function standbyStart() {
+    const settings = await settingsNow();
+    const lease = coordinator.tryReserveFree(A.id, 'standby', settings, { owner: 'standby:x' });
+    assert.ok(lease);
+    const candidate = { providerId: A.id, url: `${base}/slow.ts` };
+    const started = strategy.resolve({ url: candidate.url, capabilities: { segmentedDelivery: true }, settings, ffprobePath: FFPROBE, owner: 'standby:x', live: true,
+        providerId: A.id, lease, ingestSource: ingest.sourceFor(candidate, settings), sessionOptions: { standby: true } })
+        .then(() => 'started', err => (err.superseded ? 'superseded' : err)).finally(() => coordinator.releaseUnbound(lease));
+    await until(() => open['/slow.ts'] === 1, 'the standby is connected');
+    return { started };
+}
+
+const CONTENDERS = {
+    'a viewer': async () => { const r = await play('pos_2', 'phone'); assert.equal(r.status, 200, JSON.stringify(r.body)); },
+    'a recording': () => recordNow('pos_2', 's2')
+};
+async function recordNow(item, stable) {
+    const now = Date.now();
+    const s = scheduled.create({ title: 'Rec', description: null, source_id: A.id, channel_item_id: item, channel_stable_id: stable,
+        channel_name: item, channel_logo: null, program_start: now - 1000, program_end: now + 60000,
+        pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+    await engine.tick();
+    await until(() => recordings.listBySchedule(s.id)[0]?.status === 'recording', 'the recording');
+}
+
+for (const [who, take] of Object.entries(CONTENDERS)) {
+    test(`A: ${who} takes a warm start's connection mid-probe: the probe closes first, never two connections at a limit of 1`, async () => {
+        const { warmed } = await warmingStart();
+        await take();
+        await until(() => connections['/2.ts'] === 1, 'the newcomer is connected');
+        assert.equal(peak, 1, 'connections open at once');
+        assert.equal(open['/slow.ts'], 0);
+        assert.equal(await warmed, null, 'nothing was warmed');
+    });
+
+    test(`A: ${who} takes a standby's connection while it waits on the shared feed: that feed closes first`, async () => {
+        const { started } = await standbyStart();
+        await take();
+        await until(() => connections['/2.ts'] === 1, 'the newcomer is connected');
+        assert.equal(peak, 1, 'connections open at once');
+        assert.equal(await started, 'superseded', 'not a provider failure');
+    });
+}

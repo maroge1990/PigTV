@@ -323,3 +323,35 @@ test('a standby takes the only spare connection from a warm channel; nothing els
     assert.equal(await coordinator.reserveTakingWarm(null, 'standby', S), null, 'with no warm channel left, nothing more is taken');
     coordinator.releaseLease(standby);
 });
+
+test('a warm lease that is reading the provider counts until that read has closed, and starts nothing more', async () => {
+    const lease = coordinator.tryReserveFree(null, 'warm', S, { owner: 'device:tv' });
+    const reading = coordinator.beginReading(lease);
+    let admitted = null;
+    const asked = coordinator.admitViewer({ owner: 'device:ipad', settings: S }).then(v => { admitted = v; });
+    assert.equal(reading.signal.aborted, true, 'told to stop at once');
+    assert.equal(coordinator.leaseAlive(lease), false, 'its start may not go on');
+    assert.equal(coordinator.bindLease(lease, 'late'), false);
+    assert.equal(coordinator.beginReading(lease), null, 'nor open anything else');
+    await sleep(50);
+    assert.equal(admitted, null, 'the viewer waits for the connection to close');
+    const two = { ...S, maxProviderStreams: 2 };
+    assert.equal(coordinator.tryReserveFree(null, 'standby', two), null, 'both count meanwhile');
+    reading.done();
+    await asked;
+    assert.equal(admitted.allowed, true);
+    const standby = coordinator.tryReserveFree(null, 'standby', two);
+    assert.ok(standby, 'only the viewer counts now');
+    coordinator.releaseLease(standby);
+    coordinator.releaseLease(admitted.lease);
+});
+
+test('a warm start that got its session while an earlier release was awaited: the session goes, not only the lease', async () => {
+    const two = { ...S, maxProviderStreams: 2 };
+    const lease = coordinator.tryReserveFree(null, 'warm', two, { owner: 'device:tv' });
+    const verdict = coordinator.requestForViewer({ owner: 'device:ipad', settings: S });
+    const session = await transcodeSession.createSession('http://provider.invalid/late.ts', { warm: true, owner: 'device:tv' });
+    assert.equal(coordinator.bindLease(lease, session.id), true);
+    await coordinator.releaseStream(verdict.release[0].stream);
+    assert.equal(transcodeSession.peekSession(session.id) || null, null);
+});

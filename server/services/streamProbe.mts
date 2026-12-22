@@ -133,9 +133,10 @@ function classifyTimestamps(packets: ProbePacket[] | null | undefined): boolean 
 /**
  * Probe stream with ffprobe
  */
-function probeStream(url: string, ffprobePath: string, userAgent: string | null = null, timeout = 15000, { feed = null }: { feed?: ProbeFeed | null } = {}): Promise<ProbeResult> {
+function probeStream(url: string, ffprobePath: string, userAgent: string | null = null, timeout = 15000, { feed = null, signal = null }: { feed?: ProbeFeed | null; signal?: AbortSignal | null } = {}): Promise<ProbeResult> {
     // Backstop behind the routes' own check (see streamUrl.mts).
     if (!isStreamUrl(url)) return Promise.reject(new Error(NOT_A_STREAM_URL));
+    if (signal?.aborted) { feed?.leave(); return Promise.reject(new Error('Probe cancelled')); }
     return new Promise((resolve, reject) => {
         const args = [
             '-v', 'error',
@@ -177,6 +178,17 @@ function probeStream(url: string, ffprobePath: string, userAgent: string | null 
             proc.kill('SIGKILL');
             reject(new Error('Probe timeout'));
         }, timeout);
+
+        // Its connection was taken: settled only once ffprobe is gone, and with it the provider's connection.
+        const onAbort = () => {
+            clearTimeout(timer);
+            const gone = () => { feed?.leave(); reject(new Error('Probe cancelled')); };
+            if (proc.pid === undefined || proc.exitCode !== null || proc.signalCode !== null) return gone();
+            proc.once('exit', gone);
+            proc.kill('SIGKILL');
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        proc.once('exit', () => signal?.removeEventListener('abort', onAbort));
 
         proc.stdout.on('data', (data) => { stdout += data; });
         proc.stderr.on('data', (data) => { stderr += data; });

@@ -132,20 +132,40 @@ function storedAnalysis(cacheKey: string): Analysis | null {
 }
 
 /**
+ * probedAnalysis on the caller's connection lease: when the lease is given up to somebody else the probe is cancelled, and
+ * the lease counts until it has let go of the provider, a shared feed that only it was reading included.
+ */
+async function probedOnLease(lease: Lease | null, probe: ProbeRequest): Promise<Analysis> {
+    if (!lease) return probedAnalysis(probe);
+    const reading = streamCoordinator.beginReading(lease);
+    if (!reading) throw supersededError();
+    try {
+        return await probedAnalysis({ ...probe, signal: reading.signal });
+    } catch (err) {
+        throw reading.signal.aborted ? supersededError() : err;
+    } finally {
+        if (reading.signal.aborted && probe.ingestSource) ingest.closeIfIdle(ingest.keyOf(probe.ingestSource.pool, probe.ingestSource.url), 'its connection was needed');
+        reading.done();
+    }
+}
+
+interface ProbeRequest {
+    url: string; ffprobePath: string; userAgent: string | null | undefined; caps: Capabilities; cacheKey: string; deadlineAt?: number | null;
+    ingestSource?: IngestSource | null; providerId?: number | null; signal?: AbortSignal | null;
+}
+
+/**
  * ffprobe the stream (one provider connection - or, Wave 5, none: through the shared ingest the
  * session will read, when `ingestSource` is given and the ingest takes the stream) and cache it.
  */
-async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, deadlineAt = null, ingestSource = null, providerId = null }: {
-    url: string; ffprobePath: string; userAgent: string | null | undefined; caps: Capabilities; cacheKey: string; deadlineAt?: number | null;
-    ingestSource?: IngestSource | null; providerId?: number | null;
-}): Promise<Analysis> {
+async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, deadlineAt = null, ingestSource = null, providerId = null, signal = null }: ProbeRequest): Promise<Analysis> {
     const probeStartedAt = Date.now();
     let feed: Subscription | null = null;
     if (ingestSource) {
         try {
             // Codex (#348): the resolve's deadline bounds the ingest's wait too (its own first-byte budget is 10 s).
             // The wait is cancelled at the deadline: its waiter dropped and an upstream nobody needs closed (ingest.subscribe).
-            feed = await ingest.subscribe({ ...ingestSource, purpose: 'probe', deadlineAt });
+            feed = await ingest.subscribe({ ...ingestSource, purpose: 'probe', deadlineAt, signal });
         } catch (err: any) {
             if (err.resolveDeadline) {
                 console.warn(`[Playback] resolve probe on ${providerLabel(providerId)}: the shared ingest had nothing by the resolve's deadline`);
@@ -172,7 +192,7 @@ async function probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, dea
     const timeout = deadlineAt ? Math.min(15000, deadlineAt - Date.now()) : undefined;
     let raw;
     try {
-        raw = await probeStream(url, ffprobePath, userAgent, timeout, { feed });
+        raw = await probeStream(url, ffprobePath, userAgent, timeout, { feed, signal });
     } catch (err: any) {
         // 0118 (C-B): ffprobe's error carries its stderr, and with it the stream's
         // (redacted) URL. The log keeps it; the client gets a fixed sentence.
@@ -227,7 +247,7 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     // follows a profile through the in-memory cache, so a failed start can drop both.
     // Wave 5 (phase 5b): a live channel play with the shared ingest on (`ingestSource`, from the
     // route) probes through it and its session reads it; one provider connection for both.
-    const analysis = storedAnalysis(cacheKey) || await probedAnalysis({ url, ffprobePath, userAgent, caps, cacheKey, deadlineAt, ingestSource, providerId });
+    const analysis = storedAnalysis(cacheKey) || await probedOnLease(lease, { url, ffprobePath, userAgent, caps, cacheKey, deadlineAt, ingestSource, providerId });
     const { info, probeNote, fromProfile, probedAt } = analysis;
 
     // #348: a live channel's candidate answered with the provider's placeholder file: never started (no session, no

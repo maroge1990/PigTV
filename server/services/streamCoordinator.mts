@@ -58,7 +58,9 @@
  *
  * An unbound standby or warm lease is as reclaimable as the session it will be: a
  * viewer that arrives during its probe takes the connection and the lease's
- * onReclaim tells its owner to stop. tryReserveFree() is the way for work that must
+ * onReclaim tells its owner to stop. The probe itself is cancelled, and the lease counts
+ * until it has closed its connection (beginReading), so the newcomer never opens a second
+ * one beside it. tryReserveFree() is the way for work that must
  * never disturb anybody (a standby, a warm channel) to take a connection: a lease
  * only when one is free right now, atomically, else null.
  *
@@ -98,7 +100,13 @@ export interface Lease {
     id: string; providerId: number | string | null; pool: Pool; owner: string | null; relay: string | null; purpose: Purpose;
     createdAt: number; expiresAt: number; sessionId: string | null; recordingId: number | null; released: boolean;
     onReclaim: ((why: string) => void) | null; scheduleId: number | null; schedule: ScheduleRow | null;
+    /** Told to give its connection up, which counts until what it is reading has closed. */
+    reclaimed: boolean;
+    /** What reads the provider on this lease now, before a session exists (beginReading), else null. */
+    reading: { abort: AbortController; ended: Promise<void> } | null;
 }
+/** A read under way on a lease: stop when `signal` aborts, and say `done` once nothing is open any more. */
+export interface LeaseReading { signal: AbortSignal; done: () => void }
 export interface LeaseOptions {
     owner?: Owner; onReclaim?: ((why: string) => void) | null; ttlMs?: number; schedule?: ScheduleRow | null; relay?: string | null;
 }
@@ -314,8 +322,7 @@ function pruneLeases(now = Date.now()): void {
             if (now - l.createdAt > BOUND_RECORDING_KEEP_MS) leases.delete(id);
         } else if (l.expiresAt <= now) {
             console.warn(`[Coordinator] Lease ${id} (${l.purpose}, provider ${l.providerId ?? 'primary'}) expired unbound after ${Math.round((now - l.createdAt) / 1000)}s; releasing its connection`);
-            leases.delete(id);
-            l.released = true;
+            releaseLease(l);
             callReclaim(l, 'expired');
         }
     }
@@ -347,6 +354,8 @@ function takeLease(providerId: ProviderId, purpose: Purpose, { owner = null, onR
         sessionId: null,
         recordingId: null,
         released: false,
+        reclaimed: false,
+        reading: null,
         onReclaim: typeof onReclaim === 'function' ? onReclaim : null,
         scheduleId: schedule ? Number(schedule.id) : null,
         schedule: schedule || null
@@ -361,14 +370,46 @@ const leaseId = (lease: LeaseRef): string => (lease && typeof lease === 'object'
 function leaseAlive(lease: LeaseRef): boolean {
     pruneLeases();
     const l = leases.get(leaseId(lease));
-    return !!l && !l.released;
+    return !!l && !l.released && !l.reclaimed;
+}
+
+/**
+ * Something is about to read the provider on this unbound lease (a resolve's probe, or its wait for the shared feed).
+ * Until it says `done`, giving the lease up aborts `signal` and waits: the connection counts as long as it is open.
+ * Null when the lease is already lost: nothing may be opened.
+ */
+function beginReading(lease: LeaseRef): LeaseReading | null {
+    if (!leaseAlive(lease)) return null;
+    const l = leases.get(leaseId(lease))!;
+    const abort = new AbortController();
+    let done!: () => void;
+    const reading = { abort, ended: new Promise<void>((resolve) => { done = resolve; }) };
+    l.reading = reading;
+    return { signal: abort.signal, done: () => { if (l.reading === reading) l.reading = null; done(); } };
+}
+
+// A cancelled probe is a killed ffprobe and a closed socket: milliseconds. Past this a bug holds it, and nobody waits on.
+const READING_STOP_MAX_MS = 5000;
+async function stopReading(l: Lease): Promise<void> {
+    if (!l.reading) return;
+    const { abort, ended } = l.reading;
+    abort.abort();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+            console.warn(`[Coordinator] Lease ${l.id} (${l.purpose}): its probe had not closed ${READING_STOP_MAX_MS / 1000}s after it was told to`);
+            resolve();
+        }, READING_STOP_MAX_MS);
+    });
+    await Promise.race([ended, late]);
+    clearTimeout(timer);
 }
 
 /** The session now exists: it is what counts from here. False when the lease was lost meanwhile. */
 function bindLease(lease: LeaseRef, sessionId: string): boolean {
     pruneLeases();
     const l = leases.get(leaseId(lease));
-    if (!l || l.released) return false;
+    if (!l || l.released || l.reclaimed) return false;
     l.sessionId = String(sessionId);
     return true;
 }
@@ -377,7 +418,7 @@ function bindLease(lease: LeaseRef, sessionId: string): boolean {
 function bindLeaseToRecording(lease: LeaseRef, recordingId: number | string): boolean {
     pruneLeases();
     const l = leases.get(leaseId(lease));
-    if (!l || l.released) return false;
+    if (!l || l.released || l.reclaimed) return false;
     l.recordingId = Number(recordingId);
     return true;
 }
@@ -388,6 +429,7 @@ function releaseLease(lease: LeaseRef): boolean {
     if (!l) return false;
     leases.delete(l.id);
     l.released = true;
+    l.reading?.abort.abort();
     return true;
 }
 
@@ -444,9 +486,9 @@ function leaseAsRecording(l: Lease): RunningRecording {
 }
 
 /** Every lease currently held, for diagnostics and tests. */
-function listLeases(): Omit<Lease, 'released' | 'onReclaim' | 'scheduleId' | 'schedule'>[] {
+function listLeases(): Omit<Lease, 'released' | 'onReclaim' | 'scheduleId' | 'schedule' | 'reclaimed' | 'reading'>[] {
     pruneLeases();
-    return [...leases.values()].map(l => ({ id: l.id, providerId: l.providerId, pool: l.pool, owner: l.owner, relay: l.relay || null, purpose: l.purpose,
+    return [...leases.values()].filter(l => !l.reclaimed).map(l => ({ id: l.id, providerId: l.providerId, pool: l.pool, owner: l.owner, relay: l.relay || null, purpose: l.purpose,
         createdAt: l.createdAt, expiresAt: l.expiresAt, sessionId: l.sessionId, recordingId: l.recordingId }));
 }
 
@@ -739,9 +781,23 @@ async function releaseStream(stream: ActiveStream): Promise<boolean> {
     }
     // R11: an unbound lease has no session to remove: giving the lease up is the release, and its
     // owner (a probe in progress) is told so it stops instead of starting a session nobody counts.
+    // Its probe is cancelled, and the lease goes only when that has closed its connection.
     if (stream.lease) {
-        releaseLease(stream.lease);
-        callReclaim(stream.lease, 'reclaimed');
+        const l = stream.lease;
+        // Bound since it was picked (an earlier release was awaited): it is a session now, and that is what must go.
+        if (l.sessionId !== null) {
+            const { lease: _, ...session } = stream;
+            const key = transcodeSession.peekSession(l.sessionId)?.ingestKey;
+            const released = await releaseStream({ ...session, id: l.sessionId, type: 'session' });
+            if (key) ingest.closeIfIdle(key, 'its connection was needed');
+            return released;
+        }
+        if (!l.reclaimed) {
+            l.reclaimed = true;
+            callReclaim(l, 'reclaimed');
+        }
+        await stopReading(l);
+        releaseLease(l);
         return true;
     }
     try {
@@ -1198,6 +1254,7 @@ export {
     releaseUnbound,
     convertLease,
     leaseAlive,
+    beginReading,
     listLeases,
     LEASE_TTL_MS,
     // C-2: where the running recordings come from (recordingEngine registers listActive)
