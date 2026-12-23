@@ -157,7 +157,11 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   mid-part) rebuilds ffmpeg's audio filter, and `first_pts=0` then padded silence from 0 behind what was written
   (~850,000 one-tick AAC packets in the 16 Nov NFL recording; its sound stopped on the iPad). `-bsf:a setts` moves an
   audio packet that would start before the previous one ends (the rebuilt filter's first, up to a frame early) to that
-  end: one packet per AAC frame, at most a frame's shift per such join. Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
+  end: one packet per AAC frame, at most a frame's shift per such join. Parts in different formats (#554, `recordingParts.mts`: another provider's copy was HEVC, AAC
+  instead of Dolby, or another picture size): one track is set up for the first part, so a later one can be in the MP4 with the right
+  length and no picture or sound. Such a recording always keeps its pieces beside the MP4 (`segment_original`); a few seconds of each
+  part, played from its pieces and from the MP4, only say in `error` what is missing and from when. The `.ts` delivered instead of an
+  MP4 is then its own `segment_original` and is not prepared (a Play makes its MP4 beside it). Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
   15 min; three failed remuxes deliver the joined `.ts` instead. A disk without room for the file is no failed remux: the recording
   stays `finishing` (watchable), others go first, and it is tried again until there is room. Appdata gets the health and free-space checks; the share is
   not needed to start. A schedule due while appdata fails that check waits (`appdataReady`, before any connection is asked

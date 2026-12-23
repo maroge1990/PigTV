@@ -19,8 +19,8 @@ import type { FileIo, ShareError } from './shareFs.mts';
 import type { Sound } from './shareFsWorker.mts';
 import type { RecordingRow } from '../db/recordingsDb.mts';
 
-/** What a file holds: each track's codec name, null when it has none (or it could not be read). */
-export interface Codecs { video?: string | null; audio?: string | null; audioChannels?: number }
+/** What a file holds: each track's codec name, null when it has none (or it could not be read); `picture`: its size, profile and pixel format. */
+export interface Codecs { video?: string | null; audio?: string | null; audioChannels?: number; picture?: string; audioRate?: number }
 interface Signal { signal?: AbortSignal | null }
 interface FfmpegOptions extends Signal { watchFile?: string | null; stallMs?: number; sizeOf?: ((file: string) => Promise<number | null>) | null }
 export interface FfmpegResult { code: number | null; tail: string[] }
@@ -175,7 +175,7 @@ function probeCodecs(filePath: string, { signal = null }: Signal = {}): Promise<
         const kill = () => { try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ } };
         try {
             proc = spawn(tools.ffprobePath, [
-                '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,channels',
+                '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,channels,width,height,profile,pix_fmt,sample_rate',
                 '-of', 'json', filePath
             ]);
         } catch (e) {
@@ -197,10 +197,14 @@ function probeCodecs(filePath: string, { signal = null }: Signal = {}): Promise<
                 const streams = JSON.parse(out).streams;
                 for (const s of Array.isArray(streams) ? streams : []) {
                     if (!s || typeof s.codec_name !== 'string') continue;
-                    if (s.codec_type === 'video' && !result.video) result.video = s.codec_name;
+                    if (s.codec_type === 'video' && !result.video) {
+                        result.video = s.codec_name;
+                        result.picture = `${s.width}x${s.height} ${s.profile || ''} ${s.pix_fmt || ''}`.trim();
+                    }
                     if (s.codec_type === 'audio' && !result.audio) {
                         result.audio = s.codec_name;
                         if (Number.isFinite(s.channels)) result.audioChannels = s.channels;
+                        if (Number(s.sample_rate) > 0) result.audioRate = Number(s.sample_rate);
                     }
                 }
             } catch (e) {
@@ -832,9 +836,11 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
             verifiedNativeFiles.delete(prepared);
             throw new Error(`Prepared file failed its check: ${check.reason}`);
         }
-        if (check.keepOriginal) {
-            console.warn(`[Recordings] #${rec.id} is ready, but its original is kept: ${check.reason}`);
-            recordingsDb.setNativeStatus(rec.id, 'ready', { error: `Original kept: ${check.reason}` });
+        // #554: a file that is its own kept original (parts in different formats) is never replaced by the MP4 made from it.
+        const kept = check.keepOriginal ? check.reason : rec.segment_original === original ? rec.segment_keep || 'it is the only whole copy' : null;
+        if (kept) {
+            console.warn(`[Recordings] #${rec.id} is ready, but its original is kept: ${kept}`);
+            recordingsDb.setNativeStatus(rec.id, 'ready', { error: `Original kept: ${kept}` });
             recordingsDb.setNativeVersion(rec.id, NATIVE_VERSION);
             return;
         }
