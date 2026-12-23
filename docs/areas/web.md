@@ -12,7 +12,8 @@ Plain scripts in `public/`, no build step. `index.html` lists them in load order
 | The picture card, the pop-up of rows | `js/components/GameCard.js`, `js/components/PopUp.js`, `css/cards.css` |
 | Sport | `js/pages/SportsPage.js`, `js/pages/SportView.js`, `js/pages/sport/` (HomeLists: which games are where; HomePage: the three lists, a press, a menu, sessions; SportLists: All live games, Upcoming; Watch; RecordState; RecordWindow; ChannelView), `css/sport-home.css`, `css/sport.css` (the record window) |
 | Settings (menu, Status, every panel) | `js/pages/Settings.js`, `js/pages/settings/`, `SportSettings.js`, `ProvidersSettings.js`, `BackupLinksSettings.js` |
-| Search, sources, status, first run | `js/components/SearchPanel.js`, `SourceManager.js`, `js/pages/StatusPage.js`, `js/components/FirstRun.js` |
+| Search | `js/pages/SearchPage.js` (draws a game with Sport's card and presses it as Sport does), `css/search.css`; `test/web-search.test.js` |
+| Sources, status, first run | `js/components/SourceManager.js`, `js/pages/StatusPage.js`, `js/components/FirstRun.js` |
 | Looks | `css/main.css` (tokens, base), then one file per page; `css/pig-*.css` come from the brand kit |
 
 **Read as needed:** [`DESIGN.md`](../DESIGN.md) › Web patterns (words, sizes, breakpoints) · [`architecture/playback.md`](../architecture/playback.md)

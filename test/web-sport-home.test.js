@@ -226,6 +226,17 @@ test('a session is one press at a time, and the panel says at once what a press 
     assert.match(h.b.context.toasts.at(-1)[0], /cancelled/);
 });
 
+test('a game that is over and was not recorded says so when pressed', async () => {
+    const f = answer();
+    f.games.push(...['finished', 'postponed'].map(status => ({ ...f.games.find(g => g.id === 'nxt'), id: status, title: status, recording: null, status })));
+    const h = await home({ front: f, request: (m, url) => (url === '/recordings' ? [] : undefined) });
+    for (const [id, words] of [['finished', 'finished has finished.'], ['postponed', 'postponed was postponed.']]) {
+        h.p.press(id);
+        await settle();
+        assert.equal(h.b.context.toasts.at(-1)[0], words);
+    }
+});
+
 test('a game not in the guide yet: its pop-up takes no press left over from the one that opened it', async () => {
     const f = answer();
     f.games.push({ ...f.games.find(g => g.id === 'nxt'), id: 'far', recording: null, channels: [], events: [], start: NOW + 2 * DAY });
