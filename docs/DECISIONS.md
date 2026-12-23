@@ -1098,3 +1098,14 @@ reviews.
 - **Choice:** it goes to an independent Opus reviewer, never the one who wrote the fix, until the highs are resolved. It is held for Mark
   only if Opus can't resolve it. Amends D-46 and D-51; the rest of both stands.
 - **Consequence:** AGENTS.md › Reviews.
+
+### D-91. The playback switches with one right value are fixed; two stay (22 Dec 2026, built 23 Dec; Mark)
+
+- **Context:** Mark asked for every web setting to be reassessed. On his server only In-stream recovery and Hot standby, of nine playback
+  switches, had ever been changed.
+- **Choice:** Mark: those two stay in Settings → Playback. Fixed at the live values, with no switch: shared provider connection on, renew
+  timeline on, warming off, encoder Auto, GPU decoding on, CPU scaling on; and the recording prompt waits 3 minutes. The User-Agent moves
+  to Providers. Notifications move to Status. Amends D-63 (its Advanced block goes) and D-81 (renewal has no switch of its own).
+- **Consequence:** `server/fixedSettings.mts` holds the values; `settings.get()` lays them over what is stored and `settings.update()` never
+  saves one, so a server that had one the other way changes at the upgrade. The code for the other values stays for now, reached only by
+  tests (`settings._fixedForTests`): warming, the unshared connection and the encoder choice can each be removed as a change of its own.

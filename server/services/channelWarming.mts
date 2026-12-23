@@ -1,5 +1,5 @@
 /**
- * Channel warming (R12). Off unless the `warmNextChannel` setting is on.
+ * Channel warming (R12). Off: `warmNextChannel` is fixed (fixedSettings.mts, D-91).
  *
  * Changing channel costs seconds: probe the stream, start ffmpeg, wait for the first
  * segment. A client that can guess the channel its viewer will play next (the next one

@@ -2,7 +2,6 @@ const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // 0285: settings left behind by removed features (12 on the live server, 27 Oct) are never saved
@@ -44,26 +43,30 @@ test('no retired setting is one the server still has a default for', () => {
     for (const k of db.RETIRED_SETTINGS) assert.equal(k in defaults, false, k);
 });
 
-// 0290: a fresh install shares connections; an explicit stored opt-out remains authoritative.
-test('shared ingest defaults on and a stored false survives a settings reload', async () => {
-    assert.equal(db.getDefaultSettings().sharedIngestEnabled, true);
-    assert.equal((await db.settings.get()).sharedIngestEnabled, true);
-    await quiet(() => db.settings.update({ sharedIngestEnabled: false }));
-    // Another process on the same data, as the next start is: nothing it answers comes from this one's memory.
-    const read = `require(${JSON.stringify(path.join(sandbox, 'server', 'db.mts'))}).settings.get().then(s => { process.stderr.write('stored:' + s.sharedIngestEnabled); process.exit(0); })`;
-    const next = spawnSync(process.execPath, ['-e', read], { cwd: sandbox, encoding: 'utf8' });
-    assert.match(next.stderr, /stored:false$/);
+// D-91 (Mark, 22 Dec 2026): settings with one right value. A value an older server stored, a restored backup or a page left open
+// since before sends no longer counts: the encoder, GPU decoding, renewal and the rest are at the fixed values for everyone.
+test('a fixed setting is at its value whatever is stored or saved', async () => {
+    const FIXED = require(path.join(sandbox, 'server', 'fixedSettings.mts')).default;
+    assert.deepEqual({ ...FIXED }, { segmentedRecordings: true, sharedIngestEnabled: true, ingestReconnectRenewal: true, warmNextChannel: false,
+        hwEncoder: 'auto', vaapiHwDecode: true, vaapiCpuScale: true, recordingPromptTimeoutMin: 3 }, 'the values of the live server on 22 Dec');
+    const other = Object.fromEntries(Object.entries(FIXED).map(([k, v]) => [k, typeof v === 'boolean' ? !v : typeof v === 'number' ? 45 : 'software']));
+    const put = sqlite.getDb().prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)');
+    for (const [k, v] of Object.entries(other)) put.run(k, JSON.stringify(v));
+    const answer = await quiet(() => db.settings.update({ ...other, epgRefreshInterval: '4' }));
+    const s = await db.settings.get();
+    for (const [k, v] of Object.entries(FIXED)) {
+        assert.equal(s[k], v, k);
+        assert.equal(k in answer, false, `${k} is not answered as saved`);
+        assert.equal(db.getDefaultSettings()[k], v, k);
+    }
+    assert.equal(s.epgRefreshInterval, '4', 'the rest of the save counts');
+    sqlite.getDb().prepare("DELETE FROM app_settings WHERE key IN ('hwEncoder')").run();
+    await quiet(() => db.settings.update({ hwEncoder: 'software' }));
+    assert.equal(storedKeys().includes('hwEncoder'), false, 'and it is not stored again');
 });
 
-// D-81 (0924, Codex): renewal's new default reaches a database with no stored value only (a new one, or one first
-// started before 0307 that never saved the key). A stored false (seeded at first start on 0307-0923, or saved) is kept:
-// it cannot be told apart from someone turning the switch off, so such a server keeps renewal off until it is ticked.
-test('0924: renewal defaults on where nothing is stored; a stored false (an older first start, or an explicit off) stays off', async () => {
-    const put = sqlite.getDb().prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)');
-    sqlite.getDb().prepare('DELETE FROM app_settings WHERE key = ?').run('ingestReconnectRenewal');
-    await quiet(() => db.settings.update({ epgRefreshInterval: '12' })); // a write: the next get() reads the store again
-    assert.equal((await db.settings.get()).ingestReconnectRenewal, true, 'absent: the new default');
-    put.run('ingestReconnectRenewal', JSON.stringify(false));
-    await quiet(() => db.settings.update({ epgRefreshInterval: '6' }));
-    assert.equal((await db.settings.get()).ingestReconnectRenewal, false, 'stored false (seeded by 0923 or saved): kept');
+test('only tests can give a fixed setting another value', () => {
+    const files = fs.readdirSync(path.join(sandbox, 'server'), { recursive: true }).filter(f => f.endsWith('.mts'));
+    const users = files.filter(f => fs.readFileSync(path.join(sandbox, 'server', f), 'utf8').includes('_fixedForTests'));
+    assert.deepEqual(users, ['db.mts']);
 });

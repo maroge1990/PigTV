@@ -26,7 +26,7 @@ before(async () => {
     item.run(`${A.id}:pos_1`, A.id, 'pos_1', 'Fox Footy', 1, 'ff', 'http://provider.invalid/ff.ts');
     item.run(`${A.id}:pos_2`, A.id, 'pos_2', 'Fox League', 2, 'fl', 'http://provider.invalid/fl.ts');
     await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 1,
-        maxProviderStreams: 1, sharedIngestEnabled: true });
+        maxProviderStreams: 1 });
 });
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }

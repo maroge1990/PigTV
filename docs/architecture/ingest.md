@@ -2,8 +2,8 @@
 
 One provider connection per stream, shared by everyone who wants that stream (Plan B3: R2, then R7). Native
 implementation of the idea in [`../archive/DISPATCHARR-REVIEW.md`](../archive/DISPATCHARR-REVIEW.md) §5 R2/R7
-(Dispatcharr is AGPL: read, never copied). On by default since 0290 (Settings → Playback "Shared provider connection",
-`sharedIngestEnabled`; a stored opt-out wins). The design history and phase status are in
+(Dispatcharr is AGPL: read, never copied). Always on (D-91: `sharedIngestEnabled` in `server/fixedSettings.mts`;
+a stored opt-out no longer counts). The design history and phase status are in
 [`../archive/SHARED-INGEST.md`](../archive/SHARED-INGEST.md).
 
 ## Why
@@ -22,8 +22,7 @@ place to handle the third.
 
 ## How the shared ingest works
 
-**Shared ingest** (Wave 5, 0223–0225, `ingest.mts`; Settings → Playback "Shared provider connection", `sharedIngestEnabled`,
-**on by default since 0290** (a stored opt-out wins); design and evidence gates: [`docs/architecture/ingest.md`](#)). One plain HTTP(S) reader
+**Shared ingest** (Wave 5, 0223–0225, `ingest.mts`; `sharedIngestEnabled`, **always on**, D-91; design and evidence gates: [`docs/architecture/ingest.md`](#)). One plain HTTP(S) reader
 per (pool, URL), not an ffmpeg remux, so consumers get the provider's own bytes; MPEG-TS only, and a response with a
 Content-Length (a file) is refused. Ring buffer ≤ 48 MB / 20 s; a new reader is handed the PAT and PMT, then the stream from the
 newest video key frame of the last 6 s (#3), else joins at the last PAT in the final 2 s (the opener at its first); > 16 MB behind = evicted; a lost connection is retried 10 s, then every reader ends `upstream-lost`
@@ -109,8 +108,8 @@ first subscriber) and binds it to the ingest id. Subscribers hold no connection 
 
 ## Consumers
 
-The switch is `sharedIngestEnabled` (Settings → Playback, **on by default since 0290**, with stored opt-outs preserved), read when a consumer starts, like 0197's
-relay switch: turning it off never breaks a stream already running.
+The switch is `sharedIngestEnabled` (`server/fixedSettings.mts`: always on, D-91), read when a consumer starts. The code for "off"
+is still there, reached by tests only.
 
 1. **Recordings (phase 5a).** The recording ffmpeg reads `-i pipe:0` from its subscription; its output arguments are
    unchanged (TS file, or 0218's segments). It is stopped with SIGINT instead of `q` on stdin (stdin is the data).

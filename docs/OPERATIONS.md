@@ -50,10 +50,8 @@ delete it, which cancels its bookings (switching it off does not: they would sti
 version, and add the rule again once the guide lists the new time. A "Record every
 game" rule of a whole competition goes by the guide alone there, and one marked `noFixtures` records again.
 
-**Stream renewal (D-81):** on by default since 0924. To turn it off without a rollback: Settings → Playback → Stream
-recovery → untick "Renew timeline after a reconnect" (applies to new plays; plays then recover as at 0903). On an upgrade it goes by the stored value only: a stored off
-stays off until ticked, a stored on stays on, and no stored value is on. Check the switch in Settings after upgrading to
-know which a server has.
+**Stream renewal (D-81):** always on with In-stream recovery (D-91; a value stored by an older server no longer
+counts). To stop it without a rollback, turn In-stream recovery off (Settings → Playback; applies to new plays).
 
 **Sync interval (Mark's setting, Settings → "Sync channels and guide every"):** 12 h is enough. A scheduled sync skips a
 playlist or guide that has not changed (#237), so a shorter interval mostly costs downloads; `PIGTV_DEBUG_SYNC=1` brings
