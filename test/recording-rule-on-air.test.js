@@ -59,7 +59,7 @@ test('one still to start is taken first, unless it starts well into the game', a
     assert.deepEqual(await booked(), ['one -10']);
 });
 
-test('a game being played is joined, until ESPN says it is over or off; a showing still to start goes first', async () => {
+test('a game being played is joined, until ESPN says it is over or off; one still to start goes first only with clearly more of it', async () => {
     rule('team', 'Arsenal', { sport: 'Football' });
     const again = () => sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
     guide = [listing('one', -40, 90)];
@@ -71,6 +71,23 @@ test('a game being played is joined, until ESPN says it is over or off; a showin
     again(); sqlite.getDb().exec('DELETE FROM sport_games');
     espn(-30, { state: 'live' }); guide = [listing('one', -40, 90), listing('two', 30, 180)];
     assert.deepEqual(await booked(), ['two 30']);
+});
+
+test('once play has begun, the one on air is joined, not one that joins the game later', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); espn(-10, { state: 'live' });
+    const one = listing('one', -20, 110);
+    for (const [later, found] of [[listing('two', 35, 110), 'one -20'], [listing('two', 5, 115), 'one -20'], [listing('two', 35, 200), 'two 35']]) {
+        sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
+        guide = [one, later];
+        assert.deepEqual(await booked(), [found]);
+        assert.deepEqual(await booked(), [found]);
+    }
+    // one that ends before the other begins still has what is played meanwhile; a minute of it is not worth the rest
+    for (const [end, found] of [[70, 'one -20'], [6, 'two 80']]) {
+        sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
+        guide = [listing('one', -20, end), listing('two', 80, 130)];
+        assert.deepEqual(await booked(), [found], `until ${end}`);
+    }
 });
 
 test('one the viewer stopped is not started again', async () => {
@@ -143,6 +160,16 @@ test('a booking that moves to the showing on air keeps its place among clashes',
     guide = [listing('one', -10, 145), listing('two', 25, 145)];
     assert.deepEqual(await booked(), ['one -10']);
     assert.equal(active()[0].created_at, NOW - H);
+});
+
+test('a race under way is joined on the channel that has it now, not one that joins it later', async () => {
+    rule('sport', 'F1'); espn(-10, { id: 'espn:racing/f1:9', league: 'F1', sides: [], title: 'Italian Grand Prix', session: 'Race', state: 'live' });
+    const race = later => { const one = listing('one', -20, 110, 'Formula 1: Italian Grand Prix - Race', 'F1'), [two] = listing('two', ...later).channels;
+        return [{ ...one, end: NOW + later[1] * M, channels: [{ ...one.channels[0], start: one.start, end: one.end }, { ...two, start: NOW + later[0] * M, end: NOW + later[1] * M }] }]; };
+    guide = race([35, 115]);
+    assert.deepEqual(await booked(), ['one -20']); assert.deepEqual(await booked(), ['one -20']);
+    again(); guide = race([35, 240]);
+    assert.deepEqual(await booked(), ['two 35']); assert.deepEqual(await booked(), ['two 35']);
 });
 
 const TEST = { id: 'espn:cricket/1:7', league: 'Cricket', sides: ['Australia', 'India'], title: 'Australia v India', format: 'test' };

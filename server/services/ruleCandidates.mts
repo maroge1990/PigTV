@@ -37,7 +37,7 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
     // to start, on that airing's times
     const byListing = (ev: SportEvent, game: officialGames.OfficialGame | null = null): void => {
         const airings = (ev.channels || []).map(ch => airingOf(ev, ch)).filter(a => a.end > a.start && !(game && notOf(game, a.start, a.end)));
-        const pick = airings.find(a => a.start > now) ?? airings.find(a => game && onAir(game, a, now) && !hadOne(game.id, a));
+        const next = airings.find(a => a.start > now), pick = airings.find(a => game && onAir(game, a, now) && (!next || beats(game, a, next, now)) && !hadOne(game.id, a)) ?? next;
         if (!pick || pick.start > now + SPORT_HOURS * 3600 * 1000) return;
         const { ch } = pick;
         out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
@@ -131,9 +131,13 @@ const hadOne = (gameId: string, a: { start: number; end: number }): boolean => B
 /** A viewer cancelled this game's booking over this time, or stopped it: another rule does not start it again. One before it is on is a rule's to book, as ever. */
 const saidNo = (gameId: string, a: { start: number; end: number }): boolean => Boolean(db().prepare(`SELECT 1 FROM scheduled_recordings s WHERE ${SAME_TIME}
     AND s.sport_game_id = @gameId AND ((s.status = 'cancelled' AND s.rule_id IS NOT NULL) OR s.status = 'completed') LIMIT 1`).get({ gameId, start: a.start, end: a.end }));
-/** Does the showing on air have about as much of the game as the one to come (from the start of play, or its own), without a gap between them? */
-const worth = (g: officialGames.OfficialGame, on: { start: number; end: number }, next: { start: number; end: number }): boolean =>
-    on.end >= next.start && on.end - Math.max(on.start, g.start) >= (next.end - Math.max(next.start, g.start)) * 0.75;
+/**
+ * Is the showing on air to be recorded, though another is to come? When it has about as much of the game still to be played (three
+ * quarters). Before play also only without a gap between them, and not for one that starts with the game (NEAR_MS); once play has
+ * begun, waiting loses what is played meanwhile.
+ */
+const beats = (g: officialGames.OfficialGame, on: { start: number; end: number }, next: { start: number; end: number }, now: number): boolean =>
+    on.end - Math.max(now, g.start) >= (next.end - Math.max(next.start, g.start)) * 0.75 && (now >= g.start || (on.end >= next.start && next.start > g.start + NEAR_MS));
 
 /**
  * #198 Team: the team's games in the fixture, each on the channel the guide airs it on. Leagues: those of the rule's
@@ -239,10 +243,8 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
         const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end))
             .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
-        // one still to start; else one on air. Before play, one on air also goes before one that starts well into the game
-        const next = airings.find(a => a.start > now), playing = now >= g.start;
-        const pick = next && (playing || next.start <= g.start + NEAR_MS) ? next
-            : airings.find(a => onAir(g, a, now) && !(next && !worth(g, a, next)) && !(anyRule && saidNo(g.id, a))) ?? next;
+        const next = airings.find(a => a.start > now);
+        const pick = airings.find(a => onAir(g, a, now) && (!next || beats(g, a, next, now)) && !(anyRule && saidNo(g.id, a))) ?? next;
         if (!pick) continue;
         const { e, ch } = pick;
         out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: e.title, titles: [e.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
