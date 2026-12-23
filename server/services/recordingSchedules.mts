@@ -72,7 +72,8 @@ function listingOf(sourceId: number, itemId: string, stableId: string | null = n
 
 /**
  * D-42: the place among clashes of a booking that replaces another (`old`): the old one's, but behind those only the new one
- * clashes with, which nothing stood in the way of. A tie goes to the lower id: theirs.
+ * clashes with, which nothing stood in the way of. A tie goes to the lower id: theirs. Accepted: when one of those was set later
+ * than one the old booking beat, the new one is behind that one too (a single place cannot be before it and after the other).
  */
 function placeOf(old: ScheduledRow, made: WindowRow): number {
     const to = recordingWindow(made), was = recordingWindow(old);
