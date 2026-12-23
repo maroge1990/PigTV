@@ -113,24 +113,32 @@ export async function dropGuide(sourceId: number) {
     try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
 }
 
+/** #595: the most programmes one slice deletes. At 20,000 a slice held the event loop for about 0.8 s on production's disk. */
+const PURGE_SLICE = 1000;
+
 /**
  * Delete a source's programmes whose generation is (op '=') or is not
  * (op '<>') the given one, in slices that yield between them.
+ * #595: "not" is done as below, then above: both are ranges of idx_epg_source_gen, where `gen <> ?` read past every
+ * programme of the live generation once a slice.
  */
 export async function purgeEpgRows(sourceId: number, op: string, gen: number) {
     const db: Db = getDb();
-    const stmt = db.prepare(`
-        DELETE FROM epg_programs WHERE id IN (
-            SELECT id FROM epg_programs WHERE source_id = ? AND gen ${op === '=' ? '=' : '<>'} ? LIMIT 20000
-        )
-    `);
     let total = 0;
-    for (;;) {
-        const { changes } = stmt.run(sourceId, gen);
-        if (!changes) return total;
-        total += changes;
-        await new Promise(resolve => setImmediate(resolve));
+    for (const side of op === '=' ? ['='] : ['<', '>']) {
+        const stmt = db.prepare(`
+            DELETE FROM epg_programs WHERE id IN (
+                SELECT id FROM epg_programs WHERE source_id = ? AND gen ${side} ? LIMIT ${PURGE_SLICE}
+            )
+        `);
+        for (;;) {
+            const { changes } = stmt.run(sourceId, gen);
+            if (!changes) break;
+            total += changes;
+            await new Promise(resolve => setImmediate(resolve));
+        }
     }
+    return total;
 }
 
 /** The guide `feed` (downloaded by feedCheck) written as the next generation, then swapped in. */

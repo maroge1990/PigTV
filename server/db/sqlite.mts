@@ -604,7 +604,7 @@ export function initSchema(): void {
             data JSON
         );
         CREATE INDEX IF NOT EXISTS idx_epg_channel_time ON epg_programs(channel_id, start_time, end_time);
-        CREATE INDEX IF NOT EXISTS idx_epg_cleanup ON epg_programs(end_time); -- For deleting old programs
+        DROP INDEX IF EXISTS idx_epg_cleanup; -- #595: on end_time, used by no lookup, yet written with every programme (an older build makes it again)
     `);
 
     // Atomic EPG swaps. A sync used to DELETE the source's programmes and then
