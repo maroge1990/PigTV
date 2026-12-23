@@ -696,6 +696,21 @@ test('#582: a fault in the look at one booking costs the others nothing', async 
     } finally { replaceExport(promotion, 'bookingWaits', realWaits); relist(); await done(); }
 });
 
+test('#582: a booking that lost to another still remembers it when both channels go', async () => {
+    const { book, done } = await oneConnection();
+    const first = book(2, 30 * 60000, 50 * 60000), second = book(1, -500, 60 * 60000), real = Date.now;
+    let relist = null;
+    try {
+        await until(() => scheduled.getById(second.id).status === 'waiting', 'it waits');
+        relist = unlist();
+        d().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_2'").run();
+        await waited();
+        Date.now = () => real() + 6 * 60000; // both gone for minutes: neither is waited for
+        await waited();
+        assert.equal(scheduled.getById(second.id).clash_winner, first.id);
+    } finally { Date.now = real; relist?.(); await done(); }
+});
+
 test('#580: a folder is its recording\'s by its identity, not its number alone', async () => {
     const made = (title) => segments.newRecording({ scheduled_id: null, title, channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() });
     const footage = (dir) => {

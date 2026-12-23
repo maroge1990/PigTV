@@ -1050,7 +1050,7 @@ async function tick(): Promise<void> {
                     // D-93: no `clash_winner`, which would hold it for good: it starts once a provider that costs nobody is free.
                     if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); continue; }
                     // the reason it waits now; one that would join was not weighed against a clash: what it lost to stays
-                    waitForSlot(current, verdict.reason, outlasts ? null : current.clash_winner);
+                    waitForSlot(current, verdict.reason, outlasts && verdict.reason !== CHANNEL_GONE ? null : current.clash_winner);
                     continue;
                 }
 
