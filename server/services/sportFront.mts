@@ -160,16 +160,11 @@ const ONGOING = new Set(['live', 'break', 'suspended']);
 const isLive: (g: Card) => boolean = g => ONGOING.has(g.status) || g.onAir === true;
 const byStart = (a: Card, b: Card) => a.start - b.start || a.id.localeCompare(b.id);
 const HOUR = 3600000;
-const FOOTBALL = new Set(sportCatalog.sport('Football')!.leagues);
-const TYPICAL_HOURS: Record<string, number> = { F1: 2, MotoGP: 1, NFL: 3.25, NBA: 2.5, AFL: 3, AFLW: 2.5, NRLW: 2, 'Super Netball': 1.5, MLB: 3.25 };
-const CRICKET_HOURS: Record<string, number> = { t20: 4.5, odi: 9, test: 120, 'first-class': 120 };
 
 /** When a card should end: its own `end`, else its start plus the league's typical length (0382). */
 function finishEstimate(card: Card): number {
     if (Number.isFinite(card.end)) return card.end!;
-    const hours = sportCatalog.isCricket(card.league) ? CRICKET_HOURS[card.format!] || 12
-        : FOOTBALL.has(card.league) ? 2 : TYPICAL_HOURS[card.league] || 3;
-    return card.start + hours * HOUR;
+    return card.start + sportCatalog.usualHours(card.league, card.format) * HOUR;
 }
 const byFinish = (a: Card, b: Card) => finishEstimate(a) - finishEstimate(b) || byStart(a, b);
 const DAY = 24 * HOUR, PLAY_WINDOW = 8 * HOUR, DAY_OF_PLAY = 6.5 * HOUR; // a Test day, as sportPageCricket DAY_HOURS
