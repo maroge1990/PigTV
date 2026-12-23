@@ -233,14 +233,18 @@ function storedHolds(rows: ScheduledRow[], beatenBy: Map<number, number[]>, getB
     return out;
 }
 
-/** What a start costs the others: whether any other booking is lost, and the first of those that come before it (outranks). */
-export interface Cost { any: boolean; earlier: ScheduledRow | null }
+/**
+ * What a start costs the others: whether any other booking is lost (`any`), the first of those that come before it (`earlier`,
+ * outranks), and whether one is lost counting also those held back for now (`some`): enough to prefer another provider, never to wait.
+ */
+export interface Cost { some: boolean; any: boolean; earlier: ScheduledRow | null }
 
 /**
  * D-93: what recording `schedule` on a pool would cost the other bookings: those beaten once it runs there (a running recording is
  * never stopped, so it then comes before every one of them) that are not beaten with things as they are now. One that waits for the
- * winner it already lost to (storedHolds) will not record, so it costs nothing and is in nobody's way. Nor does one that such a
- * booking beats: it is held back by it (holds() counts every booking), and to wait for it would be to wait for each other.
+ * winner it already lost to (storedHolds) will not record as things are, nor will one such a booking beats (holds() counts every
+ * booking), and to wait for either would be to wait for each other. But they may yet record, once what holds them back is missed or
+ * cancelled: they count in `some` alone.
  */
 function costsOf(schedule: ScheduledRow, booked: ScheduledRow[], settings: ClashSettings, getById: (id: number) => ScheduledRow | null | undefined): (pool: Pool) => Cost {
     const running = coordinator.recordingPools();
@@ -254,9 +258,11 @@ function costsOf(schedule: ScheduledRow, booked: ScheduledRow[], settings: Clash
     return (pool) => {
         let cost = known.get(pool);
         if (!cost) {
-            const beaten = beatenOn(started, new Map([...running, [schedule.id, pool]]));
-            const lost = rows.filter(r => r.id !== schedule.id && beaten.has(r.id) && !anyway.has(r.id) && !listed.has(r.id)).sort(outranks);
-            cost = { any: lost.length > 0, earlier: lost.find(r => outranks(r, schedule) < 0) ?? null };
+            const on = new Map([...running, [schedule.id, pool]]), beaten = beatenOn(started, on);
+            const all = rows.filter(r => r.id !== schedule.id && beaten.has(r.id) && !anyway.has(r.id));
+            const lost = all.filter(r => !listed.has(r.id)).sort(outranks);
+            const some = all.length > 0 || (held.size > 0 && [...beatenOn([...started, ...booked.filter(r => r.id !== schedule.id && held.has(r.id))], on).keys()].some(id => held.has(id) && !listed.has(id)));
+            cost = { some, any: lost.length > 0, earlier: lost.find(r => outranks(r, schedule) < 0) ?? null };
             known.set(pool, cost);
         }
         return cost;

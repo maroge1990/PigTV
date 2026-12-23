@@ -281,7 +281,7 @@ function nextCandidate(route: Route, settings: Settings, rec: { work_dir: string
 
 /** D-93: what recording `schedule` on a candidate would cost the others booked over the same time. */
 function costOn(schedule: ScheduledRow, settings: Settings): (c: Candidate) => Cost {
-    const none: Cost = { any: false, earlier: null };
+    const none: Cost = { some: false, any: false, earlier: null };
     let of: ((pool: Pool) => Cost) | null = null;
     return (c) => {
         try {
@@ -291,11 +291,11 @@ function costOn(schedule: ScheduledRow, settings: Settings): (c: Candidate) => C
     };
 }
 
-/** The order providers are taken in: those that cost no other booking, then those that cost only later ones; where one has wrong sound (#549), first of the good ones that did not just fail. */
+/** The order providers are taken in: those that cost no other booking, first of them those that leave room for one held back for now too, then those that cost only later ones; where one has wrong sound (#549), first of the good ones that did not just fail. */
 function inOrder(route: Route, cost: (c: Candidate) => Cost, soundFirst = true): Test[] {
     const now = Date.now(), wrong = wrongSounds(now), good: Test = (c) => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now);
-    const free: Test = (c) => !cost(c).any, later: Test = (c) => !cost(c).earlier;
-    return soundFirst && route.candidates.some(c => streamKey(c) in wrong) ? [(c) => good(c) && free(c), (c) => good(c) && later(c), free, later] : [free, later];
+    const order: Test[] = [(c) => !cost(c).some, (c) => !cost(c).any, (c) => !cost(c).earlier];
+    return soundFirst && route.candidates.some(c => streamKey(c) in wrong) ? [...order.map((ok): Test => (c) => good(c) && ok(c)), ...order] : order;
 }
 
 interface Place { join?: number; free?: number; ask?: number; beatenBy?: ScheduledRow }
