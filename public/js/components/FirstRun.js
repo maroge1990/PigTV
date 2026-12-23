@@ -259,8 +259,7 @@ class FirstRun {
         if (what === 'provider') return app?.navigateTo?.('settings', 'push', 'providers');
         if (what === 'guide') return app?.navigateTo?.('settings', 'push', 'channels/epg');
         if (what === 'device') {
-            app?.navigateTo?.('settings', 'push', 'system');
-            document.getElementById('tab-devices')?.scrollIntoView?.({ block: 'start' });
+            app?.navigateTo?.('settings', 'push', 'devices');
             document.getElementById('pair-code')?.focus?.();
             return;
         }

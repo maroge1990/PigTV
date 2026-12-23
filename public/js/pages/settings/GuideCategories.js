@@ -39,6 +39,14 @@ class GuideCategorySettings {
         const root = this.root;
         if (!root) return;
         const before = this.changes;
+        // A change still on its way is in the list read next, or the read would bring back the one before it.
+        for (let on; on !== this.saving;) { on = this.saving; await on; }
+        if (before !== this.changes) return;
+        await this.read();
+    }
+
+    async read() {
+        const root = this.root, before = this.changes;
         try {
             const rows = await API.library.categories();
             if (before !== this.changes || this.dragging) return; // changed here meanwhile: that is the newer list
@@ -56,7 +64,8 @@ class GuideCategorySettings {
         if (!root) return;
         this.page.menu?.set('guide', SettingsMenu.guide(this.rows));
         if (!this.rows.length) { UI.setState(root, 'empty', { title: 'No categories yet', detail: 'They arrive with the first provider.' }); return; }
-        root.innerHTML = `<h3 class="settings-heading">Categories</h3><ul class="guide-category-list">${this.rows.map(r => `
+        root.innerHTML = `<h3 class="settings-heading">Categories</h3>
+            <p class="setting-hint">For the TV Guide in the app. The Guide in the browser does not follow them yet.</p><ul class="guide-category-list">${this.rows.map(r => `
             <li class="guide-category${r.hidden ? ' is-off' : ''}" data-category="${e(GuideCategorySettings.key(r))}">
                 <button type="button" class="guide-category-handle" aria-label="Move ${e(r.name)}"><span aria-hidden="true">≡</span></button>
                 <span class="guide-category-name">${e(r.name)}</span>
@@ -103,17 +112,21 @@ class GuideCategorySettings {
         for (const [name, fn] of on) document.addEventListener(name, fn, true);
     }
 
-    /** Saves go one at a time, each with the list as it was then; if the last one fails, the server's own list is shown again. */
+    /** Who is signed in on this browser: another tab may have signed in as someone else. */
+    signIn() { return localStorage.getItem('authToken'); }
+
+    /** Saves go one at a time, each with the list as it was then, and none for an account that has signed in since; if the last one fails, the server's own list is shown again. */
     save() {
-        const mine = ++this.changes;
+        const mine = ++this.changes, signIn = this.signIn();
         const at = r => ({ sourceId: r.sourceId, id: r.id });
         const body = { order: this.rows.map(at), hidden: this.rows.filter(r => r.hidden).map(at) };
         this.redraw();
         this.saving = this.saving.then(async () => {
+            if (signIn !== this.signIn()) return;
             try { await API.library.saveCategories(body); } catch (err) {
                 if (mine !== this.changes) return; // a newer list is on its way
                 UI.toast(SettingsPage.notSavedText(err, 'It is back to how it was.'), { kind: 'error' });
-                await this.loadGuideCategories();
+                await this.read();
             }
         });
         return this.saving;

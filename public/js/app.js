@@ -22,7 +22,7 @@ class App {
         this.pages.sports = new SportsPage(this);
         this.pages.recordings = new RecordingsPage(this);
         this.status = new StatusPage(this); // a page of Settings
-        this.pages.settings = new SettingsPage(this);
+        this.pages.settings = App.panelsNotLoaded().length ? App.settingsNotLoaded() : new SettingsPage(this);
 
         this.init();
     }
@@ -412,7 +412,7 @@ class App {
 }
 
 /**
- * Every script the app cannot start without, and something only that script defines. A file that did not arrive (a dropped
+ * Every script the app needs, and something only that script defines. A file that did not arrive (a dropped
  * connection, or an update of the server while the page was loading) would otherwise leave the splash up for good.
  * A new script gets its line here (test/web-parts.test.js). If it is app.js itself that is missing, its tag in index.html says so.
  */
@@ -515,6 +515,15 @@ App.offerSignIn = () => {
 App.filesNotLoaded = () => Object.keys(App.FILES).filter(file => {
     try { return !App.FILES[file](); } catch { return true; }
 });
+/** Settings' panels are the exception: with one missing, Settings says so and the rest of PigTV works. */
+App.panelsNotLoaded = () => App.filesNotLoaded().filter(file => file.startsWith('pages/settings/'));
+App.settingsNotLoaded = () => ({
+    menu: { set() { } },
+    show() {
+        console.error('Settings did not load fully. Missing:', App.panelsNotLoaded().join(', '));
+        UI.setState(document.getElementById('page-settings'), 'error', 'Settings didn’t load fully.', { label: 'Reload', run: () => window.location.reload() });
+    }
+});
 /** In place of the splash's "Loading": what happened, and a way out. Uses nothing from the other files, which may be the missing ones. */
 App.showNotLoaded = (files) => {
     console.error('PigTV did not load fully. Missing:', files.join(', '));
@@ -536,7 +545,7 @@ App.showNotLoaded = (files) => {
 
 // Start app when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
-    const missing = App.filesNotLoaded();
+    const panels = App.panelsNotLoaded(), missing = App.filesNotLoaded().filter(file => !panels.includes(file));
     if (missing.length) { App.showNotLoaded(missing); return; }
     window.app = new App();
 

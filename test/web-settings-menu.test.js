@@ -19,8 +19,9 @@ function make({ role = 'admin', phone = false, api = {} } = {}) {
     const c = vm.createContext({
         console: { ...console, warn() {}, error() {} }, CSS: { escape: (s) => s }, API: api,
         document: { title: '', getElementById: (id) => (/^settings-state-|^page-settings$/.test(id) ? el(id) : null), querySelectorAll: () => [] },
-        matchMedia: () => ({ matches: phone })
+        matchMedia: () => ({ matches: phone }), localStorage: { getItem: () => c.token }
     });
+    c.token = 'mark';
     c.window = c;
     loadUi(c);
     vm.runInContext(settingsSource(), c);
@@ -143,6 +144,33 @@ test('Guide categories: a save that fails says so and shows the server\'s own li
     assert.equal(c.toasts.length, 1);
     assert.match(c.toasts[0][0], /not saved.*back to how it was/);
     assert.deepEqual(plain(g.rows.map((r) => r.name)), ['News', 'Sport', 'Kids']);
+});
+
+test('Guide categories: opening the page waits for a change on its way; one waiting in line is not sent for whoever signs in next', async () => {
+    const saved = [], waiting = [];
+    let stored = cats();
+    const { c, page } = make({ api: { library: {
+        saveCategories: (b) => { saved.push(plain(b)); return new Promise((r) => waiting.push(() => { stored = cats().map(x => ({ ...x, hidden: b.hidden.some(h => h.id === x.id && h.sourceId === x.sourceId) })); r(); })); },
+        categories: async () => plain(stored) } } });
+    const g = page.guideCategories;
+    Object.defineProperty(g, 'root', { value: { innerHTML: '', querySelector: () => null } });
+    g.rows = cats();
+    g.rows[0].hidden = true;
+    g.save();
+    await new Promise(setImmediate);
+    const opened = g.loadGuideCategories(); // left and come back while it is being saved
+    await new Promise(setImmediate);
+    waiting.shift()();
+    await opened;
+    assert.deepEqual(g.rows.filter(r => r.hidden).map(r => r.name), ['News', 'Sport'], 'the change is in what the page now holds');
+    g.rows[2].hidden = true;
+    g.save();
+    const last = g.save(); // in line behind it
+    await new Promise(setImmediate);
+    c.token = 'sam'; // signed in as someone else in another tab
+    waiting.shift()();
+    await last;
+    assert.equal(saved.length, 2, 'nothing of mark\'s goes to sam');
 });
 
 test('Status says a picture\'s quality in the app\'s words', () => {

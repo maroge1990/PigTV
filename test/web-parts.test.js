@@ -125,7 +125,7 @@ function start(leftOut = null) {
         if (f === 'js/app.js') vm.runInContext('App = class extends App { constructor() { window.started = true; return {}; } }', context); // whether it starts, not the start
     }
     ready.forEach(fn => fn());
-    return { started: !!context.started, text, errors, reloads: () => reloads };
+    return { started: !!context.started, text, errors, reloads: () => reloads, context, document };
 }
 
 test('the app starts when every script is there', () => {
@@ -136,7 +136,7 @@ test('the app starts when every script is there', () => {
 
 test('a script that did not load: the splash says so, with a Reload button, and names it there and in the console', () => {
     // theme.js only sets the colours, and says nothing the app waits for; app.js has its own line in index.html
-    for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/') && !['js/theme.js', 'js/app.js'].includes(f))) {
+    for (const f of scripts('index.html').filter(f => !f.startsWith('js/vendor/') && !f.startsWith('js/pages/settings/') && !['js/theme.js', 'js/app.js'].includes(f))) {
         const { started, text, errors, reloads } = start(f);
         assert.equal(started, false, `${f}: the app does not start on half its code`);
         assert.match(text.textContent, /^PigTV didn’t load fully\./, f);
@@ -146,4 +146,23 @@ test('a script that did not load: the splash says so, with a Reload button, and 
         assert.equal(reloads(), 1, f);
     }
     assert.match(live('index.html'), /<script src="\/js\/app\.js\?v=\d+" onerror="[^"]*PigTV didn’t load fully/);
+});
+
+test('a Settings panel that did not load: the rest of PigTV starts, and Settings says so with Reload', () => {
+    const panels = scripts('index.html').filter(f => f.startsWith('js/pages/settings/'));
+    assert.ok(panels.length > 5);
+    for (const f of panels) {
+        const { started, text, errors, context, document } = start(f);
+        assert.equal(started, true, f);
+        assert.equal(text.textContent, 'Loading PigTV…', f);
+        const page = document.createElement('div');
+        page.id = 'page-settings';
+        document.body.appendChild(page);
+        const settings = vm.runInContext('App.settingsNotLoaded()', context);
+        settings.menu.set('about', 'Version 1');
+        settings.show();
+        assert.match(page.innerHTML, /Settings didn’t load fully\./, f);
+        assert.ok(errors.some(e => e.includes(f.replace(/^js\//, ''))), `${f} is named`);
+    }
+    assert.match(html('js/app.js'), /this\.pages\.settings = App\.panelsNotLoaded\(\)\.length \? App\.settingsNotLoaded\(\) : new SettingsPage\(this\);/);
 });
