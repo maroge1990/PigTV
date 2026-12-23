@@ -204,6 +204,19 @@ test('... but does not push out one the old booking never clashed with', async (
     }
 });
 
+for (const [league, id, title, name, start, session] of [['PGA Tour', 'espn:golf/pga:4', 'The Sentry', 'Golf: The Sentry', -2 * 24 * 60], ['Grand Slams', 'espn:tennis/atp:5', 'Australian Open', 'Tennis: Australian Open', -2 * 24 * 60],
+    ['UFC', 'espn:mma/ufc:6', 'UFC 400', 'UFC 400', -10], ['F1', 'espn:racing/f1:9', 'Italian Grand Prix', 'Formula 1: Italian Grand Prix - Race', -10, 'Race']])
+    test(`${league}: a long day still to come goes before the last of what is on air, an all-day block does not`, async () => {
+        const put = (one, two) => { const a = listing('one', ...one, name, league), [b] = listing('two', ...two).channels;
+            guide = [{ ...a, end: NOW + two[1] * M, channels: [{ ...a.channels[0], start: a.start, end: a.end }, { ...b, start: NOW + two[0] * M, end: NOW + two[1] * M }] }]; };
+        rule('sport', league); espn(start, { id, league, sides: [], title, session: session ?? null, state: 'live' });
+        sqlite.getDb().prepare("UPDATE sport_games SET data = json_set(data, '$.end', ?)").run(NOW + 2 * 24 * H);
+        for (const [one, two, found] of [[[-30, 30], [24, 24 + 300], 'two 24'], [[-30, 150], [144, 144 + 330], session ? 'one -30' : 'two 144'], [[-30, 150], [60, 60 + 20 * 60], 'one -30']]) {
+            again(); put(one, two);
+            assert.deepEqual(await booked(), [found], `${one} or ${two}`);
+        }
+    });
+
 test('a race under way is joined on the channel that has it now, not one that joins it later', async () => {
     rule('sport', 'F1'); espn(-10, { id: 'espn:racing/f1:9', league: 'F1', sides: [], title: 'Italian Grand Prix', session: 'Race', state: 'live' });
     const race = (later, end = 110) => { const one = listing('one', -20, end, 'Formula 1: Italian Grand Prix - Race', 'F1'), [two] = listing('two', ...later).channels;
