@@ -86,7 +86,7 @@ for v in "$HOST" "$ROOT" "$IMAGE" "$PORT" "$FAKE_PORT" "$FAKE_B_PORT" "$PROD" "$
     [[ "$v" =~ ^[A-Za-z0-9_./:@+-]*$ ]] || die "unsafe setting: '$v'"
 done
 [[ "$LAN_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && "$LAN_IP" != 0.0.0.0 ]] || die "PIGTV_RIG_LAN_IP must be one IPv4 address of the box"
-[[ "$SCORES" =~ ^(|fake)$ ]] || die "PIGTV_RIG_SCORES must be fake or unset"
+[[ "$SCORES" =~ ^(fake)?$ ]] || die "PIGTV_RIG_SCORES must be fake or unset"
 for v in "$GAME_LEAD_MIN" "$GAME_GUIDE_MIN" "$GAME_FINAL_MIN"; do [[ "$v" =~ ^[0-9]{1,3}$ ]] || die "game minutes must be numbers"; done
 [[ "$FAKE_FLAGS" =~ ^[A-Za-z0-9_.=x\ -]*$ ]] || die "unsafe PIGTV_RIG_FAKE_FLAGS"
 [[ "$ROOT" == /mnt/*/appdata/pigtv-test* ]] || die "PIGTV_RIG_ROOT must be under /mnt/*/appdata/pigtv-test"
