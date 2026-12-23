@@ -97,8 +97,10 @@ const changedSince = (from: number): ChangedRow[] => officialGames.getDb().prepa
 const timed = (g: OfficialGame): boolean => g.startKnown && open(g);
 
 // ---- what a game is called
+/** What to call it when who is in it may not be said. A race or an event of many names nobody. */
+const unnamed = (g: OfficialGame, userId: string): string | null => (g.stage || g.competitors.length === 2 ? stageOnly(g, hidesScores(userId)) : null);
 function nameOf(g: OfficialGame, userId: string): string {
-    const only = stageOnly(g.stage, hidesScores(userId));
+    const only = unnamed(g, userId);
     if (only) return only;
     const sides = g.competitors.map(c => c.name);
     if (sides.length === 2 && sides.every(n => n && !officialGames.undecided(n))) return tidy(sides.join(' v '));
@@ -107,7 +109,7 @@ function nameOf(g: OfficialGame, userId: string): string {
 /** Both sides' badges as ESPN serves them to anyone, for the app to draw beside the words; none when a side has none, or may not be named. */
 function badgesOf(g: OfficialGame, userId: string): { badges?: string[] } {
     const logos = g.competitors.map((c: GameMeta['competitors'][number]) => c.logo).filter(l => typeof l === 'string' && /^https:\/\/a\.espncdn\.com\/[^\s"<>]{1,300}$/.test(l)) as string[];
-    return g.competitors.length === 2 && logos.length === 2 && !stageOnly(g.stage, hidesScores(userId)) ? { badges: logos } : {};
+    return g.competitors.length === 2 && logos.length === 2 && !unnamed(g, userId) ? { badges: logos } : {};
 }
 
 // ---- on which channel, set to record, or on screen already

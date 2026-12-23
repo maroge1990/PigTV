@@ -176,6 +176,23 @@ test('with scores hidden a finals game is its stage alone, without badges', asyn
     assert.ok(!/Carlton|Geelong|espncdn/.test(JSON.stringify(asked[0].body)));
 });
 
+test('with scores hidden a game ESPN gives no stage may be a final; a race names nobody', async () => {
+    await listen();
+    game(1, t(23, 13));
+    game(2, t(23, 13, 5), { league: 'F1', gameId: 'espn:racing/f1:2', sides: [], title: 'Australian Grand Prix', session: 'Race', players: ['Oscar Piastri', 'Lando Norris'] });
+    follow(mark, [...AFL(['Geelong Cats']), { sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] }], true);
+    await pass(t(23, 12, 50));
+    assert.deepEqual(texts().map(x => x.body), ['Your game at 1:00 pm and Australian Grand Prix: Race at 1:05 pm.']);
+});
+
+test('a game about to start as the first device registers is told', async () => {
+    game(1, t(23, 13)); on(1);
+    device(mark, 1);
+    alerts.joined(t(23, 12, 55));
+    await pass(t(23, 12, 56));
+    assert.deepEqual(texts().map(x => x.title), ['Geelong Cats v Carlton']);
+});
+
 test('what ESPN says of a tie, or in a title, never reaches an alert', async () => {
     await listen();
     game(1, t(23, 13), { stage: 'Semifinals - 2nd Leg - Geelong advance on penalties' });

@@ -163,7 +163,8 @@ The app's own alerts (C-AD) need Apple's push key: a key for this app only, prod
 `AuthKey_<key id>.p8`, into `data/push/`, readable by the server's user alone, and set `PIGTV_PUSH_TEAM_ID` in the container's
 settings. The server finds it within a minute; no restart is needed for the file. It is in no database backup, log line or answer:
 keep it out of any copy of the data folder that leaves the house. If it leaks, revoke it in the Apple account and put a new
-one in its place; devices need not register again. `[Alerts]` lines say when Apple refuses the key or cannot be reached
+one in its place; devices need not register again. The addresses Apple gave the devices are in the database and its backups; without
+the key nobody can send to them. A key file other users can read is made private, or refused when that cannot be done. `[Alerts]` lines say when Apple refuses the key or cannot be reached
 (`api.push.apple.com`, port 443, outgoing only); `DeviceTokenNotForTopic` there means
 `PIGTV_PUSH_TOPIC` is not the app's own id: the devices are kept and tried again each hour.
 

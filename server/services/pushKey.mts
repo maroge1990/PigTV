@@ -53,7 +53,10 @@ function read(): { key: PushKey; state: 'ready' } | { key: null; state: KeyState
         const st = fs.statSync(file), mark = [file, st.mtimeMs, st.size, teamId, topic].join('|');
         if (held?.mark === mark) return { key: held, state: 'ready' };
         // only this server's user may read it, however it was copied in
-        if (st.mode & 0o077) { try { fs.chmodSync(file, 0o600); } catch { console.warn('[Alerts] Other users of this machine can read the push key: set its file mode to 600'); } }
+        if (process.platform !== 'win32' && st.mode & 0o077) {
+            try { fs.chmodSync(file, 0o600); } catch { /* looked at again below */ }
+            if (fs.statSync(file).mode & 0o077) return problem('unreadable', 'Other users of this machine can read the push key, and PigTV may not change that: set the file’s mode to 600. App alerts are off until then.');
+        }
         const key = crypto.createPrivateKey(fs.readFileSync(file));
         if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('not a P-256 key');
         held = { keyId, teamId, topic, mark, key };

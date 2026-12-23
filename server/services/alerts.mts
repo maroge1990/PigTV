@@ -172,6 +172,21 @@ async function drain(clock: () => number): Promise<void> {
     } finally { line.close(); }
 }
 
+/** Note what a source has now as told: whoever starts to listen hears only what is new from then. */
+function begin(source: Source, facts: Fact[], now: number): void {
+    const store = sqlite.getDb(), put = store.prepare('INSERT OR IGNORE INTO alert_facts (key, at) VALUES (?, ?)');
+    store.transaction(() => { for (const key of [baselineOf(source), ...facts.map(f => f.key)]) put.run(key, now); })();
+}
+const begun = (source: Source): boolean => Boolean(sqlite.getDb().prepare('SELECT 1 FROM alert_facts WHERE key = ?').get(baselineOf(source)));
+/** A device has registered: the first one starts the count now, not at the next look, or what ends in between would never be told. */
+function joined(now = Date.now()): void {
+    if (!available() || !alertDevices.listening().size) return;
+    for (const source of sources) {
+        if (begun(source)) continue;
+        try { begin(source, source.facts(now, { admins: [], users: [] }), now); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); } // the next look does it
+    }
+}
+
 async function look(clock: () => number): Promise<void> {
     if (!available()) return;
     const store = sqlite.getDb(), now = clock(), listening = alertDevices.listening();
@@ -189,10 +204,8 @@ async function look(clock: () => number): Promise<void> {
         // one that failed has noted nothing: its next look that works is its first
         let facts: Fact[];
         try { facts = source.facts(now, listeners); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); continue; }
-        const baseline = baselineOf(source);
-        if (store.prepare('SELECT 1 FROM alert_facts WHERE key = ?').get(baseline)) { for (const f of facts) tell(f, listening, users, now); continue; }
-        const put = store.prepare('INSERT OR IGNORE INTO alert_facts (key, at) VALUES (?, ?)');
-        store.transaction(() => { for (const key of [baseline, ...facts.map(f => f.key)]) put.run(key, now); })();
+        if (begun(source)) for (const f of facts) tell(f, listening, users, now);
+        else begin(source, facts, now);
     }
     if (now - prunedAt > DAY) {
         prunedAt = now;
@@ -231,4 +244,4 @@ function start(): void {
 
 function _reset(): void { paused = null; said = ''; prunedAt = 0; }
 
-export { start, pass, sendTest, available, kindsFor, _reset };
+export { start, pass, joined, sendTest, available, kindsFor, _reset };

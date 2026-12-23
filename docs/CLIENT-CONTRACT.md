@@ -1992,7 +1992,8 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   (`time-sensitive` only for Remind me and a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` or `{ kind, gameId, badges? }` for one (the server's own: `{ kind }`), `{ kind, count }`
   for several, `{ kind: "test" }`.
 - **Never a score or a result.** A game is its two sides, or "your game" when they are not known. With Hide scores on, a finals game is
-  only its stage, in this server's own words ("your semi-final"; "your game" for a stage it does not know), never the feed's. Any other
+  only its stage, in this server's own words ("your semi-final"), never the feed's; a game whose stage
+  is not known is "your game", unless its competition has no finals. Any other
   recording is its title, or "your recording" when the title could carry a result or, with Hide scores on, names a match or a
   final. No length of a recording, picture, channel, provider or error text either.
 - One alert a thing. Recordings of a kind within 30 minutes share one, which takes the first one's place on the device. In quiet
@@ -2000,6 +2001,9 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   a recording the account has on screen is not sent. A clash found in quiet hours whose later start comes before they end is not
   told: a recording that is missed for it is, in the morning. Who books by hand what clashes is told by the app then, so only the
   other recording's owner gets an alert.
+- What was there before the first device registered is never told; what ends from that moment on is. A server that stops just as it
+  sends may send an alert again: it takes the first one's place. Apple keeps an alert for a phone that is off until it is of no
+  use (two days for a recording), so one can arrive after someone else has signed in on it.
 - Games: `category` is `GAME_WATCH_RECORD` (a channel lists it), `GAME_WATCH` (and it is set to record, which the words say), `GAME`
   (no channel lists it, which the words say, or the server could not tell), `GAMES` (several that start within 15 minutes).
   `badges`: both sides' crests in the card's order, public ESPN addresses (`https://a.espncdn.com/…`), sent with

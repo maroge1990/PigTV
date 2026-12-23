@@ -151,7 +151,7 @@ test('with a key and no device, a look reads no schedule', async () => {
     const real = recordingsDb.scheduled.listUpcoming;
     let read = 0;
     recordingsDb.scheduled.listUpcoming = function () { read++; return real.call(this); };
-    try { await pass(); assert.equal(read, 0); await join(mark); await pass(); assert.equal(read, 1); } finally { recordingsDb.scheduled.listUpcoming = real; }
+    try { await pass(); assert.equal(read, 0); await join(mark); assert.equal(read, 1); await pass(); assert.equal(read, 2); } finally { recordingsDb.scheduled.listUpcoming = real; }
 });
 
 // ---------------------------------------------------------------- sending
@@ -186,6 +186,34 @@ test('what was there before the first device registered is never told, and signi
     finished({ title: 'After' });
     await pass();
     assert.deepEqual(texts().map(t => t.body), ['“After” is ready to play.']);
+});
+
+test('what ends between the first registration and the next look is told', async () => {
+    finished({ title: 'Before' });
+    await join(mark, 1);
+    finished({ title: 'Just after' });
+    await pass();
+    assert.deepEqual(texts().map(t => t.body), ['“Just after” is ready to play.']);
+});
+
+test('a device whose sign-in ended while an older server ran is not listed and gets no test', async () => {
+    const row = where => sqlite.getDb().prepare(`UPDATE push_devices SET ${where}`).run();
+    for (const where of ["device_id = 'gone'", 'device_id = NULL, epoch = epoch + 1']) {
+        await join(mark, 1); row(where);
+        assert.deepEqual((await call(mark, 'GET')).body.devices, []);
+        assert.equal((await call(mark, 'POST', `/devices/${install(1)}/test`)).status, 404);
+    }
+    assert.deepEqual(asked, []);
+});
+
+test('a key file others can read is refused, said once, when its mode cannot be changed', { skip: process.platform === 'win32' }, () => {
+    const real = fs.chmodSync;
+    for (const chmod of [() => { throw new Error('EPERM'); }, () => {}]) {
+        fs.chmodSync(keyFile, 0o644); pushKey._reset(); logged.length = 0;
+        fs.chmodSync = chmod;
+        try { assert.equal(pushKey.read().state, 'unreadable'); assert.equal(pushKey.read().state, 'unreadable'); } finally { fs.chmodSync = real; }
+        assert.equal(logged.length, 1);
+    }
 });
 
 test('a restart between writing an alert down and sending it loses nothing and repeats nothing', async () => {
@@ -480,6 +508,8 @@ test('no alert carries a score, how long a recording is, or who reached a final 
     teams.prepare("UPDATE sport_games SET data = json_set(data, '$.stage', 'Semifinals - 2nd Leg - Real Madrid advance on penalties') WHERE id = 'afl:2'").run();
     games._reset?.();
     assert.equal(await say('SF', 'afl:2'), 'Your semi-final is ready to play.');
+    teams.prepare("UPDATE sport_games SET data = json_remove(data, '$.stage') WHERE id = 'afl:2'").run(); // a final ESPN did not call one
+    assert.equal(await say('SF', 'afl:2'), 'Your game is ready to play.');
     hide(false); assert.equal(await say('SF', 'afl:2'), '“Collingwood v Brisbane Lions” is ready to play.');
     assert.equal(await say('Cats beat Blues', 'afl:405'), 'Your game is ready to play.'); // linked, and its teams were never saved
     assert.ok(!/3723|1:02|62 min/.test(JSON.stringify(asked)));
@@ -515,14 +545,16 @@ test('a clash settled while the alert waited is not told', async () => {
 
 test('a stage is said in our words, and one we do not know is no stage at all', () => {
     const { stageOnly } = load('services/alertWords.mts');
-    for (const [espn, ours] of [['Round 20', null], ['Week 5', null], ['3rd Test', null], ['Group C', null], [null, null],
+    for (const [espn, ours] of [['Round 20', null], ['Week 5', null], ['3rd Test', null], ['Group C', null], [null, 'your game'],
         ['Grand Final', 'your grand final'], ['Semifinals - 2nd Leg - Real Madrid advance on penalties', 'your semi-final'], ['Quarter-finals', 'your quarter-final'],
         ['Eliminator', 'your eliminator'], ['Qualifier 1', 'your qualifier'], ['NBA Play-In - East - 9th Place vs 10th Place', 'your play-in game'], ['2nd Leg', 'your game'],
         ['World Series - Game 7', 'your World Series game'], ['Stanley Cup Final - Game 2', 'your Stanley Cup game'], ['Round of 16', 'your knockout game'], ['Finals week 2', 'your finals game'],
         ['Super Bowl', 'your Super Bowl'], ['Wild Card', 'your wild card game'], ['Reds lead series 3-1', 'your game'], ['Round 20 - Reds win', 'your game']]) {
-        assert.equal(stageOnly(espn, true), ours, espn);
-        assert.equal(stageOnly(espn, false), null);
+        assert.equal(stageOnly({ id: 'espn:x/y:1', stage: espn }, true), ours, espn);
+        assert.equal(stageOnly({ id: 'espn:x/y:1', stage: espn }, false), null);
     }
+    assert.equal(stageOnly(null, true), 'your game');
+    for (const [id, ours] of [['espn:soccer/eng.1:1', null], ['espn:soccer/eng.fa:1', 'your game'], ['espn:soccer/usa.1:1', 'your game'], ['espn:basketball/nba:1', 'your game']]) assert.equal(stageOnly({ id }, true), ours, id);
 });
 
 test('a title that could carry a result is not used; an ordinary one is', () => {
@@ -597,11 +629,10 @@ test('a registration left by an account an older server deleted goes, whether on
 });
 
 test('a first look that fails notes nothing, and the next does not tell what was there', async () => {
-    await join(mark, 1);
     finished({ title: 'Old' });
     const real = recordingsDb.scheduled.listUpcoming;
     recordingsDb.scheduled.listUpcoming = () => { throw new Error('busy'); };
-    try { await pass(); } finally { recordingsDb.scheduled.listUpcoming = real; }
+    try { assert.equal((await join(mark, 1)).status, 200); await pass(); } finally { recordingsDb.scheduled.listUpcoming = real; }
     await pass(NOW + MIN); await pass(NOW + 2 * MIN);
     assert.deepEqual(asked, []);
     finished({ title: 'New' }); await pass(NOW + 3 * MIN);
