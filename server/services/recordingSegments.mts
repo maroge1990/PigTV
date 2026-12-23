@@ -25,8 +25,8 @@
  * gets the MP4 in the work folder instead (playable from there) and it moves when the share is
  * back. An MP4 that plays but could not be compared with the segments (checkPrepared's
  * keepOriginal) keeps them: they go beside it on the share as "<name>.ts" before the work folder
- * is deleted (DVR-1, 0227). So are those of a recording whose parts differ in format (another provider's copy) unless
- * every part is seen to play in the MP4 (#554, recordingParts). Native code: Dispatcharr (AGPL) was read for the idea, nothing was copied.
+ * is deleted (DVR-1, 0227). So are those of a recording whose parts differ in format (another provider's copy; #554,
+ * recordingParts). Native code: Dispatcharr (AGPL) was read for the idea, nothing was copied.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -291,16 +291,19 @@ async function deliverTs(rec: RecordingRow, stitched: Stitched): Promise<void> {
     // #554: parts in different formats: this file is the only whole copy, so it is its own kept original and preparation
     // never deletes it (recordingMedia.prepareRecording), whatever the MP4 made from it seems to hold.
     const original: SegmentFields = mixed ? { segment_original: target, segment_keep: `its parts differ in format (${mixed})`,
-        error: noteOn(rec, `Its parts differ in format (${mixed}), so some may play without picture or sound. The original is kept.`) } : {};
+        error: noteOn(rec, 'The recording went on in another format, so some of it may play without picture or sound.') } : {};
     try {
         completed(rec, target, done.size, { duration_sec: Math.round(stitched.durationSec), segment_state: 'done', ...original });
         owners.committed(target);
     } finally {
         owners.release(target);
     }
-    recordingsDb.setNativeStatus(rec.id, 'pending');
+    // #554: one that is its own kept original is not prepared (a Play makes its MP4 beside it): 4.7.1, after a rollback, would
+    // delete it for that MP4.
+    recordingsDb.setNativeStatus(rec.id, mixed ? 'ready' : 'pending', mixed ? { error: `Original kept: its parts differ in format (${mixed})` } : undefined);
+    if (mixed) recordingsDb.setNativeVersion(rec.id, media.NATIVE_VERSION);
     await removeWork(rec);
-    console.warn(`[Recordings] #${rec.id} is on the share as ${path.basename(target)} (the MP4 could not be made; it will be prepared as usual)`);
+    console.warn(`[Recordings] #${rec.id} is on the share as ${path.basename(target)} (the MP4 could not be made; ${mixed ? 'it is kept as it is' : 'it will be prepared as usual'})`);
 }
 
 // #287: recordings being finished or moved in this process: never two at once for one recording, whoever calls.
@@ -398,6 +401,8 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     const partial = owners.partialFor(target); // 0273: its own name, journalled by its writer
 
     const codecs = await media.nativeTools.codecs(stitched.file);
+    const parts = await recordingParts.partsOf(rec.work_dir!);
+    const mixed = recordingParts.differ(parts) ? recordingParts.formatsOf(parts) : null;
     console.log(`[Recordings] Making the MP4 of #${rec.id} from ${stitched.segments} segments -> ${dir ? target : 'the work folder (the share is not usable now)'}`);
     // 0264: the remux, its check and (#287) the publication are a writer of the recording: a deletion stops it and waits
     // until it has ended - its partial removed (a problem, or deleted meanwhile) or its MP4 published or withdrawn.
@@ -424,13 +429,10 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 // DVR-1 (0227): it plays, but could not be compared with the segments (their length or the
                 // audio could not be read): the segments are its original and are kept, as preparation keeps one.
                 else if (check.keepOriginal) keep = check.reason;
-                if (!problem) {
-                    const parts = await recordingParts.partsOf(rec.work_dir!, signal);
-                    const missing = recordingParts.differ(parts) ? await recordingParts.unplayed(parts, partial, signal) : null;
-                    if (missing) {
-                        note = `The recording went on in another format: ${missing}. The original is kept.`;
-                        keep = `its parts differ in format (${recordingParts.formatsOf(parts)}): ${missing}`;
-                    }
+                if (!problem && mixed) { // #554: always kept; what is played here only says what to tell
+                    const missing = await recordingParts.unplayed(parts, partial, signal);
+                    if (missing) note = `The recording went on in another format: ${missing}. The original is kept.`;
+                    keep = `its parts differ in format (${mixed})${missing ? `: ${missing}` : ''}`;
                 }
             }
             if (problem || !owned(rec.id)) { await removeMade(partial); return { problem }; }
@@ -510,6 +512,9 @@ async function keepOriginal(rec: RecordingRow, dir: string): Promise<boolean> {
                 return true;
             }
         }
+        // Room for a second whole copy, asked before it is written: without it every try would fill the share.
+        const { dir: roomy, problem } = await shareFolderCheck(rec, piecesSize(rec));
+        if (!roomy) throw new Error(problem === 'no-room' || problem === 'low-space' ? 'the recordings folder has too little free space for it' : 'the recordings folder is not usable');
         // 0264: a writer of the recording (a deletion stops it and waits).
         const published = await write(rec.id, async (signal, made, until) => {
             const p = await joinSegments(rec, dir, `${base}.ts`, n => `${base} (original${n > 2 ? ` ${n - 1}` : ''}).ts`, signal, made, until);
