@@ -1099,7 +1099,16 @@ reviews.
   only if Opus can't resolve it. Amends D-46 and D-51; the rest of both stands.
 - **Consequence:** AGENTS.md › Reviews.
 
-### D-91. The app's own alerts are looked for once a minute, beside what they report on (23 Dec 2026; Claude, scope Mark's)
+### D-91. A stream whose sound can't match its picture is recorded only when no other copy is free (23 Dec 2026; Mark)
+
+- **Context:** #549. One provider's 9 Gem sends its Dolby sound about 32 s before its picture, and stamps it with a wrong clock. PigTV can
+  see the wrong clock and correct the sound's speed; nothing in the stream says how far ahead the sound is.
+- **Choice:** Mark chose another provider's copy. A recording begins again on one when the fault shows at its start, and the next ones start there.
+  With none free then, it stays to the end, with sound at the right speed but early. Not chosen: a fixed 32 s delay for that channel (wrong as
+  soon as the provider changes its stream). Dropped after review: moving later in a recording, since two formats in one file lost the picture or the MP4.
+- **Consequence:** `docs/architecture/recording.md`. Live play is unchanged (#550).
+
+### D-95. The app's own alerts are looked for once a minute, beside what they report on (23 Dec 2026; Claude, scope Mark's)
 
 - **Context:** Mark wants alerts on the iPhone and iPad, every kind on with a switch each. They must not hold up a recording,
   reveal a score, or be sent twice or lost in a restart.

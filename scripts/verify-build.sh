@@ -833,7 +833,7 @@ for prop, v in re.findall(r'(?<![\w-])((?:padding|margin|gap|row-gap|column-gap)
     for n in re.findall(r'(?<![\w.-])(\d+)px', v):
         if int(n) > 1: problems.append(f'{prop}: {v.strip()}')
 for w in re.findall(r'@media[^{]*?\((?:max|min)-(?:width|height):\s*(\d+)px', rules):
-    if w not in ('480', '768', '769', '1024'): problems.append(f'@media {w}px')
+    if w not in ('480', '767', '768', '769', '1024'): problems.append(f'@media {w}px')
 for path in glob.glob('public/*.html') + glob.glob('public/js/**/*.js', recursive=True):
     for m in re.finditer(r'style="([^"]*)"', open(path).read()):
         for decl in m.group(1).split(';'):

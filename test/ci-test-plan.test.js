@@ -24,11 +24,13 @@ const EXPECTED_SKIP = [
     'test/logo-alpha.test.js',
     'test/recording-codec-probe.test.js',
     'test/recording-mp4-audio-joins.test.js',
+    'test/recording-parts.test.js',
     'test/recording-placeholder-file.test.js',
     'test/recording-segments-media.test.js',
     'test/recording-thumbnails-ffmpeg.test.js', // #378: the other thumbnail tests use a stand-in
     'test/recording-web-sound.test.js',
     'test/shared-session-accounting.test.js',
+    'test/sound-clock.test.js',
 ];
 
 test('the skip set is exactly the pinned list', () => {

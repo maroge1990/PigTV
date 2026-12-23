@@ -36,7 +36,7 @@ exists, not built).
 | Live now dashboard (C-O) | Live and upcoming games with scores, Hide scores and delay settings | — (the web reads C-R since Web 3) | older builds | older builds | retired (server 4.0.0) |
 | Sport pages | The front page, a page per sport and league, F1, cricket and events, with the record menu (see Sport below) | ✓ (Web 3, the Apple look) | ✓ | ✓ | shipped |
 | Search | One search from the top bar of every page (D-66): teams (Follow), games and programmes on now or later (LIVE / NEW, episode; Watch, Record), channels (Watch) and recordings (Play); recent searches kept per browser (C-Y, #57) | ✓ (side by side, stacked when narrow) | ✓ (its own tab since 1.1.0, filter pills) | (D-66) | shipped |
-| Status page | What is playing and recording, providers, the last 7 days, "Needs attention", details on demand | admin | — | — | shipped |
+| Status (web Settings › Status) | What is playing and recording, providers, the last 7 days, "Needs attention", details on demand | admin | — | — | shipped |
 | Top Shelf | Favourites as rendered cards with play links | — | ✓ | — | shipped |
 | Device pairing | Pair an Apple device by approving a code in the web app | admin | ✓ | ✓ | shipped |
 | Backups and webhook | Nightly database backup; one webhook URL for provider down, recording failed, licence expiring, guide running out, recordings stopped for low disk space, sport fixtures unreadable for two days and back | admin | — | — | shipped |

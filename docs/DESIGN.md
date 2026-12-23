@@ -69,7 +69,10 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 
 ## Web patterns
 
-- Navigation, in this order: Live TV · TV Guide · Sport · Recordings · Status · Settings (Status and Settings for admins).
+- Navigation, in this order: Live TV · TV Guide · Sport · Recordings · Settings, for everyone, in one glass pill between the pig
+  and the round Search button; below 768 px (the iPhone design) the same five are a tab bar at the foot. Settings is one menu:
+  Yours (Sport, TV Guide, Appearance, Account, About) and, for admins, Server (Status, Providers, Channels, Recording, Playback,
+  Devices, Users), each row with one short state line; on a phone the menu is its own screen and a row opens its page.
   There is no Home page (#276, option C): the app opens on Live TV, an old `#home` link lands there, and the favourites
   are the first group of the channel list. With none, one hint above the groups says how to add one.
 - Text: body, labels, form fields, buttons and list rows are 16 px; secondary text (captions, tags, counts, times) 14 or
@@ -133,7 +136,7 @@ The source of truth is the PigBrand kit: guide 1.8.1, token values 1.7.0, plus t
 
 #### Identity
 
-PigTV uses its own product pig (a pig-shaped TV screen), never the generic family pig. The navbar shows the horizontal lockup (`.brand-lockup`, 120 px wide, theme-switched by `[data-theme]`), the sign-in page the stacked lockup (`.login-lockup`), the loading splash the mark. Use the supplied SVGs at their intrinsic proportions and do not reassemble a pig and wordmark by hand. The accessible name "PigTV" appears once per lockup (`role="img"` and `aria-label`).
+PigTV uses its own product pig (a pig-shaped TV screen), never the generic family pig. The web's top bar shows the mark alone (`.nav-pig`, as on the iPad), the sign-in page the stacked lockup (`.login-lockup`), the loading splash the mark. Use the supplied SVGs at their intrinsic proportions and do not reassemble a pig and wordmark by hand. The accessible name "PigTV" appears once per lockup (`role="img"` and `aria-label`).
 
 #### Classes in use
 
@@ -141,12 +144,12 @@ PigTV uses its own product pig (a pig-shaped TV screen), never the generic famil
 | --- | --- |
 | `pig-canvas-bloom` | `<body>` of `index.html` and `login.html`: the corner bloom on the canvas. `#app`, `.main-content` and pages stay transparent so it shows in gaps; cards and bars are opaque above it. The live player area is an opaque media surface. |
 | `pig-splash` | The app's start-up splash, `#app-splash` in `index.html` (`.page-splash`), outside every page: mark centred, "Loading PigTV…" below, `--pig-r` about 1.35 times the visible pig. `app.js` removes it as soon as the first page is shown (no timer, no minimum time). |
-| `pig-glass` | The navbar only (the floating control layer). |
+| `pig-glass` | The pill that holds the tabs, only (the floating control layer). |
 | `pig-amount` | Figures only: channel numbers, EPG times, recording times and sizes, Status page durations, times, sizes and counts, backup link counts, the player quality badge. Wrap the figure in a span when it sits in words. |
 
 #### Rules
 
-- Glass is for the floating control layer only. Never on cards, lists or content, and never on the player. Playback keeps its protected dark surfaces (`.watch-*`, captions and overflow menus). The mobile dropdown is an opaque Surface, because it is nested inside the glass navbar and cannot blur the page behind it.
+- Glass is for the floating control layer only. Never on cards, lists or content, and never on the player. Playback keeps its protected dark surfaces (`.watch-*`, captions and overflow menus). The phone's tab bar is an opaque Surface.
 - Radiance is never behind forms or reading content. The sign-in halo sits only behind the pig of the lockup. With `prefers-reduced-transparency` the halo and bloom are removed and glass becomes a solid surface.
 - Only one primary action per screen is full-strength accent (`.btn-primary`) on web and touch. On Apple TV every button is translucent white at rest and rose only when focused (D-85).
 - Playback surfaces, channel artwork and programme artwork keep their own colours.

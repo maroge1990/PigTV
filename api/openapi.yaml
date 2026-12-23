@@ -1712,6 +1712,7 @@ paths:
         - Library
       x-pigtv-clients:
         - apple
+        - web
       requestBody:
         required: true
         content:
@@ -4243,6 +4244,7 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
+        - web
       parameters:
         - name: q
           in: query

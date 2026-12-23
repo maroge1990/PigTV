@@ -4,6 +4,8 @@
  * Split out of recordingEngine.mts (audit, Dec 2026); the engine re-exports what the API and tests use. It holds no
  * state of the engine's: what it reads is the coordinator, the shared ingest and providerRouting.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { sources as sourcesDb, getUserAgent } from '../db.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import * as routing from './providerRouting.mts';
@@ -209,14 +211,57 @@ async function routeOf(schedule: ScheduledRow): Promise<Route> {
     };
 }
 
-/** The first candidate after `from` with a free connection (canRecordFreely), or -1. */
-function freeCandidate(route: Route, settings: Settings, from = 0): number {
-    for (let i = from; i < route.candidates.length; i++) {
-        // Wave 5: a stream already being read by a shared ingest costs no connection to join.
-        if (ingest.enabled(settings) && liveIngestFor(route.candidates[i]!)) return i;
-        if (coordinator.canRecordFreely(route.candidates[i]!.providerId, settings)) return i;
-    }
-    return -1;
+// #549: the streams (a provider's copy of a channel) found stamping their sound with a clock of its own, and when; kept over a restart.
+const WRONG_SOUND_KEY = 'wrong_sound', WRONG_SOUND_MS = 7 * 24 * 60 * 60 * 1000;
+const streamKey = (c: Candidate): string => `${c.providerId}|${c.channelKey ?? ''}`;
+function wrongSounds(now: number): Record<string, number> {
+    try {
+        const kept = getDb().prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(WRONG_SOUND_KEY);
+        return Object.fromEntries(Object.entries(JSON.parse(kept?.value ?? '{}') as Record<string, number>).filter(([, at]) => now - at < WRONG_SOUND_MS));
+    } catch (e) { return {}; } // never the reason a recording does not start
+}
+function noteWrongSound(c: Candidate, now = Date.now()): void {
+    try {
+        getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+            .run(WRONG_SOUND_KEY, JSON.stringify({ ...wrongSounds(now), [streamKey(c)]: now }));
+    } catch (err) { console.warn(`[Recordings] A stream with wrong sound could not be remembered: ${(err as Error).message}`); }
+}
+const hasWrongSound = (c: Candidate, now = Date.now()): boolean => streamKey(c) in wrongSounds(now);
+
+/** Wave 5: a stream already being read by a shared ingest costs no connection to join. */
+function isFree(c: Candidate, settings: Settings): boolean {
+    return (ingest.enabled(settings) && !!liveIngestFor(c)) || coordinator.canRecordFreely(c.providerId, settings);
+}
+
+/** The first candidate with a free connection (canRecordFreely), or -1. */
+function freeCandidate(route: Route, settings: Settings): number {
+    return route.candidates.findIndex(c => isFree(c, settings));
+}
+
+/** #549: the first that is free, did not just fail and is not known to have wrong sound; else the first free one: poor sound is better than no recording. */
+function bestCandidate(route: Route, settings: Settings): number {
+    const now = Date.now(), wrong = wrongSounds(now);
+    const good = route.candidates.findIndex(c => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now) && isFree(c, settings));
+    return good >= 0 ? good : freeCandidate(route, settings);
+}
+function hasGoodCopy(route: Route, settings: Settings): boolean {
+    const c = route.candidates[bestCandidate(route, settings)];
+    return !!c && !hasWrongSound(c) && !providerRouting.lastFailedAt(c, Date.now());
+}
+
+// Which stream a recording's last part read, kept in its work folder for a restart too: a provider can have two copies of a channel.
+const streamFile = (workDir: string): string => path.join(workDir, 'stream');
+function noteStream(workDir: string, c: Candidate): void {
+    try { fs.writeFileSync(streamFile(workDir), streamKey(c)); } catch (e) { /* appdata full: judged by its provider */ }
+}
+/** For a recording that goes on after a break: one that was on a stream with wrong sound stays there while it can; else such a stream comes last. */
+function nextCandidate(route: Route, settings: Settings, rec: { work_dir: string | null; provider_id: number | null } | null | undefined): number {
+    let last: string | null = null;
+    try { last = fs.readFileSync(streamFile(rec!.work_dir!), 'utf8'); } catch (e) { /* not noted */ }
+    const wasOn = (c: Candidate): boolean => (last ? streamKey(c) === last : c.providerId === rec?.provider_id);
+    if (!route.candidates.some(c => wasOn(c) && hasWrongSound(c))) return bestCandidate(route, settings);
+    const same = route.candidates.findIndex(c => wasOn(c) && !providerRouting.lastFailedAt(c, Date.now()) && isFree(c, settings));
+    return same >= 0 ? same : freeCandidate(route, settings);
 }
 
 function ingestKeyOf(candidate: Candidate): string | null {
@@ -284,14 +329,15 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     if (ingest.enabled(settings)) {
         // #137: a recording that may only join a running recording's ingest gets that candidate, not the first live one.
         const promised = joinKey ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1;
-        const joinAt = promised >= 0 ? promised : route.candidates.findIndex(c => liveIngestFor(c));
+        // #549: not one with wrong sound while a good copy is free.
+        const joinAt = promised >= 0 ? promised : route.candidates.findIndex(c => liveIngestFor(c) && !(hasWrongSound(c) && hasGoodCopy(route, settings)));
         if (joinAt >= 0) return { route, index: joinAt, joinId: ingest.openId(ingestKeyOf(route.candidates[joinAt]!)!),
             verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } };
     }
     if (!route.multi) {
         return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, schedule.source_id) };
     }
-    const index = freeCandidate(route, settings);
+    const index = bestCandidate(route, settings);
     if (index < 0) {
         return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, route.candidates[0]!.providerId) };
     }
@@ -308,7 +354,7 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     if (!verdict.allowed) coordinator.clearPrompt(schedule.id);
     if (index > 0) {
         console.log(`[Recordings] Schedule #${schedule.id} records on ${route.candidates[index]!.providerName}: ` +
-            `${route.candidates[0]!.providerName} has no free connection`);
+            `${route.candidates[0]!.providerName} ${hasWrongSound(route.candidates[0]!) ? 'has wrong sound for it' : 'has no free connection'}`);
     }
     return { route, index, verdict: { allowed: true, reason: verdict.allowed ? verdict.reason : 'A provider connection is free', lease } };
 }
@@ -322,6 +368,6 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
-    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    chooseProvider, announceProviderFor, finiteAnswers
+    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
+    chooseProvider, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

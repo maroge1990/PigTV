@@ -42,7 +42,7 @@
 .content-browser {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - var(--navbar-height) - 200px);
+  height: calc(100vh - var(--bars-height) - 200px);
 }
 
 .content-browser-header {

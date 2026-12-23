@@ -28,7 +28,7 @@ This repository is the **server and the web app**. The Apple client is
   the guide doesn't cover, and a logo cache.
 - **Recordings** scheduled from the guide, made on the server, with ad-break detection (Comskip).
 - **Sport:** events recognised per programme across every channel, with a follow list, replays and a 72-hour horizon.
-- **Web app:** Home, Live TV, Guide, Recordings, a Status page for the admin, and Settings (sources, channel numbers, EPG
+- **Web app:** Home, Live TV, Guide, Recordings, and Settings (Status, sources, channel numbers, EPG
   matching, sports, devices, users).
 
 Feature by feature, with where each runs and its status: [`docs/PRODUCT.md`](docs/PRODUCT.md).

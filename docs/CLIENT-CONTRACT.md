@@ -435,6 +435,9 @@ default). Recordings made before, or with the old switch off, are unchanged.
 - Since 0310, watch audio is encoded to AAC-LC unless it is known AC-3/E-AC-3. This includes unknown probe results
   and AAC with a non-LC ADTS label; video and archives remain copied. Finished MP4s already encode known AAC; unknown
   audio now also uses that safe fallback. Shapes are unchanged.
+- #554 (additive): a `completed` row's `error` can also hold a sentence on parts in different formats, after any `Gaps:` text: "The
+  recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (or "…, so some of it may play without picture or sound, or playing may end where the format changes.").
+  It is a note, not a failure: the recording plays through `/:id/playback` as any other. `segment_original` is the kept file.
 - Once the recording is finished its playlists answer 404: the client then plays the finished recording (`/:id/playback`),
   at the same position.
 - Since 0456 (#17) the watch copy runs from the start of every segmented recording, not from the first `/watch`, so the
@@ -652,6 +655,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   for it before it answers (0264), so it can take a few seconds longer - at most 30 s: a writer stuck on a share that
   stopped answering is left, and what it made is removed when it ends or at the next start (0270). A native-playback request waiting for it then
   fails (`playback?async=1`: 500 `{status: "failed", reason: "file-missing"}`); the recording is 404 from then on.
+- A recording's id can go in its first seconds (#549): one found on a stream with wrong sound within 20 s of its start begins again on another
+  provider's copy, as a new recording of the same schedule. The old id is then unknown (404, a `DELETE` too, and an error for someone watching it in those seconds) while the schedule goes on recording
+  under a new `recording_id`: read it from the schedule or the list again. To stop it, cancel the schedule.
 - The Apple client (124) treats a `DELETE` of `recordings/:id`, `recordings/scheduled/:id` or `recordings/rules/:id`
   that answers 404, or 500 with `error` exactly "Recording not found" / "Scheduled recording not found", as already
   done (it replays removals committed before the app was stopped). Keep those texts. Since 0453 (#220) a `DELETE` of

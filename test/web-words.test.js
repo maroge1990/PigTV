@@ -178,17 +178,18 @@ function appWithSettings() {
     const settings = newSettingsPage(c.window);
     const panels = [];
     const active = [];
-    const el = (extra) => ({ classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, ...extra });
+    const el = (extra) => ({ classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, removeAttribute() {}, ...extra });
     Object.assign(settings, {
-        app, tabs: ['providers', 'channels', 'playback', 'recording', 'sports', 'system'].map((t) => el({ dataset: { tab: t } })),
+        app, tabs: ['sport', 'guide', 'appearance', 'account', 'about', 'status', 'providers', 'channels', 'recording', 'playback', 'devices', 'users'].map((t) => el({ dataset: { tab: t } })),
         tabContents: [], loadPanel: (p) => panels.push(p), isAdmin: () => true, providers: { load() {} }, openedOnce: false
     });
-    const pages = { live: {}, guide: {}, sports: {}, recordings: {}, status: {}, settings };
+    settings.menu.load = () => {}; // its lines ask the server
+    const pages = { live: {}, guide: {}, sports: {}, recordings: {}, settings };
     Object.assign(app, { pages, currentPage: 'live', currentUser: { role: 'admin' } });
     return { c, app, settings, calls, doc, panels, active };
 }
 
-test('Settings tabs, sub-tabs and Backup links are in the address; the title follows', () => {
+test('Settings pages, sub-tabs and Backup links are in the address; the title follows', () => {
     const { app, settings, calls, doc } = appWithSettings();
     app.currentPage = 'settings';
     settings.switchTab('recording');
@@ -202,7 +203,7 @@ test('Settings tabs, sub-tabs and Backup links are in the address; the title fol
     settings.switchTab('channels');
     assert.equal(calls.at(-1)[2], '#settings/channels/epg', 'Channels opens on the sub-tab it was left on');
     settings.switchTab('sports');
-    assert.equal(calls.at(-1)[2], '#settings/sport', 'the tab is Sport, the address too');
+    assert.equal(calls.at(-1)[2], '#settings/sport', 'the page is Sport, the address too');
     assert.equal(doc.title, 'Settings · Sport · PigTV');
     settings.showBackupLinks = settings.showBackupLinks.bind(settings);
     settings.backupLinks = { filters: {} };
@@ -210,7 +211,7 @@ test('Settings tabs, sub-tabs and Backup links are in the address; the title fol
     assert.equal(calls.at(-1)[2], '#settings/providers/backup-links');
     assert.equal(doc.title, 'Settings · Providers · Backup links · PigTV');
     const before = calls.length;
-    settings.switchTab('system'); settings.switchTab('system');
+    settings.switchTab('appearance'); settings.switchTab('appearance');
     assert.equal(calls.length, before + 1, 'the same place twice writes one entry');
 });
 
@@ -226,7 +227,7 @@ test('a reload and Back/Forward return to the same Settings tab', () => {
     // An unknown tab lands on the default; the page itself is still Settings.
     const odd = appWithSettings();
     odd.app.navigateTo('settings', 'replace', odd.app.parseHash('settings/nonsense').sub);
-    assert.equal(odd.settings.path, 'providers');
+    assert.equal(odd.settings.path, 'sport');
     // Back to a tab: popstate carries {page, sub}; nothing is pushed or replaced.
     settings.switchTab('recording');
     calls.length = 0;
@@ -249,13 +250,13 @@ test('a reload and Back/Forward return to the same Settings tab', () => {
 test('document.title names the page: "Live TV · PigTV", "TV Guide · PigTV", "Sport · PigTV"', () => {
     const { app, doc } = appWithSettings();
     const titles = {};
-    for (const [page, title] of [['guide', 'TV Guide · PigTV'], ['sports', 'Sport · PigTV'], ['recordings', 'Recordings · PigTV'], ['status', 'Status · PigTV'], ['live', 'Live TV · PigTV']]) {
+    for (const [page, title] of [['guide', 'TV Guide · PigTV'], ['sports', 'Sport · PigTV'], ['recordings', 'Recordings · PigTV'], ['status', 'Settings · Status · PigTV'], ['live', 'Live TV · PigTV']]) {
         app.navigateTo(page, 'push');
         titles[page] = doc.title;
         assert.equal(doc.title, title);
     }
     app.navigateTo('settings', 'push');
-    assert.equal(doc.title, 'Settings · Providers · PigTV');
+    assert.equal(doc.title, 'Settings · Status · PigTV', 'the page left last');
 });
 
 test('Live TV has a page heading for assistive technology that the layout does not draw', () => {

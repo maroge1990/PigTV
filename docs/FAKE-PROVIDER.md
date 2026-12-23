@@ -87,6 +87,8 @@ never`) and never touches the `PigTV` container, its appdata or its tag. Every c
 at 3 CPUs (1.5 for a fake), `--cpu-shares 256`, ≤ 6 GB and `--restart no`; everything lives in
 `/mnt/user/appdata/pigtv-test/` (keep it under 20 GB).
 
+The ports answer on the box's LAN address only (`PIGTV_RIG_LAN_IP`, 192.168.1.235), so `localhost` on the box doesn't reach them.
+
 | Container | Port on the box | What |
 |---|---|---|
 | `pigtv-test-fake-a` / `-fake-b` | 8290 / 8291 | Profiles a and b (b is the backup), `--fps 15 --size 480x270 --uhd-size 640x360 --video-kbps 400` |
