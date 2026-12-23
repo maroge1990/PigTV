@@ -591,3 +591,20 @@ test('#576 Escape on the Extra time page goes back to the menu, keeping the minu
     await button(document, 'modal-record').onclick({});
     assert.equal(calls[0][1].postBufferMin, 6);
 });
+
+test('#576 a programme that could not be saved keeps its window and the minutes chosen', async () => {
+    for (const id of ['modal-record', 'modal-record-series']) {
+        const { document, guide, context } = browser();
+        context.API.recordings.schedule = async () => { throw new Error('No.'); };
+        context.API.recordings.addRule = async () => { throw new Error('No.'); };
+        context.console.error = () => {};
+        await guide.showProgramDetails(programme(SOON));
+        await new Promise((r) => setImmediate(r));
+        press(document, { 'data-act': 'r-screen', 'data-to': 'extra' });
+        step(document, 'post', 1);
+        press(document, { 'data-act': 'r-screen', 'data-to': 'main' });
+        await button(document, id).onclick({});
+        assert.ok(dialogEl(document), `${id}: still open`);
+        assert.equal(shown(document, 'modal-extra-value'), '1 min early, 6 min late');
+    }
+});

@@ -163,10 +163,10 @@ Object.assign(EpgGuide.prototype, {
         }
         if (canRecord) {
             actions['modal-record'] = alone(async () => {
-                await this.scheduleRecording({ ...data, ...changed(), typed: changed() });
+                const made = await this.scheduleRecording({ ...data, ...changed(), typed: changed() });
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();
-                close();
+                if (made) close();
             });
             // R5: every airing of this title on this channel; #62: `newOnly` is always sent, as the Apple app sends it.
             const addSeries = (newOnly) => alone(async () => {
@@ -182,6 +182,7 @@ Object.assign(EpgGuide.prototype, {
                         channelId: data.channelId, ...(data.stableId ? { stableId: data.stableId } : {}), channelName: data.channelName, ...changed(), newOnly });
                     UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''} (${rule.scheduled || 0} scheduled)`);
                     if (kept) await this.changeKept(kept, changed());
+                    close();
                 } catch (err) {
                     UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
                     if (kept) {
@@ -193,7 +194,6 @@ Object.assign(EpgGuide.prototype, {
                 }
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();
-                close();
             });
             actions['modal-record-series-new'] = addSeries(true);
             actions['modal-record-series'] = addSeries(false);

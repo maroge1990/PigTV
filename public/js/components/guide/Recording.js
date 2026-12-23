@@ -88,7 +88,7 @@ Object.assign(EpgGuide.prototype, {
     },
 
     /**
-     * Schedule a DVR recording for an EPG program
+     * Schedule a DVR recording for an EPG program; false when it could not be (the window stays, with what was chosen).
      */
     async scheduleRecording(data) {
         const kept = await this.keepBooking(data);
@@ -116,9 +116,11 @@ Object.assign(EpgGuide.prototype, {
                 ? `Recording scheduled: ${data.title}. It clashes with ${clashes} other recording${clashes === 1 ? '' : 's'} (see Recordings): one will wait or be missed.`
                 : `Recording scheduled: ${data.title}`;
             UI.toast(message);
+            return true;
         } catch (err) {
             console.error('Failed to schedule recording:', err);
             UI.toast(UI.errorText(err, 'Could not schedule the recording.'), { kind: 'error' });
+            return false;
         }
     }
 });
