@@ -240,6 +240,25 @@ test('one commit that throws, or never settles, does not stop the others; sign-o
     assert.equal(done, true, 'past the bound, sign-out goes on (its request was sent, keepalive)');
 });
 
+test('#582 a held cancel goes 10 seconds after its Undo at most, however long the rule takes', async () => {
+    const timers = [];
+    const context = vm.createContext({ console, setTimeout: (fn, ms) => { timers.push({ fn, ms }); }, clearTimeout, document: createDocument() });
+    context.window = context;
+    const { UI, toasts } = loadUi(context);
+    const at = Date.now() + 3600000, sent = [];
+    UI.undoable('Recording cancelled', { booking: { id: 41, source_id: 1, channel_item_id: 'pos_4', program_start: at }, commit: async () => { sent.push(41); } });
+    UI.holdCancel({ sourceId: 1, channelItemId: 'pos_4', programStart: at });
+    const before = timers.length;
+    toasts.at(-1)[1].onEnd('timeout');
+    await new Promise(setImmediate);
+    assert.equal(sent.length, 0);
+    const [hold] = timers.slice(before);
+    assert.equal(hold.ms, 10000);
+    hold.fn();
+    await new Promise(setImmediate);
+    assert.deepEqual(sent, [41]);
+});
+
 // #582: a cancel held while a series rule is asked for must not wait into the programme.
 test('#582 a held cancel waits for its release, unless the programme is about to start', async () => {
     const context = vm.createContext({ console, setTimeout, clearTimeout, document: createDocument() });
