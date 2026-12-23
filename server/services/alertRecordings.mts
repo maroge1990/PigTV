@@ -60,14 +60,14 @@ function bySportRule(s: ScheduledRow): boolean {
 }
 /**
  * A game by its two sides, never by a listing's title (it can carry the result), and with scores hidden only by its stage
- * when it is a finals game, or when its fixture is gone and nobody can say. Anything else by its title, if that is safe.
+ * when it is a finals game or may be one. Anything else by its title, if that is safe.
  */
 function nameOf(rows: Rows, userId: string): string {
     const s = rows.schedule, gameId = gameIdOf(rows), hidden = hidesScores(userId);
     if (!gameId) return (hidden && sporty(s.title)) || bySportRule(s) ? 'your recording' : safeTitle(s.title, 'your recording');
     try {
-        const game = officialGames.game(gameId), only = stageOnly(game?.stage, hidden);
-        if (only || (hidden && !game)) return only ?? 'your game';
+        const only = stageOnly(officialGames.game(gameId), hidden);
+        if (only) return only;
         const row = sqlite.getDb().prepare<[string], { teams: string }>('SELECT teams FROM sport_game_teams WHERE game_id = ?').get(gameId);
         const teams = (row ? JSON.parse(row.teams) : []) as { name?: unknown }[];
         if (teams.length === 2 && teams.every(t => typeof t.name === 'string' && t.name)) return tidy(teams.map(t => t.name).join(' v '));

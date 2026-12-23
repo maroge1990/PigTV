@@ -13,8 +13,9 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { requireAuth } from '../auth.mts';
 import * as alertDevices from '../services/alertDevices.mts';
+import type { PushDevice } from '../services/alertDevices.mts';
 import * as alerts from '../services/alerts.mts';
-import { cleanLabel } from '../services/deviceAuth.mts';
+import { cleanLabel, isDeviceValid } from '../services/deviceAuth.mts';
 import { createLimiter } from '../services/rateLimit.mts';
 
 const router = express.Router();
@@ -26,13 +27,15 @@ const TOKEN = /^(?:[0-9a-f]{2}){16,256}$/i;
 const PLATFORMS = ['iPhone', 'iPad'];
 const testLimiter = createLimiter({ windowMs: 10 * 60 * 1000, max: 10 });
 
+/** This account's, and still signed in: an older server can revoke a device, or change a password, and leave its row. */
+const isLive = (d: PushDevice, req: Request): boolean => d.user_id === String(req.user!.id) && d.epoch === (req.user!.sessionEpoch ?? 0) && isDeviceValid(d.device_id);
 const view = (req: Request) => {
     const prefs = alertDevices.prefs(req.user!.id);
     return {
         available: alerts.available(),
         kinds: alerts.kindsFor(req.user!).map(k => ({ id: k.id, group: k.group, on: !prefs.off.includes(k.id) })),
         quietHours: prefs.quietHours,
-        devices: alertDevices.list(req.user!.id).map(d => ({ installId: d.install_id, name: d.name, platform: d.platform, on: d.enabled === 1 }))
+        devices: alertDevices.list(req.user!.id).filter(d => isLive(d, req)).map(d => ({ installId: d.install_id, name: d.name, platform: d.platform, on: d.enabled === 1 }))
     };
 };
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -68,6 +71,7 @@ router.put('/devices/:installId', (req, res) => {
     if (!alerts.available()) return res.status(409).json({ error: 'This server has no push key, so it cannot send alerts', code: 'unavailable' });
     const { id, sessionEpoch = 0, deviceId = null } = req.user!;
     alertDevices.register({ installId, userId: id, epoch: sessionEpoch, deviceId, token: token.toLowerCase(), name: cleanLabel(name, 64), platform, on });
+    alerts.joined();
     res.json(view(req));
 });
 
@@ -82,7 +86,7 @@ router.post('/devices/:installId/test', async (req, res) => {
     const installId = installOf(req, res);
     if (!installId) return;
     const device = alertDevices.get(installId);
-    if (!device || device.user_id !== String(req.user!.id)) return res.status(404).json({ error: 'This device is not registered for alerts' });
+    if (!device || !isLive(device, req)) return res.status(404).json({ error: 'This device is not registered for alerts' });
     const key = String(req.user!.id), { blocked, retryAfterSec } = testLimiter.check(key);
     if (blocked) return res.status(429).set('Retry-After', String(retryAfterSec)).json({ error: 'Too many test alerts. Try again in a few minutes.' });
     testLimiter.record(key);

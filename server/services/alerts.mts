@@ -150,13 +150,24 @@ async function drain(clock: () => number): Promise<void> {
     } finally { line.close(); }
 }
 
+/** Note what a source has now as told: whoever starts to listen hears only what is new from then. */
+function begin(facts: Fact[], now: number): void {
+    const store = sqlite.getDb(), put = store.prepare('INSERT OR IGNORE INTO alert_facts (key, at) VALUES (?, ?)');
+    store.transaction(() => { for (const key of [BASELINE, ...facts.map(f => f.key)]) put.run(key, now); })();
+}
+const begun = (): boolean => Boolean(sqlite.getDb().prepare('SELECT 1 FROM alert_facts WHERE key = ?').get(BASELINE));
+/** A device has registered: the first one starts the count now, not at the next look, or what ends in between would never be told. */
+function joined(now = Date.now()): void {
+    if (!available() || begun() || !alertDevices.listening().size) return;
+    try { begin(sources.flatMap(s => s.facts(now, [])), now); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); } // the next look does it
+}
+
 async function look(clock: () => number): Promise<void> {
     if (!available()) return;
     const store = sqlite.getDb(), now = clock(), listening = alertDevices.listening();
-    const noted = Boolean(store.prepare('SELECT 1 FROM alert_facts WHERE key = ?').get(BASELINE));
     if (!listening.size) {
         // nobody listens any more: whoever registers next hears only what is new then
-        if (noted) store.transaction(() => { store.exec('DELETE FROM alert_facts; DELETE FROM alert_sends; DELETE FROM alerts;'); })();
+        if (begun()) store.transaction(() => { store.exec('DELETE FROM alert_facts; DELETE FROM alert_sends; DELETE FROM alerts;'); })();
         return;
     }
     const users = new Map((await db.users.getAll()).map(u => [String(u.id), u])), admins = [...users.values()].filter(isAdmin).map(u => String(u.id));
@@ -166,11 +177,8 @@ async function look(clock: () => number): Promise<void> {
     for (const s of sources) s.fresh();
     try { facts = sources.flatMap(s => s.facts(now, admins)); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); }
     // a look that failed has noted nothing: the next one that works is the first
-    if (!facts) { /* what was written down before is still sent */ } else if (!noted) {
-        const all = facts;
-        const put = store.prepare('INSERT OR IGNORE INTO alert_facts (key, at) VALUES (?, ?)');
-        store.transaction(() => { for (const key of [BASELINE, ...all.map(f => f.key)]) put.run(key, now); })();
-    } else for (const f of facts) tell(f, listening, users, now);
+    if (!facts) { /* what was written down before is still sent */ } else if (!begun()) begin(facts, now);
+    else for (const f of facts) tell(f, listening, users, now);
     if (now - prunedAt > DAY) {
         prunedAt = now;
         store.prepare('DELETE FROM alert_facts WHERE at < ? AND key <> ?').run(now - FACT_KEEP_MS, BASELINE);
@@ -208,4 +216,4 @@ function start(): void {
 
 function _reset(): void { paused = null; said = ''; prunedAt = 0; }
 
-export { start, pass, sendTest, available, kindsFor, _reset };
+export { start, pass, joined, sendTest, available, kindsFor, _reset };

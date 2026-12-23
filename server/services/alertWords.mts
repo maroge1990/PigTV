@@ -23,9 +23,14 @@ const FINALS: [RegExp, string][] = [
 function hidesScores(userId: string): boolean {
     try { return sportPagePrefs.follows(Number(userId)).spoilerFree; } catch { return true; }
 }
-/** What to call a game in this stage when its sides may not be named; null: they may. */
-function stageOnly(stage: string | null | undefined, hidden: boolean): string | null {
-    if (!hidden || !stage || REGULAR.test(stage.trim())) return null;
+/** Competitions with no finals: a game of theirs without a stage is an ordinary one. In any other it may be a final ESPN did not call one. */
+const NO_FINALS = /^espn:(?:soccer\/(?:eng|esp|ita|fra|ger|sco|eng\.w)\.1|rugby\/(?:180659|244293)|mma\/ufc|racing\/[a-z0-9-]+):/;
+/** What to call a game when its sides may not be named; null: they may. No game: its fixture is not there to ask. */
+function stageOnly(game: { id: string; stage?: string | null | undefined } | null, hidden: boolean): string | null {
+    if (!hidden) return null;
+    const stage = game?.stage?.trim();
+    if (!game || !stage) return game && NO_FINALS.test(game.id) ? null : 'your game';
+    if (REGULAR.test(stage)) return null;
     const found = FINALS.map(([re, name]) => ({ at: stage.search(re), name })).filter(f => f.at >= 0);
     return found.length ? found.reduce((a, b) => (b.at < a.at ? b : a)).name : 'your game';
 }
