@@ -638,7 +638,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         const shortRun = failover && !ranLong
             ? { count: (prior?.count || 0) + 1, of: prior?.of || entry.route.candidates.length }
             : null;
-        const atOnce = ranLong || (shortRun && shortRun.count < shortRun.of);
+        const atOnce = ranLong || entry.beginAgain || (shortRun && shortRun.count < shortRun.of);
         const candidate = entry.route.candidates[entry.index];
         // #304 (Mark, 14 Nov): only a failure on a channel with more than one provider is held against its provider here.
         // A stall on a channel's only provider stays out of its breaker (no "down" on Status, no providerDown notice),

@@ -33,8 +33,8 @@ const SLIP = 0.15 * HZ, WINDOW = 31, JUMP = 1.5 * HZ;
 const WAIT_BYTES = 2 * 1024 * 1024, WAIT_MS = 2000;
 const AC3_KBPS = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640];
 const RATES = [48000, 44100, 32000];
-/** The kinds a table gives sound: MPEG, AAC, AC-3 and E-AC-3. */
-const AUDIO = new Set([0x03, 0x04, 0x0f, 0x11, 0x81, 0x87]);
+/** The kinds a table gives sound: MPEG, AAC, AC-3, E-AC-3, TrueHD and DTS. Not 0x86, which is a splice cue on broadcast feeds. */
+const AUDIO = new Set([0x03, 0x04, 0x0f, 0x11, 0x1c, 0x81, 0x82, 0x83, 0x84, 0x85, 0x87, 0x8a]);
 
 /** a - b on the 33-bit clock, the short way round. */
 function apart(a: number, b: number): number {
@@ -159,7 +159,7 @@ export class SoundClock extends Transform {
     declare carry: Buffer; declare synced: boolean; declare broken: boolean; declare sounds: Map<number, Sound>; declare found: (pid: number) => void;
     /** Sounds timed by the picture before a table named them: told once one does. */ declare untold: Set<number>;
     /** What the tables say of each packet id: its program and its kind (a feed can carry several programs, each with a clock of its own). */
-    declare streams: Map<number, { program: number; kind: number }>;
+    declare streams: Map<number, { program: number; kind: number; audio: boolean }>;
     /** Each program's picture; 0 until a table says. */
     declare pictures: Map<number, Picture>;
     /** When the packet that waits for what comes after it began to. */
@@ -249,9 +249,9 @@ export class SoundClock extends Transform {
 
     /** Whether no other sound comes before this one in the tables (as ffmpeg orders them). Private data is sound when the table or its bytes say so. */
     isFirst(pid: number): boolean {
-        for (const [id, { kind }] of this.streams) {
+        for (const [id, { audio }] of this.streams) {
             if (id === pid) return true;
-            if (AUDIO.has(kind) || this.sounds.has(id)) return false;
+            if (audio || this.sounds.has(id)) return false;
         }
         return true;
     }
@@ -313,12 +313,16 @@ export class SoundClock extends Transform {
         const program = (b[t + 3]! << 8) | b[t + 4]!, last = Math.min(end, t + 3 + (((b[t + 1]! & 0x0f) << 8) | b[t + 2]!) - 4);
         const early = this.pictures.get(0);
         if (early && !this.pictures.has(program)) { this.pictures.delete(0); this.pictures.set(program, early); } // seen before the first table
-        for (let q = t + 12 + (((b[t + 10]! & 0x0f) << 8) | b[t + 11]!); q + 5 <= last; q += 5 + (((b[q + 3]! & 0x0f) << 8) | b[q + 4]!)) {
-            const pid = ((b[q + 1]! & 0x1f) << 8) | b[q + 2]!, kind = b[q] === 0x06 && saysDolby(b.subarray(q + 5, Math.min(last, q + 5 + (((b[q + 3]! & 0x0f) << 8) | b[q + 4]!)))) ? 0x81 : b[q]!, was = this.streams.get(pid);
-            if (was && was.program === program && was.kind === kind) continue;
-            if (was) this.sounds.delete(pid); // another stream now: it starts afresh
-            this.streams.set(pid, { program, kind });
+        const listed: Set<number> = new Set();
+        let q = t + 12 + (((b[t + 10]! & 0x0f) << 8) | b[t + 11]!);
+        while (q + 5 <= last) {
+            const pid = ((b[q + 1]! & 0x1f) << 8) | b[q + 2]!, kind = b[q]!, next = q + 5 + (((b[q + 3]! & 0x0f) << 8) | b[q + 4]!), was = this.streams.get(pid);
+            if (was && (was.program !== program || was.kind !== kind)) this.sounds.delete(pid); // another stream now: it starts afresh
+            this.streams.set(pid, { program, kind, audio: AUDIO.has(kind) || (kind === 0x06 && saysSound(b.subarray(q + 5, Math.min(last, next)))) });
+            listed.add(pid);
+            q = next;
         }
+        if (q === last && last < end) for (const [pid, { program: of }] of this.streams) if (of === program && !listed.has(pid)) this.streams.delete(pid); // the whole table was here
         for (const pid of this.untold) if (this.streams.has(pid)) { this.untold.delete(pid); this.found(pid); }
     }
 
@@ -333,10 +337,11 @@ export class SoundClock extends Transform {
     }
 }
 
-/** Whether a stream's descriptors in a table say that its private data is AC-3 or E-AC-3. */
-function saysDolby(d: Buffer): boolean {
+/** Whether a stream's descriptors in a table say that its private data is sound: AC-3, E-AC-3, DTS, AAC or AC-4. */
+function saysSound(d: Buffer): boolean {
     for (let i = 0; i + 2 <= d.length; i += 2 + d[i + 1]!) {
-        if (d[i] === 0x6a || d[i] === 0x7a || (d[i] === 0x05 && /^(AC-3|EAC3)/.test(d.toString('latin1', i + 2, i + 6)))) return true;
+        if ([0x6a, 0x7a, 0x7b, 0x7c].includes(d[i]!) || (d[i] === 0x7f && [0x0e, 0x15].includes(d[i + 2]!))) return true;
+        if (d[i] === 0x05 && /^(AC-3|EAC3|AC-4|DTS)/.test(d.toString('latin1', i + 2, i + 6))) return true;
     }
     return false;
 }

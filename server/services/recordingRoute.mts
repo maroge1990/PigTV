@@ -254,12 +254,14 @@ const streamFile = (workDir: string): string => path.join(workDir, 'stream');
 function noteStream(workDir: string, c: Candidate): void {
     try { fs.writeFileSync(streamFile(workDir), streamKey(c)); } catch (e) { /* appdata full: judged by its provider */ }
 }
-/** For a recording that goes on after a break: a copy with wrong sound comes last only when it was not on one, so it never changes streams for its sound. */
+/** For a recording that goes on after a break: one that was on a stream with wrong sound stays there while it can; else such a stream comes last. */
 function nextCandidate(route: Route, settings: Settings, rec: { work_dir: string | null; provider_id: number | null } | null | undefined): number {
     let last: string | null = null;
     try { last = fs.readFileSync(streamFile(rec!.work_dir!), 'utf8'); } catch (e) { /* not noted */ }
     const wasOn = (c: Candidate): boolean => (last ? streamKey(c) === last : c.providerId === rec?.provider_id);
-    return route.candidates.some(c => wasOn(c) && hasWrongSound(c)) ? freeCandidate(route, settings) : bestCandidate(route, settings);
+    if (!route.candidates.some(c => wasOn(c) && hasWrongSound(c))) return bestCandidate(route, settings);
+    const same = route.candidates.findIndex(c => wasOn(c) && !providerRouting.lastFailedAt(c, Date.now()) && isFree(c, settings));
+    return same >= 0 ? same : freeCandidate(route, settings);
 }
 
 function ingestKeyOf(candidate: Candidate): string | null {

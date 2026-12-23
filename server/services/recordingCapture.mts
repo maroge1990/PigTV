@@ -296,6 +296,7 @@ function captureEndWhy(entry: CaptureEntry, exitCode: number | null | undefined)
  * a feed repeating the same clip (#324: one channel's feed, the provider is up) are the channel's alone.
  */
 function heldAgainst(entry: CaptureEntry, { failover, ranLong }: { failover: boolean; ranLong: boolean }): 'channel' | 'provider' | null {
+    if (entry.beginAgain) return null; // #549: it was ended here, whatever came of it
     // #332: the provider's placeholder is one channel's feed on a provider that is up, like a loop; so is its file (#333).
     const repeating = entry.feedLost?.reason === 'repeating' || entry.feedLost?.reason === 'placeholder' || !!entry.fastRead;
     if (failover && (repeating || (entry.route.oneProvider && entry.stalled))) return 'channel';

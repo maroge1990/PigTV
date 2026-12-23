@@ -261,7 +261,9 @@ test('it says whether the wrong sound is the feed\'s first one, whatever else th
     assert.deepEqual((await said(dolby, strange, strange)).sort(), [false, true]);
     // the first track has not begun yet: its table says what it is
     const later = n => (n < 100 ? null : good2(n));
-    for (const about of [[0x6a, 1, 0], [0x7a, 1, 0], [5, 4, ...Buffer.from('EAC3')], [0x0a, 4, 1, 2, 3, 0, 0x7a, 0]]) assert.deepEqual(await said([[6, 257, ...about], [6, 258]], later, strange), [false], String(about));
+    for (const about of [[0x6a, 1, 0], [0x7a, 1, 0], [5, 4, ...Buffer.from('EAC3')], [5, 4, ...Buffer.from('DTS1')], [0x7b, 1, 0], [0x7c, 1, 0], [0x7f, 2, 0x15, 0], [0x0a, 4, 1, 2, 3, 0, 0x7a, 0]]) assert.deepEqual(await said([[6, 257, ...about], [6, 258]], later, strange), [false], String(about));
+    for (const kind of [0x82, 0x83, 0x84, 0x8a]) assert.deepEqual(await said([[kind, 257], [6, 258]], () => null, strange), [false], `kind ${kind}`);
+    assert.deepEqual(await said([[0x86, 300], [6, 258]], () => null, strange), [true], 'a splice cue is no sound');
     // found before any table: said once one names it
     const sounds = handmade(20, strange), clock = [], early = await clocked(Buffer.concat([sounds.subarray(0, 188 * 400), table(dolby)(), sounds.subarray(188 * 400)]), 65000, isFirst => clock.push(isFirst));
     assert.ok(early.length);
@@ -269,6 +271,10 @@ test('it says whether the wrong sound is the feed\'s first one, whatever else th
     const none = [];
     await clocked(sounds, 65000, isFirst => none.push(isFirst));
     assert.deepEqual(none, [], 'never named');
+    // a later table leaves the first sound out: the other one is the first now
+    const left = [], late = table([[0x0f, 300], [0x87, 257]])();
+    await clocked(Buffer.concat([late, table([[0x87, 257]])(), sounds]), 65000, isFirst => left.push(isFirst));
+    assert.deepEqual(left, [true]);
 });
 
 test('a wrong clock is moved at once when the picture jumps, or the sound has a gap', async () => {
@@ -367,6 +373,17 @@ test('a packet id that carries something else after a new table starts afresh', 
     const later = { pictureAt: ms => 40 + ms / 1000 }, second = handmade(20, n => 40 + n * 0.096, table(0x81), later);
     const out = await clocked(Buffer.concat([handmade(30, strange, table(6)), second]));
     assert.ok(out.subarray(-second.length).equals(second));
+});
+
+test('a table whose descriptors change does not start the sound afresh', async () => {
+    let n = 0;
+    const table = () => { // private data, called E-AC-3 in every other table
+        const p = Buffer.alloc(188, 0xff), about = n++ % 2 ? [0x7a, 1, 0] : [0x0a, 1, 0];
+        p.set([0x47, 0x40, 1, 0x10, 0, 2, 0xb0, 26, 0, 1, 0xc1, 0, 0, 0xe1, 0, 0xf0, 0, 0x1b, 0xe1, 0, 0xf0, 0, 6, 0xe1, 1, 0xf0, 3, ...about]);
+        return p;
+    };
+    const { sound } = timesOf(await clocked(handmade(60, strange, table)));
+    for (const [i, t] of sound.entries()) if (i >= FOUND) assert.ok(Math.abs(t - good(i)) < 0.1, `packet ${i} at ${t}`);
 });
 
 test('a wrong sign alone changes nothing: stamps that stand still or run slowly near the picture, or a good clock far from it', async () => {
