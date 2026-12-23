@@ -39,7 +39,7 @@ import { soundClockFor, beginAgain } from './recordingSound.mts'; // #549
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
-import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
+import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
     announceProviderFor, finiteAnswers, noteStream } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
@@ -490,7 +490,7 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
         proc, recordingId, stderrTail: [], hardStopTimer: null, providerId: candidate.providerId ?? null,
         inputUrl: candidate.url, // #315: only to take its host out of a logged or stored ffmpeg line
         schedule, route, index, outputPath, lease, segmented,
-        spawnedAt: now, lastSize: 0, lastGrowthAt: now, played: false,
+        spawnedAt: now, lastSize: 0, lastGrowthAt: now, played: false, retried: onFailed(route, candidate),
         stopRequested: false, stalled: false,
         // Wave 5: the shared feed it reads (null: its own connection), and why that feed ended.
         feed, ingestKey: feed ? ingest.keyOf(feed.ingest!.pool, candidate.url) : null, feedLost: null,
@@ -689,7 +689,7 @@ function endSegmentCapture(scheduleId: number, recordingId: number, opts: Captur
         unended.delete(scheduleId);
     } catch (err) {
         unended.set(scheduleId, { recordingId, opts });
-        markEnded(segments.workDirFor(recordingId), opts.why ?? null, opts.missing); // for a restart before it is saved
+        markEnded(segments.workDirFor(recordingId), opts.why ?? null, opts.missing); // its own fields only, for a restart before it is saved
         console.error(`[Recordings] The end of recording #${recordingId} could not be saved (${(err as Error).message}); tried again next tick`);
     }
 }
@@ -742,7 +742,7 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
     followEvent(scheduleId, now);
     if (now >= currentStopTime(schedule)) {
         continuations.delete(scheduleId);
-        endSegmentCapture(scheduleId, cont.resume.recordingId, { missing: { ...cont, stopsAt: currentStopTime(schedule), why: cont.resume.why } });
+        endSegmentCapture(scheduleId, cont.resume.recordingId, { missing: { stopsAt: currentStopTime(schedule), lostAt: cont.lostAt, outageSince: cont.outageSince, newGap: cont.newGap, why: cont.resume.why } });
         return;
     }
     // #288 (Mark, 14 Nov; Opus L4): past backoffAfterMs of an outage, at most one try per backoffEveryMs (an immediate

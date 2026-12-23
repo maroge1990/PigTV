@@ -28,7 +28,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 **Tests** (`node --test test/<name>`):
 - Schedules, clashes, names: `recording-schedule-edit*`, `recording-clashes*`, `recording-cancel*`, `recording-names*`, `recording-window*`
 - Rules: `recording-rule*`, `sport-stop-cancels*`, `sport-card-recording*`
-- Capture and joining: `recording-segments*`, `recording-failover*`, `segmented-always*`, `ingest-recordings*`, `recording-ffmpeg-stop*`, `recording-stop-timers*`, `recording-placeholder-file*`
+- Capture and joining: `recording-segments*`, `recording-failover*`, `recording-move*`, `segmented-always*`, `ingest-recordings*`, `recording-ffmpeg-stop*`, `recording-stop-timers*`, `recording-placeholder-file*`
 - Ends: `recording-guide-end*`, `recording-event-end*`, `recording-game-*`
 - Files and share: `recording-parts*`, `recording-prepare*`, `recordings-async-io*`, `share-*`, `recording-download*`, `recording-thumbnails*`, `recording-mp4-audio-joins*`, `recording-codec-probe*`, `recording-artwork*`, `ad-detect*`
 - Lists and web: `recordings-*`, `web-recording*`

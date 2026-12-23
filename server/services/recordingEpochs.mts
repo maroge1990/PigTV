@@ -137,6 +137,12 @@ function captureArgs({ userAgent, url, epochDir, offsetSec = 0, feed = false }: 
     ];
 }
 
+/** The newest finished piece of an epoch, or null (#558). */
+function newestPiece(epochDir: string): string | null {
+    const last = archiveOf(epochDir).segments.at(-1);
+    return last ? path.join(epochDir, last.name) : null;
+}
+
 /** Bytes written into an epoch so far (segments, the one being written, the playlist). */
 function captureBytes(epochDir: string): number {
     let total = 0;
@@ -281,5 +287,5 @@ function stitchArchive(workDir: string): Stitched {
 export {
     SEGMENT_SEC, EPOCH_RE, workRoot, _setWorkRoot, workDirFor, isWorkDir, epochs, readPlaylist, archiveOf, lengthOf, recordedSeconds,
     epochSegmentCount, archiveSegmentCount, folderProblem, nextEpoch, captureInput, captureArgs, captureBytes, captureGrowth, sealEpoch,
-    sealAll, epochSeconds, epochKbps, trailingLowRate, trimEpoch, stitchArchive
+    sealAll, newestPiece, epochSeconds, epochKbps, trailingLowRate, trimEpoch, stitchArchive
 };

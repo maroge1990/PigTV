@@ -36,6 +36,7 @@ export interface CaptureEntry {
     stderrTail: string[]; hardStopTimer: NodeJS.Timeout | null; providerId: number | null; inputUrl: string; lease: Lease | null;
     ingestKey: string | null; feedLost: FeedLost | null; leaveForRestart?: boolean;
     /** #549: it ends to start afresh on another copy (recordingSound.mts). */ beginAgain?: boolean;
+    /** #558: it began on a stream that had just failed (onFailed). */ retried?: boolean;
     /** #558: it ends to go on from this copy (recordingMove.mts). */ moveTo?: Candidate;
 }
 /** Which epoch a part is, and what the next one inherits: short failed-over runs in a row (#284), the outage it began in (#288). */
@@ -299,8 +300,8 @@ function captureEndWhy(entry: CaptureEntry, exitCode: number | null | undefined)
     return parts.join('; ');
 }
 
-/** #558: did a capture end for want of room here? Never its provider's doing, whatever else ffmpeg said. */
-const localFault = (entry: CaptureEntry): boolean => (entry.stderrTail || []).some(l => /No space left on device|Disk quota exceeded|Read-only file system/i.test(l));
+/** #558: did a capture end because it could not be written here? Never its provider's doing, whatever else ffmpeg said. */
+const localFault = (entry: CaptureEntry): boolean => (entry.stderrTail || []).some(l => /No space left on device|Disk quota exceeded|Read-only file system|av_interleaved_write_frame\(\)|Error muxing a packet/i.test(l));
 
 /**
  * What a capture that ended early is held against (#304, #288, #324): 'channel' (quarantined on its provider only),
@@ -411,5 +412,5 @@ function movedFrom(now: ScheduledRow, schedule: ScheduledRow): boolean {
 
 export {
     failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
-    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom
+    checkFastRead, closeCapture, captureActivity, exitHandled, captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom
 };
