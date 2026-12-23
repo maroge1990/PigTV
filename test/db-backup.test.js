@@ -181,3 +181,15 @@ test('#596: a copy that fails its check is refused and leaves nothing behind, ma
     assert.throws(() => dbBackup.backupSync(dbPath, { reason: 'manual' }), failed);
     assert.deepEqual(fs.readdirSync(path.join(path.dirname(dbPath), 'backups')), []);
 });
+
+test('#596: a nightly copy that never finishes is given up, and the next one is made', { timeout: 60000 }, async () => {
+    const { dbPath } = fixture();
+    const { copyMs } = dbBackup.tuning, now = Date.now(), error = console.error, said = [];
+    dbBackup._resetState();
+    dbBackup.tuning.copyMs = 0; // no worker answers this soon
+    console.error = (...a) => said.push(a.join(' '));
+    try { assert.equal(await dbBackup.nightlyCheck(dbPath, { now }), null); } finally { dbBackup.tuning.copyMs = copyMs; console.error = error; }
+    assert.match(said.join(), /did not finish/);
+    assert.ok(await dbBackup.nightlyCheck(dbPath, { now: now + 6 * 60 * 1000 }));
+    dbBackup._resetState();
+});

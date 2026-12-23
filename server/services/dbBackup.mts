@@ -487,14 +487,27 @@ try { result = copy.pragma('quick_check', { simple: true }); } finally { copy.cl
 parentPort.postMessage(result);
 `;
 
-/** Copies `src` to `dest` and checks the copy (as check() does), in a worker. Rejects unless the copy is sound. */
+/** The longest a copy and its check may take (production: well under a minute). A test shortens it. */
+export const tuning = { copyMs: 30 * 60 * 1000 };
+
+/**
+ * Copies `src` to `dest` and checks the copy (as check() does), in a worker. Rejects unless the copy is sound, and once it has
+ * taken tuning.copyMs: a disk that never answers must not keep every later copy from being tried until a restart.
+ */
 function copyInWorker(src: string, dest: string): Promise<void> {
     return new Promise((resolve, reject) => {
         const worker = new Worker(COPY_WORKER, { eval: true, workerData: { src, dest, driver: lazyRequire.resolve('better-sqlite3') } });
         let result: unknown = null;
+        // Without waiting for the worker to end: a read stuck in the system cannot be ended. What it leaves, prune() removes.
+        const limit = setTimeout(() => {
+            reject(new Error(`the copy did not finish in ${Math.round(tuning.copyMs / 60000)} min`));
+            worker.unref();
+            worker.terminate().catch(() => {});
+        }, tuning.copyMs);
         worker.once('message', r => { result = r; });
-        worker.once('error', reject);
+        worker.once('error', err => { clearTimeout(limit); reject(err); });
         worker.once('exit', code => {
+            clearTimeout(limit);
             if (code !== 0 || result === null) reject(new Error(`the copy stopped (exit ${code})`));
             else if (result !== 'ok') reject(new Error(`the copy failed its integrity check (${result})`));
             else resolve();
