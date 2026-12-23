@@ -55,6 +55,7 @@ for (const k of ['log', 'warn', 'error']) console[k] = (...a) => { logLines.push
 let A, B;
 const url = { A: 'http://strong.invalid/live/u/p/101.ts', B: 'http://trex.invalid/live/u/p/5001.ts' };
 let server, base, token;
+const timersAtStart = []; // #577: what engine.init() repeats, and how often
 
 before(async () => {
     A = await db.sources.create({ type: 'm3u', name: 'Strong8K', url: 'http://strong.invalid/get.php?username=u&password=p' });
@@ -63,7 +64,10 @@ before(async () => {
                VALUES (?, ?, 'pos_1', 'live', 'Fox Sports 505', 'Sport', 0, 1, 's101', ?)`).run(`${A.id}:pos_1`, A.id, url.A);
     fs.mkdirSync(share, { recursive: true });
     await db.settings.update({ recordingsPath: share, minFreeSpaceGB: 0, maxConcurrentRecordings: 5 });
+    const realInterval = global.setInterval;
+    global.setInterval = (fn, ms, ...rest) => { timersAtStart.push({ fn, ms }); return realInterval(fn, ms, ...rest); };
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: path.join(sandbox, 'no-ffprobe') });
+    global.setInterval = realInterval;
     engine.shutdown(); // the test drives tick() itself
 
     const user = await db.users.create({ username: 'owner', role: 'admin' });
@@ -308,4 +312,86 @@ test('#570: a new recording given the same number never gets another recording\'
     assert.equal(keptOf(id).length, 1);
     assert.deepEqual(fs.readdirSync(row.work_dir).filter(n => /^e\d+$/.test(n)), ['e1']);
     assert.notEqual(fs.readFileSync(path.join(row.work_dir, 'e1', 'a000000.ts'), 'utf8'), 'ANOTHER PROGRAMME');
+});
+
+// ---- #577: faults the tests did not notice, each made on purpose in the December 2026 audit ------
+test('#577: the engine starts with a timer of 15 s, and that timer is what starts a due recording', async () => {
+    const s = due();
+    const every15s = timersAtStart.filter(t => t.ms === 15000);
+    assert.equal(every15s.length, 1);
+    for (let i = 0; i < 100 && !captures().length; i++) { await every15s[0].fn(); await sleep(30); }
+    assert.equal(captures().length, 1);
+    assert.equal(scheduled.getById(s.id).status, 'recording');
+});
+
+test('#577: the recordings folder is looked at again every 15 minutes', async () => {
+    const every15min = timersAtStart.filter(t => t.ms === 15 * 60 * 1000);
+    assert.equal(every15min.length, 1);
+    const health = load('services/recordingFolderHealth.mts');
+    fs.rmSync(share, { recursive: true, force: true });
+    fs.writeFileSync(share, 'not a folder');
+    try {
+        every15min[0].fn();
+        for (let i = 0; i < 200 && health.get().ok; i++) await sleep(10);
+        assert.equal(health.get().ok, false, 'a folder that broke since is noticed');
+    } finally { fs.unlinkSync(share); }
+});
+
+test('#577: ad detection never starts while a recording is captured, and does once it is over', async () => {
+    const adDetect = load('services/adDetect.mts');
+    const real = { isAvailable: adDetect.isAvailable, detect: adDetect.detect };
+    const ran = [];
+    replaceExport(adDetect, 'isAvailable', async () => true);
+    replaceExport(adDetect, 'detect', async (file) => { ran.push(file); return { ok: true, breaks: [], elapsedSec: 0 }; });
+    try {
+        const done = recordings.create({ scheduled_id: null, title: 'Done', channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '/x.mp4', started_at: 1 });
+        recordings.finish(done.id, { status: 'completed', ended_at: 2, file_size_bytes: 1, duration_sec: 1, error: null });
+        recordings.setAdDetectStatus(done.id, 'pending');
+        const s = due();
+        await until(() => captures().length === 1, 'a capture');
+        await engine.processAdDetectionQueue({ manual: true });
+        assert.deepEqual(ran, []);
+        await engine.cancelScheduled(s.id);
+        await until(() => rowsOf(s.id)[0].status === 'completed', 'the capture is over');
+        for (let i = 0; i < 50 && !ran.includes('/x.mp4'); i++) { await engine.processAdDetectionQueue({ manual: true }); await sleep(10); }
+        assert.ok(ran.includes('/x.mp4'));
+        d().prepare('DELETE FROM recordings WHERE id = ?').run(done.id);
+    } finally { for (const k of Object.keys(real)) replaceExport(adDetect, k, real[k]); }
+});
+
+test('#577: an MP4 more than 5% shorter than its source is refused', async () => {
+    const media = load('services/recordingMedia.mts');
+    const real = { ...engine._nativeTools };
+    let made = 0;
+    Object.assign(engine._nativeTools, { duration: async (f) => (f === 'source' ? 1000 : made), codecs: async () => ({ video: 'h264', audio: 'aac' }), audioErrors: async () => 0 });
+    try {
+        made = 940;
+        assert.match((await media.checkPrepared('source', 'made')).reason, /is short/);
+        made = 960;
+        assert.equal((await media.checkPrepared('source', 'made')).ok, true);
+    } finally { Object.assign(engine._nativeTools, real); }
+});
+
+test('#577: an ffmpeg job whose file stops growing is killed, not only noted', async () => {
+    const media = load('services/recordingMedia.mts');
+    const pidFile = path.join(sandbox, 'stuck.pid');
+    media.setToolPaths({ ffmpegPath: process.execPath });
+    let pid = null;
+    try {
+        const job = media.runFfmpegCollectingTail(['-e', `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`],
+            { watchFile: path.join(sandbox, 'never-grows'), stallMs: 1500, sizeOf: async () => 0 });
+        const result = await Promise.race([job, sleep(8000).then(() => null)]);
+        pid = Number(fs.readFileSync(pidFile, 'utf8'));
+        assert.ok(result, 'the job ended');
+        assert.throws(() => process.kill(pid, 0), /ESRCH/);
+        pid = null;
+    } finally {
+        if (pid) process.kill(pid, 'SIGKILL');
+        media.setToolPaths({ ffmpegPath: FFMPEG });
+    }
+});
+
+test('#577: the limits the server ships with (other tests set their own)', () => {
+    assert.equal(TUNING.stallMs, 30 * 1000, 'a capture that writes nothing is noticed after 30 s');
+    assert.equal(load('services/recordingMedia.mts').limits.probeMs, 30 * 1000, 'a probe that hangs is given up after 30 s');
 });
