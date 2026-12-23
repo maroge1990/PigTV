@@ -246,7 +246,8 @@ test('#569: a share that fails for longer than the tries take: the recording wai
         const real = Date.now;
         try {
             Date.now = () => real() + LATER;
-            for (let i = 0; i < 6 && recordings.getById(id).status !== 'completed'; i++) await segments.processQueue();
+            // A call returns at once while the engine's own is under way: polled, not counted.
+            for (const end = Date.now() + 8000; recordings.getById(id).status !== 'completed' && Date.now() < end; await sleep(20)) await segments.processQueue();
         } finally { Date.now = real; }
         assert.equal(recordings.getById(id).status, 'completed');
         assert.match(recordings.getById(id).file_path, /\.mp4$/, 'the MP4, not only its pieces joined');
@@ -272,6 +273,66 @@ test('#569: one an earlier version gave up on is taken up again at the next star
     await again.processQueue();
     const row = recordings.getById(id);
     assert.deepEqual([row.status, row.error], ['completed', null]);
+});
+
+/** A recording's row and pieces, its capture over. */
+async function captured() {
+    const s = due({ windowMs: 1200 });
+    const real = segments.processQueue;
+    replaceExport(segments, 'processQueue', async () => {});
+    try { await until(() => rowsOf(s.id)[0]?.segment_state === 'finishing', 'its capture is over'); } finally { replaceExport(segments, 'processQueue', real); }
+    return rowsOf(s.id)[0].id;
+}
+const mp4s = () => { try { return fs.readdirSync(path.join(share, 'Fox Sports 505')).filter(f => /\.(mp4|ts)$/.test(f)); } catch { return []; } };
+
+test('#569: a file the share did save, reported as an error and not removable, never gets a second copy beside it', async () => {
+    const id = await captured();
+    const shareFs = load('services/shareFs.mts');
+    const real = { link: shareFs.link, unlink: shareFs.unlink };
+    const eio = () => Object.assign(new Error('EIO'), { code: 'EIO' });
+    fs.rmSync(path.join(share, 'Fox Sports 505'), { recursive: true, force: true });
+    const clock = Date.now;
+    try {
+        replaceExport(shareFs, 'link', async (...a) => { await real.link(...a); throw eio(); });
+        replaceExport(shareFs, 'unlink', async () => { throw eio(); });
+        await segments.processQueue();
+        assert.equal(mp4s().length, 1, 'the share has it');
+        replaceExport(shareFs, 'link', real.link);
+        for (let i = 1; i < 6; i++) { Date.now = () => clock() + i * 7 * 3600e3; await segments.processQueue(); }
+        assert.equal(mp4s().length, 1);
+        assert.equal(recordings.getById(id).status, 'recording', 'it waits');
+        replaceExport(shareFs, 'unlink', real.unlink);
+        Date.now = () => clock() + 42 * 3600e3;
+        for (const end = clock() + 8000; recordings.getById(id).status !== 'completed' && clock() < end; await sleep(20)) await segments.processQueue();
+        assert.equal(recordings.getById(id).status, 'completed');
+        assert.equal(mp4s().length, 1);
+    } finally { Date.now = clock; for (const k of Object.keys(real)) replaceExport(shareFs, k, real[k]); }
+});
+
+test('#569: a piece appdata cannot read is not taken for a share fault: no endless tries, and one more at the next start', async () => {
+    const id = await captured();
+    const shareFs = load('services/shareFs.mts');
+    const real = shareFs.copyInto;
+    engine._nativeTools.ffmpeg = async () => ({ code: 1, tail: ['Input/output error'] });
+    replaceExport(shareFs, 'copyInto', async () => { throw Object.assign(new Error('a piece in appdata cannot be read: EIO'), { code: 'PIECE_UNREADABLE' }); });
+    try {
+        for (const end = Date.now() + 8000; recordings.getById(id).status !== 'failed' && Date.now() < end; await sleep(20)) await segments.processQueue();
+        const row = recordings.getById(id);
+        assert.equal(row.status, 'failed');
+        assert.match(row.error, /cannot be read in appdata/);
+        assert.ok(fs.existsSync(path.join(row.work_dir, 'e1')), 'the pieces are kept');
+    } finally { replaceExport(shareFs, 'copyInto', real); stubNativeTools(engine); }
+    const again = secondCopy('services/recordingSegments.mts');
+    again.configure({ recordingsRoot: async () => share, minFreeGB: async () => 0 });
+    await again.processQueue();
+    assert.equal(recordings.getById(id).status, 'completed');
+});
+
+test('#569: the copy names the side that failed', async () => {
+    const worker = load('services/shareFsWorker.mts');
+    const run = (to, from) => worker.runLong('copyInto', to, { sources: [from] }, () => {}).then(() => null, e => e.code);
+    assert.equal(await run(path.join(sandbox, 'out1'), path.join(sandbox, 'no-such-piece.ts')), 'PIECE_UNREADABLE');
+    assert.equal(await run(path.join(sandbox, 'no-such-folder', 'out2'), __filename), 'ENOENT');
 });
 
 // ---- #570: an older backup was restored: recordings-work holds what this database does not know ----

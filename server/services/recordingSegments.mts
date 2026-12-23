@@ -90,6 +90,11 @@ const FULL_RETRY_MS = 5 * 60 * 1000; // after a remux or copy that ran into the 
 /** #569: how many times in a row the recordings folder refused a recording's every form; each wait is twice the last. */
 const refusedRounds: Map<number, number> = new Map();
 const REFUSED_WAIT_MAX_MS = 6 * 60 * 60 * 1000;
+function refusedWait(id: number): number {
+    const rounds = refusedRounds.get(id) || 0;
+    refusedRounds.set(id, rounds + 1);
+    return Math.min(MOVE_RETRY_MS * 2 ** rounds, REFUSED_WAIT_MAX_MS);
+}
 const fullWait = (err: unknown): number => ((err as { checked?: boolean }).checked ? 0 : FULL_RETRY_MS);
 /** Files on the share a call that never answered may still write, and whose recording each is (goesOnceSettled): they take room until it has ended. */
 const unsettled: Map<string, number> = new Map();
@@ -362,6 +367,7 @@ async function finishNow(rec: RecordingRow): Promise<void> {
         console.warn(`[Recordings] #${rec.id} waits: the recordings folder is not responding`);
         return;
     }
+    if (owners.copyLeft(rec.id)) return holdFinish(rec.id, 'the recordings folder may hold a copy of it that could not be taken back', refusedWait(rec.id));
     const counted = rec.segment_attempts || 0;
     const before = pieces.tryBegins(rec.work_dir!) && counted > 0 ? counted - 1 : counted;
     if (before >= MAX_FINISH_ATTEMPTS) {
@@ -399,13 +405,11 @@ async function deliverLastResort(rec: RecordingRow, stitched: Stitched): Promise
             console.warn(`[Recordings] #${rec.id}: its MP4 could not be made; its .ts waits for the recordings folder to respond`);
             return;
         }
-        if (allPiecesThere(rec)) {
+        if ((err as ShareError).code !== 'PIECE_UNREADABLE' && allPiecesThere(rec)) {
             // #569: a plain copy of pieces that are all there failed, so the recordings folder is at fault, as it may have been for the
             // MP4 before it. All of it is tried again later; meanwhile the recording plays from its pieces.
             recordingsDb.setSegmentFields(rec.id, { segment_attempts: 0 });
-            const rounds = refusedRounds.get(rec.id) || 0;
-            refusedRounds.set(rec.id, rounds + 1);
-            return holdFinish(rec.id, `the recordings folder could not take it (${(err as Error).message})`, Math.min(MOVE_RETRY_MS * 2 ** rounds, REFUSED_WAIT_MAX_MS));
+            return holdFinish(rec.id, `the recordings folder could not take it (${(err as Error).message})`, refusedWait(rec.id));
         }
         console.error(`[Recordings] #${rec.id} could not be finished: ${(err as Error).message}`);
         recordingsDb.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed',
@@ -419,10 +423,11 @@ function allPiecesThere(rec: RecordingRow): boolean {
     return files.length > 0 && files.every(f => { try { fs.accessSync(f, fs.constants.R_OK); return true; } catch (e) { return false; } });
 }
 
-/** #569: up to 4.9.0 a share fault at the wrong moment left a recording failed for good with its pieces whole: it is taken up again. */
+/** #569: up to 4.9.0 a share fault at the wrong moment left a recording failed for good with its pieces whole: it is taken up again. So is
+ * one with a piece that could not be read, once a start. */
 function takeUpFailed(): void {
     for (const rec of recordingsDb.findWithWorkDir()) {
-        if (rec.segment_state !== 'failed' || !rec.error?.startsWith('The recording could not be finished (') || !allPiecesThere(rec)) continue;
+        if (rec.segment_state !== 'failed' || !/^The recording could not be finished(?: \(|: some)/.test(rec.error || '') || !allPiecesThere(rec)) continue;
         recordingsDb.setSegmentFields(rec.id, { status: 'recording', segment_state: 'finishing', segment_attempts: 0, error: null });
         console.log(`[Recordings] #${rec.id} could not be finished before; its pieces are all there, so it is tried again`);
     }
@@ -619,6 +624,7 @@ async function moveNow(rec: RecordingRow): Promise<void> {
         console.warn(`[Recordings] #${rec.id} could not move to the recordings folder yet: it is not responding`);
         return;
     }
+    if (owners.copyLeft(rec.id)) return console.warn(`[Recordings] #${rec.id} could not move to the recordings folder yet: a copy there could not be taken back`);
     const inAppdata = inWork(rec);
     const { dir } = await shareFolderCheck(rec, inAppdata ? (await sizeOn(rec.file_path)) ?? 0 : 0);
     if (!dir) return;
