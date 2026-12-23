@@ -6,6 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
+const { handmade, timesOf } = require('./helpers/dolbyTs');
 
 // Wave 5 (R2, phase 5a): recordings are the shared ingest's first consumer, behind
 // `sharedIngestEnabled`. The real engine, coordinator and ingest over a sandboxed database and a
@@ -106,6 +107,12 @@ before(async () => {
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
         const first = connections[p] === 1;
         if (first) sent[p] = [];
+        if (p.startsWith('/clock')) { // #549: sound stamped by a clock of its own, 0.4 s of it every 40 ms
+            const feed = handmade(60, k => 94249 + k * 0.063, () => packet(0, 0)), step = Math.ceil(feed.length / 150 / 188) * 188;
+            let at = 0;
+            const timer = setInterval(() => { const chunk = feed.subarray(at, at += step); if (chunk.length) { sent[p].push(chunk); res.write(chunk); } }, 40);
+            return res.on('close', () => clearInterval(timer));
+        }
         // #274: /bursty hands over one burst every 600 ms (a feed the ingest is happy with, quiet between bursts).
         const timer = setInterval(() => {
             const chunk = Buffer.concat(Array.from({ length: 30 }, () => { const n = seq++; return packet(n % 20 === 0 ? 0 : 256, n); }));
@@ -131,6 +138,7 @@ before(async () => {
     item.run(`${A.id}:pos_4`, A.id, 'pos_4', 'Shaky', 4, 'shaky', `${base}/dies.ts`);
     item.run(`${A.id}:pos_5`, A.id, 'pos_5', 'Quiet', 5, 'quiet', `${base}/quiet.ts`);
     item.run(`${A.id}:pos_6`, A.id, 'pos_6', 'Bursty', 6, 'bursty', `${base}/bursty.ts`);
+    item.run(`${A.id}:pos_17`, A.id, 'pos_17', 'Clock', 17, 'clock', `${base}/clock.ts`);
     await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5,
         maxProviderStreams: 1, sharedIngestEnabled: true });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: 'ffprobe' });
@@ -195,6 +203,21 @@ test('switch on: the capture reads pipe:0 with the segmented output arguments, e
     assert.equal(((segment[1] & 0x1f) << 8) | segment[2], 0, 'it starts at a PAT');
     assert.equal(connections['/ff.ts'], 1);
     await until(() => rowOf(s).status === 'completed', 'its MP4 made');
+});
+
+test('#549: Dolby sound stamped by a clock of its own reaches ffmpeg timed by the picture, and what is under way is written before a stop ends it', async () => {
+    const s = due('pos_17', 'clock');
+    await holdingTheMp4(async () => {
+        await engine.tick();
+        await until(() => sizeOf(segmentOf(s)) > 60000, 'some of the feed is recorded');
+        const file = segmentOf(s);
+        await engine.stopAllActive(5000);
+        const got = fs.readFileSync(file), { sound, picture } = timesOf(got), all = Buffer.concat(sent['/clock.ts']);
+        assert.equal(got.length % 188, 0);
+        assert.ok(got.length > 60000 && got.length <= all.length);
+        assert.ok(sound.length > 20 && picture.length > 50);
+        for (const [i, t] of sound.entries()) assert.ok(Math.abs(t - picture[0] - i * 0.096) < 0.3, `sound packet ${i} at ${t}, the picture from ${picture[0]}`);
+    });
 });
 
 test('two recordings of one channel share one connection, even at a limit of 1; a different channel is another connection', async () => {
@@ -373,7 +396,7 @@ test('a feed that ends hands ffmpeg every byte it had queued before stdin closes
         // ffmpeg falls behind (0224: what is queued when the feed ends must still reach it), then the feed ends.
         fs.writeFileSync(stallFlag, '1');
         try {
-            await sleep(1000);
+            await sleep(1500); // the pipe to ffmpeg and soundClock (#549) fill first
             assert.ok(feed.readableLength > 0, 'bytes are queued for ffmpeg');
             reader.close('test: upstream gone', { providerReason: true, reason: 'upstream-lost' });
         } finally {

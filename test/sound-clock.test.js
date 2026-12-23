@@ -1,0 +1,194 @@
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { restamped, timesOf, handmade } = require('./helpers/dolbyTs');
+
+// #549: one provider's Dolby sound, measured on a raw capture: stamped 26 hours from the picture, three frames (96 ms) to a packet and the
+// packets 63 ms apart, now and then a frame missing. Numbered beeps through soundClock and the recording's own ffmpeg arguments.
+const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+const skip = !hasFfmpeg && 'no ffmpeg';
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-sound-clock-'));
+const { SoundClock } = require('../server/services/soundClock.mts');
+const media = require('../server/services/recordingMedia.mts');
+const epochs = require('../server/services/recordingEpochs.mts');
+const shareFs = require('../server/services/shareFs.mts');
+epochs._setWorkRoot?.(path.join(sandbox, 'work'));
+after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+
+const ff = (args, input) => {
+    const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { input, maxBuffer: 1 << 30 });
+    assert.equal(r.status, 0, String(r.stderr));
+    return String(r.stderr);
+};
+/** `bytes` through soundClock, in chunks of `size`. */
+async function clocked(bytes, size = 65000, found = () => {}) {
+    const clock = new SoundClock(found), out = [];
+    clock.on('data', d => out.push(d));
+    for (let i = 0; i < bytes.length; i += size) clock.write(bytes.subarray(i, i + size));
+    clock.end();
+    await new Promise(r => clock.on('end', r));
+    return Buffer.concat(out);
+}
+/** 40 s of picture and Dolby sound with a beep each second, its number in its pitch. */
+let source = null;
+function beeping() {
+    if (!source) {
+        const file = path.join(sandbox, 'beeps.ts');
+        ff(['-f', 'lavfi', '-t', '40', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-t', '40', '-i', "aevalsrc='0.8*sin(2*PI*(500+70*floor(t))*t)*lt(mod(t,1),0.1)':s=48000",
+            '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p', '-af', 'aformat=channel_layouts=5.1(side)', '-c:a', 'eac3', '-b:a', '192k', '-f', 'mpegts', file]);
+        source = fs.readFileSync(file);
+    }
+    return source;
+}
+/** The beeps of a file's first sound track: when each starts and its number. */
+function beeps(file) {
+    const r = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a:0', '-af', 'aresample=async=1:min_hard_comp=0.01:first_pts=0,aformat=sample_fmts=flt:sample_rates=8000:channel_layouts=mono', '-f', 'f32le', '-'], { maxBuffer: 1 << 28 });
+    const x = i => r.stdout.readFloatLE(i * 4), count = r.stdout.length / 4, found = [];
+    for (let i = 0, last = -9999; i < count; i++) {
+        if (Math.abs(x(i)) <= 0.05) continue;
+        if (i - last > 2000 && i + 480 < count) {
+            let turns = 0;
+            for (let k = i + 80; k < i + 480; k++) if (x(k) * x(k + 1) < 0) turns++;
+            found.push({ at: i / 8000, n: Math.round((turns / 2 / 0.05 - 500) / 70) });
+        }
+        last = i;
+    }
+    return found;
+}
+/** The recording of a feed: its MP4 with the Dolby sound, and what the web gets. */
+let recordings = 0;
+async function recorded(feed) {
+    const workDir = path.join(sandbox, 'work', `rec-${++recordings}`), epoch = epochs.nextEpoch(workDir);
+    ff(epochs.captureArgs({ epochDir: epoch.dir, offsetSec: 0, feed: true }).slice(1), feed);
+    const stitched = epochs.stitchArchive(workDir), out = path.join(workDir, 'final.mp4'), web = path.join(workDir, 'web.mp4'), io = shareFs.local;
+    assert.equal((await media.makeMp4(stitched.file, out, await media.probeCodecs(stitched.file), { stereo: true, signal: null, io })).code, 0);
+    const b = fs.readFileSync(out), { stereo } = await io.soundOf(out);
+    b.write('free', stereo.dolbyAt, 'latin1'); b.write('trak', stereo.stereoAt, 'latin1');
+    fs.writeFileSync(web, b);
+    return [out, web];
+}
+const strange = n => 94249 + n * 0.063;
+const lossy = every => (n) => (n % every === every - 1 ? null : strange(n));
+
+test('the feed as it is gives the fault: the sound is over in under half of the picture\'s time', { skip }, async () => {
+    const [out] = await recorded(restamped(beeping(), strange));
+    assert.ok(beeps(out).at(-1).at < 20);
+});
+
+for (const [label, sound, least, except = () => false] of [
+    ['with every packet there', strange, 39],
+    ['one packet in 60 missing (0.6 s in all)', lossy(60), 38],
+    ['one packet in 15 missing (2.7 s in all)', lossy(15), 35],
+    ['8 s of it missing in the middle', (n, t) => (t > 12 && t < 20 ? null : strange(n)), 30],
+    ['one packet in 20 sent twice (2 s too much)', null, 34],
+    ['a clock that is right for 12 s first', (n, t) => (t < 12 ? t : strange(n)), 34, at => at > 11 && at < 17],
+    ['a clock that comes right after 10 s', (n, t) => (t < 10 ? strange(n) : t), 38],
+    // the wrong clock is slower than the picture's: 26 hours ahead is 20 minutes behind on the 33-bit clock, and it is passed
+    ['a clock that starts 3 s ahead and is passed', n => 3 + n * 0.063, 32, at => at < 7.5],
+    ['a clock that starts 4 s ahead and is passed', n => 4 + n * 0.063, 31, at => at < 8.5],
+    ['a clock that starts 70 s ahead and closes in', n => 63 + n * 0.0355, 39],
+    ['a clock that starts with the picture\'s and runs too slowly', n => n * 0.063, 33, at => at < 7]
+]) {
+    test(`Dolby sound stamped by a clock of its own, ${label}: in step with the picture from start to end, in both tracks`, { skip }, async () => {
+        let feed = restamped(beeping(), sound ?? strange);
+        if (!sound) feed = restamped(restamped(beeping(), n => (n % 20 === 19 ? 'twice' : strange(0))), strange);
+        let told = 0;
+        for (const file of await recorded(await clocked(feed, 65000, () => told++))) {
+            const found = beeps(file).filter(b => !except(b.at)), right = found.filter(({ at, n }) => Math.abs(at - n) < 0.3);
+            assert.ok(right.length >= least, `${path.basename(file)}: ${found.map(b => `${b.n} at ${b.at.toFixed(2)}`).join(', ')}`);
+            // a beep that lost a packet has no pitch to read: it is at a second all the same
+            for (const { at } of found) assert.ok(Math.abs(at - Math.round(at)) < 0.35, `${path.basename(file)}: a beep at ${at} s`);
+        }
+        assert.equal(told, 1);
+    });
+}
+
+test('the picture\'s clock jumps while the sound keeps its own: the sound follows', { skip }, async () => {
+    const feed = Buffer.concat([restamped(beeping(), strange), restamped(beeping(), n => strange(n + 417), 5000)]);
+    const found = beeps((await recorded(await clocked(feed)))[0]), second = found.filter(b => b.at > 40.5);
+    assert.ok(second.length >= 37);
+    for (const { at, n } of second) assert.ok(Math.abs(at - 40 - n) < 0.35, `beep ${n} at ${at} s`);
+});
+
+test('a feed whose clocks agree passes byte for byte, whatever it carries and however it is cut', { skip }, async () => {
+    const make = (name, args) => { const f = path.join(sandbox, name); ff(['-f', 'lavfi', '-t', '6', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-t', '6', '-i', 'sine=f=440:r=48000', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', ...args, '-f', 'mpegts', f]); return fs.readFileSync(f); };
+    const feeds = {
+        eac3: beeping(), aac: make('aac.ts', ['-c:a', 'aac']), ac3: make('ac3.ts', ['-c:a', 'ac3']), soundOnly: make('only.ts', ['-map', '1:a', '-c:a', 'ac3']),
+        'the sound 8 s late': restamped(beeping(), (n, t) => t + 8), 'a 5 s gap': restamped(beeping(), (n, t) => (t > 5 && t < 10 ? null : t)),
+        'both clocks near their end': restamped(beeping(), (n, t) => t + 2 ** 33 / 90000 - 20, 2 ** 33 / 90000 - 20),
+        'both clocks jump': Buffer.concat([beeping(), restamped(beeping(), (n, t) => t + 5000, 5000)]),
+        noise: crypto.randomBytes(300000), damaged: Buffer.concat([beeping().subarray(0, 100001), beeping().subarray(100500, 400000)])
+    };
+    for (const [name, feed] of Object.entries(feeds)) for (const size of [65000, 1316, 777]) assert.ok((await clocked(feed, size)).equals(feed), `${name}, by ${size}`);
+});
+
+test('what comes out does not depend on how the feed is cut, only the sound\'s own bytes of time change, and the feed\'s other readers see none of it', async () => {
+    const feed = handmade(30, strange), was = Buffer.from(feed), whole = await clocked(feed);
+    for (const size of [188, 1000, 7]) assert.ok((await clocked(feed, size)).equals(whole), `by ${size}`);
+    assert.ok(feed.equals(was));
+    assert.equal(whole.length, feed.length);
+    assert.deepEqual(timesOf(whole).picture, timesOf(feed).picture);
+    const { sound } = timesOf(whole);
+    for (const [n, t] of sound.entries()) assert.ok(Math.abs(t - 10 - n * 0.096) < 0.05, `packet ${n} at ${t}`);
+});
+
+test('two Dolby streams are timed each by itself, and one whose id changes goes on in step', async () => {
+    const one = handmade(30, strange), feed = [], pid = (p, to) => { const q = Buffer.from(p); q.writeUInt16BE(0x4000 | to, 1); return q; };
+    for (let i = 0, n = 0; i < one.length; i += 188) {
+        const p = one.subarray(i, i + 188);
+        if (p.readUInt16BE(1) !== 0x4101) { feed.push(p); continue; }
+        feed.push(n < 150 ? p : pid(p, 300), restamped(pid(p, 258), () => 40000)); // the first stream's id changes at 14.4 s
+        n++;
+    }
+    const out = await clocked(Buffer.concat(feed)), of = id => { const l = []; for (let i = 0; i < out.length; i += 188) if (out.readUInt16BE(i + 1) === (0x4000 | id)) l.push(out.subarray(i, i + 188)); return timesOf(Buffer.concat(l)).sound; };
+    for (const times of [[...of(257), ...of(300)], of(258)]) {
+        assert.equal(times.length, 313);
+        for (const [n, t] of times.entries()) assert.ok(Math.abs(t - 10 - n * 0.096) < 0.1, `packet ${n} at ${t}`);
+    }
+});
+
+test('a scrambled feed passes untouched', async () => {
+    const feed = handmade(10, strange);
+    for (let i = 0; i < feed.length; i += 188) feed[i + 3] |= 0x80;
+    assert.ok((await clocked(feed)).equals(feed));
+});
+
+test('turning on in the middle keeps the sound as far from the picture as it was', async () => {
+    const out = timesOf(await clocked(handmade(50, n => (n < 300 ? 9.6 + n * 0.096 : strange(n)))));
+    for (const [n, t] of out.sound.entries()) if (n < 300 || n > 335) assert.ok(Math.abs(t - 9.6 - n * 0.096) < 0.12, `packet ${n} at ${t}`);
+});
+
+test('sound that is too much is left out with its count of packets kept whole', async () => {
+    const feed = handmade(60, strange), extra = [];
+    for (let i = 0, n = 0, count = 0; i < feed.length; i += 188) { // one sound packet in 20 twice
+        const p = feed.subarray(i, i + 188), times = p.readUInt16BE(1) === 0x4101 && n++ % 20 === 19 ? 2 : 1;
+        for (let k = 0; k < times; k++) { const q = Buffer.from(p); if (p.readUInt16BE(1) === 0x4101) q[3] = 0x30 | (count++ & 15); extra.push(q); }
+    }
+    const out = await clocked(Buffer.concat(extra)), { sound } = timesOf(out), counts = [];
+    for (let i = 0; i < out.length; i += 188) if (out.readUInt16BE(i + 1) === 0x4101) counts.push(out[i + 3] & 15);
+    assert.ok(counts.every((c, i) => c === (counts[0] + i) % 16));
+    assert.ok(Math.abs(sound.at(-1) - 70) < 0.4, `ends at ${sound.at(-1)}`);
+    for (let i = 1; i < sound.length; i++) assert.ok(sound[i] > sound[i - 1]);
+});
+
+test('a fault in the reading costs nothing: the feed goes on as it is', async () => {
+    const feed = handmade(5, strange), clock = new SoundClock(), out = [];
+    clock.on('data', d => out.push(d));
+    clock.write(feed.subarray(0, 5000));
+    clock.packet = () => { throw new Error('no'); };
+    clock.write(feed.subarray(5000, 20001)); clock.write(feed.subarray(20001)); clock.end();
+    await new Promise(r => clock.on('end', r));
+    assert.equal(Buffer.concat(out).length, feed.length);
+    assert.ok(Buffer.concat(out).subarray(5170).equals(feed.subarray(5170)));
+});
+
+test('a wrong clock that the picture\'s catches up and passes never lets go of the sound, for two hours', async () => {
+    const { sound } = timesOf(await clocked(handmade(7200, strange)));
+    let worst = 0;
+    for (const [n, t] of sound.entries()) worst = Math.max(worst, Math.abs(t - 10 - n * 0.096));
+    assert.ok(worst < 0.1, `${worst} s`);
+});

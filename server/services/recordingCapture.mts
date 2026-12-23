@@ -10,6 +10,7 @@ import * as segments from './recordingSegments.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as stallWatchdog from './stallWatchdog.mts';
 import * as feedPlaceholder from './feedPlaceholder.mts';
+import type { Writable } from 'node:stream';
 import type { ChildProcess } from 'node:child_process';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Candidate, Choice, Feed, Lease, Route } from './recordingRoute.mts';
@@ -26,6 +27,7 @@ export interface EpochStart { recordingId: number; workDir: string; route: Route
 /** One running part of a recording (the engine's spawnEpoch makes it). */
 export interface CaptureEntry {
     proc: ChildProcess; recordingId: number; schedule: ScheduledRow; route: Route; index: number; outputPath: string;
+    /** What the feed is written to (soundClock, which ffmpeg reads). */ input?: Writable;
     feed: Feed | null; spawnedAt: number; finiteAnswer: boolean; stopRequested: boolean; stalled: boolean; played: boolean;
     lastSize: number; lastGrowthAt: number | null; feedBytesAtGrowth: number | null; feedExcusedAt?: number;
     growth?: Growth; fastRead: FastRead | null; segmented: EpochState; stallWatchdog?: StallWatchdog | null; exited?: Promise<unknown>;
@@ -95,8 +97,9 @@ const stallWatchdogs: Set<StallWatchdog> = new Set();
 /** End a capture gracefully: "q" on stdin, or (on a shared feed, where stdin is the data) end of input. */
 function askToStop(entry: CaptureEntry): void {
     if (entry.feed) {
-        try { entry.feed.unpipe(entry.proc.stdin!); } catch (e) { /* already */ }
-        try { entry.proc.stdin?.end(); } catch (e) { /* gone */ }
+        const input = entry.input ?? entry.proc.stdin; // what is still in soundClock goes to ffmpeg first
+        try { entry.feed.unpipe(input!); } catch (e) { /* already */ }
+        try { input?.end(); } catch (e) { /* gone */ }
         entry.feed.leave();
         return;
     }

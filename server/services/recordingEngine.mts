@@ -35,6 +35,7 @@ import { recordingWindow } from './recordingWindow.mts';
 import { recordingSlots } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import { withChannelLogo, withImage, withTeams } from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import * as folderHealth from './recordingFolderHealth.mts'; // 0157
+import { SoundClock } from './soundClock.mts';
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
@@ -522,8 +523,11 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
     if (feed) {
         // Why the feed ended; its queued bytes still drain, and pipe() then ends stdin.
         feed.on('ingest-end', (why: FeedLost) => { entry.feedLost = why; });
-        feed.pipe(proc.stdin);
-        proc.on('close', () => feed.leave());
+        // #549: Dolby sound stamped by a clock of its own is timed by the picture; any other feed passes as it is.
+        entry.input = new SoundClock(() => console.warn(`[Recordings] #${recordingId}: the provider stamps its Dolby sound with a clock of its own; it is timed by the picture`));
+        entry.input.pipe(proc.stdin);
+        feed.pipe(entry.input);
+        proc.on('close', () => { feed.leave(); entry.input?.destroy(); });
     }
 
     proc.stderr?.on('data', (chunk) => {
