@@ -624,6 +624,25 @@ test('#580: a folder with footage and no mark, or an empty one, is kept, though 
     assert.deepEqual([keptOf(none).length, keptOf(empty).length], [1, 1]);
 });
 
+/** B waits for A, which has been booked first; then B's channel leaves the list. */
+test('#582: a booking whose channel goes while it waits for another still remembers which', async () => {
+    const { book, done } = await oneConnection();
+    const first = book(2, -1000, 60000), second = book(1, -500, 120000);
+    let relist = null;
+    try {
+        await until(() => scheduled.getById(second.id).status === 'waiting', 'it waits');
+        assert.equal(scheduled.getById(second.id).clash_winner, first.id);
+        relist = unlist();
+        await waited();
+        assert.deepEqual([scheduled.getById(second.id).error, scheduled.getById(second.id).clash_winner], ["The channel is missing from the provider's list.", first.id]);
+        await engine.stopAllActive(3000);
+        scheduled.setStatus(first.id, 'completed');
+        relist(); relist = null;
+        await waited();
+        assert.equal(scheduled.getById(second.id).status, 'waiting', 'it lost: it does not start late');
+    } finally { relist?.(); await done(); }
+});
+
 test('#582: nobody waits, not for one check, for a booking that has no channel', async () => {
     for (const startsIn of [-900, 30000]) { // due with it, and not due yet
         const { book, done } = await oneConnection();

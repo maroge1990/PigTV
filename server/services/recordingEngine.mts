@@ -985,7 +985,7 @@ async function tick(): Promise<void> {
 
         const due = scheduledDb.findDueToStart(now);
         // #582: who has no channel, or has it back after a sync, is known before any booking is weighed against another
-        for (const row of await lookForChannels(due.length ? scheduledDb.listUpcoming() : [])) waitForSlot(row);
+        for (const row of await lookForChannels(due.length ? scheduledDb.listUpcoming() : [])) waitForSlot(row, undefined, row.clash_winner ?? null);
         // #12 (D-42): who wins each clash, once per tick (only when something is due).
         let outcome: (Map<number, number[]> & { epoch?: number }) | null = null;
         for (const listed of due) {
@@ -1022,7 +1022,7 @@ async function tick(): Promise<void> {
                 const atCap = recordingConnections() >= recordingSlots(settings);
                 if (winner || (!joins && atCap)) {
                     // #582: one with no channel left waits for that, not for a connection, and remembers what it lost to
-                    if (noChannel(schedule)) waitForSlot(schedule, CHANNEL_GONE, winner?.id ?? null);
+                    if (noChannel(schedule)) waitForSlot(schedule, CHANNEL_GONE, winner?.id ?? schedule.clash_winner ?? null);
                     else if (winner) waitForSlot(schedule, clashReason(winner), winner.id); else waitForSlot(schedule);
                     continue;
                 }
