@@ -17,8 +17,6 @@ export interface CaptureInput { url: string; userAgent: string; feed?: boolean }
 /** captureGrowth's memory of an epoch (one object per epoch, kept by the caller). */
 export interface Growth { next?: number; doneBytes?: number }
 export interface Stitched { file: string; segments: number; durationSec: number }
-/** One part of a capture as a playlist of its own, and its length in seconds. */
-export interface Part { file: string; durationSec: number }
 
 const { parseMediaPlaylist, renderMediaPlaylist } = hlsPlaylist;
 const { RECORDINGS_WORK_DIR } = appRoot;
@@ -265,17 +263,6 @@ function sealAll(workDir: string, opts: { quiet?: boolean } = {}): string | null
     return epochs(workDir).map(e => sealEpoch(e.dir, opts)).find(Boolean) ?? null;
 }
 
-/** #549: each part of a capture as a finished playlist in the work folder, for reading its sound's times (its own list may have no end). */
-function partLists(workDir: string): Part[] {
-    return epochs(workDir).map((e) => ({ e, parsed: archiveOf(e.dir) })).filter(({ parsed }) => parsed.segments.length > 0).map(({ e, parsed }) => {
-        const file = path.join(workDir, `sound-${e.name}.m3u8`);
-        const { text } = renderMediaPlaylist({ segments: parsed.segments.map(s => ({ name: `${e.name}/${s.name}`, duration: s.duration, discontinuity: false })),
-            mediaSequence: 0, version: 3, playlistType: 'VOD', endList: true, independentSegments: true });
-        fs.writeFileSync(file, text);
-        return { file, durationSec: lengthOf(parsed) };
-    });
-}
-
 /** Every epoch's archive segments as one VOD playlist (recording.m3u8), for the remux. */
 function stitchArchive(workDir: string): Stitched {
     const segments: { name: string; duration: number; discontinuity: boolean }[] = [];
@@ -294,5 +281,5 @@ function stitchArchive(workDir: string): Stitched {
 export {
     SEGMENT_SEC, EPOCH_RE, workRoot, _setWorkRoot, workDirFor, isWorkDir, epochs, readPlaylist, archiveOf, lengthOf, recordedSeconds,
     epochSegmentCount, archiveSegmentCount, folderProblem, nextEpoch, captureInput, captureArgs, captureBytes, captureGrowth, sealEpoch,
-    sealAll, epochSeconds, epochKbps, trailingLowRate, trimEpoch, stitchArchive, partLists
+    sealAll, epochSeconds, epochKbps, trailingLowRate, trimEpoch, stitchArchive
 };

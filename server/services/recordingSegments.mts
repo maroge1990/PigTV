@@ -31,7 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as media from './recordingMedia.mts';
 import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
-import { workRoot, isWorkDir, epochs, archiveOf, sealAll, stitchArchive, partLists } from './recordingEpochs.mts';
+import { workRoot, isWorkDir, epochs, archiveOf, sealAll, stitchArchive } from './recordingEpochs.mts';
 import { stopFollowers, videoInfo } from './recordingWatchCopy.mts';
 import type { Stitched } from './recordingEpochs.mts';
 import * as shareFs from './shareFs.mts'; // #8
@@ -390,15 +390,15 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     const mp4Name = path.basename(target, '.mp4');
     // #514: the stereo track is an extra: tried once, and never on the captures' own disk, whose space the recordings running now need.
     const apart = Boolean(dir) && media.isDolby(codecs.audio) && await apartFromCaptures(dir!, rec.work_dir!);
+    const stereo = apart && pieces.firstStereoTry(rec.work_dir!);
+    if (media.isDolby(codecs.audio) && !stereo) {
+        console.log(`[Recordings] #${rec.id}: no stereo copy of its Dolby sound for the web (${apart ? 'it was tried before' : 'the recordings folder is not known to be on another disk than the captures'})`);
+    }
     const outcome = await write(rec.id, async (signal, made, until) => {
         made(partial);
         try {
-            const sound = media.isDolby(codecs.audio) ? await media.soundRepair(partLists(rec.work_dir!), { signal }) : { retime: [], keep: null, found: null };
-            if (sound.found) console.warn(`[Recordings] #${rec.id}: ${sound.found}`);
-            const stereo = apart && !signal.aborted && pieces.firstStereoTry(rec.work_dir!); // after the read: a restart during it does not use up the one try
-            if (media.isDolby(codecs.audio) && !stereo) {
-                console.log(`[Recordings] #${rec.id}: no stereo copy of its Dolby sound for the web (${apart ? 'it was tried before' : 'the recordings folder is not known to be on another disk than the captures'})`);
-            }
+            const sound = media.isDolby(codecs.audio) ? await media.soundRepair(stitched.file, stitched.durationSec, { signal }) : { retime: false, keep: null };
+            if (sound.retime) console.warn(`[Recordings] #${rec.id}: ${sound.keep}`);
             const result = await media.makeMp4(stitched.file, partial, codecs, { stereo, retime: sound.retime, signal, io });
             let problem: string | null = null;
             let keep: string | null = null;
@@ -489,8 +489,6 @@ async function keepOriginal(rec: RecordingRow, dir: string): Promise<boolean> {
                 return true;
             }
         }
-        // Asked first (#549): a copy the size of the whole recording is not begun again and again on a share without room for it.
-        if ((await shareFolderCheck(rec, piecesSize(rec))).problem === 'no-room') throw new Error('it has too little free space for them');
         // 0264: a writer of the recording (a deletion stops it and waits).
         const published = await write(rec.id, async (signal, made, until) => {
             const p = await joinSegments(rec, dir, `${base}.ts`, n => `${base} (original${n > 2 ? ` ${n - 1}` : ''}).ts`, signal, made, until);
