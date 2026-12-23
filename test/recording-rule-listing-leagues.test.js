@@ -16,7 +16,9 @@ load('db/recordingsDb.mts').initSchema();
 load('services/recordingEngine.mts')._setPrepareQueue(false);
 const dashboard = load('services/sportsDashboard.mts'), events = load('services/sportsEvents.mts'), rules = load('services/recordingRules.mts');
 
-const H = 3600e3, NOW = Date.now(), DAY = 24 * H;
+const H = 3600e3, DAY = 24 * H;
+// The start of today (UTC), not this moment: how far off the last day's repeat was at the last look hung on the hour the test ran (it failed from 06:00 to 12:00 UTC).
+const NOW = Math.floor(Date.now() / DAY) * DAY;
 const AT = Math.ceil((NOW + 12 * H) / DAY) * DAY + 10 * H;
 const real = { log: console.log, warn: console.warn, fetch: global.fetch };
 const DAYS = [0, 1, 2, 3].map(n => AT + n * DAY);
