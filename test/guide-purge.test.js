@@ -1,6 +1,6 @@
 // #595: a guide sync removed the old guide 20,000 programmes at a time, holding every stream and page for about 0.8 s a slice
 // on production, each slice first reading past the whole live guide; and every programme written also went into an index on
-// end_time that no lookup uses.
+// end_time that made the searches using it slower.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -12,7 +12,7 @@ process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const sqlite = load('db/sqlite.mts');
 const { purgeEpgRows } = load('services/guideWrite.mts');
-const MOST = 2000; // programmes in one step
+const MOST = 3000; // programmes in one step
 
 let d;
 before(() => { d = sqlite.getDb(); });
@@ -23,7 +23,7 @@ function fill() {
     d.exec('DELETE FROM epg_programs');
     const add = d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, gen) VALUES (?, ?, ?, ?, 'News', ?)`);
     d.transaction(() => {
-        for (const [source, gen, rows] of [[1, 3, 4500], [1, 4, 3000], [1, 5, 2500], [2, 3, 50]]) {
+        for (const [source, gen, rows] of [[1, 3, 7000], [1, 4, 3000], [1, 5, 3500], [2, 3, 50]]) {
             for (let i = 0; i < rows; i++) add.run(`c${i % 50}`, source, i, i + 1, gen);
         }
     })();
@@ -45,7 +45,7 @@ async function watched(...args) {
 test('#595: all but the live guide goes in short steps, each finding its programmes without reading the live ones', async () => {
     fill();
     const { total, steps, plans } = await watched(1, '<>', 4);
-    assert.equal(total, 7000);
+    assert.equal(total, 10500);
     assert.deepEqual(held(), ['1:4=3000', '2:3=50'], 'the live guide and the other provider\'s stay');
     assert.ok(Math.max(...steps) <= MOST, `steps of ${steps}`);
     assert.ok(plans.length);
@@ -55,8 +55,8 @@ test('#595: all but the live guide goes in short steps, each finding its program
 test('#595: one generation goes in short steps too', async () => {
     fill();
     const { total, steps } = await watched(1, '=', 5);
-    assert.equal(total, 2500);
-    assert.deepEqual(held(), ['1:3=4500', '1:4=3000', '2:3=50']);
+    assert.equal(total, 3500);
+    assert.deepEqual(held(), ['1:3=7000', '1:4=3000', '2:3=50']);
     assert.ok(Math.max(...steps) <= MOST, `steps of ${steps}`);
 });
 
@@ -70,11 +70,28 @@ test('#595: other work runs between the steps', async () => {
     assert.ok(turns >= 3, `${turns} turns`);
 });
 
-test('#595: the index no lookup uses is gone, also from a database an older build made', () => {
+test('#595: the index on the end time alone is gone, also from a database an older build made', () => {
     const indexes = () => d.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'epg_programs' ORDER BY name`).pluck().all();
     const kept = ['idx_epg_channel_time', 'idx_epg_source_gen'];
     assert.deepEqual(indexes(), kept);
     d.exec('CREATE INDEX idx_epg_cleanup ON epg_programs(end_time)');
     sqlite.initSchema();
     assert.deepEqual(indexes(), kept);
+});
+
+test('#595: with another connection writing, the server starts all the same, and removes that index at the next start', () => {
+    const has = () => d.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'idx_epg_cleanup'`).get() !== undefined;
+    d.exec('CREATE INDEX idx_epg_cleanup ON epg_programs(end_time)');
+    const other = new (require('better-sqlite3'))(d.name), warn = console.warn, said = [];
+    d.pragma('busy_timeout = 50');
+    console.warn = (...a) => said.push(a.join(' '));
+    try {
+        other.exec('BEGIN IMMEDIATE');
+        sqlite.initSchema();
+        assert.ok(has());
+        assert.ok(said.some(s => /index no longer used was not removed/.test(s)), said.join());
+        other.exec('ROLLBACK');
+        sqlite.initSchema();
+        assert.ok(!has());
+    } finally { console.warn = warn; other.close(); d.pragma('busy_timeout = 5000'); }
 });

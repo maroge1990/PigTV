@@ -604,8 +604,16 @@ export function initSchema(): void {
             data JSON
         );
         CREATE INDEX IF NOT EXISTS idx_epg_channel_time ON epg_programs(channel_id, start_time, end_time);
-        DROP INDEX IF EXISTS idx_epg_cleanup; -- #595: on end_time, used by no lookup, yet written with every programme (an older build makes it again)
     `);
+
+    // #595: an index on end_time alone, gone. Nearly every programme ends later than now, so it only slowed the searches that
+    // took it, and the guide is not stored in its order: removing an old guide wrote five times as much. Best-effort, since
+    // it changes no answer: another connection may be writing, and the next start tries again. (An older build makes it again.)
+    try {
+        db.exec('DROP INDEX IF EXISTS idx_epg_cleanup');
+    } catch (e) {
+        console.warn('[SQLite] An index no longer used was not removed; the next start tries again:', (e as Error).message);
+    }
 
     // Atomic EPG swaps. A sync used to DELETE the source's programmes and then
     // stream the new feed in, so the guide was empty (and, if the feed failed

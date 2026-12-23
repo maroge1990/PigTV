@@ -127,7 +127,7 @@ export async function dropGuide(sourceId: number, wanted: () => boolean = () => 
 }
 
 /** #595: the most programmes one slice deletes. At 20,000 a slice held the event loop for about 0.8 s on production's disk; far fewer take longer in all. */
-const PURGE_SLICE = 1000;
+const PURGE_SLICE = 3000;
 
 /**
  * Delete a source's programmes whose generation is (op '=') or is not
