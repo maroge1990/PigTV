@@ -246,7 +246,7 @@
 }
 
 .settings-section :is(.setting-item, .shortcut, .add-user-section, .user-table, .content-browser-header, .content-tree,
-  .hw-info-item, .provider-card, .state-block, .resume-choice) {
+  .hw-info-item, .provider-card, .state-block) {
   background: var(--color-fill-row);
   border-color: transparent;
 }

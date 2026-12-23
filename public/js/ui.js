@@ -31,6 +31,12 @@ const UI = {
     /** The weekday in full ("Saturday"), for a button that names one of the next few days. */
     weekday(date) { return new Date(date).toLocaleDateString([], { weekday: 'long' }); },
 
+    /** A list's day: "Today", "Tomorrow", else "Saturday 6 March". */
+    dayHeading(date, options) { return DateFormat.near(date, options) || DateFormat.longDay(date, options); },
+
+    /** A day and time read soon: "Today 3:00 pm", "Tomorrow 3:00 pm", else "Mon 14 Dec 3:00 pm". */
+    dayTime(date, options) { return `${DateFormat.near(date, options) || DateFormat.date(date, options)} ${DateFormat.clock(date, options)}`; },
+
     /** The day alone, as dateTime writes it ("Sat 7 Nov"; the year when it is not this year); '' for a missing or bad date. */
     date(date, options) { return DateFormat.date(date, options); },
 
@@ -270,7 +276,19 @@ const DateFormat = (() => {
     }
     function dateOnly(date, o = {}) { return valid(date) ? day(new Date(date), o) : ''; }
     function parts(date, o = {}) { return valid(date) ? { day: day(new Date(date), o), clock: clock(date, o) } : null; }
-    return { dateTime, dateRange, clock, parts, date: dateOnly };
+    /** "Today" or "Tomorrow", else ''. */
+    function near(date, o = {}) {
+        if (!valid(date)) return '';
+        const now = new Date(o.now ?? Date.now()), next = new Date(now);
+        next.setDate(next.getDate() + 1);
+        const d = day(new Date(date), o);
+        return d === day(now, o) ? 'Today' : d === day(next, o) ? 'Tomorrow' : '';
+    }
+    function longDay(date, o = {}) {
+        const p = named(format(o, { weekday: 'long', day: 'numeric', month: 'long' }), new Date(date));
+        return `${p.weekday} ${p.day} ${p.month}`;
+    }
+    return { dateTime, dateRange, clock, parts, date: dateOnly, near, longDay };
 })();
 
 const StateBlock = (() => {

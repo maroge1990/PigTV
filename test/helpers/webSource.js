@@ -10,11 +10,11 @@ const PARTS = {
     'js/components/VideoPlayer.js': under('js/components/player', 'Session Recovery Report Controls Tracks Actions NowPlaying Card'),
     'js/components/ChannelList.js': under('js/components/channels', 'Favourites LiveGames'),
     'js/components/EpgGuide.js': under('js/components/guide', 'Band ChannelDay Recording ProgrammeMenu'),
-    'js/pages/RecordingsPage.js': under('js/pages/recordings', 'Recorded ComingUp Rules Undo Player'),
+    'js/pages/RecordingsPage.js': under('js/pages/recordings', 'Groups Recorded ComingUp Rules Undo Player'),
     'js/pages/SportView.js': under('js/pages/sport', 'ChannelView CardView SkeletonView HomeView SportPageView FixtureView F1View CricketView EventsView LeaguePageView'),
     'js/pages/SportsPage.js': under('js/pages/sport', 'LeaguePages Watch GameMenu RecordState RecordWindow'),
     'js/pages/Settings.js': under('js/pages/settings', 'Menu GuideCategories ProviderOptions Playback Hardware Lineup EpgMatching SportPreview Recording Appearance Devices Users Notifications'),
-    'css/main.css': 'live guide settings controls content states responsive admin live-controls recordings providers last'.split(' ').map(n => `css/${n}.css`)
+    'css/main.css': 'live guide settings controls content states responsive admin live-controls recordings cards providers last'.split(' ').map(n => `css/${n}.css`)
 };
 
 /** A file of public/ and the parts it is split into, in load order. */

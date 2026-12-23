@@ -116,12 +116,15 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 - Every date or time goes through `UI.time` / `UI.clock` / `UI.date` / `UI.dateTime` / `UI.dateRange`, never seconds; a
   figure (count, size, time, number) carries `pig-amount`. The page title and the address follow the place
   ("Settings · Recording · PigTV", `#settings/recording`); Settings tabs and sub-tabs are in the address.
-- Recordings (#276, option B): Recorded first as picture cards (one rose Play, on the newest recording not yet watched;
-  "Open the TV Guide" when there are none), Coming up as a strip, then Recording rules and Recent problems side by side.
-  A card writes its reasons (Partial, a failure) instead of hiding them in a tooltip; Download
-  and Delete sit in a "⋯" menu (`UI.menu`). Deleting a recording, a recent problem or a rule, and cancelling a
-  schedule, happen at once with a 10-second Undo; only Stop on a recording in progress confirms. Dates use
-  `UI.dateTime` / `UI.dateRange` ("Sat 7 Nov, 3:50 – 5:30 am").
+- Recordings (Dec 2026 web design; the iPad's): Recorded, Scheduled and Recurring behind three buttons. Recorded is Continue watching
+  (one sideways row) over the Library: one card a game or programme, one for a game's parts or a series' episodes, three across, two
+  below 1024 px, one on a phone. One that failed or was missed is an amber card in its place, its reason in its pop-up. No buttons on
+  a card: a press plays it or opens its pop-up; the rest is in "⋯" (shown on hover, focus and touch; right click opens it too).
+- The picture card (`components/GameCard.js`): the two sides' colours, kept dark enough for white text, in both themes. The pop-up
+  (`components/PopUp.js`): a coloured heading and rows, in the middle, at the right for a list, a sheet on a phone; the page
+  behind has a 6 px blur and a 15 % scrim.
+- Deleting, cancelling and stopping a rule happen at once with a 10-second Undo, on every page. What asks first: stopping a recording
+  in progress (`PopUp.askStop`), and deleting a card put together by its title. Dates use `UI.dateTime`, `UI.dayHeading`, `UI.dayTime`.
 
 ## Brand
 

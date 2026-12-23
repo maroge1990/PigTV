@@ -141,7 +141,7 @@ const LOAD_ERRORS = [
     ['js/pages/RecordingsPage.js', 'Recordings could not be loaded'],
     ['js/pages/RecordingsPage.js', 'The recorded programmes could not be loaded.'],
     ['js/pages/RecordingsPage.js', 'What is coming up could not be loaded.'],
-    ['js/pages/RecordingsPage.js', 'The recording rules could not be loaded.']
+    ['js/pages/RecordingsPage.js', 'The recurring recordings could not be loaded.']
 ];
 
 test('every in-scope load error is a fixed sentence drawn by UI.setState with a retry', () => {
