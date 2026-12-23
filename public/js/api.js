@@ -237,7 +237,6 @@ const API = {
 
     // Channels (hidden items)
     channels: {
-        hide: (sourceId, itemType, itemId) => API.request('POST', '/channels/hide', { sourceId, itemType, itemId }),
         show: (sourceId, itemType, itemId) => API.request('POST', '/channels/show', { sourceId, itemType, itemId }),
         bulkHide: (items) => API.request('POST', '/channels/hide/bulk', { items }),
         bulkShow: (items) => API.request('POST', '/channels/show/bulk', { items }),

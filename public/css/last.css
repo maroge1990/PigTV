@@ -7,12 +7,10 @@
 }
 /* R16, #276: inside a box that clips (the navbar, the menus, the TV Guide grid) the same ring is drawn inside the control. */
 .nav-link:focus-visible, .nav-search-btn:focus-visible,
-.captions-option:focus-visible, .overflow-menu-item:focus-visible, .context-item:focus-visible, .ui-menu-item:focus-visible,
-.epg-program:focus-visible, .epg-channel-info:focus-visible {
+.captions-option:focus-visible, .ui-menu-item:focus-visible,
+.epg-program:focus-visible, .epg-channel-info:focus-visible, .pl-row:focus-visible {
   outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); border-radius: var(--radius-sm);
 }
-/* A favourite heart hidden until hover shows when it has keyboard focus. */
-.favorite-btn:focus-visible, .channel-item:focus-within .favorite-btn { opacity: 1; }
 .captions-option {
   display: block;
   width: 100%;
@@ -52,18 +50,6 @@
 }
 .page-splash .splash-text p { margin: var(--space-md) 0 0; } /* app.js: Reload, when a file did not load */
 
-/* Playback menus and the now-playing panel stay on a protected dark surface in either page appearance. */
-.watch-captions-menu,
-.player-overflow-menu,
-.now-playing-overlay {
-  --color-text-primary: var(--media-text);
-  --color-text-muted: var(--media-text-secondary);
-  --color-accent: var(--media-accent);
-  --color-accent-dim: var(--media-accent-dim);
-  --color-bg-tertiary: var(--media-raised);
-  background: var(--media-panel-strong);
-  border-color: var(--media-boundary);
-}
 
 /* Secondary settings fields share the same palette as the main forms. */
 .settings-section input:is([type="text"], [type="number"], [type="password"], [type="email"], [type="url"]),
@@ -216,18 +202,16 @@ input[aria-invalid] { border-color: var(--color-error); }
    opacity (100 ms). */
 @media (prefers-reduced-motion: no-preference) {
   .btn:active:not(:disabled, [aria-disabled="true"]),
-  .watch-btn:active,
-  .channel-toggle-btn:active,
+  .pl-pill:active,
+  .pl-round:active:not(:disabled),
+  .pl-cell:active .pl-disc,
   .ui-toast button:active {
     transform: scale(0.97);
   }
 }
 
-.channel-item:active,
-.group-header:active,
-.context-item:active,
-.overflow-menu-item:active,
 .captions-option:active,
+.pl-row:active,
 .ui-menu-item:active,
 .links-pick-row:active {
   background: var(--color-hover-raised);
@@ -239,35 +223,24 @@ input[aria-invalid] { border-color: var(--color-error); }
   opacity: 0.75;
 }
 
-.watch-btn,
 .ui-toast button {
   transition: transform var(--transition-press), background-color var(--transition-fast);
 }
 
-/* The captions, overflow and context menus fade and scale from the corner nearest their button, opening and closing
-   (display is animated discretely, so .hidden / not .active still removes them at the end). */
-.watch-captions-menu,
-.player-overflow-menu,
-.context-menu {
+/* The player's lists fade and scale from the button they belong to, opening and closing (display is animated discretely,
+   so .hidden still removes them at the end). */
+.pl-list {
+  transform-origin: bottom right;
   transition: opacity var(--transition-menu), transform var(--transition-menu), display var(--transition-menu) allow-discrete;
 }
 
-.watch-captions-menu,
-.player-overflow-menu {
-  transform-origin: bottom right;
-}
-
-.watch-captions-menu.hidden,
-.player-overflow-menu.hidden,
-.context-menu:not(.active) {
+.pl-list.hidden {
   opacity: 0;
   transform: scale(0.96);
 }
 
 @starting-style {
-  .watch-captions-menu:not(.hidden),
-  .player-overflow-menu:not(.hidden),
-  .context-menu.active {
+  .pl-list:not(.hidden) {
     opacity: 0;
     transform: scale(0.96);
   }
@@ -294,17 +267,9 @@ input[aria-invalid] { border-color: var(--color-error); }
   }
 
   .ui-toast,
-  .watch-captions-menu,
-  .player-overflow-menu,
-  .context-menu,
-  .favorite-btn:hover,
-  .favorite-btn.active,
+  .pl-list,
   .skip-ad-btn:hover {
     transform: none;
-  }
-
-  .watch-center-play:hover {
-    transform: translate(-50%, -50%);
   }
 }
 
@@ -314,25 +279,24 @@ input[aria-invalid] { border-color: var(--color-error); }
   :root {
     --media-panel: var(--media-raised);
     --media-panel-strong: var(--media-raised);
+    --media-plate: var(--media-raised);
+    --media-plate-solid: var(--media-raised);
     --color-accent-dim: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg-secondary));
     --color-fill-secondary: color-mix(in srgb, var(--color-text-primary) 10%, var(--color-bg-secondary));
     --color-fill-secondary-hover: color-mix(in srgb, var(--color-text-primary) 16%, var(--color-bg-secondary));
   }
 
   .ui-dialog::backdrop,
-  .channel-sidebar-overlay,
-  .recording-player-overlay,
-  .player-overlay {
+  .recording-player-overlay {
     background: var(--color-bg-primary);
+  }
+
+  .player-overlay {
+    background: var(--media-raised);
   }
 
   .watch-overlay {
     background: none;
-  }
-
-  .watch-top-bar,
-  .watch-bottom-bar {
-    background: var(--media-raised);
   }
 }
 
@@ -353,8 +317,7 @@ input[aria-invalid] { border-color: var(--color-error); }
   }
 
   .settings-row.active,
-  .subtab.active,
-  .channel-item.active {
+  .subtab.active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

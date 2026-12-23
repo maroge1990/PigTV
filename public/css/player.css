@@ -1,7 +1,685 @@
 /* =====================================================
-   Live TV player additions (#321). Loaded after main.css; uses its tokens.
+   The player. Loaded after main.css; uses its tokens.
    Playback keeps its protected dark media surfaces (DESIGN.md): no glass here.
    ===================================================== */
+
+/* The player fills the window: no top bar, no banners, and the page under it is not shown. */
+body.is-player .navbar,
+body.is-player .recording-banner {
+  display: none !important;
+}
+
+body.is-player #app {
+  padding-bottom: 0; /* no tab bar to keep clear of */
+}
+
+/* Everything over the picture is on the protected dark surfaces, in either appearance. */
+.video-container {
+  --color-text-primary: var(--media-text);
+  --color-text-secondary: var(--media-text-secondary);
+  --color-text-muted: var(--media-text-secondary);
+  --color-accent: var(--media-accent);
+  --color-accent-text: var(--media-accent);
+  --color-accent-dim: var(--media-accent-dim);
+  --color-follow-tint: var(--media-accent-dim);
+  --focus-ring: 3px solid var(--media-accent);
+  --color-error: var(--media-live);
+  --color-error-text: var(--media-live-text);
+  color: var(--media-text);
+}
+
+.pl-controls {
+  --edge: 28px;
+  background: none;
+  padding: calc(var(--edge) + var(--safe-area-inset-top)) calc(var(--edge) + var(--safe-area-inset-right))
+    calc(var(--edge) + var(--safe-area-inset-bottom)) calc(var(--edge) + var(--safe-area-inset-left));
+}
+
+.pl-controls.hidden {
+  display: flex !important; /* faded, not taken away (.watch-overlay.hidden) */
+  visibility: hidden;
+  transition: opacity var(--transition-move), visibility 0s linear var(--duration-move);
+}
+
+.pl-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.pl-gap {
+  flex: 1;
+}
+
+.pl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-height: 44px;
+  padding: 0 var(--space-lg);
+  border: 1px solid var(--media-hairline);
+  border-radius: var(--radius-full);
+  background: var(--media-plate);
+  color: var(--media-text);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pl-pill button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.pl-pill:hover {
+  background: var(--media-control-backing-hover);
+}
+
+.pl-overlay-close {
+  position: absolute;
+  top: calc(28px + var(--safe-area-inset-top));
+  left: calc(28px + var(--safe-area-inset-left));
+}
+
+/* Back 10, Pause, forward 10: away while a list is open or the picture is on its way */
+.pl-mid {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xl);
+}
+
+.list-open .pl-mid > *,
+.pl-controls:has(.watch-loading.show) .pl-mid > * {
+  visibility: hidden;
+}
+
+.pl-round {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border: 1px solid var(--media-hairline);
+  border-radius: 50%;
+  background: var(--media-plate);
+  color: var(--media-white);
+  cursor: pointer;
+}
+
+.pl-round:hover:not(:disabled) {
+  background: var(--media-control-backing-hover);
+}
+
+.pl-round:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pl-round .icon {
+  width: 34px;
+  height: 34px;
+}
+
+.pl-round-lg {
+  width: 80px;
+  height: 80px;
+}
+
+.pl-round-lg .icon {
+  width: 44px;
+  height: 44px;
+}
+
+.pl-round span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding-top: var(--space-xs);
+  font-size: var(--text-xs);
+  font-weight: 800;
+}
+
+.pl-forward .icon {
+  transform: scaleX(-1);
+}
+
+/* The card */
+.pl-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-md) var(--space-lg);
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: var(--space-lg);
+  border: 1px solid var(--media-hairline);
+  border-radius: 22px;
+  background: var(--media-plate);
+}
+
+.pl-what {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.pl-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 64px;
+  padding: var(--space-xs);
+  border-radius: 12px;
+  background: var(--media-raised);
+  overflow: hidden;
+}
+
+.pl-tile img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.pl-tile b {
+  display: none;
+  font-size: var(--text-sm);
+  line-height: 1.15;
+  text-align: center;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  max-height: 100%;
+}
+
+.pl-tile.no-logo b {
+  display: block;
+}
+
+.pl-text {
+  min-width: 0;
+}
+
+.pl-text p {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pl-channel,
+.pl-row-1 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--media-text-secondary);
+  font-size: var(--text-md);
+}
+
+.pl-channel > span:first-child,
+.pl-row-1 > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-container .star {
+  flex: none;
+  color: var(--media-accent);
+  font-size: var(--text-sm);
+}
+
+.pl-title {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.pl-detail {
+  color: var(--media-text-secondary);
+  font-size: var(--text-md);
+}
+
+.pl-game {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.pl-game .badge,
+.pl-game .disc {
+  flex: none;
+}
+
+.pl-side {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.pl-score {
+  flex: none;
+  padding: 0 var(--space-xs);
+  font-size: var(--text-3xl);
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pl-score.none {
+  color: var(--media-text-secondary);
+  font-size: var(--text-lg);
+}
+
+.pl-clock {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--media-text-secondary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pl-clock.live {
+  color: var(--media-live-text);
+}
+
+/* The buttons: round, their names under them; rose while their list is open */
+.pl-cells {
+  display: flex;
+  align-self: start;
+}
+
+.pl-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  width: 90px;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--media-text);
+  cursor: pointer;
+}
+
+.pl-disc {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--media-control);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.pl-disc .icon {
+  width: 26px;
+  height: 26px;
+}
+
+.pl-disc b {
+  font-size: var(--text-md);
+}
+
+.pl-label {
+  max-width: 76px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.pl-cell:hover .pl-disc {
+  background: var(--media-control-hover);
+}
+
+.pl-cell[aria-expanded="true"] .pl-disc {
+  background: var(--media-accent);
+  color: var(--media-on-accent);
+}
+
+.pl-cell.active .pl-disc {
+  color: var(--media-accent);
+}
+
+.pl-cell[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* The programme's line */
+.pl-line {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  font-weight: 600;
+}
+
+.pl-time {
+  font-size: var(--text-md);
+  white-space: nowrap;
+}
+
+.pl-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--media-track);
+  overflow: hidden;
+}
+
+.pl-track i {
+  display: block;
+  width: calc(var(--at, 0) * 100%);
+  height: 100%;
+  border-radius: 3px;
+  background: var(--media-white);
+}
+
+.pl-track.none i {
+  display: none;
+}
+
+.pl-live {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 32px;
+  padding: 0 var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--media-control);
+  color: var(--media-text);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* D-85 (S1): at the live edge it is the state, a red dot and "Live" in red; behind, the action, "Go to live" in white. */
+.pl-live .live-dot,
+.pl-live .live-label,
+.pl-live.at-live .go-live-label {
+  display: none;
+}
+
+.pl-live.at-live {
+  background: none;
+  color: var(--media-live-text);
+  cursor: default;
+}
+
+.pl-live.at-live .live-dot {
+  display: inline-block;
+}
+
+.pl-live.at-live .live-label {
+  display: inline;
+}
+
+/* A list, above its button */
+.pl-list {
+  position: absolute;
+  right: var(--right, 24px);
+  bottom: calc(100% + 20px);
+  width: min(400px, calc(100vw - 2 * var(--edge)));
+  max-height: min(440px, calc(100dvh - 300px));
+  padding: 10px;
+  border: 1px solid var(--media-hairline);
+  border-radius: 20px;
+  background: var(--media-plate-solid);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 30;
+}
+
+.pl-rows {
+  position: relative;
+}
+
+.pl-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 66px;
+  padding: 0 var(--space-sm);
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--media-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pl-row-flow {
+  position: relative;
+  width: 100%;
+}
+
+.pl-row.fol {
+  background: var(--media-accent-dim);
+}
+
+.pl-row:hover {
+  background: var(--media-fill-secondary-hover);
+}
+
+.pl-row[aria-current="true"] {
+  box-shadow: inset 0 0 0 2px var(--media-accent);
+}
+
+.pl-row .pl-tile {
+  width: 72px;
+  height: 48px;
+  border-radius: 10px;
+}
+
+.pl-row .pl-tile b {
+  font-size: var(--text-xs);
+}
+
+.pl-row-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.pl-row-1 {
+  font-size: var(--text-sm);
+}
+
+.pl-row-2 {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 700;
+}
+
+.pl-none {
+  padding: var(--space-md);
+  color: var(--media-text-secondary);
+}
+
+/* Audio & subtitles */
+#player-list-audio {
+  width: 280px;
+}
+
+.pl-list .captions-menu-title {
+  padding: var(--space-sm) var(--space-md) var(--space-xs);
+  border: 0;
+  font-size: var(--text-sm);
+}
+
+.pl-list .captions-option {
+  min-height: 44px;
+  border-radius: 12px;
+}
+
+.pl-list .captions-option.active::after {
+  content: "\2713" / "";
+  float: right;
+}
+
+/* A phone: the slim card. Upright, what is on is above the buttons. */
+@media (max-width: 767px), (max-height: 500px) {
+  .pl-controls {
+    --edge: 12px;
+  }
+
+  .pl-pill {
+    padding: 0 var(--space-md);
+    font-size: var(--text-sm);
+  }
+
+  .pl-volume {
+    display: none; /* the phone's own buttons */
+  }
+
+  .pl-overlay-close {
+    top: calc(12px + var(--safe-area-inset-top));
+    left: calc(12px + var(--safe-area-inset-left));
+  }
+
+  .pl-round {
+    width: 52px;
+    height: 52px;
+  }
+
+  .pl-round-lg {
+    width: 64px;
+    height: 64px;
+  }
+
+  .pl-card {
+    width: min(726px, 100%);
+    gap: var(--space-sm) var(--space-md);
+    padding: 12px var(--space-md);
+    border-radius: 18px;
+  }
+
+  .pl-cell {
+    width: 64px;
+  }
+
+  .pl-disc {
+    width: 42px;
+    height: 42px;
+  }
+
+  .pl-disc .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .pl-label {
+    max-width: 64px;
+    font-size: var(--text-xs);
+  }
+
+  .pl-card > .pl-what .pl-tile {
+    width: 66px;
+    height: 46px;
+  }
+
+  .pl-title {
+    font-size: var(--text-lg);
+  }
+
+  .pl-channel,
+  .pl-detail,
+  .pl-time,
+  .pl-live {
+    font-size: var(--text-sm);
+  }
+
+  .pl-game {
+    gap: var(--space-sm);
+  }
+
+  .pl-game .badge,
+  .pl-game .disc {
+    width: 34px !important;
+    height: 34px !important;
+  }
+
+  .pl-side {
+    min-width: min-content;
+    font-size: var(--text-sm);
+    line-height: 1.2;
+    white-space: normal;
+  }
+
+  .pl-score {
+    font-size: var(--text-xl);
+  }
+
+  .pl-list {
+    right: 0;
+    bottom: calc(100% + 10px);
+    width: min(330px, 100%);
+    max-height: calc(100dvh - 230px);
+  }
+}
+
+/* A phone on its side: a game's clock goes under its names, which need the width */
+@media (max-height: 500px) {
+  .pl-what:has(.pl-game) {
+    flex-wrap: wrap;
+    gap: 0 var(--space-md);
+  }
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .pl-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pl-what {
+    flex-wrap: wrap;
+  }
+
+  .pl-what .pl-text {
+    flex: 1;
+  }
+
+  .pl-cells {
+    justify-content: space-between;
+  }
+
+  .pl-list {
+    left: 0;
+    width: auto;
+    max-height: 50dvh;
+  }
+}
+
+@media (forced-colors: active) {
+  .pl-row[aria-current="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
 
 /* "Reconnecting…": a pill at the top of the picture while an automatic reconnect waits or runs. Under the in-player
    question (z-index 60), over the controls. */
@@ -59,7 +737,7 @@
 .player-notice {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--space-2xl) + var(--space-2xl) + var(--safe-area-inset-bottom));
+  bottom: calc(230px + var(--safe-area-inset-bottom));
   transform: translateX(-50%);
   max-width: min(36rem, calc(100% - 2 * var(--space-lg)));
   padding: var(--space-sm) var(--space-md);
@@ -82,20 +760,7 @@
   background: color-mix(in srgb, var(--color-error) 24%, var(--media-panel-strong));
 }
 
-/* A favourite channel's heart is pink, as in the channel list. */
-#btn-favourite.active {
-  color: var(--media-accent);
-}
-
-/* Phones: the controls take two rows rather than running off the screen (every button stays 44 px). */
-@media (max-width: 480px) {
-  .watch-controls {
-    flex-wrap: wrap;
-    row-gap: var(--space-xs);
-  }
-}
-
-/* The Now playing bar: on every page but Live TV while a stream plays. A row of #app's column under <main>, so the
+/* The Now playing bar: on the other pages while a stream plays that the browser can't float. A row of #app's column under <main>, so the
    page above shrinks to make room (nothing is covered), clear of the home indicator and the notch's sides. */
 .now-playing-bar {
   flex: none;

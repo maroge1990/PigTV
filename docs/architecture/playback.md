@@ -155,7 +155,7 @@ toolchain; rollback is in [`../OPERATIONS.md`](../OPERATIONS.md).
 - No `/api/subtitle` tracks on live: that route opens a second provider connection.
 - Chrome keeps the old URL in `currentSrc` while raising "Empty src attribute", so detect a cleared source from the `src`
   attribute (`isSourceCleared`) and make `vm` test fixtures behave like real Chrome.
-- **The web reads `/api/library`** (0121): the sidebar pages `/library/channels`, the guide pages `/library/guide` (500 a page,
+- **The web reads `/api/library`** (0121): the player's channel list pages `/library/channels`, the guide pages `/library/guide` (500 a page,
   cursor, the 24 h on screen), favourites are `/library/favourites` + `POST/DELETE /api/favorites` with the bare id, and a play
   resolves by source + bare id (the web never holds a stream URL). Movies, Series and the VOD watch page were deleted in 0122.
 - **Sport events feed playback only through the ordinary resolve** (C-I, 0148): an event's `channels[0]` is the best channel

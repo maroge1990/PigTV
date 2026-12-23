@@ -101,13 +101,3 @@ test('a stored "do not remember the volume" and default volume no longer count: 
     assert.equal(store.get('pigtv_last_volume'), '30', 'and a change is remembered');
 });
 
-test('a stored overlay duration no longer counts: the now-playing overlay shows for 5 s', async () => {
-    const delays = [];
-    const { player, store } = harness({ overlayDuration: 30 }, { setTimeout: (fn, ms) => { delays.push(ms); return 1; } });
-    store.set('pigtv_player_prefs', JSON.stringify({ overlayDuration: 30 }));
-    await player.loadSettingsFromServer();
-    Object.assign(player, { currentChannel: { name: 'One' }, overlayTimer: null, overlayDuration: 5000,
-        nowPlaying: { classList: { add() {}, remove() {} } } });
-    player.showNowPlayingOverlay();
-    assert.deepEqual(delays, [5000]);
-});

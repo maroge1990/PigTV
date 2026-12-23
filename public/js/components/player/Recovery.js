@@ -219,7 +219,6 @@ Object.assign(VideoPlayer.prototype, {
         this.loadingSpinner?.classList.remove('show');
         // Nothing is playing any more, so the time from here to the next channel is not "watched".
         this._playingAt = null;
-        this.updateTranscodeStatus('error', `Playback error (HLS ${details})`);
         this.reportClientEvent({
             ...this.describeMediaError(),
             event: 'media-error',
@@ -270,15 +269,16 @@ Object.assign(VideoPlayer.prototype, {
         const details = this.describeMediaError(video);
         console.error(`[Player] Media error: ${details.codeName} "${details.message}" (${details.strategy}, ${details.path})`, details);
         this.loadingSpinner?.classList.remove('show');
-        // hls.js recovers from many of these by itself, so leave the badge to it.
-        if (!this.hls) this.updateTranscodeStatus('error', `Playback error (${details.codeName || 'unknown'})`);
 
         if (this._reportedMediaErrorFor !== video.currentSrc) {
             this._reportedMediaErrorFor = video.currentSrc;
             this.reportClientEvent({ event: 'media-error', ...details });
         }
 
-        if (this.shouldRetryWithAudioEncode(details)) {
+        const again = this.shouldRetryWithAudioEncode(details);
+        // hls.js recovers from many of these by itself, and says so when it can't
+        if (!this.hls && !again) this.playerNotice('The stream could not be played.', { kind: 'error' });
+        if (again) {
             this.retryWithAudioEncode();
         } else if (this._audioEncodeActive && this.isAudioDecodeError(details)) {
             // Re-encoding the audio did not help this channel, so do not keep

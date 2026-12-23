@@ -168,20 +168,3 @@ test('recording artwork, status and error text are escaped in the Recordings lis
     }
 });
 
-test('the channel menu offers Hide only to an admin', () => {
-    const hideItem = { style: { display: '' } };
-    const menu = { dataset: {}, style: {}, classList: { add() {} }, querySelector: (s) => (s === '[data-action="hide"]' ? hideItem : null) };
-    const ctx = context({}, {});
-    ctx.Icons = { favorite: '', favoriteOutline: '' };
-    loadUi(ctx);
-    vm.runInContext(webSource('js/components/ChannelList.js'), ctx);
-    const list = Object.create((ctx.window.ChannelList || ctx.ChannelList).prototype);
-    list.contextMenu = menu;
-    const event = { preventDefault() {}, clientX: 1, clientY: 1 };
-    ctx.window.app = { currentUser: { role: 'viewer' } };
-    list.showContextMenu(event, 'channel', { sourceId: 1, channelId: 'pos_1' });
-    assert.equal(hideItem.style.display, 'none');
-    ctx.window.app = { currentUser: { role: 'admin' } };
-    list.showContextMenu(event, 'channel', { sourceId: 1, channelId: 'pos_1' });
-    assert.equal(hideItem.style.display, '');
-});

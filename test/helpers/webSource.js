@@ -7,8 +7,8 @@ const path = require('node:path');
 const PUBLIC = path.join(__dirname, '../../public');
 const under = (folder, names) => names.split(' ').map(n => `${folder}/${n}.js`);
 const PARTS = {
-    'js/components/VideoPlayer.js': under('js/components/player', 'Session Recovery Report Controls Tracks Actions NowPlaying'),
-    'js/components/ChannelList.js': under('js/components/channels', 'Favourites ContextMenu LiveGames'),
+    'js/components/VideoPlayer.js': under('js/components/player', 'Session Recovery Report Controls Tracks Actions NowPlaying Card'),
+    'js/components/ChannelList.js': under('js/components/channels', 'Favourites LiveGames'),
     'js/components/EpgGuide.js': under('js/components/guide', 'Band ChannelDay Recording ProgrammeMenu'),
     'js/pages/RecordingsPage.js': under('js/pages/recordings', 'Recorded ComingUp Rules Undo Player'),
     'js/pages/SportView.js': under('js/pages/sport', 'ChannelView CardView SkeletonView HomeView SportPageView FixtureView F1View CricketView EventsView LeaguePageView'),

@@ -67,15 +67,9 @@ test('rule 33: a secondary button is the translucent fill with no visible outlin
     assert.doesNotMatch(prompt, /border:\s*1px solid var/);
 });
 
-test('S5: the mobile channel toggle is not a primary, so its hover is neutral, never rose or glowing', () => {
-    const b = body('main', '.channel-toggle-btn:hover');
-    assert.doesNotMatch(b, /--color-accent|--shadow-glow/);
-    assert.deepEqual(decl(b, 'background'), ['var(--color-hover-raised)']);
-});
-
-test('S7 / rule 35: the big play button has no border, and its hover changes the fill only', () => {
-    assert.deepEqual(decl(body('main', '.watch-center-play'), 'border'), ['none']);
-    const hover = body('main', '.watch-center-play:hover');
+test('S7 / rule 35: the hover of the round buttons in the middle changes the fill only', () => {
+    const hover = body('player', '.pl-round:hover:not(:disabled)');
+    assert.ok(hover);
     assert.doesNotMatch(hover, /border|outline|box-shadow/);
 });
 
@@ -112,14 +106,14 @@ test('S1: one red live dot; Search draws live as a dot and red "Live", no rose L
 });
 
 test('S1: Go to live at the edge is the state, red dot and red "Live", never dimmed; behind, "Go to live" with no dot', () => {
-    const at = body('main', '#btn-go-live.at-live');
+    const at = body('player', '.pl-live.at-live');
     assert.doesNotMatch(at, /opacity/, 'not dimmed at the edge');
     assert.deepEqual(decl(at, 'color'), ['var(--media-live-text)']);
-    assert.deepEqual(decl(body('main', '#btn-go-live.at-live .live-dot'), 'background'), ['var(--media-live)']);
-    assert.deepEqual(decl(body('main', '#btn-go-live'), 'color'), ['var(--media-text)'], 'behind: white');
-    const hidden = SHEETS.main.filter(r => /display:\s*none/.test(r.body)).flatMap(r => r.selectors);
-    assert.ok(hidden.includes('#btn-go-live .live-dot'), 'behind: no dot');
-    assert.ok(hidden.includes('#btn-go-live .live-label') && hidden.includes('#btn-go-live.at-live .go-live-label'), 'one word at a time');
+    assert.deepEqual(decl(body('player', '.video-container'), '--color-error'), ['var(--media-live)'], 'the dot (.live-dot) in the media red');
+    assert.deepEqual(decl(body('player', '.pl-live'), 'color'), ['var(--media-text)'], 'behind: white');
+    const hidden = SHEETS.player.filter(r => /display:\s*none/.test(r.body)).flatMap(r => r.selectors);
+    assert.ok(hidden.includes('.pl-live .live-dot'), 'behind: no dot');
+    assert.ok(hidden.includes('.pl-live .live-label') && hidden.includes('.pl-live.at-live .go-live-label'), 'one word at a time');
     const html = read('index.html');
     const btn = html.slice(html.indexOf('id="btn-go-live"'), html.indexOf('</button>', html.indexOf('id="btn-go-live"')));
     assert.match(btn, /<span class="live-label">Live<\/span>/);
@@ -152,47 +146,25 @@ test('rules 13, 14, 41: recording marks are rose: tags, the top banner, Search, 
     assert.match(body('main', '.epg-rec-mark.recording-now'), /background:\s*var\(--color-accent\)/, 'recording now: filled');
 });
 
-test('rule 26: no selected rows: the channel playing is not tinted and a picked tile is neutral', () => {
+test('rule 26: no selected rows: the channel playing has a ring, not a tint, and a picked tile is neutral', () => {
     const tinted = (sel) => SHEETS.main.filter(r => r.media === '' && r.selectors.includes(sel) && /background[^;]*--color-accent/.test(r.body));
-    assert.deepEqual(tinted('.channel-item.active'), [], 'the selected channel row');
-    assert.deepEqual(tinted('.channel-item.is-playing'), [], 'the playing channel row');
     assert.deepEqual(tinted('.rec-tile.is-picked'), [], 'a picked recording tile');
-    const glyph = body('main', '.channel-item.is-playing .channel-name::before');
-    assert.equal(body('main', '.channel-item.active .channel-name::before'), '', 'Codex 9: not from the selection');
-    assert.match(glyph, /background:\s*var\(--color-accent-text\)/, 'the playing row has the rose play glyph');
-    assert.match(glyph, /clip-path:\s*polygon/);
+    const playing = body('player', '.pl-row[aria-current="true"]');
+    assert.match(playing, /box-shadow:\s*inset 0 0 0 2px var\(--media-accent\)/);
+    assert.doesNotMatch(playing, /background/);
 });
 
-test('S4 (Q1 A): a favourite channel has the follow tint and a star right after its name, in Live TV and the Guide; a followed search result too', () => {
+test('S4 (Q1 A): a favourite channel has the follow tint and a star right after its name, in the player\'s Channels and the Guide; a followed search result too', () => {
     const dark = body('main', ':root');
     assert.match(decl(dark, '--color-follow-tint').join(), /color-mix\(in srgb, var\(--color-accent\) 10%/);
-    assert.deepEqual(decl(body('main', '.channel-item:has(> .favorite-btn.active)'), 'background'), ['var(--color-follow-tint)']);
+    assert.deepEqual(decl(body('player', '.pl-row.fol'), 'background'), ['var(--media-accent-dim)']);
     assert.deepEqual(decl(body('main', '.epg-channel-row.is-favourite .epg-channel-info'), 'background'), ['var(--color-follow-tint)']);
-    const star = body('main', '.channel-item:has(> .favorite-btn.active) .channel-name::after');
-    assert.match(star, /content:\s*"\\2605"/);
-    assert.match(star, /color:\s*var\(--color-accent-text\)/);
+    const star = body('player', '.video-container .star');
+    assert.match(star, /color:\s*var\(--media-accent\)/);
     assert.match(body('main', '.epg-channel-row.is-favourite .epg-channel-info::after'), /content:\s*"\\2605"/);
-    assert.doesNotMatch(star + body('main', '.channel-item:has(> .favorite-btn.active)'), /border|outline/, 'no outline');
+    assert.doesNotMatch(star + body('player', '.pl-row.fol'), /border|outline/, 'no outline');
     assert.deepEqual(decl(body('main', '.sport-result-list .is-followed'), 'background'), ['var(--color-follow-tint)']);
     assert.match(body('main', '.sport-star'), /color:\s*var\(--color-accent-text\)/);
-});
-
-test('rule 26: Live TV says which channel plays with aria-current (no tint); the name sits in its own span so the star stays visible', () => {
-    const vm = require('node:vm');
-    const { browser, js } = require('./helpers/sportWeb');
-    const b = browser({ request: async () => ({}) });
-    b.context.Icons = { favorite: '', favoriteOutline: '' };
-    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
-    const ChannelList = vm.runInContext('ChannelList', b.context);
-    const cl = Object.create(ChannelList.prototype);
-    Object.assign(cl, { favoriteKeys: new Set(), channels: [] });
-    cl.favKey = (c) => `${c.sourceId}:${c.id}`; cl.logoUrl = () => ''; cl.getProgramInfo = () => 'News';
-    const ch = { id: '7', sourceId: 1, name: 'Seven <HD>' };
-    const playing = cl.channelItemHtml(ch, { isActive: true, isPlaying: true });
-    assert.match(playing, /class="channel-info"[^>]*aria-current="true"/);
-    assert.doesNotMatch(cl.channelItemHtml(ch, { isActive: true }), /aria-current|is-playing/, 'Codex 9: selected (the Resume offer) is not playing');
-    assert.match(playing, /<div class="channel-name"><span class="channel-name-text">Seven &lt;HD&gt;<\/span><\/div>/);
-    assert.doesNotMatch(cl.channelItemHtml(ch), /aria-current/);
 });
 
 test('Q5 C: the TV Guide programme on now is not rose-tinted; the time in a rose pill heads the now-line', () => {
@@ -229,20 +201,22 @@ const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 const over = (fg, alpha, bg) => fg.map((c, i) => Math.round(c * alpha + bg[i] * (1 - alpha)));
 
-test('Codex 4: the player Live words use a media live colour that is >= 4.5:1 on the player scrim in both appearances', () => {
+test('Codex 4: the player Live words use a media live colour that is >= 4.5:1 on the player card in both appearances', () => {
     const css = webSource('css/main.css');
     const root = css.slice(css.indexOf('\n:root {'), css.indexOf('\n}', css.indexOf('\n:root {')));
     const light = css.slice(css.indexOf('\n[data-theme="light"] {'), css.indexOf('\n}', css.indexOf('\n[data-theme="light"] {')));
     const text = (root.match(/--media-live-text: (#[0-9A-Fa-f]{6});/) || [])[1];
     assert.ok(text, 'a --media-live-text token');
     assert.doesNotMatch(light, /--media-live/, 'not changed by the light appearance: the player is dark in both');
-    assert.deepEqual(decl(body('main', '#btn-go-live.at-live'), 'color'), ['var(--media-live-text)']);
-    // the bottom of the scrim is rgba(0,0,0,0.8): worst case over a white frame, best over a black one
+    assert.deepEqual(decl(body('player', '.pl-live.at-live'), 'color'), ['var(--media-live-text)']);
+    // the card's plate over a white frame and over a black one
+    const plate = root.match(/--media-plate: rgba\((\d+), (\d+), (\d+), (0\.\d+)\);/).slice(1).map(Number);
+    assert.ok(plate[3] >= 0.8, 'at least 80 % opaque');
     for (const frame of [[255, 255, 255], [0, 0, 0]]) {
-        const scrim = over([0, 0, 0], 0.8, frame);
-        assert.ok(contrast(rgb(text), scrim) >= 4.5, `${text} on ${scrim}: ${contrast(rgb(text), scrim).toFixed(2)}`);
+        const under = over(plate.slice(0, 3), plate[3], frame);
+        assert.ok(contrast(rgb(text), under) >= 4.5, `${text} on ${under}: ${contrast(rgb(text), under).toFixed(2)}`);
+        assert.ok(contrast([255, 255, 255], under) >= 7, 'the card\'s white words');
     }
-    assert.ok(contrast(rgb('#A42E25'), over([0, 0, 0], 0.8, [255, 255, 255])) < 4.5, 'the old light colour failed');
 });
 
 test('Codex 3: Go to live words, accessible name and style come from one state; unknown latency is neutral', () => {
@@ -268,92 +242,6 @@ test('Codex 3: Go to live words, accessible name and style come from one state; 
     const html = read('index.html');
     const b = html.slice(html.indexOf('id="btn-go-live"'), html.indexOf('</button>', html.indexOf('id="btn-go-live"')));
     assert.match(b, /aria-label="Go to live"/, 'the first paint (no state yet) shows and says "Go to live"');
-});
-
-test('Codex 9: the playing glyph and aria-current follow the player, on one row: none while idle after Resume or stopped', () => {
-    const vm = require('node:vm');
-    const { browser, js } = require('./helpers/sportWeb');
-    const b = browser({ request: async () => ({}) });
-    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
-    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
-    cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
-    const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' }, nine = { sourceId: 1, stableId: 's9', id: '9', name: 'Nine', groupTitle: 'News' };
-    Object.assign(cl, { channels: [seven, nine], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }], renderedChannels: [],
-        categories: [], collapsedGroups: new Set(), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }],
-        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {} });
-    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
-    // the rows each redraw draws (the fake DOM does not parse markup into elements)
-    let drawn = [];
-    const rowsHtml = cl.groupChannelsHtml.bind(cl);
-    cl.groupChannelsHtml = (g) => { const h = rowsHtml(g); drawn.push(h); return h; };
-    const render = cl.render.bind(cl);
-    cl.render = () => { drawn = []; render(); };
-    const count = (re) => (drawn.join('').match(re) || []).length;
-    cl.render();
-    assert.equal(count(/data-channel-id="7"/g), 2, 'Seven is listed twice: Favourites and News');
-    // the Resume offer: the remembered channel is selected while the player is idle
-    cl.currentChannel = seven;
-    cl.render();
-    assert.equal(count(/aria-current/g), 0, 'idle after Resume: no aria-current');
-    assert.equal(count(/is-playing/g), 0, 'and no playing glyph');
-    // the player plays it: one row only, after a redraw too
-    cl.setPlaying(seven);
-    cl.render();
-    assert.equal(count(/aria-current="true"/g), 1, 'one current row, not one per listing');
-    assert.equal(count(/ is-playing"/g), 1);
-    // stopped
-    cl.setPlaying(null);
-    cl.render();
-    assert.equal(count(/aria-current|is-playing/g), 0, 'stopped: none');
-    // the player tells the list: play() and stop() call setPlaying
-    const player = webSource('js/components/VideoPlayer.js');
-    assert.match(player, /this\._playing = true;[\s\S]{0,200}this\._watchGeneration = this\._playGeneration;/, 'r4: armed at the source');
-    assert.match(player, /publishPlaying\(\) \{[\s\S]{0,200}channelList\?\.setPlaying\?\.\(this\.currentChannel\)/, 'published when the media plays');
-    assert.match(player, /this\._playing = false;\s*window\.app\?\.channelList\?\.setPlaying\?\.\(null\)/);
-});
-
-test('Codex 11: the flex name row is Live TV\'s channel buttons only; Providers\' .channel-name keeps its ellipsis', () => {
-    assert.deepEqual(decl(body('main', '.channel-name'), 'display'), [], 'the global rule is not a flex box');
-    assert.deepEqual(decl(body('main', '.channel-name'), 'text-overflow'), ['ellipsis']);
-    assert.deepEqual(decl(body('main', '.channel-info > .channel-name'), 'display'), ['flex']);
-    assert.ok(SHEETS.main.every(r => !r.selectors.some(s => /(^|\s)\.channel-item \.channel-name$/.test(s)) || !/display:\s*flex/.test(r.body)),
-        'not .channel-item either: Providers\' rows are .checkbox-label.channel-item');
-});
-
-test('Codex 9 (sign-off): the playing mark goes on a row that shows: Favourites collapsed, the provider group; expanded, reconciled', () => {
-    const vm = require('node:vm');
-    const { browser, js } = require('./helpers/sportWeb');
-    const b = browser({ request: async () => ({}) });
-    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
-    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
-    cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
-    const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
-    Object.assign(cl, { channels: [seven], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }], renderedChannels: [],
-        categories: [], collapsedGroups: new Set(['Favorites']), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }],
-        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {} });
-    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
-    const drawn = {};
-    const rowsHtml = cl.groupChannelsHtml.bind(cl);
-    cl.groupChannelsHtml = (g) => { const h = rowsHtml(g); drawn[g] = h; return h; };
-    cl.setPlaying(seven);
-    cl.render();
-    const group = (rid) => cl.renderedChannels.find(c => c._renderId === rid)._renderGroup;
-    assert.equal(group(cl.playingRenderId()), 'News', 'Favourites collapsed: the row in News, which shows');
-    assert.match(drawn.News, / is-playing"/);
-    assert.equal(drawn.Favorites, undefined, 'the collapsed group draws no rows');
-    // Favourites expanded by its header: the mark is reconciled on the rows on screen
-    let marked = 0; const mark = cl.markPlayingRow.bind(cl); cl.markPlayingRow = () => { marked++; mark(); };
-    const groupEl = b.document.createElement('div'), header = b.document.createElement('div');
-    header.className = 'group-header collapsed'; header.dataset = { group: 'Favorites' }; groupEl.appendChild(header);
-    cl.attachGroupListeners(groupEl);
-    header.listeners.click.forEach(fn => fn({}));
-    assert.ok(!cl.collapsedGroups.has('Favorites'));
-    assert.equal(marked, 1, 'expanding reconciles the mark');
-    assert.equal(group(cl.playingRenderId()), 'Favorites', 'both show: the first, with no group selected');
-    cl.currentRenderGroup = 'News';
-    assert.equal(group(cl.playingRenderId()), 'News', 'the selected group preferred');
 });
 
 test('Codex 3 (sign-off): Live needs an established live edge: hls.js startup (latency 0, no sync position) is unknown; a new stream resets it', () => {
@@ -390,56 +278,6 @@ test('Codex 3 (sign-off): Live needs an established live edge: hls.js startup (l
     assert.match(webSource('js/components/VideoPlayer.js'), /this\.currentStreamUrl = streamUrl;\s*this\.resetLiveEdge\(\);/, 'play() resets it as it starts');
 });
 
-test('Codex 4 (sign-off): the Go to live words sit on a solid dark backing (and hover), >= 4.5:1 whatever the frame', () => {
-    const css = webSource('css/main.css');
-    const root = css.slice(css.indexOf('\n:root {'), css.indexOf('\n}', css.indexOf('\n:root {')));
-    const tok = (n) => (root.match(new RegExp(`--${n}: (#[0-9A-Fa-f]{6});`)) || [])[1];
-    assert.deepEqual(decl(body('main', '#btn-go-live'), 'background'), ['var(--media-control-backing)']);
-    assert.deepEqual(decl(body('main', '#btn-go-live:hover'), 'background'), ['var(--media-control-backing-hover)']);
-    for (const back of ['media-control-backing', 'media-control-backing-hover']) {
-        assert.ok(tok(back), `${back} is a solid colour: no frame shows through`);
-        for (const text of ['media-live-text', 'media-text']) {
-            const c = contrast(rgb(tok(text)), rgb(tok(back)));
-            assert.ok(c >= 4.5, `${text} on ${back}: ${c.toFixed(2)}`);
-        }
-    }
-});
-
-test('Codex r2: the playing mark follows the stable identity when a refresh gives the position ids to other channels', () => {
-    const vm = require('node:vm');
-    const { browser, js } = require('./helpers/sportWeb');
-    const b = browser({ request: async () => ({}) });
-    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
-    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
-    cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
-    Object.assign(cl, { favoriteKeys: new Set(), favoriteRows: [], renderedChannels: [], categories: [], collapsedGroups: new Set(),
-        _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }], searchInput: { value: '' }, observer: { observe() {} },
-        logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {} });
-    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
-    let drawn = '';
-    const rowsHtml = cl.groupChannelsHtml.bind(cl);
-    cl.groupChannelsHtml = (g) => { const h = rowsHtml(g); drawn += h; return h; };
-    const playingRow = () => { const at = drawn.indexOf(' is-playing"'); return at < 0 ? null : (drawn.slice(at).match(/data-channel-id="([^"]+)"/) || [])[1]; };
-    cl.channels = [{ sourceId: 1, stableId: 's7', id: 'pos_1', name: 'Seven', groupTitle: 'News' }, { sourceId: 1, stableId: 's9', id: 'pos_2', name: 'Nine', groupTitle: 'News' }];
-    cl.setPlaying(cl.channels[0]);
-    drawn = ''; cl.render();
-    assert.equal(playingRow(), 'pos_1');
-    // a playlist refresh while Seven plays: the positions are given out again
-    cl.channels = [{ sourceId: 1, stableId: 's9', id: 'pos_1', name: 'Nine', groupTitle: 'News' }, { sourceId: 1, stableId: 's7', id: 'pos_2', name: 'Seven', groupTitle: 'News' }];
-    drawn = ''; cl.render();
-    assert.equal(playingRow(), 'pos_2', 'still Seven, now at pos_2, not Nine at pos_1');
-    // no stable identity: the bare id
-    cl.setPlaying({ sourceId: 1, id: 'pos_1' });
-    drawn = ''; cl.render();
-    assert.equal(playingRow(), 'pos_1');
-});
-
-test('Codex r2: the collapsed desktop sidebar hides the Channels / Live games switch too (its pills are not tabbable)', () => {
-    const hidden = SHEETS.main.filter(r => r.selectors.includes('.channel-sidebar.collapsed #channel-mode-switch'));
-    assert.ok(hidden.length && hidden.every(r => /visibility:\s*hidden/.test(r.body)));
-});
-
 /** Codex r6: the shared favourite store in a test browser, holding these rows as the server's answer. */
 function seedFavourites(b, rows) {
     const vm = require('node:vm');
@@ -447,47 +285,6 @@ function seedFavourites(b, rows) {
     vm.runInContext(js('favouriteStore.js'), b.context);
     vm.runInContext('FavouriteStore', b.context).shared().applySnapshot(rows);
 }
-
-test('Codex r3: unfavouriting (and the rollback) while playing keeps the render index in step; the mark is on a row on screen', async () => {
-    const vm = require('node:vm');
-    const { browser, js } = require('./helpers/sportWeb');
-    const b = browser({ request: async () => ({}) });
-    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
-    seedFavourites(b, [{ sourceId: 1, stableId: 's7', id: '7' }]); // Codex r6: the shared favourites
-    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
-    cl.container = b.document.createElement('div'); b.document.body.appendChild(cl.container);
-    const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
-    Object.assign(cl, { channels: [seven], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }], renderedChannels: [],
-        categories: [], collapsedGroups: new Set(), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }],
-        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {}, setFavoriteButtons() {} });
-    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
-    cl.setPlaying(seven);
-    cl.render();
-    const rid = (group) => (cl.renderedChannels.find(c => c._renderGroup === group) || {})._renderId;
-    assert.ok(rid('Favorites') && rid('News'));
-    // the rows on screen: the fake DOM cannot parse the list, so the two rows are put in by hand
-    const rowEl = (r) => { const el = b.document.createElement('div'); el.className = 'channel-item'; el.setAttribute('data-render-id', r); el.dataset = { renderId: r };
-        const info = b.document.createElement('div'); info.className = 'channel-info'; el.appendChild(info); cl.container.appendChild(el); return el; };
-    const favEl = rowEl(rid('Favorites')), newsEl = rowEl(rid('News'));
-    cl.markPlayingRow();
-    assert.ok(favEl.classList.contains('is-playing'), 'Favourites first');
-    // unfavourite: the Favourites row goes from the screen and from the index; the mark moves to News
-    let fail = false;
-    b.context.API.favorites = { remove: async () => { if (fail) throw new Error('offline'); }, add: async () => { if (fail) throw new Error('offline'); } };
-    cl.findChannel = () => seven;
-    const updates = cl.updateFavoritesGroup.bind(cl);
-    cl.updateFavoritesGroup = (ch, added) => { if (!added) favEl.remove(); updates(ch, added); };
-    await cl.toggleFavorite(1, '7');
-    assert.equal(rid('Favorites'), undefined, 'the index has no Favourites row for it');
-    assert.ok(newsEl.classList.contains('is-playing'), 'the mark is on the News row on screen');
-    // add it back, the server refuses, and it is taken out again (the rollback): the index follows each step
-    fail = true;
-    await cl.toggleFavorite(1, '7');
-    assert.equal(rid('Favorites'), undefined, 'rolled back: no Favourites row');
-    assert.ok(newsEl.classList.contains('is-playing'));
-    assert.equal(cl.playingRenderId(), rid('News'));
-});
 
 function playerHarness(app) {
     const vm = require('node:vm');
@@ -527,69 +324,11 @@ test('Codex r4: Watching is published when the media plays (this play only), not
     player.userStop();
     assert.deepEqual(calls.slice(1), [['stop'], ['ended']]);
     const src = webSource('js/components/VideoPlayer.js');
-    assert.match(src, /btnStop\?\.addEventListener\('click', \(e\) => \{\s*e\.stopPropagation\(\);\s*this\.userStop\(\);/);
+    assert.match(src, /close\(\) \{\s*this\.userStop\(\);\s*window\.app\?\.leavePlayer/, 'Close');
     assert.match(src, /stop\?\.addEventListener\('click', \(\) => this\.userStop\(\)\);/);
 });
 
-test('Codex r4: PageUp / PageDown (and track keys) step channels while a games session shows its Channels view', () => {
-    const vm = require('node:vm');
-    const { browser, js } = require('./helpers/sportWeb');
-    const b = browser({ request: async () => ({}) });
-    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
-    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
-    const seven = { id: '7', sourceId: 1 }, nine = { id: '9', sourceId: 1 };
-    const did = [];
-    Object.assign(cl, { games: { view: 'channels' }, channels: [seven, nine], stepGame: (d) => did.push(['game', d]),
-        selectChannel: (ds) => did.push(['channel', ds.channelId]) });
-    const { player } = playerHarness({ currentPage: 'live', channelList: cl });
-    Object.assign(player, { currentChannel: seven, video: {}, settings: {} });
-    const key = (k) => player.handleKeyboard({ key: k, preventDefault() {}, target: null });
-    key('PageDown'); key('PageUp');
-    assert.deepEqual(did, [['channel', '9'], ['channel', '9']], 'the channel list, not the games');
-    cl.games.view = 'games';
-    key('PageDown');
-    assert.deepEqual(did.pop(), ['game', 1], 'the games view: the games');
-});
-
-test('Codex r4: overlapping favourite changes: a stale failure does not roll back a newer change, and a re-add keeps the render id', async () => {
-    const vm = require('node:vm');
-    const { browser, js } = require('./helpers/sportWeb');
-    const b = browser({ request: async () => ({}) });
-    vm.runInContext('var Icons = new Proxy({}, { get: () => "" })', b.context);
-    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
-    seedFavourites(b, [{ sourceId: 1, stableId: 's7', id: '7' }]); // Codex r6: the shared favourites
-    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
-    cl.container = b.document.createElement('div');
-    const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
-    Object.assign(cl, { channels: [seven], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }], renderedChannels: [],
-        categories: [], collapsedGroups: new Set(), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }],
-        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {}, setFavoriteButtons() {} });
-    cl.favKey = (c) => `${c.sourceId}:${c.stableId || c.id}`;
-    cl.render();
-    const favRid = () => (cl.renderedChannels.find(c => c._renderGroup === 'Favorites') || {})._renderId;
-    // remove (its answer slow, then failing), then add (succeeds) before that answer
-    let failRemove;
-    b.context.API.favorites = { remove: () => new Promise((_, no) => { failRemove = () => no(new Error('offline')); }), add: async () => {} };
-    const removing = cl.toggleFavorite(1, '7');
-    assert.equal(favRid(), undefined, 'removed at once');
-    const adding = cl.toggleFavorite(1, '7'); // Codex r5: queued behind the remove (one write at a time)
-    const added = favRid();
-    assert.ok(added, 'added back');
-    failRemove(); await removing; await adding;
-    assert.ok(cl.favoriteKeys.has('1:s7'), 'the stale failure does not undo the newer add');
-    assert.equal(favRid(), added, 'and the row keeps its render id');
-    assert.equal(cl.renderedChannels.filter(c => c._renderGroup === 'Favorites').length, 1, 'one Favourites row');
-    // an add applied to a row already listed (the group drawn, its row on screen) keeps its render id
-    const appended = [];
-    cl.listContainer = { querySelector: () => ({ nextElementSibling: { querySelector: () => ({}), appendChild: (el) => appended.push(el) },
-        querySelector: () => null, classList: { remove() {} }, style: {} }), querySelectorAll: () => [] };
-    cl.updateFavoritesGroup(seven, true);
-    assert.equal(appended.length, 0, 'no second row');
-    assert.equal(favRid(), added);
-    assert.equal(cl.renderedChannels.filter(c => c._renderGroup === 'Favorites').length, 1);
-});
-
-function favList({ library = null } = {}) {
+function favList() {
     const vm = require('node:vm');
     const { browser, js } = require('./helpers/sportWeb');
     const b = browser({ request: async () => ({}) });
@@ -600,10 +339,8 @@ function favList({ library = null } = {}) {
     const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
     cl.container = b.document.createElement('div');
     const seven = { sourceId: 1, stableId: 's7', id: '7', name: 'Seven', groupTitle: 'News' };
-    Object.assign(cl, { channels: [seven], libraryChannels: library || [seven], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }],
-        renderedChannels: [], categories: [], collapsedGroups: new Set(), _userExpandedGroups: new Set(['News']), _hasCollapsedState: true, sources: [{ id: 1 }, { id: 2 }],
-        searchInput: { value: '' }, observer: { observe() {} }, logoUrl: () => '', getProgramInfo: () => '', saveCollapsedState() {}, setFavoriteButtons() {} });
-    cl.render();
+    Object.assign(cl, { channels: [seven], favoriteKeys: new Set(['1:s7']), favoriteRows: [{ sourceId: 1, stableId: 's7', id: '7' }],
+        categories: [], sources: [{ id: 1 }, { id: 2 }] });
     const calls = [], pending = [];
     const call = (op) => (s, id) => new Promise((ok, no) => { calls.push([op, `${s}:${id}`]); pending.push({ ok, no }); });
     b.context.API.favorites = { add: call('add'), remove: call('remove') };
@@ -637,10 +374,10 @@ test('Codex r5: favourite writes are one at a time per channel, Live TV and the 
     assert.equal(guide.favorites.has('1:s7'), false);
 });
 
-test('Codex r5: the player heart works for a game channel outside the source filter; the Favourites group stays the filter\'s', async () => {
+test('Codex r5: the player heart works for a game channel', async () => {
     const outside = { sourceId: 2, stableId: 'x5', id: '5', name: 'Five Sport', groupTitle: 'Sport' };
     const { b, cl, seven, calls, settle } = favList();
-    cl.libraryChannels = [seven, outside];
+    cl.channels = [seven, outside];
     b.context.app.channelList = cl;
     const { player } = playerHarness({ currentPage: 'live', channelList: cl });
     player.currentChannel = { ...outside };
@@ -652,7 +389,6 @@ test('Codex r5: the player heart works for a game channel outside the source fil
     await settle(); await heart;
     assert.equal(cl.isFavorite(2, '5', player.currentChannel), true, 'and reads it back');
     assert.ok(cl.favoriteKeys.has('2:x5'));
-    assert.equal(cl.renderedChannels.filter(c => c._renderGroup === 'Favorites').map(c => c.id).join(), '7', 'no row outside the filter');
 });
 
 test('Codex r5: Try again asks for the failed game again (pending), Watching only once it plays', () => {
@@ -699,15 +435,3 @@ test('Codex r8: Try again asks resolve for the saved channel with its stableId (
     assert.equal(played[0].stableId, 's7', 'the identity goes with it (resolvePlayback sends it)');
 });
 
-test('Codex r8: the Favourites group matches a row with an identity only by it (a stale snapshot against a reordered lineup)', () => {
-    const vm = require('node:vm');
-    const { browser, js } = require('./helpers/sportWeb');
-    const b = browser({ request: async () => ({}) });
-    vm.runInContext(webSource('js/components/ChannelList.js'), b.context);
-    const cl = Object.create(vm.runInContext('ChannelList', b.context).prototype);
-    // the favourites snapshot says A at pos_1; the lineup now has B at pos_1 and A at pos_2; L (no identity) at pos_5
-    cl.channels = [{ sourceId: 1, stableId: 'sB', id: 'pos_1', name: 'B', number: 1 }, { sourceId: 1, stableId: 'sA', id: 'pos_2', name: 'A', number: 2 },
-        { sourceId: 1, id: 'pos_5', name: 'L', number: 5 }];
-    cl.favoriteRows = [{ sourceId: 1, stableId: 'sA', id: 'pos_1' }, { sourceId: 1, stableId: null, id: 'pos_5' }, { sourceId: 1, stableId: 'sGone', id: 'pos_2' }];
-    assert.equal(cl.getFavoriteChannels().map(c => c.name).join(), 'A,L', 'A by identity (not B at its old position), L by position, a gone identity nowhere');
-});

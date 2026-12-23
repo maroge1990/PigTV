@@ -19,12 +19,11 @@ const ROWS = [
 
     // public/css/main.css
     { file: 'css/main.css', text: 'epg-channel-info {', why: '0017: guide cell + transcode + uncategorized: whole-cell cursor' },
-    { file: 'css/main.css', text: 'btn-go-live', why: '0019: category order preserved client-side: live button styles' },
+    { file: 'css/player.css', text: '.pl-live.at-live', why: '0019: category order preserved client-side: live button styles' },
     { file: 'css/main.css', text: 'EF7AAE', why: '0021: PigTV rebrand + recording fix: accent retuned (the 3 Oct brand refresh)' },
     { file: 'css/main.css', text: 'pig-canvas: var(--color-bg-primary)', why: '0021: PigTV rebrand + recording fix: --pig-* aliases bridge the vendored CSS' },
     { file: 'css/main.css', bre: 'data-theme=.light', why: '0022: HE-AAC, categories, themes, compression: light tokens' },
     { file: 'css/main.css', text: 'skip-ad-btn', why: '0032: ad detection: skip button styles' },
-    { file: 'css/main.css', bre: '.transcode-status.error', why: '0065: Web player media-error reporting: the error badge has a style' },
     { file: 'css/main.css', bre: '.movie-card', absent: true, why: '0122: the fork\'s leftovers removed (W2.1): no movie/series CSS' },
 
     // public/index.html
@@ -101,10 +100,9 @@ const ROWS = [
     // public/js/components/ChannelList.js
     { file: 'js/components/ChannelList.js', bre: 'categoryNames.get(`${row.sourceId}:${row.category}`) || row.category', why: '0017: guide cell + transcode + uncategorized: group name fallback (0121: from /api/library/categories, else the category id)' },
     { file: 'js/components/ChannelList.js', bre: 'a.localeCompare(b)', absent: true, why: '0019: category order preserved client-side: ChannelList group sort removed' },
-    { file: 'js/components/ChannelList.js', text: 'Choose what to show under Settings', why: '0022: HE-AAC, categories, themes, compression: empty state wording (0121: points at Manage Content when a source exists)' },
-    { file: 'js/components/ChannelList.js', bre: 'API.library.allChannels()', why: '0121: the web reads /api/library (W2.1): the live sidebar pages /api/library/channels' },
+    { file: 'js/components/ChannelList.js', bre: 'API.library.allChannels()', why: '0121: the web reads /api/library (W2.1): the channels page /api/library/channels' },
     { file: 'js/components/ChannelList.js', bre: 'API.library.favourites()', why: '0121: the web reads /api/library (W2.1): and reads /api/library/favourites' },
-    { file: 'js/components/ChannelList.js', bre: 'window.app.player.play(channel, null)', why: '0121: the web reads /api/library (W2.1): and plays by channel identity, never a stream URL' },
+    { file: 'js/components/ChannelList.js', text: 'window.app?.player?.play(channel, null)', why: '0121: the web reads /api/library (W2.1): and plays by channel identity, never a stream URL' },
     { file: 'js/components/ChannelList.js', bre: '/proxy/xtream\\|/proxy/epg\\|API\\.proxy', absent: true, why: '0121: the web reads /api/library (W2.1): public/js/components/ChannelList.js no longer calls the Xtream-emulation or whole-EPG routes' },
 
     // public/js/components/EpgGuide.js

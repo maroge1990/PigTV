@@ -24,6 +24,8 @@ function load(files, globals = {}) {
 
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const tick = () => new Promise(setImmediate);
+/** The player as its page asks it. */
+const PLAYER = () => ({ setAway() {}, updateTabTitle() {}, closeList() {}, floating: () => false, userStop() {}, fetchEpgData: async () => {} });
 
 test('F1: an older guide response arriving last does not replace the newer window', async () => {
     const c = load(['components/EpgGuide.js']);
@@ -132,16 +134,16 @@ test('F3: Back/Forward (popstate) changes page without writing history; clicks p
     });
     loadUi(c);
     const app = vm.runInContext('Object.create(App.prototype)', c);
-    Object.assign(app, { currentPage: 'live', currentUser: { role: 'admin' }, pages: { live: {}, guide: {}, settings: {} } });
+    Object.assign(app, { currentPage: 'sports', currentUser: { role: 'admin' }, pages: { live: {}, sports: {}, guide: {}, settings: {} } });
 
     app.navigateTo('guide');
     app.navigateTo('settings');
     app.navigateTo('guide', 'none'); // Back
-    app.navigateTo('live', 'none');  // Back
+    app.navigateTo('sports', 'none');  // Back
     app.navigateTo('guide', 'none'); // Forward
-    app.navigateTo('live', 'replace');
-    assert.deepEqual(calls, [['push', 'guide'], ['push', 'settings'], ['replace', 'live']]);
-    assert.equal(app.currentPage, 'live');
+    app.navigateTo('sports', 'replace');
+    assert.deepEqual(calls, [['push', 'guide'], ['push', 'settings'], ['replace', 'sports']]);
+    assert.equal(app.currentPage, 'sports');
 
     // Settings is everyone's; an old #status entry in the history is its Status page.
     calls.length = 0;
@@ -151,8 +153,27 @@ test('F3: Back/Forward (popstate) changes page without writing history; clicks p
     assert.deepEqual(calls, []);
 });
 
+test('leaving the player goes back to the page it was opened over; opened by address or a reload, to Sport', () => {
+    const calls = [];
+    const c = load(['app.js'], { history: { pushState: () => calls.push('push'), replaceState: (s) => calls.push(`replace ${s.page}`), back: () => calls.push('back') } });
+    loadUi(c);
+    const app = vm.runInContext('Object.create(App.prototype)', c);
+    Object.assign(app, { currentPage: 'guide', currentUser: { role: 'viewer' }, pages: { live: {}, sports: {}, guide: {}, settings: {} } });
+    app.navigateTo('live');
+    app.leavePlayer();
+    assert.deepEqual(calls, ['push', 'back']);
+    app.navigateTo('guide', 'none'); // what Back then does
+    app.leavePlayer();
+    assert.deepEqual(calls, ['push', 'back'], 'not on the player: nothing to leave');
+    app.player = { _playing: true };
+    app.navigateTo('live', 'replace');
+    app.leavePlayer();
+    assert.deepEqual(calls.slice(2), ['replace live', 'replace sports']);
+    assert.equal(app.currentPage, 'sports');
+});
+
 // F4: the main viewing actions are reachable and usable from the keyboard.
-test('F4: live rows, group headers, guide names and programmes are keyboard buttons', () => {
+test('F4: programmes are keyboard buttons, and a row of the player\'s Channels is a button', () => {
     const c = load(['components/ChannelList.js', 'components/EpgGuide.js'], {
         Icons: { favorite: '*', favoriteOutline: 'o', chevronDown: 'v' }
     });
@@ -161,11 +182,8 @@ test('F4: live rows, group headers, guide names and programmes are keyboard butt
 
     const list = Object.create(c.window.ChannelList.prototype);
     Object.assign(list, { favoriteKeys: new Set(['1:s1']), getProgramInfo: () => '' });
-    const item = list.channelItemHtml({ id: 'pos_1', sourceId: 1, stableId: 's1', name: 'One', number: 1 });
-    assert.ok(isButton(tag(item, 'channel-info')), 'the row plays from the keyboard');
-    assert.match(tag(item, 'channel-info'), /aria-label="Play One"/);
-    assert.match(item, /class="favorite-btn active"[^>]*aria-pressed="true"/s, 'favourite state is announced');
-    assert.ok(!/<div class="channel-item[^>]*role="button"/s.test(item), 'no button wrapped around the favourite button');
+    const item = list.channelRowHtml({ id: 'pos_1', sourceId: 1, stableId: 's1', name: 'One', number: 1 }, 0);
+    assert.match(item, /^<button type="button" class="pl-row fol"[^>]* aria-label="Watch One, favourite">/, 'one button, its favourite state said');
 
     const guide = Object.create(c.window.EpgGuide.prototype);
     Object.assign(guide, { pixelsPerMinute: 2 });
@@ -224,15 +242,15 @@ test('F7: an unchanged guide is not downloaded again; a changed one is, and the 
     assert.deepEqual(calls, ['version', 'guide', 'render']);
 });
 
-test('Opening the Guide or Live TV asks at once whether the guide changed, however recent the last check', async () => {
+test('Opening the Guide or the player asks at once whether the guide changed, however recent the last check', async () => {
     const { epg, calls, server, c } = guideWithServer();
     vm.runInContext(js('pages/Guide.js') + '\n' + js('pages/LivePage.js'), c);
     let schedules = 0;
     Object.assign(epg, { setNowIndicatorActive() {}, startBackgroundRefresh() {}, loadSchedules: async () => { schedules++; return false; } });
     await epg.refreshIfChanged({ force: true });
     epg.loaded = true;
-    const channelList = { channels: [1], setEpgRefreshActive() {}, clearProgramInfoCache() {} };
-    const app = { epgGuide: epg, channelList };
+    const channelList = { channels: [1], setEpgRefreshActive() {}, updateVisibleEpgInfo() {} };
+    const app = { epgGuide: epg, channelList, player: PLAYER() };
     for (const [page, name, version] of [['guide', 'GuidePage', 'v2'], ['live', 'LivePage', 'v3']]) {
         calls.length = 0;
         c.window.app.currentPage = page;
@@ -282,7 +300,7 @@ test('a guide load begun before a provider was disabled is not taken for the new
     assert.deepEqual([...epg.rows.map(r => r.id)], ['v4']);
 });
 
-test('Live TV, left while it loads, overtakes the Guide\'s first load: the Guide still draws, or says it failed', async () => {
+test('The player, left while the guide loads, overtakes the Guide\'s first load: the Guide still draws, or says it failed', async () => {
     for (const works of [true, false]) {
         const { epg, calls, server, c } = guideWithServer({ page: 'live' });
         vm.runInContext(js('pages/Guide.js') + '\n' + js('pages/LivePage.js'), c);
@@ -292,19 +310,18 @@ test('Live TV, left while it loads, overtakes the Guide\'s first load: the Guide
         Object.assign(epg, { setNowIndicatorActive() {}, startBackgroundRefresh() {}, loadSchedules: async () => false });
         const settled = () => new Promise(resolve => setImmediate(resolve));
         let channelsIn;
-        const app = { epgGuide: epg, channelList: { channels: [], setEpgRefreshActive() {}, clearProgramInfoCache() {},
+        const app = { epgGuide: epg, player: PLAYER(), channelList: { channels: [], setEpgRefreshActive() {}, updateVisibleEpgInfo() {},
             loadSources: async () => {}, loadChannels: () => new Promise(resolve => { channelsIn = resolve; }) } };
         const livePage = new c.window.LivePage(app);
-        livePage.updateProgramInfo = () => {};
-        const live = livePage.show();                    // Live TV loads its channels...
+        const live = livePage.show();                    // the player reads the channels...
         await settled();
         c.window.app.currentPage = 'guide';              // ...the Guide is opened and starts its first load...
         const guide = new c.window.GuidePage(app).show();
         await settled();
-        server.version = 'v2';                           // ...the guide changes, and Live TV's channels arrive
+        server.version = 'v2';                           // ...the guide changes, and the player's channels arrive
         channelsIn();
         await settled();
-        assert.equal(answers.length, 2, 'Live TV asks for the new guide');
+        assert.equal(answers.length, 2, 'the player asks for the new guide');
         answers[0].resolve({ channels: [], nextCursor: null });
         await guide;
         assert.ok(!calls.includes('render'));
@@ -373,23 +390,17 @@ test('F7: nothing runs while another page is showing or the browser tab is hidde
     }
 });
 
-test('F7: start-up does not download the whole guide; Live TV and the Guide load it when shown', () => {
+test('F7: start-up does not download the whole guide; the player and the Guide load it when shown', () => {
     const app = js('app.js'), live = js('pages/LivePage.js');
     const init = app.slice(app.indexOf('async init()'), app.indexOf('navigateTo(initialPage'));
     assert.ok(!/epgGuide\.(loadEpg|fetchEpgData|ensureLoaded)\(/.test(init), 'no guide download in App.init');
-    assert.match(live.slice(live.indexOf('async show()')), /epgGuide\.ensureLoaded\(\)/);
+    assert.match(live.slice(live.indexOf('async show()')), /guide\.ensureLoaded\(\)/);
     const guide = webSource('js/components/EpgGuide.js');
     assert.equal((guide.match(/setInterval\(\(\) => this\.updateNowIndicator\(\)/g) || []).length, 1, 'one minute timer');
 });
 
 // F8: one meaning for a favourite on every client: the accent, never the error red; Australian-English copy.
-test('F8: an active favourite uses the accent text colour, and the visible copy says favourites and programme', () => {
-    const css = webSource('css/main.css');
-    const colours = [...css.matchAll(/([^{}]*\.favorite-btn(?::hover|\.active)[^{}]*)\{([^}]*)\}/g)]
-        .map(m => (m[2].match(/(?:^|;|\s)color:\s*([^;]+);/) || [])[1]).filter(Boolean);
-    assert.ok(colours.length >= 1);
-    for (const c of colours) assert.equal(c.trim(), 'var(--color-accent-text)');
-
+test('F8: the visible copy says favourites and programme', () => {
     const shown = ['components/EpgGuide.js', 'components/ChannelList.js', 'pages/RecordingsPage.js']
         .map(js).join('\n');
     for (const us of ["'Add to Favorites'", "'Remove from Favorites'", 'Favorite Channels', 'Loading favorites', '>Favorites</option>', "'Program Details'", 'Click a program '])
