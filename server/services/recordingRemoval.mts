@@ -65,8 +65,8 @@ async function cancelScheduled(id: number, { cancelOnly = false, notStarted = fa
     if (expect && !isExpected(schedule, expect)) throw refuse('That recording has moved to another channel or time.', 'moved', schedule.status);
     if (notStarted && schedule.status === 'recording') throw refuse('That recording has already started.', 'started', schedule.status);
     const marked = ['scheduled', 'waiting', 'recording'].includes(schedule.status) && scheduledDb.setCancelling(id, true);
-    if (marked && byViewer) scheduledDb.setViewerNo(id, true);
     try {
+        if (marked && byViewer) scheduledDb.setViewerNo(id, true);
         return await cancelMarked(id, schedule);
     } finally {
         if (marked) scheduledDb.setCancelling(id, false);
