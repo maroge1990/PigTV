@@ -73,7 +73,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `scheduleHistory` | 0156 | `recordings/scheduled?include=recent` adds missed/failed of the last 7 days | Asks `include=recent` |
 | `providerReminders` | 0168 | `GET /api/providers/reminders` (C-K) | Daily reminder popup |
 | `providers` | 0174 | Resolve carries `provider` (C-J) | Shown in Stream info |
-| `warming` | R12 (0198) | `POST /api/playback/warm`; `warmingEnabled` beside `features` says whether it is on: always false since D-92 | Warms the likely next channel when both are true |
+| `warming` | R12 (0198) | `POST /api/playback/warm` exists. Nothing is started ahead since D-96: it always answers 204, and `warmingEnabled` beside `features` is always false | Asks only when both are true, so never |
 | `recordingPositions` | 0207 | `GET/PUT /api/recordings/:id/position`; recording rows carry `position_sec`, `watched` | Per-login resume |
 | `recordingWatchedFlag` | 1046 | `PUT /api/recordings/:id/position` with `{ watched: bool }` alone (no `position_sec`) sets only this login's flag, keeping its stored position (0 when none), and answers the row, whichever boolean (shipped Apple 1.6.1 sends `{ watched: false }` alone and relies on it) | Watched / Unwatched (1.5.0); from Apple 1.6.2 Unwatched sends `{ position_sec: 0, watched: false }`, so Resume starts again from the beginning |
 | `recordingMoveStableId` | 1083 | `POST /api/recordings/scheduled/:id/move` takes an optional `stableId` (resolved to the channel's current position inside the move; 409 when it is no longer listed), refuses an airing already over (409), and a move onto where the schedule already is writes nothing (200, the row) | Apple 1.6.2: Record on another channel or quality moves the schedule only when listed; without it the Record pop-up says "Already set to record on X" as before |
@@ -189,7 +189,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   Status uses relay reason `reconnected`. From 0904 a planned renewal that cannot land (no playlist from its new leg, or its feed
   not settled by the deadline) no longer ends the play: the relay recovers as from a stall (the client sees the usual
   `EXT-X-DISCONTINUITY` join), renewal is blocked for the rest of that play, and the relay's reason reads
-  `renewal-failed`. Since 0924 the setting is on by default (D-81). Recordings, probes, warm/standby readers, sessions without a relay, the 0191
+  `renewal-failed`. Since 0924 the setting is on by default (D-81). Recordings, probes, standby readers, sessions without a relay, the 0191
   direct-read guard, ffmpeg flags and Apple 30 s live hold are unchanged. A promoted standby becomes a viewer. This has
   synthetic/local tests and the fake provider only; on by default from 0924 by Mark's choice (D-81).
 - **0307** prepares a container upgrade to a pinned FFmpeg/ffprobe **9.0.2** pair, matching Linux CI's release/feature
@@ -225,6 +225,8 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - `recordings/scheduled` rows: `program_end` can **move later** after scheduling (0214, R4: it follows the guide after a
   sync, never earlier than first scheduled, at most +3 h); a client re-reads it rather than caching it. The additive
   `program_end_original` is the end it was made with (null until it moves).
+  A schedule booked by hand can also move as a whole after a sync, `program_start` too, earlier or later (D-97; a rule's: C-M): match it
+  by its id, and to a programme by the times it has now.
 - Additive and safe: `/api/version` and `/api/info` fields; `waiting` rows; `finite`/`durationSec`/`videoRange`/`fps` in
   resolve `info`; unknown `/api/*` answers `404 {"error":"No such API endpoint"}`.
 
@@ -522,9 +524,11 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - **Who wins a clash (0410, additive; #12, D-42).** The recording scheduled first wins and keeps the connection: a
   recording already running first (a choice never stops one), then a schedule someone chose, then the earliest made.
   A row that loses carries `beatenBy: [id]` (those that win, at most ten; for the recording limit, and since D-93 for providers too when no linked
-  backup has room, or a running recording holds the only ones it can use) and, once due, waits whole (never a part, even after the winner
+  backup has room, or a running recording holds the only ones it can use; and for a due row that waits so that one made first keeps the only
+  provider free for both: it starts by itself once another is free, the choice works for it too) and, once due, waits whole (never a part, even after the winner
   ends) with `error` "Clashes with “<title>”, which was scheduled first." (or "which is recording." / "which recorded
-  instead." / "which was chosen instead."); if its window passes it is `missed` with "Not recorded. " before that. `POST
+  instead." / "which was chosen instead."): `beatenBy` can so name one that has finished and is no longer listed. A client that offers the choice
+  names as at risk only those still `scheduled` or `waiting`, and says "Other recordings at the same time may start late or be missed.": the server doesn't name those. If its window passes it is `missed` with "Not recorded. " before that. `POST
   /api/recordings/scheduled/:id/choose` ("Record this one instead") made a schedule that has not started win its
   clashes from then on; retired in 1161, use `/choose/checked` (Checked choice), whose choice has the same effect. Cancelling the winner lets it record.
 - **Since 0440 (#217, additive): a sport recording ends with its event.** Every `recordings/scheduled` row (and the
@@ -627,6 +631,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   on <channel>."), nothing changed.
 - C-M since 0439 (#207): a keyword `sport` rule records the best channel whose own airing (C-I channel `start`/`end`)
   is still to start, on that airing's times (as `team` rules since 0417), not the event's merged bounds.
+  Since the release after 4.17.2 (additive) a `sport`, `team` or `game` rule also records an airing already on air, before its game begins and until it ends: the
+  schedule's `program_start` is then in the past as it is made, and it starts at once, as one a viewer makes on a programme on air.
 - **Since 0444 (#49): "Change recording".** `PUT /api/recordings/scheduled/:id` `{preBufferMin?, postBufferMin?}` (any
   signed-in user or paired device, as `DELETE`; whole minutes, 0-60 and 0-180 as a rule's, else 400; a field left out
   is unchanged) → 200 the row as `GET /recordings/scheduled` lists it (with its new `stopsAt`). Not started (`scheduled`,

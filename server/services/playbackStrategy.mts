@@ -289,7 +289,7 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     // provider's pool. Set here, not in sessionPlan, which plans the ffmpeg only.
     // R11: the connection lease the caller took when it admitted this start. It is checked just
     // before the session exists (it may have been reclaimed while the probe ran: a viewer
-    // arrived and took the connection a standby or warm start was holding) and bound to the
+    // arrived and took the connection a standby start was holding) and bound to the
     // session the moment it is registered. A start that fails before then never reaches the
     // bind; the caller releases the lease.
     const coordinator = lease ? streamCoordinator : null;

@@ -145,9 +145,9 @@ async function cardsFor(userId: string, now: number): Promise<Card[] | null> {
 }
 type Player = ReturnType<typeof transcodeSession.getAllSessions>[number];
 /** Those of these players that are this account's, by itself or by a paired device, and playing. */
-function playing<P extends Pick<Player, 'owner' | 'warm' | 'standby' | 'paused' | 'idleMs'>>(userId: string, players: P[]): P[] {
+function playing<P extends Pick<Player, 'owner' | 'standby' | 'paused' | 'idleMs'>>(userId: string, players: P[]): P[] {
     const mine = new Set([`user:${userId}`, ...dbNow().prepare<[string], { id: string }>('SELECT id FROM devices WHERE user_id = ?').all(userId).map(d => `device:${d.id}`)]);
-    return players.filter(s => s.owner && mine.has(s.owner) && !s.warm && !s.standby && !s.paused && s.idleMs < MIN);
+    return players.filter(s => s.owner && mine.has(s.owner) && !s.standby && !s.paused && s.idleMs < MIN);
 }
 /** The channels (stable ids) this account's devices are playing now. */
 const onScreen = (userId: string): Set<string> => new Set(playing(userId, transcodeSession.getAllSessions()).map(s => stableChannelId(s.url)).filter(id => typeof id === 'string'));

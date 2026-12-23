@@ -39,7 +39,7 @@ through the server (opaque handles, never a provider URL). The server alone talk
 share.
 
 Module boundaries (`test/module-boundaries.test.js`): the playback core (streamCoordinator, ingest, providerRouting,
-transcodeSession, channelWarming, playbackStrategy, feedLag) loads no Sport module, recording rule or router, and services
+transcodeSession, playbackStrategy, feedLag) loads no Sport module, recording rule or router, and services
 never require a router. Sport may reach the core through the recording engine, never in a cycle with it.
 
 ## Storage and background jobs
@@ -86,7 +86,7 @@ The full detail, and the lessons from each fault, are in [`architecture/playback
 - What it counts: transcode sessions, its own leases, the shared ingests (through `ingest.mts`'s functions) and the running
   recordings. Those come from **one source**, `recordingEngine.listActive`, registered with `setRecordingsSource` when the engine
   loads; no caller hands them in (C-2). If that read throws (a database error) the decision throws too, never counting none: the
-  play route fails the request, a relay leg, standby or warm start is not made on that attempt, and the recording tick retries.
+  play route fails the request, a relay leg or standby start is not made on that attempt, and the recording tick retries.
 - Idle sweep: live sessions after **5 min** (`PIGTV_LIVE_IDLE_TIMEOUT_SEC`), seekable ones after 30 min. That's deliberately not
   ~2 min: the 60 s rule already reclaims on demand.
 - **Takeover vs failure** (0094): a displaced client sees only a 404. `admitViewer` leaves an owner-only record (~15 min, in memory),

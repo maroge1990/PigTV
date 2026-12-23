@@ -114,7 +114,7 @@ test('FR-22: every subscription sees URL-free reconnect metadata, and new joins 
     await quiet(async () => {
         const viewer = await until(ingest.subscribe({ pool: 'r', url: `${base}/bursty`, purpose: 'viewer' }));
         const source = viewer.ingest;
-        const readers = [viewer, ...['recording', 'probe', 'warm', 'standby'].map(purpose => source.subscribe({ purpose }))];
+        const readers = [viewer, ...['recording', 'probe', 'standby'].map(purpose => source.subscribe({ purpose }))];
         const oldChunks = [...source.chunks];
         const events = readers.map(sub => { sub.resume(); return once(sub, 'reconnected', { signal: AbortSignal.timeout(2000) }); });
         source.dropRequest();

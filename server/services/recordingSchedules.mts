@@ -8,6 +8,7 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
+import { noteAiring } from './recordingGuideStart.mts';
 import { clashOutcome, shutOut, waitsNow } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
@@ -68,6 +69,18 @@ function listingOf(sourceId: number, itemId: string, stableId: string | null = n
         return rows.length ? { itemId: (at || rows[0])!.itemId, guideId } : null;
     }
     return at || (rows.length ? { itemId: rows[0]!.itemId, guideId: null } : null);
+}
+
+/**
+ * D-42: the place among clashes of a booking that replaces another (`old`): the old one's, but behind those only the new one
+ * clashes with, which nothing stood in the way of. A tie goes to the lower id: theirs. Accepted: when one of those was set later
+ * than one the old booking beat, the new one is behind that one too (a single place cannot be before it and after the other).
+ */
+function placeOf(old: ScheduledRow, made: WindowRow): number {
+    const to = recordingWindow(made), was = recordingWindow(old);
+    const meets = (a: { startsAt: number; stopsAt: number }, b: { startsAt: number; stopsAt: number }): boolean => a.startsAt < b.stopsAt && b.startsAt < a.stopsAt;
+    const newly = scheduledDb.listPending().filter(s => s.id !== old.id).filter(s => { const w = recordingWindow(s); return meets(w, to) && !meets(w, was); });
+    return Math.max(old.created_at, ...newly.map(s => s.created_at));
 }
 
 /** The slot a rule asks for is booked for another game (scheduleFromProgram). */
@@ -150,7 +163,7 @@ async function scheduleFromProgram({
             pre_buffer_min: pre!,
             post_buffer_min: post!,
             created_by: createdBy || null,
-            created_at: Date.now(),
+            created_at: replaced ? placeOf(replaced, { program_start: programStart, program_end: programEnd, pre_buffer_min: pre, post_buffer_min: post }) : Date.now(),
             // #409 (Codex fix check on 1118, high): a rule's pass: its rule_id and its schedule_rule_made entry with the insert itself, never
             // stamped afterwards (a later stamp could take a row it only found)
             rule_id: Number.isInteger(ruleId) ? ruleId : null
@@ -168,6 +181,7 @@ async function scheduleFromProgram({
         if (err instanceof SlotTaken) return { refused: true };
         throw err;
     }
+    if (!answer.refused && !answer.alreadyScheduled && answer.rule_id === null) noteAiring(getDb(), answer);
     if (replaced) saidUnbooked(replaced, ruleId, 'game moved to another channel');
     return answer;
 }
@@ -229,6 +243,20 @@ function chooseScheduled(id: number, { expectBeatenBy = null }: { expectBeatenBy
     return listScheduled().find(r => r.id === id) || null;
 }
 
+/** Due bookings that wait only so as not to cost one made first its provider (the engine's last look at each): the booking they wait for. */
+const sparing: Map<number, number> = new Map();
+/** Those of them that still do, by what their rows say now. */
+function sparedNow(rows: ScheduledRow[]): Map<number, number[]> {
+    const out: Map<number, number[]> = new Map();
+    for (const [id, winnerId] of sparing) {
+        const row = rows.find(r => r.id === id), winner = rows.find(r => r.id === winnerId);
+        if (row?.status === 'waiting' && winner && !row.clash_winner && row.error === clashReason(winner)) out.set(id, [winnerId]);
+        else if (!row || row.status !== 'waiting' || !winner) sparing.delete(id);
+    }
+    return out;
+}
+function waitsToSpare(id: number, winner: ScheduledRow): void { sparing.set(id, winner.id); }
+
 /**
  * The upcoming/in-progress list, same as ever, plus - only when asked - schedules
  * that ended up missed or failed whose programme ended within the last 7 days
@@ -239,11 +267,12 @@ function listScheduled({ includeRecent = false, settings = null }: { includeRece
     // R6 (additive): `image` in place of image_url, the only change to these rows.
     // #12 (C-M, additive): `conflictsWith` lists the schedules this one clashes with, when there are any.
     // #12 (D-42, additive): `beatenBy` lists those that win its clashes: this one waits for them (clashReason), or
-    // for the connection a running one holds (D-93, shutOut).
+    // for the connection a running one holds (D-93, shutOut), or one that needs the only provider free for it (sparing).
     const rows = scheduledDb.listUpcoming();
     const known = settings || db.settings.getSync();
-    const found = clashOutcome(rows, known).conflicts;
-    const beatenBy = new Map([...shutOut(rows.filter(r => !noChannel(r)), known), ...holds(rows, known)]);
+    const found = clashOutcome(rows, known).conflicts, spared = sparedNow(rows);
+    for (const [id, [winner]] of spared) if (!found.get(winner!)?.includes(id)) found.set(winner!, [...(found.get(winner!) ?? []), id]); // said on both
+    const beatenBy = new Map([...spared, ...shutOut(rows.filter(r => !noChannel(r)), known), ...holds(rows, known)]);
     const upcoming = rows.map((r): Clashing => found.has(r.id) || beatenBy.has(r.id)
         ? { ...r, conflictsWith: found.get(r.id) || beatenBy.get(r.id), ...(beatenBy.has(r.id) ? { beatenBy: beatenBy.get(r.id) } : {}) } : r)
         .map(withEndView(rows)).map(withImage) as Listed<Clashing & EndView>[];
@@ -348,6 +377,7 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
     })();
     if (result.error) return result;
     if (result.same) return { row: listScheduled().find(r => r.id === id) || withImage(result.same) };
+    noteAiring(getDb(), result.to!);
     forgetGone(id);
     coordinator.clearPrompt(id); // a viewer asked for the old channel's connection is asked no more
     choiceEpoch++; // a start under way re-checks (startStillWanted: the row no longer names its channel)
@@ -409,6 +439,8 @@ function clashReason(winner: ScheduledRow): string {
 }
 const CLASH_PREFIX = 'Clashes with ';
 let choiceEpoch = 0;
+/** The guide moved a booking (recordingGuideStart): nobody is asked for its old time, and a start under way looks again at who records. */
+function movedInGuide(id: number): void { coordinator.clearPrompt(id); choiceEpoch++; }
 
 /**
  * 0411 (0410 Codex round 1, high): the schedules each one waits for, by id: those that win its clash now (clashOutcome,
@@ -430,5 +462,5 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 export {
     unbook, saidUnbooked,
     wire, scheduleFromProgram, linkGame, chooseScheduled, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
-    clashReason, CLASH_PREFIX, choiceEpoch, holds, holderOf
+    clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, waitsToSpare, holds, holderOf
 };

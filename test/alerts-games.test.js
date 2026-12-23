@@ -519,10 +519,10 @@ test('a Sport page that takes too long is not waited for', async () => {
 });
 
 test('what is on screen: the account’s own players, not one that is paused, idle, or another’s', () => {
-    const one = { owner: `user:${mark.id}`, warm: false, standby: false, paused: false, idleMs: 1000 };
+    const one = { owner: `user:${mark.id}`, standby: false, paused: false, idleMs: 1000 };
     const on = more => alertGames.playing(String(mark.id), [{ ...one, ...more }]);
     assert.equal(on({}).length, 1);
-    for (const more of [{ paused: true }, { idleMs: 2 * MIN }, { warm: true }, { standby: true }, { owner: `user:${anna.id}` }, { owner: null }]) assert.equal(on(more).length, 0, JSON.stringify(more));
+    for (const more of [{ paused: true }, { idleMs: 2 * MIN }, { standby: true }, { owner: `user:${anna.id}` }, { owner: null }]) assert.equal(on(more).length, 0, JSON.stringify(more));
 });
 
 test('Remind me: two hundred games at most', async () => {

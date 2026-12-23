@@ -33,7 +33,6 @@ type RateLimiter = ReturnType<typeof createLimiter>;
 const requireToken = streamAuth;
 
 import * as coordinator from '../services/streamCoordinator.mts';
-import * as warming from '../services/channelWarming.mts';
 import * as transcodeSession from '../services/transcodeSession.mts';
 import * as streamRelay from '../services/streamRelay.mts';
 import * as sessionAccess from '../services/sessionAccess.mts';
@@ -55,40 +54,13 @@ router.post('/resolve', requireToken, async (req, res) => {
 });
 
 /**
- * POST /api/playback/warm
- *
- * Body: the same as resolve for a channel - { sourceId, channelId, capabilities, upscale?, audioEncode? }.
- *
- * A client that can guess the channel its viewer will play next asks for it to be started ahead,
- * so a following resolve finds the session already running (R12; services/channelWarming.mts).
- * Only ever on a provider connection nobody is using: nothing is reclaimed and nobody is asked.
- *
- *   204  nothing was warmed (the warmNextChannel setting is off, the
- *        owner is already watching that channel, no connection is free, or the start failed)
- *   200  { warm: true, ttlSec, refreshed }: a warm session for this channel exists and
- *        lives ttlSec more seconds (refreshed: it was already warm and its time was extended)
- *   400  no sourceId/channelId
+ * POST /api/playback/warm: nothing is started ahead any more (D-96), so it answers what it always did while that was
+ * off: 204, nothing warmed. It stays because the Apple builds from 196 on count on it (CLIENT-CONTRACT.md).
  */
-router.post('/warm', requireToken, async (req, res) => {
-    try {
-        const { sourceId, channelId, capabilities, upscale, audioEncode } = req.body || {};
-        if (sourceId === undefined || channelId === undefined) {
-            return res.status(400).json({ error: 'Provide sourceId and channelId' });
-        }
-        const settings = { ...(await db.settings.get()), ffmpegPath: req.app.locals.ffmpegPath || 'ffmpeg' };
-        if (!warming.enabled(settings)) return res.status(204).end();
-        const owner = coordinator.ownerKey(req.user);
-        const result = await warming.warm({
-            owner, sourceId, channelId, capabilities: capabilities || {}, upscale: upscale === true, audioEncode: audioEncode === true,
-            settings, ffprobePath: req.app.locals.ffprobePath
-        });
-        if (!result) return res.status(204).end();
-        res.json({ warm: true, ttlSec: result.ttlSec, refreshed: result.refreshed });
-    } catch (err: any) {
-        // A guess must never be the reason anything fails: say nothing was done.
-        console.warn('[Warm] request failed:', redact(err && err.message));
-        if (!res.headersSent) res.status(204).end();
-    }
+router.post('/warm', requireToken, (req, res) => {
+    const { sourceId, channelId } = req.body || {};
+    if (sourceId === undefined || channelId === undefined) return res.status(400).json({ error: 'Provide sourceId and channelId' });
+    res.status(204).end();
 });
 
 /**
@@ -153,7 +125,7 @@ router.post('/conflict/decline', requireToken, (req, res) => {
         // check): a viewer whose stream has ended has nothing to keep, so its late answer declines nothing (it could
         // otherwise decline a moved schedule's new prompt on another pool).
         const owner = coordinator.ownerKey(req.user);
-        const watching = coordinator.activeStreams().some(s => s.owner === owner && !s.warm);
+        const watching = coordinator.activeStreams().some(s => s.owner === owner);
         if (!watching) return res.json({ success: false });
         res.json({ success: coordinator.declinePrompt(scheduleId, coordinator.ownerProvider(owner)) });
     } catch (err: any) {

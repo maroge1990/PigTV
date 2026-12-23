@@ -162,3 +162,26 @@ for (const stamp of ['', `; INSERT INTO meta VALUES ('schema_build', NULL)`]) te
     fs.rmSync(backups);
     assert.equal(open().prepare('SELECT name FROM playlist_items').get().name, 'One');
 });
+
+test('#597: the ad markers of deleted recordings and the empty table go, after the copy; a recording\'s own stay, and so does that table with something in it', () => {
+    const d = sqlite.getDb();
+    d.exec(`DROP TABLE IF EXISTS recordings; DROP TABLE IF EXISTS recording_markers; DROP TABLE IF EXISTS import_exclusion_stats;
+        CREATE TABLE recordings (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL);
+        CREATE TABLE recording_markers (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_id INTEGER NOT NULL, start_ms INTEGER NOT NULL);
+        CREATE TABLE import_exclusion_stats (source_id INTEGER NOT NULL, category_id TEXT NOT NULL, skipped INTEGER NOT NULL);
+        INSERT INTO recordings VALUES (7, 'Kept');
+        INSERT INTO recording_markers (recording_id, start_ms) VALUES (5, 1), (7, 2), (6, 3), (7, 4);
+        INSERT INTO import_exclusion_stats VALUES (1, 'x', 80)`);
+    const markers = () => sqlite.getDb().prepare('SELECT recording_id AS r, start_ms AS s FROM recording_markers ORDER BY s').all().map(m => [m.r, m.s]);
+    fs.rmSync(backups, { recursive: true, force: true });
+    sqlite.dropUnused();
+    assert.equal(markers().length, 4, 'no copy made by this start: nothing goes');
+    restart('1161');
+    assert.equal(copies().length, 1);
+    assert.deepEqual(markers(), [[7, 2], [7, 4]]);
+    assert.ok(hasTable('import_exclusion_stats'), 'its count is still to be read');
+    sqlite.getDb().exec('DELETE FROM import_exclusion_stats');
+    restart('1161');
+    assert.equal(hasTable('import_exclusion_stats'), false);
+    assert.deepEqual(sqlite.dropUnused(), []);
+});
