@@ -239,3 +239,21 @@ test('one commit that throws, or never settles, does not stop the others; sign-o
     mock.timers.tick(5100); await new Promise(setImmediate);
     assert.equal(done, true, 'past the bound, sign-out goes on (its request was sent, keepalive)');
 });
+
+// #582: a cancel held while a series rule is asked for must not wait into the programme.
+test('#582 a held cancel waits for its release, unless the programme is about to start', async () => {
+    const context = vm.createContext({ console, setTimeout, clearTimeout, document: createDocument() });
+    context.window = context;
+    const { UI, toasts } = loadUi(context);
+    for (const [startsIn, sentAtOnce] of [[3600000, false], [30000, true]]) {
+        const at = Date.now() + startsIn, sent = [];
+        UI.undoable('Recording cancelled', { booking: { id: 41, source_id: 1, channel_item_id: 'pos_4', program_start: at }, commit: async () => { sent.push(41); } });
+        const release = UI.holdCancel({ sourceId: 1, channelItemId: 'pos_4', programStart: at });
+        toasts.at(-1)[1].onEnd('timeout');
+        await new Promise(setImmediate);
+        assert.equal(sent.length, sentAtOnce ? 1 : 0, `starting in ${startsIn} ms`);
+        release();
+        await new Promise(setImmediate);
+        assert.deepEqual(sent, [41]);
+    }
+});
