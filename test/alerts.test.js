@@ -312,6 +312,18 @@ test('an app that changes hands takes nothing of the last account with it', asyn
     assert.deepEqual((await call(anna, 'GET')).body.devices.map(d => [d.installId, d.platform]), [[install(9), 'iPad']]);
 });
 
+test('another account’s app cannot take a registration over by its id alone; the phone itself, which has both, can', async () => {
+    await listen(mark, 1);
+    const res = await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(5), platform: 'iPhone' });
+    assert.deepEqual([res.status, res.body.code], [409, 'newId']);
+    finished(); await pass();
+    assert.deepEqual(asked.map(a => a.token), [phone(1)]);
+    assert.equal((await call(anna, 'GET')).body.devices.length, 0);
+    assert.equal((await call(mark, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone' })).status, 200); // its own, at a new address
+    assert.equal((await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone' })).status, 200);
+    assert.equal((await call(mark, 'GET')).body.devices.length, 0);
+});
+
 test('another account can neither remove a device nor send it a test', async () => {
     await listen(mark, 1);
     await call(anna, 'DELETE', `/devices/${install(1)}`);
@@ -674,13 +686,15 @@ test('a registration left by an account an older server deleted goes, whether on
 });
 
 test('a first look that fails notes nothing, and the next does not tell what was there', async () => {
-    finished({ title: 'Old' });
+    const hour = Date.now() - HOUR; // (the registration is made at the real time)
+    finished({ title: 'Old', start: hour - HOUR, end: hour, part: { ended: hour } });
     const real = recordingsDb.scheduled.listUpcoming;
     recordingsDb.scheduled.listUpcoming = () => { throw new Error('busy'); };
-    try { assert.equal((await join(mark, 1)).status, 200); await pass(); } finally { recordingsDb.scheduled.listUpcoming = real; }
+    try { assert.equal((await join(mark, 1)).status, 200); await pass(); finished({ title: 'Since' }); } finally { recordingsDb.scheduled.listUpcoming = real; }
     await pass(NOW + MIN); await pass(NOW + 2 * MIN);
-    assert.deepEqual(asked, []);
-    finished({ title: 'New' }); await pass(NOW + 3 * MIN);
+    assert.deepEqual(texts().map(t => t.body), ['“Since” is ready to play.']); // it ended after the device registered
+    asked = [];
+    finished({ title: 'New' }); await pass(NOW + 33 * MIN);
     assert.deepEqual(texts().map(t => t.body), ['“New” is ready to play.']);
 });
 
@@ -695,6 +709,15 @@ test('a wrong app name keeps every device and asks again in an hour', async () =
     assert.ok(logged.join().includes('DeviceTokenNotForTopic'));
     asked = []; answer = () => ({ status: 200 });
     await pass(NOW + 61 * MIN); assert.equal(asked.length, 2);
+});
+
+test('what Apple refused for a wrong setting is sent at the first look with the right one', async () => {
+    await listen(mark, 1);
+    finished(); answer = () => ({ status: 400, reason: 'DeviceTokenNotForTopic' });
+    await pass(); asked = []; answer = () => ({ status: 200 });
+    process.env.PIGTV_PUSH_TOPIC = 'example.right';
+    try { alerts._reset(); await pass(NOW + 2 * MIN); } finally { delete process.env.PIGTV_PUSH_TOPIC; }
+    assert.equal(asked.length, 1);
 });
 
 test('an address Apple calls bad goes, but not the new one the app has registered since', async () => {

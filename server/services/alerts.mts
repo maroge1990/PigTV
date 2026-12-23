@@ -43,9 +43,11 @@ export interface Kind<I = any> {
     words(items: I[], userId: string, now: number, alertId: number): Words | null | Promise<Words | null>;
 }
 /** One thing to tell. `users` empty: seen, and nobody is told. `expiresAt`: of no use after. */
-export interface Fact<I = any> { key: string; kind: string; item: I; users: string[]; expiresAt: number; urgent?: boolean; /** the paired device it is about: not sent there */ notTo?: string }
+export interface Fact<I = any> { key: string; kind: string; item: I; users: string[]; expiresAt: number; urgent?: boolean;
+    /** when it came to be, if known */ at?: number; /** run in the transaction that writes it down */ done?(): void;
+    /** the paired device it is about: not sent there, and never in one alert with another */ notTo?: string }
 /** Something alerts are about: its kinds, and everything there is to tell now, told before or not. */
-interface Source { id: string; kinds: Kind[]; facts(now: number, listeners: Listeners): Fact[]; /** a new look: forget what the last one worked out */ fresh?(): void }
+interface Source { id: string; kinds: Kind[]; facts(now: number, listeners: Listeners): Fact[]; /** a new look: forget what the last one worked out, read what takes time */ fresh?(): void | Promise<void> }
 interface AlertRow { id: number; uuid: string; user_id: string; kind: string; items: string; rev: number; urgent: number; created_at: number; not_before: number; expires_at: number }
 interface SendRow { alert_id: number; install_id: string; attempts: number }
 
@@ -55,6 +57,8 @@ const KEEP_MS = 30 * DAY, FACT_KEEP_MS = 60 * DAY;
 const MAX_ATTEMPTS = 60;
 /** In alert_facts: what a source had before anyone listened (or before this build had it) has been noted. */
 const baselineOf = (s: Source): string => `baseline:${s.id}`;
+/** The same, not noted yet: the time from when what happens is news. */
+const sinceOf = (s: Source): string => `since:${s.id}`;
 const REPLACES_MS = 2 * DAY;
 
 const sources: Source[] = [alertGames, alertRecordings, alertSystem];
@@ -64,6 +68,7 @@ const kindOf = new Map(KINDS.map(k => [k.id, k]));
 let timer: NodeJS.Timeout | null = null;
 let running: Promise<void> | null = null;
 let paused: { mark: string; until: number } | null = null; // Apple refuses the key, or cannot be reached
+let usedMark = ''; // the key and settings last sent with
 let said = ''; // the last fault logged
 let prunedAt = 0;
 
@@ -88,6 +93,7 @@ const prefsFor = (alert: AlertRow): alertDevices.Prefs =>
 function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<string, User>, now: number): void {
     const store = sqlite.getDb(), kind = kindOf.get(fact.kind)!;
     store.transaction(() => {
+        fact.done?.();
         if (!store.prepare('INSERT OR IGNORE INTO alert_facts (key, at) VALUES (?, ?)').run(fact.key, now).changes) return;
         for (const id of fact.users) {
             const user = users.get(id), devices = listening.get(id);
@@ -95,7 +101,7 @@ function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<strin
             const prefs = alertDevices.prefs(id, fact.notTo ? [fact.notTo] : []), notBefore = kind.asked ? now : alertDevices.afterQuiet(prefs.quietHours, now);
             if (prefs.off.includes(kind.id) || notBefore >= fact.expiresAt) continue;
             // the latest of its kind, while it is fresh or still held back: this joins it
-            const last = store.prepare<[string, string, number, number], AlertRow>(`SELECT * FROM alerts WHERE user_id = ? AND kind = ? AND (created_at > ? OR not_before > ?)
+            const last = fact.notTo ? undefined : store.prepare<[string, string, number, number], AlertRow>(`SELECT * FROM alerts WHERE user_id = ? AND kind = ? AND (created_at > ? OR not_before > ?)
                 ORDER BY id DESC LIMIT 1`).get(id, kind.id, now - kind.mergeMs, now);
             let alertId: number | bigint;
             if (last) {
@@ -129,12 +135,17 @@ async function recipient(alert: AlertRow, kind: Kind, installId: string, now: nu
 async function pushFor(alert: AlertRow, installId: string, clock: () => number): Promise<pushSend.Push | null> {
     const kind = kindOf.get(alert.kind), now = clock(), to = kind ? await recipient(alert, kind, installId, now) : null;
     if (!kind || !to) return null;
-    const items = (JSON.parse(alert.items) as unknown[]).filter(i => kind.still(i, alert.user_id, now, isAdmin(to.user)));
-    if (!items.length) return null;
-    const words = await kind.words(items, alert.user_id, now, alert.id);
-    // the words can take a while (the Sport page): someone may have signed out meanwhile
-    const last = words ? await recipient(alert, kind, installId, clock()) : null;
-    if (!words || !last) return null;
+    const news = (items: unknown[]): unknown[] => items.filter(i => kind.still(i, alert.user_id, clock(), isAdmin(to.user)));
+    let items = news(JSON.parse(alert.items) as unknown[]), words: Words | null = null, last: Awaited<ReturnType<typeof recipient>> = null;
+    // the words can take a while (the Sport page): someone may have signed out meanwhile, or a game been called off
+    for (let left = items; left.length; left = news(items)) {
+        if (words && left.length === items.length) break;
+        items = left;
+        words = await kind.words(items, alert.user_id, clock(), alert.id);
+        last = words ? await recipient(alert, kind, installId, clock()) : null;
+        if (!last) return null;
+    }
+    if (!words || !last || !news(items).length) return null;
     return { deviceToken: last.device.token, collapseId: alert.uuid, expiresAt: alert.expires_at, payload: payloadOf(kind, words, alert.urgent === 1) };
 }
 
@@ -147,6 +158,8 @@ function fault(outcome: Outcome): void {
 /** Send what is due, one at a time. */
 async function drain(clock: () => number): Promise<void> {
     const { key } = pushKey.read(), store = sqlite.getDb();
+    // another key or setting than what Apple refused, or a start: what was put off is asked again now
+    if (key && key.mark !== usedMark) { usedMark = key.mark; store.prepare("UPDATE alert_sends SET next_at = MIN(next_at, ?) WHERE state = 'pending' AND attempts > 0").run(clock()); }
     if (!key || (paused && paused.mark === key.mark && clock() < paused.until)) return;
     paused = null;
     const due = store.prepare<[number], SendRow>("SELECT alert_id, install_id, attempts FROM alert_sends WHERE state = 'pending' AND next_at <= ? ORDER BY next_at, alert_id").all(clock());
@@ -182,18 +195,24 @@ async function drain(clock: () => number): Promise<void> {
     } finally { line.close(); }
 }
 
-/** Note what a source has now as told: whoever starts to listen hears only what is new from then. */
-function begin(source: Source, facts: Fact[], now: number): void {
+/** Note what a source has now as told: whoever starts to listen hears only what is new from then (`late`: from `sinceOf`, since a device has registered before this). */
+function begin(source: Source, now: number, late: boolean): void {
     const store = sqlite.getDb(), put = store.prepare('INSERT OR IGNORE INTO alert_facts (key, at) VALUES (?, ?)');
+    const since = !late ? Infinity : store.prepare<[string], { at: number }>('SELECT at FROM alert_facts WHERE key = ?').get(sinceOf(source))?.at ?? Infinity;
+    const facts = source.facts(now, { admins: [], users: [] }).filter(f => (f.at ?? -Infinity) < since);
     store.transaction(() => { for (const key of [baselineOf(source), ...facts.map(f => f.key)]) put.run(key, now); })();
 }
 const begun = (source: Source): boolean => Boolean(sqlite.getDb().prepare('SELECT 1 FROM alert_facts WHERE key = ?').get(baselineOf(source)));
 /** A device has registered: the first one starts the count now, not at the next look, or what ends in between would never be told. */
-function joined(now = Date.now()): void {
+async function joined(now = Date.now()): Promise<void> {
     if (!available() || !alertDevices.listening().size) return;
-    for (const source of sources) {
-        if (begun(source)) continue;
-        try { begin(source, source.facts(now, { admins: [], users: [] }), now); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); } // the next look does it
+    const late = sources.filter(s => !begun(s)), since = sqlite.getDb().prepare('INSERT OR IGNORE INTO alert_facts (key, at) VALUES (?, ?)');
+    for (const source of late) since.run(sinceOf(source), now);
+    for (const source of late) {
+        try {
+            await source.fresh?.();
+            if (!begun(source)) begin(source, now, false);
+        } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); } // the next look does it
     }
 }
 
@@ -222,18 +241,20 @@ async function look(clock: () => number): Promise<void> {
     if (users.size) for (const id of alertDevices.owners()) if (!users.has(id)) alertDevices.forgetUser(id, { account: true });
     const current = new Set<string>();
     for (const source of sources) {
-        source.fresh?.();
         // one that failed has noted nothing: its next look that works is its first
         let facts: Fact[];
-        try { facts = source.facts(now, listeners); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); continue; }
+        try {
+            await source.fresh?.();
+            if (!begun(source)) begin(source, now, true);
+            facts = source.facts(now, listeners);
+        } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); continue; }
         for (const f of facts) current.add(f.key);
-        if (begun(source)) for (const f of facts) tell(f, listening, users, now);
-        else begin(source, facts, now);
+        for (const f of facts) tell(f, listening, users, now);
     }
     if (now - prunedAt > DAY) {
         prunedAt = now;
         // not one there still is to tell: it would be told again (a clash months ahead)
-        store.prepare("DELETE FROM alert_facts WHERE at < ? AND key NOT LIKE 'baseline:%' AND key NOT IN (SELECT value FROM json_each(?))").run(now - FACT_KEEP_MS, JSON.stringify([...current]));
+        store.prepare("DELETE FROM alert_facts WHERE at < ? AND key NOT LIKE 'baseline:%' AND key NOT LIKE 'since:%' AND key NOT IN (SELECT value FROM json_each(?))").run(now - FACT_KEEP_MS, JSON.stringify([...current]));
         store.prepare('DELETE FROM alerts WHERE expires_at < ? AND created_at < ?').run(now - KEEP_MS, now - KEEP_MS);
         store.prepare('DELETE FROM alert_sends WHERE alert_id NOT IN (SELECT id FROM alerts)').run();
     }
@@ -266,6 +287,6 @@ function start(): void {
     timer.unref();
 }
 
-function _reset(): void { paused = null; said = ''; prunedAt = 0; }
+function _reset(): void { paused = null; usedMark = ''; said = ''; prunedAt = 0; }
 
 export { start, pass, joined, paired, sendTest, available, kindsFor, _reset };

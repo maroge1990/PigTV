@@ -36,6 +36,8 @@ const PAST_MS = 3 * HOUR;
 const AGAIN_MS = 30 * MIN;
 /** The weekend is told on Friday at 6 pm, or up to this long after (a server that was off). */
 const WEEKEND_LATE_MS = 4 * HOUR;
+/** A game that is off may get a new day for this long. */
+const KEEP_OFF_MS = 120 * DAY;
 const MAX_REMINDERS = 200;
 /** The longest an alert waits for the Sport page to say what is on which channel. */
 export const tuning = { cardMs: 20000 };
@@ -56,16 +58,17 @@ function remind(userId: number | string, gameId: string, on: boolean, now = Date
     if (!on) { db.prepare('DELETE FROM game_reminders WHERE user_id = ? AND game_id = ?').run(user, gameId); return 'ok'; }
     const game = officialGames.game(gameId);
     if (!game || !open(game) || game.start <= now) return 'unknown';
-    if (reminders(user, now).length >= MAX_REMINDERS) return 'full';
+    reminders(user, now); // forgets those that are over
+    if (db.prepare<[string], { n: number }>('SELECT COUNT(*) AS n FROM game_reminders WHERE user_id = ?').get(user)!.n >= MAX_REMINDERS) return 'full';
     db.prepare('INSERT OR IGNORE INTO game_reminders (user_id, game_id, created_at) VALUES (?, ?, ?)').run(user, gameId, now);
     return 'ok';
 }
-/** The games still to come it is set for (one that was postponed stays), soonest first; those over are forgotten. */
+/** The games still to come it is set for (one that is off stays), soonest first; those over are forgotten. */
 function reminders(userId: number | string, now = Date.now()): string[] {
     const db = dbNow(), user = String(userId);
     const games = db.prepare<[string], { game_id: string; created_at: number }>('SELECT game_id, created_at FROM game_reminders WHERE user_id = ?').all(user)
         .map(r => ({ id: r.game_id, at: r.created_at, game: officialGames.game(r.game_id) }));
-    const over = games.filter(r => (r.game ? r.game.start < now - 7 * DAY : r.at < now - 60 * DAY));
+    const over = games.filter(r => (r.game ? r.game.start < now - (officialGames.isOff(r.game.state) ? KEEP_OFF_MS : PAST_MS) : r.at < now - 60 * DAY));
     for (const r of over) db.prepare('DELETE FROM game_reminders WHERE user_id = ? AND game_id = ?').run(user, r.id);
     return games.filter(r => r.game && (r.game.start > now || officialGames.isOff(r.game.state)) && !over.includes(r)).sort((a, b) => a.game!.start - b.game!.start).map(r => r.id);
 }
@@ -261,8 +264,9 @@ function changes(now: number, users: string[], follows: (userId: string) => Foll
     const out: Fact<GameItem>[] = [], db = dbNow(), first = !seen(`baseline:${id}`);
     if (Math.abs(now - tidied) > DAY) {
         tidied = now;
+        for (const u of users) reminders(u, now);
         // one that is off is kept until it has a new day
-        db.prepare(`DELETE FROM alert_games WHERE game_id NOT IN (SELECT id FROM sport_games WHERE start >= ?) AND NOT (at >= ? AND json_extract(known, '$.state') IN ('postponed', 'cancelled'))`).run(now - 7 * DAY, now - 120 * DAY);
+        db.prepare(`DELETE FROM alert_games WHERE game_id NOT IN (SELECT id FROM sport_games WHERE start >= ?) AND NOT (at >= ? AND json_extract(known, '$.state') IN ('postponed', 'cancelled'))`).run(now - 7 * DAY, now - KEEP_OFF_MS);
     }
     const held = new Map(db.prepare<[], { game_id: string; known: string; at: number; seen: string; since: number }>('SELECT * FROM alert_games').all().map(h => [h.game_id, h]));
     const put = db.prepare('INSERT OR REPLACE INTO alert_games (game_id, known, at, seen, since) VALUES (?, ?, ?, ?, ?)');

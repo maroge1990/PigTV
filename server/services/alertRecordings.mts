@@ -183,14 +183,14 @@ function facts(now: number, { admins }: Listeners): Fact<Item>[] {
         if (outcome === 'pending') continue;
         const at = Math.max(...rows.parts.map(r => r.ended_at ?? 0), s.status === 'missed' ? recordingWindow(s).floor : s.program_start);
         const tell = outcome !== 'silent' && now - at < NEWS_MS;
-        out.push({ key, kind: outcome === 'ready' ? ready.id : problem.id, item: { schedule: s.id, ...(gameIdOf(rows) ? { game: gameIdOf(rows)! } : {}) }, expiresAt: now + NEWS_MS,
+        out.push({ key, kind: outcome === 'ready' ? ready.id : problem.id, item: { schedule: s.id, ...(gameIdOf(rows) ? { game: gameIdOf(rows)! } : {}) }, at, expiresAt: now + NEWS_MS,
             users: !tell ? [] : outcome === 'ready' ? maker(s) : [...new Set([...maker(s), ...admins])] });
     }
     for (const { loser, winner } of (held = clashes(now))) {
         const starts = recordingWindow(loser).startsAt, last = loser.created_at >= winner.created_at ? loser : winner;
         // who just booked one by hand was told by the app; the other's owner was not
         const knows = last.rule_id === null && now - last.created_at < JUST_BOOKED_MS ? String(last.created_by) : null;
-        out.push({ key: `clash:${Math.min(loser.id, winner.id)}:${Math.max(loser.id, winner.id)}`, kind: clash.id, item: { schedule: loser.id, other: winner.id },
+        out.push({ key: `clash:${Math.min(loser.id, winner.id)}:${Math.max(loser.id, winner.id)}`, kind: clash.id, item: { schedule: loser.id, other: winner.id }, at: last.created_at,
             expiresAt: starts, urgent: starts - now <= HOUR, users: winner.chosen_at ? [] : [...new Set([...maker(loser), ...maker(winner)])].filter(u => u !== knows) });
     }
     return out;

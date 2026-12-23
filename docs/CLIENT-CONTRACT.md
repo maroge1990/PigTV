@@ -1969,7 +1969,8 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 - `PUT /api/alerts` `{ kinds?: { <id>: bool }, quietHours?: { on?, from?, to? } }`: only what is named changes; the answer is as GET.
 - `PUT /api/alerts/devices/:installId` `{ token, platform: "iPhone" | "iPad", name?, on? }`: at every launch once the person has
   allowed alerts, and when Apple gives another address. `installId` is a UUID the app makes once and keeps to itself; `token` is
-  Apple's address in hex. Whoever is signed in on the app gets its alerts. 409 `{ code: "unavailable" }` without a push key.
+  Apple's address in hex. Whoever is signed in on the app gets its alerts. 409 `{ code: "unavailable" }` without a push key;
+  409 `{ code: "newId" }` when another account's app has this `installId` at another address: make a new one and send again.
 - `DELETE /api/alerts/devices/:installId` when signing out. A new password, a removed paired device and a deleted account stop
   its alerts by themselves: it registers again at the next sign-in.
 - `POST /api/alerts/devices/:installId/test` → `{ sent, reason? }`: a test now, whatever the switches. `reason`: `unavailable`,
@@ -2000,7 +2001,8 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 - **Never a score or a result.** A game is its two sides, or "your game" when they are not known. With Hide scores on, a finals game is
   only its stage, in this server's own words ("your semi-final"), never the feed's; a game whose stage
   is not known is "your game", unless its competition has no finals. Any other
-  recording is its title, or "your recording" when the title could carry a result, a sport rule booked it, or Hide scores is on. A
+  recording is its title, or "your recording" when the title could carry a result, a sport rule booked it, or Hide scores is on. With
+  Hide scores off a guide's own title may still name a result in words this server does not know. A
   final, a game of a series or one of an unknown stage that is called off is not told at all: it can mean it was not needed (one of an
   unknown stage is told to who set Remind me for it, with Hide scores off). No length of a recording, picture, channel, provider or error text either.
 - One alert a thing. Recordings of a kind within 30 minutes share one, which takes the first one's place on the device. In quiet

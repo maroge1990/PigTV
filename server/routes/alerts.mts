@@ -3,7 +3,7 @@
  *
  * GET    /api/alerts                       { available, kinds, quietHours, devices, reminders }
  * PUT    /api/alerts                       { kinds?: { <id>: bool }, quietHours?: { on?, from?, to? } } -> as GET
- * PUT    /api/alerts/devices/:installId    { token, platform, name?, on? } -> as GET   (409 `unavailable`: no push key)
+ * PUT    /api/alerts/devices/:installId    { token, platform, name?, on? } -> as GET   (409 `unavailable`: no push key; `newId`)
  * DELETE /api/alerts/devices/:installId    signing out -> { success }
  * POST   /api/alerts/devices/:installId/test -> { sent, reason? }
  * PUT    /api/alerts/reminders             { gameId, on }: Remind me -> as GET
@@ -73,7 +73,7 @@ router.put('/reminders', (req, res) => {
     res.json(view(req));
 });
 
-router.put('/devices/:installId', (req, res) => {
+router.put('/devices/:installId', async (req, res) => {
     const installId = installOf(req, res);
     if (!installId) return;
     const { token, platform, name, on = true } = (isObject(req.body) ? req.body : {}) as { token?: unknown; platform?: unknown; name?: unknown; on?: unknown };
@@ -82,8 +82,9 @@ router.put('/devices/:installId', (req, res) => {
     if (typeof on !== 'boolean') return bad(res, 'on must be true or false');
     if (!alerts.available()) return res.status(409).json({ error: 'This server has no push key, so it cannot send alerts', code: 'unavailable' });
     const { id, sessionEpoch = 0, deviceId = null } = req.user!;
-    alertDevices.register({ installId, userId: id, epoch: sessionEpoch, deviceId, token: token.toLowerCase(), name: cleanLabel(name, 64), platform, on });
-    alerts.joined();
+    const registered = alertDevices.register({ installId, userId: id, epoch: sessionEpoch, deviceId, token: token.toLowerCase(), name: cleanLabel(name, 64), platform, on });
+    if (!registered) return res.status(409).json({ error: 'Another app is registered with this installId: make a new one and register again', code: 'newId' });
+    await alerts.joined();
     res.json(view(req));
 });
 

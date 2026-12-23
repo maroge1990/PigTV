@@ -3767,7 +3767,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
-            /** @description The server has no push key (`code: unavailable`) */
+            /** @description The server has no push key (`code: unavailable`), or another account's app has this installId (`code: newId`) */
             409: {
                 headers: {
                     [name: string]: unknown;

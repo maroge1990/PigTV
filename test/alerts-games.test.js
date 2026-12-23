@@ -199,7 +199,7 @@ test('with scores hidden a game ESPN gives no stage may be a final; a race names
 test('a game about to start as the first device registers is told', async () => {
     game(1, t(23, 13)); on(1);
     device(mark, 1);
-    alerts.joined(t(23, 12, 55));
+    await alerts.joined(t(23, 12, 55));
     await pass(t(23, 12, 56));
     assert.deepEqual(texts().map(x => x.title), ['Geelong Cats v Carlton']);
 });
@@ -492,6 +492,18 @@ test('the Sport page is asked once a look for an account, and who signs out whil
     assert.deepEqual([asked.map(a => a.headers[':path']), read], [['/3/device/0002'], 2]);
 });
 
+test('a game called off or moved while the Sport page answers is not said to start', async () => {
+    await listen();
+    game(1, t(23, 13)); game(2, t(23, 13, 5), { b: 'Essendon' });
+    alertGames.stubs.cardsFor = async () => { await new Promise(r => setTimeout(r, 5)); game(1, t(23, 13), { state: 'cancelled' }); return []; };
+    await pass(t(23, 12, 50));
+    assert.deepEqual(texts().map(x => x.title), ['Geelong Cats v Essendon']);
+    asked = []; game(3, t(23, 15), { b: 'Richmond' });
+    alertGames.stubs.cardsFor = async () => { await new Promise(r => setTimeout(r, 5)); game(3, t(23, 17), { b: 'Richmond' }); return []; };
+    await pass(t(23, 14, 50));
+    assert.deepEqual(asked, []);
+});
+
 test('a Sport page that takes too long is not waited for', async () => {
     alertGames.stubs.cardsFor = realCards;
     const events = load('services/sportsEvents.mts'), real = events.stubs.eventsResponse;
@@ -517,6 +529,19 @@ test('Remind me: two hundred games at most', async () => {
     for (let n = 1; n <= 200; n++) assert.equal(alertGames.remind(mark.id, id(n), true), 'ok');
     assert.equal(alertGames.remind(mark.id, id(201), true), 'full');
     assert.equal((await call(mark, 'PUT', '/reminders', { gameId: id(201), on: true })).status, 409);
+});
+
+test('a reminder for a game that is over is forgotten; one for a game put off is kept, and counts', () => {
+    const now = Date.now(), put = sqlite.getDb().prepare('INSERT INTO game_reminders (user_id, game_id, created_at) VALUES (?, ?, ?)'), left = () => sqlite.getDb().prepare('SELECT COUNT(*) n FROM game_reminders').get().n;
+    for (let n = 1; n <= 199; n++) { game(n, now - DAY); put.run(String(mark.id), id(n), now - 2 * DAY); }
+    game(200, now - 5 * DAY, { state: 'postponed' }); put.run(String(mark.id), id(200), now - 6 * DAY);
+    game(201, now - HOUR); put.run(String(mark.id), id(201), now - DAY); // on now
+    game(202, now + DAY);
+    assert.equal(alertGames.remind(mark.id, id(202), true), 'ok');
+    assert.equal(left(), 3);
+    assert.deepEqual(alertGames.reminders(mark.id), [id(200), id(202)]);
+    for (let n = 1; n <= 197; n++) put.run(String(mark.id), `espn:x:${n}`, now);
+    game(203, now + DAY); assert.equal(alertGames.remind(mark.id, id(203), true), 'full');
 });
 
 // ---------------------------------------------------------------- the weekend

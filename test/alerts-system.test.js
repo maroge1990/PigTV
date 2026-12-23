@@ -175,6 +175,40 @@ test('the end of a problem goes to who was told of it, if still an admin', async
     } finally { await db.users.delete(other.id); }
 });
 
+test('a restart just as a problem is found over does not lose the news', async () => {
+    await listen();
+    wrong.disk = [{ key: 'disk:low', kind: 'diskLow', text: 'Nearly full.' }]; await pass(NOW + MIN);
+    wrong.disk = []; await pass(NOW + 2 * MIN);
+    const found = system.facts(NOW + 12 * MIN, { admins: [String(mark.id)], users: [String(mark.id)] }); // and it stops before that is written down
+    assert.equal(found.filter(f => f.item.over).length, 1);
+    system._reset(); alerts._reset(); await pass(NOW + 13 * MIN); await pass(NOW + 14 * MIN);
+    assert.deepEqual(texts(), ['Nearly full.', 'The server’s disk has room again.']);
+});
+
+test('devices paired in one night are an alert each, and none hears of itself', async () => {
+    const pairOne = async (name, n) => { const { code } = deviceAuth.startPairing({ name, platform: 'iOS' }); const { deviceId } = deviceAuth.approvePairing(code, await db.users.getById(mark.id)); await alerts.paired(); device(mark, n, deviceId); };
+    await listen(Date.now());
+    const soon = m => { const d = new Date(Date.now() + m * MIN); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+    alertDevices.setPrefs(mark.id, { quietHours: { on: true, from: soon(-60), to: soon(60) } });
+    await pairOne('First', 2); await pairOne('Second', 3); await pass(Date.now());
+    assert.deepEqual(asked, []);
+    await pass(Date.now() + 61 * MIN);
+    assert.deepEqual(asked.map(a => `${a.token} ${/“(\w+)”/.exec(a.body.aps.alert.body)[1]}`).sort(), ['0001 First', '0001 Second', '0002 Second']);
+});
+
+test('the disk is read off the main thread, and one that does not answer holds no look up for long', async () => {
+    system.probes.disk = real.disk;
+    const own = fs.promises.statfs, sync = fs.statfsSync;
+    let blocked = 0;
+    fs.statfsSync = (...a) => { blocked++; return sync(...a); };
+    fs.promises.statfs = () => new Promise(() => {});
+    try {
+        await listen(); assert.equal(real.disk(NOW), null); // it cannot tell
+        wrong.guide = [{ key: 'guide:1', kind: 'dataStale', text: 'No guide.' }]; await pass(NOW + MIN);
+        assert.deepEqual([texts(), blocked], [['No guide.'], 0]);
+    } finally { fs.promises.statfs = own; fs.statfsSync = sync; }
+});
+
 test('only admins are told, and only they have the switches', async () => {
     device(anna, 2); await listen();
     wrong.disk = [{ key: 'disk:low', kind: 'diskLow', text: 'Nearly full.' }];
@@ -277,7 +311,7 @@ test('the real disk, guide and backup checks answer', () => {
     assert.deepEqual(real.backup(NOW).map(p => p.key), ['backup']); // no copy was ever made here
     process.env.PIGTV_DB_BACKUPS = '0'; assert.deepEqual(real.backup(NOW), []); delete process.env.PIGTV_DB_BACKUPS;
     const min = v => { const s = db.settings; return s.update({ minFreeSpaceGB: v }); };
-    return min(0).then(() => { assert.deepEqual(real.disk(NOW), []); return min(1e9); })
+    return system.fresh().then(() => min(0)).then(() => { assert.deepEqual(real.disk(NOW), []); return min(1e9); })
         .then(() => {
             assert.deepEqual(real.disk(NOW).map(p => p.key), ['disk:stop', 'disk:low']);
             // over only with a margin: free is 1.1 times what recordings must have

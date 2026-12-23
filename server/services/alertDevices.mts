@@ -23,10 +23,12 @@ const QUIET: QuietHours = { on: true, from: '22:00', to: '07:00' };
 
 const getDb = (): Db => sqlite.getDb();
 
-function register(r: Registration, now = Date.now()): void {
+/** False: another account's app has this `installId`, at another address. Only the same phone, which sends both, changes hands. */
+function register(r: Registration, now = Date.now()): boolean {
     const db = getDb(), user = String(r.userId);
-    db.transaction(() => {
+    return db.transaction(() => {
         const held = db.prepare<[string], PushDevice>('SELECT * FROM push_devices WHERE install_id = ?').get(r.installId);
+        if (held && held.user_id !== user && held.token !== r.token) return false;
         db.prepare('DELETE FROM push_devices WHERE install_id = ? OR token = ?').run(r.installId, r.token);
         // another account's: what was waiting for the last one is not for whoever holds the phone now
         if (held && held.user_id !== user) db.prepare('DELETE FROM alert_sends WHERE install_id = ?').run(r.installId);
@@ -35,6 +37,7 @@ function register(r: Registration, now = Date.now()): void {
             .run(r.installId, user, r.epoch, r.deviceId, r.token, r.name, r.platform, r.on ? 1 : 0, held?.user_id === user ? held.created_at : now, now);
         db.prepare(`DELETE FROM push_devices WHERE user_id = ? AND install_id NOT IN
             (SELECT install_id FROM push_devices WHERE user_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ${MAX_DEVICES})`).run(user, user);
+        return true;
     })();
 }
 

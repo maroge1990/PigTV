@@ -18,7 +18,6 @@ import * as providerAccounts from './providerAccounts.mts';
 import * as providerRouting from './providerRouting.mts';
 import * as folderHealth from './recordingFolderHealth.mts';
 import { workRoot } from './recordingEpochs.mts';
-import { getFreeSpaceGB } from './recordingMedia.mts';
 import { WARN_AFTER_MS } from './fixtureWatch.mts';
 import { day, tidy } from './alertWords.mts';
 import type { Fact, Kind, Listeners } from './alerts.mts';
@@ -42,6 +41,8 @@ const BACKUP_MS = 2 * DAY + 8 * HOUR;
 /** A server that was off has old answers: it must have had this long to ask again. */
 const SETTLED_MS = 8 * HOUR, TRIED_MS = 2 * HOUR;
 const NEWS_MS = 2 * DAY;
+/** How long a look waits for the disk's free space, and how old an answer may be. */
+const SPACE_WAIT_MS = 3000, SPACE_OLD_MS = 10 * MIN;
 
 /** A problem there is now. `after`: told once it has lasted this long; `source`: only this provider's recordings are at risk.
  * `unsure`: nothing says so now, nor that it is mended: one told stays open, one not told waits, and is forgotten once 'long'. */
@@ -71,10 +72,8 @@ export const probes: Record<string, (now: number) => Problem[] | null> = {
         const full = folder.problem === 'low-space' || (open && (folder.problem !== null || (folder.freeBytes !== null && folder.freeBytes < min * ROOM * 1024 ** 3)));
         const out: Problem[] = full ? [{ key: 'disk:folder', kind: 'diskLow', text: 'The recordings folder is nearly full.' }] : [];
         if (min <= 0) return out;
-        let dir = workRoot();
-        while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir); // made with the first recording
-        const free = getFreeSpaceGB(dir);
-        if (free === null) return null;
+        if (!space || Date.now() - space.at > SPACE_OLD_MS) return null;
+        const { free } = space;
         if (free < min * (episode('disk:stop') ? ROOM : 1)) out.push({ key: 'disk:stop', kind: 'diskLow', text: 'The server’s disk is too full to record. Recordings wait until there is room.' });
         if (free < min * (episode('disk:low') ? BACK : LOW)) out.push({ key: 'disk:low', kind: 'diskLow', text: 'The server’s disk is nearly full. Recordings will have to stop if it fills up.' });
         return out;
@@ -101,6 +100,24 @@ export const probes: Record<string, (now: number) => Problem[] | null> = {
 };
 /** Tests set how long the server has run. */
 export const uptime = { ms: (): number => process.uptime() * 1000 };
+
+/** The free space (GB) where recordings are made, as last read: never here, since a disk in trouble can take its time. */
+let space: { free: number; at: number } | null = null;
+let reading: Promise<void> | null = null;
+async function readSpace(): Promise<void> {
+    let dir = workRoot();
+    const there = (d: string): Promise<boolean> => fs.promises.access(d).then(() => true, () => false);
+    while (path.dirname(dir) !== dir && !(await there(dir))) dir = path.dirname(dir); // made with the first recording
+    const st = await fs.promises.statfs(dir);
+    space = { free: (st.bavail * st.bsize) / 1024 ** 3, at: Date.now() };
+}
+/** Before a look: read the space again, and wait for it no longer than this. One at a time. */
+async function fresh(): Promise<void> {
+    const mine = reading ??= readSpace().catch((err: Error) => console.warn('[Alerts] The free space could not be read:', err.message)).finally(() => { if (reading === mine) reading = null; });
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([mine, new Promise<void>(done => { timer = setTimeout(done, SPACE_WAIT_MS); })]);
+    clearTimeout(timer);
+}
 
 let backupRead: { at: number; newest: number | null } | null = null;
 /** When the newest copy was made: read from the folder at most every quarter of an hour. */
@@ -142,7 +159,7 @@ function atRisk(now: number, source: number | undefined): boolean {
 function episodes(now: number, admins: string[]): Fact<Item>[] {
     const db = store(), out: Fact<Item>[] = [];
     const seen = db.prepare<[string], { at: number }>('SELECT at FROM alert_facts WHERE key = ?');
-    const fact = (key: string, e: Episode, item: Item, users: string[]): void => { out.push({ key, kind: e.kind, item, users, expiresAt: now + NEWS_MS }); };
+    const fact = (key: string, e: Episode, item: Item, users: string[], done?: () => void): void => { out.push({ key, kind: e.kind, item, users, expiresAt: now + NEWS_MS, ...(done ? { done } : {}) }); };
     const held = db.prepare<[], Episode>('SELECT * FROM alert_episodes').all();
     for (const [part, probe] of Object.entries(probes)) {
         let problems: Problem[] | null = null;
@@ -172,9 +189,11 @@ function episodes(now: number, admins: string[]): Fact<Item>[] {
             if (!users.length || stale) { seenHere.delete(e.key); db.prepare('DELETE FROM alert_episodes WHERE key = ?').run(e.key); continue; }
             if (e.good === null) { db.prepare('UPDATE alert_episodes SET good = ? WHERE key = ?').run(now, e.key); continue; }
             if (unknown || now - e.good < OVER_MS) continue;
-            seenHere.delete(e.key);
-            db.prepare('UPDATE alert_episodes SET over = 1 WHERE key = ?').run(e.key);
-            fact(key, e, { key: e.key, since: e.since, text: text!, over: true }, users);
+            // over as its alert is written down, not before: a restart in between would lose it
+            fact(key, e, { key: e.key, since: e.since, text: text!, over: true }, users, () => {
+                seenHere.delete(e.key);
+                db.prepare('UPDATE alert_episodes SET over = 1 WHERE key = ?').run(e.key);
+            });
         }
     }
     return out;
@@ -201,7 +220,8 @@ function endings(now: number): Ending[] {
     return providerAccounts.reminders(all, now).filter(r => r.expiresAt > now)
         .map(r => ({ key: `subscription:${r.id}:${r.expiresAt}:${r.daysLeft <= 1 ? 1 : 7}`, text: `${which(all.find(s => s.id === r.id))}’s subscription ends on ${day(r.expiresAt)}.` }));
 }
-const newDevices = (now: number): { id: string; name: string | null }[] => store().prepare<[number], { id: string; name: string | null }>('SELECT id, name FROM devices WHERE created_at > ? AND revoked_at IS NULL').all(now - NEWS_MS);
+interface Paired { id: string; name: string | null; created_at: number }
+const newDevices = (now: number): Paired[] => store().prepare<[number], Paired>('SELECT id, name, created_at FROM devices WHERE created_at > ? AND revoked_at IS NULL').all(now - NEWS_MS);
 
 const id = 'system', kinds: Kind[] = [
     kindOf('providerDown', lasting), kindOf('diskLow', lasting),
@@ -216,7 +236,7 @@ function paired(now: number, { admins, users }: Listeners): Fact<Item>[] {
     return newDevices(now).map(d => {
         const key = `device:${d.id}`;
         return { key, kind: 'newDevice', item: { key, since: now, text: `“${tidy(d.name) || 'A device'}” can now use your PigTV server. If that wasn’t you, remove it in Settings.`, device: d.id },
-            users: admins.filter(a => users.includes(a)), expiresAt: now + NEWS_MS, notTo: d.id };
+            users: admins.filter(a => users.includes(a)), expiresAt: now + NEWS_MS, at: d.created_at, notTo: d.id };
     });
 }
 
@@ -229,5 +249,5 @@ function facts(now: number, { admins, users }: Listeners): Fact<Item>[] {
     return [...out, ...paired(now, { admins, users })];
 }
 
-function _reset(): void { seenHere.clear(); lastFault.clear(); backupRead = null; }
-export { id, kinds, facts, paired, _reset };
+function _reset(): void { seenHere.clear(); lastFault.clear(); backupRead = null; space = null; reading = null; }
+export { id, kinds, facts, fresh, paired, _reset };

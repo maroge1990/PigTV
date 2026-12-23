@@ -188,7 +188,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "409":
-          description: "The server has no push key (`code: unavailable`)"
+          description: "The server has no push key (`code: unavailable`), or another account's app has this installId (`code: newId`)"
           content:
             application/json:
               schema:
