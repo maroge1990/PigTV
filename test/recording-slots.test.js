@@ -448,26 +448,31 @@ test('the question moves to another provider: its viewers are asked afresh, with
     assert.equal((await coordinator.requestForRecording(s, settings, B.id)).allowed, true);
 });
 
-test('#549: a good provider that costs only a later booking comes before one with wrong sound; that one before costing one booked first', async () => {
+test('D-98: a good provider comes before one with wrong sound, but never at the cost of another booking', async () => {
     const now = book(11, { startIn: -1000 });
     const { candidates } = await route.routeFor(scheduled.getById(now.id));
-    route.noteWrongSound(candidates.find(c => c.providerId === B.id));
+    const wrong = (p) => route.noteWrongSound(candidates.find(c => c.providerId === p.id));
+    const takes = async (what, on) => { const c = await choose(now); coordinator.releaseLease(c.verdict.lease); assert.equal(c.on, on.id, what); return c; };
+    const forget = () => sqlite.getDb().prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run();
     try {
-        const later = book(1, { startIn: 60000 });
-        let c = await choose(now);
-        assert.equal(c.on, A.id);
-        coordinator.releaseLease(c.verdict.lease);
+        wrong(B);
+        await takes('the good one, with nobody else booked', A);
         watching(B);
-        c = await choose(now);
-        assert.equal(c.on, A.id, 'nor is the open one with wrong sound taken');
-        assert.equal(c.joinId, undefined);
-        coordinator.releaseLease(c.verdict.lease);
+        assert.equal((await takes('nor is the open one with wrong sound joined', A)).joinId, undefined);
+        const later = book(1, { startIn: 60000 });
+        assert.equal((await takes('joined for a later booking', B)).joinId, 5);
         replaceExport(ingest, 'liveFor', real.liveFor);
+        await takes('a later booking needs the good one', B);
+        const settings = await db.settings.get(), way = await route.routeFor(scheduled.getById(now.id));
+        assert.equal(route.hasGoodCopy(way, settings, scheduled.getById(now.id)), false, 'nor does one begun there begin again on the good one');
+        await viewer(B);
+        await takes('no viewer is asked for it', A);
+        for (const v of transcodeSession.getAllSessions()) await transcodeSession.removeSession(v.id);
         scheduled.setStatus(later.id, 'cancelled');
+        assert.equal(route.hasGoodCopy(way, settings, scheduled.getById(now.id)), true);
         sqlite.getDb().prepare('UPDATE scheduled_recordings SET created_at = ? WHERE id = ?').run(Date.now() - HOUR, book(1, { startIn: 60000 }).id);
-        c = await choose(now);
-        assert.equal(c.on, B.id, 'poor sound is better than no recording of the other');
-    } finally { sqlite.getDb().prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run(); }
+        await takes('nor one booked first', B);
+    } finally { forget(); }
 });
 
 test('a viewer already asked is asked no more once the recording waits for a booking instead', async () => {

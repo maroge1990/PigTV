@@ -1155,3 +1155,10 @@ reviews.
   calls it. Words are fixed sentences made as it is sent. Without a push key and a registered device it does nothing.
 - **Consequence:** an alert can be up to a minute late. Quiet hours (10 pm to 7 am) start on and can be changed: Claude's proposal,
   not confirmed by Mark. The key is a file on the server only.
+
+### D-98. Poor sound rather than a lost booking (24 Dec 2026; Mark)
+
+- **Context:** a recording took the copy with good sound (D-91) even where a later booking could record only there. That one was then missed,
+  and no list said so.
+- **Choice:** Mark: record both. The copy with wrong sound is taken when the good one would cost another booking.
+- **Consequence:** amends D-91 and D-93. A recording that finds the fault at its start begins again only on a copy no other booking needs.
