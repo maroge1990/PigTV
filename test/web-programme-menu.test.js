@@ -292,12 +292,13 @@ test('a cancel after its Undo goes by a fresh answer; without one, by the start 
 
 // Undo held the cancel for 10 s; the server answered a Record meanwhile with the booking it still had, which the cancel
 // then removed: the page said it was booked and nothing was.
-test('Record, or Record every episode, while the cancel waits for its Undo puts the booking back and sends no cancel', async () => {
-    for (const [id, sent] of [['modal-record', 'schedule'], ['modal-record-series', 'addRule'], ['modal-record-series-new', 'addRule']]) {
+// (Record every episode of one booked by hand is the next test: its own rule books that episode, or not, once the cancel is done.)
+test('Record while the cancel waits for its Undo puts the booking back and sends no cancel; Record every episode too, of one a rule booked', async () => {
+    for (const [id, sent, rule_id] of [['modal-record', 'schedule', null], ['modal-record-series', 'addRule', 3], ['modal-record-series-new', 'addRule', 3]]) {
         for (const minutes of [null, '20']) {
             const { document, guide, calls, context } = browser();
             const p = programme({ ...SOON, stableId: 's1' });
-            const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start) };
+            const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start), rule_id };
             guide.schedules = [row];
             context.API.recordings.getScheduledWithRecent = async () => [row];
             context.API.recordings.schedule = async () => { calls.push(['schedule']); return row; }; // the one it has
@@ -317,6 +318,58 @@ test('Record, or Record every episode, while the cancel waits for its Undo puts 
             assert.deepEqual([...guide.schedules].map(r => r.id), [41], 'marked again');
         }
     }
+});
+
+test('Record every episode while the cancel of one booked by hand waits: the cancel goes first, whatever the rule then does', async () => {
+    for (const fails of [false, true]) {
+        const { document, guide, calls, context } = browser();
+        const p = programme({ ...SOON, stableId: 's1' });
+        const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start), rule_id: null };
+        let answer, rows = [row];
+        guide.schedules = [row];
+        context.API.recordings.getScheduledWithRecent = async () => rows;
+        context.API.recordings.cancelScheduled = (id) => { calls.push(['cancel', id]); return new Promise((r) => { answer = () => { rows = []; r({}); }; }); };
+        if (fails) context.API.recordings.addRule = async () => { calls.push(['addRule']); throw new Error('No.'); };
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-cancel-recording').onclick({});
+        await guide.showProgramDetails(p);
+        button(document, 'record-pre-buffer').value = '1'; button(document, 'record-post-buffer').value = '5';
+        const pressed = button(document, 'modal-record-series-new').onclick({});
+        await new Promise((r) => setTimeout(r, 5));
+        assert.deepEqual(calls.map(c => c[0]), ['cancel'], 'its answer first');
+        answer();
+        await pressed;
+        assert.deepEqual(calls.map(c => c[0]), ['cancel', 'addRule']);
+        assert.equal(guide.schedules.length, 0);
+    }
+});
+
+// The Guide reads its list before and after a cancel: a read that never answers kept Record waiting, and nothing was booked.
+test('Record does not wait for a page that is still reading its list, before the cancel is sent or after its answer', async () => {
+    for (const when of ['waiting', 'before', 'after']) {
+        const { document, guide, calls, context } = browser();
+        const p = programme({ ...SOON, stableId: 's1' });
+        const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start) };
+        guide.schedules = [row];
+        let hangs = false;
+        context.API.recordings.getScheduledWithRecent = () => (hangs ? new Promise(() => {}) : Promise.resolve([row]));
+        context.API.recordings.cancelScheduled = async (id) => { calls.push(['cancel', id]); hangs = true; return {}; };
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-cancel-recording').onclick({});
+        if (when !== 'after') hangs = true;
+        if (when !== 'waiting') context.toasts.at(-1)[1].onEnd('timeout');
+        await new Promise((r) => setTimeout(r, 5));
+        await Promise.race([guide.scheduleRecording({ ...p, preBufferMin: 1, postBufferMin: 5 }), new Promise((r) => setTimeout(r, 200))]);
+        assert.deepEqual(calls.map(c => c[0]), when === 'after' ? ['cancel', 'schedule'] : ['schedule'], when);
+    }
+});
+
+test('recording another listing that starts within the same minute leaves the cancel of the first alone', async () => {
+    const { context } = browser();
+    const at = Date.now() + 3600000, airing = { sourceId: 1, channelItemId: 'pos_4', programStart: at + 30000 };
+    context.UI.undoable('Recording cancelled', { booking: { id: 41, source_id: 1, channel_item_id: 'pos_4', program_start: at }, undo: () => assert.fail('undone'), commit: async () => {} });
+    assert.equal(await context.UI.keepBooking(airing), null);
+    assert.equal(context.UI.waitingCancel({ ...airing, programStart: at }).id, 41);
 });
 
 test('Record while the cancel is on its way waits for it, then books it anew', async () => {
