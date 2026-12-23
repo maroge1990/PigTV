@@ -345,28 +345,98 @@ async function captured() {
 }
 const mp4s = () => { try { return fs.readdirSync(path.join(share, 'Fox Sports 505')).filter(f => /\.(mp4|ts)$/.test(f)); } catch { return []; } };
 
-test('#569: a file the share did save, reported as an error and not removable, never gets a second copy beside it', async () => {
-    const id = await captured();
+/** The share saves what it is given but answers with an error, and removes nothing. */
+function savesButSaysNo() {
     const shareFs = load('services/shareFs.mts');
     const real = { link: shareFs.link, unlink: shareFs.unlink };
     const eio = () => Object.assign(new Error('EIO'), { code: 'EIO' });
     fs.rmSync(path.join(share, 'Fox Sports 505'), { recursive: true, force: true });
+    replaceExport(shareFs, 'link', async (...a) => { await real.link(...a); throw eio(); });
+    replaceExport(shareFs, 'unlink', async () => { throw eio(); });
+    return { linksAgain: () => replaceExport(shareFs, 'link', real.link), mend: () => { for (const k of Object.keys(real)) replaceExport(shareFs, k, real[k]); } };
+}
+const journalled = (id) => d().prepare("SELECT path FROM recording_cleanup WHERE recording_id = ? AND kind = 'published'").all(id).map(r => r.path);
+/** The queue, each round 7 hours after the last, until `done` (or `rounds` of them). */
+async function later(rounds, done = () => false) {
     const clock = Date.now;
     try {
-        replaceExport(shareFs, 'link', async (...a) => { await real.link(...a); throw eio(); });
-        replaceExport(shareFs, 'unlink', async () => { throw eio(); });
+        for (let i = 1; i <= rounds && !done(); i++) { Date.now = () => clock() + i * 7 * 3600e3; await segments.processQueue(); await sleep(20); }
+    } finally { Date.now = clock; }
+}
+
+test('#569: an MP4 the share did save, reported as an error and never removable, is used: no second copy, nothing waits', async () => {
+    const id = await captured();
+    const bad = savesButSaysNo();
+    try {
         await segments.processQueue();
         assert.equal(mp4s().length, 1, 'the share has it');
-        replaceExport(shareFs, 'link', real.link);
-        for (let i = 1; i < 6; i++) { Date.now = () => clock() + i * 7 * 3600e3; await segments.processQueue(); }
+        assert.equal(journalled(id).length, 1);
+        bad.linksAgain();
+        const work = recordings.getById(id).work_dir;
+        await later(5, () => recordings.getById(id).segment_state === 'done');
+        const row = recordings.getById(id);
+        assert.deepEqual([row.status, row.segment_state, row.native_status], ['completed', 'done', 'ready']);
+        assert.deepEqual(mp4s(), [path.basename(row.file_path)]);
+        assert.equal(row.file_size_bytes, fs.statSync(row.file_path).size);
+        assert.equal(fs.existsSync(work), false, 'its pieces no longer fill appdata');
+        assert.deepEqual(journalled(id), [], 'and no clean-up removes it');
+    } finally { bad.mend(); }
+    await engine._owners.sweepCleanup();
+    assert.equal(mp4s().length, 1);
+});
+
+test('#569: so is a .ts left there, when it has every byte of the pieces', async () => {
+    const id = await captured();
+    engine._nativeTools.ffmpeg = async () => ({ code: 1, tail: ['Invalid data'] });
+    const bad = savesButSaysNo();
+    try {
+        for (const end = Date.now() + 8000; !journalled(id).length && Date.now() < end; await sleep(20)) await segments.processQueue();
         assert.equal(mp4s().length, 1);
-        assert.equal(recordings.getById(id).status, 'recording', 'it waits');
-        replaceExport(shareFs, 'unlink', real.unlink);
-        Date.now = () => clock() + 42 * 3600e3;
-        for (const end = clock() + 8000; recordings.getById(id).status !== 'completed' && clock() < end; await sleep(20)) await segments.processQueue();
+        bad.linksAgain();
+        await later(5, () => recordings.getById(id).segment_state === 'done');
+        const row = recordings.getById(id);
+        assert.deepEqual([row.status, row.segment_state], ['completed', 'done']);
+        assert.deepEqual(mp4s(), [path.basename(row.file_path)]);
+        assert.match(row.file_path, /\.ts$/);
+    } finally { bad.mend(); stubNativeTools(engine); }
+});
+
+test('#569: one that does not pass its check is waited for three times, then another is made beside it', async () => {
+    const id = await captured();
+    const bad = savesButSaysNo();
+    try {
+        await segments.processQueue();
+        const [left] = journalled(id);
+        bad.linksAgain();
+        const real = engine._nativeTools.duration;
+        engine._nativeTools.duration = async (f, ...a) => (f === left ? null : real(f, ...a));
+        await later(3);
+        assert.equal(recordings.getById(id).status, 'recording');
+        assert.equal(mp4s().length, 1);
+        await later(5, () => recordings.getById(id).status === 'completed');
         assert.equal(recordings.getById(id).status, 'completed');
-        assert.equal(mp4s().length, 1);
-    } finally { Date.now = clock; for (const k of Object.keys(real)) replaceExport(shareFs, k, real[k]); }
+        assert.notEqual(recordings.getById(id).file_path, left);
+    } finally { bad.mend(); stubNativeTools(engine); }
+    await engine._owners.sweepCleanup();
+    assert.equal(mp4s().length, 1, 'and the bad one goes once it can');
+});
+
+test('#569: moving in from appdata, a copy the share kept is used too', async () => {
+    const id = await captured();
+    fs.renameSync(mount, `${mount}-away`);
+    try { await until(async () => { await segments.processQueue(); return recordings.getById(id).segment_state === 'moving'; }, 'it waits in appdata'); } finally { fs.renameSync(`${mount}-away`, mount); }
+    const bad = savesButSaysNo();
+    try {
+        await later(1);
+        assert.equal(journalled(id).length, 1);
+        bad.linksAgain();
+        await later(5, () => recordings.getById(id).segment_state === 'done');
+        const row = recordings.getById(id);
+        assert.equal(row.segment_state, 'done');
+        assert.deepEqual(mp4s(), [path.basename(row.file_path)]);
+        assert.ok(row.file_path.startsWith(share));
+        assert.deepEqual(journalled(id), []);
+    } finally { bad.mend(); }
 });
 
 test('#569: a piece appdata cannot read is not taken for a share fault: no endless tries, and one more at the next start', async () => {
