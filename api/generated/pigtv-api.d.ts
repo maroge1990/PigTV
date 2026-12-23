@@ -3722,6 +3722,8 @@ export interface operations {
                     name?: string;
                     /** @default true */
                     on?: boolean;
+                    /** @description This write's number, higher than the app's last */
+                    seq: number;
                 };
             };
         };
@@ -3737,7 +3739,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
-            /** @description The server has no push key (`code: unavailable`), or another account's app has this installId (`code: newId`) */
+            /** @description The server has no push key (`code: unavailable`), another account's app has this installId (`code: newId`), or a later write has arrived (`code: stale`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3753,7 +3755,10 @@ export interface operations {
     };
     deleteAlertsDevice: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description This write's number; a registration with an earlier one is refused from now on */
+                seq?: number;
+            };
             header?: never;
             path: {
                 installId: string;

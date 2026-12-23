@@ -113,7 +113,7 @@ const ready: Kind<Item> = {
         const rows = found(items);
         return rows.length === 1
             ? { title: 'Recording ready', body: cap(`${quoted(rows[0]!, userId)} is ready to play.`), about: about('recordingReady', rows) }
-            : { title: `${rows.length} recordings ready`, body: cap(`${several(rows.map(r => quoted(r, userId))) || 'they'} are ready to play.`), about: about('recordingReady', rows) };
+            : { title: `${rows.length} recordings ready`, body: cap(`${several(rows.map(r => quoted(r, userId))) || 'they'} are ready to play.`), about: about('recordingReady', rows), category: 'RECORDINGS_READY' };
     }
 };
 
