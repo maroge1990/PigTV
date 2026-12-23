@@ -39,11 +39,11 @@ import { soundClockFor, beginAgain } from './recordingSound.mts'; // #549
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
-import { bookingWaits, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
+import { bookingWaits, resolveStreamUrl, routeFor, nextCandidate, withHeld, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
     announceProviderFor, finiteAnswers, noteStream } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
-    captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap } from './recordingCapture.mts';
+    captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, noteEndInOutage } from './recordingCapture.mts';
 import * as startup from './recordingStartup.mts';
 import { reconcileOnStartup, reconcileJobsOnStartup } from './recordingStartup.mts';
 // How a recording or its schedule is cancelled or deleted.
@@ -632,8 +632,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         // next tick, so a capture that keeps ending cannot spin.
         const failover = entry.route.multi && providerReason;
         const ranLong = now - entry.spawnedAt >= failoverTuning.resumeAtOnceAfterMs;
-        // #284: short captures that failed over in a row, and the candidate count of the route the run started on: each
-        // provider gets one immediate try (one pass round that route), then a short capture waits for the tick.
+        // #284: short captures that failed over in a row: one immediate try per provider of the route they began on, then the tick.
         const prior = entry.segmented.shortRun;
         const shortRun = failover && !ranLong
             ? { count: (prior?.count || 0) + 1, of: prior?.of || entry.route.candidates.length }
@@ -689,9 +688,10 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
                 why: failover ? 'the provider dropped out' : `the capture ended (${why})` }
         });
         if (!atOnce) return;
-        return continuePart(schedule.id).catch((err: Error) =>
+        return continuePart(schedule.id, Date.now(), { atOnce: true }).catch((err: Error) =>
             console.error(`[Recordings] Could not continue schedule #${schedule.id}:`, err.message));
     }
+    noteEndInOutage(entry, currentStopTime(schedule), now);
     endSegmentCapture(schedule.id, entry.recordingId, { exitCode, stderrTail: entry.stderrTail, inputUrl: entry.inputUrl });
 }
 
@@ -746,12 +746,11 @@ function writeCaptureEnd(scheduleId: number, recordingId: number, { exitCode = n
 }
 
 /**
- * Start a queued part on the first candidate with a free connection - the provider
- * that died is quarantined for this channel (or down), so the route leaves it out.
- * Nothing free: wait for the next tick, as a declined recording does (no prompt).
- * Past the stop time: the schedule ends with the parts it has.
+ * Start a queued part on the first candidate with a free connection. The provider that died is held back: left out at
+ * once, and from the next tick tried when no other is free (#558). Nothing free: wait for the next tick (no prompt).
+ * Past the stop time: the schedule ends with the parts it has, a missing end noted.
  */
-async function continuePart(scheduleId: number, now = Date.now()): Promise<unknown> {
+async function continuePart(scheduleId: number, now = Date.now(), { atOnce = false } = {}): Promise<unknown> {
     const cont = continuations.get(scheduleId);
     if (!cont || cont.starting) return;
     const schedule = cont.schedule;
@@ -760,6 +759,7 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
     followEvent(scheduleId, now);
     if (now >= currentStopTime(schedule)) {
         continuations.delete(scheduleId);
+        noteMissingEnd(cont.resume.recordingId, currentStopTime(schedule), { ...cont, why: cont.resume.why });
         endSegmentCapture(scheduleId, cont.resume.recordingId);
         return;
     }
@@ -771,10 +771,10 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
     cont.starting = true;
     try {
         const settings = await getSettings();
-        let route = null;
-        try { route = await routeFor(schedule, cont.resume.before); } catch (e) { route = null; }
-        // (Backups removed meanwhile: the route is the primary alone, tried the same way.)
-        let index = route ? nextCandidate(route, settings, recordingsDb.getById(cont.resume.recordingId)) : -1;
+        const last = recordingsDb.getById(cont.resume.recordingId);
+        let route: Route | null = null; // (Backups removed meanwhile: the primary alone, tried the same way.)
+        try { route = await routeFor(schedule, cont.resume.before); if (!atOnce) route = withHeld(route, last, cont.newGap !== false); } catch (e) { route = null; }
+        let index = route ? nextCandidate(route, settings, last) : -1;
         // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).
         const mustJoin = cont.notStarted && recordingConnections() >= recordingSlots(settings) ? await sharedRecordingKey(schedule, settings) : undefined;
         if (route && mustJoin !== undefined) index = mustJoin ? route.candidates.findIndex(c => ingestKeyOf(c) === mustJoin) : -1;

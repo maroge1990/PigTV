@@ -398,7 +398,9 @@ test('a recording whose provider died, with no other free, waits (no prompt, no 
     const s = due();
     const onB = await viewerOn(B.id);
     const onC = await viewerOn(C.id);
-    await until(() => captures().length === 1 && rowsOf(s.id).length === 1 && !activeFor(s.id), 'its capture ended');
+    await engine.tick();
+    await settle(() => rowsOf(s.id).length === 1 && !activeFor(s.id), 'its capture ended');
+    await viewerOn(A.id); // #558: else the one that died is tried again
     await engine.tick();
     assert.equal(captures().length, 1, 'nothing started: no provider is free');
     const [rec] = rowsOf(s.id);
@@ -711,6 +713,118 @@ test('#288: a provider down for longer than a quarantine is ordered by when it f
     routing.quarantine(C.id, '7001', t0);
     const recording = await routing.plan(A.id, 'pos_1', t0, { keepTrying: true });
     assert.deepEqual(recording.candidates.map(c => c.providerId), [A.id, B.id, C.id], 'the one that failed longest ago first');
+});
+
+// #558: the provider that dropped out was left out for 10 min while another one had no free connection, so the recording
+// waited for that one alone, lost the rest and ended as completed with nothing said.
+const heldBack = () => routing.isQuarantined(A.id, 's101');
+test('#558: the provider that dropped out is tried again on the next tick, not at once, when the other has no free connection', async () => {
+    await db.sources.update(C.id, { enabled: false });
+    tuning.endGraceMs = 0;
+    setBehaviour(url.A(101), 'dies');
+    const onB = await viewerOn(B.id);
+    const s = due();
+    await engine.tick();
+    await settle(() => captures().length === 1 && !activeFor(s.id) && heldBack(), 'it dropped out');
+    await sleep(300);
+    assert.equal(captures().length, 1, 'not at once');
+    setBehaviour(url.A(101), 'refuses'); // still away
+    await engine.tick();
+    await settle(() => captures().length === 2 && !activeFor(s.id), 'the first retry');
+    await sleep(300);
+    assert.equal(captures().length, 2, 'one try per tick');
+    setBehaviour(url.A(101), 'ok');
+    await engine.tick();
+    await settle(() => captures().length === 3 && activeFor(s.id), 'it goes on');
+    assert.deepEqual(inputs(), [url.A(101), url.A(101), url.A(101)]);
+    const [rec] = rowsOf(s.id);
+    assert.equal(rowsOf(s.id).length, 1);
+    assert.equal(lastOut(captures()[2]), epochOut(rec, 3), 'in the same recording');
+    assert.equal(coordinator._prompts.has(s.id), false, 'the viewer on the other is not asked');
+    assert.ok(coordinator.activeStreams().some(x => Number(x.providerId) === B.id), 'nor stopped');
+    assert.match(recordings.getById(rec.id).error, /^Gaps: 1, \d+ s in all \(the last: the provider dropped out\)\.$/);
+    await transcodeSession.removeSession(onB.id);
+    await engine.cancelScheduled(s.id);
+});
+
+test('#558: a provider that has not failed comes before the one that dropped out as soon as it has a free connection', async () => {
+    await db.sources.update(C.id, { enabled: false });
+    tuning.endGraceMs = 0;
+    setBehaviour(url.A(101), 'dies');
+    const onB = await viewerOn(B.id);
+    const s = due();
+    await engine.tick();
+    await settle(() => captures().length === 1 && !activeFor(s.id) && heldBack(), 'it dropped out');
+    await transcodeSession.removeSession(onB.id);
+    await engine.tick();
+    await settle(() => captures().length === 2 && activeFor(s.id), 'it goes on');
+    assert.equal(inputs()[1], url.B(5001));
+    await engine.cancelScheduled(s.id);
+});
+
+test('#558: of two held back, the recording goes back to its own stream first, then round them', async () => {
+    tuning.endGraceMs = 0;
+    setBehaviour(url.A(101), 'dies');
+    await viewerOn(B.id);
+    const s = due();
+    routing.quarantine(C.id, '7001', Date.now() - 60000); // failed before A did
+    await engine.tick();
+    await settle(() => captures().length === 1 && !activeFor(s.id) && heldBack(), 'it dropped out');
+    for (const u of [url.A(101), url.C(7001)]) setBehaviour(u, 'refuses');
+    for (let k = 2; k <= 4; k++) {
+        await engine.tick();
+        await settle(() => captures().length === k && !activeFor(s.id), `retry ${k - 1}`);
+    }
+    assert.deepEqual(inputs(), [url.A(101), url.A(101), url.C(7001), url.A(101)]);
+    await engine.cancelScheduled(s.id);
+});
+
+test('#558: a viewer\'s plan never names the ones held back; a recording\'s does, apart from the others', async () => {
+    routing.quarantine(A.id, 's101');
+    assert.deepEqual((await routing.plan(A.id, 'pos_1')).held, []);
+    const plan = await routing.plan(A.id, 'pos_1', Date.now(), { keepTrying: true });
+    assert.deepEqual([plan.candidates, plan.held].map(l => l.map(c => c.providerId)), [[B.id, C.id], [A.id]]);
+});
+
+test('#558: a recording whose provider was still away at its end says that the end is missing', async () => {
+    tuning.endGraceMs = 0;
+    setBehaviour(url.A(101), 'dies');
+    for (const p of [B, C]) await viewerOn(p.id);
+    const s = due({ windowMs: 4000 });
+    await engine.tick();
+    await settle(() => captures().length === 1 && !activeFor(s.id) && heldBack(), 'it dropped out');
+    await viewerOn(A.id); // nobody is free until the end
+    await until(() => rowsOf(s.id)[0]?.status === 'completed', 'finished', 15000);
+    const [rec] = rowsOf(s.id);
+    const said = /^Gaps: 1, (\d+) s in all \(the last: its last (\d+) s are missing, the provider dropped out\)\.$/.exec(rec.error);
+    assert.ok(said, rec.error);
+    assert.equal(said[1], said[2]);
+    assert.ok(Number(said[2]) >= 2 && Number(said[2]) <= 4, rec.error);
+    assert.equal(rec.is_partial, 1);
+});
+
+test('#558: the same when its last try wrote nothing, counted as one gap; a recording that was going at its end says nothing', async () => {
+    tuning.endGraceMs = 0;
+    setBehaviour(url.A(101), 'dies');
+    const others = [await viewerOn(B.id), await viewerOn(C.id)];
+    const s = due({ windowMs: 5000 });
+    await engine.tick();
+    await settle(() => captures().length === 1 && !activeFor(s.id) && heldBack(), 'it dropped out');
+    setBehaviour(url.A(101), 'silent');
+    await sleep(1000);
+    await engine.tick();
+    await settle(() => captures().length === 2 && activeFor(s.id), 'the last try');
+    await until(() => rowsOf(s.id)[0]?.status === 'completed', 'finished', 15000);
+    const said = /^Gaps: 1, (\d+) s in all \(the last: its last (\d+) s are missing, the provider dropped out\)\.$/.exec(rowsOf(s.id)[0].error);
+    assert.ok(said, rowsOf(s.id)[0].error);
+    assert.ok(Math.abs(said[1] - said[2]) <= 1 && Number(said[2]) >= 3, said[0]);
+    for (const o of others) await transcodeSession.removeSession(o.id);
+    routing.reset();
+    fake.reset();
+    const t = due({ windowMs: 2000 });
+    await until(() => rowsOf(t.id)[0]?.status === 'completed', 'the good one finished', 15000);
+    assert.equal(rowsOf(t.id)[0].error, null);
+    assert.ok(!rowsOf(t.id)[0].is_partial);
 });
 
 // #527: the links that named the third provider go with the change, so what the recording ran on is carried along.
@@ -1047,7 +1161,9 @@ test('#217: a recording waiting for a provider past the guide end keeps waiting 
         snapshot: { state: 'live', progress: {}, scores: null, situation: null } }], Date.now());
     const onB = await viewerOn(B.id);
     const onC = await viewerOn(C.id);
-    await until(() => captures().length === 1 && rowsOf(s.id).length === 1 && !activeFor(s.id), 'its capture ended');
+    await engine.tick();
+    await settle(() => rowsOf(s.id).length === 1 && !activeFor(s.id), 'its capture ended');
+    await viewerOn(A.id); // #558: else the one that died is tried again
     const [rec] = rowsOf(s.id);
     assert.equal(scheduled.getById(s.id).event_stop, null, 'no answer yet while it ran: the feed is first heard while it waits');
     while (Date.now() < s.program_end + 1500) { live(); await engine.tick(); await sleep(100); }

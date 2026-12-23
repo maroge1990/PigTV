@@ -16,7 +16,7 @@ import { markedEnded } from './recordingPieces.mts';
 import { APPDATA_WAIT } from './recordingsFolder.mts';
 import * as segments from './recordingSegments.mts';
 import * as owners from './recordingOwners.mts';
-import { failoverTuning } from './recordingCapture.mts';
+import { failoverTuning, noteMissingEnd } from './recordingCapture.mts';
 import * as recordingThumbs from './recordingThumbs.mts';
 import type { ShareError } from './shareFs.mts';
 import type { Continuation } from './recordingCapture.mts';
@@ -180,6 +180,7 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         return true;
     }
     console.warn(`[Recordings] Schedule #${schedule.id} was recording when the server stopped and its time is over; making the MP4 of what it recorded`);
+    if (lostAt !== null) noteMissingEnd(rec.id, stopTimeOf(schedule), { lostAt, outageSince, newGap, why: 'the server restarted' }); // #558
     endSegmentCapture(schedule.id, rec.id, { why: 'the server restarted' });
     return true;
 }

@@ -348,16 +348,35 @@ function slatePart(entry: CaptureEntry): boolean {
  * R3: a note on a segmented recording for each gap a failover or restart left. #302 (Opus L3): `newGap` false (the part
  * before wrote nothing: the same outage) adds to the total without counting another gap.
  */
-function noteSegmentGap(recordingId: number, gapMs: number, why: string, { newGap = true }: { newGap?: boolean } = {}): void {
+function noteSegmentGap(recordingId: number, gapMs: number, why: string, { newGap = true, endSec = null }: { newGap?: boolean; endSec?: number | null } = {}): void {
     const rec = recordingsDb.getById(recordingId);
     if (!rec) return;
     const prior = /^Gaps: (\d+), (\d+) s in all/.exec(rec.error || '');
     const count = (prior ? Number(prior[1]) : 0) + (newGap || !prior ? 1 : 0);
     const total = (prior ? Number(prior[2]) : 0) + Math.round(gapMs / 1000);
-    recordingsDb.markEndedEarly(recordingId, `Gaps: ${count}, ${total} s in all (the last: ${why}).`);
+    recordingsDb.markEndedEarly(recordingId, `Gaps: ${count}, ${total} s in all (the last: ${endSec === null ? '' : `its last ${endSec} s are missing, `}${why}).`);
+}
+
+/**
+ * #558: a recording's time was over (`stopsAt`) with nothing recorded since `lostAt`: the end is missing, and its row says so.
+ * `outageSince`: where that outage began, when parts that wrote nothing already noted some of it. Never the reason an end is not saved.
+ */
+function noteMissingEnd(recordingId: number, stopsAt: number, { lostAt, outageSince, newGap, why }: { lostAt: number; outageSince?: number | null | undefined; newGap?: boolean | undefined; why?: string | undefined }): void {
+    if (stopsAt <= lostAt) return;
+    try {
+        noteSegmentGap(recordingId, stopsAt - lostAt, why || 'the provider dropped out',
+            { newGap: newGap !== false, endSec: Math.round((stopsAt - Math.min(lostAt, outageSince ?? lostAt)) / 1000) });
+    } catch (err) { console.error(`[Recordings] #${recordingId}: its missing end could not be noted: ${(err as Error).message}`); }
+}
+
+/** #558: the same for a recording whose last try to go on wrote nothing before its time was over. */
+function noteEndInOutage(entry: CaptureEntry, stopsAt: number, now: number): void {
+    const { outageSince } = entry.segmented;
+    if (outageSince == null || now < stopsAt - failoverTuning.endGraceMs || segments.epochSegmentCount(entry.outputPath) > 0) return;
+    noteMissingEnd(entry.recordingId, stopsAt, { lostAt: entry.spawnedAt, outageSince, newGap: false });
 }
 
 export {
     failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
-    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap
+    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, noteEndInOutage
 };

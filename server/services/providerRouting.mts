@@ -509,13 +509,15 @@ function lastFailedAt(candidate: Pick<Candidate, 'providerId' | 'channelKey'>, n
 /**
  * Everything the route needs to play a channel with failover:
  *   { candidates: [{ providerId, providerName, role, via, url, channelKey }],
- *     primaryKey, primarySkipped, providerCount, backupsConfigured }
+ *     primaryKey, primarySkipped, providerCount, backupsConfigured, held }
  * Throws streamUrlForChannel's 404/422 when the channel itself is not playable.
  *
  * `keepTrying` (#288, recordings only; a viewer's play never sets it): when every candidate is skipped because it is
  * quarantined or its provider down, all of them are returned instead of the primary alone - never an expired,
  * disabled, non-backup or address-less one - ordered by when each last failed, longest ago first, so successive
- * retries (each failed try quarantines its candidate again) go round the providers: A, B, A, B.
+ * retries (each failed try quarantines its candidate again) go round the providers: A, B, A, B. `held` (#558): with
+ * keepTrying and somewhere else to go, the ones left out, in that same order, for a recording none of the others has
+ * a free connection for.
  */
 async function plan(sourceId: number | string, channelId: ChannelId, now = Date.now(), { keepTrying = false }: { keepTrying?: boolean } = {}) {
     const primaryId = Number(sourceId);
@@ -584,9 +586,10 @@ async function plan(sourceId: number | string, channelId: ChannelId, now = Date.
 
     // Nowhere else to go: the primary, as it always was - or (#288, a recording) every one held back, the one held
     // back longest ago first, by when each last failed (a stable sort: route order breaks a tie).
-    if (!candidates.length && keepTrying && held.length) {
-        candidates.push(...held.map((c, i) => ({ c, i, at: lastFailedAt(c, now) }))
-            .sort((a, b) => a.at - b.at || a.i - b.i).map(x => x.c));
+    const heldBack = !keepTrying ? [] : held.map((c, i) => ({ c, i, at: lastFailedAt(c, now) }))
+        .sort((a, b) => a.at - b.at || a.i - b.i).map(x => x.c);
+    if (!candidates.length && heldBack.length) {
+        candidates.push(...heldBack.splice(0));
         primarySkipped = candidates[0] !== primary;
     } else if (!candidates.length) {
         candidates.push(primary);
@@ -598,6 +601,7 @@ async function plan(sourceId: number | string, channelId: ChannelId, now = Date.
     const channelProviders = new Set([...candidates, ...held].map(c => Number(c.providerId))).size;
     return {
         candidates,
+        held: heldBack,
         channelProviders,
         // #332: the channel has a same-provider copy (in the walk or held back): a recording has somewhere else to go.
         hasCopy: [...candidates, ...held].some(c => c.via === 'copy'),

@@ -60,8 +60,9 @@ import type { ScheduledRow } from '../db/recordingsDb.mts';
 /** One provider's stream of the channel a recording wants (providerRouting.plan's candidate, plus its address). */
 export interface Candidate { providerId: number; providerName: string | null; role: string; via: string; url: string; channelKey: string | null;
     channelName?: string | null; channelRef?: { sourceId: number; channelId: string | null } }
-export interface Route { candidates: Candidate[]; primaryKey: string | null; multi: boolean; oneProvider?: boolean }
-interface Plan { candidates: Candidate[]; primaryKey: string | null; backupsConfigured: boolean; hasCopy: boolean; channelProviders: number }
+/** `held` (#558): ways left out because they failed a short while ago (withHeld). */
+export interface Route { candidates: Candidate[]; primaryKey: string | null; multi: boolean; oneProvider?: boolean; held?: Candidate[] }
+interface Plan { candidates: Candidate[]; held?: Candidate[]; primaryKey: string | null; backupsConfigured: boolean; hasCopy: boolean; channelProviders: number }
 /** A subscription to the shared ingest (ingest.subscribe): the stream's bytes, and why it ended. */
 export interface Feed extends Readable { bytesOut: number; endReason: string | null; ingest?: { closed?: boolean; pool: string } | null; loopFilter?: (c: Candidate) => boolean; leave(): void }
 /** R11: a provider connection held for a start (streamCoordinator.takeLease); only the coordinator looks inside. */
@@ -178,7 +179,8 @@ function withAlso(route: Route, also: (Candidate | null)[], primaryKey: string |
     for (const c of also) if (c && !all.some(o => o.url === c.url)) all.push(c);
     if (all.length === route.candidates.length) return route;
     const now = Date.now(), failedAt = new Map(all.map(c => [c, providerRouting.lastFailedAt(c, now)]));
-    return { candidates: all.sort((a, b) => failedAt.get(a)! - failedAt.get(b)!), primaryKey: route.primaryKey ?? primaryKey ?? null, multi: true, oneProvider: false };
+    return { candidates: all.sort((a, b) => failedAt.get(a)! - failedAt.get(b)!), primaryKey: route.primaryKey ?? primaryKey ?? null, multi: true, oneProvider: false,
+        held: (route.held ?? []).filter(h => !all.some(c => c.url === h.url)) };
 }
 
 async function routeOf(schedule: ScheduledRow): Promise<Route> {
@@ -201,9 +203,11 @@ async function routeOf(schedule: ScheduledRow): Promise<Route> {
     }
     // #332: a channel with a same-provider copy is no longer single-candidate, backups or not.
     if (!plan || (!plan.backupsConfigured && !plan.hasCopy)) return single;
+    // #324: the channel each candidate plays, so a looping shared feed can look for another provider of it.
+    const asWay = (c: Candidate): Candidate => ({ ...c, ...(c.via === 'primary' ? { url: primaryUrl } : {}), channelRef: { sourceId: schedule.source_id, channelId: itemId } });
     return {
-        // #324: the channel each candidate plays, so a looping shared feed can look for another provider of it.
-        candidates: plan.candidates.map(c => ({ ...c, ...(c.via === 'primary' ? { url: primaryUrl } : {}), channelRef: { sourceId: schedule.source_id, channelId: itemId } })),
+        candidates: plan.candidates.map(asWay),
+        held: (plan.held ?? []).map(asWay),
         primaryKey: plan.primaryKey,
         multi: true,
         // #304 (Opus M1): backups exist, but this channel has none of its own (no link to another provider).
@@ -254,14 +258,30 @@ const streamFile = (workDir: string): string => path.join(workDir, 'stream');
 function noteStream(workDir: string, c: Candidate): void {
     try { fs.writeFileSync(streamFile(workDir), streamKey(c)); } catch (e) { /* appdata full: judged by its provider */ }
 }
-/** For a recording that goes on after a break: one that was on a stream with wrong sound stays there while it can; else such a stream comes last. */
-function nextCandidate(route: Route, settings: Settings, rec: { work_dir: string | null; provider_id: number | null } | null | undefined): number {
+type LastPart = { work_dir: string | null; provider_id: number | null } | null | undefined;
+/** Whether a candidate is the stream the recording's last part read. */
+function lastStream(rec: LastPart): (c: Candidate) => boolean {
     let last: string | null = null;
     try { last = fs.readFileSync(streamFile(rec!.work_dir!), 'utf8'); } catch (e) { /* not noted */ }
-    const wasOn = (c: Candidate): boolean => (last ? streamKey(c) === last : c.providerId === rec?.provider_id);
+    return c => (last ? streamKey(c) === last : c.providerId === rec?.provider_id);
+}
+/** For a recording that goes on after a break: one that was on a stream with wrong sound stays there while it can; else such a stream comes last. */
+function nextCandidate(route: Route, settings: Settings, rec: LastPart): number {
+    const wasOn = lastStream(rec);
     if (!route.candidates.some(c => wasOn(c) && hasWrongSound(c))) return bestCandidate(route, settings);
     const same = route.candidates.findIndex(c => wasOn(c) && !providerRouting.lastFailedAt(c, Date.now()) && isFree(c, settings));
     return same >= 0 ? same : freeCandidate(route, settings);
+}
+
+/**
+ * #558: the route of a recording that waits, with the ways held back added after the others, so the one that dropped out is
+ * tried again when nothing else has a free connection. The one that failed longest ago comes first, but a part that
+ * recorded (`grew`) goes back to its own stream first: another one may have another format (#554).
+ */
+function withHeld(route: Route, rec: LastPart, grew: boolean): Route {
+    if (!route.held?.length) return route;
+    const own = grew ? route.held.filter(lastStream(rec)) : [];
+    return { ...route, candidates: [...route.candidates, ...own, ...route.held.filter(c => !own.includes(c))], held: [] };
 }
 
 function ingestKeyOf(candidate: Candidate): string | null {
@@ -368,6 +388,6 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
-    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
+    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, withHeld, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
     chooseProvider, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

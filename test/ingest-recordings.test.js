@@ -534,6 +534,19 @@ test('#549: a stream is known to have wrong sound for a week, over a restart too
     assert.equal(route.hasWrongSound(onA()), false);
 });
 
+test('#558: a recording on a stream with wrong sound goes back to that stream after a dropout while the other copy is busy', async () => {
+    await withCopy('/right.ts');
+    await onTheFaultyOne(async (s) => {
+        const { id } = rowOf(s);
+        routing.noteFailure(onA(), 'clock'); // it dropped out
+        active(s).proc.kill('SIGKILL');
+        await until(() => epochsOf(s) === 2 && sizeOf(segmentOf(s, 2)) > 60000, 'it goes on');
+        assert.equal(rowOf(s).id, id);
+        assert.equal(rowOf(s).provider_id, A.id);
+        assert.equal(connections['/right.ts'] ?? 0, 0);
+    });
+});
+
 test('two recordings of one channel share one connection, even at a limit of 1; a different channel is another connection', async () => {
     const one = due();
     await until(() => recordings.listBySchedule(one.id)[0]?.status === 'recording', 'first');

@@ -1826,6 +1826,19 @@ test('#302: a restart during an outage counts from the last try\'s start, as par
     await engine.cancelScheduled(s.id);
 });
 
+test('#558: a restart after its end says how much of the end is missing', async () => {
+    const { s, rec, workDir } = leftByACrash({ windowMs: 20000 });
+    const t = Date.now();
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(t - 5000, s.id);
+    fs.utimesSync(path.join(workDir, 'e1', 'archive.m3u8'), new Date(t - 65000), new Date(t - 65000));
+    engine._reconcileOnStartup();
+    await until(() => recordings.getById(rec.id).status === 'completed', 'finished');
+    const said = /^Gaps: 1, (\d+) s in all \(the last: its last (\d+) s are missing, the server restarted\)\.$/.exec(recordings.getById(rec.id).error);
+    assert.ok(said, recordings.getById(rec.id).error);
+    assert.equal(said[1], said[2]);
+    assert.ok(Math.abs(Number(said[2]) - 60) <= 1, 'to its end, not to the restart');
+});
+
 // 0490: on 7 Nov the weekly appdata backup stopped the container (SIGTERM) 6 minutes into a 3-hour F1
 // recording. The shutdown finished it as complete, so the restart 7 minutes later had nothing to resume.
 test('0490: a container stop before the end leaves the recording to resume at the next start, not finished', async () => {
