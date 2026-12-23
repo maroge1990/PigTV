@@ -218,6 +218,34 @@ test('#581: a missing channel\'s copy that was only renamed is still recorded fr
     } finally { copy.run('Fox Sports 505', null); relist(); scheduled.setStatus(s.id, 'cancelled'); await noBackup(); }
 });
 
+test('#581: a guide id alone does not say that a stream whose name changed is still the channel', async () => {
+    const links = load('services/channelLinks.mts');
+    const guide = d().prepare("UPDATE playlist_items SET tvg_id = ? WHERE item_id = 'pos_1'"), copy = d().prepare("UPDATE backup_channels SET name = ?, tvg_id = ? WHERE stream_id = '5001'");
+    const noted = () => d().prepare("SELECT status, backup_identity AS i FROM channel_links WHERE primary_key = 's101' AND rank = 1").get();
+    const ways = async (s) => { const relist = unlist(); try { return (await engine._routeFor(scheduled.getById(s.id))).candidates.length; } catch { return 0; } finally { relist(); } };
+    const s = due({ windowMs: 7200000, startedAgoMs: -3600000 });
+    try {
+        await linkedBackup();
+        guide.run('fs.au');
+        copy.run('Fox Sports 505', 'fs.au');
+        d().prepare('UPDATE channel_links SET backup_identity = NULL').run();
+        await links.relinkAll();
+        assert.equal(noted().i, 'Fox Sports 505\nfs.au');
+        // its number goes to another channel, the old guide id still on it; the digits agree, so it goes on matching by that id
+        copy.run('Racing 505', 'fs.au');
+        await links.relinkAll();
+        await links.relinkAll();
+        assert.equal(noted().status, 'auto', 'the link itself is as it was');
+        assert.equal(noted().i, 'Fox Sports 505\nfs.au');
+        assert.equal(await ways(s), 0, 'not recorded from while the channel is missing');
+        // named as the channel again, in other words: noted as it is now
+        copy.run('AU: Fox Sports 505 HD', 'fs.au');
+        await links.relinkAll();
+        assert.equal(noted().i, 'AU: Fox Sports 505 HD\nfs.au');
+        assert.equal(await ways(s), 1);
+    } finally { guide.run(null); copy.run('Fox Sports 505', null); scheduled.setStatus(s.id, 'cancelled'); await noBackup(); }
+});
+
 test('#567: nor is a link a person approved or made, however many syncs come between, until it is approved again', async () => {
     const links = load('services/channelLinks.mts');
     await linkedBackup();

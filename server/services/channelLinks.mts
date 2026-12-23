@@ -197,6 +197,9 @@ export function linksWhileMissing(primarySourceId: number | string, primaryKey: 
     });
 }
 
+/** Does a match rest on the channel's name, not on its guide id alone? (An automatic raw-epg match has compared the names.) */
+const namesAgree = (c: Candidate | SiblingCandidate): boolean => c.method === 'raw-name' || c.method === 'raw-epg' || ('sameName' in c && c.sameName);
+
 /** Plan and write the links of one provider. `candidates(p)` gives a channel's fresh candidates. */
 function commit({ where, params, backupSourceId, channels, candidates, exists, identity = () => null, now }: {
     where: string; params: number[]; backupSourceId: number; channels: PrimaryChannel[]; now: number;
@@ -224,10 +227,12 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, i
     for (const p of channels) {
         const k = `${p.sourceId}\u0000${p.key}`;
         const fresh = candidates(p);
-        const matched = new Set(fresh.filter(c => c.status === 'auto').map(c => c.streamId));
-        // A person's link outlives a change of what its stream is: what it was when they chose it stays, unless it matches by itself.
-        emit(p.sourceId, p.key, planLinks(byChannel.get(k) || [], fresh, exists, now), r =>
-            (KEPT.has(r.status) && !matched.has(r.backup_stream_id) && r.backup_identity) || identity(r.backup_stream_id));
+        const matched = new Set(fresh.filter(c => c.status === 'auto' && namesAgree(c)).map(c => c.streamId));
+        const rows = byChannel.get(k) || [];
+        // What a stream was when it was linked stays noted, whatever it is now, unless it matches by its name too: a person's link
+        // outlives the change, and (#581) a provider can give the number to another channel and leave the old guide id on it.
+        emit(p.sourceId, p.key, planLinks(rows, fresh, exists, now), r =>
+            (!matched.has(r.backup_stream_id) && rows.find(o => o.backup_stream_id === r.backup_stream_id)?.backup_identity) || identity(r.backup_stream_id));
         byChannel.delete(k);
     }
     // Channels not visible now keep their decisions (a hidden category may come back). #567: one with a recording to come
