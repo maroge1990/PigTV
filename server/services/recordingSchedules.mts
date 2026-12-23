@@ -11,7 +11,7 @@ import { recordingWindow, stopOf } from './recordingWindow.mts';
 import { clashOutcome } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
-import { channelIdentity } from './recordingRoute.mts';
+import { channelIdentity, waitsForChannel } from './recordingRoute.mts';
 import { active } from './recordingCapture.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as notify from './notify.mts';
@@ -414,12 +414,12 @@ let choiceEpoch = 0;
  * judged to `floor`, not an overrun (`stopsAt`): a schedule due during a winner's overtime is not held for it and starts late.
  */
 function holds(rows: ScheduledRow[], settings: Partial<Settings>): Map<number, number[]> & { epoch?: number } {
-    const out = new Map(clashOutcome(rows, settings, { hard: true }).beatenBy);
+    const out = new Map(clashOutcome(rows.filter(r => !waitsForChannel(r)), settings, { hard: true }).beatenBy);
     const windowOf = (r: ScheduledRow): [number, number] => { const w = recordingWindow(r); return [w.startsAt, w.floor]; };
     for (const r of rows) {
         if (out.has(r.id) || !r.clash_winner || r.status !== 'waiting') continue;
         const w = scheduledDb.getById(r.clash_winner);
-        if (!w || ['cancelled', 'missed'].includes(w.status)) continue;
+        if (!w || ['cancelled', 'missed'].includes(w.status) || waitsForChannel(w)) continue; // #567
         // 0412: never a hold back on one this schedule now beats (two waiting on each other would both be missed)
         if ((out.get(w.id) || []).includes(r.id)) continue;
         const [a0, a1] = windowOf(r), [b0, b1] = windowOf(w);

@@ -42,6 +42,7 @@ before(async () => {
         if (path === '/headers' || (path === '/reheaders' && connections[path] > 1)) { res.writeHead(200, { 'Content-Type': 'video/mp2t' }); res.flushHeaders(); return; }
         if (path === '/partial') { res.writeHead(200, { 'Content-Type': 'video/mp2t' }); res.write(nextPackets(2)); return; }
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+        if (path === '/burst') res.write(nextPackets(2000)); // 376 kB at once, then as /ts
         const timer = setInterval(() => {
             if (res.destroyed) return clearInterval(timer);
             res.write(nextPackets(40));
@@ -135,6 +136,36 @@ test('a subscriber that does not read is evicted; the others are not slowed', as
     const n = got().length;
     await until(() => got().length > n, 'the reader still gets bytes');
     reader.leave();
+});
+
+test('#568: a recording reads its way through a burst; one that stays behind, or falls too far behind, is still ended', async () => {
+    Object.assign(T, { slowBytes: 128 * 1024, slowMs: 1500 });
+    const read = async (purpose) => {
+        const sub = await ingest.subscribe({ pool: purpose, url: `${base}/burst`, purpose });
+        let end = null, bytes = 0;
+        sub.on('ingest-end', (e) => { end = e; });
+        await sleep(300); // ffmpeg is starting: nothing is read yet
+        sub.on('data', (d) => { bytes += d.length; });
+        await sleep(1700); // past slowMs: the limit counts from when it was last under it
+        return { sub, end, bytes };
+    };
+    const recording = await read('recording');
+    assert.equal(recording.end, null);
+    assert.ok(recording.bytes > 376000, `the whole burst was read (${recording.bytes} B)`);
+    assert.equal(recording.sub.slowSince, null, 'back under the limit');
+    recording.sub.leave();
+
+    const stuck = await ingest.subscribe({ pool: 'stuck', url: `${base}/burst`, purpose: 'recording' });
+    const at = Date.now();
+    assert.deepEqual((await once(stuck, 'ingest-end'))[0], { reason: 'slow-consumer', providerReason: false });
+    assert.ok(Date.now() - at >= 1000, 'not at once');
+
+    T.burstBytes = 256 * 1024;
+    const over = await ingest.subscribe({ pool: 'over', url: `${base}/burst`, purpose: 'recording' });
+    const from = Date.now();
+    if (!over.endReason) await once(over, 'ingest-end');
+    assert.equal(over.endReason.reason, 'slow-consumer');
+    assert.ok(Date.now() - from < 1000, 'at once when it is over the hard limit');
 });
 
 test('the last subscriber leaving lingers; a rejoin in time reuses the connection, then it closes', async (t) => {

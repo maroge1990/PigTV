@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as media from './recordingMedia.mts';
 import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
-import { workRoot, isWorkDir, epochs, archiveOf, sealAll, stitchArchive } from './recordingEpochs.mts';
+import { workRoot, workDirFor, isWorkDir, epochs, archiveOf, sealAll, stitchArchive } from './recordingEpochs.mts';
 import { stopFollowers, videoInfo } from './recordingWatchCopy.mts';
 import type { Stitched } from './recordingEpochs.mts';
 import * as shareFs from './shareFs.mts'; // #8
@@ -87,6 +87,9 @@ const isFull = (err: unknown): boolean => isDiskFull(err) || FULL.test(String((e
 const finishHeld: Map<number, { at: number; until: number; why: string }> = new Map();
 const SOUND_BYTES_PER_SEC = 80000; // the most a Dolby part's sound takes (640 kbps)
 const FULL_RETRY_MS = 5 * 60 * 1000; // after a remux or copy that ran into the end of the disk
+/** #569: how many times in a row the recordings folder refused a recording's every form; each wait is twice the last. */
+const refusedRounds: Map<number, number> = new Map();
+const REFUSED_WAIT_MAX_MS = 6 * 60 * 60 * 1000;
 const fullWait = (err: unknown): number => ((err as { checked?: boolean }).checked ? 0 : FULL_RETRY_MS);
 /** Files on the share a call that never answered may still write, and whose recording each is (goesOnceSettled): they take room until it has ended. */
 const unsettled: Map<string, number> = new Map();
@@ -128,6 +131,7 @@ async function removeWork(rec: RecordingRow): Promise<void> {
     videoInfo.delete(rec.id);
     lastMoveTry.delete(rec.id);
     finishHeld.delete(rec.id);
+    refusedRounds.delete(rec.id);
     if (!isWorkDir(rec.work_dir)) return;
     try { await fsp.rm(rec.work_dir, { recursive: true, force: true }); } catch (err) {
         console.warn(`[Recordings] Could not delete the work folder of #${rec.id}: ${(err as Error).message}`);
@@ -395,8 +399,32 @@ async function deliverLastResort(rec: RecordingRow, stitched: Stitched): Promise
             console.warn(`[Recordings] #${rec.id}: its MP4 could not be made; its .ts waits for the recordings folder to respond`);
             return;
         }
+        if (allPiecesThere(rec)) {
+            // #569: a plain copy of pieces that are all there failed, so the recordings folder is at fault, as it may have been for the
+            // MP4 before it. All of it is tried again later; meanwhile the recording plays from its pieces.
+            recordingsDb.setSegmentFields(rec.id, { segment_attempts: 0 });
+            const rounds = refusedRounds.get(rec.id) || 0;
+            refusedRounds.set(rec.id, rounds + 1);
+            return holdFinish(rec.id, `the recordings folder could not take it (${(err as Error).message})`, Math.min(MOVE_RETRY_MS * 2 ** rounds, REFUSED_WAIT_MAX_MS));
+        }
+        console.error(`[Recordings] #${rec.id} could not be finished: ${(err as Error).message}`);
         recordingsDb.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed',
-            error: `The recording could not be finished (${(err as Error).message}); its segments are kept in appdata.` });
+            error: 'The recording could not be finished: some of its pieces cannot be read in appdata. The others are kept there.' });
+    }
+}
+
+/** Every piece the recording's lists name can be read in appdata. */
+function allPiecesThere(rec: RecordingRow): boolean {
+    const files = segmentFiles(rec);
+    return files.length > 0 && files.every(f => { try { fs.accessSync(f, fs.constants.R_OK); return true; } catch (e) { return false; } });
+}
+
+/** #569: up to 4.9.0 a share fault at the wrong moment left a recording failed for good with its pieces whole: it is taken up again. */
+function takeUpFailed(): void {
+    for (const rec of recordingsDb.findWithWorkDir()) {
+        if (rec.segment_state !== 'failed' || !rec.error?.startsWith('The recording could not be finished (') || !allPiecesThere(rec)) continue;
+        recordingsDb.setSegmentFields(rec.id, { status: 'recording', segment_state: 'finishing', segment_attempts: 0, error: null });
+        console.log(`[Recordings] #${rec.id} could not be finished before; its pieces are all there, so it is tried again`);
     }
 }
 
@@ -687,6 +715,24 @@ const ORPHAN_PASS_MS = 10 * 60 * 1000;
 const ORPHAN_MIN_AGE_MS = 2 * 60 * 1000;
 let lastOrphanPass = 0;
 let orphanErrorLogged = false;
+/**
+ * #570: footage this database knows nothing of (it was recorded after the backup that was restored) is never deleted, nor joined
+ * into a new recording that is given the same number: its folder gets a name nothing here uses, for a person to look at.
+ */
+function setAside(dir: string): void {
+    const kept = path.join(workRoot(), `kept-${path.basename(dir)}-${new Date().toISOString().replace(/[-:]|\..*/g, '')}`);
+    fs.renameSync(dir, kept);
+    console.warn(`[Recordings] ${path.basename(dir)} holds a recording this database does not know (was an older backup restored?): kept as ${kept}`);
+}
+const holdsFootage = (dir: string): boolean => epochs(dir).some(e => fs.readdirSync(e.dir).some(f => /^a\d+\.ts$/.test(f)));
+/** The work folder of a recording just made: never one that holds another's pieces. */
+function newWorkDir(recordingId: number): string {
+    const dir = workDirFor(recordingId);
+    try { if (holdsFootage(dir)) setAside(dir); } catch (err) { // never the reason a recording does not start
+        console.error(`[Recordings] ${path.basename(dir)} holds another recording's pieces and could not be renamed: ${(err as Error).message}`);
+    }
+    return dir;
+}
 async function removeOrphanWork(now = Date.now()): Promise<number> {
     let names: string[] = [];
     try { names = await fsp.readdir(workRoot()); } catch (e) { return 0; }
@@ -700,6 +746,8 @@ async function removeOrphanWork(now = Date.now()): Promise<number> {
             const st = await fsp.stat(dir);
             if (!st.isDirectory() || now - st.mtimeMs < ORPHAN_MIN_AGE_MS) continue;
             if (recordingsDb.getById(Number(m[1]))) continue; // looked at again: a row may have come since
+            // A number never given out here was given out by a newer database than this one.
+            if (Number(m[1]) > recordingsDb.lastId() && holdsFootage(dir)) { setAside(dir); continue; }
             await fsp.rm(dir, { recursive: true, force: true });
             removed++;
         } catch (err) {
@@ -719,6 +767,7 @@ async function processQueue(now = Date.now()): Promise<void> {
         await owners.whenSwept(); // 0279: never beside the start-up sweep
         if (!legacyChecked) {
             legacyChecked = true;
+            takeUpFailed();
             try { await recoverLegacyOriginals(); } catch (err) {
                 if ((err as ShareError).code === 'SHARE_UNRESPONSIVE') legacyChecked = false; // #287: checked again (inside this guard) once the share answers
                 console.error('[Recordings] Checking kept originals failed:', (err as Error).message);
@@ -773,7 +822,7 @@ function status() {
     };
 }
 
-export { ioFor, configure, processQueue, removeOrphanWork, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
+export { ioFor, configure, processQueue, removeOrphanWork, newWorkDir, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
     publishNoReplace as _publishNoReplace, _resetFreeBytes };
 // The work folder and the watch copy, under the names their callers know.
 export {
