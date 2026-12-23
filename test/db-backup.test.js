@@ -156,3 +156,28 @@ test('0489: a stale partial\'s -shm/-wal leftovers are removed with it; a recent
     assert.deepEqual(removed.sort(), stale.sort());
     assert.ok(fs.existsSync(path.join(dir, live)));
 });
+
+test('#596: the server\'s own copy is checked in the worker, never on the thread that serves streams', async () => {
+    const { dbPath } = fixture();
+    const real = Database.prototype.pragma, here = [];
+    Database.prototype.pragma = function (sql, ...rest) { here.push(sql); return real.call(this, sql, ...rest); };
+    let copy;
+    try { copy = await dbBackup.backup(dbPath, { reason: 'nightly', now: Date.UTC(2026, 10, 8) }); } finally { Database.prototype.pragma = real; }
+    assert.equal(rowsIn(copy), 3);
+    assert.deepEqual(here.filter(sql => /_check/.test(sql)), []);
+});
+
+test('#596: a copy that fails its check is refused and leaves nothing behind, made either way', async () => {
+    const { dbPath } = fixture();
+    const db = new Database(dbPath);
+    // A row its table does not allow: the database opens and copies, and only the check sees it.
+    db.exec('INSERT INTO t VALUES (NULL)');
+    db.unsafeMode(true);
+    db.pragma('writable_schema = ON');
+    db.prepare(`UPDATE sqlite_master SET sql = 'CREATE TABLE t (n INTEGER NOT NULL)' WHERE name = 't'`).run();
+    db.close();
+    const failed = /the copy failed its integrity check \(NULL value in t\.n\)/;
+    await assert.rejects(dbBackup.backup(dbPath, { reason: 'nightly' }), failed);
+    assert.throws(() => dbBackup.backupSync(dbPath, { reason: 'manual' }), failed);
+    assert.deepEqual(fs.readdirSync(path.join(path.dirname(dbPath), 'backups')), []);
+});
