@@ -110,6 +110,16 @@ test('a very long listing does not take the place of the game\'s own, booked alr
     }
 });
 
+test('an all-day block on air is not recorded for hours before the game, whose own listing then comes', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); espn(240);
+    const block = listing('one', -60, 24 * 60);
+    guide = [block]; assert.deepEqual(await booked(), []);
+    guide = [block, listing('two', 240, 360)]; assert.deepEqual(await booked(), ['two 240']);
+    // none has come: from half an hour before
+    sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits; DELETE FROM sport_games');
+    espn(30); guide = [block]; assert.deepEqual(await booked(), ['one -60']);
+});
+
 test('a short block beside the game itself is never taken for it', async () => {
     rule('team', 'Arsenal', { sport: 'Football' }); espn(20);
     for (const from of [-10, 5]) { // on air, or still to start
