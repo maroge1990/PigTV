@@ -43,6 +43,7 @@ class EpgGuide {
         this.scrollContainer = null;
         this.visibleRows = new Map(); // Map<index, rowElement>
         this.schedules = [];         // recordings scheduled or running (GET /api/recordings/scheduled)
+        this.cancelled = new Set();  // those whose cancel waits for its Undo: not listed meanwhile
         this._lastVisibleStart = -1;
         this._lastVisibleEnd = -1;
 
@@ -893,10 +894,16 @@ class EpgGuide {
         let html = '';
         let currentPos = startTime.getTime();
 
-        for (const [i, prog] of programmes.entries()) {
+        // Where two overlap the first is cut short, so neither is hidden; both begun before the grid's edge, the first has
+        // nothing left to show before the second, and goes after it.
+        const order = programmes.filter(p => p.stopMs > p.startMs);
+        for (let i = 0; i + 1 < order.length; i++) {
+            if (order[i].startMs < order[i + 1].startMs && order[i + 1].startMs < currentPos && order[i + 1].stopMs > currentPos) order.splice(i, 2, order[i + 1], order[i]);
+        }
+        for (const [i, prog] of order.entries()) {
             const progStart = Math.max(prog.startMs, currentPos);
-            const next = programmes[i + 1]; // where two overlap the first is cut short, so neither is hidden
-            const progEnd = Math.min(prog.stopMs, endTime.getTime(), next && next.startMs > progStart ? next.startMs : Infinity);
+            const next = order.slice(i + 1).find(p => p.startMs > progStart);
+            const progEnd = Math.min(prog.stopMs, endTime.getTime(), next ? next.startMs : Infinity);
             if (progEnd <= progStart) continue;
 
             // Fill gap if needed
@@ -1031,7 +1038,7 @@ class EpgGuide {
         const cl = window.app.channelList;
 
         // The player first, so its element is there; it may be closed again while the channels load (openPlayer)
-        if (!(await window.app.openPlayer())) return;
+        try { if (!(await window.app.openPlayer())) return; } catch (err) { UI.toast('The channels could not be loaded. Try again.', { kind: 'error' }); return; }
 
         // The guide and the channel list share the library's ids.
         let channel = cl.findChannel(sourceId, channelId);

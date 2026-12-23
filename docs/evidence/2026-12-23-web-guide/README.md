@@ -8,3 +8,5 @@ Chromium against a server with made-up channels and programmes; no real provider
   a held finger, a drag (it clicks nothing), favourite on and off, a category hidden in Settings (gone from All and the list on
   coming back), the window narrowed to the phone's rows and widened again. Also looked at: 820 and 2200 px wide.
 - Not run here: Safari, Firefox, a real phone, the MacBook gate.
+- Second review, fixed: of two programmes begun before the grid's edge the one inside the other is drawn first, then the rest of the
+  longer one; when the channels cannot be loaded it says that, not that the channel is missing.

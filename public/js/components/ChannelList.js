@@ -343,9 +343,11 @@ class ChannelList {
             const sourceTypes = new Map(this.sources.map(s => [Number(s.id), s.type]));
             this.channels = (rows || []).filter(r => wanted(r.sourceId)).map(r => this.fromLibraryRow(r, categoryNames, sourceTypes));
 
+            this.loadFailed = false;
             this.render();
         } catch (err) {
             if (stale()) return;
+            this.loadFailed = true; // what was loaded before stays; App.openPlayer asks
             console.error('Error loading channels:', err);
             if (this.listOpen && !this.games) UI.setState(this.container, 'error', 'The channel list could not be loaded.', { run: () => this.loadChannels() });
         } finally {
