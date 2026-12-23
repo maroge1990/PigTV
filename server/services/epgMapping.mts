@@ -466,6 +466,7 @@ function mirror(now = Date.now()): void {
 function reset() { cache = null; }
 
 export {
+    playlistTvgId,
     effectiveTvgId, rowTvgId, overrideFor, unmatched, searchEpgChannels, listMappings, setMapping, mirror,
     normaliseName, similarity, reset, MAX_TVG_ID,
     // R10

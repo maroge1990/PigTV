@@ -50,4 +50,4 @@ function fillMissingLogos(channels: any[]) {
 }
 
 const _reset = () => { epgIconIndex = null; };
-export { fillMissingLogos, _reset };
+export { fillMissingLogos, normaliseName, _reset };
