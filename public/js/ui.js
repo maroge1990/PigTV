@@ -794,14 +794,17 @@ const Menu = (() => {
         if (typeof onClose === 'function') onClose();
     }
 
+    /** Nothing to choose: nothing opens. */
     function open(button, items, options = {}) {
         close(false);
+        items = (items || []).filter(Boolean);
+        if (!items.length) return;
         const menu = document.createElement('div');
         menu.className = 'ui-menu';
         menu.id = `ui-menu-${++seq}`;
         menu.setAttribute('role', 'menu');
         if (options.label) menu.setAttribute('aria-label', options.label);
-        const rows = (items || []).filter(Boolean).map((item) => {
+        const rows = items.map((item) => {
             const row = document.createElement(item.href ? 'a' : 'button');
             if (item.href) {
                 row.href = item.href;

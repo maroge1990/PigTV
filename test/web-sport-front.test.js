@@ -115,6 +115,7 @@ test('read behind for Search: the games come without the page being shown, nothi
     page.mayShow = true;
     await page.readBehind();
     assert.equal(page.hidden, true);
+    assert.equal(page.mayShow, false, 'the scores wait for Sport\'s own answer');
     assert.equal(page.lookOfGame(page.game('ars')).teams.length, 2);
     page.front.games[0].events = [{ id: 'e7' }];
     assert.equal(page.cardOfEvent('e7').id, 'ars');

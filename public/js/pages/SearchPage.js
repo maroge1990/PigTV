@@ -19,6 +19,7 @@ class SearchPage {
         this.query = '';
         this.error = '';
         this.kind = 'all';        // the pill chosen
+        this.deleted = new Set(); // recordings deleted since the last question was asked
         this.over = false;        // opened over another page: Done goes back to it
         this._wanted = false;     // a draw that waits for a menu or a pop-up to close
         this.phoneQuery = window.matchMedia ? window.matchMedia('(max-width: 767.98px)') : null;
@@ -150,13 +151,14 @@ class SearchPage {
         const text = String(q || '').trim();
         this.query = String(q || '');
         if (text.length < SearchPage.MIN_CHARS) { this.clear(); return; }
-        const seq = ++this.seq;
+        const seq = ++this.seq, deleted = this.deleted = new Set();
         this.render();
         let answer = null, error = '';
         try { answer = await API.library.search(text); } catch (err) { error = UI.errorText(err, 'Search did not answer. Try again.'); }
         if (seq !== this.seq) return;
         if (!this.answer || this.answer.q !== answer?.q) this.kind = 'all';
         this.answer = answer;
+        for (const id of deleted) this.forgetRecording(id);
         this.error = error;
         this.render();
     }
@@ -168,6 +170,12 @@ class SearchPage {
         this.redraw();
         clearTimeout(this._around);
         if (this.active && !document.hidden) this._around = setTimeout(() => this.readAround(), SearchPage.AROUND_MS);
+    }
+
+    /** A recording has been deleted (its Undo is over): the answer held, or one on its way, no longer has it. */
+    forgetRecording(id) {
+        this.deleted.add(id);
+        if (this.answer?.recordings) this.answer.recordings = this.answer.recordings.filter((r) => String(r.id) !== String(id));
     }
 
     /** Something here was changed by another page's window: a recording set or cancelled, a name followed. */
@@ -338,7 +346,7 @@ class SearchPage {
         return `<li class="search-row"><button type="button" class="search-hit" data-row="${e(row.id)}" data-key="${e(row.id)}" aria-label="${e([name, sub, when, ...said].filter(Boolean).join(', '))}"></button>`
             + `<span class="search-art">${art}</span><span class="search-words"><span class="search-title">${title}</span><span class="search-sub pig-amount">${e(under ? `${sub} · ${when}` : sub)}</span></span>`
             + `<span class="search-end pig-amount">${mark}${when && !under ? `<span>${e(when)}</span>` : ''}</span>`
-            + (row.kind === 'team' ? '' : `<button type="button" class="gcard-more" data-more="${e(row.id)}" data-key="${e(`more ${row.id}`)}" aria-haspopup="menu" aria-expanded="false" aria-label="${e(`More for ${row.item.title || row.item.name}`)}">⋯</button>`) + '</li>';
+            + (!this.menuItems(row).length ? '' : `<button type="button" class="gcard-more" data-more="${e(row.id)}" data-key="${e(`more ${row.id}`)}" aria-haspopup="menu" aria-expanded="false" aria-label="${e(`More for ${row.item.title || row.item.name}`)}">⋯</button>`) + '</li>';
     }
 
     // ---- presses ----
@@ -376,11 +384,13 @@ class SearchPage {
     }
     watch(channel) { return this.app.epgGuide.playChannel(channel.name, channel.id, channel.sourceId); }
 
-    menuItems(id) {
-        const row = this.rowOf(id);
-        if (!row) return [];
+    /** A row's ⋯ menu; `of`: its id, or the row. Empty for a team. */
+    menuItems(of) {
+        const row = typeof of === 'string' ? this.rowOf(of) : of;
+        if (!row || row.kind === 'team') return [];
         const { kind, item } = row, now = SearchPage.now();
-        if (kind === 'game' && row.card) return this.sports().gameMenu(row.card.id);
+        const own = kind === 'game' && row.card ? this.sports().gameMenu(row.card.id) : [];
+        if (own.length) return own; // none for a game that is over but still listed: its channel's airing
         if (kind === 'recording') return this.recordings().menuItems(`continue:${item.id}`, { home: true });
         if (kind === 'channel') {
             const list = this.app.channelList, on = list.isFavorite(item.sourceId, item.id, item);
