@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 21:48:11 +0000
+Subject: [PATCH] tools: a picture run leaves nothing in the user's DerivedData
+
+Every device of every capture left a folder of 50 to 140 MB there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSGdVKaUzg8VtEcfX8
+---
+ Tools/snapshots.sh      | 2 +-
+ Tools/snapshots_test.py | 1 +
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/Tools/snapshots.sh b/Tools/snapshots.sh
+index 5df10088..0ef36eb9 100644
+--- a/Tools/snapshots.sh
++++ b/Tools/snapshots.sh
+@@ -177,7 +177,7 @@ capture() {
+             [ "$device" = tv ] || xcrun simctl status_bar "$udid" override --time "$CLOCK_BAR" --batteryState charged --batteryLevel 100
+             took="$(date +%s)"
+             xcodebuild -quiet -xctestrun "$run" -destination "platform=$platform,id=$udid" -resultBundlePath "$result" \
+-                test-without-building "$@" || { echo "snapshots: some screenshot tests failed on $device (shots kept)"; status=1; }
++                -derivedDataPath "$DERIVED" test-without-building "$@" || { echo "snapshots: some screenshot tests failed on $device (shots kept)"; status=1; }
+             [ "$device" = tv ] || xcrun simctl status_bar "$udid" clear >/dev/null 2>&1 || true
+             [ -s "$proof" ] || { echo "snapshots: the app did not have the fixed clock on $device" >&2; status=1; }
+         else
+diff --git a/Tools/snapshots_test.py b/Tools/snapshots_test.py
+index 579834ae..bfbd410b 100644
+--- a/Tools/snapshots_test.py
++++ b/Tools/snapshots_test.py
+@@ -27,6 +27,7 @@ if tool == "xcodebuild":
+         with open("%s/PigTV_%s27.0.xctestrun" % (folder, sdk), "wb") as f:
+             plistlib.dump({"TestConfigurations": [{"TestTargets": [{"UITargetAppPath": "x"}, {"BlueprintName": "units"}]}]}, f)
+         sys.exit()
++    assert after("-derivedDataPath").endswith("/build/snapshots/derived"), "a folder of its own in the user's DerivedData for every run"
+     with open(after("-xctestrun"), "rb") as f: app = plistlib.load(f)["TestConfigurations"][0]["TestTargets"][0]["UITargetAppEnvironmentVariables"]
+     assert app["DYLD_INSERT_LIBRARIES"].endswith(".dylib")
+     if env.get("FAKE_EDIT_DURING") and "again" in after("-resultBundlePath"):
+-- 
+2.43.0
+
