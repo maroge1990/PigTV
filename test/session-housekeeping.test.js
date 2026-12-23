@@ -31,6 +31,7 @@ test('a live stream nobody fetches is ended within minutes, by the server\'s own
         await settle();
         if (minute < 4) assert.ok(transcodeSession.peekSession(left.id), `still there after ${minute + 1} min`);
     }
+    for (let i = 0; i < 2000 && transcodeSession.peekSession(left.id); i++) await settle(); // its folder goes first
     assert.equal(transcodeSession.peekSession(left.id), null);
     assert.ok(transcodeSession.peekSession(watched.id));
     await transcodeSession.removeSession(watched.id);
