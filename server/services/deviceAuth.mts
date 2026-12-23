@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import JWT_SECRET from '../authSecret.mts';
 import * as sqlite from '../db/sqlite.mts';
+import * as alertDevices from './alertDevices.mts';
 import type { Request } from 'express';
 import type { Statement } from 'better-sqlite3';
 import type { Db } from '../db/types.mts';
@@ -49,7 +50,7 @@ function generateCode(length = 6): string {
 const NAME_MAX = 64;
 const PLATFORM_MAX = 32;
 
-function cleanLabel(value: unknown, max: number): string | null {
+export function cleanLabel(value: unknown, max: number): string | null {
     if (typeof value !== 'string') return null;
     const text = value
         .replace(/\s+/g, ' ')
@@ -190,6 +191,7 @@ export function revokeDevice(userId: number | string, deviceId: string): boolean
         UPDATE devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL
     `).run(Date.now(), deviceId, String(userId));
     touches.delete(deviceId);
+    if (result.changes) alertDevices.forgetPaired(deviceId);
     return result.changes > 0;
 }
 
@@ -200,6 +202,7 @@ export function revokeUserDevices(userId: number | string): number {
     const revoked = getDb().prepare<[number, string], { id: string }>('UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL RETURNING id')
         .all(Date.now(), String(userId));
     for (const { id } of revoked) touches.delete(id);
+    alertDevices.forgetUser(userId); // and no alert reaches a device until it signs in again
     getDb().prepare('DELETE FROM pairing_codes WHERE token IS NOT NULL AND device_id IN (SELECT id FROM devices WHERE user_id = ?)').run(String(userId));
     return revoked.length;
 }
@@ -212,6 +215,7 @@ export function removeUserDevices(userId: number | string): number {
     const db: Db = getDb();
     const ids = db.prepare<[string], { id: string }>('SELECT id FROM devices WHERE user_id = ?').all(String(userId)).map(r => r.id);
     db.prepare('DELETE FROM devices WHERE user_id = ?').run(String(userId));
+    alertDevices.forgetUser(userId, { account: true });
     for (const id of ids) touches.delete(id);
     return ids.length;
 }

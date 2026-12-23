@@ -40,6 +40,7 @@ exists, not built).
 | Top Shelf | Favourites as rendered cards with play links | — | ✓ | — | shipped |
 | Device pairing | Pair an Apple device by approving a code in the web app | admin | ✓ | ✓ | shipped |
 | Backups and webhook | Nightly database backup; one webhook URL for provider down, recording failed, licence expiring, guide running out, recordings stopped for low disk space, sport fixtures unreadable for two days and back | admin | — | — | shipped |
+| App alerts (C-AD, #487) | PigTV's own alerts: a favourite's game starts soon, moved or was called off, Remind me, the favourites' weekend; a recording is ready, went wrong or clashes with another; for admins, a provider, the disk, a subscription, the guide, a new device, backups; a switch for each kind, quiet hours, never a score. Nothing happens without Apple's push key and a registered device | — | — | (the app's part is to come) | gated (server only) |
 
 ## Sport
 

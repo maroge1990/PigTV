@@ -31,6 +31,7 @@ export default Object.freeze({
     PUBLIC_DIR: path.join(APP_ROOT, 'public'),
     DB_FILE: path.join(DATA_DIR, 'content.db'),
     AUTH_SECRET_FILE: path.join(DATA_DIR, 'auth-secret'),
+    PUSH_KEY_DIR: path.join(DATA_DIR, 'push'),
     CRASH_LOG_FILE: path.join(DATA_DIR, 'crashes.jsonl'),
     LOGOS_DIR: path.join(DATA_DIR, 'logos'),
     RECORDINGS_WORK_DIR: path.join(DATA_DIR, 'recordings-work'),

@@ -6,7 +6,8 @@
  *   2. cricket: the match description ("3rd Test", "1st Match");
  *   3. football: the season type's name when it names a knockout stage ("Round of 16"), never a league season;
  *   4. NFL postseason: the round by its week (Wild Card, Divisional Round, Conference Championship, Super Bowl);
- *   5. a numbered week or round: "Week n" (American football), else "Round n" (AFL, NRL, rugby).
+ *   5. a numbered week or round: "Week n" (American football), else "Finals week n" in the finals, else "Round n" (AFL,
+ *      NRL, rugby).
  * Plain words only: anything that is not short text (a URL, markup) is dropped.
  */
 type Raw = any; // an untrusted feed's JSON, checked where it is read
@@ -40,7 +41,9 @@ function stageOf(e: Raw, c: Raw, path: unknown): string | null {
     }
     const week = Number(e?.week?.number);
     if (!Number.isInteger(week) || week < 1 || week > 60) return null;
-    const post = Number(type?.type) === 3 || /post/i.test(String(type?.slug || type?.name || ''));
+    // the NRL's finals are its season type 2, by the name "2026 FINAL NRL" or the slug "2026-final-nrl": the words count too
+    const words = [e?.seasonType, e?.season, e?.boardSeason].flatMap(t => [t?.slug, t?.name]).filter(w => typeof w === 'string').join(' ');
+    const post = Number(type?.type) === 3 || /post|final|play-?off/i.test(words);
     const pre = Number(type?.type) === 1 || /pre/i.test(String(type?.slug || ''));
     if (pre) return null;
     if (p.startsWith('football/')) return post ? NFL_POST[week] || null : `Week ${week}`;
