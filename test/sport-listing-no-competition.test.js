@@ -84,6 +84,14 @@ test("a men's card never takes the listing of a women's game that only the seaso
     assert.deepEqual(on(8), []);
 });
 
+test('"Record when listed" on one game never books another competition\'s listing', async () => {
+    for (const n of [2, 8]) assert.equal(rules.create({ kind: 'game', gameId: GAMES.find(g => g.id.endsWith(`:${n}`)).id }, user.id).error, undefined);
+    await rules.evaluate({ now: NOW, fresh: true });
+    const booked = sqlite.getDb().prepare('SELECT sport_game_id g FROM scheduled_recordings').all().map(r => r.g);
+    assert.ok(booked.includes('espn:soccer/eng.1:2'), 'its own is booked');
+    assert.ok(!booked.includes('espn:soccer/eng.1:8'));
+});
+
 test('a listing two games fit, a youth side and a repeat hours later give a card no channel', () => {
     assert.deepEqual([on(4), on(5), on(6)], [[], [], []]);
 });

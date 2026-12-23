@@ -67,7 +67,7 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
 
 /** What every keyword rule of a pass reads: the guide, the games, and which listings are whose. */
 interface Guide { events: SportEvent[]; catalogue: officialGames.OfficialGame[]; listings: Joined }
-/** One evaluate(): worked out once, for the first rule that asks (`ahead`: the games a rule may book; `games`: one-game rules' listings, by league). */
+/** One evaluate(): worked out once, for the first rule that asks (`ahead`: the games a rule may book; `games`: one-game rules' listings, by the leagues the guide was read for). */
 export interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGame[]; games?: Map<string, Promise<Joined>> }
 type Joined = fixtureListings.Listings<SportEvent> & { events: SportEvent[] };
 async function guideOf(now: number, pass: Pass): Promise<Guide> {
@@ -141,13 +141,14 @@ export async function gameCandidates(rule: Rule, now: number, { games = null, ev
     // Codex round 1 on 1.4.3 (medium): a game the collector now says is postponed, cancelled or over is never scheduled,
     // whatever listing the guide still carries for its old time (over: once a second answer says so, sportsFixtures.seenOver)
     if (calledOff(game.id) || (game.state === 'finished' && sportsFixtures.seenOver(game.id))) return [];
-    // 0467 (0465 Codex round 1, high): joined against its league's whole catalogue (the matcher rejects ambiguous joins
-    // and gives a listing to the nearest game only when it sees the others), then only this game is kept.
-    const own = all.filter(g => g.league === game.league);
-    const read = async (): Promise<Joined> => joinOf(own, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events);
+    // 0467 (0465 Codex round 1, high): joined against the whole catalogue (the matcher rejects ambiguous joins and gives a
+    // listing to the nearest game only when it sees the others), then only this game is kept. Every league's, not only its
+    // own: a listing that names no competition may be the women's game of the same clubs (#590).
+    const leagues = [...new Set([...gameRuleLeagues(), game.league])].sort(), key = leagues.join('|');
+    const read = async (): Promise<Joined> => joinOf(all, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues })).events);
     const kept = pass.games ??= new Map();
-    if (!kept.has(game.league)) kept.set(game.league, read());
-    return gameAirings([game], await kept.get(game.league)!, now);
+    if (!kept.has(key)) kept.set(key, read());
+    return gameAirings([game], await kept.get(key)!, now);
 }
 
 /**
