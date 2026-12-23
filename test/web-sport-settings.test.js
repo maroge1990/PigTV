@@ -591,3 +591,18 @@ test('Score delay: each press shows at once; the presses made while one is savin
     puts[1][1]({ scoreDelaySeconds: 60, revision: 6 }); await done;
     assert.deepEqual(puts.map(p => p[0]), [{ scoreDelaySeconds: 40, revision: 4 }, { scoreDelaySeconds: 60, revision: 5 }]);
 });
+
+test('a team\'s pop-up opened from Search: a new one is followed with its id and its league; a followed one opens as it is', async () => {
+    let follows = { spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] };
+    const { settings, sheets, calls } = panel({ 'GET /sports/catalog': { sports: catalog }, 'GET /sports/follows': () => follows, 'GET /recordings/rules': [],
+        'GET /sports/suggestions': { suggestions: [] }, 'GET /sports/names': { names: [] }, 'GET /sports/preferences': {}, 'PUT /sports/follows': (body) => (follows = body) });
+    await settings.openTeam({ id: '256', name: 'Celtic', league: 'Champions League' });
+    assert.equal(sheets[0].title, 'Celtic');
+    assert.match(sheets[0].body.innerHTML, /data-act="name-add"[^>]*data-name="Celtic"/, 'not followed yet: its switch follows it');
+    await settings.act({ act: 'name-add', sport: 'Football', name: 'Celtic' });
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.find((c) => c[0] === 'PUT')[2].sports)), [{ sport: 'Football', leagues: ['EPL', 'Champions League'], teams: ['Arsenal', 'Celtic'],
+        teamIds: [{ name: 'Celtic', espnId: '256', league: 'Champions League' }] }]);
+    sheets[0].close();
+    await settings.openTeam({ id: '359', name: 'arsenal', league: 'EPL' });
+    assert.match(sheets[1].body.innerHTML, /data-act="name-remove"[^>]*data-name="Arsenal"/);
+});

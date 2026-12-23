@@ -106,3 +106,23 @@ test('the address: Sport is a page with places, so Back and the nav link reach i
     assert.match(html, /<script src="\/js\/pages\/SportView\.js[^"]*"><\/script>[\s\S]*<script src="\/js\/pages\/SportsPage\.js/);
 });
 
+
+test('read behind for Search: the games come without the page being shown, nothing is drawn or disclosed, and what is done here is told to Search', async () => {
+    const told = [];
+    const front = answer(), b = browser({ request: async (m, url) => (url === '/sports/front' ? front : { sports: [] }) });
+    const page = new b.context.window.SportsPage({ pages: { search: { changed: async () => told.push('changed'), redraw: () => told.push('redraw') } } });
+    const root = page.root = b.document.createElement('div');
+    page.mayShow = true;
+    await page.readBehind();
+    assert.equal(page.hidden, true);
+    assert.equal(page.mayShow, false, 'the scores wait for Sport\'s own answer');
+    assert.equal(page.lookOfGame(page.game('ars')).teams.length, 2);
+    page.front.games[0].events = [{ id: 'e7' }];
+    assert.equal(page.cardOfEvent('e7').id, 'ars');
+    assert.equal(page.cardOfEvent('nope'), null);
+    assert.equal(root.innerHTML, '');
+    told.length = 0;
+    await page.refresh();
+    page.render();
+    assert.deepEqual(told, ['changed', 'redraw']);
+});

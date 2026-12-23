@@ -29,11 +29,12 @@
   <link rel="stylesheet" href="css/recordings.css?v=7">
   <link rel="stylesheet" href="css/cards.css?v=2">
   <link rel="stylesheet" href="css/providers.css?v=2">
-  <link rel="stylesheet" href="css/last.css?v=10">
+  <link rel="stylesheet" href="css/last.css?v=11">
   <link rel="stylesheet" href="css/pig-radiance.css?v=1">
   <link rel="stylesheet" href="css/pig-glass.css?v=1">
-  <link rel="stylesheet" href="css/sport.css?v=11">
+  <link rel="stylesheet" href="css/sport.css?v=12">
   <link rel="stylesheet" href="css/sport-home.css?v=1">
+  <link rel="stylesheet" href="css/search.css?v=1">
   <link rel="stylesheet" href="css/player.css?v=4">
   <!-- HLS.js 1.5.7 for video playback, bundled so the app needs no internet -->
   <script src="/js/vendor/hls-1.5.7.min.js"></script>
@@ -190,6 +191,9 @@
       </div>
 
       <!-- Guide Page -->
+      <!-- #57 (D-66): Search (js/pages/SearchPage.js) -->
+      <div id="page-search" class="page"></div>
+
       <div id="page-guide" class="page">
         <h2 class="visually-hidden">TV Guide</h2>
         <div class="guide-band">
@@ -818,19 +822,18 @@
   <script src="/js/components/guide/ChannelDay.js?v=1"></script>
   <script src="/js/components/guide/Recording.js?v=2"></script>
   <script src="/js/components/guide/ProgrammeMenu.js?v=4"></script>
-  <script src="/js/components/SearchPanel.js?v=4"></script>
   <script src="/js/pages/LivePage.js?v=7"></script>
   <script src="/js/pages/Guide.js?v=6"></script>
   <script src="/js/pages/SportView.js?v=5"></script>
   <script src="/js/pages/sport/ChannelView.js?v=1"></script>
   <script src="/js/pages/sport/HomeLists.js?v=1"></script>
-  <script src="/js/pages/SportsPage.js?v=15"></script>
+  <script src="/js/pages/SportsPage.js?v=16"></script>
   <script src="/js/pages/sport/HomePage.js?v=1"></script>
   <script src="/js/pages/sport/SportLists.js?v=1"></script>
-  <script src="/js/pages/sport/Watch.js?v=6"></script>
+  <script src="/js/pages/sport/Watch.js?v=7"></script>
   <script src="/js/pages/sport/RecordState.js?v=3"></script>
   <script src="/js/pages/sport/RecordWindow.js?v=5"></script>
-  <script src="/js/pages/RecordingsPage.js?v=26"></script>
+  <script src="/js/pages/RecordingsPage.js?v=27"></script>
   <script src="/js/pages/recordings/Groups.js?v=1"></script>
   <script src="/js/pages/recordings/Recorded.js?v=4"></script>
   <script src="/js/pages/recordings/ComingUp.js?v=2"></script>
@@ -838,10 +841,11 @@
   <script src="/js/pages/recordings/Undo.js?v=3"></script>
   <script src="/js/pages/recordings/Player.js?v=3"></script>
   <script src="/js/pages/recordings/Controls.js?v=2"></script>
+  <script src="/js/pages/SearchPage.js?v=1"></script>
   <script src="/js/pages/ProvidersSettings.js?v=10"></script>
   <script src="/js/pages/BackupLinksSettings.js?v=5"></script>
-  <script src="/js/pages/SportSettings.js?v=10"></script>
-  <script src="/js/pages/Settings.js?v=23"></script>
+  <script src="/js/pages/SportSettings.js?v=11"></script>
+  <script src="/js/pages/Settings.js?v=24"></script>
   <script src="/js/pages/settings/Menu.js?v=1"></script>
   <script src="/js/pages/settings/GuideCategories.js?v=2"></script>
   <script src="/js/pages/settings/ProviderOptions.js?v=1"></script>
@@ -858,7 +862,7 @@
   <script src="/js/pages/StatusPage.js?v=13"></script>
   <script src="/js/providerReminders.js?v=3"></script>
   <script src="/js/recordingsFeed.js?v=1"></script>
-  <script src="/js/app.js?v=32" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
+  <script src="/js/app.js?v=33" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
 </body>
 
 </html>

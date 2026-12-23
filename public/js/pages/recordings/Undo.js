@@ -134,6 +134,7 @@ Object.assign(RecordingsPage.prototype, {
         const [kind, id] = key.split(':');
         const keep = (x) => String(x.id) !== id;
         if (kind === 'recording' && this.data.recordings) this.data.recordings = this.data.recordings.filter(keep);
+        if (kind === 'recording') this.app?.pages?.search?.forgetRecording?.(id);
         if (kind === 'schedule') {
             if (this.data.upcoming) this.data.upcoming = this.data.upcoming.filter(keep);
             if (this.data.recent) this.data.recent = this.data.recent.filter(keep);
