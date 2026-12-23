@@ -15,12 +15,12 @@
  *   Rules     what records by itself
  *   Undo      delete and cancel, with their Undo
  *   Player    playing a recording: where to resume, commercial breaks, Go to live
+ *   Controls  the controls over it (a class of its own, RecordingControls)
  */
 class RecordingsPage {
     static SECTIONS = ['recorded', 'scheduled', 'recurring'];
-    // #335: Go to live (a recording still recording): its own icon, an arrow to a dot; shown when more than NEAR_LIVE_SEC
+    // #335: Go to live (a recording still recording): shown when more than NEAR_LIVE_SEC
     // behind the newest point; it lands LIVE_MARGIN_SEC before the end of what can be seeked; Back is offered GO_LIVE_UNDO_MS.
-    static GO_LIVE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h11"/><path d="M10 8l4 4-4 4"/><circle cx="19" cy="12" r="2.6" fill="currentColor" stroke="none"/></svg>';
     static NEAR_LIVE_SEC = 30;
     static LIVE_MARGIN_SEC = 3;
     static GO_LIVE_UNDO_MS = 8000;

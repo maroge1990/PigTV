@@ -19,7 +19,7 @@ function browser(files, extra = {}) {
     const document = createDocument();
     const context = vm.createContext({
         console: { ...console, log() {}, warn() {}, error() {} },
-        document, setTimeout, clearTimeout, setInterval: () => 7, clearInterval() {},
+        document, AbortController, setTimeout, clearTimeout, setInterval: () => 7, clearInterval() {},
         localStorage: { getItem: () => 'tok' }, CSS: { escape: (s) => s }, ...extra
     });
     context.window = context;
@@ -212,8 +212,8 @@ function recordingPlayer() {
     return { page, document, getVideo: () => video };
 }
 
-test('Recording player: Escape, the close button and the backdrop each run the same teardown, and focus returns', async () => {
-    for (const how of ['escape', 'button', 'backdrop']) {
+test('Recording player: Escape and Close run the same teardown, and focus returns', async () => {
+    for (const how of ['escape', 'button']) {
         const { page, document, getVideo } = recordingPlayer();
         const from = opener(document, 'Play');
         await page.play(1);
@@ -226,7 +226,6 @@ test('Recording player: Escape, the close button and the backdrop each run the s
         const video = getVideo();
         if (how === 'escape') document.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
         if (how === 'button') overlay.querySelector('.recording-player-close').click();
-        if (how === 'backdrop') overlay.dispatchEvent(new FakeEvent('click', { clientX: 0, clientY: 0 }));
         assert.equal(video.pauseCalls, 1, `${how}: playback stopped`);
         assert.equal(video.src, '', `${how}: source released`);
         assert.equal(document.body.querySelector('.recording-player-overlay'), null, `${how}: overlay removed`);

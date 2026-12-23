@@ -634,6 +634,10 @@ button.pl-pill:hover {
     font-size: var(--text-xl);
   }
 
+  .rp-preview {
+    --width: 160px;
+  }
+
   .pl-list {
     right: 0;
     bottom: calc(100% + 10px);
@@ -667,6 +671,25 @@ button.pl-pill:hover {
     justify-content: space-between;
   }
 
+  /* a recording: two buttons, and the line has the card's width, with its times and buttons under it */
+  .recording-player-box .pl-cells {
+    justify-content: flex-start;
+  }
+
+  .recording-player-box .pl-line {
+    flex-wrap: wrap;
+    gap: 0 var(--space-md);
+  }
+
+  .recording-player-box .rp-scrub {
+    flex: 0 0 100%;
+    order: -1;
+  }
+
+  .recording-player-box .rp-end {
+    margin-left: auto;
+  }
+
   .pl-list {
     left: 0;
     width: auto;
@@ -679,6 +702,181 @@ button.pl-pill:hover {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+}
+
+/* A recording's player (js/pages/recordings/Controls.js): the same card over a window of its own, with a line that can be
+   dragged, its breaks marked on it, and the picture there above the pointer. */
+.recording-player-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}
+
+.recording-player-overlay[hidden] {
+  display: none; /* the picture floats */
+}
+
+.recording-player-box video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.recording-player-box.no-pointer {
+  cursor: none;
+}
+
+/* Preparing, or why it did not play, with Try again: Close stays in reach */
+.recording-player-status {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-lg);
+  pointer-events: none;
+}
+
+.recording-player-status[hidden] {
+  display: none;
+}
+
+.recording-player-status .state-block {
+  padding: var(--space-xl) var(--space-lg);
+  width: min(480px, 100%);
+  border-radius: 22px;
+  background: var(--media-plate-solid);
+  pointer-events: auto;
+}
+
+.has-status :is(.pl-mid > *, .pl-card, .rp-float, .pl-volume) {
+  visibility: hidden;
+}
+
+.rp-play .icon:first-child,
+.rp-play.is-paused .icon:last-child {
+  display: none;
+}
+
+.rp-play.is-paused .icon:first-child {
+  display: block;
+}
+
+.rp-game {
+  min-width: 0;
+}
+
+.rp-game .pl-detail {
+  padding-top: var(--space-xs);
+}
+
+.rp-auto[aria-pressed="true"] .pl-disc {
+  background: var(--media-accent);
+  color: var(--media-on-accent);
+}
+
+:is(.rp-auto, .rp-float)[hidden],
+.recording-sound-note[hidden] {
+  display: none;
+}
+
+.recording-sound-note {
+  grid-column: 1 / -1;
+  font-size: var(--text-md);
+}
+
+.rp-scrub {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.rp-knob {
+  position: absolute;
+  left: calc(var(--at, 0) * 100%);
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  border-radius: 50%;
+  background: var(--media-white);
+}
+
+.ad-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ad-markers span {
+  position: absolute;
+  top: calc(50% - 3px);
+  height: 6px;
+  border-radius: 2px;
+  background: var(--media-warn);
+}
+
+.rp-preview {
+  --width: 240px;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: clamp(var(--width) / 2, var(--preview, 0) * 100%, 100% - var(--width) / 2);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  width: var(--width);
+  pointer-events: none;
+}
+
+.rp-preview[hidden],
+.rp-picture[hidden] {
+  display: none;
+}
+
+.rp-picture {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--media-hairline);
+  border-radius: 12px;
+  background: var(--media-black) no-repeat;
+}
+
+.rp-preview b {
+  padding: 2px var(--space-sm);
+  border-radius: var(--radius-full);
+  background: var(--media-plate-solid);
+  font-size: var(--text-md);
+}
+
+/* Skip break and Go to live keep their places on the line, so nothing on it moves when one comes or goes */
+.skip-ad-btn {
+  background: var(--media-warn);
+  color: var(--media-on-accent);
+}
+
+.go-live-btn {
+  background: color-mix(in srgb, var(--media-live) 38%, var(--media-plate-solid));
+}
+
+:is(.skip-ad-btn, .go-live-btn, .go-live-note)[hidden] {
+  display: none;
+}
+
+.has-breaks .skip-ad-btn[hidden],
+.can-go-live .go-live-btn[hidden] {
+  display: inline-flex;
+  visibility: hidden;
+}
+
+.can-go-live .go-live-note:not([hidden]) + .go-live-btn {
+  display: none; /* "Back to 0:12:40" is in its place */
 }
 
 /* "Reconnecting…": a pill at the top of the picture while an automatic reconnect waits or runs. Under the in-player

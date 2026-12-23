@@ -5,8 +5,8 @@ const { loadUi } = require('./helpers/webUi');
 const { webSource } = require('./helpers/webSource');
 
 // #335 (D-67): Go to live on a recording still recording. The Recordings player (the real RecordingsPage and api.js in a
-// vm, a small fake DOM, timers the test runs) offers it only for a /watch of a recording in progress, as the modal's
-// last control, never by itself: only while playback is more than 30 s behind the newest point; the jump offers
+// vm, a small fake DOM, timers the test runs) offers it only for a /watch of a recording in progress, as the line's
+// last button, never by itself: only while playback is more than 30 s behind the newest point; the jump offers
 // "Back to h:mm:ss" for 8 s, which returns to the exact place.
 const js = (file) => webSource(`js/${file}`);
 
@@ -48,7 +48,7 @@ function make(respond) {
         }
     };
     const context = vm.createContext({
-        console: { ...console, error() {}, warn() {} }, localStorage: { getItem: () => 'tok' }, document,
+        console: { ...console, error() {}, warn() {} }, localStorage: { getItem: () => 'tok' }, document, AbortController,
         setTimeout: (fn, ms) => { const t = { fn, ms, done: false }; timers.push(t); if (ms < 1000) Promise.resolve().then(() => { t.done = true; fn(); }); return t; },
         clearTimeout: (t) => { if (t) t.done = true; },
         setInterval: () => 0, clearInterval: () => {},
@@ -68,15 +68,11 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r =>
 const watching = (url) => (url.includes('/watch') ? json({ url: '/api/recordings/2/live/master.m3u8', container: 'hls', recording: true, durationSec: 600 })
     : url.includes('/position') ? json({ position_sec: 0 }) : json({ url: '/api/recordings/2/media.mp4', container: 'mp4', durationSec: 600 }));
 
-test('#335: the player draws Go to live as the last control of the modal, red, with its own icon, hidden at first', () => {
-    const src = webSource('js/pages/RecordingsPage.js');
-    const box = src.slice(src.indexOf('<div class="recording-player-box">'), src.indexOf('`;', src.indexOf('<div class="recording-player-box">')));
-    const controls = [...box.matchAll(/<(?:button|div)[^>]*class="([^"]+)"/g)].map(m => m[1]);
-    assert.match(controls.at(-1), /\bgo-live-btn\b/, `Go to live is the last control (${controls.join(' | ')})`);
-    assert.match(controls.at(-1), /\bbtn-danger\b/, 'the web\'s red (danger) button');
-    assert.ok(controls.indexOf(controls.find(c => c.includes('skip-ad-btn'))) < controls.length - 1, 'after Skip ad');
-    assert.match(box, /class="btn btn-danger go-live-btn" hidden>\$\{RecordingsPage\.GO_LIVE_ICON\}<span>Go to live<\/span>/);
-    assert.match(src, /static GO_LIVE_ICON = '<svg[^']*<circle/, 'its own icon: an arrow to a dot');
+test('#335: the player draws Go to live as the last button on the line, after Skip break, hidden at first', () => {
+    const html = webSource('js/pages/RecordingsPage.js').split('static html(row, look)')[1].split('static whatHtml')[0];
+    const line = html.slice(html.indexOf('<div class="pl-line">'), html.indexOf('rp-end'));
+    const buttons = [...line.matchAll(/<button[^>]*class="([^"]+)"([^>]*)>([^<]*)/g)].map(m => [m[1], m[2].trim(), m[3]]);
+    assert.deepEqual(buttons, [['pl-live skip-ad-btn', 'hidden', 'Skip break'], ['pl-live go-live-back', '', ''], ['pl-live go-live-btn', 'hidden', 'Go to live']]);
 });
 
 test('#335: watching a recording in progress, Go to live shows only while more than 30 s behind the newest point', async () => {

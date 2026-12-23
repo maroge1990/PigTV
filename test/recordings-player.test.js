@@ -50,10 +50,10 @@ function make(respond, { hls = null, nativeHls = false, holdClock = false } = {}
         }
     };
     const context = vm.createContext({
-        console: { ...console, error() {}, warn() {} }, localStorage: { getItem: () => 'tok' }, document,
+        console: { ...console, error() {}, warn() {} }, localStorage: { getItem: () => 'tok' }, document, AbortController,
         // The fake clock: a wait is recorded and ends at once (nothing in the page is timed in real seconds).
         setTimeout: (fn, ms) => { delays.push(ms); if (!holdClock) Promise.resolve().then(fn); return 0; },
-        setInterval: () => 0, clearInterval: () => {},
+        setInterval: () => 0, clearInterval: () => {}, clearTimeout: () => {},
         fetch: async (url, opts = {}) => { requests.push(String(url)); return respond(String(url), opts.method || 'GET'); }
     });
     context.window = context;

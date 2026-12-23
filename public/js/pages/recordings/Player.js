@@ -10,14 +10,15 @@ Object.assign(RecordingsPage.prototype, {
      * still in progress), shows "Preparing…" while the server gets it ready, then plays it; every failure is written in
      * the player with Try again, never a silent black box. `watch` plays a recording in progress from its start, or from its
      * newest point with `live`; `noLive` leaves out its Go to live. `from`: where to start (seconds); without it, one that was
-     * part watched asks Resume or Start again first (0207: this login's own place).
+     * part watched asks Resume or Start again first (0207: this login's own place). `row`: the recording as another page's
+     * list answered it, for what the card says when this page has not loaded it.
      */
-    async play(id, { watch = false, noLive = false, live = false, from } = {}) {
+    async play(id, { watch = false, noLive = false, live = false, from, row = null } = {}) {
         this.closePlayer();
+        const known = (this.data.recordings || []).find(r => String(r.id) === String(id)) || row;
         let resumeAt = from || 0;
         if (!watch && from === undefined) {
-            const row = (this.data.recordings || []).find(r => String(r.id) === String(id));
-            const pos = await API.recordings.getPosition(id).catch(() => row); // the newest answer, else what the page holds
+            const pos = await API.recordings.getPosition(id).catch(() => known); // the newest answer, else what the page holds
             if (pos && pos.position_sec > 10 && !pos.watched) resumeAt = await this.askResume(id, pos.position_sec);
         }
         if (resumeAt === null) return; // left without choosing
@@ -27,32 +28,22 @@ Object.assign(RecordingsPage.prototype, {
         overlay.setAttribute('role', 'dialog');
         overlay.setAttribute('aria-modal', 'true');
         overlay.setAttribute('aria-label', 'Recording player');
-        overlay.innerHTML = `
-            <div class="recording-player-box">
-                <button class="recording-player-close" aria-label="Close player">&times;</button>
-                <video controls></video>
-                <div class="recording-player-status" hidden></div>
-                <div class="ad-markers" aria-hidden="true"></div>
-                <p class="recording-sound-note" role="status" hidden></p>
-                <button class="skip-ad-btn" hidden>Skip ad</button>
-                <div class="recording-player-actions">
-                    <div class="go-live-note" role="status" hidden><span class="go-live-note-text">Jumped to live</span><button type="button" class="btn btn-secondary btn-sm go-live-back"></button></div>
-                    <button type="button" class="btn btn-danger go-live-btn" hidden>${RecordingsPage.GO_LIVE_ICON}<span>Go to live</span></button>
-                </div>
-            </div>
-        `;
+        overlay.innerHTML = RecordingControls.html(known, known && this.look(known));
         overlay.querySelector('.recording-player-close').addEventListener('click', () => this.closePlayer());
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) this.closePlayer();
-        });
 
         document.body.appendChild(overlay);
         this._playerOverlay = overlay;
         // Escape closes it, and focus returns to what opened it when it closes.
         this._playerOpener = document.activeElement;
-        this._onPlayerKey = (e) => { if (e.key === 'Escape') this.closePlayer(); };
+        const controls = overlay._controls = new RecordingControls(overlay, { id, watching: watch, close: () => this.closePlayer(), clock: (sec) => this.formatClock(sec) });
+        this._onPlayerKey = (e) => { if (!controls.floating && !controls.key(e) && e.key === 'Escape') this.closePlayer(); };
         document.addEventListener('keydown', this._onPlayerKey);
-        overlay.querySelector('.recording-player-close').focus?.();
+        overlay.setAttribute('tabindex', '-1');
+        overlay.focus?.(); // Tab goes on to Close
+        // The page behind takes no focus while the player covers it; a floating picture gives it back.
+        controls.onFloat = (floating) => { this.coverPage(!floating); if (floating) this.focusPlayerOpener(); };
+        this.coverPage(true);
+        if (this.app?.player?._playing) this.app.player.userStop(); // a floating channel ends: one thing plays
 
         await this.startPlayback(overlay, id, { watch, resumeAt, noLive, live });
     },
@@ -64,6 +55,18 @@ Object.assign(RecordingsPage.prototype, {
         area.hidden = !kind;
         if (kind) UI.setState(area, kind, text, action);
         else area.innerHTML = '';
+        overlay.querySelector('.recording-player-box')?.classList?.toggle('has-status', !!kind);
+        overlay._controls?.show();
+    },
+
+    coverPage(covered) {
+        const app = document.getElementById('app');
+        if (app) app.inert = covered;
+    },
+
+    focusPlayerOpener() {
+        const opener = this._playerOpener;
+        if (opener && opener.focus && opener.isConnected !== false) opener.focus();
     },
 
     /**
@@ -161,16 +164,16 @@ Object.assign(RecordingsPage.prototype, {
     },
 
     /**
-     * #335 (D-67): Go to live on a recording still recording (/watch): the modal's last control, red, never shown by
-     * itself like Skip ad; it appears only while playback is more than 30 s behind the newest recorded point and goes
-     * once the recording has finished. The jump says "Jumped to live" with "Back to h:mm:ss" for 8 s, which returns to
-     * the exact place left.
+     * #335 (D-67): Go to live on a recording still recording (/watch): the last control on the player's line, red. It appears only while playback is more than 30 s behind the newest recorded point and goes
+     * once the recording has finished. After the jump "Back to h:mm:ss" is in its place for 8 s, which returns to the
+     * exact place left.
      */
     attachGoToLive(overlay, video, id = null) {
         const button = overlay.querySelector('.go-live-btn');
         const note = overlay.querySelector('.go-live-note');
         const back = overlay.querySelector('.go-live-back');
         if (!button || !video) return;
+        overlay.querySelector('.recording-player-box')?.classList?.add('can-go-live'); // keeps its place on the line
         const state = overlay._goLive = { finished: false, away: false, from: null, timer: null, poll: null };
         // the newest point: hls.js's live edge, else the end of what can be seeked less a few seconds
         const newest = () => {
@@ -323,11 +326,9 @@ Object.assign(RecordingsPage.prototype, {
     /**
      * Show detected commercial breaks and let them be skipped.
      *
-     * The button only exists while playback is inside a break, so it is absent
-     * the rest of the time rather than being another permanent control. The
-     * markers on the scrub bar matter during tuning: they are how you judge
-     * whether detection got it right, which is hard to tell from a button that
-     * may simply never appear.
+     * Skip break shows only while playback is inside a break, in a place of its own on the line, and a break beginning
+     * brings the controls up with it; with Auto-skip on, playback goes past the break instead. The markers on the line
+     * are how you judge whether detection got it right.
      */
     async attachAdSkipping(overlay, id) {
         const video = overlay.querySelector('video');
@@ -336,20 +337,15 @@ Object.assign(RecordingsPage.prototype, {
         if (!video || !button) return;
 
         let markers = [];
-        let autoSkip = false;
-
         try {
-            const [data, settings] = await Promise.all([
-                API.recordings.getMarkers(id),
-                API.settings.get().catch(() => ({}))
-            ]);
+            const data = await API.recordings.getMarkers(id);
             markers = (data.markers || []).map(m => ({ start: m.startMs / 1000, end: m.endMs / 1000 }));
-            autoSkip = settings.adAutoSkip === true;
         } catch (err) {
             return; // no markers is simply a player without the feature
         }
 
-        if (markers.length === 0) return;
+        if (markers.length === 0 || this._playerOverlay !== overlay) return;
+        overlay.querySelector('.recording-player-box')?.classList?.add('has-breaks');
 
         const paint = () => {
             const total = video.duration;
@@ -371,18 +367,19 @@ Object.assign(RecordingsPage.prototype, {
                 button.hidden = true;
                 return;
             }
-            if (autoSkip) {
+            if (RecordingControls.autoSkip()) {
+                button.hidden = true;
                 video.currentTime = active.end;
                 return;
             }
-            const left = Math.max(1, Math.round(active.end - video.currentTime));
-            button.textContent = `Skip ad · ${left}s`;
+            if (button.hidden) overlay._controls?.show();
             button.hidden = false;
         });
 
         button.addEventListener('click', () => {
             const active = currentBreak(video.currentTime);
             if (active) video.currentTime = active.end;
+            if (document.activeElement === button) overlay.focus?.(); // the button goes
             button.hidden = true;
         });
     },
@@ -391,11 +388,13 @@ Object.assign(RecordingsPage.prototype, {
         if (this._playerOverlay) this.teardownMedia(this._playerOverlay); // saves the position before the video goes
         if (this._onPlayerKey) { document.removeEventListener('keydown', this._onPlayerKey); this._onPlayerKey = null; }
         if (this._playerOverlay) {
+            const { _controls: controls } = this._playerOverlay;
+            controls?.destroy();
             this._playerOverlay.remove();
             this._playerOverlay = null;
-            const opener = this._playerOpener;
+            this.coverPage(false);
+            if (!controls?.floating) this.focusPlayerOpener(); // floating: the focus went back when it began
             this._playerOpener = null;
-            if (opener && opener.focus && opener.isConnected !== false) opener.focus();
         }
     }
 });

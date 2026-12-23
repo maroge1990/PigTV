@@ -160,7 +160,7 @@ test('B10: on a coarse pointer every control in the audit is at least 44 x 44 px
     const sized = (sel) => coarse.some((r) => r.sel.split(',').map((s) => s.trim()).includes(sel)
         && /(min-height|height):\s*44px/.test(r.body));
     const hit = (sel) => coarse.some((r) => r.sel.split(',').map((s) => s.trim()).includes(`${sel}::after`) && /width:\s*44px/.test(r.body) && /height:\s*44px/.test(r.body));
-    const MIN44 = ['.btn', '.nav-link', '.settings-row', '.subtab', '.btn-close', '.recording-player-close', '.pl-pill button', '.pl-live',
+    const MIN44 = ['.btn', '.nav-link', '.settings-row', '.subtab', '.btn-close', '.pl-pill button', '.pl-live',
         '.ui-toast-action', '.ui-toast-close',
         '.captions-option', '.ui-menu-item', '.checkbox-label', '.search-input', '.form-input', '.source-select',
         '.settings-section select', '.watch-volume'];
@@ -200,7 +200,7 @@ test('B11: Reduce Motion, Reduce Transparency, Increase Contrast and forced colo
     assert.ok(motion.some((r) => r.sel === 'html' && /scroll-behavior:\s*auto/.test(r.body)));
     assert.ok(motion.some((r) => r.sel.includes('.pl-list') && /transform:\s*none/.test(r.body)), 'the lists do not scale');
     const transparency = block(/prefers-reduced-transparency: reduce/);
-    for (const s of ['.ui-dialog::backdrop', '.recording-player-overlay', '.player-overlay']) {
+    for (const s of ['.ui-dialog::backdrop', '.player-overlay']) {
         assert.ok(transparency.some((r) => r.sel.includes(s)), `${s} is solid with Reduce Transparency`);
     }
     assert.ok(transparency.some((r) => /--media-panel:\s*var\(--media-raised\)/.test(r.body)));

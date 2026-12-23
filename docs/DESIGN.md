@@ -123,6 +123,9 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 - The picture card (`components/GameCard.js`): the two sides' colours, kept dark enough for white text, in both themes. The pop-up
   (`components/PopUp.js`): a coloured heading and rows, in the middle, at the right for a list, a sheet on a phone; the page
   behind has a 6 px blur and a 15 % scrim.
+- The recordings player has the live player's card (`recordings/Controls.js`): a line that is dragged, with a preview picture; Auto-skip
+  (kept in this browser) and Audio & subtitles; Skip break (amber) and Go to live (red) in their own place on the line. A game shows
+  both sides with "v", never a score.
 - Deleting, cancelling and stopping a rule happen at once with a 10-second Undo, on every page. What asks first: stopping a recording
   in progress (`PopUp.askStop`), and deleting a card put together by its title. Dates use `UI.dateTime`, `UI.dayHeading`, `UI.dayTime`.
 

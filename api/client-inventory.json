@@ -88,6 +88,14 @@
         "public/js/api.js:124"
       ],
       "why": "URL built in a variable (API.sports.page)"
+    },
+    {
+      "method": "GET",
+      "path": "/api/recordings/{p}/thumbnails/{p}/{p}.jpg",
+      "sites": [
+        "public/js/api.js:297"
+      ],
+      "why": "the address the thumbnails answer gives, used as given"
     }
   ],
   "webIgnore": [
