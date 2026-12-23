@@ -1,0 +1,192 @@
+/**
+ * App alerts about the server itself (C-AD, release 3), for admins: a provider is down, the disk is nearly full, a
+ * subscription ends, the guide or the fixtures are not updating, a device was added, backups fail.
+ *
+ * Read once a minute from what each part already keeps, so nothing here is called by them; the Settings webhook
+ * (notify.mts) goes on beside it. A problem is an episode (`alert_episodes`): told once it has lasted, told as over to
+ * whoever was told of it, and said again each day only while a recording is due. An alert goes through Apple, so it never
+ * names a provider: "your main TV provider".
+ */
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import * as db from '../db.mts';
+import * as sqlite from '../db/sqlite.mts';
+import type { Source as TvSource } from '../db.mts';
+import * as dbBackup from './dbBackup.mts';
+import * as providerAccounts from './providerAccounts.mts';
+import * as providerRouting from './providerRouting.mts';
+import * as folderHealth from './recordingFolderHealth.mts';
+import { workRoot } from './recordingEpochs.mts';
+import { getFreeSpaceGB } from './recordingMedia.mts';
+import { WARN_AFTER_MS } from './fixtureWatch.mts';
+import { day, safeTitle } from './alertWords.mts';
+import type { Fact, Kind, Listeners } from './alerts.mts';
+
+const lazyRequire = createRequire(import.meta.url);
+const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const DOWN_MS = 10 * MIN;
+/** Nearly full: this many times the space recordings must have; over again only at BACK times it, so it does not flicker. */
+const LOW = 1.5, BACK = 1.75;
+/** The guide is short at 36 hours, as Status and the webhook have it (syncService). */
+const GUIDE_MS = 36 * HOUR;
+/** Two nights without a copy, and the hours one may wait for plays to end. */
+const BACKUP_MS = 2 * DAY + 8 * HOUR;
+/** A server that was off has old answers: it must have had this long to ask again. */
+const SETTLED_MS = 8 * HOUR, TRIED_MS = 2 * HOUR;
+const NEWS_MS = 2 * DAY;
+
+/** A problem there is now. `after`: told once it has lasted this long; `source`: only this provider's recordings are at risk. */
+interface Problem { key: string; kind: string; text: string; after?: number; source?: number }
+interface Item { key: string; since: number; text: string; over?: boolean }
+interface Episode { key: string; kind: string; since: number; text: string; over: number }
+
+const providers = (): TvSource[] => db.sources.listParsed().filter(s => s.enabled !== false && s.type !== 'epg');
+const which = (s: Pick<TvSource, 'role'> | undefined): string => (s?.role === 'backup' ? 'A backup TV provider' : 'Your main TV provider');
+
+/** What each part says is wrong now; null: it cannot tell at the moment, so what was open stays open. By the start of the keys. */
+export const probes: Record<string, (now: number) => Problem[] | null> = {
+    provider: now => providers().filter(s => providerRouting.providerState(s.id, now) !== 'up')
+        .map(s => ({ key: `provider:${s.id}`, kind: 'providerDown', text: `${which(s)} is not working.`, after: DOWN_MS, source: Number(s.id) })),
+    disk(): Problem[] | null {
+        const min = folderHealth.minFreeGBOf(db.settings.getSync());
+        const out: Problem[] = folderHealth.get().problem === 'low-space' ? [{ key: 'disk:folder', kind: 'diskLow', text: 'The recordings folder is nearly full.' }] : [];
+        if (min <= 0) return out;
+        let dir = workRoot();
+        while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir); // made with the first recording
+        const free = getFreeSpaceGB(dir);
+        if (free === null) return null;
+        if (free < min) out.push({ key: 'disk:stop', kind: 'diskLow', text: 'The server’s disk is too full to record. Recordings wait until there is room.' });
+        if (free < min * (episode('disk:low') ? BACK : LOW)) out.push({ key: 'disk:low', kind: 'diskLow', text: 'The server’s disk is nearly full. Recordings will have to stop if it fills up.' });
+        return out;
+    },
+    guide(now): Problem[] | null {
+        const reach = lazyRequire('./syncService.mts').default.guideAhead() as Map<number, number> | undefined;
+        if (!reach) return null;
+        return db.sources.listParsed().filter(s => s.enabled !== false && reach.has(Number(s.id)) && reach.get(Number(s.id))! - now < GUIDE_MS)
+            .map(s => ({ key: `guide:${s.id}`, kind: 'dataStale', text: 'The TV guide is not updating and runs out soon. Recording rules see less until it does.' }));
+    },
+    fixtures(now): Problem[] | null {
+        if (uptime.ms() < TRIED_MS) return null;
+        const late = sqlite.getDb().prepare<[number], { league: string }>('SELECT league FROM sport_fixture_reads WHERE read_at < ?').all(now - WARN_AFTER_MS);
+        if (!late.length) return [];
+        const recorded = lazyRequire('./recordingRules.mts').recordingLeagues() as Set<string>;
+        return late.some(r => recorded.has(r.league)) ? [{ key: 'fixtures', kind: 'dataStale', text: 'Sport fixtures are not updating. A game that moves may not be recorded.' }] : [];
+    },
+    backup(now): Problem[] | null {
+        if (process.env.PIGTV_DB_BACKUPS === '0') return [];
+        if (uptime.ms() < SETTLED_MS) return null;
+        const newest = newestBackup(now);
+        return newest !== null && now - newest < BACKUP_MS ? [] : [{ key: 'backup', kind: 'backupFailed', text: 'No backup has been made for two nights.' }];
+    }
+};
+/** Tests set how long the server has run. */
+export const uptime = { ms: (): number => process.uptime() * 1000 };
+
+let backupRead: { at: number; newest: number | null } | null = null;
+/** When the newest copy was made: read from the folder at most every quarter of an hour. */
+function newestBackup(now: number): number | null {
+    if (!backupRead || Math.abs(now - backupRead.at) >= 15 * MIN) backupRead = { at: now, newest: dbBackup.newest(sqlite.getDb().name)?.at ?? null };
+    return backupRead.newest;
+}
+
+/** Said when it is over. None for a part of a problem that goes on. */
+const OVER: [start: string, text: string][] = [['provider:', 'The TV provider that was down works again.'], ['disk:low', 'The server’s disk has room again.'], ['disk:folder', 'The recordings folder has room again.'],
+    ['guide:', 'The TV guide is updating again.'], ['fixtures', 'Sport fixtures are updating again.'], ['backup', 'Backups are being made again.']];
+const overText = (key: string): string | null => OVER.find(([start]) => key.startsWith(start))?.[1] ?? null;
+
+// ---- episodes
+const store = () => sqlite.getDb();
+const episode = (key: string): Episode | undefined => store().prepare<[string], Episode>('SELECT * FROM alert_episodes WHERE key = ? AND over = 0').get(key);
+/** Open problems this run of the server has seen for itself: a provider's faults are forgotten in a restart, which mends nothing. */
+const seenHere = new Set<string>();
+
+/** Who got an alert about this episode. */
+function toldOf(e: Episode): string[] {
+    return store().prepare<[string, string, number], { user_id: string }>(`SELECT DISTINCT a.user_id FROM alerts a, json_each(a.items) i WHERE a.kind = ? AND json_extract(i.value, '$.key') = ?
+        AND json_extract(i.value, '$.since') = ? AND EXISTS (SELECT 1 FROM alert_sends s WHERE s.alert_id = a.id AND s.state = 'sent')`).all(e.kind, e.key, e.since).map(r => r.user_id);
+}
+/** Is a recording due within a day (of this provider's)? */
+function atRisk(now: number, source: number | undefined): boolean {
+    return Boolean(store().prepare(`SELECT 1 FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting') AND program_start < ? AND (? IS NULL OR source_id = ?) LIMIT 1`).get(now + DAY, source ?? null, source ?? null));
+}
+
+function episodes(now: number, admins: string[]): Fact<Item>[] {
+    const db = store(), out: Fact<Item>[] = [];
+    const seen = db.prepare<[string], { at: number }>('SELECT at FROM alert_facts WHERE key = ?');
+    const fact = (key: string, e: Episode, item: Item, users: string[]): void => { out.push({ key, kind: e.kind, item, users, expiresAt: now + NEWS_MS }); };
+    const held = db.prepare<[], Episode>('SELECT * FROM alert_episodes').all();
+    for (const [part, probe] of Object.entries(probes)) {
+        let problems: Problem[] | null = null;
+        try { problems = probe(now); } catch (err) { console.warn(`[Alerts] The ${part} check failed:`, (err as Error).message); }
+        if (!problems) continue;
+        const own = held.filter(e => e.key.split(':')[0] === part);
+        for (const p of problems) {
+            let e = own.find(x => x.key === p.key && !x.over);
+            if (!e) {
+                e = { key: p.key, kind: p.kind, since: now, text: p.text, over: 0 };
+                db.prepare('INSERT OR REPLACE INTO alert_episodes (key, kind, since, text, over) VALUES (@key, @kind, @since, @text, @over)').run(e);
+            }
+            seenHere.add(p.key);
+            const lasted = now - e.since, days = Math.floor(lasted / DAY), first = `${e.key}:${e.since}`, item = { key: e.key, since: e.since, text: p.text };
+            if (lasted < (p.after ?? 0)) continue;
+            if (!seen.get(first)) fact(first, e, item, admins);
+            else if (days > 0 && !seen.get(`${first}:${days}`) && atRisk(now, p.source)) fact(`${first}:${days}`, e, item, admins);
+        }
+        for (const e of own.filter(x => !problems.some(p => p.key === x.key))) {
+            const key = `${e.key}:${e.since}:over`, text = overText(e.key);
+            const mended = part !== 'provider' || (seenHere.has(e.key) && providers().some(s => `provider:${s.id}` === e.key));
+            const users = e.over || !text || !mended ? [] : toldOf(e).filter(u => admins.includes(u));
+            seenHere.delete(e.key);
+            if (!users.length) { db.prepare('DELETE FROM alert_episodes WHERE key = ?').run(e.key); continue; }
+            db.prepare('UPDATE alert_episodes SET over = 1 WHERE key = ?').run(e.key);
+            fact(key, e, { key: e.key, since: e.since, text: text!, over: true }, users);
+        }
+    }
+    return out;
+}
+
+// ---- the kinds
+const TITLES: Record<string, string> = { providerDown: 'TV provider', diskLow: 'Disk space', subscriptionEnding: 'Subscription ending', dataStale: 'Guide and fixtures', newDevice: 'New device', backupFailed: 'Backups' };
+/** All of one shape: fixed sentences, one or several. */
+function kindOf(id: string, still: (i: Item, now: number) => boolean): Kind<Item> {
+    return { id, group: 'system', adminOnly: true, mergeMs: 1 /* those of one look */, category: id === 'newDevice' ? 'NEW_DEVICE' : 'SERVER',
+        still: (i, _user, now) => still(i, now),
+        words: items => ({ title: TITLES[id]!, body: [...new Set(items.map(i => i.text))].join(' '), about: items.length > 1 ? { kind: id, count: items.length } : { kind: id } }) };
+}
+/** A problem while it lasts; its end unless it is back. */
+const lasting = (i: Item): boolean => (i.over ? !episode(i.key) : episode(i.key)?.since === i.since);
+
+interface Ending { key: string; text: string }
+/** Enabled providers' subscriptions: seven days before the end, and one. */
+function endings(now: number): Ending[] {
+    const all = providers();
+    return providerAccounts.reminders(all, now).filter(r => r.expiresAt > now)
+        .map(r => ({ key: `subscription:${r.id}:${r.expiresAt}:${r.daysLeft <= 1 ? 1 : 7}`, text: `${which(all.find(s => s.id === r.id))}’s subscription ends on ${day(r.expiresAt)}.` }));
+}
+const newDevices = (now: number): { id: string; name: string | null }[] => store().prepare<[number], { id: string; name: string | null }>('SELECT id, name FROM devices WHERE created_at > ? AND revoked_at IS NULL').all(now - NEWS_MS);
+
+const id = 'system', kinds: Kind[] = [
+    kindOf('providerDown', lasting), kindOf('diskLow', lasting),
+    kindOf('subscriptionEnding', (i, now) => endings(now).some(e => e.key === i.key)),
+    kindOf('dataStale', lasting),
+    kindOf('newDevice', (i, now) => newDevices(now).some(d => `device:${d.id}` === i.key)),
+    kindOf('backupFailed', lasting)
+];
+
+/** Everything there is to tell now, told before or not (alerts.mts knows). */
+function facts(now: number, { admins, users }: Listeners): Fact<Item>[] {
+    const listening = admins.filter(a => users.includes(a));
+    // looked at with nobody to tell too: an admin whose device joins later hears only what is new then
+    const out = episodes(now, listening);
+    for (const e of endings(now)) out.push({ key: e.key, kind: 'subscriptionEnding', item: { key: e.key, since: now, text: e.text }, users: listening, expiresAt: now + NEWS_MS });
+    const own = store().prepare<[string], { user_id: string }>('SELECT user_id FROM push_devices WHERE device_id = ?');
+    for (const d of newDevices(now)) {
+        const key = `device:${d.id}`, itself = own.get(d.id)?.user_id; // who is holding it knows
+        out.push({ key, kind: 'newDevice', item: { key, since: now, text: `“${safeTitle(d.name, 'A device')}” can now use your PigTV server. If that wasn’t you, remove it in Settings.` }, users: listening.filter(u => u !== itself), expiresAt: now + NEWS_MS });
+    }
+    return out;
+}
+
+function _reset(): void { seenHere.clear(); backupRead = null; }
+export { id, kinds, facts, _reset };

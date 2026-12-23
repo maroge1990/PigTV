@@ -19,6 +19,7 @@ import * as alertDevices from './alertDevices.mts';
 import type { PushDevice } from './alertDevices.mts';
 import * as alertGames from './alertGames.mts';
 import * as alertRecordings from './alertRecordings.mts';
+import * as alertSystem from './alertSystem.mts';
 import * as deviceAuth from './deviceAuth.mts';
 import * as pushKey from './pushKey.mts';
 import * as pushSend from './pushSend.mts';
@@ -29,7 +30,7 @@ export interface Words { title: string; body: string; about: Record<string, stri
 /** Accounts, by id: the admins, and those with a device that wants alerts. */
 export interface Listeners { admins: string[]; users: string[] }
 export interface Kind<I = any> {
-    id: string; group: 'games' | 'recordings'; adminOnly: boolean;
+    id: string; group: 'games' | 'recordings' | 'system'; adminOnly: boolean;
     /** sent in quiet hours too, and with no switch: each was asked for by itself */
     asked?: true;
     /** a second one within this joins the first, which is then replaced on the device */
@@ -56,7 +57,7 @@ const MAX_ATTEMPTS = 60;
 const baselineOf = (s: Source): string => `baseline:${s.id}`;
 const REPLACES_MS = 2 * DAY;
 
-const sources: Source[] = [alertGames, alertRecordings];
+const sources: Source[] = [alertGames, alertRecordings, alertSystem];
 const KINDS: Kind[] = sources.flatMap(s => s.kinds);
 const kindOf = new Map(KINDS.map(k => [k.id, k]));
 
@@ -168,7 +169,7 @@ async function look(clock: () => number): Promise<void> {
     const store = sqlite.getDb(), now = clock(), listening = alertDevices.listening();
     if (!listening.size) {
         // nobody listens any more: whoever registers next hears only what is new then
-        if (store.prepare('SELECT 1 FROM alert_facts LIMIT 1').get()) store.transaction(() => { store.exec('DELETE FROM alert_facts; DELETE FROM alert_sends; DELETE FROM alerts;'); })();
+        if (store.prepare('SELECT 1 FROM alert_facts LIMIT 1').get()) store.transaction(() => { store.exec('DELETE FROM alert_facts; DELETE FROM alert_sends; DELETE FROM alerts; DELETE FROM alert_episodes;'); })();
         return;
     }
     const users = new Map((await db.users.getAll()).map(u => [String(u.id), u]));

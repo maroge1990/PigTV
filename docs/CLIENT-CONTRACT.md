@@ -1981,9 +1981,15 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `recordingReady` | It can be played | who booked it | `RECORDING_READY` |
 | `recordingProblem` | It failed, was missed or was cut short | who booked it, and admins | `RECORDING_PROBLEM` |
 | `recordingClash` | Two do not both fit and nobody has chosen, while the later start is still to come | who booked either | `RECORDING_CLASH` |
+| `providerDown` | A provider has been down for 10 minutes; when it works again | admins, as all below | `SERVER` |
+| `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
+| `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |
+| `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old; when they update again | | `SERVER` |
+| `newDevice` | A device was paired, by anyone; not to who holds it | | `NEW_DEVICE` |
+| `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
 
 - The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
-  (`time-sensitive` only for Remind me and a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` or `{ kind, gameId, badges? }` for one, `{ kind, count }`
+  (`time-sensitive` only for Remind me and a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` or `{ kind, gameId, badges? }` for one (the server's own: `{ kind }`), `{ kind, count }`
   for several, `{ kind: "test" }`.
 - **Never a score or a result.** A game is its two sides, or with Hide scores on and in a finals game only its stage. No length of a
   recording, picture, channel, provider or error text either.
@@ -1995,3 +2001,5 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   `badges`: both sides' crests in the card's order, public ESPN addresses (`https://a.espncdn.com/…`), sent with
   `mutable-content: 1` so the app can draw them; absent when a side has none or may not be named. A time ESPN has not settled
   is never gone by. `recordingReady` about a game takes the place of that game's own alert.
+- The server's own alerts never name a provider ("Your main TV provider"). Only an admin's `kinds` have them. A problem is said
+  once, its end once to who was told of it, and again each day it lasts only while a recording is due within a day.
