@@ -22,13 +22,17 @@ Object.assign(SportsPage.prototype, {
         const w = { kind, id, d, timer: null }, heading = PopUp.heading(d), tooSoon = PopUp.careful(d);
         // `focus`: the control to focus after (#358: a page of the record window opened or left), else the one focused now
         w.redraw = (focus = null) => {
-            const key = focus || (typeof document !== 'undefined' && d.el.contains?.(document.activeElement) ? document.activeElement?.getAttribute?.('data-key') : null);
+            const held = typeof document !== 'undefined' ? document.activeElement : null;
+            // #576: the control last focused is kept while a save has it off and the focus has nowhere to be
+            if (held && held !== document.body && d.el.contains?.(held)) w.key = held.getAttribute?.('data-key') || null;
+            else if (held && held !== document.body) w.key = null;
+            const key = focus || w.key;
             const { head, body, footer } = draw();
             heading(head);
             d.body.innerHTML = body;
             d.footer.replaceChildren(...(footer || []));
             if (w.st?.busy) d.body.setAttribute('aria-busy', 'true'); else d.body.removeAttribute('aria-busy');
-            if (key) [...(d.el.querySelectorAll?.('[data-key]') || [])].find(n => n.getAttribute('data-key') === key)?.focus?.({ preventScroll: true });
+            if (key) ExtraTime.refocus(d.el, key);
         };
         // Escape on a page of the window goes back to its main page, keeping what was chosen there (#576)
         d.el.addEventListener('cancel', (e) => {

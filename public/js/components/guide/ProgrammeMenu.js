@@ -56,7 +56,7 @@ Object.assign(EpgGuide.prototype, {
                 + rows.map(([id, label, danger]) => `<button type="button" class="popup-row${danger ? ' is-danger' : ''}" id="${id}"><span class="popup-label">${label}</span></button>`).join('');
             footer.innerHTML = main && !extra ? `<button type="button" class="btn btn-primary" id="${main[0]}">${main[1]}</button>` : '';
             for (const [id, run] of Object.entries(actions)) { const b = dialog.el.querySelector(`#${id}`); if (b) b.onclick = (ev) => (tooSoon(ev) || (busy && id !== 'modal-watch') ? undefined : run()); }
-            if (focus) dialog.el.querySelector(`[data-key="${focus}"]`)?.focus?.();
+            if (focus) ExtraTime.refocus(dialog.el, focus);
         };
         body.addEventListener('click', (e) => {
             const to = e.target?.closest?.('[data-act="r-screen"]')?.getAttribute('data-to');

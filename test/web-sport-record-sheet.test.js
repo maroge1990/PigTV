@@ -294,3 +294,22 @@ test('#576 Escape on the Extra time page goes back to the main page, keeping the
     assert.equal(dialog(), null);
 });
 
+
+test('#576 focus never drops to the page: after a failed save it is back on Record game; at a stepper\'s limit on the other stepper', async () => {
+    const h = await harness();
+    h.b.context.API.recordings.schedule = async () => { throw new Error('No.'); };
+    h.p.openRecord('nxt');
+    await h.settle();
+    const doc = h.b.document;
+    h.footer('r-save').focus();
+    h.footer('r-save').click();
+    doc.activeElement = doc.body; // what a browser does once the focused button is replaced by one that is off
+    await h.settle();
+    assert.equal(doc.activeElement.getAttribute('data-key'), 'r:r-save');
+
+    const to = [];
+    const button = (key, off) => ({ disabled: off, getAttribute: () => key, focus: () => to.push(key) });
+    const at = [button('r:pre:-1', true), button('r:pre:1', false)];
+    h.b.context.window.ExtraTime.refocus({ querySelectorAll: () => at }, 'r:pre:-1');
+    assert.deepEqual(to, ['r:pre:1']);
+});
