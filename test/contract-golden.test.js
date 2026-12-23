@@ -94,7 +94,7 @@ before(async () => {
     tokenA = device('golden-apple-tv');
     tokenB = device('golden-ipad');
     load('db/recordingsDb.mts').initSchema();
-    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 1 });
+    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxProviderStreams: 1 });
     segments._setWorkRoot(path.join(sandbox, 'work'));
 
     // The mounts index.js makes for these routes, in its order, with what index.js puts in front of them.

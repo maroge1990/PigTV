@@ -80,7 +80,7 @@ before(async () => {
     link.run(A.id, C.id, '7001', Date.now());
 
     fs.mkdirSync(path.join(sandbox, 'recordings'), { recursive: true });
-    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5 });
+    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0 });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: path.join(sandbox, 'no-ffprobe') });
     engine.shutdown(); // the test drives tick() itself
 });

@@ -321,17 +321,17 @@ test('Recording settings: a bad number is refused with a message beside it and n
     const page = newSettingsPage(c.window);
     const set = (id, value, min, max) => Object.assign(doc.getElementById(id), { value, min: String(min), max: String(max) });
     const fill = (over = {}) => {
-        const v = { 'dvr-setting-pre': ['1', 0, 60], 'dvr-setting-post': ['5', 0, 120], 'dvr-setting-max': ['1', 1, 10],
+        const v = { 'dvr-setting-pre': ['1', 0, 60], 'dvr-setting-post': ['5', 0, 120],
             'dvr-setting-minfree': ['10', 0, 10000], ...over };
         for (const [id, [value, min, max]] of Object.entries(v)) set(id, value, min, max);
         Object.assign(doc.getElementById('dvr-setting-path'), { value: '/rec' });
     };
     const status = doc.getElementById('dvr-settings-status');
-    fill({ 'dvr-setting-pre': ['abc', 0, 60], 'dvr-setting-max': ['11', 1, 10] });
+    fill({ 'dvr-setting-pre': ['abc', 0, 60], 'dvr-setting-post': ['121', 0, 120] });
     await page.recording.saveRecordingSettings();
     assert.deepEqual(saved, [], 'nothing was sent');
     assert.equal(doc.getElementById('dvr-setting-pre').after.textContent, 'Enter a whole number from 0 to 60.');
-    assert.equal(doc.getElementById('dvr-setting-max').after.textContent, 'Enter a whole number from 1 to 10.');
+    assert.equal(doc.getElementById('dvr-setting-post').after.textContent, 'Enter a whole number from 0 to 120.');
     assert.match(status.textContent, /Nothing was saved/);
     fill({ 'dvr-setting-pre': ['0', 0, 60] });
     await page.recording.saveRecordingSettings();

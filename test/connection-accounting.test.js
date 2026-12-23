@@ -141,7 +141,7 @@ before(async () => {
     item.run(`${A.id}:pos_4`, A.id, 'pos_4', 'New Here', 4, 's4', `${base}/4.ts`);
     item.run(`${A.id}:pos_5`, A.id, 'pos_5', 'New Too', 5, 's5', `${base}/5.ts`);
     await db.settings.update({ maxProviderStreams: 1, recordingsPath: path.join(sandbox, 'recordings'),
-        minFreeSpaceGB: 0, maxConcurrentRecordings: 3 });
+        minFreeSpaceGB: 0 });
 
     engine.init({ ffmpegPath: RECFF, ffprobePath: FFPROBE });
     engine.shutdown();
