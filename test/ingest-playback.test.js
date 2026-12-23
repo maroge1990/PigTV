@@ -134,7 +134,7 @@ before(async () => {
     item.run(`${A.id}:pos_2`, A.id, 'pos_2', 'Fox League', 2, 's2', `${base}/2.ts`);
     item.run(`${A.id}:pos_3`, A.id, 'pos_3', 'Slow Starter', 3, 's3', `${base}/slow.ts`);
     db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ maxProviderStreams: 1, recordingsPath: path.join(sandbox, 'recordings'),
-        minFreeSpaceGB: 0, maxConcurrentRecordings: 3 });
+        minFreeSpaceGB: 0 });
 
     engine.init({ ffmpegPath: RECFF, ffprobePath: FFPROBE });
     engine.shutdown();
