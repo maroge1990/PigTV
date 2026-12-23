@@ -13,7 +13,7 @@ import appRoot from '../appRoot.mts'; // stored in recordings.work_dir: must nev
 export interface Epoch { n: number; name: string; dir: string }
 export interface Segment { name: string; duration: number }
 export interface Parsed { segments: Segment[]; ended: boolean }
-export interface CaptureInput { url: string; userAgent: string; feed?: boolean }
+export interface CaptureInput { url: string; userAgent: string; feed?: boolean; /** Not for a copy only tried (#558): there a lost connection is the answer. */ reconnect?: boolean }
 /** captureGrowth's memory of an epoch (one object per epoch, kept by the caller). */
 export interface Growth { next?: number; doneBytes?: number }
 export interface Stitched { file: string; segments: number; durationSec: number }
@@ -98,13 +98,11 @@ function nextEpoch(workDir: string): { n: number; dir: string; offsetSec: number
  * user agent and reconnect options, then the URL. From the shared feed (`feed` true): stdin only,
  * since the ingest does the provider-facing part (user agent, reconnect) itself.
  */
-function captureInput({ url, userAgent, feed = false }: CaptureInput): string[] {
+function captureInput({ url, userAgent, feed = false, reconnect = true }: CaptureInput): string[] {
     if (feed) return ['-i', 'pipe:0'];
     return [
         '-user_agent', userAgent,
-        '-reconnect', '1',
-        '-reconnect_streamed', '1',
-        '-reconnect_delay_max', '5',
+        ...(reconnect ? ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5'] : []),
         '-i', url
     ];
 }
@@ -115,10 +113,10 @@ function captureInput({ url, userAgent, feed = false }: CaptureInput): string[] 
  * undo -output_ts_offset (it shifts the first timestamp to 0). temp_file: a segment only appears
  * under its name once it is complete.
  */
-function captureArgs({ userAgent, url, epochDir, offsetSec = 0, feed = false }: CaptureInput & { epochDir: string; offsetSec?: number }): string[] {
+function captureArgs({ userAgent, url, epochDir, offsetSec = 0, feed = false, reconnect = true }: CaptureInput & { epochDir: string; offsetSec?: number }): string[] {
     return [
         '-y',
-        ...captureInput({ url, userAgent, feed }),
+        ...captureInput({ url, userAgent, feed, reconnect }),
         '-map', '0:v?',
         '-map', '0:a?',
         '-ignore_unknown',
@@ -137,10 +135,15 @@ function captureArgs({ userAgent, url, epochDir, offsetSec = 0, feed = false }: 
     ];
 }
 
-/** The newest finished piece of an epoch, or null (#558). */
-function newestPiece(epochDir: string): string | null {
-    const last = archiveOf(epochDir).segments.at(-1);
-    return last ? path.join(epochDir, last.name) : null;
+/** The newest finished pieces of an epoch, in order, that hold `seconds` together (at least one); none when it has less (#558). */
+function newestPieces(epochDir: string, seconds = 0): string[] {
+    const { segments } = archiveOf(epochDir), names: string[] = [];
+    let held = 0;
+    for (let i = segments.length - 1; i >= 0; i--) {
+        names.unshift(path.join(epochDir, segments[i]!.name));
+        if ((held += segments[i]!.duration) >= seconds) return names;
+    }
+    return [];
 }
 
 /** Bytes written into an epoch so far (segments, the one being written, the playlist). */
@@ -287,5 +290,5 @@ function stitchArchive(workDir: string): Stitched {
 export {
     SEGMENT_SEC, EPOCH_RE, workRoot, _setWorkRoot, workDirFor, isWorkDir, epochs, readPlaylist, archiveOf, lengthOf, recordedSeconds,
     epochSegmentCount, archiveSegmentCount, folderProblem, nextEpoch, captureInput, captureArgs, captureBytes, captureGrowth, sealEpoch,
-    sealAll, newestPiece, epochSeconds, epochKbps, trailingLowRate, trimEpoch, stitchArchive
+    sealAll, newestPieces, epochSeconds, epochKbps, trailingLowRate, trimEpoch, stitchArchive
 };

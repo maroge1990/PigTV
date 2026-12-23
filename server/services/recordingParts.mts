@@ -108,11 +108,13 @@ function play(file: string, kind: Kind, from: number, seconds: number, signal: S
 
 // Brighter than this somewhere: not black.
 const LIT = 40;
-/** #558: what the first `seconds` of a capture lack: its picture (none, or black) or its sound (none, or silence); null when nothing. */
-export async function lacks(list: string, seconds: number, waitMs: number): Promise<string | null> {
-    const [picture, sound] = await Promise.all([play(list, 'picture', 0, seconds, null, waitMs), play(list, 'sound', 0, seconds, null, waitMs)]);
-    if (!picture?.amount || picture.level < LIT) return 'no picture';
-    return !sound?.amount || sound.level < AUDIBLE ? 'no sound' : null;
+/** #558: what the first `seconds` of these pieces of a capture (MPEG-TS, one after the other) lack: its picture (none, or black) or its sound (none, or silence); null when nothing, undefined when that took too long to say. */
+export async function lacks(pieces: string[], seconds: number, waitMs: number): Promise<string | null | undefined> {
+    const file = `concat:${pieces.join('|')}`;
+    const [picture, sound] = await Promise.all([play(file, 'picture', 0, seconds, null, waitMs), play(file, 'sound', 0, seconds, null, waitMs)]);
+    if (!picture || !sound) return undefined;
+    if (!picture.amount || picture.level < LIT) return 'no picture';
+    return !sound.amount || sound.level < AUDIBLE ? 'no sound' : null;
 }
 
 /** Where in a part to listen and look: near its start, its middle and near its end; once for a short one. */

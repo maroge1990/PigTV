@@ -756,8 +756,8 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
         const settings = await getSettings();
         const last = recordingsDb.getById(cont.resume.recordingId);
         let route: Route | null = null, index = -1; // (Backups removed meanwhile: the primary alone, tried the same way.)
-        const retry = !atOnce && retryDue(cont, now) ? { ownFirst: cont.newGap !== false && !cont.refused } : null; // #558
-        try { ({ route, index } = nextWay(await routeFor(schedule, cont.resume.before), settings, last, retry, cont.moveTo)); } catch (e) { route = null; }
+        const to = cont.moveTo, retry = !atOnce && retryDue(cont, now) ? { ownFirst: cont.newGap !== false && !cont.refused } : null; // #558
+        try { ({ route, index } = nextWay(await routeFor(schedule, cont.resume.before), settings, last, retry, to)); } catch (e) { route = null; } cont.moveTo = undefined;
         // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).
         const mustJoin = cont.notStarted && recordingConnections() >= recordingSlots(settings) ? await sharedRecordingKey(schedule, settings) : undefined;
         if (route && mustJoin !== undefined) index = mustJoin ? route.candidates.findIndex(c => ingestKeyOf(c) === mustJoin) : -1;
@@ -798,7 +798,7 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
         if (refused && !feed && refusedRetry(route, candidate)) { // #558
             removeEmpty(folder.dir);
             providerRouting.noteFailure(candidate, route!.primaryKey);
-            cont.refused = true;
+            cont.refused = !to;
             return notNow(`${candidate.providerName} is still away`);
         }
         if (Date.now() >= currentStopTime(schedule)) { removeEmpty(folder.dir); return leaveFeed(feed); } // its time went by meanwhile: the next tick ends it

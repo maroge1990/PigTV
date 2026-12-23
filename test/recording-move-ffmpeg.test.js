@@ -54,7 +54,7 @@ before(async () => {
         let at = 0;
         const timer = setInterval(() => {
             if (at < all.length) res.write(all.subarray(at, at += step));
-            if (kind === 'breaks' && at >= step * 30) { sends[p] = 'refuses'; res.destroy(); }
+            if (kind === 'breaks' && at >= step * 30) res.destroy(); // and answers again when asked
         }, 100);
         res.on('close', () => { clearInterval(timer); open[p]--; });
     });
@@ -92,9 +92,9 @@ after(() => {
     removeSandbox(sandbox);
 });
 
-/** A recording on Main, which is black, while all had just failed: the longest ago comes first. The copies send `kinds`. */
-async function onMain(kinds, shared) {
-    sends.main = 'black';
+/** A recording on Main, black unless said, while all had just failed: the longest ago comes first. The copies send `kinds`. */
+async function onMain(kinds, shared, main = 'black') {
+    sends.main = main;
     kinds.forEach((k, i) => { sends[`copy${i}`] = k; });
     for (const [i, c] of copies.entries()) await db.sources.update(c.id, { enabled: i < kinds.length });
     await db.settings.update({ sharedIngestEnabled: shared });
@@ -118,7 +118,7 @@ async function until(cond, label, ms = 14000) {
     assert.fail(`timed out waiting for: ${label}`);
 }
 
-for (const [shared, bad] of [[true, ['nothing', 'refuses', 'breaks', 'black', 'mute', 'larger']], [false, ['refuses']]]) {
+for (const [shared, bad] of [[true, ['nothing', 'refuses', 'breaks', 'black', 'mute', 'larger']], [false, ['refuses', 'breaks']]]) {
     test(`with ${shared ? 'the shared feed' : 'connections of its own'}: past every bad copy (${bad.join(', ')}), each tried once, to the good one, off a black stream`, { skip }, async () => {
         const kinds = [...bad, 'good'];
         const s = await onMain(kinds, shared);
@@ -134,7 +134,7 @@ for (const [shared, bad] of [[true, ['nothing', 'refuses', 'breaks', 'black', 'm
                 sends[`copy${i}`] = 'good'; // too late: it is not asked again
             }
         } finally { console.log = log; }
-        const why = { nothing: /gave no stream;/, refuses: shared ? /gave no stream;/ : /broke off;/, breaks: /broke off;|sent \d s in \d+ s;|gave no stream;/, black: /no picture;/, mute: /no sound;/, larger: /another format \(h264 640x360/ };
+        const why = { nothing: /gave no stream;/, refuses: shared ? /gave no stream;/ : /broke off;/, breaks: /broke off;/, black: /no picture;/, mute: /no sound;/, larger: /another format \(h264 640x360/ };
         for (const [i, kind] of bad.entries()) assert.match(stayed()[i], why[kind]);
         const before = { ...asked };
         assert.equal(rowOf(s).error, null);
@@ -151,6 +151,28 @@ for (const [shared, bad] of [[true, ['nothing', 'refuses', 'breaks', 'black', 'm
         for (const k of Object.keys(most)) assert.equal(most[k], 1, `${k}: one connection at a time`);
     });
 }
+
+test('a good stream is kept, and nobody else is asked', { skip }, async () => {
+    const s = await onMain(['good'], true, 'good');
+    const lookAt = () => engine._activeEntry(s.id).lookAt;
+    await engine.tick();
+    await until(() => lookAt() > Date.now() + 50000, 'looked at, and good for a minute');
+    assert.deepEqual([asked.copy0, parts(s), rowOf(s).error], [undefined, 1, null]);
+});
+
+test('a feed somebody else opened and has left is not kept open by a trial', { skip }, async () => {
+    const s = await onMain(['good'], true);
+    const other = await ingest.subscribe({ pool: coordinator.poolOf(copies[0].id), url: `${base}/copy0`, providerId: copies[0].id, purpose: 'viewer', owner: 'device:x' });
+    other.resume();
+    await engine.tick();
+    await until(() => fs.existsSync(path.join(work(s), 'trial')), 'being tried on it');
+    assert.equal(asked.copy0, 1, 'the same connection');
+    other.leave();
+    await until(() => open.copy0 === 0, 'closed', 1500);
+    assert.equal(parts(s), 1);
+    await engine.tick();
+    await until(() => asked.copy0 === 2, 'nothing was said of the copy: tried again');
+});
 
 test('a viewer who wants the connection of a copy being tried on the shared feed gets it at once; the recording goes on where it is', { skip }, async () => {
     const s = await onMain(['good'], true);

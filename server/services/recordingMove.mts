@@ -1,12 +1,13 @@
 /**
- * #558: a recording that began a part on a stream that had just failed, because no better one was free, moves on to
- * another copy once one is free. What that stream sends since may be black, silent or a loop nobody recognised, and
- * nothing would say so. But it may also be fine, and the copy may be the bad one: so the copy is opened first, beside the
- * recording, and the recording leaves its stream only for a few seconds of picture and sound in the same format.
+ * #558: a recording that began a part on a stream that had just failed, because no better one was free, looks whether that
+ * stream is any good: a picture that is not black, sound that is not silent, in the format of the recording's first part,
+ * which the MP4's tracks are made for. A stream that passes is kept (a loop in that format passes: only the shared feed finds
+ * those). For one that does not, a free copy is opened beside the recording, which moves there once that has passed the same check.
  *
- * The copy is opened on a standby's lease: only on a connection nobody uses, and any viewer or recording that wants that
- * connection gets it at once. No second connection to the copy: a shared feed stays open for the recording to join, and
- * a connection of the trial's own has closed before the recording opens its own.
+ * The copy is opened on a standby's lease: only on a connection nobody uses (not a paused viewer's either: with only such
+ * a copy the recording stays), and any viewer or recording that wants that connection gets it at once. Never a second
+ * connection to the copy: a shared feed stays open for the recording to join, and a connection of the trial's own has
+ * closed before the recording opens its own.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +22,7 @@ import { routeFor, feedFor, isFree, failedAt, streamKey, hasWrongSound, noteWron
 import type { Candidate, Feed, Route } from './recordingRoute.mts';
 import { active, captureActivity, closeCapture, stopStallWatch } from './recordingCapture.mts';
 import type { CaptureEntry } from './recordingCapture.mts';
-import { captureArgs, epochSeconds, newestPiece } from './recordingEpochs.mts';
+import { captureArgs, epochs, epochSeconds, newestPieces } from './recordingEpochs.mts';
 import * as media from './recordingMedia.mts';
 import { formatOf, lacks } from './recordingParts.mts';
 import { SoundClock } from './soundClock.mts';
@@ -31,71 +32,93 @@ type StopTime = (schedule: ScheduledRow) => number;
 
 export const tuning = {
     /** How much of a recording must be left for a move to be worth it. */ leftMs: 60 * 1000,
-    /** What a copy must send, in seconds of media and in time, before the recording goes there. */ seconds: 8, steadyMs: 8 * 1000,
-    /** The longest it may take over that, its connection included. */ withinMs: 30 * 1000,
-    /** A copy that failed is left alone this long. */ restMs: 60 * 1000,
+    /** What is looked at of a stream, in seconds of media, and how long a copy must send it. */ seconds: 8, steadyMs: 8 * 1000,
+    /** The longest a copy may take over that, its connection included. */ withinMs: 30 * 1000,
+    /** A copy that failed is left alone this long; */ restMs: 60 * 1000,
+    /** one that was tried and turned down this long: it may have been a dark scene, or a refusal that is over. */ againMs: 5 * 60 * 1000,
+    /** A stream that is good, or could not be looked at, is looked at again after this. */ everyMs: 60 * 1000,
     /** A capture that grew this recently still records. */ aliveMs: 10 * 1000,
     lookMs: 250, checkMs: 10 * 1000
 };
 /** Stood in for by tests whose ffmpeg is not one. */
 export const checks = { lacks };
-/** Which copies turned out bad, or were moved to, for which recording: never tried again for it. */
-const tried: Set<string> = new Set();
+/** Until when a copy that was turned down is not tried again for a recording; one that it moved to, never. */
+const tried: Map<string, number> = new Map();
 /** The recordings a copy is being tried for. */
 const trying: Set<number> = new Set();
 
-/** On each tick: every recording on such a stream looks for a free copy. Not waited for: a trial takes some seconds. */
+/** On each tick, for every recording on such a stream. Not waited for: a trial takes some seconds. */
 export function moveToCopies(stopTime: StopTime): void {
     for (const entry of active.values()) if (entry.retried && !trying.has(entry.recordingId)) void moveOn(entry, stopTime);
 }
 
-/** Tries a free copy, and ends the part when it is good: onCaptureExit then goes on there (`moveTo`), in the same recording. */
+/** Its stream is bad and a free copy good: ends the part; onCaptureExit then goes on there (`moveTo`), in the same recording. */
 export async function moveOn(entry: CaptureEntry, stopTime: StopTime): Promise<void> {
     const { schedule, recordingId } = entry, own = entry.route.candidates[entry.index]!;
     const stays = (): boolean => !!entry.moveTo || entry.stopRequested || !!entry.leaveForRestart || entry.stalled || !!entry.fastRead || !!entry.feedLost
         || active.get(schedule.id) !== entry || stopTime(schedule) - Date.now() < tuning.leftMs;
-    // One still held back for its last failure may be away yet: such a try does not count once that hold is over.
-    const always = (c: Candidate): string => `${recordingId}|${streamKey(c)}`, mark = (c: Candidate): string => always(c) + (failedAt(c) ? '|held' : '');
-    if (trying.has(recordingId) || stays()) return;
+    const mark = (c: Candidate): string => `${recordingId}|${streamKey(c)}`;
+    if (trying.has(recordingId) || stays() || Date.now() < (entry.lookAt ?? 0)) return;
     trying.add(recordingId);
     let trial: Trial | null = null;
     try {
         const settings = await settingsDb.get(), route = await routeFor(schedule, entry.route.candidates);
-        const copy = [...route.candidates, ...(route.held ?? [])].find(c => streamKey(c) !== streamKey(own) && providerRouting.onlyDropped(c) && !hasWrongSound(c)
-            && !tried.has(mark(c)) && Date.now() - failedAt(c) >= tuning.restMs && isFree(c, settings));
-        const format = copy ? await formatIn(entry.outputPath) : '';
-        if (!copy || !format || stays()) return;
-        const key = mark(copy);
-        trial = openTrial(copy, settings);
-        if (!trial) return; // somebody's after all
+        const now = Date.now(), copies = [...route.candidates, ...(route.held ?? [])].filter(c => streamKey(c) !== streamKey(own) && providerRouting.onlyDropped(c) && !hasWrongSound(c)
+            && now >= (tried.get(mark(c)) ?? 0) && now - failedAt(c) >= tuning.restMs && isFree(c, settings));
+        if (!copies.length || newestPieces(entry.outputPath, tuning.seconds).length === 0) return;
+        const format = await formatOfRecording(entry.segmented.workDir), wrong = format ? await wrongWith(entry.outputPath, format) : undefined;
+        if (!wrong) entry.lookAt = Date.now() + tuning.everyMs;
+        if (!wrong || stays()) return;
+        for (const c of copies) if ((trial = openTrial(c, settings))) break; // null: somebody's after all
+        if (!trial) { entry.lookAt = Date.now() + tuning.everyMs; return; }
+        const { copy } = trial;
         entry.proc.once('close', () => { if (!entry.moveTo || !trial!.feed) trial!.letGo(); });
         const bad = await tryIt(trial, { entry, route, settings, format, stays });
         if (trial.over() || stays()) return; // stopped, or its connection was wanted: not the copy's doing
-        tried.add(key);
+        tried.set(mark(copy), Date.now() + tuning.againMs);
         if (bad) {
-            console.log(`[Recordings] #${recordingId}: ${copy.providerName} is free but ${bad}; it stays on ${own.providerName}`);
+            console.log(`[Recordings] #${recordingId}: ${copy.providerName} is free but ${bad}; it stays on ${own.providerName}, which ${wrong}`);
             return;
         }
         await captureActivity(entry);
         if (trial.over() || stays()) return;
         // The gap counts from now: ffmpeg writes in blocks, and what it still holds is written as it ends.
         if (Date.now() - (entry.lastGrowthAt ?? 0) < tuning.aliveMs) entry.lastGrowthAt = Date.now();
-        tried.add(always(copy));
+        tried.set(mark(copy), Infinity);
         entry.moveTo = copy;
         stopStallWatch(entry);
-        console.warn(`[Recordings] #${recordingId}: ${copy.providerName} is free and good; it goes on there, not on ${own.providerName}, which had dropped out`);
+        console.warn(`[Recordings] #${recordingId}: ${copy.providerName} is free and good; it goes on there, as ${own.providerName}, which had dropped out, ${wrong}`);
         await closeCapture(entry);
         await entry.exited; // the next part has joined the feed
+        // A hand-over that failed is a copy turned down: the next part began elsewhere, or records nothing.
+        const next = active.get(schedule.id), failed = (): void => { tried.set(mark(copy), Date.now() + tuning.againMs); };
+        if (!next || streamKey(next.route.candidates[next.index]!) !== streamKey(copy)) failed();
+        else next.proc.once('close', () => { if (!newestPieces(next.outputPath).length) failed(); });
     } catch (err) { console.error(`[Recordings] #${recordingId} could not try another copy: ${(err as Error).message}`); } finally {
         trial?.letGo();
         trying.delete(recordingId);
     }
 }
 
+/** The format of a recording's first part that recorded something; '' when that cannot be read (yet). */
+async function formatOfRecording(workDir: string): Promise<string> {
+    const first = epochs(workDir).find(e => newestPieces(e.dir).length);
+    return first ? formatIn(first.dir) : '';
+}
+
 /** The format of what an epoch records; '' when that cannot be read. */
 async function formatIn(epochDir: string): Promise<string> {
-    const piece = newestPiece(epochDir);
+    const [piece] = newestPieces(epochDir);
     return piece ? formatOf(await media.nativeTools.codecs(piece)) : '';
+}
+
+/** What is wrong with the newest seconds an epoch recorded; null when nothing, undefined when that cannot be said (now). */
+async function wrongWith(epochDir: string, format: string): Promise<string | null | undefined> {
+    const pieces = newestPieces(epochDir, tuning.seconds), has = pieces.length ? await formatIn(epochDir) : '';
+    if (!has) return undefined;
+    if (has !== format) return `is in another format (${has}, not ${format})`;
+    const lacking = await checks.lacks(pieces, tuning.seconds, tuning.checkMs);
+    return lacking ? `has ${lacking}` : lacking;
 }
 
 /** A copy being tried: its connection, and what reads it. */
@@ -159,8 +182,9 @@ async function tryIt(trial: Trial, { entry, route, settings, format, stays }: { 
         trial.dir = path.join(entry.segmented.workDir, 'trial');
         fs.rmSync(trial.dir, { recursive: true, force: true });
         fs.mkdirSync(trial.dir);
-        const began = Date.now();
-        const proc = trial.proc = spawn(media.tools.ffmpegPath, captureArgs({ userAgent: getUserAgent(settings), url: copy.url, epochDir: trial.dir, feed: !!feed }), { stdio: ['pipe', 'ignore', 'ignore'] });
+        const began = Date.now(), source = feed?.ingest as ingest.Ingest | null | undefined, reconnects = source?.reconnects;
+        const lost = (): boolean => !!feed && (!!feed.endReason || source?.reconnects !== reconnects);
+        const proc = trial.proc = spawn(media.tools.ffmpegPath, captureArgs({ userAgent: getUserAgent(settings), url: copy.url, epochDir: trial.dir, feed: !!feed, reconnect: false }), { stdio: ['pipe', 'ignore', 'ignore'] });
         const closed = new Promise<void>(resolve => { proc.once('close', () => resolve()); proc.once('error', () => resolve()); });
         proc.stdin!.on('error', () => { /* it exited first */ });
         const clock = feed && new SoundClock(first => { if (first) { wrongSound = true; noteWrongSound(copy); } });
@@ -169,7 +193,7 @@ async function tryIt(trial: Trial, { entry, route, settings, format, stays }: { 
             await look();
             if (over()) return null;
             if (wrongSound) return 'has wrong sound';
-            if (feed?.endReason || proc.exitCode !== null || proc.signalCode !== null || proc.pid === undefined) return 'broke off';
+            if (lost() || proc.exitCode !== null || proc.signalCode !== null || proc.pid === undefined) return 'broke off';
             const seconds = epochSeconds(trial.dir) || 0, took = Date.now() - began;
             if (!feed && seconds > 60 && seconds * 1000 > took * 3) return 'sends a file, not the channel';
             if (seconds >= tuning.seconds && took >= tuning.steadyMs) break;
@@ -180,10 +204,8 @@ async function tryIt(trial: Trial, { entry, route, settings, format, stays }: { 
         const slow = setTimeout(() => proc.kill('SIGKILL'), 3000);
         await closed;
         clearTimeout(slow);
-        const has = await formatIn(trial.dir);
-        if (has !== format) return `is in another format (${has || 'unreadable'}, not ${format})`;
-        const lacking = await checks.lacks(path.join(trial.dir, 'archive.m3u8'), tuning.seconds, tuning.checkMs);
+        const wrong = await wrongWith(trial.dir, format);
         if (over()) return null;
-        return lacking ? `has ${lacking}` : feed?.endReason ? 'broke off' : null;
+        return wrong === undefined ? 'could not be checked' : wrong ?? (lost() ? 'broke off' : null);
     } finally { clearInterval(watch); }
 }

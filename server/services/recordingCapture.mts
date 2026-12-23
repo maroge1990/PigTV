@@ -37,6 +37,7 @@ export interface CaptureEntry {
     ingestKey: string | null; feedLost: FeedLost | null; leaveForRestart?: boolean;
     /** #549: it ends to start afresh on another copy (recordingSound.mts). */ beginAgain?: boolean;
     /** #558: it began on a stream that had just failed (onFailed). */ retried?: boolean;
+    /** #558: that stream is not looked at again before then (recordingMove.mts). */ lookAt?: number;
     /** #558: it ends to go on from this copy (recordingMove.mts). */ moveTo?: Candidate;
 }
 /** Which epoch a part is, and what the next one inherits: short failed-over runs in a row (#284), the outage it began in (#288). */
@@ -54,7 +55,7 @@ export interface Continuation {
     notStarted?: boolean;
     /** #558: the provider that dropped out refused it again: its own stream no longer comes first. */
     refused?: boolean;
-    /** #558: the copy it moves to (recordingMove.mts). */
+    /** #558: the copy it moves to (recordingMove.mts), for one try: then any way will do. */
     moveTo?: Candidate | undefined;
     /** `before`: the ways the part before had (#527). */
     resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null; before?: Candidate[] };
@@ -300,8 +301,8 @@ function captureEndWhy(entry: CaptureEntry, exitCode: number | null | undefined)
     return parts.join('; ');
 }
 
-/** #558: did a capture end because it could not be written here? Never its provider's doing, whatever else ffmpeg said. */
-const localFault = (entry: CaptureEntry): boolean => (entry.stderrTail || []).some(l => /No space left on device|Disk quota exceeded|Read-only file system|av_interleaved_write_frame\(\)|Error muxing a packet/i.test(l));
+/** #558: did a capture end for want of room here? Never its provider's doing. Other write errors are not taken for it: bad input causes them too. */
+const localFault = (entry: CaptureEntry): boolean => (entry.stderrTail || []).some(l => /No space left on device|Disk quota exceeded|Read-only file system/i.test(l));
 
 /**
  * What a capture that ended early is held against (#304, #288, #324): 'channel' (quarantined on its provider only),

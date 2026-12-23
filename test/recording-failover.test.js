@@ -33,10 +33,13 @@ const tuning = engine._failoverTuning;
 const TUNING = { ...tuning };
 const move = load('services/recordingMove.mts'); // #558: tries a copy before the recording goes there
 const MOVE = { ...move.tuning };
-Object.assign(MOVE, { steadyMs: 300, lookMs: 30 });
-const nothingLacks = async () => null;
+const { fastReadTuning } = load('services/recordingCapture.mts'), FAST = { ...fastReadTuning };
+// The fake writes 4 s of media every 60 ms: not taken for a file here.
+const slowly = () => { fastReadTuning.minMediaSec = 1e9; };
+Object.assign(MOVE, { steadyMs: 300, lookMs: 30, everyMs: 0 });
+const onlyTheCopyIsGood = async (pieces) => (pieces[0].includes('/trial/') ? null : 'no picture'); // the recording's own stream is black
 Object.assign(move.tuning, MOVE);
-move.checks.lacks = nothingLacks;
+move.checks.lacks = onlyTheCopyIsGood;
 
 // ---- fake ffmpeg: what each stream URL does (the helper's header has the kinds) ----------------------
 // ok (default) writes segments; on "q" (a stop) exits with a provider-looking error, so a requested stop taken
@@ -95,8 +98,9 @@ afterEach(async () => {
     for (const id of [...coordinator._prompts.keys()]) coordinator.clearPrompt(id);
     routing.reset();
     Object.assign(tuning, TUNING);
+    Object.assign(fastReadTuning, FAST);
     Object.assign(move.tuning, MOVE);
-    move.checks.lacks = nothingLacks;
+    move.checks.lacks = onlyTheCopyIsGood;
     await db.settings.update({ sharedIngestEnabled: true });
     fake.reset();
     remuxed.length = 0;
@@ -864,6 +868,7 @@ test('#558: a recording that goes on takes a paused viewer\'s connection and hol
 
 /** A recording back on A, which had dropped out, while B is busy (a viewer: call the answer to end it). */
 async function backOnA({ windowMs = 300000 } = {}) {
+    slowly();
     await db.settings.update({ sharedIngestEnabled: false }); // made-up addresses: each capture has a connection of its own
     await db.sources.update(C.id, { enabled: false });
     tuning.endGraceMs = 0;
@@ -875,6 +880,7 @@ async function backOnA({ windowMs = 300000 } = {}) {
     setBehaviour(url.A(101), 'ok');
     await engine.tick();
     await settle(() => captures().length === 2 && activeFor(s.id), 'back on it');
+    await sleep(250); // some pieces to look at
     return { s, free: () => transcodeSession.removeSession(onB.id) };
 }
 
@@ -939,7 +945,7 @@ test('#558: it does not move with under a minute left, nor to a copy with wrong 
 /** A trial of the copy that did not lead to a move is over. */
 const turnedDown = (from) => settle(() => logLines.slice(from).some(l => l.includes('it stays on')), 'the copy is turned down');
 
-test('#558: the recording\'s stream is not left for a copy that is silent, refuses, breaks off or has another format or a black picture; none is tried twice', async () => {
+test('#558: the recording\'s stream is not left for a copy that is silent, refuses, breaks off or has another format or a black picture; none is tried again at once', async () => {
     move.tuning.withinMs = 700;
     const codecs = engine._nativeTools.codecs;
     const cases = { silent: () => setBehaviour(url.B(5001), 'silent'), refuses: () => setBehaviour(url.B(5001), 'refuses'),
@@ -963,11 +969,11 @@ test('#558: the recording\'s stream is not left for a copy that is silent, refus
         fake.reset(); routing.reset();
         for (const x of transcodeSession.getAllSessions()) await transcodeSession.removeSession(x.id);
         Object.assign(move.tuning, MOVE, { withinMs: 700 });
-        move.checks.lacks = nothingLacks;
+        move.checks.lacks = onlyTheCopyIsGood;
     }
 });
 
-test('#558: a copy that had failed shortly before the main one dropped is tried too, a minute later, and once more when its hold is over', async () => {
+test('#558: a copy that had failed shortly before the main one dropped is tried too, a minute later, and again some minutes after it was turned down', async () => {
     await db.sources.update(C.id, { enabled: false });
     await db.settings.update({ sharedIngestEnabled: false });
     routing.noteFailure({ providerId: A.id, channelKey: 's101' }, 's101', Date.now() - 60000);
@@ -980,18 +986,23 @@ test('#558: a copy that had failed shortly before the main one dropped is tried 
     await engine.tick();
     await sleep(150);
     assert.deepEqual(trials(), [], 'it failed under a minute ago');
-    move.tuning.restMs = 40000;
+    Object.assign(move.tuning, { restMs: 40000, againMs: 600 });
     setBehaviour(url.B(5001), 'refuses');
     let from = logLines.length;
     await engine.tick();
     await turnedDown(from);
     for (let i = 0; i < 2; i++) { await engine.tick(); await sleep(60); }
-    assert.equal(trials().length, 1, 'still held back: once');
-    routing.reset(); // its hold is over
+    assert.equal(trials().length, 1, 'not at once');
+    await sleep(600);
+    from = logLines.length;
+    await engine.tick();
+    await turnedDown(from);
+    assert.equal(trials().length, 2);
+    await sleep(600);
     setBehaviour(url.B(5001), 'ok');
     await engine.tick();
     await settle(() => engine._activeEntry(s.id)?.providerId === B.id, 'moved');
-    assert.equal(trials().length, 2);
+    assert.equal(trials().length, 3);
     await engine.cancelScheduled(s.id);
 });
 
@@ -1011,6 +1022,154 @@ test('#558: a copy still held back that is good is moved to, once', async () => 
     for (let i = 0; i < 3; i++) { await engine.tick(); await sleep(60); }
     assert.deepEqual([captures().length, trials().length], [2, 1], 'and it stays there');
     await engine.cancelScheduled(s.id);
+});
+
+/** A recording on A since the start, as every provider had just failed; with B free, and C too when `three`. */
+async function startedOnA({ three = false } = {}) {
+    slowly();
+    await db.sources.update(C.id, { enabled: three });
+    await db.settings.update({ sharedIngestEnabled: false });
+    [{ providerId: A.id, channelKey: 's101' }, { providerId: B.id, channelKey: '5001' }, { providerId: C.id, channelKey: '7001' }].slice(0, three ? 3 : 2)
+        .forEach((c, i) => routing.noteFailure(c, 's101', Date.now() - 200000 + i * 1000));
+    const s = due({ windowMs: 1200000 });
+    await engine.tick();
+    await settle(() => captures().length === 1 && engine._activeEntry(s.id), 'on the main one');
+    assert.equal(inputs()[0], url.A(101));
+    await sleep(200);
+    return s;
+}
+const ticks = async (k = 3) => { for (let i = 0; i < k; i++) { await engine.tick(); await sleep(60); } };
+
+test('#558: a stream that is good is kept, whatever is free; it is looked at again later', async () => {
+    let looks = 0, good = true;
+    move.checks.lacks = async (pieces) => { if (pieces[0].includes('/trial/')) return null; looks++; return good ? null : 'no sound'; };
+    move.tuning.everyMs = 60000;
+    const s = await startedOnA();
+    await ticks(4);
+    assert.deepEqual([looks, trials(), captures().length], [1, [], 1], 'looked at once, no copy opened');
+    good = false;
+    engine._activeEntry(s.id).lookAt = 0; // a minute later
+    await engine.tick();
+    await settle(() => engine._activeEntry(s.id)?.providerId === B.id, 'moved');
+});
+
+test('#558: a stream in another format than the recording began in is left for a copy in that format', async () => {
+    const codecs = engine._nativeTools.codecs;
+    move.checks.lacks = async () => null; // nothing is black or silent
+    engine._nativeTools.codecs = async f => ({ video: 'h264', audio: 'aac', audioChannels: 2, picture: /\/e2\//.test(f) ? '640x360' : '1920x1080' });
+    try {
+        const { s, free } = await backOnA(); // part 2 is another size
+        await free();
+        await sleep(200);
+        await engine.tick();
+        await settle(() => engine._activeEntry(s.id)?.providerId === B.id, 'moved');
+    } finally { engine._nativeTools.codecs = codecs; }
+});
+
+test('#558: when the copy closes and then refuses, the recording goes back to its own stream; the copy is not out for good', async () => {
+    const s = await startedOnA(), hold = move.checks.lacks;
+    move.checks.lacks = async (pieces) => { if (pieces[0].includes('/trial/')) setBehaviour(url.B(5001), 'refuses'); return hold(pieces); };
+    await engine.tick();
+    await settle(() => captures().length === 2, 'the hand-over');
+    assert.equal(inputs()[1], url.B(5001));
+    await until(() => captures().length >= 3 && activeFor(s.id), 'going on');
+    assert.equal(inputs()[2], url.A(101), 'on its own stream');
+    move.checks.lacks = hold;
+    setBehaviour(url.B(5001), 'ok');
+    move.tuning.restMs = 0;
+    await sleep(200);
+    await ticks();
+    assert.equal(trials().length, 1, 'not at once');
+    // Some minutes later:
+    const now = Date.now;
+    Date.now = () => now() + 6 * 60000;
+    try { await engine.tick(); await settle(() => trials().length === 2, 'tried again'); } finally { Date.now = now; }
+});
+
+test('#558: a hand-over that finds the shared feed refused asks the copy once, then goes back to its own stream', async () => {
+    const s = await startedOnA(), ingest = load('services/ingest.mts'), subscribe = ingest.subscribe;
+    const asked = [];
+    await db.settings.update({ sharedIngestEnabled: true });
+    load('services/recordingRoute.mts').noteRead({ providerId: B.id, channelKey: '5001' }, false);
+    replaceExport(ingest, 'subscribe', async (ask) => {
+        asked.push([ask.providerId, ask.purpose]);
+        if (ask.providerId === B.id && ask.purpose === 'probe') throw new Error('not MPEG-TS'); // ffmpeg reads it
+        throw Object.assign(new Error('refused'), { providerReason: ask.providerId === B.id });
+    });
+    try {
+        await engine.tick();
+        await settle(() => asked.filter(a => a[0] === B.id).length === 2, 'the hand-over');
+        await until(() => captures().length === 2 && activeFor(s.id), 'going on');
+        assert.equal(inputs()[1], url.A(101));
+        assert.equal(asked.filter(a => a[0] === B.id).length, 2);
+    } finally { replaceExport(ingest, 'subscribe', subscribe); }
+});
+
+test('#558: a copy only a paused viewer holds is left to them, and does not hide another that is free', async () => {
+    const s = await startedOnA({ three: true });
+    const onB = await viewerOn(B.id), onC = await viewerOn(C.id);
+    onB.setPaused(true); onC.setPaused(true);
+    await ticks();
+    assert.deepEqual([trials(), captures().length], [[], 1], 'it stays');
+    await transcodeSession.removeSession(onC.id);
+    await engine.tick();
+    await settle(() => engine._activeEntry(s.id)?.providerId === C.id, 'moved to the free one');
+    assert.ok(transcodeSession.getAllSessions().some(x => x.id === onB.id), 'the paused viewer keeps theirs');
+});
+
+test('#558: the gap of a move counts from the move, not from the last time its file was seen to grow', async () => {
+    const s = await startedOnA(), entry = engine._activeEntry(s.id);
+    Object.assign(entry, { lastSize: 1e9, lastGrowthAt: Date.now() - 6000 });
+    await engine.tick();
+    await settle(() => engine._activeEntry(s.id)?.providerId === B.id, 'moved');
+    assert.match(rowsOf(s.id)[0].error, /^Gaps: 1, [01] s in all/);
+});
+
+test('#558: a trial ends, and says nothing of the copy, when the recording is nearly over or its stream stalls meanwhile', async () => {
+    move.tuning.steadyMs = 1500;
+    const s = await startedOnA(), entry = engine._activeEntry(s.id);
+    const standby = () => coordinator.listLeases().filter(l => l.purpose === 'standby').length;
+    const change = async (set, undo, k) => {
+        await engine.tick();
+        await settle(() => trials().length === k, 'being tried');
+        set();
+        await settle(() => standby() === 0, 'the trial is over', 1000);
+        await sleep(100);
+        assert.deepEqual([captures().length, engine._activeEntry(s.id) === entry], [1, true]);
+        undo();
+    };
+    const end = scheduled.getById(s.id).program_end, setEnd = at => sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(at, s.id);
+    await change(() => setEnd(Date.now() + 30000), () => setEnd(end), 1);
+    await change(() => { entry.stalled = true; }, () => { entry.stalled = false; }, 2);
+    move.tuning.steadyMs = 300;
+    await engine.tick();
+    await settle(() => engine._activeEntry(s.id)?.providerId === B.id, 'moved after all');
+});
+
+test('#558: a look that takes too long says nothing: of its own stream it is stayed on, of a copy it is turned down for a while only', async () => {
+    const answers = { own: undefined, trial: null };
+    move.checks.lacks = async pieces => (pieces[0].includes('/trial/') ? answers.trial : answers.own);
+    await startedOnA();
+    await ticks();
+    assert.deepEqual([trials(), captures().length], [[], 1]);
+    Object.assign(answers, { own: 'no picture', trial: undefined });
+    const from = logLines.length;
+    await engine.tick();
+    await turnedDown(from);
+    assert.ok(logLines.slice(from).some(l => /could not be checked; it stays on/.test(l)));
+    assert.equal(captures().length, 1);
+});
+
+test('#558: only a full or read-only disk is no provider\'s fault; another write error on a channel with a backup still is', () => {
+    const { heldAgainst, localFault } = load('services/recordingCapture.mts');
+    const entry = (...stderrTail) => ({ route: { multi: true }, stderrTail, feedLost: null, fastRead: null });
+    const held = e => heldAgainst(e, { failover: true, ranLong: false });
+    for (const line of ['[hls @ 0x1] Error muxing a packet', 'av_interleaved_write_frame(): Invalid data found when processing input', 'Connection reset by peer']) {
+        assert.equal(localFault(entry(line)), false, line);
+        assert.equal(held(entry(line)), 'provider', line);
+    }
+    for (const line of ['av_interleaved_write_frame(): No space left on device', 'Disk quota exceeded', 'Read-only file system']) assert.equal(held(entry(line, 'Connection reset by peer')), null, line);
+    assert.equal(held({ ...entry('Connection reset by peer'), moveTo: {} }), null, 'nor is a move');
 });
 
 test('#558: a viewer who wants the copy\'s connection gets it during the trial, and the copy is tried again after them; a stop or delete ends the trial', async () => {
