@@ -87,7 +87,7 @@ const warm = (token, channelId, extra) => post('warm', token, channelId, extra);
 const resolve = (token, channelId, extra) => post('resolve', token, channelId, extra);
 
 const sessions = () => transcodeSession.getAllSessions();
-const setWarming = (on) => db.settings.update({ warmNextChannel: on });
+const setWarming = (on) => db.settings._fixedForTests({ warmNextChannel: on });
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 before(async () => {
