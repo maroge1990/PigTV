@@ -321,3 +321,21 @@ test('#573 three cards across by touch: the corner leaves room for the menu\'s d
     const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/sport-home.css'), 'utf8');
     assert.match(css, /\(max-width: 1024px\) and \(hover: none\) \{\s*\.sh-cards \.gcard:has\(\.gcard-more\) \.gcard-corner \{[^}]*flex-wrap: wrap;[^}]*margin-right: var\(--space-2xl\)/);
 });
+
+test('#564 Record another day: Record waits for the schedules, so the day already booked is not the one changed', async () => {
+    for (const fails of [false, true]) {
+        const f = answer(), g = f.games.find(x => x.id === 'nxt'), c = g.channels[0];
+        const slot = (n) => ({ ...c, start: g.start + n * DAY, end: g.start + n * DAY + 7 * H });
+        Object.assign(g, { recording: { scheduleId: 4, status: 'scheduled' }, channels: [slot(0)], slots: [slot(0), slot(1)] });
+        const h = await home({ front: f });
+        let answered;
+        h.b.context.API.recordings.getScheduled = () => new Promise((resolve, reject) => { answered = () => (fails ? reject(new Error('offline'))
+            : resolve([{ id: 4, status: 'scheduled', gameId: 'nxt', source_id: c.sourceId, channel_stable_id: c.stableId, channel_item_id: c.id, program_start: slot(1).start, program_end: slot(1).end }])); });
+        h.p.gameMenu('nxt').find(r => r.label === 'Record another day').run();
+        const record = () => h.p.window.d.footer.children.find(b => b.getAttribute('data-act') === 'r-save');
+        assert.ok(record().disabled, 'not until the day shown is known to be free');
+        answered();
+        await settle();
+        assert.ok(!record().disabled, fails ? 'the list not read: the day shown stays' : 'read');
+    }
+});

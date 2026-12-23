@@ -109,7 +109,9 @@ Object.assign(SportsPage.prototype, {
         // #358: `screen` the window's page: main (the two rows), quality or extra (Extra time)
         const st = { g, airings, index, screen: 'main',
             pre: null, post: null, defaults: null, schedule: null, rec, loaded: !rec, gone: false, busy: false, want: channel, move: null,
-            error: lost && !rec ? `${lost.name} isn’t showing the game any more. Choose a channel to record on.` : null };
+            error: lost && !rec ? `${lost.name} isn’t showing the game any more. Choose a channel to record on.` : null,
+            // #564: Record another day, before the schedules say which day is free: Record waits for them (or a choice)
+            checking: Boolean(pick && SportsPage.recordingOf(g)) };
         const w = this.makeWindow({ kind: 'record', id, title: g.title, opener, label: `${rec ? 'Change recording of' : 'Record'} ${g.title}`,
             draw: () => this.recordMarkup(st), act: (name, el) => this.recordAct(name, el, st) });
         w.st = st;
@@ -131,13 +133,14 @@ Object.assign(SportsPage.prototype, {
     async chooseUnbooked(st, w) {
         const was = st.index;
         let rows;
-        try { rows = await API.recordings.getScheduled(); } catch { return; }
-        if (this.window !== w || st.busy || st.index !== was || st.chosen || !Array.isArray(rows)) return;
-        const free = (a) => !this.scheduleForAiring(st.g, a, rows);
-        if (free(st.airings[was])) return;
-        const next = st.airings.findIndex(free);
-        if (next < 0) return;
-        st.index = next;
+        try { rows = await API.recordings.getScheduled(); } catch { /* not read: the day shown stays */ }
+        st.checking = false;
+        if (this.window !== w || st.busy) return;
+        if (st.index === was && !st.chosen && Array.isArray(rows)) {
+            const free = (a) => !this.scheduleForAiring(st.g, a, rows);
+            const next = free(st.airings[was]) ? -1 : st.airings.findIndex(free);
+            if (next >= 0) st.index = next;
+        }
         w.redraw();
     },
 
@@ -273,7 +276,7 @@ Object.assign(SportsPage.prototype, {
         // #347: or the server has refused it as still being cancelled (409 `cancelling`), until the schedule list says that
         // schedule's cancel has ended (recheckRefusal)
         const going = chosen && (P.refusedHere(st) || P.cancellingFor(this.game(g.id) || g, chosen));
-        return { body: html, footer: [P.footerButton(going ? 'Cancelling…' : 'Record game', 'btn btn-primary', 'r-save', st.busy || !!going || !chosen)] };
+        return { body: html, footer: [P.footerButton(going ? 'Cancelling…' : 'Record game', 'btn btn-primary', 'r-save', st.busy || !!going || !chosen || (st.checking && !st.chosen))] };
     },
 
     /** #358: a row of the main page: its name, its value, and › when it opens a page (`opens`). */
