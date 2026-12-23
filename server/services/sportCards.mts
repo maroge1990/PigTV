@@ -9,6 +9,7 @@ import * as individual from './sportIndividual.mts';
 import type { DashboardSource, GameMeta, Observation, Progress, SourceGame } from './sportsDashboardStore.mts';
 import { MOTOR, norm, matchForPages } from './gameJoin.mts';
 import type { GuideChannel, GuideEvent } from './gameJoin.mts';
+import { withCompetitions } from './fixtureListings.mts';
 
 type Raw = any; // an untrusted feed's JSON (or what a module not yet typed returns), checked where it is read
 
@@ -291,10 +292,12 @@ function buildDashboard(store: DashboardSource,{now=Date.now(),userId,league=nul
     const view=store.view(now,prefs.scoreDelaySeconds);
     const endedAt=new Map([...view.selected].filter(([,s])=>s.data.state==='finished')
         .map(([id,s]): [string, number | null]=>[id,s.finishedAt===null ? null : s.finishedAt+prefs.scoreDelaySeconds*1000]));
-    const catalog=view.catalog,listedBy=driversListed(catalog),represented=new Set<string>(),unresolved=new Set<string>(),matches=matchForPages(catalog,events,represented,unresolved,endedAt),games: DashboardCard[]=[];
+    const catalog=view.catalog;
+    events=withCompetitions(events,catalog); // #590
+    const listedBy=driversListed(catalog),represented=new Set<string>(),unresolved=new Set<string>(),matches=matchForPages(catalog,events,represented,unresolved,endedAt),games: DashboardCard[]=[];
     // #191: airings that have already ended (sportsEvents.endedEvents), joined exactly as the current ones but on their own,
     // so they never change a card's `events`, nor which guide listings count as represented or unresolved.
-    const endedMatches=matchForPages(catalog,endedEvents.filter(e=>e.end<=now),new Set<string>(),new Set<string>(),endedAt);
+    const endedMatches=matchForPages(catalog,withCompetitions(endedEvents.filter(e=>e.end<=now),catalog),new Set<string>(),new Set<string>(),endedAt);
     const rounds=upcomingHours>0 && !league ? new Set([...nextRounds(catalog,view.selected,now,upcomingHours),...followNext(catalog,view.selected,now,upcomingHours,teams)]) : new Set<string>();
     const fixedSeries=fixedCricketSeries();
     // O4 (Codex round 2 on 1.4.3, high): a side's record is ESPN's latest, cumulative over its games, so it is left out

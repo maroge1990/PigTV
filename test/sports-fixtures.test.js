@@ -26,6 +26,7 @@ const sqlite = load('db/sqlite.mts');
 const classify = load('services/sportsClassify.mts');
 const espn = load('services/sportsFixturesEspn.mts');
 const fixtures = load('services/sportsFixtures.mts');
+const requestPolicy = load('services/espnRequestPolicy.mts');
 
 after(() => {
     fixtures.stopBackgroundRefresh();
@@ -468,6 +469,27 @@ test('#282: an older build\'s stored games carry the collector\'s ids, teams wit
 // 504 (S1): production's NFL roster held 28 of 32 teams (Arizona, Mark's follow, missing), so the Sport banner found no
 // team id and never read the team's schedule. A pass whose /teams failed (ESPN's cooldown) had saved the teams of the
 // week's games (byes left out) over the full roster. Fails on 1003: the roster becomes the partial one, renewed for a day.
+test('#592: one unanswered team list of several never drops its teams; it is asked again next pass, a 404 is not', async () => {
+    const db = sqlite.getDb(), now = Date.parse('2026-12-10T12:00Z'), paths = fixtures.ESPN_LEAGUE_PATHS.Internationals;
+    const list = n => ({ sports: [{ leagues: [{ teams: [{ team: { id: String(n), displayName: `Team ${n}`, name: `Team ${n}`, abbreviation: `T${n}` } }] }] }] });
+    const real = globalThis.fetch; let bad = null, asked = 0;
+    globalThis.fetch = async url => { asked++; const i = paths.findIndex(p => String(url).includes(`/${p}/teams`));
+        return i === 1 && bad ? new Response('', { status: bad }) : new Response(JSON.stringify(list(i + 1)), { status: 200 }); };
+    const names = () => fixtures.teamsOf('Internationals').map(t => t.displayName).sort(), refresh = at => fixtures.refreshRoster('Internationals', { now: at, db });
+    const age = at => db.prepare("UPDATE sport_fixture_teams SET updated_at = ? WHERE league = 'Internationals'").run(at);
+    try {
+        db.prepare("DELETE FROM sport_fixture_teams WHERE league = 'Internationals'").run();
+        await refresh(now); age(now);
+        const all = names(); assert.equal(all.length, paths.length);
+        bad = 403; await refresh(now + 25 * H);
+        assert.deepEqual(names(), all);
+        asked = 0; await refresh(now + 25.5 * H); assert.ok(asked > 0, 'asked again next pass');
+        bad = 404; await refresh(now + 26 * H); age(now + 26 * H);
+        assert.equal(names().length, all.length - 1, 'ESPN has no such list any more');
+        asked = 0; await refresh(now + 27 * H); assert.equal(asked, 0);
+    } finally { globalThis.fetch = real; requestPolicy.reset(); db.prepare("DELETE FROM sport_fixture_teams WHERE league = 'Internationals'").run(); }
+});
+
 test('504 S1: a failed /teams never replaces a full roster with the teams one window names; it is asked again next pass', async () => {
     const db = sqlite.getDb();
     // the teams the collector's last whole window names (sports_dashboard_coverage)

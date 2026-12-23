@@ -304,6 +304,34 @@ test('fixtures unread for a day count when a recording rule goes by them', async
     assert.equal(real.fixtures(NOW), null); // it has not had the time to ask
 });
 
+test('fixtures unread for three days are told once more, as critical, whatever is due; their end once', async () => {
+    const reads = at => sqlite.getDb().prepare('INSERT OR REPLACE INTO sport_fixture_reads (league, read_at, answered) VALUES (?, ?, 1)').run('AFL', at);
+    load('services/recordingRules.mts').list();
+    load('services/sportPagePrefs.mts').setFollows(mark.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: [] }] });
+    if (!sqlite.getDb().prepare("SELECT 1 FROM recording_rules WHERE match = 'AFL'").get()) sqlite.getDb().prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', 'AFL', 1, 1)").run();
+    // (all by day: nothing is sent in the quiet hours)
+    const STALE = 'Sport fixtures are not updating. A game that moves may not be recorded.', CRITICAL = /^Critical: .*three days/, OVER = 'Sport fixtures are updating again.';
+    reads(NOW); await listen();
+    await pass(NOW + 25 * HOUR); await pass(NOW + 50 * HOUR); await pass(NOW + 71 * HOUR);
+    assert.deepEqual(texts(), [STALE]);
+    await pass(NOW + 73 * HOUR); await pass(NOW + 73 * HOUR + MIN); await pass(NOW + 90 * HOUR); await pass(NOW + 100 * HOUR);
+    assert.equal(asked.length, 2); assert.match(texts()[1], CRITICAL);
+    reads(NOW + 101 * HOUR); await pass(NOW + 101 * HOUR); await pass(NOW + 101 * HOUR + 11 * MIN); await pass(NOW + 102 * HOUR);
+    assert.deepEqual(texts().slice(2), [OVER]);
+
+    // alerts first switched on in the middle of it: the critical one alone, and its end
+    asked = []; sqlite.getDb().exec('DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends; DELETE FROM alert_episodes; DELETE FROM push_devices');
+    const later = NOW + 192 * HOUR;
+    reads(later); await listen(later);
+    await pass(later + 73 * HOUR);
+    assert.equal(asked.length, 1); assert.match(texts()[0], CRITICAL);
+    // one competition is read again, another only two days old: no longer critical, and not said to be over
+    reads(later + 40 * HOUR); await pass(later + 74 * HOUR); await pass(later + 74 * HOUR + 11 * MIN);
+    assert.ok(!texts().includes(OVER));
+    reads(later + 75 * HOUR); await pass(later + 75 * HOUR); await pass(later + 75 * HOUR + 11 * MIN); await pass(later + 76 * HOUR);
+    assert.equal(texts().filter(t => t === OVER).length, 1);
+});
+
 test('the real disk, guide and backup checks answer', () => {
     system.uptime.ms = uptime;
     assert.equal(real.backup(NOW), null); // this server has only just started
