@@ -14,7 +14,7 @@
  */
 import * as dbApi from '../db.mts';
 import * as sqlite from '../db/sqlite.mts';
-import { describe, feedsDiffer, fold, siblingCandidatesFor, candidatesFor, indexBackup } from './channelMatch.mts';
+import { describe, feedsDiffer, fold, plainName, regionOf, siblingCandidatesFor, candidatesFor, indexBackup } from './channelMatch.mts';
 import type { Candidate, Features, RawRow, SiblingCandidate, SiblingFeed } from './channelMatch.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as libraryRev from './libraryRev.mts';
@@ -171,18 +171,29 @@ function bookedChannels(): Set<string> {
 /** #567: a backup's stream by its name and guide id: a provider can give a stream number to another channel. */
 const identityOf = (r: { name: string; tvg_id: string | null }): string => `${r.name}\n${r.tvg_id ?? ''}`;
 
+/**
+ * #581: is a stream still the channel it was noted as? The same name and guide id; or the same guide id, and a name that differs
+ * only in its region prefix, quality tags or punctuation ("AU: Fox Sports 505 HD", "Fox Sports 505 FHD").
+ */
+function sameStream(noted: string, now: string): boolean {
+    if (noted === now) return true;
+    const read = (text: string): { name: string; tvgId: string } => { const cut = text.lastIndexOf('\n'); return { name: text.slice(0, cut), tvgId: text.slice(cut + 1) }; };
+    const was = read(noted), is = read(now), name = plainName(was.name);
+    return !!name && !!was.tvgId && was.tvgId === is.tvgId && name === plainName(is.name) && regionOf(was) === regionOf(is);
+}
+
 /** The same in SQL, for a link a person has just approved or made: the stream they chose is what it is now. */
 const CHOSEN_SQL = `backup_identity = (SELECT b.name || char(10) || COALESCE(b.tvg_id, '') FROM backup_channels b
     WHERE b.source_id = channel_links.backup_source_id AND b.stream_id = channel_links.backup_stream_id)`;
 
-/** #567: the usable links of a channel its own provider doesn't list now: only to a stream that is still what it was when the channel was. */
+/** #567: the usable links of a channel its own provider doesn't list now: only to a stream that is still what it was when the channel was (sameStream). */
 export function linksWhileMissing(primarySourceId: number | string, primaryKey: string): ReturnType<typeof usableLinks> {
     const now = getDb().prepare<[number, string, number, string], { backup_identity: string | null; name: string; tvg_id: string | null }>(`
         SELECT l.backup_identity, b.name, b.tvg_id FROM channel_links l JOIN backup_channels b ON b.source_id = l.backup_source_id AND b.stream_id = l.backup_stream_id
         WHERE l.primary_source_id = ? AND l.primary_key = ? AND l.backup_source_id = ? AND l.backup_stream_id = ?`);
     return usableLinks(primarySourceId, primaryKey).filter(l => {
         const row = now.get(Number(primarySourceId), String(primaryKey), l.backupSourceId, l.streamId);
-        return !!row && row.backup_identity === identityOf(row);
+        return !!row && !!row.backup_identity && sameStream(row.backup_identity, identityOf(row));
     });
 }
 
@@ -224,7 +235,7 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, i
     // records while its own doesn't list it.
     const booked = byChannel.size ? bookedChannels() : new Set<string>();
     for (const [k, rows] of byChannel) {
-        const still = booked.has(k) ? rows.filter(r => r.status === 'auto' && r.primary_source_id !== r.backup_source_id && r.backup_identity && r.backup_identity === identity(r.backup_stream_id)) : [];
+        const still = booked.has(k) ? rows.filter(r => r.status === 'auto' && r.primary_source_id !== r.backup_source_id && r.backup_identity && sameStream(r.backup_identity, identity(r.backup_stream_id) ?? '')) : [];
         const links = still.sort((a, b) => a.rank - b.rank).map(r => ({ streamId: r.backup_stream_id, method: r.method, status: r.status, score: r.score ?? 0 }));
         emit(rows[0]!.primary_source_id, rows[0]!.primary_key, planLinks(rows, links as Candidate[], exists, now),
             p => rows.find(r => r.backup_stream_id === p.backup_stream_id)?.backup_identity ?? null);

@@ -194,6 +194,30 @@ test('#567: a kept link is never used once the backup gives its stream number to
     } finally { rename('Fox Sports 505'); relist(); tvg.main.run(null); tvg.copy.run(null); await noBackup(); }
 });
 
+test('#581: a missing channel\'s copy that was only renamed is still recorded from; one that may be another is not', async () => {
+    const links = load('services/channelLinks.mts');
+    const copy = d().prepare("UPDATE backup_channels SET name = ?, tvg_id = ? WHERE stream_id = '5001'");
+    const count = () => d().prepare("SELECT count(*) n FROM channel_links WHERE primary_key = 's101'").get().n;
+    await linkedBackup();
+    const s = due({ windowMs: 7200000, startedAgoMs: -3600000 }), relist = unlist();
+    const ways = async (was, now, tvg = 'fs505.au', tvgNow = tvg) => {
+        d().prepare('DELETE FROM channel_links').run();
+        await linkedBackup();
+        d().prepare('UPDATE channel_links SET backup_identity = ?').run(`${was}\n${tvg}`);
+        copy.run(now, tvgNow);
+        const before = await engine._routeFor(scheduled.getById(s.id)).then(r => r.candidates.length, () => 0);
+        await links.relinkAll();
+        assert.equal(count(), before, `${was} -> ${now}: the relink agrees`);
+        return before;
+    };
+    try {
+        for (const now of ['AU: Fox Sports 505 HD', 'FOX SPORTS 505 FHD', '|AU| Fox-Sports 505 [4K]']) assert.equal(await ways('Fox Sports 505', now), 1, now);
+        for (const [was, now, ...tvg] of [['Fox Sports 505', 'Fox Sports 506'], ['Fox Sports 505', 'NZ: Fox Sports 505'], ['Nine Sydney', 'Nine Melbourne'], ['Seven NSW', 'Seven QLD'],
+            ['BT Sport (English)', 'BT Sport (Spanish)'], ['Sky Sports', 'Sky Sports +1'], ['ɴᴇᴡꜱ 1', 'ꜱᴘᴏʀᴛ 1'], ['HD', '4K'],
+            ['Fox Sports 505', 'AU: Fox Sports 505', ''], ['Fox Sports 505', 'AU: Fox Sports 505', 'fs505.au', 'other.au']]) assert.equal(await ways(was, now, ...tvg), 0, now);
+    } finally { copy.run('Fox Sports 505', null); relist(); scheduled.setStatus(s.id, 'cancelled'); await noBackup(); }
+});
+
 test('#567: nor is a link a person approved or made, however many syncs come between, until it is approved again', async () => {
     const links = load('services/channelLinks.mts');
     await linkedBackup();
