@@ -150,7 +150,7 @@ async function scheduleFromProgram({
             pre_buffer_min: pre!,
             post_buffer_min: post!,
             created_by: createdBy || null,
-            created_at: Date.now(),
+            created_at: replaced?.created_at ?? Date.now(), // its place among clashes (D-42)
             // #409 (Codex fix check on 1118, high): a rule's pass: its rule_id and its schedule_rule_made entry with the insert itself, never
             // stamped afterwards (a later stamp could take a row it only found)
             rule_id: Number.isInteger(ruleId) ? ruleId : null
