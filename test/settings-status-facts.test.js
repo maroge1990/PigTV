@@ -56,7 +56,7 @@ test('#61: Status has a Re-detect GPU button that probes again and redraws what 
     assert.equal(button.disabled, true);
     await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
     assert.equal(probes, 1);
-    assert.deepEqual(calls, ['GET /api/settings/hw-info', 'POST /api/settings/hw-info/refresh']);
+    assert.deepEqual(calls, ['GET /api/settings/hw-info', 'GET /api/settings', 'POST /api/settings/hw-info/refresh', 'GET /api/settings']);
     assert.match(container.innerHTML, /renderD128/);
     assert.match(container.innerHTML, /Detected again just now/);
 });

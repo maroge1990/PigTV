@@ -16,7 +16,7 @@ class HardwareSettings {
 
         try {
             // #61 (0367): "Re-detect GPU" probes again (a device passed through after the container started).
-            const hwInfo = await (redetect ? API.settings.detectHardware() : API.settings.hardware());
+            const [hwInfo, settings] = await Promise.all([redetect ? API.settings.detectHardware() : API.settings.hardware(), API.settings.get().catch(() => null)]);
             const e = (v) => UI.escape(v);
 
             const detected = [];
@@ -50,12 +50,19 @@ class HardwareSettings {
                 </div>`);
             }
 
+            // D-92: one chosen when there was a switch for it is used until it is given up here
+            const kept = settings && settings.hwEncoder && settings.hwEncoder !== 'auto' ? settings.hwEncoder : null;
             let html;
             if (detected.length > 0) {
                 html = `<div class="hw-info-grid">${detected.join('')}</div>`;
                 html += `<p class="hint" style="margin-top: var(--space-sm);">Recommended encoder: <strong>${e(hwInfo.recommended)}</strong></p>`;
             } else {
-                html = `<p class="hint">No GPU acceleration detected. Using software encoding.</p>`;
+                html = `<p class="hint">No GPU acceleration detected.${kept ? '' : ' Using software encoding.'}</p>`;
+            }
+
+            if (kept) {
+                html += `<p class="hint">Encoder in use: <strong>${e(HardwareSettings.ENCODERS[kept] || kept)}</strong>, chosen earlier.</p>
+                    <p><button type="button" class="btn btn-sm btn-secondary" data-hw-auto>Choose the encoder automatically</button></p>`;
             }
 
             html += `<p style="margin-top: var(--space-sm);"><button type="button" class="btn btn-sm btn-secondary" data-hw-redetect>Re-detect GPU</button>`
@@ -69,6 +76,18 @@ class HardwareSettings {
     }
 
     wireHwRedetect(container) {
+        const auto = container.querySelector?.('[data-hw-auto]');
+        auto?.addEventListener('click', async () => {
+            auto.disabled = true;
+            try {
+                await API.settings.update({ hwEncoder: 'auto' });
+            } catch (err) {
+                auto.disabled = false;
+                UI.toast(UI.errorText(err, 'The encoder could not be changed.'), { kind: 'error' });
+                return;
+            }
+            this.loadHardwareInfo();
+        });
         const button = container.querySelector?.('[data-hw-redetect]');
         button?.addEventListener('click', () => {
             button.disabled = true;
@@ -77,3 +96,5 @@ class HardwareSettings {
         });
     }
 }
+
+HardwareSettings.ENCODERS = { nvenc: 'NVIDIA', amf: 'AMD', qsv: 'Intel QSV', vaapi: 'VAAPI', software: 'Software' };
