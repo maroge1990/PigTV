@@ -372,7 +372,8 @@ class SportFollowSettings {
 
     /** Followed again from its own pop-up: with the ids and, if its sport went meanwhile, the leagues it had. */
     addName(sport, name) {
-        const M = SportFollowModel, { teamIds = [], leagues = [] } = this.sheet || {};
+        const M = SportFollowModel, { teamIds = [], leagues = [], result } = this.sheet || {};
+        if (result) return this.followResult(result);
         return this.save(st => {
             let next = st.sports.some(s => s.sport === sport) ? st : leagues.reduce((to, l) => M.addLeague(to, sport, l), st);
             const added = M.addName(next, sport, name);
@@ -385,7 +386,7 @@ class SportFollowSettings {
 
     followResult(result) {
         if (!result) return undefined;
-        const M = SportFollowModel, results = this.sheet?.results;
+        const M = SportFollowModel, results = this.sheet?.results || [result];
         const { error } = M.followResult(this.state, result, results);
         if (error) { this.message = error; this.render(); return undefined; }
         return this.save(st => M.followResult(st, result, results).state);
@@ -645,6 +646,21 @@ class SportFollowSettings {
         // At the end of its run (first place, 300 seconds) it is off: its partner has the focus.
         (same?.disabled ? same.parentElement.querySelector('button:enabled') : same)?.focus({ preventScroll: true });
     }
+
+    /**
+     * A team's pop-up opened from Search (C-Y's `{ id, name, league }`), followed or not; followed from there, its id goes
+     * with it and its league is followed too, as from Add favourite.
+     */
+    async openTeam({ id, name, league }) {
+        await this.load(); // what is followed now
+        const sport = this.sportOf(league);
+        if (this.loadFailed || !sport) { UI.toast(this.loadFailed ? 'What you follow could not be loaded.' : `${name} can’t be followed.`, { kind: 'error' }); return; }
+        const M = SportFollowModel, entry = this.state.sports.find(s => s.sport === sport), kept = entry?.teams.find(t => M.same(t, name));
+        const teamIds = (entry?.teamIds || []).filter(t => M.same(t.name, name));
+        const result = kept ? null : { sport, league, name, ...(/^\d+$/.test(String(id)) ? { espnId: String(id) } : {}) };
+        this.openSheet({ kind: 'team', sport, name: kept || name, teamIds, leagues: entry?.leagues || [league], result });
+    }
+    sportOf(league) { return this.catalog.find(c => c.leagues.some(l => l.league === league))?.sport || null; }
 
     openSheet(sheet) {
         const title = sheet.kind === 'sport' ? sheet.sport : sheet.kind === 'team' ? this.team(sheet.sport, sheet.name).title : 'Add favourite';
