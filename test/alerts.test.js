@@ -91,6 +91,8 @@ beforeEach(async () => {
     pushKey._reset(); alerts._reset();
     sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM push_retired; DELETE FROM push_seen; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
         DELETE FROM recordings; DELETE FROM scheduled_recordings; DELETE FROM recording_positions;`);
+    // quiet hours are off until asked for; most of what is here is about them on
+    for (const u of [mark, anna]) alertDevices.setPrefs(u.id, { quietHours: { on: true } });
 });
 
 const tokenOf = async (u) => auth.generateToken(await db.users.getById(u.id));
@@ -376,7 +378,7 @@ test('a revoked device, a new password and a deleted account end their alerts', 
     await join(guest, 6); await call(guest, 'PUT', '', { kinds: { recordingReady: false } });
     await db.users.delete(guest.id);
     assert.equal(alertDevices.list(guest.id).length, 0);
-    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) n FROM alert_prefs').get().n, 0);
+    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) n FROM alert_prefs WHERE user_id = ?').get(String(guest.id)).n, 0);
 });
 
 test('a registration an older server left behind for a signed-out account is not used', async () => {
@@ -392,6 +394,11 @@ test('an account keeps its twenty latest devices', async () => {
 });
 
 // ---------------------------------------------------------------- switches and quiet hours
+test('quiet hours are off until they are asked for', async () => {
+    sqlite.getDb().exec('DELETE FROM alert_prefs');
+    assert.deepEqual((await call(anna, 'GET')).body.quietHours, { on: false, from: '22:00', to: '07:00' });
+});
+
 test('every kind starts on; one switched off is not sent, and comes back without a backlog', async () => {
     const all = (await call(anna, 'GET')).body;
     assert.deepEqual(all.kinds.filter(k => k.group === 'recordings'), ['recordingReady', 'recordingProblem', 'recordingClash', 'gameNoChannel'].map(id => ({ id, group: 'recordings', on: true })));

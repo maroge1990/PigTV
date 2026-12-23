@@ -86,7 +86,15 @@ test('one a channel lists is booked, and not told; nor one the viewer then said 
     assert.deepEqual(asked, []);
 });
 
+test('with no quiet hours, as it is unless switched on, one is told at night too', async () => {
+    arsenal(); espn(t(2, 23));
+    await look(t(1, 22, 59)); assert.deepEqual(asked, []);
+    await look(t(1, 23)); await look(t(2, 7));
+    assert.deepEqual(texts().map(x => x.body.split('.')[0]), ['Arsenal v Chelsea, tomorrow 11:00 pm']);
+});
+
 test('held through quiet hours, and not told if a channel lists it meanwhile', async () => {
+    alertDevices.setPrefs(mark.id, { quietHours: { on: true } });
     arsenal(); espn(t(2, 23));
     await look(t(1, 23)); assert.deepEqual(asked, []);
     await look(t(2, 7)); assert.equal(texts()[0].body.startsWith('Arsenal v Chelsea, today 11:00 pm.'), true);
@@ -111,6 +119,7 @@ test('a guide that could not be read says nothing of what is listed', async () =
     await look(NOW); assert.deepEqual(asked, []);
     broken = false; await look(NOW + MIN); assert.equal(asked.length, 1);
     // what the last good read found stands: one held through the night is still told
+    alertDevices.setPrefs(mark.id, { quietHours: { on: true } });
     asked = []; espn(t(2, 23), { id: 'espn:soccer/eng.1:2' }); await look(t(1, 23)); broken = true;
     await look(t(2, 7)); assert.equal(asked.length, 1);
 });
