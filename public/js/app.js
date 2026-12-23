@@ -469,6 +469,7 @@ App.FILES = {
     'pages/recordings/Rules.js': () => RecordingsPage.prototype.drawRules,
     'pages/recordings/Undo.js': () => RecordingsPage.prototype.defer,
     'pages/recordings/Player.js': () => RecordingsPage.prototype.startPlayback,
+    'pages/recordings/Controls.js': () => RecordingControls,
     'pages/ProvidersSettings.js': () => ProvidersSettings,
     'pages/BackupLinksSettings.js': () => BackupLinksSettings,
     'pages/SportSettings.js': () => SportFollowSettings,

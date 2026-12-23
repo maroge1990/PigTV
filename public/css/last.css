@@ -273,8 +273,7 @@ input[aria-invalid] { border-color: var(--color-error); }
   }
 
   .ui-toast,
-  .pl-list,
-  .skip-ad-btn:hover {
+  .pl-list {
     transform: none;
   }
 }
@@ -292,8 +291,7 @@ input[aria-invalid] { border-color: var(--color-error); }
     --color-fill-secondary-hover: color-mix(in srgb, var(--color-text-primary) 16%, var(--color-bg-secondary));
   }
 
-  .ui-dialog::backdrop,
-  .recording-player-overlay {
+  .ui-dialog::backdrop {
     background: var(--color-bg-primary);
   }
 
@@ -353,52 +351,6 @@ input[aria-invalid] { border-color: var(--color-error); }
 }
 .epg-rec-mark.recording-now { background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-accent-dim); }
 .programme-menu-status { font-weight: 600; }
-
-/* #62: the recordings player's own status: Preparing…, or the reason it did not play, with Try again. */
-.recording-player-status {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-lg);
-}
-.recording-player-status[hidden] { display: none; }
-.recording-player-status .state-block {
-  background: var(--color-bg-secondary);
-  border-radius: var(--radius-md);
-  padding: var(--space-xl) var(--space-lg);
-}
-
-/* #514: this browser can play none of the recording's sound tracks */
-.recording-sound-note { margin: var(--space-sm) 0 0; color: var(--media-white); }
-.recording-sound-note[hidden] { display: none; }
-
-/* #335 (D-67): Go to live on a recording still recording: the player's last control, set apart, red, its own icon;
-   never shown by itself. After the jump, "Jumped to live" with Back for 8 s. */
-.recording-player-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-md);
-  margin-top: var(--space-sm);
-}
-.go-live-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-  margin-left: var(--space-lg);
-  min-height: 44px;
-  border-radius: 99px;
-  font-weight: 700;
-}
-.go-live-btn[hidden], .go-live-note[hidden] { display: none; }
-.go-live-note {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  color: var(--media-white);
-}
 
 /* =====================================================
    Search (#57, D-66): the magnifier in the top bar of every page, and its window: the query on the left and the

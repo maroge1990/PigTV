@@ -23,7 +23,7 @@ const ROWS = [
     { file: 'css/main.css', text: 'EF7AAE', why: '0021: PigTV rebrand + recording fix: accent retuned (the 3 Oct brand refresh)' },
     { file: 'css/main.css', text: 'pig-canvas: var(--color-bg-primary)', why: '0021: PigTV rebrand + recording fix: --pig-* aliases bridge the vendored CSS' },
     { file: 'css/main.css', bre: 'data-theme=.light', why: '0022: HE-AAC, categories, themes, compression: light tokens' },
-    { file: 'css/main.css', text: 'skip-ad-btn', why: '0032: ad detection: skip button styles' },
+    { file: 'css/player.css', text: 'skip-ad-btn', why: '0032: ad detection: skip button styles' },
     { file: 'css/main.css', bre: '.movie-card', absent: true, why: '0122: the fork\'s leftovers removed (W2.1): no movie/series CSS' },
 
     // public/index.html

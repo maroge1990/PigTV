@@ -7,4 +7,7 @@ Chromium against a server with made-up recordings, bookings and rules; no real p
 - Driven with a real mouse and keyboard: the Continue watching row by wheel and by dragging (a drag never presses the card under it);
   a panel closed with Escape (focus returns to its card); the right-click menu; delete and Undo (nothing sent, focus back on the card);
   Skip this game, sent as `POST .../cancel` 10 s later and never as a DELETE; New episodes only. No page errors.
+- `player.jpg`: the recordings player's card (a game inside a break; the preview over the line; light theme with Auto-skip on and the
+  list open; preparing), then a phone upright and on its side. Driven with a mouse, keys and touch on a made-up ten-minute film: drag,
+  preview, Skip break, Auto-skip, fading, tap to show and hide, Escape. No page errors.
 - Not run here: playing a real recording from the page, Safari, Firefox, a real phone, the MacBook gate.

@@ -32,7 +32,7 @@ Object.assign(SportsPage.prototype, {
         const rec = SportsPage.recordingFor(rows, g);
         const recordings = this.app && this.app.pages && this.app.pages.recordings;
         if (!rec || !recordings || typeof recordings.play !== 'function') return undefined;
-        return recordings.play(rec.id, rec.status === 'recording' ? { watch: true, noLive: true } : {});
+        return recordings.play(rec.id, { row: rec, ...(rec.status === 'recording' ? { watch: true, noLive: true } : {}) });
     },
 
     /** Play the game's best channel, found again in the channel list by its identity (never a stored position). */

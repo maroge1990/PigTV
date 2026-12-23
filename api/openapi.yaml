@@ -2368,6 +2368,7 @@ paths:
         - Recordings
       x-pigtv-clients:
         - apple
+        - web
       parameters:
         - name: id
           in: path
@@ -2405,6 +2406,7 @@ paths:
         - Recordings
       x-pigtv-clients:
         - apple
+        - web
       parameters:
         - name: id
           in: path

@@ -291,6 +291,13 @@ const API = {
         getScheduledWithRecent: () => API.request('GET', '/recordings/scheduled?include=recent'),
         getActive: () => API.request('GET', '/recordings/active'),
         detectAds: (id) => API.request('POST', `/recordings/${id}/detect-ads`), // #62: find (or find again) commercial breaks
+        // #378: preview pictures for the line, as sheets; {status: 'preparing'} while the server makes them
+        getThumbnails: (id) => API.request('GET', `/recordings/${id}/thumbnails`),
+        async getThumbnailSheet(path) {
+            const res = await API.authFetch(path);
+            if (!res.ok) throw Object.assign(new Error('No such preview sheet'), { status: res.status });
+            return res.blob();
+        },
         getMarkers: (id) => API.request('GET', `/recordings/${id}/markers`),
         // #417 (C-M "Cancel only"): cancels or stops an upcoming/running schedule and never deletes. One that failed or
         // was missed meanwhile (an Undo's 10 s) answers 409 `ended`, unknown 410 `gone`: nothing to cancel

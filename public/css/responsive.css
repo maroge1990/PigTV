@@ -247,15 +247,13 @@
   .btn,
   .subtab,
   .btn-close,
-  .recording-player-close,
   .ui-toast-action,
   .ui-toast-close {
     min-width: 44px;
     min-height: 44px;
   }
 
-  .btn-close,
-  .recording-player-close {
+  .btn-close {
     display: inline-flex;
     align-items: center;
     justify-content: center;
