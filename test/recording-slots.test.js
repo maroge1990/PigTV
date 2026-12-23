@@ -485,3 +485,11 @@ test('#288: a recording whose providers all dropped tries them in turn, whatever
         assert.deepEqual(tried, ['Main', 'Second', 'Main', 'Second']);
     } finally { Date.now = real; engine._continuations.delete(R.id); }
 });
+
+test('#567: a booking that waits for its missing channel costs the others nothing', async () => {
+    const R = book(1, { startIn: -1000 }), L = book(11, { startIn: -1000 });
+    assert.equal((await choose(L)).on, B.id, 'Main is kept for the one that has nothing else');
+    scheduled.setStatus(R.id, 'waiting', { error: route.CHANNEL_GONE });
+    assert.equal((await choose(L)).on, A.id);
+    assert.deepEqual([...(await listed()).values()].map(r => r.beatenBy), [undefined, undefined], 'neither waits for the other');
+});
