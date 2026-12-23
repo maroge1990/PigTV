@@ -169,3 +169,19 @@ test('a missing file on /download returns 404', async () => {
     const response = await request('GET', `/api/recordings/${rec.id}/download`, adminToken);
     assert.equal(response.status, 404, 'should return 404 for missing file');
 });
+
+test('#554: /download?original=1 sends the original kept beside the MP4, and is a 404 without one', async () => {
+    const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb.mts'));
+    const mp4 = path.join(recordingDir, 'kept.mp4'), ts = path.join(recordingDir, 'kept.ts');
+    fs.writeFileSync(mp4, 'the mp4');
+    fs.writeFileSync(ts, 'the pieces');
+    const rec = recordingsDb.create({ scheduled_id: 5, title: 'Kept', channel_name: 'Test Channel', channel_logo: null, source_id: 1, channel_item_id: 'test_5', file_path: mp4, started_at: Date.now() });
+    recordingsDb.finish(rec.id, { status: 'completed', ended_at: Date.now(), file_size_bytes: 7, duration_sec: 1 });
+    const get = (query = '') => fetch(`${base}/api/recordings/${rec.id}/download${query}`);
+    assert.equal((await get('?original=1')).status, 404);
+    recordingsDb.setSegmentFields(rec.id, { segment_original: ts });
+    const original = await get('?original=1');
+    assert.equal(await original.text(), 'the pieces');
+    assert.match(original.headers.get('content-disposition'), /Kept\.ts/);
+    assert.equal(await (await get()).text(), 'the mp4');
+});

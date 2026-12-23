@@ -1938,6 +1938,11 @@ paths:
           required: true
           schema:
             type: string
+        - name: original
+          in: query
+          description: 1 for the original kept beside the MP4 (segment_original); 404 when it has none.
+          schema:
+            type: string
       responses:
         "200":
           description: The file

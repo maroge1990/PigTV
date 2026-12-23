@@ -35,7 +35,7 @@ interface NativeTools {
     audioErrors(file: string, opts?: Signal): Promise<number | null>;
     startGraceMs: number | null;
 }
-export type NativeState = { state: 'ready' | 'preparing' | 'idle' } | { state: 'failed'; reason: string };
+export type NativeState = { state: 'ready' | 'preparing' | 'idle' } | { state: 'failed'; reason: string; why?: string };
 type PreparedCheck = { ok: false; reason: string } | { ok: true; keepOriginal: true; reason: string } | { ok: true; keepOriginal: false };
 
 const { createStallWatchdog } = stallWatchdog;
@@ -340,16 +340,18 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
         // 0264: `signal` (recordingOwners.write) stops it - the recording is being deleted. Resolves
         // only once the process has exited, so nothing it writes outlives the deletion.
         if (signal && signal.aborted) return resolve({ code: -1, tail: ['Stopped: the recording was deleted'] });
+        const group = command !== tools.ffmpegPath && process.platform !== 'win32'; // it starts ffmpegs of its own: they are stopped with it
         let proc: ChildProcessWithoutNullStreams;
         try {
-            proc = spawn(command, args);
+            proc = spawn(command, args, { detached: group });
         } catch (err) {
             return resolve({ code: -1, tail: [(err as Error).message] });
         }
+        const kill = (): void => { try { if (group) process.kill(-proc.pid!, 'SIGKILL'); else proc.kill('SIGKILL'); } catch (e) { /* already gone */ } };
         const tail: string[] = [];
         const onAbort = () => {
             tail.push('Stopped: the recording was deleted');
-            try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ }
+            kill();
         };
         if (signal) signal.addEventListener('abort', onAbort, { once: true });
         let watchdog = null;
@@ -372,7 +374,7 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
                 onStall: () => {
                     if (ended) return;
                     tail.push(`Stopped: ${path.basename(watchFile)} did not grow for ${Math.round(stallMs / 1000)}s`);
-                    try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ }
+                    kill();
                 },
                 stallMs,
                 startupMs: stallMs, // one limit, from the start as from the last growth
@@ -509,7 +511,12 @@ async function nativeFileIsComplete(file: string): Promise<boolean> {
     return false;
 }
 
+/** #559: a .ts of parts in different formats, kept because no MP4 of all of it could be made: one made now would lack a part. */
+const unplayable = (rec: RecordingRow): boolean => rec.segment_original === rec.file_path && path.extname(rec.file_path).toLowerCase() !== '.mp4';
+const UNPLAYABLE = 'This recording changes format part-way and can\'t be played here. Download it to watch all of it.';
+
 async function ensureNativePlayback(rec: RecordingRow): Promise<string> {
+    if (unplayable(rec)) throw new Error(UNPLAYABLE); // also where an earlier version's Play left one beside it
     const ready = await readyNativePlaybackPath(rec);
     if (ready) return ready;
 
@@ -547,7 +554,7 @@ async function ensureNativePlayback(rec: RecordingRow): Promise<string> {
 // ---------------------------------------------------------------------------
 
 const nativeStarts: Map<number, Promise<void>> = new Map();     // recording id -> the background attempt (never rejects)
-const nativeFailures: Map<number, { reason: string }> = new Map();   // recording id -> { reason }, held until someone is told
+const nativeFailures: Map<number, { reason: string; why?: string }> = new Map();   // recording id -> { reason }, held until someone is told
 const NATIVE_START_GRACE_MS = 1500;
 
 /**
@@ -568,7 +575,7 @@ async function pollNativePlayback(rec: RecordingRow): Promise<NativeState> {
     const failure = nativeFailures.get(rec.id);
     if (failure) {
         nativeFailures.delete(rec.id);
-        return { state: 'failed', reason: failure.reason };
+        return { state: 'failed', ...failure };
     }
     return { state: 'idle' };
 }
@@ -619,7 +626,8 @@ function startNativePlayback(rec: RecordingRow): Promise<void> {
             (err: Error) => {
                 // Detail belongs in the log, not in what a client is shown.
                 console.error(`[Recordings] Could not prepare #${rec.id} for native playback: ${err.message}`);
-                nativeFailures.set(rec.id, { reason: err.message === 'Recording file is missing' || err.message === owners.DELETED ? 'file-missing' : 'remux-failed' });
+                nativeFailures.set(rec.id, { reason: err.message === 'Recording file is missing' || err.message === owners.DELETED ? 'file-missing' : 'remux-failed',
+                    ...(err.message === UNPLAYABLE ? { why: UNPLAYABLE } : {}) });
             }
         ).finally(() => nativeStarts.delete(rec.id));
         nativeStarts.set(rec.id, attempt);
@@ -841,6 +849,11 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
     if (path.extname(original).toLowerCase() === '.mp4') {
         recordingsDb.setNativeStatus(rec.id, 'ready');
         recordingsDb.setNativeVersion(rec.id, NATIVE_VERSION);
+        return;
+    }
+
+    if (unplayable(rec)) {
+        recordingsDb.setNativeStatus(rec.id, 'failed', { error: UNPLAYABLE });
         return;
     }
 

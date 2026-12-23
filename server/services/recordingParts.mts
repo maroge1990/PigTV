@@ -15,8 +15,8 @@ import { renderMediaPlaylist } from './hlsPlaylist.mts';
 import type { ChildProcess } from 'node:child_process';
 import type { Codecs, Join } from './recordingMedia.mts';
 
-/** One part: where it starts in the recording, how long it is, its first tracks' codecs (null: none, or not readable) and `format`, all that is compared (`look`: its picture's half). */
-export interface Part { list: string; startSec: number; seconds: number; video: string | null; audio: string | null; channels: number; look: string; format: string }
+/** One part: where it starts in the recording, how long it is, its first tracks' codecs (null: none, or not readable) and `format`, all that is compared (`look` and `sound`: its two halves). */
+export interface Part { list: string; startSec: number; seconds: number; video: string | null; audio: string | null; channels: number; rate: number; look: string; sound: string; format: string }
 type Kind = 'picture' | 'sound';
 /** What playing a few seconds gave: `amount` frames, or samples of sound; `level`: how loud (0 to 32767; pictures 0). */
 interface Played { amount: number; level: number }
@@ -37,7 +37,7 @@ async function partsOf(workDir: string, signal: Signal = null): Promise<Part[]> 
     for (const e of epochs(workDir)) {
         const seconds = epochSeconds(e.dir);
         if (!seconds) continue;
-        parts.push({ list: path.join(e.dir, 'archive.m3u8'), startSec, seconds, video: null, audio: null, channels: 2, look: '', format: '' });
+        parts.push({ list: path.join(e.dir, 'archive.m3u8'), startSec, seconds, video: null, audio: null, channels: 2, rate: 48000, look: '', sound: '', format: '' });
         startSec += seconds;
     }
     if (parts.length < 2) return parts;
@@ -46,10 +46,11 @@ async function partsOf(workDir: string, signal: Signal = null): Promise<Part[]> 
         part.video = c.video ?? null;
         part.audio = c.audio ?? null;
         part.channels = c.audioChannels ?? 2;
+        part.rate = c.audioRate ?? 48000;
         part.look = part.video ? `${part.video} ${c.picture ?? ''}`.trim() : '';
-        const sound = !part.audio ? '' : media.isDolby(part.audio) ? `${part.audio} ${c.audioChannels ?? '?'} channels ${c.audioRate ?? '?'} Hz`
+        part.sound = !part.audio ? '' : media.isDolby(part.audio) ? `${part.audio} ${c.audioChannels ?? '?'} channels ${c.audioRate ?? '?'} Hz`
             : part.audio; // decoded and encoded again as one format, whatever its channels and rate (buildNativeRemuxArgs)
-        part.format = [part.look, sound].filter(Boolean).join(', ');
+        part.format = [part.look, part.sound].filter(Boolean).join(', ');
     }
     return parts;
 }
@@ -59,28 +60,31 @@ function differ(parts: Part[]): boolean {
     return parts.length > 1 && parts.some(p => !p.format || p.format !== parts[0]!.format);
 }
 
-/** Sound encoded to go on from `codec` with the same number of channels. */
-function encodeAs(codec: string, channels: number): string[] {
+/** Sound encoded to go on from `codec` with the same number of channels, at the same rate. */
+function encodeAs(codec: string, channels: number, hz: number): string[] {
     const many = channels > 2;
     const rate = codec === 'aac' ? (many ? '384k' : '192k') : many ? '448k' : '192k';
-    return ['-af', 'aresample=async=1', '-c:a', codec, '-ar', '48000', '-ac', String(channels), '-b:a', rate];
+    return ['-af', 'aresample=async=1', '-c:a', codec, '-ar', String(hz), '-ac', String(channels), '-b:a', rate];
 }
 
 /**
  * The sound of parts whose sound differs, in one format: the one most of the recording has. Parts that have it are copied as they
  * are, the others are encoded to it, each into a file with sound alone in `<work folder>/sound`, on the recording's own clock.
  * -> their playlist and its format, for the remux to take the sound from (also when only the first part has none: the remux looks for
- * the sound there); null when the parts' sound is alike, is in a format
+ * the sound there; and when a part has sound alone); null when the parts' sound is alike, is in a format
  * that is not encoded here, or could not be made (the MP4 is then made as before, and `unplayed` finds what it lacks).
  */
 async function oneSound(workDir: string, parts: Part[], signal: Signal = null): Promise<{ file: string; codecs: Codecs } | null> {
     const heard = parts.filter(p => p.audio);
-    if (!heard.length || (parts[0]!.audio && new Set(heard.map(p => p.audio)).size < 2)) return null;
-    const secondsOf = (codec: string | null): number => heard.filter(p => p.audio === codec).reduce((t, p) => t + p.seconds, 0);
-    const main = heard.reduce((best, p) => (secondsOf(p.audio) > secondsOf(best.audio) ? p : best));
+    // A part without a picture has its sound where the others have their picture (a file's first track): read as one list, it would be lost.
+    const mislaid = heard.some(p => !p.video) && parts.some(p => p.video);
+    if (!heard.length || (parts[0]!.audio && !mislaid && new Set(heard.map(p => p.sound)).size < 2)) return null;
+    const secondsOf = (sound: string): number => heard.filter(p => p.sound === sound).reduce((t, p) => t + p.seconds, 0);
+    const main = heard.reduce((best, p) => (secondsOf(p.sound) > secondsOf(best.sound) ? p : best));
     const codec = main.audio!;
     if (!['aac', 'ac3', 'eac3'].includes(codec)) return null;
-    const channels = codec === 'aac' ? main.channels : main.channels > 2 ? 6 : main.channels;
+    const channels = Math.min(main.channels, 6); // the most ffmpeg encodes: with more, no part is copied
+    const hz = codec === 'aac' ? 48000 : main.rate;
     const dir = path.join(workDir, 'sound');
     try {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -89,7 +93,7 @@ async function oneSound(workDir: string, parts: Part[], signal: Signal = null): 
         for (const [i, part] of heard.entries()) {
             const name = `s${i}.ts`, out = path.join(dir, name);
             const made = await media.nativeTools.ffmpeg(['-y', '-nostdin', '-copyts', '-i', part.list, '-map', '0:a:0',
-                ...(part.audio === codec ? ['-c', 'copy'] : encodeAs(codec, channels)),
+                ...(part.sound === main.sound && channels === main.channels ? ['-c', 'copy'] : encodeAs(codec, channels, hz)),
                 '-muxdelay', '0', '-muxpreload', '0', '-mpegts_copyts', '1', '-f', 'mpegts', out], { watchFile: out, signal, sizeOf: shareFs.local.sizeOf });
             if (signal?.aborted) return null;
             if (made.code !== 0) throw new Error(made.tail.slice(-1)[0] || `ffmpeg exited with code ${made.code}`);
@@ -211,22 +215,33 @@ const clock = (sec: number): string => {
  */
 async function unplayed(parts: Part[], mp4: string, signal: Signal = null, { alike = false }: { alike?: boolean } = {}): Promise<string | null> {
     const found: string[] = [];
+    const first = parts.find(p => p.video)?.video;
     const until = Date.now() + limits.allMs;
     for (const part of parts) {
         const where = `from ${clock(part.startSec)} to ${clock(part.startSec + part.seconds)}`;
         const lost: Kind[] = [], unsure: Kind[] = [];
         for (const kind of ['picture', 'sound'] as const) {
-            const answer = await plays(part, kind, mp4, signal, until, part.video !== parts[0]!.video);
+            const answer = await plays(part, kind, mp4, signal, until, part.video !== first);
             if (answer === 'out of time') return [...found, `not checked from ${clock(part.startSec)} on`].join('; ');
             // ffmpeg plays AC-3 and E-AC-3 from one track; a player that goes by the track's description may not.
             const other = !alike && kind === 'sound' && media.isDolby(parts[0]!.audio) && media.isDolby(part.audio) && part.audio !== parts[0]!.audio;
             if (answer === 'lost') lost.push(kind);
             else if (answer === 'unsure' || other) unsure.push(kind);
         }
+        if (!part.video && parts.some(p => p.video)) found.push(`no picture was sent ${where}`); // the last one before it stands still
         if (lost.length) found.push(`no ${lost.join(' or ')} ${where}`);
         if (unsure.length) found.push(`perhaps no ${unsure.join(' or ')} ${where}`);
     }
     return found.length ? found.join('; ') : null;
 }
 
-export { partsOf, differ, oneSound, pictures, formatsOf, unplayed, limits };
+/**
+ * When a browser stops showing the picture of the MP4 joined from `parts`, as "0:20:00"; null when it shows all of it. Its player
+ * goes by the first description of a track: another size plays, another codec doesn't, and nothing says so (Chromium, 23 Dec 2026).
+ */
+function browserStops(parts: Part[]): string | null {
+    const seen = parts.filter(p => p.video), other = seen.find(p => p.video !== seen[0]!.video);
+    return other ? clock(other.startSec) : null;
+}
+
+export { partsOf, differ, oneSound, pictures, browserStops, formatsOf, unplayed, limits };

@@ -436,7 +436,9 @@ default). Recordings made before, or with the old switch off, are unchanged.
   audio now also uses that safe fallback. Shapes are unchanged.
 - #554 (additive): a `completed` row's `error` can also hold a sentence on parts in different formats, after any `Gaps:` text: "The
   recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (or "…, and no file that plays could be made of it. All of it is kept as it was recorded.": a `.ts`).
-  It is a note, not a failure: the recording plays through `/:id/playback` as any other (that `.ts` may not). `segment_original` is the kept file.
+  It is a note, not a failure: the recording plays through `/:id/playback` as any other but for that `.ts`, whose playback answers 500 with an `error` to
+  show (polled: `reason` `remux-failed`, as before) since any MP4 of it would lack a part (#559). Where the picture's codec changes the note also says "in a browser the picture stops at 0:20:00; it plays
+  whole on Apple TV, iPad and iPhone". `segment_original` is the kept file; `/:id/download?original=1` (additive) sends it, 404 without one.
 - Once the recording is finished its playlists answer 404: the client then plays the finished recording (`/:id/playback`),
   at the same position.
 - Since 0456 (#17) the watch copy runs from the start of every segmented recording, not from the first `/watch`, so the

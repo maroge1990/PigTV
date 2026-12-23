@@ -1,11 +1,12 @@
 /**
  * #554: makes one MP4 of a recording's parts (mp4Join) in a process of its own, as ffmpeg makes the others: it reads and writes
- * the share, which may hang, and is killed like ffmpeg when its file stops growing or the recording is deleted (its ffmpegs then
- * have nobody to write to, and end). Started by recordingMedia.joinMp4 with one argument, the job as JSON.
+ * the share, which may hang, and is killed like ffmpeg when its file stops growing or the recording is deleted, its ffmpegs with
+ * it (one process group: recordingMedia.runFfmpegCollectingTail). When the server ends, its standard input does, and so do they. Started by recordingMedia.makeMp4 with one argument, the job as JSON.
  */
 import { spawn } from 'node:child_process';
 import { Fragments, join, cut } from './mp4Join.mts';
 import type { ChildProcess } from 'node:child_process';
+import type { Socket } from 'node:net';
 
 /** `pictures` and `sound`: the ffmpeg arguments that write each to standard output. */
 export interface JoinJob { ffmpeg: string; out: string; pictures: string[][]; sound: string[] | null; seconds: number }
@@ -26,12 +27,17 @@ function run(ffmpeg: string, args: string[]): Fragments {
     return new Fragments((async function* () { yield* proc.stdout as AsyncIterable<Buffer>; await ended; })());
 }
 
+const stop = (): void => { for (const proc of running) proc.kill('SIGKILL'); };
 const job = JSON.parse(process.argv[2]!) as JoinJob | CutJob;
 (async () => {
     if ('cut' in job) process.stdout.write(JSON.stringify(cut(job.cut, job.out, job.from, job.seconds, job.kind)));
-    else await join(job.out, job.pictures.map(args => () => run(job.ffmpeg, args)), job.sound ? run(job.ffmpeg, job.sound) : null, job.seconds);
+    else {
+        process.stdin.on('close', () => { stop(); process.exit(1); }).resume();
+        (process.stdin as Socket).unref();
+        await join(job.out, job.pictures.map(args => () => run(job.ffmpeg, args)), job.sound ? run(job.ffmpeg, job.sound) : null, job.seconds);
+    }
 })().catch((err: Error) => {
     console.error(err.message);
-    for (const proc of running) proc.kill('SIGKILL');
+    stop();
     process.exitCode = 1;
 });

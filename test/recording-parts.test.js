@@ -34,14 +34,14 @@ const ff = (args, input) => {
 };
 const sources = new Map();
 /** MPEG-TS, e.g. 'h264+aac'; `silent`: its sound is silence; `beat`: a flash and a beep every second; `b`: pictures out of order (B-frames). */
-function source(kind, { silent = false, beat = false, b = false, seconds = 12, size = '320x180' } = {}) {
-    const key = `${kind}${silent}${beat}${b}${seconds}${size}`;
+function source(kind, { silent = false, beat = false, b = false, channels = null, rate = 48000, seconds = 12, size = '320x180' } = {}) {
+    const key = `${kind}${silent}${beat}${b}${channels}${rate}${seconds}${size}`;
     if (!sources.has(key)) {
         const [video, audio] = kind.split('+');
         const file = path.join(sandbox, `${key}.ts`);
         ff(['-f', 'lavfi', '-i', beat ? `color=black:s=${size}:r=25,drawbox=c=white:t=fill:enable='lt(mod(t,1),0.1)'` : `testsrc2=size=${size}:rate=25`,
             '-f', 'lavfi', '-i', silent ? 'anullsrc=r=48000' : beat ? "aevalsrc='if(lt(mod(t,1),0.1),0.8*sin(2*PI*800*t),0)':s=48000" : 'sine=frequency=500:sample_rate=48000', '-t', String(seconds),
-            '-map', '0:v', ...(audio ? ['-map', '1:a', '-c:a', audio, '-ac', audio === 'aac' ? '2' : '6'] : []),
+            '-map', '0:v', ...(audio ? ['-map', '1:a', '-c:a', audio, '-ar', String(rate), '-ac', String(channels ?? (audio === 'aac' ? 2 : 6))] : []),
             ...(video === 'hevc' ? ['-c:v', 'libx265', '-x265-params', 'log-level=error'] : ['-c:v', 'libx264']), '-preset', 'ultrafast', ...(b ? ['-bf', '3'] : []), '-g', '50', '-pix_fmt', 'yuv420p',
             '-f', 'mpegts', file]);
         sources.set(key, fs.readFileSync(file));
@@ -91,7 +91,7 @@ const played = (file, ...args) => {
 function beats(file, starts) {
     const beeps = rises(played(file, '-map', '0:a:0', '-af', 'aresample=async=1:min_hard_comp=0.01:first_pts=0', '-ac', '1', '-ar', '8000', '-f', 's16le'), 2, 8000, 2000, 2000);
     const flashes = starts.flatMap((start, i) => {
-        const out = path.join(sandbox, 'part.mp4'), begins = mp4Join.cut(file, out, start + 0.5, (starts[i + 1] ?? start + 60) - start - 0.6);
+        const out = path.join(sandbox, 'part.mp4'), begins = mp4Join.cut(file, out, start + 0.5, (starts[i + 1] ?? start + 60) - start - 0.8);
         assert.ok(Math.abs(begins - start) < 0.1, `the part from ${start} s begins at ${begins} s`);
         return rises(played(out, '-map', '0:v:0', '-vf', 'fps=25,scale=1:1', '-pix_fmt', 'gray', '-f', 'rawvideo'), 1, 25, 150, 5).map(t => t + begins);
     });
@@ -116,6 +116,8 @@ for (const [first, next, lost] of [['h264+aac', 'h264+ac3', 'sound'], ['h264+ac3
     });
 }
 
+/** When the picture goes on in another codec: '0:00:12', or null. */
+const codecChange = (list) => { const i = list.findIndex(([kind]) => kind.split('+')[0] !== list[0][0].split('+')[0]); return i < 0 ? null : `0:00:${12 * i}`; };
 const b = { b: true }, large = { size: '640x360' };
 for (const [name, list, sound, formats] of [
     ['HEVC after H.264', [['h264+aac'], ['hevc+aac']], ['aac', 2], 2],
@@ -127,13 +129,16 @@ for (const [name, list, sound, formats] of [
     ['sound only: Dolby is most of it', [['h264+aac'], ['h264+ac3'], ['h264+ac3']], ['ac3', 6], 1],
     ['sound only: AAC is the end', [['h264+ac3'], ['h264+ac3'], ['h264+aac']], ['ac3', 6], 1],
     ['sound only: AAC is most of it', [['h264+aac'], ['h264+aac'], ['h264+ac3']], ['aac', 2], 1],
-    ['sound only: none at first', [['h264'], ['h264+aac']], ['aac', 2], 1]]) {
+    ['sound only: none at first', [['h264'], ['h264+aac']], ['aac', 2], 1],
+    ['Dolby with fewer channels', [['h264+ac3'], ['h264+ac3', { channels: 2 }]], ['ac3', 6], 1],
+    ['Dolby at another rate', [['h264+ac3', { rate: 44100 }], ['h264+ac3']], ['ac3', 6], 1]]) {
     test(`the format changes (${name}): all of it plays, sound in step with the picture, and the pieces are kept`, { skip }, async () => {
         const { id, pieces, workDir } = captured(list.map(([kind, options]) => source(kind, { ...options, beat: true })));
+        const stops = codecChange(list);
         const starts = (await parts.partsOf(workDir)).map(p => p.startSec);
         const rec = await finish(id);
         assert.equal(path.extname(rec.file_path), '.mp4');
-        assert.equal(rec.error, null, 'nothing is missing');
+        assert.equal(rec.error, stops && `The recording went on in another format: in a browser the picture stops at ${stops}; it plays whole on Apple TV, iPad and iPhone. The original is kept.`, 'nothing is missing but in a browser');
         assert.ok(kept(rec, pieces));
         assert.equal(fs.existsSync(workDir), false);
         const { audio, audioChannels } = await media.probeCodecs(rec.file_path);
@@ -195,6 +200,84 @@ test('deleting the recording stops the joining, its ffmpegs too, and nothing of 
         for (let i = 0; i < 100 && alive().length; i++) await new Promise(r => setTimeout(r, 50));
         assert.deepEqual(alive(), [], 'no ffmpeg of it outlives it');
     } finally { media.tools.ffmpegPath = real; }
+});
+
+test('the last pictures are shown, also when they are stored out of order', { skip }, async () => {
+    const { id, workDir } = captured([source('h264+aac', b), source('hevc+aac', b)]);
+    const rec = await finish(id);
+    assert.equal(fs.existsSync(workDir), false);
+    const moov = mp4Join.boxes(fs.readFileSync(rec.file_path)).find(x => x.type === 'moov').body;
+    const track = mp4Join.readHead(moov).tracks[0], find = (from, ...types) => types.reduce((x, type) => mp4Join.boxes(x).find(y => y.type === type).body, from);
+    const table = (type) => { const t = find(track.trak, 'mdia', 'minf', 'stbl', type), all = []; for (let i = 0; i < t.readUInt32BE(4); i++) for (let k = 0; k < t.readUInt32BE(8 + i * 8); k++) all.push(t.readInt32BE(12 + i * 8)); return all; };
+    const lasts = table('stts'), shifts = table('ctts');
+    let dts = 0, end = 0;
+    lasts.forEach((d, i) => { end = Math.max(end, dts + shifts[i] + d); dts += d; });
+    const elst = find(track.trak, 'edts', 'elst'), last = 8 + (elst.readUInt32BE(4) - 1) * 20, shown = Number(elst.readBigInt64BE(last)) / 10000, into = Number(elst.readBigInt64BE(last + 8));
+    assert.ok(end > dts, 'the last one stored is not the last one shown');
+    assert.ok(shown >= (end - into) / track.ticks - 0.001, `${shown} s of ${(end - into) / track.ticks} s are played`);
+    await engine.deleteRecording(id);
+});
+
+test('a part with sound alone: the picture before it stands still, and the row says that none was sent', { skip }, async () => {
+    const sound = path.join(sandbox, 'sound-only.ts');
+    ff(['-f', 'lavfi', '-i', 'sine=frequency=500:sample_rate=48000', '-t', '12', '-c:a', 'aac', '-ac', '2', '-f', 'mpegts', sound]);
+    const { id, pieces } = captured([source('h264+aac'), fs.readFileSync(sound), source('hevc+aac')]);
+    const rec = await finish(id);
+    assert.equal(path.extname(rec.file_path), '.mp4');
+    assert.match(rec.error, /: no picture was sent from 0:00:12 to 0:00:24; in a browser the picture stops at 0:00:24\. The original/);
+    assert.ok(kept(rec, pieces));
+    await engine.deleteRecording(id);
+});
+
+test('an HEVC part of a few seconds is seen to play', { skip }, async () => {
+    for (const seconds of [2, 4, 5]) {
+        const { id } = captured([source('h264+aac', b), source('hevc+aac', { ...b, seconds }), source('h264+aac', b)]);
+        const rec = await finish(id);
+        assert.doesNotMatch(rec.error, /no picture/, `${seconds} s`);
+        await engine.deleteRecording(id);
+    }
+});
+
+/** Everything `ffmpeg` writes for the joining, as a list of pieces to feed to it. */
+async function read(pieces) {
+    const f = new mp4Join.Fragments((async function* () { yield* pieces; })());
+    let count = 0;
+    while (await f.next()) count++;
+    return count;
+}
+test('a stream that is cut off or damaged is an error, not an end, and is not read to its end first', async () => {
+    const box = (type, size = 8) => { const h = Buffer.alloc(8); h.writeUInt32BE(size); h.write(type, 4, 'latin1'); return h; };
+    assert.equal(await read([box('ftyp'), box('free')]), 0);
+    await assert.rejects(read([box('ftyp'), box('moof')]), /cut short/, 'a fragment without its data');
+    await assert.rejects(read([box('ftyp'), box('mdat', 100)]), /cut short/);
+    const huge = Buffer.alloc(16); huge.writeUInt32BE(1); huge.write('mdat', 4, 'latin1'); huge.writeBigUInt64BE(2n ** 40n, 8);
+    let asked = 0;
+    const f = new mp4Join.Fragments((async function* () { yield huge; for (;;) { if (++asked > 50) throw new Error('it was read on'); yield Buffer.alloc(1024); } })());
+    await assert.rejects(f.next(), /not readable/);
+    assert.equal(asked, 0);
+});
+
+test('a stall, or the server\'s own end, ends the ffmpegs of a join that write nothing', { skip: process.platform === 'win32' && 'a shell script' }, async () => {
+    const real = media.tools.ffmpegPath, stuck = path.join(sandbox, 'stuck-join'), begun = path.join(sandbox, 'stuck-pids');
+    fs.writeFileSync(stuck, `#!/bin/sh\necho $$ >> '${begun}'\nexec sleep 60\n`, { mode: 0o755 });
+    const job = JSON.stringify({ ffmpeg: stuck, out: path.join(sandbox, 'stuck.mp4'), pictures: [['x']], sound: ['y'], seconds: 10 });
+    const until = async (is) => { for (let i = 0; i < 200 && !is(); i++) await new Promise(r => setTimeout(r, 25)); };
+    const pids = () => (fs.existsSync(begun) ? fs.readFileSync(begun, 'utf8').trim().split('\n') : []);
+    const alive = () => pids().filter((pid) => { try { process.kill(Number(pid), 0); return true; } catch { return false; } });
+    const stalled = media.runFfmpegCollectingTail([media.JOIN_CHILD, job], { command: process.execPath, watchFile: path.join(sandbox, 'stuck.mp4'), stallMs: 2000 });
+    await until(() => pids().length);
+    assert.ok(alive().length);
+    assert.match((await stalled).tail.join(), /did not grow/);
+    await until(() => !alive().length);
+    assert.deepEqual(alive(), [], 'after a stall');
+    fs.rmSync(begun);
+    const child = require('node:child_process').spawn(process.execPath, [media.JOIN_CHILD, job], { stdio: ['pipe', 'ignore', 'ignore'] });
+    await until(() => pids().length);
+    child.stdin.destroy(); // what the server's end does
+    await new Promise(r => child.on('exit', r));
+    await until(() => !alive().length);
+    assert.deepEqual(alive(), [], 'after the server');
+    assert.equal(media.tools.ffmpegPath, real);
 });
 
 test('parts in the same format: one MP4 and nothing kept, as before', { skip }, async () => {
@@ -344,6 +427,16 @@ test('the MP4 cannot be made: the .ts holding every piece is never replaced by w
             rec = recordings.getById(id);
             assert.ok(kept(rec, pieces), `the .ts is gone: ${rec.file_path}, ${rec.native_status}`);
             assert.equal(rec.file_path, rec.segment_original);
+            // #559: a Play makes nothing of it, as that would lack a part; nor is one an earlier version left beside it played.
+            const beside = path.join(path.dirname(rec.file_path), `${path.basename(rec.file_path, '.ts')}.native.mp4`);
+            for (const left of [false, true]) {
+                if (left) ff(['-i', rec.file_path, '-map', '0:v:0', '-c', 'copy', beside]);
+                await assert.rejects(media.ensureNativePlayback(rec), /changes format part-way/);
+                const answer = await media.startNativePlaybackAndWait(rec);
+                assert.deepEqual([answer.state, answer.reason], ['failed', 'remux-failed']);
+                assert.match(answer.why, /Download it/);
+                assert.equal(fs.existsSync(beside), left);
+            }
             assert.match(note, /went on in another format, and no file that plays/, '#559: it does not say that it plays');
             await engine.deleteRecording(id);
             assert.deepEqual(fs.readdirSync(path.join(share, 'Nine')), []);

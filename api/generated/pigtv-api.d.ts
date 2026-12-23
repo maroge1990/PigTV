@@ -5282,7 +5282,10 @@ export interface operations {
     };
     getRecordingsDownload: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 1 for the original kept beside the MP4 (segment_original); 404 when it has none. */
+                original?: string;
+            };
             header?: never;
             path: {
                 id: string;

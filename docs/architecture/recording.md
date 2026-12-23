@@ -163,9 +163,9 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   other parts' sound encoded, on the recording's clock, in `<work folder>/sound`; skipped without room in appdata). Pictures that differ are not encoded again:
   `mp4Join.mts`, in a process of its own (`recordingJoinChild.mts`), writes one track with a sample description for each format, each chunk
   naming its own. Apple's player goes on across such a change of picture (macOS 27.3, tvOS and iPadOS simulators), but not of
-  sound, hence the two ways. ffmpeg itself plays only a track's first format, so a check cuts the other parts out first (`cut`). The third attempt makes the MP4 the plain way. Such a recording always keeps its pieces beside the MP4 (`segment_original`); a few seconds of each
+  sound, hence the two ways. ffmpeg itself plays only a track's first format, so a check cuts the other parts out first (`cut`); so does Chromium, without an error: the row says from when (`browserStops`). A part with sound alone leaves the picture before it standing still, and the row says that none was sent. The third attempt makes the MP4 the plain way. Such a recording always keeps its pieces beside the MP4 (`segment_original`); a few seconds of each
   part, played from its pieces and from the MP4, only say in `error` what is missing and from when. The `.ts` delivered instead of an
-  MP4 is then its own `segment_original`, its `native_status` is `failed` (#559), and it is not prepared. Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
+  MP4 is then its own `segment_original`, its `native_status` is `failed` (#559), and it is neither prepared nor made on a Play (`unplayable`). Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
   15 min; three failed remuxes deliver the joined `.ts` instead. A disk without room for the file is no failed remux: the recording
   stays `finishing` (watchable), others go first, and it is tried again until there is room. Appdata gets the health and free-space checks; the share is
   not needed to start. A schedule due while appdata fails that check waits (`appdataReady`, before any connection is asked

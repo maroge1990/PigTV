@@ -442,7 +442,9 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 else if (check.keepOriginal) keep = check.reason;
                 if (!problem && mixed) { // #554: always kept; what is played here only says what to tell
                     const missing = await recordingParts.unplayed(parts, partial, signal, { alike: Boolean(sound) });
-                    if (missing) note = `The recording went on in another format: ${missing}. The original is kept.`;
+                    const stops = pictures ? recordingParts.browserStops(parts) : null;
+                    const said = [missing, stops && `in a browser the picture stops at ${stops}${missing ? '' : '; it plays whole on Apple TV, iPad and iPhone'}`].filter(Boolean).join('; ');
+                    if (said) note = `The recording went on in another format: ${said}. The original is kept.`;
                     keep = `its parts differ in format (${mixed})${missing ? `: ${missing}` : ''}`;
                 }
             }

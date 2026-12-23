@@ -85,6 +85,9 @@ function readFragment(moof: Buffer, gap: number, data: Buffer): Fragment {
     return { samples, data };
 }
 
+/** More than any fragment holds (one group of pictures, or a second of sound): a size over it is a damaged stream, and is not waited for. */
+const MOST_BYTES = 2 ** 30;
+
 /** The fragmented MP4 ffmpeg writes to a pipe: its head, then its fragments one by one (nothing more is read until one is asked for). */
 class Fragments {
     #chunks: AsyncIterator<Buffer>;
@@ -108,6 +111,7 @@ class Fragments {
         if (!(await this.#fill(8))) { if (this.#held.length) throw new Error('ffmpeg\'s output is cut short'); return null; }
         let size = this.#held.readUInt32BE(0), head = 8;
         if (size === 1) { if (!(await this.#fill(16))) throw new Error('ffmpeg\'s output is cut short'); size = Number(this.#held.readBigUInt64BE(8)); head = 16; }
+        if (size > MOST_BYTES) throw new Error('ffmpeg\'s output is not readable');
         if (size < head || !(await this.#fill(size))) throw new Error('ffmpeg\'s output is cut short');
         const type = this.#held.toString('latin1', 4, 8), body = this.#held.subarray(head, size);
         this.#held = this.#held.subarray(size);
@@ -116,7 +120,7 @@ class Fragments {
     async next(): Promise<Fragment | null> {
         for (let moof: { size: number; body: Buffer } | null = null; ;) {
             const b = await this.#box();
-            if (!b) return null;
+            if (!b) { if (moof) throw new Error('ffmpeg\'s output is cut short'); return null; }
             if (b.type === 'moov') this.head = readHead(b.body);
             else if (b.type === 'moof') moof = b;
             else if (b.type === 'mdat' && moof) return readFragment(moof.body, moof.size + b.size - b.body.length, b.body);
@@ -165,7 +169,10 @@ const MOVIE_TICKS = 10000;
 function trakOf(t: Track, id: number, zero: number): { trak: Buffer; ticks: number } {
     const n = t.dts.length, ticks = t.head.ticks;
     const durations = t.dts.map((d, i) => (i + 1 < n ? t.dts[i + 1]! - d : t.last || 1));
-    const length = t.dts[n - 1]! + durations[n - 1]! - t.dts[0]!;
+    // To the end of what is shown last: with pictures out of order that is later than the end of the last one stored.
+    let end = 0;
+    for (let i = 0; i < n; i++) end = Math.max(end, t.dts[i]! + Math.max(0, t.shift[i]!) + durations[i]!);
+    const length = end - t.dts[0]!;
     const starts: number[] = []; // [first chunk, samples in each, description] where either changes
     t.chunks.forEach((c, i) => { const before = t.chunks[i - 1]; if (!before || before.count !== c.count || before.description !== c.description) starts.push(i + 1, c.count, c.description); });
     const keys = t.key.flatMap((k, i) => (k ? [i + 1] : []));
@@ -288,7 +295,7 @@ async function join(out: string, pictures: (() => Fragments)[], sound: Fragments
  * A few seconds of the picture ('vide') or the first sound track ('soun') of the MP4 `file` around `from`, cut into an MP4 of its own at `out` with only the description
  * those samples name: ffmpeg plays the first format of a track and skips the others, so this is how the rest is checked. (Their sound too: ffmpeg finds its place
  * in a file by the pictures it can play, and would read all that comes after the last of them.)
- * -> where the cut begins on the file's clock (for pictures, the last key one before `from`), or null when nothing is there.
+ * -> where the cut begins on the file's clock (for pictures, the last key one before `from` that is in the same format), or null when nothing is there.
  */
 function cut(file: string, out: string, from: number, seconds: number, kind = 'vide'): number | null {
     const fd = fs.openSync(file, 'r');
@@ -331,8 +338,14 @@ function cut(file: string, out: string, from: number, seconds: number, kind = 'v
             let at = far ? Number(chunks.readBigUInt64BE(4 + c * 8)) : chunks.readUInt32BE(4 + c * 4);
             for (let k = 0; k < starts.readUInt32BE(8 + run * 12); k++, i++) { places[i] = at; kinds[i] = starts.readUInt32BE(12 + run * 12); at += sizeOf(i); }
         }
+        const shown = (i: number): number => (times[i]! + shifts[i]!) / head.ticks;
+        // The part is the one the middle of the window is in: its first picture can come a moment after `from`, and what is before it is another's.
+        let middle = 0;
+        for (let i = 0; i < count; i++) if (shown(i) <= from + seconds / 2) middle = i;
+        let begin = middle;
+        while (begin > 0 && kinds[begin - 1] === kinds[middle]) begin--;
         let start = -1;
-        for (let i = 0; i < count; i++) if (keys[i] && (start < 0 || times[i]! + shifts[i]! <= from * head.ticks)) start = i;
+        for (let i = begin; i < count && kinds[i] === kinds[middle]; i++) if (keys[i] && (start < 0 || shown(i) <= from)) start = i;
         if (start < 0) return null;
         const description = kinds[start]!, taken: Sample[] = [], pieces: Buffer[] = [];
         for (let i = start; i < count && kinds[i] === description && times[i]! <= (from + seconds) * head.ticks; i++) {

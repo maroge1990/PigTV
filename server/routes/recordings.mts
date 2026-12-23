@@ -168,8 +168,11 @@ router.get('/:id/download', recordingSendLog, async (req, res) => {
         if (rec.status === 'recording' && rec.work_dir) {
             return res.status(409).json({ error: 'Recording is not finished yet' });
         }
-        const downloadName = `${rec.title || 'recording'}${path.extname(rec.file_path)}`;
-        await serveDownload(req, res, rec.file_path, downloadName);
+        // #554: ?original=1: the pieces kept beside the MP4, for a player that can't show all of that one.
+        const file = req.query.original === '1' ? rec.segment_original : rec.file_path;
+        if (!file) return res.status(404).json({ error: 'This recording has no original of its own' });
+        const downloadName = `${rec.title || 'recording'}${path.extname(file)}`;
+        await serveDownload(req, res, file, downloadName);
     } catch (err) {
         if (res.headersSent) return;
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
@@ -430,7 +433,7 @@ router.get('/:id/playback', async (req, res) => {
                 return res.status(500).json({
                     status: 'failed',
                     reason: status.reason,
-                    error: 'The server could not prepare this recording for playback'
+                    error: status.why ?? 'The server could not prepare this recording for playback'
                 });
             }
             if (status.state !== 'ready') {
