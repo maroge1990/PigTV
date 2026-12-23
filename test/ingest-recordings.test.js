@@ -214,6 +214,36 @@ test('switch on: the capture reads pipe:0 with the segmented output arguments, e
     await until(() => rowOf(s).status === 'completed', 'its MP4 made');
 });
 
+test('#585: a slow recording cut from its feed and then stopped still writes what was waiting for it, for a limited time', async () => {
+    const tuning = { ...ingest.tuning }, stop = { ...engine._stopTuning };
+    try {
+        for (const [what, comesBack] of [['it goes on reading', true], ['it stays stuck', false]]) {
+            Object.assign(ingest.tuning, tuning); Object.assign(engine._stopTuning, stop);
+            const s = due();
+            await until(() => sizeOf(segmentOf(s)) > 20000, 'recording');
+            const entry = engine._activeEntry(s.id);
+            fs.writeFileSync(stallFlag, '');
+            Object.assign(ingest.tuning, { slowBytes: 256 * 1024, slowMs: 300 });
+            await until(() => entry.feed.endReason, `${what}: cut from its feed`);
+            assert.equal(entry.feed.endReason.reason, 'slow-consumer');
+            const handed = entry.feed.bytesOut;
+            assert.ok(entry.feed.readableLength > 200 * 1024, 'much of it waits');
+            Object.assign(engine._stopTuning, comesBack ? {} : { drainMs: 400, killAfterMs: 200, giveUpAfterMs: 5000 });
+            await holdingTheMp4(async () => {
+                const file = segmentOf(s), at = Date.now();
+                const stopped = engine._closeCapture(entry);
+                if (comesBack) { await sleep(300); fs.unlinkSync(stallFlag); }
+                await stopped;
+                assert.ok(entry.proc.exitCode !== null || entry.proc.signalCode !== null, `${what}: ended`);
+                if (comesBack) assert.equal(sizeOf(file), handed, 'every byte it was handed is recorded');
+                else assert.ok(Date.now() - at >= 400 && Date.now() - at < 3000, `after a while (${Date.now() - at} ms)`);
+            });
+            fs.rmSync(stallFlag, { force: true });
+            await engine.cancelScheduled(s.id);
+        }
+    } finally { fs.rmSync(stallFlag, { force: true }); Object.assign(ingest.tuning, tuning); Object.assign(engine._stopTuning, stop); }
+});
+
 test('#549: Dolby sound stamped by a clock of its own reaches ffmpeg timed by the picture, and a stop ends it cleanly', async () => {
     const s = due('pos_17', 'clock');
     await holdingTheMp4(async () => {

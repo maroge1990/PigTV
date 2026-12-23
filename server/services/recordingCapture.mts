@@ -39,6 +39,7 @@ export interface CaptureEntry {
     /** #558: it began on a stream that had just failed (onFailed). */ retried?: boolean;
     /** #558: that stream is not looked at again before then (recordingMove.mts). */ lookAt?: number;
     /** #558: it ends to go on from this copy (recordingMove.mts). */ moveTo?: Candidate;
+    /** #585: until when a stopped one may write out what waited for it (askToStop). */ drainUntil?: number;
 }
 /** Which epoch a part is, and what the next one inherits: short failed-over runs in a row (#284), the outage it began in (#288). */
 export interface EpochState { workDir: string; epoch: number; offsetSec: number; resumes: number; shortRun: ShortRun | null; outageSince: number | null }
@@ -107,18 +108,32 @@ const active: Map<number, CaptureEntry> = new Map();
 // #274 (D-10): the live stall watchdogs, one per running part (a count for tests: _stallWatchCount).
 const stallWatchdogs: Set<StallWatchdog> = new Set();
 
-/** End a capture gracefully: "q" on stdin, or (on a shared feed, where stdin is the data) end of input. */
-function askToStop(entry: CaptureEntry): void {
+/**
+ * End a capture gracefully: "q" on stdin, or (on a shared feed, where stdin is the data) end of input. #585: a feed that has
+ * ended because this capture was slow still holds what it did not get to: that is written first, for up to stopTuning.drainMs.
+ * Returns how long that may still take, which a caller that kills the capture waits as well.
+ */
+function askToStop(entry: CaptureEntry): number {
     if (entry.feed) {
+        if (entry.feedLost?.reason === 'slow-consumer' && entry.feed.readableLength > 0) {
+            if (entry.drainUntil === undefined) {
+                entry.drainUntil = Date.now() + stopTuning.drainMs;
+                const cut = setTimeout(() => askToStop(entry), stopTuning.drainMs + 1); // its end, if it came, has ended the input already
+                entry.proc.once('close', () => clearTimeout(cut));
+            }
+            const left = entry.drainUntil - Date.now();
+            if (left > 0) return left;
+        }
         const input = entry.input ?? entry.proc.stdin; // what is still in soundClock goes to ffmpeg first
         try { entry.feed.unpipe(input!); } catch (e) { /* already */ }
         try { input?.end(); } catch (e) { /* gone */ }
         entry.feed.leave();
-        return;
+        return 0;
     }
     // The capture may have exited already (an EPIPE comes back through the 'error' listener attached at spawn).
     const stdin = entry.proc.stdin;
     if (stdin && stdin.writable && !stdin.destroyed) stdin.write('q');
+    return 0;
 }
 
 /**
@@ -240,16 +255,17 @@ function onCaptureStall(entry: CaptureEntry, quietMs: number): void {
     // The provider is named only when there is more than one to choose from.
     const from = entry.route.multi ? ` from ${entry.route.candidates[entry.index]!.providerName}` : '';
     console.warn(`[Recordings] #${entry.recordingId} has had no data for ${Math.round(quietMs / 1000)}s${from}; ending this part`);
-    try { askToStop(entry); } catch (e) { /* killed below */ }
+    let draining = 0;
+    try { draining = askToStop(entry); } catch (e) { /* killed below */ }
     const proc = entry.proc;
     // A stalled ffmpeg may be blocked reading the input and never see the "q".
-    setTimeout(() => { if (proc.exitCode === null && proc.signalCode === null) { try { proc.kill('SIGKILL'); } catch (e) { /* gone */ } } }, 5000).unref?.();
+    setTimeout(() => { if (proc.exitCode === null && proc.signalCode === null) { try { proc.kill('SIGKILL'); } catch (e) { /* gone */ } } }, 5000 + draining).unref?.();
 }
 
 // Asking a capture to stop (stopRecording): "q" (or the feed's end), SIGKILL after killAfterMs if it has not closed,
 // and never waiting past giveUpAfterMs. Audit (Dec 2026): both timers are cleared once it closes, so a stopped capture
 // holds the process open for nothing (each stop used to keep it up to 9 s).
-const stopTuning = { killAfterMs: 8000, giveUpAfterMs: 9000 };
+const stopTuning = { killAfterMs: 8000, giveUpAfterMs: 9000, drainMs: 15000 };
 
 /** Resolves when the capture has closed, or at giveUpAfterMs. */
 function closeCapture(entry: CaptureEntry): Promise<void> {
@@ -260,10 +276,11 @@ function closeCapture(entry: CaptureEntry): Promise<void> {
 
         entry.proc.once('close', done);
 
+        let draining = 0;
         try {
             // Graceful stop: ffmpeg treats "q" on stdin as a request to finish
             // the output file cleanly (flushes the last packets; an older .mkv got its trailer).
-            askToStop(entry);
+            draining = askToStop(entry);
         } catch (e) {
             try { entry.proc.kill('SIGINT'); } catch (e2) { /* ignore */ }
         }
@@ -273,8 +290,8 @@ function closeCapture(entry: CaptureEntry): Promise<void> {
             if (!resolved) {
                 try { entry.proc.kill('SIGKILL'); } catch (e) { /* ignore */ }
             }
-        }, stopTuning.killAfterMs);
-        safetyTimer = setTimeout(done, stopTuning.giveUpAfterMs); // safety net so callers never hang forever
+        }, stopTuning.killAfterMs + draining);
+        safetyTimer = setTimeout(done, stopTuning.giveUpAfterMs + draining); // safety net so callers never hang forever
     });
 }
 
