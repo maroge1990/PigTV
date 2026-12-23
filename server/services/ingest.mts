@@ -157,6 +157,8 @@ class Subscription extends Readable {
     declare patTimer?: NodeJS.Timeout;
     declare backlogBytes: number;
     declare loopFilter?: (candidate: Candidate) => boolean;
+    /** #558: a recording that tried this feed again only because its own copy is busy: it leaves a loop, with nowhere to go too. */
+    declare endOnLoop?: boolean;
 
     constructor(ingest: Ingest, info: ReaderInfo) {
         super({ highWaterMark: 1024 * 1024 });
@@ -518,6 +520,7 @@ class Ingest extends EventEmitter {
                         provider: this.providerName, reason: `repeating: ${note}` });
                 } catch (e) { /* observation only */ }
             }
+            for (const sub of [...this.subs]) if (sub.endOnLoop) sub.finish('repeating', { providerReason: true, periodSec: found.periodSec });
             if (this.loop) this.loop.rearm(); // asked again once the same run has gone on one more period
         });
     }

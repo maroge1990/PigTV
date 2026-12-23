@@ -18,7 +18,7 @@ import type { Codecs, Join } from './recordingMedia.mts';
 /** One part: where it starts in the recording, how long it is, its first tracks' codecs (null: none, or not readable) and `format`, all that is compared (`look` and `sound`: its two halves). */
 export interface Part { list: string; startSec: number; seconds: number; video: string | null; audio: string | null; channels: number; rate: number; look: string; sound: string; format: string }
 type Kind = 'picture' | 'sound';
-/** What playing a few seconds gave: `amount` frames, or samples of sound; `level`: how loud (0 to 32767; pictures 0). */
+/** What playing a few seconds gave: `amount` frames, or samples of sound; `level`: how loud (0 to 32767), or the brightest point (0 to 255). */
 interface Played { amount: number; level: number }
 type Signal = AbortSignal | null;
 
@@ -29,6 +29,12 @@ const FRAME = 16; // a picture is counted as 16 x 16 grey points
 const SOUND_HZ = 8000;
 // Quieter than about -60 dB says nothing: a gap in the sound is filled with silence, so silence in the MP4 may be either.
 const AUDIBLE = 32;
+
+/** #558: one stream's format as partsOf compares it; '' when it could not be read. */
+export function formatOf(c: media.Codecs): string {
+    const sound = c.audio && media.isDolby(c.audio) ? `${c.audio} ${c.audioChannels ?? '?'} channels ${c.audioRate ?? '?'} Hz` : c.audio;
+    return [c.video && `${c.video} ${c.picture ?? ''}`.trim(), sound].filter(Boolean).join(', ');
+}
 
 /** The parts that recorded something, in order. One alone has nothing to differ from: its format is not read. */
 async function partsOf(workDir: string, signal: Signal = null): Promise<Part[]> {
@@ -156,13 +162,24 @@ function play(file: string, kind: Kind, from: number, seconds: number, signal: S
         proc.on('close', () => {
             if (signal?.aborted) return finish(null);
             const data = Buffer.concat(chunks);
-            if (kind === 'picture') return finish({ amount: Math.floor(data.length / (FRAME * FRAME)), level: 0 });
+            if (kind === 'picture') return finish({ amount: Math.floor(data.length / (FRAME * FRAME)), level: data.reduce((most, b) => Math.max(most, b), 0) });
             const samples = Math.floor(data.length / 2);
             let squares = 0;
             for (let i = 0; i < samples; i++) squares += data.readInt16LE(i * 2) ** 2;
             finish({ amount: samples, level: samples ? Math.sqrt(squares / samples) : 0 });
         });
     });
+}
+
+// Brighter than this somewhere: not black.
+const LIT = 40;
+/** #558: what the first `seconds` of these pieces of a capture (MPEG-TS, one after the other) lack: its picture (none, or black) or its sound (none, or silence); null when nothing, undefined when that took too long to say. */
+export async function lacks(pieces: string[], seconds: number, waitMs: number): Promise<string | null | undefined> {
+    const file = `concat:${pieces.join('|')}`;
+    const [picture, sound] = await Promise.all([play(file, 'picture', 0, seconds, null, waitMs), play(file, 'sound', 0, seconds, null, waitMs)]);
+    if (!picture || !sound) return undefined;
+    if (!picture.amount || picture.level < LIT) return 'no picture';
+    return !sound.amount || sound.level < AUDIBLE ? 'no sound' : null;
 }
 
 /** Where in a part to listen and look: near its start, its middle and near its end; once for a short one. */
@@ -203,7 +220,7 @@ async function plays(part: Part, kind: Kind, mp4: string, signal: Signal, until:
         if (!own.amount) continue;
         if (made.amount < own.amount / 2) return 'lost';
         if (kind === 'sound' && own.level < AUDIBLE) continue;
-        if (made.level < own.level / 10) return 'lost';
+        if (kind === 'sound' && made.level < own.level / 10) return 'lost';
         compared = true;
     }
     if (compared) return 'plays';

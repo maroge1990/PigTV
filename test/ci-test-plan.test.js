@@ -23,6 +23,7 @@ const EXPECTED_SKIP = [
     'test/ingest-join-avsync.test.js',
     'test/logo-alpha.test.js',
     'test/recording-codec-probe.test.js',
+    'test/recording-move-ffmpeg.test.js',
     'test/recording-mp4-audio-joins.test.js',
     'test/recording-parts.test.js',
     'test/recording-placeholder-file.test.js',
