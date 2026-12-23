@@ -303,3 +303,16 @@ test('#573 a recording of a game with no matched channel can still be changed', 
     assert.equal(h.p.window?.st.loaded, true);
     assert.equal(h.p.window.st.airings[h.p.window.st.index].c.name, 'Stan Sport 2');
 });
+
+test('#564 #573 with scores hidden, nothing past regular time is named: no extra time, overtime or extra inning, nor its clock', async () => {
+    const h = await home();
+    const V = h.b.context.window.SportView;
+    const g = (league, period, clock) => ({ league, sport: 'x', status: 'live', freshness: 'fresh', progress: { period, clock, half: 'top' }, competitors: [team('A'), team('B')] });
+    for (const [league, period, clock] of [['EPL', 3, "96'"], ['EPL', 4, "112'"], ['EPL', 5, "120'"], ['NBA', 5, '4:00'], ['NFL', 5, '5:00'], ['AFL', 5, '2:00'], ['MLB', 10, null]]) {
+        assert.equal(V.liveWord(g(league, period, clock), true), 'Live', `${league} ${period}`);
+        assert.equal(V.cardClock(g(league, period, clock), {}, true), 'Live', `${league} ${period}`);
+        assert.notEqual(V.cardClock(g(league, period, clock), {}, false), 'Live', `${league} ${period}: shown when scores are`);
+    }
+    assert.equal(V.cardClock(g('EPL', 2, "67'"), {}, true), "2nd half 67'", 'regular time still says where it is');
+    assert.equal(V.liveWord(g('NBA', 4, '0:17'), true), 'Q4 · 0:17');
+});
