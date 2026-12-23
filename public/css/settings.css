@@ -6,7 +6,7 @@
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
   gap: var(--space-page);
-  height: calc(100vh - var(--bars-height));
+  height: 100%;
   max-width: 1600px;
   margin: 0 auto;
   padding: 0 var(--space-page);

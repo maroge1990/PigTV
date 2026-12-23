@@ -10,3 +10,8 @@ Chromium against a server with made-up channels, games and providers; no real pr
 **Settings › Sport as tiles** (the next commit). `sport.jpg`: before (light); after: the page, a sport's pop-up, Add favourite (light).
 In Chromium with the keyboard and the mouse: follow and Undo, Earlier and Later, a dragged tile, Score delay, unfollow in the
 pop-up; the focus stays on the control used. The related tests pass (965, one speed test skipped).
+
+**Review, round 1** (Codex and Opus; the fixes are the next two commits, each with a test that failed before; the height in Chromium): high: unfollowing
+a team stopped a "Record every game" another account made. Also: a Guide category change waiting in line could go to the next account
+signed in, or be lost on coming back; favourites lost by a sport switched off and on; "Pair a device" opened Appearance; the menu's
+foot under the phone's tabs with the recording banner up; one missing Settings file stopped all of PigTV.
