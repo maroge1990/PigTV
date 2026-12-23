@@ -540,6 +540,49 @@ test('#569: the copy names the side that failed', async () => {
     assert.equal(await run(path.join(sandbox, 'no-such-folder', 'out2'), __filename), 'ENOENT');
 });
 
+// ---- #580, #581, #582 ----------------------------------------------------------------------------
+/** A second channel of the main provider, one recording at a time; the returned `book` makes a booking from `from` to `to` ms from now. */
+async function oneConnection() {
+    d().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+        VALUES (?, ?, 'pos_2', 'live', 'Fox League', 'Sport', 0, 2, 's102', 'http://strong.invalid/live/u/p/102.ts'),
+               (?, ?, 'pos_3', 'live', 'Fox Footy', 'Sport', 0, 3, 's103', 'http://strong.invalid/live/u/p/103.ts')`).run(`${A.id}:pos_2`, A.id, `${A.id}:pos_3`, A.id);
+    await db.settings.update({ maxConcurrentRecordings: 1 });
+    const now = Date.now();
+    let made = 0;
+    return {
+        book: (channel, from, to) => scheduled.create({ title: `Channel ${channel}`, description: null, source_id: A.id, channel_item_id: `pos_${channel}`, channel_stable_id: `s10${channel}`,
+            channel_name: `Channel ${channel}`, channel_logo: null, program_start: now + from, program_end: now + to, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now + made++ }),
+        done: async () => {
+            d().prepare("DELETE FROM playlist_items WHERE item_id IN ('pos_2', 'pos_3')").run();
+            await db.settings.update({ maxConcurrentRecordings: 5 });
+        }
+    };
+}
+
+test('#582: one that would wait for another booking, but has no channel left, holds nobody back', async () => {
+    const { book, done } = await oneConnection();
+    const relist = unlist(); // the channel of the middle booking
+    try {
+        book(2, 30000, 120000);                  // made first, starts later
+        const gone = book(1, -1000, 60000);      // loses to it
+        const third = book(3, -500, 20000);      // over before the first starts
+        await until(() => scheduled.getById(third.id).status === 'recording', 'the third records');
+        assert.equal(scheduled.getById(gone.id).error, "The channel is missing from the provider's list.");
+    } finally { relist(); await done(); }
+});
+
+test('#582: a channel that has just come back keeps its provider from a later booking due in the same tick', async () => {
+    const { book, done } = await oneConnection();
+    try {
+        const first = book(1, -1000, 60000);
+        const later = book(2, -2000, 60000); // looked at first
+        scheduled.setStatus(first.id, 'waiting', { error: "The channel is missing from the provider's list." });
+        await until(() => captures().length === 1, 'a capture');
+        await waited();
+        assert.deepEqual([scheduled.getById(first.id).status, scheduled.getById(later.id).status], ['recording', 'waiting']);
+    } finally { await done(); }
+});
+
 // ---- #570: an older backup was restored: recordings-work holds what this database does not know ----
 function strangersFolder(id) {
     const dir = path.join(workRoot, `rec-${id}`, 'e1');

@@ -207,6 +207,17 @@ const CHANNEL_GONE = 'The channel is missing from the provider\'s list.';
 const isChannelGone = (err: unknown): boolean => !!(err as { channelGone?: boolean } | null)?.channelGone;
 /** Such a booking: it holds no connection, so it is never what another recording waits for. */
 const waitsForChannel = (row: ScheduledRow): boolean => row.status === 'waiting' && row.error === CHANNEL_GONE;
+/** #582: has its channel left the list, with no other way to record it? One that would wait for another must say so: nobody waits for it then. */
+async function isChannelMissing(row: ScheduledRow): Promise<boolean> {
+    try { await resolveStreamUrl(row.source_id, row.channel_item_id, row.channel_stable_id || null); return false; } catch (e) { if (!isChannelGone(e)) return false; }
+    try { await routeFor(row); return false; } catch (e) { return isChannelGone(e) && !bookingWaits(row); } // a link to another provider is a way
+}
+/** #582: of these, those that waited for a channel and can be recorded again. */
+async function channelsBack(rows: ScheduledRow[]): Promise<ScheduledRow[]> {
+    const back: ScheduledRow[] = [];
+    for (const row of rows) if (waitsForChannel(row) && !await isChannelMissing(row)) back.push(row);
+    return back;
+}
 /** A schedule as the one another waits for: null for such a booking. */
 const openRow = (id: number): ScheduledRow | null | undefined => { const row = scheduledDb.getById(id); return row && waitsForChannel(row) ? null : row; };
 
@@ -570,5 +581,5 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 
 export {
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, isFree, onFailed, failedAt, streamKey, noteRead, readsAnyway, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    CHANNEL_GONE, waitsForChannel, openRow, ruledOut, chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
+    CHANNEL_GONE, isChannelMissing, channelsBack, waitsForChannel, openRow, ruledOut, chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };
