@@ -138,6 +138,19 @@ function firstStereoTry(workDir: string): boolean {
     try { fs.closeSync(fs.openSync(path.join(workDir, 'stereo-tried'), 'wx')); return true; } catch (e) { return false; }
 }
 
+/**
+ * #554: a try at the recording's MP4 begins; true when the last one was cut off (the server stopped in the middle), so that it
+ * does not count as one that failed. No more than three in a row: a try that takes the server down with it does count.
+ */
+function tryBegins(workDir: string): boolean {
+    const mark = path.join(workDir, 'trying');
+    let cutOff = 0;
+    try { cutOff = Number(fs.readFileSync(mark, 'utf8')) + 1; } catch (e) { /* the last one ended */ }
+    try { fs.writeFileSync(mark, String(cutOff)); } catch (e) { return false; } // no mark (a full appdata): it counts, as before
+    return cutOff > 0 && cutOff <= 3;
+}
+function tryEnded(workDir: string): void { try { fs.rmSync(path.join(workDir, 'trying'), { force: true }); } catch (e) { /* the next one is given back */ } }
+
 /** True while a work folder may hold footage that no list names, or cannot be read: nothing in it may be deleted then. */
 function footageLeft(workDir: string): boolean {
     try {
@@ -145,4 +158,4 @@ function footageLeft(workDir: string): boolean {
     } catch (err) { return !missing(err); }
 }
 
-export { FINAL, inDoubt, relist, secondsIn, footageLeft, markRunning, markEnded, markedEnded, firstStereoTry };
+export { FINAL, inDoubt, relist, secondsIn, footageLeft, markRunning, markEnded, markedEnded, firstStereoTry, tryBegins, tryEnded };

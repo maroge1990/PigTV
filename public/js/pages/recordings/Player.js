@@ -89,7 +89,7 @@ Object.assign(RecordingsPage.prototype, {
     /** Resolve, then play; any failure is shown with Try again, which starts this again. */
     async startPlayback(overlay, id, { watch, resumeAt, noLive = false }) {
         const retry = () => this.startPlayback(overlay, id, { watch, resumeAt, noLive });
-        const fail = (title) => this.playerStatus(overlay, 'error', { title, detail: 'Your place in it is kept.' }, { label: 'Try again', run: retry });
+        const fail = (title, final = false) => this.playerStatus(overlay, 'error', final ? { title } : { title, detail: 'Your place in it is kept.' }, final ? undefined : { label: 'Try again', run: retry });
         this.teardownMedia(overlay);
         this.playerStatus(overlay, 'loading', { title: 'Preparing…', detail: watch ? 'Getting this recording ready to watch while it records.' : 'Getting this recording ready to play. A long one can take a minute.' });
 
@@ -98,6 +98,7 @@ Object.assign(RecordingsPage.prototype, {
             target = await this.resolvePlayback(overlay, id, watch);
         } catch (err) {
             if (this._playerOverlay !== overlay) return;
+            if (err && err.code === 'parts-only') return fail(err.message, true); // #559: the server's own reason; trying again can't help
             fail(UI.errorText(err, watch ? 'This recording could not be opened to watch.' : 'This recording could not be prepared for playback.'));
             return;
         }

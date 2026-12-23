@@ -218,6 +218,9 @@ Object.assign(RecordingsPage.prototype, {
             notes.push(`<p class="rec-note"><b>Partial:</b> ${why}</p>`);
         }
         if (item.status === 'failed' && item.error) notes.push(`<p class="rec-err">${e(item.error)}</p>`);
+        // #554: what a recording that changed format lacks, here or everywhere (docs/CLIENT-CONTRACT.md). Gaps, before it, are not shown.
+        const format = item.status === 'completed' && /The recording (went|may have gone) on in another format.*/.exec(item.error || '');
+        if (format) notes.push(`<p class="rec-note">${e(format[0])}</p>`);
         if (item.ad_detect_status === 'unavailable' && item.ad_detect_error) notes.push(`<p class="rec-note"><b>Break detection unavailable:</b> ${e(item.ad_detect_error)}</p>`);
         if (item.ad_detect_status === 'failed' && item.ad_detect_error) notes.push(`<p class="rec-err"><b>Break detection failed:</b> ${e(item.ad_detect_error)}</p>`);
         if (progress) notes.push(`<p class="rec-progress"><span class="pig-amount">${e(progress.left)}</span></p>`);
@@ -250,7 +253,10 @@ Object.assign(RecordingsPage.prototype, {
         if (!item) return [];
         const items = [];
         if (item.status === 'completed') {
-            items.push({ label: 'Download', href: API.recordings.downloadUrl(item.id), download: true });
+            // #554: a player shows only one format of a .ts, so its parts are downloaded one by one.
+            const parts = item.segment_original ? JSON.parse(item.segment_parts || '[]') : [];
+            if (!parts.length || item.segment_original !== item.file_path) items.push({ label: 'Download', href: API.recordings.downloadUrl(item.id), download: true });
+            parts.forEach((part, i) => items.push({ label: `Download part ${i + 1}, from ${this.formatClock(part.startSec)}`, href: API.recordings.partUrl(item.id, i + 1), download: true }));
             // #62: as the Apple app's Find breaks; not while a search runs, and not where this image has no detector.
             if (!['running', 'pending', 'unavailable'].includes(item.ad_detect_status)) {
                 const label = item.ad_detect_status === 'failed' ? 'Retry finding breaks' : (item.ad_detect_status === 'done' ? 'Find breaks again' : 'Find breaks');

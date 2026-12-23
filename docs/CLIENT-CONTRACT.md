@@ -436,8 +436,11 @@ default). Recordings made before, or with the old switch off, are unchanged.
   and AAC with a non-LC ADTS label; video and archives remain copied. Finished MP4s already encode known AAC; unknown
   audio now also uses that safe fallback. Shapes are unchanged.
 - #554 (additive): a `completed` row's `error` can also hold a sentence on parts in different formats, after any `Gaps:` text: "The
-  recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (or "…, so some of it may play without picture or sound, or playing may end where the format changes.").
-  It is a note, not a failure: the recording plays through `/:id/playback` as any other. `segment_original` is the kept file.
+  recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (or "The recording may have gone on in another format: …" for an old `.ts` kept beside its MP4, or "…, and no file that plays could be made of it. All of it is kept: its parts can be downloaded one by one.": a `.ts`).
+  It is a note, not a failure: the recording plays through `/:id/playback` as any other but for that `.ts`, whose playback answers 500 with an `error` to
+  show (polled: `reason` `remux-failed`, as before, and `code` `parts-only`: asking again can't help) since any MP4 of it would lack a part (#559). Where the picture's codec changes the note also says "in a browser the picture stops at 0:20:00; it
+  continues on Apple TV, iPad and iPhone (downloaded, in VLC)"; a part that came with sound alone, "no picture was sent from … to …". `segment_original` is the kept file, all parts in one `.ts`, of which players show one format.
+  Where the parts have to be fetched one by one (no MP4, or one that lacks something) `segment_parts` lists them, and `/:id/download?part=N` (from 1, additive) sends one as a file; else it is null or `[]`.
 - Once the recording is finished its playlists answer 404: the client then plays the finished recording (`/:id/playback`),
   at the same position.
 - Since 0456 (#17) the watch copy runs from the start of every segmented recording, not from the first `/watch`, so the

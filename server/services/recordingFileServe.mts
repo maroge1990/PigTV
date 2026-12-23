@@ -223,7 +223,7 @@ function preconditionStatus(req: Request, etag: string, lastModifiedMs: number):
 // and which file differ. Async to avoid blocking the event loop on slow
 // network shares (SMB); callers must await it. #514: `stereo` sends the file as the web plays it: the hidden stereo copy
 // shown and the Dolby track hidden, by the names of two boxes in its index. Another file to HTTP, so with an ETag of its own.
-async function serveWithRangeSupport(req: Request, res: Response, filePath: string, contentType: string, { finished = true, movedAway = () => false, stereo = false }: { finished?: boolean; movedAway?: () => boolean; stereo?: boolean } = {}): Promise<unknown> {
+async function serveWithRangeSupport(req: Request, res: Response, filePath: string, contentType: string, { finished = true, movedAway = () => false, stereo = false, part = null }: { finished?: boolean; movedAway?: () => boolean; stereo?: boolean; part?: { from: number; bytes: number; name: string } | null } = {}): Promise<unknown> {
     // #289: bounded for a file on the share. #374: which file it is (device, inode, size, times), not only its size: the
     // validators below come from it, and the bytes are read only from that very file (sendBytes).
     // D-83: a finished recording is never written in place (every writer makes a new file and renames it into place); its
@@ -241,18 +241,21 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
     if (stereo && !sound) return res.status(404).json({ error: 'This recording has no stereo sound track' });
     const edits: Edit[] = sound ? [{ at: sound.dolbyAt, bytes: Buffer.from('free') }, { at: sound.stereoAt, bytes: Buffer.from('trak') }] : [];
     const [, , size, mtimeNs] = identity.split(':');
-    const fileSize = Number(size);
+    // #554: `part`: only those bytes of the file, as a download of its own (a part of a recording that changed format).
+    if (part && part.from + part.bytes > Number(size)) return res.status(404).json({ error: 'Recording file not found' });
+    const fileSize = part ? part.bytes : Number(size), base = part?.from ?? 0;
     // Validators, so a client can resume an interrupted download (iPad offline downloads: URLSession keeps resume data
     // only when the answer has an ETag or Last-Modified, and resumes with If-Range).
     const lastModifiedMs = Math.floor(Number(BigInt(mtimeNs!) / 1000000n) / 1000) * 1000; // HTTP dates are whole seconds
     // A file still being written gets a weak ETag: no If-Range ever matches it, so a resume gets the whole file.
     // A file moved to the share (the share was down when it was finished) is another file with another ETag: a download
     // that started before the move starts again from the beginning, never joins two files.
-    const strong = strongEtag(stereo ? `${identity}:stereo` : identity);
+    const strong = strongEtag(stereo ? `${identity}:stereo` : part ? `${identity}:${part.from}-${part.bytes}` : identity);
     const etag = finished ? strong : `W/${strong}`;
     res.set({ ETag: etag, 'Last-Modified': new Date(lastModifiedMs).toUTCString() });
     const condition = preconditionStatus(req, etag, lastModifiedMs);
     if (condition) return res.status(condition).end();
+    if (part) res.attachment(part.name);
     // RFC 9110 13.1.5: a range only while If-Range names this very file by its strong ETag. A date (a weak validator:
     // two files can share a second) or a tag that no longer matches gets the whole file (200), never a range of another.
     const ifRange = req.headers['if-range'];
@@ -287,14 +290,14 @@ async function serveWithRangeSupport(req: Request, res: Response, filePath: stri
             'Content-Length': end - start + 1,
             'Content-Type': contentType
         });
-        await sendBytes(req, res, filePath, start, end, identity, edits);
+        await sendBytes(req, res, filePath, base + start, base + end, identity, edits);
     } else {
         res.set({
             'Content-Length': fileSize,
             'Content-Type': contentType,
             'Accept-Ranges': 'bytes'
         });
-        await sendBytes(req, res, filePath, 0, fileSize - 1, identity, edits);
+        await sendBytes(req, res, filePath, base, base + fileSize - 1, identity, edits);
     }
 }
 

@@ -110,6 +110,15 @@ test('#62: while the server prepares, the player says "Preparing…"', async () 
     assert.equal(t.status().hidden, true);
 });
 
+test('#559: a recording that can never be played says why, with nothing to try again', async () => {
+    const why = 'This recording changes format part-way and can\'t be played here. Its parts can be downloaded one by one in PigTV on the web.';
+    const t = make((url) => (url.includes('/position') ? json({}) : json({ status: 'failed', reason: 'remux-failed', code: 'parts-only', error: why }, 500)));
+    await t.page.play(7);
+    assert.equal(t.status().hidden, false);
+    assert.match(t.status().innerHTML.replace(/&#0?39;|&apos;/g, '\''), /changes format part-way and can't be played here\. Its parts/);
+    assert.doesNotMatch(t.status().innerHTML, /Try again/);
+});
+
 test('#62: a failed preparation is written in the player with Try again, which asks again', async () => {
     let failing = true;
     const t = make((url) => {
