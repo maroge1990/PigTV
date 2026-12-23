@@ -439,3 +439,36 @@ test('Cancel, then the menu closed while it is checked: nothing is cancelled', a
     await pressed;
     assert.deepEqual([calls.length, guide.schedules.length], [0, 1]);
 });
+
+test('a booked programme: Cancel recording comes first, and no press left over from the one that opened the window counts', async () => {
+    const { document, guide, calls, context } = browser();
+    context.performance = { now: () => 1000 };
+    const p = programme(SOON);
+    guide.schedules = [{ id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) }];
+    await guide.showProgramDetails(p);
+    const html = dialogEl(document).querySelector('.ui-dialog-body').innerHTML;
+    assert.ok(html.indexOf('modal-cancel-recording') < html.indexOf('modal-record-series-new'), 'it has the focus, and an Undo');
+    await button(document, 'modal-record-series-new').onclick({ timeStamp: 1200 });
+    assert.equal(calls.length, 0);
+    await button(document, 'modal-record-series-new').onclick({ timeStamp: 1500 });
+    assert.equal(calls.length, 1);
+});
+
+test('while something is sent nothing else is, and Extra time stays as it was sent', async () => {
+    const { document, guide, calls, context } = browser();
+    let answer;
+    context.API.recordings.addRule = (body) => { calls.push(['addRule', body]); return new Promise((r) => { answer = r; }); };
+    await guide.showProgramDetails(programme(SOON));
+    await new Promise((r) => setImmediate(r));
+    const sent = button(document, 'modal-record-series').onclick({});
+    button(document, 'modal-record-series-new').onclick({});
+    button(document, 'modal-record').onclick({});
+    press(document, { 'data-act': 'r-screen', 'data-to': 'extra' });
+    step(document, 'post', 1);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, 1);
+    assert.equal(shown(document, 'modal-extra-value'), 'Usual');
+    answer({ scheduled: 1 });
+    await sent;
+    assert.equal(dialogEl(document), undefined);
+});

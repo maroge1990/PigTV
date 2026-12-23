@@ -154,6 +154,30 @@ test('#358 Extra time: a held − or + repeats until let go; the click that ends
     assert.equal(h.p.window.st.post, held + 1, 'the next press (or a key) does');
 });
 
+test('#358 Extra time: a hold ends when the pointer leaves the button; another mouse button starts none', async () => {
+    const h = await harness(), doc = h.b.document;
+    const ET = h.b.context.window.ExtraTime;
+    ET.HOLD_MS = 20; ET.REPEAT_MS = 5;
+    h.p.openRecord('nxt');
+    await h.settle();
+    h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
+    const plus = doc.createElement('button');
+    for (const [k, v] of [['data-act', 'r-step'], ['data-field', 'post'], ['data-delta', '1']]) plus.setAttribute(k, v);
+    plus.getBoundingClientRect = () => ({ left: 100, right: 140, top: 100, bottom: 140 });
+    const hold = async (init = {}) => { doc.body.querySelector('dialog .ui-dialog-body').appendChild(plus); plus.dispatchEvent(new FakeEvent('pointerdown', init)); };
+    const st = h.p.window.st, wait = (ms) => new Promise(r => setTimeout(r, ms));
+    await hold({ button: 2 });
+    await wait(60);
+    assert.equal(st.post, null, 'the right button steps nothing');
+    await hold();
+    doc.dispatchEvent(new FakeEvent('pointermove', { clientX: 120, clientY: 130 }));
+    await until(() => st.post >= 2, 'it repeats while the pointer is on it');
+    doc.dispatchEvent(new FakeEvent('pointermove', { clientX: 120, clientY: 160 }));
+    const left = st.post;
+    await wait(60);
+    assert.equal(st.post, left, 'off it: no more');
+});
+
 test('#358 set to record: "Set to record", the same rows (Quality fixed) and Cancel recording; Save changes once there are some PUTs only those', async () => {
     const h = await harness({ scheduled: [row()] });
     h.nxt.recording = { scheduleId: 4, status: 'scheduled' };

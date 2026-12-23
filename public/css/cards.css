@@ -64,7 +64,7 @@
 
 /* The pop-up of rows. */
 .popup { width: min(560px, calc(100vw - 32px)); border-color: rgba(255, 255, 255, .08); background: var(--media-sheet); color: var(--media-text); }
-.popup .ui-dialog-header { display: block; position: relative; min-height: 88px; padding: var(--space-lg); border: 0; background: linear-gradient(160deg, var(--media-sheet-tint), var(--media-sheet)); }
+.popup .ui-dialog-header { display: block; position: relative; flex: none; min-height: 88px; max-height: 45dvh; overflow-y: auto; padding: var(--space-lg); border: 0; background: linear-gradient(160deg, var(--media-sheet-tint), var(--media-sheet)); }
 .popup .ui-dialog-title { max-width: calc(100% - 96px); font-size: var(--text-xl); font-weight: 700; line-height: 1.2; overflow-wrap: break-word; }
 .popup-meta { color: var(--media-text-soft); }
 .popup-meta:has(.popup-badges) { max-width: calc(100% - 96px); }
@@ -72,7 +72,7 @@
 .popup-badges { position: absolute; top: 28px; right: var(--space-lg); display: flex; gap: var(--space-sm); }
 .popup-image { width: 72px; height: 44px; border-radius: 6px; object-fit: contain; }
 .popup .ui-dialog-body { padding: var(--space-sm); }
-.popup .ui-dialog-footer { flex-direction: column; padding: var(--space-xs) var(--space-md) var(--space-md); }
+.popup .ui-dialog-footer { flex: none; flex-direction: column; padding: var(--space-xs) var(--space-md) var(--space-md); }
 .popup .ui-dialog-footer .btn { justify-content: center; width: 100%; min-height: 50px; border-radius: 12px; font-size: var(--text-md); font-weight: 600; }
 .popup .ui-dialog-footer .btn-primary { background: var(--media-accent); color: var(--media-on-accent); }
 .popup .ui-dialog-footer .is-danger { background: var(--media-fill-secondary); color: var(--media-live-text); }
@@ -107,6 +107,7 @@
 .popup-form .popup-row::before { content: none; }
 .popup-form button.popup-row:hover { background: var(--media-fill-secondary-hover); }
 .popup-form div.popup-row { cursor: default; }
+.popup-form [aria-busy] .popup-row { opacity: .55; }
 .popup-form .popup-row[aria-checked="true"] { background: color-mix(in srgb, var(--media-accent) 24%, transparent); }
 .popup-form .popup-value { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .popup-chevron { flex: none; width: 16px; height: 16px; margin-left: calc(-1 * var(--space-sm)); color: var(--media-text-secondary); }
