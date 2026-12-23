@@ -204,10 +204,10 @@ Object.assign(VideoPlayer.prototype, {
         };
 
         const hideOverlay = () => {
-            if (!this.video.paused && !this._list) {
-                this.controlsOverlay.classList.add('hidden');
-                this.container.style.cursor = 'none';
-            }
+            // Not under the keyboard: a control that fades loses the focus (Escape puts them away)
+            if (this.video.paused || this._list || this.controlsOverlay.querySelector(':focus-visible')) return;
+            this.controlsOverlay.classList.add('hidden');
+            this.container.style.cursor = 'none';
         };
 
         const resetOverlayTimer = () => {
@@ -218,20 +218,24 @@ Object.assign(VideoPlayer.prototype, {
         };
 
         this.showControls = showOverlay;
+        this.hideControls = hideOverlay;
         this.toggleControls = () => (this.controlsOverlay.classList.contains('hidden') ? showOverlay() : hideOverlay());
         this.container.addEventListener('mousemove', showOverlay);
         this.container.addEventListener('focusin', showOverlay); // the keyboard reached a control
+        this.container.addEventListener('focusout', () => resetOverlayTimer());
         this.container.addEventListener('click', (e) => {
             const onPicture = e.target === this.video || e.target === this.container || e.target.classList.contains('watch-overlay') || e.target.classList.contains('pl-mid');
             // An open list closes, and that is all the click does
             if (this._list) { if (!e.target.closest?.('.pl-list')) this.closeList(); return; }
             // By touch the first tap shows the controls and the next hides them; a mouse has them already, and pauses
-            if (onPicture && this._touched) { this.toggleControls(); return; }
+            // (as they were when the finger came down: the browser sends a mouse move of its own before the click)
+            if (onPicture && this._touched) { if (this._tapShows) showOverlay(); else hideOverlay(); return; }
             showOverlay();
             if (onPicture) togglePlay();
         });
         this.container.addEventListener('pointerdown', (e) => {
             this._touched = e.pointerType === 'touch';
+            this._tapShows = this.controlsOverlay.classList.contains('hidden');
         });
 
         this.video.addEventListener('play', resetOverlayTimer);
@@ -385,6 +389,7 @@ Object.assign(VideoPlayer.prototype, {
         // its volume and play state are not changed from there.
         if (window.app && window.app.currentPage !== 'live') return;
         if (document.activeElement.tagName === 'INPUT') return;
+        if (e.key !== 'Escape' && e.key !== 'i') this.showControls?.(); // the way back to them without a mouse
         // Space on a focused control is that control's (F4), not play/pause.
         if (e.key === ' ' && e.target?.closest?.('button, [data-key-activate], select, textarea')) return;
 
@@ -417,7 +422,9 @@ Object.assign(VideoPlayer.prototype, {
                 // If arrowKeysChangeChannel is true, LivePage handles it
                 break;
             case 'Escape':
-                this.closeList({ focus: true });
+                if (this._list) { this.closeList({ focus: true }); break; }
+                if (this.controlsOverlay?.contains(document.activeElement)) document.activeElement.blur();
+                this.hideControls?.();
                 break;
             case 'ArrowLeft':
                 e.preventDefault();
@@ -435,11 +442,13 @@ Object.assign(VideoPlayer.prototype, {
                 break;
             case 'PageUp':
             case 'ChannelUp':
+                if (this._list) break; // it scrolls the list
                 e.preventDefault();
                 this.channelUp();
                 break;
             case 'PageDown':
             case 'ChannelDown':
+                if (this._list) break;
                 e.preventDefault();
                 this.channelDown();
                 break;

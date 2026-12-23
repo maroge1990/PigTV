@@ -1029,16 +1029,8 @@ class EpgGuide {
 
         const cl = window.app.channelList;
 
-        // Navigate to the player FIRST so the player element is in
-        // the DOM when selectChannel tries to play.
-        // #276 (C2): wait for the page itself (navigateTo hands back what show() is doing, which loads the channels
-        // when they are not loaded yet), not for a fixed 100 ms.
-        await window.app.navigateTo('live');
-
-        // Ensure channels are loaded (they may not be if nothing was watched yet this session).
-        if (cl.channels.length === 0) {
-            await cl.loadChannels();
-        }
+        // The player first, so its element is there; it may be closed again while the channels load (openPlayer)
+        if (!(await window.app.openPlayer())) return;
 
         // The guide and the channel list share the library's ids.
         let channel = cl.findChannel(sourceId, channelId);

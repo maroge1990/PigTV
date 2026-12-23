@@ -339,6 +339,9 @@ class App {
         if (pageName === 'live') this.playerOpenedOver = historyMode !== 'replace';
         document.body?.classList?.toggle('is-player', pageName === 'live');
 
+        const back = pageName !== 'live' && this.currentPage === 'live' ? this._playerFocus : null;
+        this._playerFocus = pageName === 'live' && this.currentPage !== 'live' ? this.focusedPlace() : null;
+
         // Update nav
         document.querySelectorAll('.nav-link').forEach(link => {
             link.classList.toggle('active', link.dataset.page === pageName);
@@ -360,14 +363,38 @@ class App {
         document.title = this.titleFor(pageName, sub); // after the old page: a channel that stops names its own
 
         // The page's own show() (it may load things): handed back, so a caller that needs the page ready can wait for it.
-        if (this.pages[pageName]?.show) {
-            return this.pages[pageName].show(sub);
-        }
+        const shown = this.pages[pageName]?.show?.(sub);
+        back?.(); // what opened the player has the focus again
+        return shown;
+    }
+
+    /** Where the focus is on the page shown, as a function that puts it back: pages draw themselves again on coming back. */
+    focusedPlace() {
+        const el = document.activeElement;
+        if (!el || el === document.body) return null;
+        const cell = this.currentPage === 'guide' && this.epgGuide?.focusIdentity?.(el), key = el.getAttribute?.('data-key');
+        return () => {
+            if (cell) this.epgGuide.restoreFocus(cell);
+            else if (el.isConnected !== false) el.focus?.({ preventScroll: true });
+            else if (key) [...document.querySelectorAll('[data-key]')].find(n => n.getAttribute('data-key') === key)?.focus?.({ preventScroll: true });
+        };
+    }
+
+    /**
+     * Open the player for a channel about to be chosen, with the channels loaded. False when it was closed, or opened for
+     * another, on the way: nothing may start then, with nothing on the screen to stop it.
+     */
+    async openPlayer() {
+        const ask = this._playerAsk = (this._playerAsk || 0) + 1;
+        await this.navigateTo('live');
+        if (!this.channelList.channels.length) await this.channelList.loadChannels();
+        return ask === this._playerAsk && this.currentPage === 'live';
     }
 
     /** The player was closed, or its picture floats: back to the page it was opened over. */
     leavePlayer() {
         if (this.currentPage !== 'live') return;
+        this._playerAsk = (this._playerAsk || 0) + 1; // Back comes a moment later
         if (this.playerOpenedOver) history.back();
         else this.navigateTo('sports', 'replace');
     }

@@ -13,7 +13,9 @@ class LivePage {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.defaultPrevented) return;
         const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
         if (!step) return;
-        if (this.app.player && !this.app.player.settings.arrowKeysChangeChannel) return; // they are the volume (Settings › Player)
+        const { player } = this.app;
+        if (player && (player._list || player._prompt)) return; // the open list's, or a question is waiting
+        if (player && !player.settings.arrowKeysChangeChannel) return; // they are the volume (Settings › Player)
         e.preventDefault();
         this.app.channelList.step(step);
     }
@@ -52,13 +54,13 @@ class LivePage {
         const { player, channelList } = this.app;
         channelList.setEpgRefreshActive(false);
         player.closeList();
+        if (document.fullscreenElement || document.webkitFullscreenElement) player.toggleFullscreen();
         if (player.floating() || player._keepPlaying) {
             player.abandonPrompt();
             player.setAway(true);
             return;
         }
         player.userStop();
-        if (document.fullscreenElement || document.webkitFullscreenElement) player.toggleFullscreen();
     }
 }
 

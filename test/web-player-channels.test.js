@@ -98,6 +98,21 @@ test('↑ and ↓ in the list move between rows and stop at its ends, without ch
     assert.deepEqual(played, []);
 });
 
+test('scrolled past the focused row, the list keeps the keyboard and goes on from what is on screen', () => {
+    const channels = Array.from({ length: 500 }, (_, i) => channel(i + 1));
+    const { cl, container, b, ChannelList } = list(channels);
+    cl.setListOpen(true);
+    b.document.activeElement = { getAttribute: (k) => (k === 'data-channel-row' ? '0' : null) };
+    container.focus = () => { b.document.activeElement = container; };
+    container.scrollTop = 100 * ChannelList.ROW;
+    container.listeners.scroll.forEach(fn => fn({}));
+    assert.equal(b.document.activeElement, container);
+    const focused = [];
+    cl.focusRow = (i) => focused.push(i);
+    cl.moveInList({ key: 'ArrowDown', target: container, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(focused, [100]);
+});
+
 test('stepping: the next channel of the list, round the end, passing hidden ones', () => {
     const channels = [channel(1), channel(2, { groupId: 'shop' }), channel(3)];
     const { cl, played } = list(channels, { categories: [{ sourceId: 1, id: 'shop', hidden: true }] });

@@ -330,11 +330,9 @@ class SportsPage {
             UI.setState(box, 'error', { title: 'Sport didn’t load', detail: 'PigTV couldn’t get today’s games from your server. The TV Guide and your recordings still work.' },
                 { label: 'Try again', run: () => { this.failed = false; this.loaded = false; this.render(); this.refresh(); } });
         } else if (kind === 'empty') {
-            const admin = this.app?.currentUser?.role === 'admin';
             UI.setState(box, 'empty', { title: 'Follow a sport to start',
-                detail: admin ? 'Choose the sports, leagues and teams you follow. Their games show here, on every device.'
-                    : 'Choose the sports, leagues and teams you follow in the PigTV app on Apple TV, iPad or iPhone. Their games show here, on every device.' },
-                admin ? { label: 'Choose your sport', primary: true, run: () => this.app.navigateTo('settings', 'push', 'sport') } : null,
+                detail: 'Choose the sports, leagues and teams you follow. Their games show here, on every device.' },
+                { label: 'Choose your sport', primary: true, run: () => this.app.navigateTo('settings', 'push', 'sport') },
                 { className: 'sp-empty' });
         }
     }

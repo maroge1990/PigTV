@@ -138,7 +138,7 @@ Object.assign(ChannelList.prototype, {
         // Codex 6: the red dot and Play only when a channel airs it now (the click's check, on the server's clock); a
         // competition under way with no airing says why instead
         const airing = this.gameAiring(g, now);
-        const clock = ChannelList.clockWords(V.cardClock(g, front, hide, !two));
+        const clock = ChannelList.clockWords(V.cardClock(g, front, hide || recording, !two)); // recording: no period either
         const best = g.channels && g.channels[0];
         const ev = best ? V.event(g) : null;
         const why = airing ? ''

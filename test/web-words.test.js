@@ -274,7 +274,7 @@ test('The player has a page heading for assistive technology that the layout doe
 test('C2: the guide does not sleep, the details open before the settings arrive, local filters do not debounce', () => {
     const guide = webSource('js/components/EpgGuide.js');
     assert.doesNotMatch(guide, /setTimeout\(\s*r\s*,\s*100\s*\)/);
-    assert.match(guide, /await window\.app\.navigateTo\('live'\)/, 'it waits for the page, not for a number of milliseconds');
+    assert.match(guide, /await window\.app\.openPlayer\(\)/, 'it waits for the page, not for a number of milliseconds');
     const details = guide.slice(guide.indexOf('async showProgramDetails')).split(/\n    \},?\n/)[0];
     assert.ok(details.indexOf('dialog.open(opener)') > 0 && details.indexOf('dialog.open(opener)') < details.indexOf('API.settings.get()'), 'the dialog opens first');
     assert.doesNotMatch(details, /await API\.settings\.get\(\)/);

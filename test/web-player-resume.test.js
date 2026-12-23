@@ -45,7 +45,7 @@ function harness({ user = { id: 5, username: 'mark' }, storage = new Map(), sess
     });
     context.window = context;
     context.app = { currentUser: user, currentPage: 'live', channelList, pages: {}, titleFor: (page) => `${page === 'live' ? 'Live TV' : page} · PigTV` };
-    Object.assign(context.app, { navigateTo: async (page) => { navigations.push(page); }, leavePlayer: () => navigations.push('left') });
+    Object.assign(context.app, { openPlayer: async () => { navigations.push('live'); return true; }, leavePlayer: () => navigations.push('left') });
     loadUi(context);
     vm.runInContext('UI', context).toast = (text, opts) => toasts.push([text, opts]);
     vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
