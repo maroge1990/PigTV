@@ -231,7 +231,7 @@ test('#276: the "⋯" menu holds what else can be done; a failed one has none', 
     const { page, elements } = recordingsPage();
     page.renderRecordings(LIBRARY);
     const html = elements['recordings-list'].innerHTML;
-    assert.match(cardOf(html, 2), /data-action="more" data-id="recording:2" aria-haspopup="menu" aria-expanded="false" aria-label="More for Half watched"/);
+    assert.match(cardOf(html, 2), /data-action="more" data-id="recording:2" data-key="more:recording:2" aria-haspopup="menu" aria-expanded="false" aria-label="More for Half watched"/);
     const labels = (key) => page.menuItems(key).map(i => `${i.label}${i.danger ? '!' : ''}${i.href ? '@' : ''}`).join(', ');
     assert.equal(labels('recording:2'), 'Start again, Watched, Download@, Find breaks, Delete!, Select several');
     assert.equal(labels('continue:2'), labels('recording:2'));

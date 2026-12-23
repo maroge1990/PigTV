@@ -212,7 +212,6 @@ test('an old sport page\'s address opens the home and is replaced', async () => 
     h.p.openPath('Motorsport');
     assert.deepEqual(plain(h.went), [['address', 'sports', null, 'replace'], ['address', 'sports', null, 'replace']].map(x => plain(x)));
     assert.match(h.html(), /data-col="live"/);
-    assert.deepEqual(plain(h.p.titleParts('')), []);
 });
 
 test('every server string is escaped, and only same-server logos are drawn', async () => {

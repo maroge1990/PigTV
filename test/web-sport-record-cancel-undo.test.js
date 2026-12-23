@@ -30,7 +30,6 @@ async function harness({ row = {}, press = true } = {}) {
     if (press) b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
     return { b, p, calls, settle, undo: () => options, deletes: () => calls.filter(c => c[0] === 'POST' && String(c[1]).endsWith('/cancel')) };
 }
-const items = (html) => [...html.matchAll(/data-act="([\w-]+)" data-id="nxt"/g)].map(m => m[1]);
 
 test('cancelled with Undo open: the game has no recording at once, also after a refresh; nothing sent yet', async () => {
     const h = await harness();
@@ -38,9 +37,7 @@ test('cancelled with Undo open: the game has no recording at once, also after a 
     assert.equal(h.p.game('nxt').recording, null);
     await h.p.refresh();
     assert.equal(h.p.game('nxt').recording, null, 'a refresh that still lists it does not bring it back');
-    h.p.openMenu(h.p.game('nxt'), h.b.document.body);
-    const list = items(h.b.document.body.querySelector('.sp-menu').innerHTML);
-    assert.ok(list.includes('record') && !list.includes('change-recording'), 'Record this game, not Change recording');
+    assert.deepEqual(Array.from(h.p.gameMenu('nxt'), r => r.label), ['Record'], 'Record, not Change recording');
 });
 
 test('Record again during the Undo: the cancel is sent first and once, then the new recording is made', async () => {
@@ -56,7 +53,7 @@ test('Record again during the Undo: the cancel is sent first and once, then the 
     assert.equal(h.deletes().length, 1, 'never sent twice (the notice ending later sends nothing more)');
 });
 
-test('the quick Record in the menu during the Undo does the same', async () => {
+test('the quick Record (a race weekend\'s session) during the Undo does the same', async () => {
     const h = await harness();
     await h.p.record('nxt');
     await h.settle();

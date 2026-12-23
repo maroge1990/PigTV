@@ -3958,7 +3958,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       responses:
         "200":
           description: OK
@@ -3975,7 +3974,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       parameters:
         - name: league
           in: query
@@ -4005,7 +4003,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       parameters:
         - name: period
           in: query
@@ -4028,7 +4025,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       parameters:
         - name: league
           in: path
@@ -4058,7 +4054,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       parameters:
         - name: period
           in: query
@@ -4259,6 +4254,7 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
+        - web
       parameters:
         - name: scope
           in: query

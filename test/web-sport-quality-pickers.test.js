@@ -95,15 +95,6 @@ test('the record page (wide): one Channel row per name, its chips choose the cop
     assert.match(html, /role="radio" aria-checked="false" data-act="r-on" data-index="5"[^>]*>[\s\S]*?<b>Stan Sport 1<\/b>/);
 });
 
-test('the menu: one name in several qualities still opens "Watch another channel", with its chips', async () => {
-    const h = await harness();
-    const items = h.p.menuItems(h.p.game('ars'));
-    assert.deepEqual(plain(items.filter(i => i.act === 'watch-on').map(i => [i.title, i.detail])), [['Watch another channel', 'UK| SKY SPORTS F1, Stan Sport 1']]);
-    const html = h.p.menuMarkup(h.p.game('ars'));
-    assert.match(html, /<div class="mgrp"><button type="button" class="mi" role="menuitem" tabindex="-1" data-act="watch-channel" data-id="ars" data-channel="1:u2">[\s\S]*?<b>UK\| SKY SPORTS F1<\/b>/);
-    assert.deepEqual(chipsOf(html.slice(html.indexOf('class="qchips"'))).slice(0, 4), ['4K 50 accent → 1:u2', '1080 50 → 1:u1', '1080 25 → 1:u4', 'SD dashed → 1:u5']);
-});
-
 test('the server\'s nameKey decides the rows when it is sent (both clients group alike)', () => {
     const { V } = browser();
     const rows = V.channelGroups([
@@ -122,7 +113,6 @@ test('same name and quality on different airings: two chips, both can be recorde
         { sourceId: 1, stableId: 'u1', id: '201', name: 'Sky Sports F1 HD', measured: { label: '1080', fps: 50 }, start: NOW - H, end: NOW + 2 * H },
         { sourceId: 1, stableId: 'u2', id: '202', name: 'Sky Sports F1', measured: { label: '1080', fps: 50 }, start: NOW - H / 2, end: NOW + 3 * H }
     ] });
-    const ars = h.p.game('ars');
     h.p.openRecord('ars');
     h.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
     const html = h.body();
@@ -132,26 +122,10 @@ test('same name and quality on different airings: two chips, both can be recorde
     assert.match(html, /data-index="1"[^>]*aria-label="Record Sky Sports F1 in 1080 at 50 fps, starting [^"]+"[^>]*>1080<i class="pig-amount">50<\/i><small class="pig-amount">[^<]+<\/small>/, 'the later airing says when it starts');
     h.press({ 'data-act': 'r-on', 'data-index': '1' });
     assert.match(h.body(), /<span class="rrn">Channel<\/span><span class="rrv"><b>Sky Sports F1<\/b>/, 'the second airing chosen');
-    // the watch pickers keep them apart too
-    h.dialog().close();
-    assert.deepEqual(chipsOf(h.p.menuMarkup(ars).slice(h.p.menuMarkup(ars).indexOf('class="qchips"'))).map(c => c.split(' → ')[1]), ['1:u1', '1:u2']);
-    assert.match(h.p.menuMarkup(ars), /data-channel="1:u2" aria-label="Watch Sky Sports F1 in 1080 at 50 fps, starting /);
-});
-
-test('the badge keeps its own shape in the watch menu (T3)', () => {
-    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/css/sport.css'), 'utf8');
-    const rule = (sel) => { const at = css.indexOf(`${sel} {`); return at < 0 ? '' : css.slice(at, css.indexOf('}', at)); };
-    // the menu's sub-line rule (.sp-menu .mi span span: display block) made the row's badge a full-width bar with no
-    // gap between "4K" and "50": a more specific rule puts it back to the badge's inline-flex
-    assert.match(css, /\.sp-menu \.mi span span \{ display: block;/);
-    assert.match(rule('.sp-menu .mi span .qb'), /display: inline-flex/);
 });
 
 test('a row showing its chips has no best badge of its own (the first chip is it); a closed row keeps it (Mark, T3)', async () => {
     const wide = await harness();
-    const menu = wide.p.menuMarkup(wide.p.game('ars'));
-    const mainBtn = menu.slice(menu.indexOf('<div class="mgrp">'), menu.indexOf('class="qchips"', menu.indexOf('<div class="mgrp">')));
-    assert.doesNotMatch(mainBtn, /class="qb/, 'the menu row with chips shown: no row badge');
     wide.p.openRecord('ars');
     wide.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
     const rec = wide.body(), button
@@ -159,12 +133,10 @@ test('a row showing its chips has no best badge of its own (the first chip is it
     assert.doesNotMatch(button, /class="qb/, 'the Record on row with chips shown: no row badge');
 
     const phone = await harness({ phone: true });
-    let html = phone.p.menuMarkup(phone.p.game('ars'));
-    assert.match(html, /<span class="qb top qbest" title="Measured 4K at 50 fps">4K/, 'a closed row: its best badge');
-    assert.doesNotMatch(html, /class="qb[^"]*qbest"[^>]* hidden/);
-    phone.p.held = 'uk| sky sports f1';
-    const pm = phone.p.menuMarkup(phone.p.game('ars'));
-    assert.match(pm, /class="qb top qbest" hidden title=/, 'the menu row held open: no row badge');
+    phone.p.openRecord('ars');
+    phone.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
+    assert.match(phone.body(), /<span class="qb top qbest" title="Measured [^"]+">|class="qb[^"]*qbest"/, 'a closed row: its best badge');
+    assert.doesNotMatch(phone.body(), /class="qb[^"]*qbest"[^>]* hidden/);
 });
 
 test('a chip row wider than its box fades at the edge it overflows (the scroll cue), never when it fits', () => {
