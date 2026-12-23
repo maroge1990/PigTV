@@ -612,6 +612,25 @@ test('#581: after a restore, a folder holding only a piece still being written i
     assert.equal(keptOf(id).length, 1);
 });
 
+test('#580: a folder is its recording\'s by its identity, not its number alone', async () => {
+    const made = (title) => segments.newRecording({ scheduled_id: null, title, channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() });
+    const footage = (dir) => {
+        fs.mkdirSync(path.join(dir, 'e1'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'e1', 'a000000.ts'), 'A PROGRAMME');
+        const old = new Date(Date.now() - 3600e3);
+        fs.utimesSync(dir, old, old);
+    };
+    const gone = made('deleted'), other = made('of another history');
+    for (const r of [gone, other]) { footage(r.workDir); recordings.delete(r.recording.id); }
+    // what a restored database holds of it: the number, but not this folder's identity
+    d().prepare('DELETE FROM recording_folders WHERE identity = ?').run(fs.readFileSync(path.join(other.workDir, 'identity'), 'utf8'));
+    await segments.removeOrphanWork(Date.now() + 3600e3);
+    assert.equal(fs.existsSync(gone.workDir), false, 'a deleted recording\'s folder still goes');
+    assert.equal(keptOf(gone.recording.id).length, 0);
+    assert.equal(fs.existsSync(other.workDir), false);
+    assert.equal(keptOf(other.recording.id).length, 1, 'kept for a person to look at');
+});
+
 // ---- #570: an older backup was restored: recordings-work holds what this database does not know ----
 function strangersFolder(id) {
     const dir = path.join(workRoot, `rec-${id}`, 'e1');

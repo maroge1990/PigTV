@@ -229,6 +229,10 @@ function initSchema() {
         );
         -- 0270: files a deleted recording's writer made and may still hold (recordingOwners):
         -- removed when that writer ends, or at the next start.
+        CREATE TABLE IF NOT EXISTS recording_folders (
+            identity TEXT PRIMARY KEY       -- #580: written into the work folder too; kept after the recording is deleted
+        );
+
         CREATE TABLE IF NOT EXISTS recording_cleanup (
             path TEXT PRIMARY KEY,
             recording_id INTEGER,
@@ -858,6 +862,16 @@ const recordings = {
     },
 
     /** The highest number a recording was ever given in this database; deleting one never gives its number out again. */
+    /** #580: the identity of a work folder this database made. A number alone can be given out again after a restore. */
+    noteFolder(identity: string): void {
+        initSchema();
+        getDb().prepare('INSERT OR IGNORE INTO recording_folders (identity) VALUES (?)').run(identity);
+    },
+    knowsFolder(identity: string): boolean {
+        initSchema();
+        return !!getDb().prepare('SELECT 1 FROM recording_folders WHERE identity = ?').get(identity);
+    },
+
     lastId(): number {
         initSchema();
         return getDb().prepare<[], { seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'recordings'").get()?.seq ?? 0;
