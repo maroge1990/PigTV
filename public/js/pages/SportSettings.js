@@ -317,7 +317,7 @@ class SportFollowSettings {
     async act({ act, sport, league, name, step, target, index: row }) {
         const M = SportFollowModel;
         if (act === 'delay') return this.stepDelay(Number(step));
-        if (act === 'open-sport') return this.openSheet({ kind: 'sport', sport, leagues: this.state.sports.find(s => s.sport === sport)?.leagues });
+        if (act === 'open-sport') return this.openSheet({ kind: 'sport', sport });
         if (act === 'open-team') {
             const entry = this.state.sports.find(s => s.sport === sport);
             return this.openSheet({ kind: 'team', sport, name, teamIds: (entry?.teamIds || []).filter(t => M.same(t.name, name)), leagues: entry?.leagues || [] });
@@ -338,8 +338,8 @@ class SportFollowSettings {
         if (act === 'sport-add') {
             if (this.state.sports.some(s => s.sport === sport) || this.adding === sport) return;
             this.adding = sport;
-            const before = this.sheet?.leagues; // switched off and on again in its pop-up: the competitions it had
-            await this.save(st => (before ? before.reduce((to, l) => M.addLeague(to, sport, l), st) : M.addSport(st, sport, this.catalog)));
+            const before = this.sheet?.removed; // switched off and on again in its pop-up: the competitions and favourites it had
+            await this.save(st => (before ? M.restore(st, before) : M.addSport(st, sport, this.catalog)));
             this.adding = null;
             if (!this.lastSaveOk || this.sheet) return; // in its pop-up the switch is the way back
             const first = this.state.sports.find(s => s.sport === sport)?.leagues;
@@ -352,6 +352,7 @@ class SportFollowSettings {
         if (act === 'sport-remove') {
             const entry = this.state.sports.find(s => s.sport === sport);
             if (!entry) return;
+            if (this.sheet) this.sheet.removed = { sport, index: this.state.sports.indexOf(entry), before: { ...entry }, leagues: entry.leagues, names: entry.teams };
             return this.removeWithUndo({ message: `Stopped following ${sport}${entry.teams.length ? ` and ${entry.teams.join(', ')}` : ''}.`, sport, names: entry.teams, leagues: entry.leagues,
                 next: st => ({ ...M.copy(st), sports: st.sports.filter(s => s.sport !== sport) }),
                 undoFocus: `sport ${sport}` });
@@ -406,14 +407,22 @@ class SportFollowSettings {
     /**
      * D-41 point 11, #276 (C12): unfollowing used to ask whether to keep a team's "Record every game". It asks nothing now:
      * the change happens at once, its recording rules stop with it, and Undo for 10 s puts it all back. -> the rules that
-     * are on now for `names`, or `unknown` when the rules could not be read (0421: said, never taken as "none").
+     * are on now for `names`, or `unknown` when the rules could not be read (0421: said, never taken as "none"). Only this
+     * account's own: a rule is the household's, and someone else still wants the games. Those are `others`, and are said.
      */
     async activeRules(sport, names) {
-        if (!names.length) return { rules: [], unknown: false };
+        if (!names.length) return { rules: [], others: [], unknown: false };
         await this.loadRules(); // what is set now, not when the page opened
-        if (!this.rulesKnown) return { rules: [], unknown: true };
-        const found = names.map(name => ({ name, rule: SportFollowModel.ruleFor(this.rules, sport, name) })).filter(x => x.rule && x.rule.enabled);
-        return { rules: found, unknown: false };
+        if (!this.rulesKnown) return { rules: [], others: [], unknown: true };
+        const on = this.rules.filter(r => r.enabled), mine = on.filter(r => this.isMine(r));
+        const found = (rules) => names.map(name => ({ name, rule: SportFollowModel.ruleFor(rules, sport, name) })).filter(x => x.rule);
+        return { rules: found(mine), others: found(on.filter(r => !mine.includes(r))), unknown: false };
+    }
+
+    /** Whether this account made the rule. One from before rules had a maker is the admins'. */
+    isMine(rule) {
+        const me = this.currentUser();
+        return rule.createdBy === null || rule.createdBy === undefined ? me?.role !== 'viewer' : String(rule.createdBy) === String(me?.id);
     }
 
     /** Switch rules on or off, all at once. -> { done, failed } ({ name, rule } each). A rule already gone is off. */
@@ -498,7 +507,8 @@ class SportFollowSettings {
         const stops = found.rules.map(x => x.name);
         if (found.unknown) this.message = this.after('', { unknown: true, length: 0 });
         this.render();
-        UI.undoable(stops.length ? `${message} Recording every ${stops.join(', ')} game stops too.` : message, {
+        const kept = (found.others || []).map(x => ` ${x.rule.createdByName || 'Someone else'} still records every ${x.name} game.`).join('');
+        UI.undoable(`${message}${stops.length ? ` Recording every ${stops.join(', ')} game stops too.` : ''}${kept}`, {
             undo: async () => {
                 await this.save(st => M.restore(st, removed), '');
                 // Back on only for a team the server confirms is followed again (a kept save whose answer was lost

@@ -61,7 +61,7 @@ function panel(responses, { answer = true } = {}) {
     ctx.fakeDialog = ({ title, onClose }) => { const s = { title, body: element(), open() {}, close: () => onClose() }; s.body.querySelector = () => (s.results ||= element()); sheets.push(s); return s; };
     vm.runInContext('UI.dialog = { create: fakeDialog };', ctx);
     vm.runInContext(`${source}\nthis.SportFollowSettings = SportFollowSettings;`, ctx);
-    const settings = new ctx.SportFollowSettings(root, { currentUser: () => ({ username: 'mark' }) });
+    const settings = new ctx.SportFollowSettings(root, { currentUser: () => ctx.me || { username: 'mark' } });
     return { settings, root, calls, asked, ctx, sheets };
 }
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
@@ -490,6 +490,36 @@ test('a faded tile follows its sport at once, with Undo; the last competition sw
     assert.deepEqual(server.stored.sports, []);
     await settings.onChange({ target: { dataset: { act: 'sport-add', sport: 'Football' } } });
     assert.deepEqual(server.stored.sports, [{ sport: 'Football', leagues: ['FA Cup'], teams: [] }]);
+});
+
+test('a sport switched off and on again in its pop-up has its place, competitions, favourites and their ids back', async () => {
+    const before = [{ sport: 'Football', leagues: ['EPL', 'FA Cup'], teams: ['Arsenal'], teamIds: [{ name: 'Arsenal', espnId: '359', league: 'EPL' }] }, { sport: 'Tennis', leagues: ['ATP Tour'], teams: [] }];
+    const { server, settings } = served({ spoilerFree: false, sports: before });
+    await settings.load();
+    await settings.act({ act: 'open-sport', sport: 'Football' });
+    await settings.act({ act: 'sport-remove', sport: 'Football' });
+    assert.deepEqual(server.stored.sports.map(s => s.sport), ['Tennis']);
+    await settings.act({ act: 'sport-add', sport: 'Football' });
+    assert.deepEqual(server.stored.sports, before);
+});
+
+test('unfollowing a team leaves a "Record every game" another account made, and says so', async () => {
+    for (const [me, rule, stops] of [[{ id: 2, role: 'viewer' }, { createdBy: 1, createdByName: 'mark' }, false], [{ id: 2, role: 'viewer' }, { createdBy: 2 }, true],
+        [{ id: 1, role: 'admin' }, { createdBy: 2, createdByName: 'sam' }, false], [{ id: 2, role: 'viewer' }, { createdBy: null }, false], [{ id: 1, role: 'admin' }, { createdBy: null }, true]]) {
+        const { server, responses } = ruleServer({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
+        Object.assign(server.rules[0], rule);
+        const { settings, calls, ctx } = panel(responses);
+        ctx.me = me;
+        await settings.load();
+        await settings.act({ act: 'name-remove', sport: 'Football', name: 'Arsenal' });
+        assert.deepEqual(server.stored.sports[0].teams, []);
+        const words = ctx.toasts.at(-1)[0];
+        ctx.toasts.at(-1)[1].onEnd('timeout'); await settle();
+        const what = JSON.stringify([me, rule]);
+        assert.equal(calls.some(c => /^(PUT|DELETE)$/.test(c[0]) && c[1].startsWith('/recordings/rules')), stops, what);
+        assert.equal(server.rules.length, stops ? 0 : 1, what);
+        if (!stops) assert.equal(words, `Unfollowed Arsenal. ${rule.createdByName || 'Someone else'} still records every Arsenal game.`);
+    }
 });
 
 test('a dragged tile, or Earlier and Later, moves a sport to another\'s place', async () => {
