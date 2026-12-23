@@ -28,8 +28,17 @@ Object.assign(EpgGuide.prototype, {
      */
     isBooking(row, sourceId, channelId, startMs, stableId, title, guideId = null) {
         if (String(row.source_id) !== String(sourceId) || !(Math.abs(Number(row.program_start) - Number(startMs)) < 60000)) return false;
-        if (!row.channel_stable_id) return String(row.channel_item_id) === String(channelId);
-        return String(row.channel_stable_id) === String(stableId || '') && this.bookedHere(row, channelId, title, guideId);
+        const same = row.channel_stable_id ? String(row.channel_stable_id) === String(stableId || '') : String(row.channel_item_id) === String(channelId);
+        if (!same) return false;
+        // Two listings under a minute apart on one channel: the one that starts exactly when the booking does is it.
+        if (Number(row.program_start) !== Number(startMs) && this.listedAt(row, channelId, Number(row.program_start))) return false;
+        return !row.channel_stable_id || this.bookedHere(row, channelId, title, guideId);
+    },
+
+    /** Whether the listing `channelId` of `row`'s channel has a programme starting exactly at `ms`. */
+    listedAt(row, channelId, ms) {
+        const listings = (this.byIdentity && this.byIdentity.get(`${row.source_id}:${row.channel_stable_id}`)) || [];
+        return listings.some((l) => String(l.id) === String(channelId) && (l.programmes || []).some((p) => p.startMs === ms));
     },
 
     /**

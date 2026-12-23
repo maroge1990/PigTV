@@ -96,6 +96,20 @@ test('one stream listed twice under two guide ids: the booking marks the program
     assert.equal(marked({ title: 'Reds v Blues', channel_item_id: 'pos_99' })[0], true, 'listed once: it can only be this one');
 });
 
+test('#564 two listings under a minute apart on one channel: the booking marks, and is cancelled from, only the one it starts with', () => {
+    const { guide } = browser([]);
+    const short = prog('Ident', at), next = prog('Derby', at + 30000);
+    const one = { id: 'pos_4', sourceId: 1, stableId: 's1', name: 'One', programmes: [short, next] };
+    guide.byIdentity = new Map([['1:s1', [one]]]);
+    const booked = row({ channel_stable_id: 's1', title: 'Derby', program_start: at + 30000 });
+    guide.schedules = [booked];
+    assert.equal(guide.scheduleFor(1, 'pos_4', at, 's1', 'Ident'), null);
+    assert.equal(guide.scheduleFor(1, 'pos_4', at + 30000, 's1', 'Derby'), booked);
+    // a booking whose start the guide has since moved by seconds is still found
+    one.programmes = [prog('Derby', at + 40000)];
+    assert.equal(guide.scheduleFor(1, 'pos_4', at + 40000, 's1', 'Derby'), booked);
+});
+
 test('a programme is told apart by channel and start, not by title', () => {
     const { guide } = browser([]);
     guide.schedules = [row({ source_id: 2 }), row({ id: 12, channel_item_id: 'pos_9' })];
