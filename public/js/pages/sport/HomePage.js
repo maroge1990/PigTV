@@ -123,7 +123,7 @@ Object.assign(SportsPage.prototype, {
     },
     /** Record when it's listed, or stop waiting for it; null for what can't wait (a race, a game under way). */
     listedItem(g) {
-        if (g.synthetic || g.status !== 'scheduled' || !SportView.twoSided(g) || g.recording || g.start <= this.now()) return null;
+        if (g.status !== 'scheduled' || !SportView.twoSided(g) || g.recording || g.start <= this.now()) return null;
         return g.recordWhenListed && g.recordWhenListed.ruleId != null ? { label: 'Don’t record it', run: () => this.recordListed(g.id, true) }
             : { label: 'Record when it’s listed', run: () => this.recordListed(g.id) };
     },

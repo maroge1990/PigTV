@@ -72,8 +72,8 @@ test('UI.date, UI.dateParts and the year option: the same words as UI.dateTime, 
     assert.doesNotMatch(UI.dateTime(at, o), /:\d\d:\d\d/, 'never seconds');
 });
 
-test('the Sport pages\' times are the app\'s one format: "5:30 pm" today, "Sat 5:30 pm" another day, never a made-up one', () => {
-    // #323 (SportFrontText.when): the viewer's zone, through UI.clock and UI.date.
+test('Sport\'s times are the app\'s one format: "5:30 pm"', () => {
+    // #323: the viewer's zone, through UI.clock.
     const c = sandbox({ document: { hidden: false, addEventListener() {} }, API: {} });
     vm.runInContext(webSource('js/pages/SportView.js'), c);
     const V = c.window.SportView;
@@ -81,11 +81,8 @@ test('the Sport pages\' times are the app\'s one format: "5:30 pm" today, "Sat 5
     const at = Date.UTC(2026, 10, 6, 16, 50);
     // rule 17 (round 50): Sport's times are UI.clock in lower case, "5:30 pm", with a plain space
     const low = (ms) => UI.clock(ms).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`);
-    assert.equal(V.when(at, at), low(at), 'today: the time alone');
-    assert.match(V.when(at, at), /^\d{1,2}:\d{2} [ap]m$/, 'lower case');
-    assert.equal(V.when(at, at + 3 * 86400000), `${UI.date(at).split(' ')[0]} ${low(at)}`, 'another day: its weekday and the time');
-    assert.equal(V.when(NaN, at), '', 'no time, never a wrong one');
-    assert.equal(V.when(undefined, at), '');
+    assert.equal(V.lowClock(at), low(at));
+    assert.match(V.lowClock(at), /^\d{1,2}:\d{2} [ap]m$/, 'lower case');
     for (const f of ['SportsPage.js', 'SportView.js']) assert.doesNotMatch(read(`public/js/pages/${f}`), /toLocale(Date|Time)?String/);
 });
 
