@@ -4,9 +4,7 @@ const vm = require('node:vm');
 const { loadApi } = require('./helpers/webApi');
 const { webSource } = require('./helpers/webSource');
 
-// #9 (0358): changing a web player preference no longer writes a page-load copy of every setting back. The real
-// VideoPlayer script with the API stubbed. On 0357 saveSettings() PUT the whole object it loaded with the page, so a
-// switch changed elsewhere since (in-stream recovery, segmented recordings, the webhook) was silently put back.
+// What the web player takes from the server's settings and from this browser. The real VideoPlayer script with the API stubbed.
 function harness(serverSettings, { refuse = null, fetch = null, setTimeout = null } = {}) {
     const puts = [];
     const store = new Map();
@@ -31,37 +29,6 @@ function harness(serverSettings, { refuse = null, fetch = null, setTimeout = nul
     player.getDefaultSettings = context.window.VideoPlayer.prototype.getDefaultSettings;
     return { player, puts, store, serverSettings, context };
 }
-
-test('a preference saves only its own key, so a switch changed since the page loaded is not put back', async () => {
-    const { player, puts, serverSettings } = harness({ relayEnabled: false, epgRefreshInterval: '24', quality: 'high' });
-    await player.loadSettingsFromServer();
-    serverSettings.relayEnabled = true; // turned on in another tab
-    player.settings.epgRefreshInterval = '12';
-    const result = await player.saveSettings(['epgRefreshInterval']);
-    assert.deepEqual(JSON.parse(JSON.stringify(puts)), [{ epgRefreshInterval: '12' }]);
-    assert.equal(serverSettings.relayEnabled, true, 'untouched');
-    assert.deepEqual(JSON.parse(JSON.stringify(result)), { ok: true });
-});
-
-test("this browser's own preferences stay in this browser and come back on the next load", async () => {
-    const { player, puts, store } = harness({ quality: 'high' });
-    await player.loadSettingsFromServer();
-    player.settings.arrowKeysChangeChannel = false;
-    await player.saveSettings(['arrowKeysChangeChannel']);
-    assert.deepEqual(puts, [], 'nothing sent to the server');
-    assert.deepEqual(JSON.parse(store.get('pigtv_player_prefs')), { arrowKeysChangeChannel: false });
-    await player.loadSettingsFromServer();
-    assert.equal(player.settings.arrowKeysChangeChannel, false);
-});
-
-test('a refused save is reported, not hidden in browser storage', async () => {
-    const { player, store } = harness({ quality: 'high' }, { refuse: 'The recordings folder is not mounted' });
-    await player.loadSettingsFromServer();
-    player.settings.userAgentPreset = 'vlc';
-    const result = await player.saveSettings(['userAgentPreset']);
-    assert.deepEqual(JSON.parse(JSON.stringify(result)), { ok: false, error: 'The recordings folder is not mounted' });
-    assert.equal(store.has('pigtv_player_settings'), false, 'no silent copy that is never read back');
-});
 
 // #322: web upscaling is removed. A stored `upscaleEnabled: true` made every web play ask the server for a re-encode
 // (`upscale: true`); a play's request no longer carries it, whatever the server still holds.

@@ -99,9 +99,6 @@ const API = {
         // Providers (0172; admin): settings, account info and a backup's channels for the manual pick
         providers: () => API.request('GET', '/sources/providers'),
         reminders: () => API.request('GET', '/providers/reminders'), // accounts about to end
-        // R8 (pilot): live groups never imported
-        importExclusions: (id) => API.request('GET', `/sources/${id}/import-exclusions`),
-        setImportExclusions: (id, categoryIds) => API.request('PUT', `/sources/${id}/import-exclusions`, { categoryIds }),
         setOrder: (ids) => API.request('PUT', '/sources/order', { ids }), // 0182: the card order is the roles
         disablePreview: (id) => API.request('GET', `/sources/${encodeURIComponent(id)}/disable-preview`),
         promotionPreview: (id) => API.request('GET', `/sources/${encodeURIComponent(id)}/promotion-preview`), // #15
@@ -259,7 +256,6 @@ const API = {
     settings: {
         get: () => API.request('GET', '/settings'),
         update: (data) => API.request('PUT', '/settings', data),
-        syncStatus: () => API.request('GET', '/settings/sync-status'),
         hardware: () => API.request('GET', '/settings/hw-info'),
         detectHardware: () => API.request('POST', '/settings/hw-info/refresh'), // #61: probe again
         testNotification: () => API.request('POST', '/settings/notify-test')

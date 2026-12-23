@@ -17,7 +17,7 @@ function harness({ page = 'live', documentExtra = {} } = {}) {
     const player = Object.create(context.window.VideoPlayer.prototype);
     const calls = [];
     player.video = { paused: true, muted: false, volume: 0.5, play() { calls.push('play'); }, pause() { calls.push('pause'); } };
-    player.settings = { arrowKeysChangeChannel: true };
+    player.settings = {};
     player.toggleFullscreen = () => calls.push('fullscreen');
     player.channelUp = () => calls.push('channelUp');
     player.channelDown = () => calls.push('channelDown');

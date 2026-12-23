@@ -125,14 +125,13 @@ const LOAD_ERRORS = [
     ['js/pages/settings/EpgMatching.js', 'The guide matching list could not be loaded.'],
     ['js/pages/settings/SportPreview.js', 'The followed leagues could not be loaded.'],
     ['js/pages/settings/SportPreview.js', 'The sport preview could not be loaded.'],
-    ['js/pages/settings/ImportExclusions.js', 'The groups could not be loaded.'],
-    ['js/pages/settings/ImportExclusions.js', 'The providers could not be loaded.'],
+    ['js/pages/settings/Notifications.js', 'The notification settings could not be loaded.'],
     ['js/pages/settings/Devices.js', 'The signed-in devices could not be loaded.'],
     ['js/pages/settings/Users.js', 'The users could not be loaded.'],
     ['js/pages/settings/Hardware.js', 'The hardware information could not be loaded.'],
     ['js/pages/settings/Recording.js', 'The recording settings could not be loaded.'],
-    ['js/pages/settings/Transcoding.js', 'The playback settings could not be loaded.'],
-    ['js/pages/settings/Player.js', 'The last sync time could not be loaded.'],
+    ['js/pages/settings/Playback.js', 'The playback settings could not be loaded.'],
+    ['js/pages/settings/ProviderOptions.js', 'The sync and User-Agent settings could not be loaded.'],
     ['js/pages/settings/EpgMatching.js', 'The auto-map preview could not be loaded.'],
     ['js/pages/ProvidersSettings.js', 'The providers could not be loaded.'],
     ['js/pages/BackupLinksSettings.js', 'The backup links could not be loaded.'],
@@ -161,23 +160,22 @@ test('every in-scope load error is a fixed sentence drawn by UI.setState with a 
 
 test('the Settings panels whose controls are filled by a GET start busy and disabled, with a place for the state', () => {
     const html = source('index.html');
-    for (const id of ['tab-transcode', 'tab-recording']) {
+    for (const id of ['tab-playback', 'tab-recording']) {
         const panel = html.match(new RegExp(`<div id="${id}"[^>]*>`))[0];
         assert.match(panel, /aria-busy="true"/, `${id} starts busy`);
         assert.match(html, new RegExp(`id="${id}-state"`), `${id} has a state slot`);
     }
 });
 
-test('Settings → transcoding: controls stay disabled until GET /api/settings answers, and after a failed load', async () => {
+test('Settings → Playback: controls stay disabled until GET /api/settings answers, and after a failed load', async () => {
     const vm = require('node:vm');
     const { loadUi } = require('./helpers/webUi');
     const control = (id, disabled = false) => ({ id, disabled, checked: false, value: '', dataset: {}, style: {} });
-    const controls = [control('setting-vaapi-hw-decode'), control('setting-relay-enabled'), control('setting-ingest-renewal', true),
-        control('setting-shared-ingest'), control('setting-hw-encoder')];
+    const controls = [control('setting-relay-enabled'), control('setting-standby-enabled', true)];
     const attrs = {};
     const panel = { setAttribute: (k, v) => { attrs[k] = v; }, querySelectorAll: (sel) => (/data-settings-values/.test(sel) ? controls : []) };
     const state = { innerHTML: '', querySelector: () => null };
-    const byId = { 'tab-transcode': panel, 'tab-transcode-state': state, ...Object.fromEntries(controls.map(c => [c.id, c])) };
+    const byId = { 'tab-playback': panel, 'tab-playback-state': state, ...Object.fromEntries(controls.map(c => [c.id, c])) };
     let answer = Promise.reject(new Error('secret upstream detail'));
     answer.catch(() => {});
     const ctx = vm.createContext({ console: { ...console, error() {} },
@@ -190,16 +188,16 @@ test('Settings → transcoding: controls stay disabled until GET /api/settings a
     ctx.SettingsPage.lockPanel(panel, 'loading');
     assert.equal(attrs['aria-busy'], 'true');
     assert.ok(controls.every(c => c.disabled), 'disabled while loading');
-    await page.transcoding.loadTranscodeSettings();
+    await page.playback.loadPlaybackSettings();
     assert.ok(controls.every(c => c.disabled), 'still disabled after a failed load');
     assert.equal(attrs['aria-busy'], 'false');
     assert.match(state.innerHTML, /state-error[\s\S]*The playback settings could not be loaded\.[\s\S]*Try again/);
     assert.doesNotMatch(state.innerHTML, /secret upstream detail/);
-    answer = Promise.resolve({ vaapiHwDecode: false, relayEnabled: true, sharedIngestEnabled: true, hwEncoder: 'qsv' });
-    await page.transcoding.loadTranscodeSettings();
+    answer = Promise.resolve({ relayEnabled: true, standbyEnabled: true });
+    await page.playback.loadPlaybackSettings();
     assert.equal(state.innerHTML, '');
-    assert.deepEqual(controls.map(c => c.disabled), [false, false, false, false, false], 'renewal is available: relay and shared ingest are on');
-    assert.equal(byId['setting-hw-encoder'].value, 'qsv');
+    assert.deepEqual(controls.map(c => c.disabled), [false, false], 'the standby is available: recovery is on');
+    assert.equal(byId['setting-standby-enabled'].checked, true);
     assert.equal(byId['setting-relay-enabled'].checked, true);
 });
 

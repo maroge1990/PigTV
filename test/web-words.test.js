@@ -328,7 +328,7 @@ test('Recording settings: a bad number is refused with a message beside it and n
     const page = newSettingsPage(c.window);
     const set = (id, value, min, max) => Object.assign(doc.getElementById(id), { value, min: String(min), max: String(max) });
     const fill = (over = {}) => {
-        const v = { 'dvr-setting-pre': ['1', 0, 60], 'dvr-setting-post': ['5', 0, 120], 'dvr-setting-max': ['1', 1, 10], 'dvr-setting-prompt-timeout': ['3', 1, 60],
+        const v = { 'dvr-setting-pre': ['1', 0, 60], 'dvr-setting-post': ['5', 0, 120], 'dvr-setting-max': ['1', 1, 10],
             'dvr-setting-minfree': ['10', 0, 10000], ...over };
         for (const [id, [value, min, max]] of Object.entries(v)) set(id, value, min, max);
         Object.assign(doc.getElementById('dvr-setting-path'), { value: '/rec' });
@@ -345,6 +345,7 @@ test('Recording settings: a bad number is refused with a message beside it and n
     assert.equal(saved.length, 1);
     assert.equal(saved[0].defaultPreBufferMin, 0, 'a typed 0 is 0');
     assert.ok(!Object.keys(saved[0]).some(k => k.startsWith('postRecord')), 'compression\'s settings are gone');
+    assert.ok(!('recordingPromptTimeoutMin' in saved[0]), 'and the prompt\'s wait, fixed at 3 minutes');
     assert.equal(doc.getElementById('dvr-setting-pre').after, null);
 });
 
@@ -379,10 +380,11 @@ test('a failed switch save in Settings says so when it flips back', async () => 
     const c = sandbox({ document: { getElementById: el, addEventListener() {}, querySelectorAll: () => [] }, API: { settings: { update: async () => { throw new Error('offline'); } } } });
     vm.runInContext(settingsSource(), c);
     const page = newSettingsPage(c.window);
-    page.hardware.initHwDecodeSettings();
-    const sw = el('setting-vaapi-hw-decode');
+    page.playback.initPlaybackSettings();
+    const sw = el('setting-relay-enabled');
     sw.checked = true;
-    await sw.listeners.change();
+    sw.listeners.change();
+    await new Promise(r => setImmediate(r));
     assert.equal(sw.checked, false, 'flipped back');
     assert.equal(c.toasts.length, 1);
     // #64: and why (here, no answer from the server).

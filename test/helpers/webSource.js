@@ -13,7 +13,7 @@ const PARTS = {
     'js/pages/RecordingsPage.js': under('js/pages/recordings', 'Recorded ComingUp Rules Undo Player'),
     'js/pages/SportView.js': under('js/pages/sport', 'ChannelView CardView SkeletonView HomeView SportPageView FixtureView F1View CricketView EventsView LeaguePageView'),
     'js/pages/SportsPage.js': under('js/pages/sport', 'LeaguePages Watch GameMenu RecordState RecordWindow'),
-    'js/pages/Settings.js': under('js/pages/settings', 'Menu GuideCategories Player Transcoding Hardware Lineup EpgMatching SportPreview Recording Appearance Devices Users ImportExclusions'),
+    'js/pages/Settings.js': under('js/pages/settings', 'Menu GuideCategories ProviderOptions Playback Hardware Lineup EpgMatching SportPreview Recording Appearance Devices Users Notifications'),
     'css/main.css': 'live guide settings controls content states responsive admin live-controls recordings providers last'.split(' ').map(n => `css/${n}.css`)
 };
 

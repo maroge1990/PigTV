@@ -285,18 +285,6 @@
 
   /* Favorite button - always visible on mobile */
 
-  /* #295: Providers > "Groups never imported": the tick box stays beside the group's name, with its size under it. */
-  .setting-item.import-exclusion {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    align-items: center;
-    column-gap: var(--space-sm);
-  }
-
-  .import-exclusion .hint {
-    grid-column: 2;
-  }
-
   .btn {
     padding: var(--space-xs) var(--space-sm);
   }

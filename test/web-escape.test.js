@@ -121,7 +121,7 @@ test('usernames and emails are escaped in the users table, and its buttons are w
     assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['delete', 7, "O'Brien <b>"], ['edit', 8]]);
 });
 
-test('detected hardware names are escaped in the Transcoding panel', async () => {
+test('detected hardware names are escaped in Status', async () => {
     const box = container();
     const page = settingsPage({ 'hw-info-container': box }, {
         'GET /api/settings/hw-info': {
