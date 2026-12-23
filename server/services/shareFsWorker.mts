@@ -67,6 +67,11 @@ const CHUNK = 1024 * 1024;
 // the close has little left to write.
 const tuning = { syncBytes: 32 * 1024 * 1024 };
 
+/** #569: a file in appdata that cannot be read is told from a share that cannot be written. */
+function fromPiece<T>(read: () => T): T {
+    try { return read(); } catch (e) { throw Object.assign(new Error(`a piece in appdata cannot be read: ${(e as Error).message}`), { code: 'PIECE_UNREADABLE' }); }
+}
+
 /** `to` created exclusively (never over a file), then each source appended in turn: { size }. */
 function* copyInto(to: string, sources: string[]): Generator<number, { size: number }> {
     const out = fs.openSync(to, 'wx');
@@ -75,10 +80,10 @@ function* copyInto(to: string, sources: string[]): Generator<number, { size: num
     let unsynced = 0;
     try {
         for (const src of sources) {
-            const fd = fs.openSync(String(src), 'r');
+            const fd = fromPiece(() => fs.openSync(String(src), 'r'));
             try {
                 for (;;) {
-                    const n = fs.readSync(fd, buf, 0, CHUNK, null);
+                    const n = fromPiece(() => fs.readSync(fd, buf, 0, CHUNK, null));
                     if (n === 0) break;
                     for (let off = 0; off < n;) off += fs.writeSync(out, buf, off, n - off);
                     size += n;

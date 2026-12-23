@@ -380,12 +380,15 @@ export function initSchema(): void {
             rank INTEGER NOT NULL,
             score INTEGER,
             updated_at INTEGER,
+            backup_identity TEXT, -- #567: what the backup's stream was when last matched, or chosen by a person
             UNIQUE (primary_source_id, primary_key, backup_source_id, rank)
         );
         CREATE INDEX IF NOT EXISTS idx_channel_links_backup ON channel_links(backup_source_id, status);
         -- Simplification build: the guide's "is this a linked sibling" lookup (channelNumbers.mts).
         CREATE INDEX IF NOT EXISTS idx_channel_links_stream ON channel_links(backup_source_id, backup_stream_id);
     `);
+
+    try { db.exec('ALTER TABLE channel_links ADD COLUMN backup_identity TEXT'); } catch (e) { /* present */ }
 
     // Channel health (0133, roadmap S4.1, contract C-G): one row per start
     // attempt, keyed like channel_numbers (source + stable_id, else item_id).

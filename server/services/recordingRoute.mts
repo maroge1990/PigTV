@@ -34,6 +34,7 @@ export interface Router {
     channelIdentity(sourceId: number | string, channelItemId: string): { stableId?: string | null } | null;
     channelRow(sourceId: number, channelId: string | null, stableId: string | null): { item_id: string } | null | undefined;
     lists(sourceId: number, stableId: string): boolean;
+    linkedWays(sourceId: number, key: string): Candidate[];
     backupUrl(source: { type?: string }, streamId: string): string | null;
     siblingUrl(source: { type?: string }, identity: string): string | null;
     streamUrlFor(ask: { sourceId: number; channelId: string; stableId: string | null; buildUnlistedXtream: boolean }): Promise<string>;
@@ -64,7 +65,8 @@ import type { Cost } from './recordingClash.mts';
 
 /** One provider's stream of the channel a recording wants (providerRouting.plan's candidate, plus its address). */
 export interface Candidate { providerId: number; providerName: string | null; role: string; via: string; url: string; channelKey: string | null;
-    channelName?: string | null; channelRef?: { sourceId: number; channelId: string | null } }
+    channelName?: string | null; channelRef?: { sourceId: number; channelId: string | null };
+    /** #567: found while the channel's own provider doesn't list it (providerRouting.linkedWays). */ unlisted?: boolean }
 /** `held` (#558): ways left out because they failed a short while ago (withHeld); `fresh`: how many of `candidates` come before those added back. */
 export interface Route { candidates: Candidate[]; primaryKey: string | null; multi: boolean; oneProvider?: boolean; held?: Candidate[]; fresh?: number;
     /** #558: it goes on to a copy that was just tried and found good (recordingMove.mts). */ proven?: boolean }
@@ -98,7 +100,7 @@ async function resolveStreamUrl(sourceId: number, channelItemId: string, stableI
         return await providerRouting.streamUrlFor({ sourceId, channelId: channelItemId, stableId, buildUnlistedXtream: true });
     } catch (err) {
         if (err && (err as { unresolved?: string }).unresolved === providerRouting.UNRESOLVED.source) throw new Error(`Source ${sourceId} not found`);
-        if (err && (err as { unresolved?: string }).unresolved === providerRouting.UNRESOLVED.channel) throw new Error(`Channel ${channelItemId} not found for source ${sourceId}`);
+        if (err && (err as { unresolved?: string }).unresolved === providerRouting.UNRESOLVED.channel) throw Object.assign(new Error(`Channel ${channelItemId} not found for source ${sourceId}`), { channelGone: true });
         if (err && (err as { unresolved?: string }).unresolved === providerRouting.UNRESOLVED.url) throw new Error(`No stream URL available for channel ${channelItemId}`);
         throw err;
     }
@@ -160,6 +162,17 @@ async function ownCandidate(row: ScheduledRow, route: Route): Promise<Candidate 
     } catch (e) { return null; }
 }
 
+/** Has it been said since this way was found that it is another channel (its link rejected), or (#567) is its stream no longer what was linked? */
+function wrongChannel(c: Candidate, channels: ScheduledRow[]): boolean {
+    const id = c.channelKey?.replace(/^s(?=\d+$)/, '') ?? null; // an identity names its stream id; a sibling's link names its identity
+    const rejected = getDb().prepare("SELECT 1 FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND backup_source_id = ? AND backup_stream_id IN (?, ?) AND status = 'rejected'");
+    if (channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, c.channelKey, id))) return true;
+    return !!c.unlisted && !channels.some(x => x.channel_stable_id && providerRouting.linkedWays(x.source_id, x.channel_stable_id)
+        .some(w => w.providerId === c.providerId && w.channelKey === c.channelKey));
+}
+/** The same, asked just before a capture opens on `c`: its feed and its connection were awaited since the route was made. */
+const ruledOut = (row: ScheduledRow, c: Candidate): boolean => c.via !== 'primary' && wrongChannel(c, [row, followMove(row)]);
+
 /**
  * Of the ways a part had, those that can still be taken, at their address now: the provider is on, and nobody has said since
  * that it is the wrong channel. The booked and the new provider have their own way, so of theirs only another copy of the channel.
@@ -171,8 +184,7 @@ async function stillAWay(before: Candidate[], channels: ScheduledRow[]): Promise
         try {
             const source = await sourcesDb.getById(c.providerId);
             const id = c.channelKey?.replace(/^s(?=\d+$)/, '') ?? null; // an identity names its stream id
-            const rejected = getDb().prepare("SELECT 1 FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND backup_source_id = ? AND backup_stream_id IN (?, ?) AND status = 'rejected'");
-            if (!source?.enabled || channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, c.channelKey, id))) continue; // a sibling's link names its identity
+            if (!source?.enabled || wrongChannel(c, channels)) continue;
             const url = id === null ? c.url : providerRouting.siblingUrl(source, c.channelKey!) || providerRouting.backupUrl(source, id);
             if (url) kept.push({ ...c, url });
         } catch (e) { /* not a way to go on */ }
@@ -190,8 +202,27 @@ function withAlso(route: Route, also: (Candidate | null)[], primaryKey: string |
         held: (route.held ?? []).filter(h => !all.some(c => c.url === h.url)) };
 }
 
+/** #567: why a booking waits whose channel its provider doesn't list, with no other provider linked to it. */
+const CHANNEL_GONE = 'The channel is missing from the provider\'s list.';
+const isChannelGone = (err: unknown): boolean => !!(err as { channelGone?: boolean } | null)?.channelGone;
+/** Such a booking: it holds no connection, so it is never what another recording waits for. */
+const waitsForChannel = (row: ScheduledRow): boolean => row.status === 'waiting' && row.error === CHANNEL_GONE;
+/** A schedule as the one another waits for: null for such a booking. */
+const openRow = (id: number): ScheduledRow | null | undefined => { const row = scheduledDb.getById(id); return row && waitsForChannel(row) ? null : row; };
+
+/** #567: the same channel on other providers, by the links it had while its own provider listed it. By its identity only (DVR-2). */
+function linkedElsewhere(schedule: ScheduledRow, route: Route): Route {
+    const key = schedule.channel_stable_id;
+    return key ? withAlso(route, providerRouting.linkedWays(schedule.source_id, key), key) : route;
+}
+
 async function routeOf(schedule: ScheduledRow): Promise<Route> {
-    const primaryUrl = await resolveStreamUrl(schedule.source_id, schedule.channel_item_id, schedule.channel_stable_id || null);
+    let primaryUrl: string;
+    try { primaryUrl = await resolveStreamUrl(schedule.source_id, schedule.channel_item_id, schedule.channel_stable_id || null); } catch (err) {
+        const route = isChannelGone(err) ? linkedElsewhere(schedule, { candidates: [], primaryKey: null, multi: true, oneProvider: false }) : null;
+        if (route?.candidates.length) return route;
+        throw err;
+    }
     const single: Route = {
         candidates: [{ providerId: schedule.source_id, providerName: null, role: 'primary', via: 'primary', url: primaryUrl, channelKey: null }],
         primaryKey: null,
@@ -206,7 +237,7 @@ async function routeOf(schedule: ScheduledRow): Promise<Route> {
         // #288: with every candidate held back, all of them in turn (the one that failed longest ago first), not the primary alone.
         plan = await providerRouting.plan(schedule.source_id, itemId, Date.now(), { keepTrying: true });
     } catch (e) {
-        return single; // nothing to fail over to that plan can name: as before
+        return linkedElsewhere(schedule, single); // an Xtream channel no longer listed is still tried, and so are its links (#567)
     }
     // #332: a channel with a same-provider copy is no longer single-candidate, backups or not.
     if (!plan || (!plan.backupsConfigured && !plan.hasCopy)) return single;
@@ -337,7 +368,7 @@ function costOn(schedule: ScheduledRow, settings: Settings): (c: Candidate) => C
     let of: ((pool: Pool) => Cost) | null = null;
     return (c) => {
         try {
-            of ||= costsOf(schedule, scheduledDb.listUpcoming(), settings, scheduledDb.getById);
+            of ||= costsOf(schedule, scheduledDb.listUpcoming().filter(r => r.id === schedule.id || !waitsForChannel(r)), settings, openRow);
             return of(coordinator.poolOf(c.providerId) as Pool);
         } catch (e) { return none; } // never the reason a recording does not start
     };
@@ -464,6 +495,8 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     try {
         route = await routeFor(schedule);
     } catch (err) {
+        // #567: a sync may bring the channel back: it waits, and no viewer is asked to stop for a channel nobody can find.
+        if (isChannelGone(err) && !bookingWaits(schedule)) return { route: null, index: 0, verdict: { allowed: false, reason: CHANNEL_GONE } };
         // The channel cannot be resolved: as before, the coordinator is asked first and
         // the recording then fails in startRecording, where the resolve is tried again.
         return { route: null, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, schedule.source_id) };
@@ -529,7 +562,7 @@ async function keyToJoin(schedule: ScheduledRow, settings: Settings, keys: Set<s
 /** The provider an upcoming recording's viewer warning is about; undefined when none is needed. */
 async function announceProviderFor(schedule: ScheduledRow, settings: Settings): Promise<number | undefined> {
     let route: Route;
-    try { route = await routeFor(schedule); } catch (e) { return schedule.source_id; }
+    try { route = await routeFor(schedule); } catch (e) { return isChannelGone(e) && !bookingWaits(schedule) ? undefined : schedule.source_id; }
     if (!route.multi) return schedule.source_id;
     const { ask } = placeFor(route, schedule, settings);
     return ask === undefined ? undefined : route.candidates[ask]!.providerId;
@@ -537,5 +570,5 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 
 export {
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, isFree, onFailed, failedAt, streamKey, noteRead, readsAnyway, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
+    CHANNEL_GONE, waitsForChannel, openRow, ruledOut, chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

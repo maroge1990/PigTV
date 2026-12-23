@@ -31,8 +31,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as media from './recordingMedia.mts';
+import { getDb } from '../db/sqlite.mts';
 import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
-import { workRoot, isWorkDir, epochs, archiveOf, sealAll, stitchArchive } from './recordingEpochs.mts';
+import { workRoot, workDirFor, isWorkDir, epochs, archiveOf, sealAll, stitchArchive } from './recordingEpochs.mts';
 import { stopFollowers, videoInfo } from './recordingWatchCopy.mts';
 import type { Stitched } from './recordingEpochs.mts';
 import * as shareFs from './shareFs.mts'; // #8
@@ -87,6 +88,14 @@ const isFull = (err: unknown): boolean => isDiskFull(err) || FULL.test(String((e
 const finishHeld: Map<number, { at: number; until: number; why: string }> = new Map();
 const SOUND_BYTES_PER_SEC = 80000; // the most a Dolby part's sound takes (640 kbps)
 const FULL_RETRY_MS = 5 * 60 * 1000; // after a remux or copy that ran into the end of the disk
+/** #569: how many times in a row the recordings folder refused a recording's every form; each wait is twice the last. */
+const refusedRounds: Map<number, number> = new Map();
+const REFUSED_WAIT_MAX_MS = 6 * 60 * 60 * 1000;
+function refusedWait(id: number): number {
+    const rounds = refusedRounds.get(id) || 0;
+    refusedRounds.set(id, rounds + 1);
+    return Math.min(MOVE_RETRY_MS * 2 ** rounds, REFUSED_WAIT_MAX_MS);
+}
 const fullWait = (err: unknown): number => ((err as { checked?: boolean }).checked ? 0 : FULL_RETRY_MS);
 /** Files on the share a call that never answered may still write, and whose recording each is (goesOnceSettled): they take room until it has ended. */
 const unsettled: Map<string, number> = new Map();
@@ -128,6 +137,7 @@ async function removeWork(rec: RecordingRow): Promise<void> {
     videoInfo.delete(rec.id);
     lastMoveTry.delete(rec.id);
     finishHeld.delete(rec.id);
+    refusedRounds.delete(rec.id);
     if (!isWorkDir(rec.work_dir)) return;
     try { await fsp.rm(rec.work_dir, { recursive: true, force: true }); } catch (err) {
         console.warn(`[Recordings] Could not delete the work folder of #${rec.id}: ${(err as Error).message}`);
@@ -283,6 +293,19 @@ function noteOn(rec: RecordingRow, note: string): string {
     return said.includes(note) ? said : `${said} ${note}`.trim();
 }
 
+/** The row of a recording whose file is its segments joined (`target`, on the share). */
+function recordTs(rec: RecordingRow, stitched: Stitched, target: string, size: number | null, mixed: string | null, ranges: string | null): void {
+    // #554: parts in different formats: this file is the only whole copy, so it is its own kept original and preparation
+    // never deletes it (recordingMedia.prepareRecording), whatever the MP4 made from it seems to hold.
+    const original: SegmentFields = mixed ? { segment_original: target, segment_keep: `its parts differ in format (${mixed})`,
+        error: noteOn(rec, 'The recording went on in another format, and no file that plays could be made of it. All of it is kept: its parts can be downloaded one by one.') } : {};
+    completed(rec, target, size, { duration_sec: Math.round(stitched.durationSec), segment_state: 'done', segment_parts: ranges, ...original });
+    // #554, #559: one that is its own kept original is not prepared: the MP4 failed three times here, and 4.7.1, after a
+    // rollback, would delete it for one that lacks a part.
+    recordingsDb.setNativeStatus(rec.id, mixed ? 'failed' : 'pending', mixed ? { error: `No MP4 could be made; the original is kept: its parts differ in format (${mixed})` } : undefined);
+    if (mixed) recordingsDb.setNativeVersion(rec.id, media.NATIVE_VERSION);
+}
+
 /**
  * Last resort when the MP4 cannot be made: the segments joined into one .ts, which is what a
  * recording has always been before preparation, and preparation then takes it from there.
@@ -312,20 +335,12 @@ async function deliverTs(rec: RecordingRow, stitched: Stitched): Promise<void> {
     });
     if (!done) return;
     const { target } = done;
-    // #554: parts in different formats: this file is the only whole copy, so it is its own kept original and preparation
-    // never deletes it (recordingMedia.prepareRecording), whatever the MP4 made from it seems to hold.
-    const original: SegmentFields = mixed ? { segment_original: target, segment_keep: `its parts differ in format (${mixed})`,
-        error: noteOn(rec, 'The recording went on in another format, and no file that plays could be made of it. All of it is kept: its parts can be downloaded one by one.') } : {};
     try {
-        completed(rec, target, done.size, { duration_sec: Math.round(stitched.durationSec), segment_state: 'done', segment_parts: ranges, ...original });
+        recordTs(rec, stitched, target, done.size, mixed, ranges);
         owners.committed(target);
     } finally {
         owners.release(target);
     }
-    // #554, #559: one that is its own kept original is not prepared: the MP4 failed three times here, and 4.7.1, after a
-    // rollback, would delete it for one that lacks a part.
-    recordingsDb.setNativeStatus(rec.id, mixed ? 'failed' : 'pending', mixed ? { error: `No MP4 could be made; the original is kept: its parts differ in format (${mixed})` } : undefined);
-    if (mixed) recordingsDb.setNativeVersion(rec.id, media.NATIVE_VERSION);
     await removeWork(rec);
     console.warn(`[Recordings] #${rec.id} is on the share as ${path.basename(target)} (the MP4 could not be made; ${mixed ? 'it is kept as it is' : 'it will be prepared as usual'})`);
 }
@@ -340,6 +355,81 @@ async function exclusive<T>(id: number, work: () => Promise<T>): Promise<T | und
 
 /** Remux the segments to the recording's MP4 and put it on the share (or in appdata while the share is down). */
 const finishOne = (rec: RecordingRow): Promise<void> => exclusive(rec.id, () => finishNow(rec));
+
+const COPY_UNSURE_MAX = 3; // tries that wait for a copy left there to be readable, before another is made
+const unsureTries: Map<number, number> = new Map();
+function unsure(id: number, why: string): false {
+    const n = (unsureTries.get(id) || 0) + 1;
+    unsureTries.set(id, n);
+    if (n <= COPY_UNSURE_MAX) throw new Error(why);
+    return false;
+}
+/**
+ * #569: a copy an earlier attempt put on the share that cannot be removed is the recording's file when it is whole: `use` it.
+ * It is held meanwhile, so nothing removes it, and is no longer journalled once the row points at it. False when there is none
+ * with `ext`, or `whole` says no; rejects when the share cannot tell, up to COPY_UNSURE_MAX times.
+ */
+async function withCopyLeft(rec: RecordingRow, ext: string, whole: (file: string) => Promise<boolean>, use: (file: string) => void): Promise<boolean> {
+    for (const { path: file, identity } of owners.copiesLeft(rec.id)) {
+        if (path.extname(file) !== ext || file.startsWith(rec.work_dir + path.sep)) continue;
+        owners.hold(file);
+        try {
+            // Asked again after the check, which can take long: something else may have put another file at that name meanwhile.
+            const same = async () => {
+                const now = await ioFor(file).identity(file);
+                if (now === null || identity === null) throw new Error('the recordings folder cannot tell which file is there');
+                return now === identity;
+            };
+            let good: boolean;
+            try { good = await same() && await whole(file) && await same(); } catch (err) {
+                if (!owned(rec.id)) throw err;
+                good = unsure(rec.id, (err as Error).message); // whatever could not be read or compared
+            }
+            if (!good) continue; // another's file, or not all of it
+            if (!owned(rec.id)) { await owners.withdrawBounded(file, rec.id, 'copy', ioFor(file)); return true; }
+            use(file);
+            owners.committed(file);
+            unsureTries.delete(rec.id);
+            console.log(`[Recordings] #${rec.id}: ${path.basename(file)}, which an earlier attempt left in the recordings folder, is whole and is used`);
+            return true;
+        } finally { owners.release(file); }
+    }
+    return false;
+}
+/** Is `rec` dealt with for now by a copy an earlier attempt left on the share: used, or waited for? */
+async function finishWithCopyLeft(rec: RecordingRow, stitched: Stitched): Promise<boolean> {
+    if (!owners.copiesLeft(rec.id).some(c => !c.path.startsWith(rec.work_dir + path.sep))) return false;
+    try {
+        let about: AboutMp4 | null = null;
+        const parts = await recordingParts.partsOf(rec.work_dir!);
+        const size = async (file: string) => { const n = await sizeOn(file); if (n === null) throw new Error('its size cannot be read'); return n; };
+        let bytes = 0;
+        // As finishAttempt joins them: the attempt that made it is the one last counted.
+        const joined = Boolean(((rec.segment_attempts || 0) < MAX_FINISH_ATTEMPTS || recordingParts.soundAlone(parts)) && recordingParts.pictures(parts));
+        if (await withCopyLeft(rec, '.mp4', async file => {
+            about = await write(rec.id, async signal => aboutMp4(rec, stitched, file, parts, signal, { joined, alike: false }));
+            if (about.problem) throw new Error(about.problem);
+            bytes = await size(file);
+            return true;
+        }, file => recordMp4(rec, stitched, file, bytes, about!, true))) {
+            if (owned(rec.id)) await afterMp4(recordingsDb.getById(rec.id)!, path.dirname(recordingsDb.getById(rec.id)!.file_path), about!.keep);
+            return true;
+        }
+        const mixed = recordingParts.differ(parts) ? recordingParts.formatsOf(parts) : null;
+        const ranges = mixed ? await partRanges(rec, parts) : '[]';
+        if (await withCopyLeft(rec, '.ts', async file => { bytes = await size(file); return sameBytesAsSegments(file, rec); },
+            file => recordTs(rec, stitched, file, bytes, mixed, ranges))) {
+            if (owned(rec.id)) await removeWork(rec);
+            return true;
+        }
+        return false;
+    } catch (err) {
+        if (!owned(rec.id)) return true;
+        holdFinish(rec.id, `the recordings folder may hold a copy of it (${(err as Error).message})`, refusedWait(rec.id));
+        return true;
+    }
+}
+
 async function finishNow(rec: RecordingRow): Promise<void> {
     await owners.whenSwept(); // 0279
     const unsealed = sealAll(rec.work_dir!, { quiet: true });
@@ -358,6 +448,7 @@ async function finishNow(rec: RecordingRow): Promise<void> {
         console.warn(`[Recordings] #${rec.id} waits: the recordings folder is not responding`);
         return;
     }
+    if (await finishWithCopyLeft(rec, stitched)) return;
     const counted = rec.segment_attempts || 0;
     const before = pieces.tryBegins(rec.work_dir!) && counted > 0 ? counted - 1 : counted;
     if (before >= MAX_FINISH_ATTEMPTS) {
@@ -395,8 +486,31 @@ async function deliverLastResort(rec: RecordingRow, stitched: Stitched): Promise
             console.warn(`[Recordings] #${rec.id}: its MP4 could not be made; its .ts waits for the recordings folder to respond`);
             return;
         }
+        if ((err as ShareError).code !== 'PIECE_UNREADABLE' && allPiecesThere(rec)) {
+            // #569: a plain copy of pieces that are all there failed, so the recordings folder is at fault, as it may have been for the
+            // MP4 before it. All of it is tried again later; meanwhile the recording plays from its pieces.
+            recordingsDb.setSegmentFields(rec.id, { segment_attempts: 0 });
+            return holdFinish(rec.id, `the recordings folder could not take it (${(err as Error).message})`, refusedWait(rec.id));
+        }
+        console.error(`[Recordings] #${rec.id} could not be finished: ${(err as Error).message}`);
         recordingsDb.setSegmentFields(rec.id, { status: 'failed', segment_state: 'failed',
-            error: `The recording could not be finished (${(err as Error).message}); its segments are kept in appdata.` });
+            error: 'The recording could not be finished: some of its pieces cannot be read in appdata. The others are kept there.' });
+    }
+}
+
+/** Every piece the recording's lists name can be read in appdata. */
+function allPiecesThere(rec: RecordingRow): boolean {
+    const files = segmentFiles(rec);
+    return files.length > 0 && files.every(f => { try { fs.accessSync(f, fs.constants.R_OK); return true; } catch (e) { return false; } });
+}
+
+/** #569: up to 4.9.0 a share fault at the wrong moment left a recording failed for good with its pieces whole: it is taken up again. So is
+ * one with a piece that could not be read, once a start. */
+function takeUpFailed(): void {
+    for (const rec of recordingsDb.findWithWorkDir()) {
+        if (rec.segment_state !== 'failed' || !/^The recording could not be finished(?: \(|: some)/.test(rec.error || '') || !allPiecesThere(rec)) continue;
+        recordingsDb.setSegmentFields(rec.id, { status: 'recording', segment_state: 'finishing', segment_attempts: 0, error: null });
+        console.log(`[Recordings] #${rec.id} could not be finished before; its pieces are all there, so it is tried again`);
     }
 }
 
@@ -411,6 +525,57 @@ async function apartFromCaptures(dir: string, workDir: string): Promise<boolean>
         const [there, here] = await Promise.all([shareFs.device(dir), shareFs.local.device(workDir)]);
         return Boolean(there && here && there !== here);
     } catch (e) { return false; }
+}
+
+/** What an MP4 made of a recording's segments is worth: a `problem`, or why its original is kept too (`keep`) and what the row says (`note`). */
+interface AboutMp4 { problem?: string; keep: string | null; note: string | null; ranges: string | null }
+/** `joined`: its pictures have a description for each format; `alike`: its sound was put in one. */
+async function aboutMp4(rec: RecordingRow, stitched: Stitched, file: string, parts: Awaited<ReturnType<typeof recordingParts.partsOf>>, signal: AbortSignal, { joined, alike }: { joined: boolean; alike: boolean }): Promise<AboutMp4> {
+    const check = await media.checkPrepared(stitched.file, file, { signal });
+    if (!check.ok) return { problem: `the MP4 failed its check: ${check.reason}`, keep: null, note: null, ranges: null };
+    // DVR-1 (0227): it plays, but could not be compared with the segments (their length or the
+    // audio could not be read): the segments are its original and are kept, as preparation keeps one.
+    const keep = check.keepOriginal ? check.reason! : null;
+    if (!recordingParts.differ(parts)) return { keep, note: null, ranges: null };
+    // #554: always kept; what is played here only says what to tell
+    const missing = await recordingParts.unplayed(parts, file, signal, { alike });
+    const stops = joined ? recordingParts.browserStops(parts) : null;
+    const said = [...recordingParts.unsent(parts), missing, stops && `in a browser the picture stops at ${stops}${missing ? '' : '; it continues on Apple TV, iPad and iPhone (downloaded, in VLC)'}`].filter(Boolean).join('; ');
+    return {
+        keep: `its parts differ in format (${recordingParts.formatsOf(parts)})${missing ? `: ${missing}` : ''}`,
+        note: said ? `The recording went on in another format: ${said}. The original is kept.` : null,
+        ranges: missing ? await partRanges(rec, parts) : null
+    };
+}
+/** The row of a recording whose MP4 is `target`. */
+function recordMp4(rec: RecordingRow, stitched: Stitched, target: string, size: number | null, { keep, note, ranges }: AboutMp4, onShare: boolean): void {
+    media.verifiedNativeFiles.add(target);
+    // F2 (0243): with an original to keep the row says 'moving' until that original is published,
+    // so a restart mid-copy finds it in findSegmentWork() and finishes the move.
+    completed(rec, target, size, { duration_sec: Math.round(stitched.durationSec), segment_state: onShare && !keep ? 'done' : 'moving', segment_keep: keep!,
+        ...(note ? { error: noteOn(rec, note) } : {}), ...(ranges ? { segment_parts: ranges } : {}) });
+    recordingsDb.setNativeStatus(rec.id, 'ready', keep ? { error: `Original kept: ${keep}` } : undefined);
+    recordingsDb.setNativeVersion(rec.id, media.NATIVE_VERSION);
+}
+/** Its MP4 recorded, what becomes of its segments: beside the MP4, gone, or waiting in appdata with it. */
+async function afterMp4(rec: RecordingRow, dir: string | null, keep: string | null): Promise<void> {
+    if (dir && keep) {
+        // The work folder goes only once its segments are safely beside the MP4; until then the
+        // recording waits like one whose share is down, and the move retries the copy.
+        if (await keepOriginal(recordingsDb.getById(rec.id)!, dir)) {
+            recordingsDb.setSegmentFields(rec.id, { segment_state: 'done' });
+            await removeWork(rec);
+        } else {
+            lastMoveTry.set(rec.id, Date.now());
+        }
+        console.warn(`[Recordings] #${rec.id} is finished: ${rec.file_path}, but its original is kept: ${keep}`);
+    } else if (dir) {
+        await removeWork(rec);
+        console.log(`[Recordings] #${rec.id} is finished: ${rec.file_path}`);
+    } else {
+        lastMoveTry.set(rec.id, Date.now());
+        console.warn(`[Recordings] #${rec.id} is finished but waits in appdata: the recordings folder is not usable`);
+    }
 }
 
 async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: number): Promise<void> {
@@ -458,19 +623,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 if (result.tail.some(line => FULL.test(line))) throw noRoom(`no space left ${dir ? 'in the recordings folder' : 'in appdata'}`);
                 problem = result.tail.slice(-3).join(' | ') || `ffmpeg exited with code ${result.code}`;
             } else {
-                const check = await media.checkPrepared(stitched.file, partial, { signal });
-                if (!check.ok) problem = `the MP4 failed its check: ${check.reason}`;
-                // DVR-1 (0227): it plays, but could not be compared with the segments (their length or the
-                // audio could not be read): the segments are its original and are kept, as preparation keeps one.
-                else if (check.keepOriginal) keep = check.reason;
-                if (!problem && mixed) { // #554: always kept; what is played here only says what to tell
-                    const missing = await recordingParts.unplayed(parts, partial, signal, { alike: Boolean(sound) });
-                    const stops = pictures ? recordingParts.browserStops(parts) : null;
-                    const said = [...recordingParts.unsent(parts), missing, stops && `in a browser the picture stops at ${stops}${missing ? '' : '; it continues on Apple TV, iPad and iPhone (downloaded, in VLC)'}`].filter(Boolean).join('; ');
-                    if (missing) ranges = await partRanges(rec, parts);
-                    if (said) note = `The recording went on in another format: ${said}. The original is kept.`;
-                    keep = `its parts differ in format (${mixed})${missing ? `: ${missing}` : ''}`;
-                }
+                ({ problem = null, keep, note, ranges } = await aboutMp4(rec, stitched, partial, parts, signal, { joined: Boolean(pictures), alike: Boolean(sound) }));
             }
             if (problem || !owned(rec.id)) { await removeMade(partial); return { problem }; }
             // F1: published without replacing a file that appeared at its name meanwhile.
@@ -503,34 +656,12 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     try {
         // Deleted in the moment between the writer's end and this (no call in between): withdrawn, as above.
         if (!owned(rec.id)) { await owners.withdrawBounded(target, rec.id, 'MP4', ioFor(target)); return; }
-        media.verifiedNativeFiles.add(target);
-        // F2 (0243): with an original to keep the row says 'moving' until that original is published,
-        // so a restart mid-copy finds it in findSegmentWork() and finishes the move.
-        completed(rec, target, outcome.size, { duration_sec: Math.round(stitched.durationSec), segment_state: dir && !keep ? 'done' : 'moving', segment_keep: keep!,
-            ...(note ? { error: noteOn(rec, note) } : {}), ...(ranges ? { segment_parts: ranges } : {}) });
+        recordMp4(rec, stitched, target, outcome.size, { keep: keep!, note: note!, ranges: ranges! }, Boolean(dir));
         owners.committed(target);
     } finally {
         owners.release(target); // #287: recorded or withdrawn: takeBack may see it again
     }
-    recordingsDb.setNativeStatus(rec.id, 'ready', keep ? { error: `Original kept: ${keep}` } : undefined);
-    recordingsDb.setNativeVersion(rec.id, media.NATIVE_VERSION);
-    if (dir && keep) {
-        // The work folder goes only once its segments are safely beside the MP4; until then the
-        // recording waits like one whose share is down, and the move retries the copy.
-        if (await keepOriginal(recordingsDb.getById(rec.id)!, dir)) {
-            recordingsDb.setSegmentFields(rec.id, { segment_state: 'done' });
-            await removeWork(rec);
-        } else {
-            lastMoveTry.set(rec.id, Date.now());
-        }
-        console.warn(`[Recordings] #${rec.id} is finished: ${target}, but its original is kept: ${keep}`);
-    } else if (dir) {
-        await removeWork(rec);
-        console.log(`[Recordings] #${rec.id} is finished: ${target}`);
-    } else {
-        lastMoveTry.set(rec.id, Date.now());
-        console.warn(`[Recordings] #${rec.id} is finished but waits in appdata: the recordings folder is not usable`);
-    }
+    await afterMp4(recordingsDb.getById(rec.id)!, dir, keep!);
 }
 
 /**
@@ -551,6 +682,8 @@ async function keepOriginal(rec: RecordingRow, dir: string): Promise<boolean> {
                 return true;
             }
         }
+        // #569: one an earlier try put there and could not remove
+        if (await withCopyLeft(rec, '.ts', file => sameBytesAsSegments(file, rec), file => recordingsDb.setSegmentFields(rec.id, { segment_original: file }))) return owned(rec.id);
         // Room for a second whole copy, asked before it is written: without it every try would fill the share.
         const { dir: roomy, problem } = await shareFolderCheck(rec, piecesSize(rec));
         if (!roomy) throw new Error(problem === 'no-room' || problem === 'low-space' ? 'the recordings folder has too little free space for it' : 'the recordings folder is not usable');
@@ -599,11 +732,18 @@ async function moveNow(rec: RecordingRow): Promise<void> {
         const name = rec.segment_name || `Recording ${rec.id}`;
         const partial = owners.partialFor(path.join(dir, `${name}.mp4`));
         let target;
+        const moved = (to: string) => {
+            media.verifiedNativeFiles.delete(source);
+            media.verifiedNativeFiles.add(to);
+            recordingsDb.setSegmentFields(rec.id, { file_path: to });
+        };
         try {
+            const used = await withCopyLeft(rec, '.mp4', to => shareFs.sameBytes(to, [source]), moved); // #569
+            if (used && !owned(rec.id)) return;
             // 0264: a writer of the recording; a deletion stops it and waits. #289: copied by a helper process
             // of its own (shareFs.copyInto) with the writer's signal: a deletion kills it, and a share that stops
             // making progress rejects with SHARE_UNRESPONSIVE; nothing in this process waits on the share's bytes.
-            target = await write(rec.id, async (signal, made, until) => {
+            if (!used) target = await write(rec.id, async (signal, made, until) => {
                 if (signal.aborted) return null;
                 made(partial);
                 let t: string;
@@ -624,18 +764,18 @@ async function moveNow(rec: RecordingRow): Promise<void> {
                 }
                 return t;
             });
-            if (!target) return;
+            if (target === null) return;
         } catch (err) {
             console.warn(`[Recordings] #${rec.id} could not move to the recordings folder yet: ${(err as Error).message}`);
             return;
         }
-        media.verifiedNativeFiles.delete(source);
-        media.verifiedNativeFiles.add(target);
-        try {
-            recordingsDb.setSegmentFields(rec.id, { file_path: target });
-            owners.committed(target);
-        } finally {
-            owners.release(target);
+        if (target) {
+            try {
+                moved(target);
+                owners.committed(target);
+            } finally {
+                owners.release(target);
+            }
         }
         rec = recordingsDb.getById(rec.id)!;
     }
@@ -687,6 +827,39 @@ const ORPHAN_PASS_MS = 10 * 60 * 1000;
 const ORPHAN_MIN_AGE_MS = 2 * 60 * 1000;
 let lastOrphanPass = 0;
 let orphanErrorLogged = false;
+/**
+ * #570: footage this database knows nothing of (it was recorded after the backup that was restored) is never deleted, nor joined
+ * into a new recording that is given the same number: its folder gets a name nothing here uses, for a person to look at.
+ */
+function setAside(dir: string): void {
+    const kept = path.join(workRoot(), `kept-${path.basename(dir)}-${new Date().toISOString().replace(/[-:]|\..*/g, '')}`);
+    fs.renameSync(dir, kept);
+    console.warn(`[Recordings] ${path.basename(dir)} holds a recording this database does not know (was an older backup restored?): kept as ${kept}`);
+}
+const holdsFootage = (dir: string): boolean => epochs(dir).some(e => fs.readdirSync(e.dir).some(f => /^a\d+\.ts$/.test(f)));
+// #570: folders with another recording's pieces that could not be renamed, by number: no recording gets that number, and it is tried again.
+const KEPT_KEY = 'recordings_kept_folders';
+function keptFolders(): number[] {
+    try { return JSON.parse(getDb().prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(KEPT_KEY)?.value ?? '[]') as number[]; } catch (e) { return []; }
+}
+function writeKept(ids: number[]): void {
+    getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(KEPT_KEY, JSON.stringify(ids));
+}
+/** A recording's new row and its work folder: a number whose folder holds another's pieces, and keeps its name, is passed over. */
+function newRecording(fields: Parameters<typeof recordingsDb.create>[0]): { recording: RecordingRow; workDir: string } {
+    for (;;) {
+        const recording = recordingsDb.create(fields);
+        const workDir = workDirFor(recording.id);
+        try {
+            if (holdsFootage(workDir)) setAside(workDir);
+            return { recording, workDir };
+        } catch (err) {
+            console.error(`[Recordings] ${path.basename(workDir)} holds another recording's pieces and could not be renamed (${(err as Error).message}); the next number is used`);
+            recordingsDb.delete(recording.id);
+            writeKept([...keptFolders(), recording.id]);
+        }
+    }
+}
 async function removeOrphanWork(now = Date.now()): Promise<number> {
     let names: string[] = [];
     try { names = await fsp.readdir(workRoot()); } catch (e) { return 0; }
@@ -700,6 +873,13 @@ async function removeOrphanWork(now = Date.now()): Promise<number> {
             const st = await fsp.stat(dir);
             if (!st.isDirectory() || now - st.mtimeMs < ORPHAN_MIN_AGE_MS) continue;
             if (recordingsDb.getById(Number(m[1]))) continue; // looked at again: a row may have come since
+            // A number never given out here was given out by a newer database than this one.
+            const id = Number(m[1]), kept = keptFolders();
+            if ((id > recordingsDb.lastId() || kept.includes(id)) && holdsFootage(dir)) {
+                setAside(dir);
+                if (kept.includes(id)) writeKept(kept.filter(k => k !== id));
+                continue;
+            }
             await fsp.rm(dir, { recursive: true, force: true });
             removed++;
         } catch (err) {
@@ -719,6 +899,7 @@ async function processQueue(now = Date.now()): Promise<void> {
         await owners.whenSwept(); // 0279: never beside the start-up sweep
         if (!legacyChecked) {
             legacyChecked = true;
+            takeUpFailed();
             try { await recoverLegacyOriginals(); } catch (err) {
                 if ((err as ShareError).code === 'SHARE_UNRESPONSIVE') legacyChecked = false; // #287: checked again (inside this guard) once the share answers
                 console.error('[Recordings] Checking kept originals failed:', (err as Error).message);
@@ -773,7 +954,7 @@ function status() {
     };
 }
 
-export { ioFor, configure, processQueue, removeOrphanWork, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
+export { ioFor, configure, processQueue, removeOrphanWork, newRecording, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
     publishNoReplace as _publishNoReplace, _resetFreeBytes };
 // The work folder and the watch copy, under the names their callers know.
 export {

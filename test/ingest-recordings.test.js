@@ -1024,7 +1024,9 @@ test('1077: moved while a start of an unresolvable channel awaits admission: not
     const held = {};
     replaceExport(coordinator, 'requestForRecording', () => new Promise(resolve => Object.assign(held, { resolve, asked: true })));
     try {
-        const s = due('pos_99', 'gone'); // no such channel: routeFor fails
+        sqlite.getDb().prepare(`INSERT OR REPLACE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+            VALUES (?, ?, 'pos_99', 'live', 'No address', 'Sport', 0, 99, 'noaddress', NULL)`).run(`${A.id}:pos_99`, A.id);
+        const s = due('pos_99', 'noaddress'); // listed without an address: routeFor fails (a channel that is not listed waits: #567)
         const ticking = engine.tick();
         for (let i = 0; i < 200 && !held.asked; i++) await sleep(5);
         assert.ok(held.asked, 'the start is waiting for admission');
