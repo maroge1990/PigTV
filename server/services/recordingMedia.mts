@@ -15,7 +15,7 @@ import { jobs } from './recordingJobs.mts';
 import * as owners from './recordingOwners.mts';
 import * as shareFs from './shareFs.mts';
 import * as stallWatchdog from './stallWatchdog.mts';
-import { STEREO_DOWNMIX } from './ffmpegArgs.mts'; // the live player's 5.1 to stereo mix
+import { stereoMix } from './ffmpegArgs.mts'; // the live player's surround to stereo mix
 import * as recordingSegments from './recordingSegments.mts';
 import type { ChildProcess, ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { FileIo, ShareError } from './shareFs.mts';
@@ -292,7 +292,7 @@ function soundArgs(codecs: Codecs, stereo: boolean, from: string): string[] {
         // #514: browsers have no Dolby decoder and drop the track silently. The same sound again as AAC stereo, after the
         // Dolby one. Never published without shareFs.hideStereo (makeMp4): Apple would play both at once.
         args.push('-map', from, '-c:a:1', 'aac', '-profile:a:1', 'aac_low', '-ar:a:1', '48000', '-ac:a:1', '2', '-b:a:1', '192k',
-            '-filter:a:1', `${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
+            '-filter:a:1', stereoMix(Number(codecs.audioChannels)), '-bsf:a:1', AUDIO_TIMELINE,
             '-disposition:a:0', 'default', '-disposition:a:1', 'default');
     }
     return args;

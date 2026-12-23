@@ -61,13 +61,16 @@ const PROBESIZE = '5000000';
 const ANALYZE_US = { full: '5000000', short: '2000000' };
 
 /**
- * The 5.1 -> stereo downmix: ITU-R BS.775, balanced and transparent (#322: the only mix now); stereo and mono pass. The
- * surrounds are the back pair (BL/BR) in AAC, and the side pair (SL/SR) as ffmpeg reads AC-3, E-AC-3 and DTS: both are
- * named, or a Dolby feed's are lost (#589).
- * Every part of it is 2.4 dB under the rule's own figures: with the surrounds in, a Dolby 5.1 peak is then where it was
- * without them, and every layout is at one level, none nearer to clipping than before. No limiter is needed for that.
+ * The surround -> stereo mix: ITU-R BS.775, balanced and transparent (#322: the only mix now), every surround channel in it
+ * whatever the decoder calls it (#589: AAC's are the back pair, Dolby's and DTS's the side pair). The resampler does it, so
+ * it follows a sound that changes its layout mid-stream: stereo and mono pass untouched, and what adds up to more than
+ * `most` is turned down as a whole to that. `most` is what the layout added up to while its surrounds were partly lost, so
+ * none is nearer to clipping than then: 2.207 for 5.1 and up, 1.707 for 5.0, 1 for 4 channels. No limiter is needed.
  */
-const STEREO_DOWNMIX = 'pan=stereo|FL=0.757*FL+0.535*FC+0.535*BL+0.535*SL+0.378*LFE|FR=0.757*FR+0.535*FC+0.535*BR+0.535*SR+0.378*LFE';
+function stereoMix(channels?: number | null): string {
+    const most = channels === 4 ? 1 : channels === 5 ? 1.707 : 2.207;
+    return `aresample=async=1:ochl=stereo:clev=0.707:slev=0.707:lfe_mix_level=0.707:rematrix_maxval=${most}`; // the LFE's is taken times 0.707 again
+}
 
 // 0144: seconds of a finite source read at full speed before real-time pacing
 // starts. PIGTV_READRATE_BURST=0 goes back to plain -re. Read on every use so
@@ -279,7 +282,7 @@ function buildSourceArgs(job: FfmpegJob): string[] {
             '-c:a', 'aac',
             '-ar', '48000',
             '-b:a', '192k',
-            '-af', `${STEREO_DOWNMIX},aresample=async=1`
+            '-af', stereoMix(audioChannels)
         );
     }
 
@@ -618,4 +621,4 @@ function addSoftwareEncoderArgs(job: FfmpegJob, args: string[], height: number, 
     );
 }
 
-export { ffmpegArgs, buildSourceArgs, addHwAccelInputArgs, addVideoEncoderArgs, paceArgs, readrateBurstSec, SEGMENT_DURATION, DTS_DELTA_THRESHOLD_SEC, HLS_LIST_SIZE, HLS_DELETE_THRESHOLD, ANALYZE_US, STEREO_DOWNMIX };
+export { ffmpegArgs, buildSourceArgs, addHwAccelInputArgs, addVideoEncoderArgs, paceArgs, readrateBurstSec, SEGMENT_DURATION, DTS_DELTA_THRESHOLD_SEC, HLS_LIST_SIZE, HLS_DELETE_THRESHOLD, ANALYZE_US, stereoMix };
