@@ -861,7 +861,8 @@ const Menu = (() => {
             return row;
         });
         menu.addEventListener('keydown', onKey);
-        document.body.appendChild(menu);
+        // over an open pop-up it belongs in it: everything outside a modal is inert
+        ((button.closest && button.closest('dialog[open]')) || document.body).appendChild(menu);
         button.setAttribute('aria-expanded', 'true');
         button.setAttribute('aria-controls', menu.id);
         current = { button, menu, rows, index: 0, under: !!options.under, onClose: options.onClose };

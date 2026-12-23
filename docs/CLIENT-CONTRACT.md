@@ -889,17 +889,16 @@ so it cannot tune. The catalog final's retention/removal is unchanged. Only the 
 never a current raw final or an endDate envelope. Actual airing eligibility is recomputed from start/end at request time:
 C-I's per-minute `live` bit is not authoritative at a boundary. These airing bounds do not establish LIVE sport play.
 
-#### Web Sport section (#323, Web 3): the Apple apps' pages on C-R, C-P, C-Q, C-S, C-T and C-V
+#### Web Sport section: one page, on C-R and C-AC
 
-- The web Sport section reads the same endpoints as the Apple apps: `sports/front` (C-R) for the front page and each
-  sport's page, `sports/pages/league/:l` (C-T, C-Q), `sports/pages/f1` (C-P), `sports/pages/cricket` (C-S) and
-  `sports/pages/events` (C-V), and `sports/pages/preferences` for Hide scores and Score delay. It no longer reads C-O
-  (the web app always runs against its own server, so it needs no fallback). No new endpoint or response shape.
+- The web's Sport is one page: `sports/front` (C-R) for its live and coming games, `/api/recordings` for Catch up,
+  `sports/upcoming` (C-AC) for Upcoming, and `sports/pages/preferences` for Hide scores. It has no sport pages, so it no
+  longer reads `sports/pages/f1`, `nfl`, `cricket`, `events` or `league/:l`; the Apple apps do.
 - Hidden scores: hidden is the OR of the preference's `spoilerFree` and the answer's; an unknown or failed read counts
   as hidden. With scores hidden no score, result, standing, position or result word is put in the page or its
   accessibility tree; a refresh redraws the cached answer hidden as soon as its preference read says hidden, fails or is
   unknown, and shows scores only from a refresh whose own answers both arrived.
-- Recording from Sport uses the record menu (game, team and listing rules through the existing routes); nothing new on
+- Recording from Sport uses the record window (game, team and listing rules through the existing routes); nothing new on
   the server.
 
 #### Apple 60 mobile adaptation (local checks pass; device acceptance pending)

@@ -1,30 +1,13 @@
 /**
- * Watch, Remind me, and the channel and quality pickers.
+ * Watch, a game's recording, and the channel and quality pickers.
  * One part of SportsPage (pages/SportsPage.js), added to its prototype; index.html loads it after that file.
  */
 'use strict';
 
 Object.assign(SportsPage.prototype, {
-    /**
-     * A card pressed (#345): Watch while its channel airs it (checked now, not when drawn); a game not started, or not
-     * listed yet, its record options (its menu: Record when it's listed); a finished game its recording, when PigTV has
-     * one; a next round nothing.
-     */
-    select(id, anchor) {
-        const g = this.game(id);
-        this.lookup++; // a newer press ends a recording lookup still on its way
-        if (!g) return undefined;
-        if (SportView.isNextRound(g)) return undefined;
-        if (SportView.terminal(g)) return this.playRecordingOf(g);
-        const act = SportView.action(g, this.now());
-        if (act === 'watch') return this.watch(id);
-        if (act === 'details') return this.playRecordingOf(g); // its airing is over, the feed has not called it final
-        return this.openMenu(g, anchor);
-    },
 
     /** Play this game's recording in the Recordings player (from its start while it still records, never offering Go to live: the live edge of a finished game shows the result); nothing when there is none. */
     async playRecordingOf(g) {
-        this.closeMenu();
         const token = this.lookup;
         let rows;
         try { rows = await API.recordings.getAll(); } catch (err) { return undefined; }
@@ -38,7 +21,6 @@ Object.assign(SportsPage.prototype, {
     /** Play the game's best channel, found again in the channel list by its identity (never a stored position). */
     async watch(id, channelKey = null) {
         this.lookup++; // #345: a finished card's recording lookup still on its way never opens over a live watch
-        this.closeMenu();
         const g = this.game(id), ev = g && SportView.event(g);
         // a chosen channel is judged on its own airing (#327: a details row), the best channel on the game's action; a
         // result or a next round plays nothing on any channel (Opus review of #327: the same check on both paths)
@@ -62,34 +44,6 @@ Object.assign(SportsPage.prototype, {
             console.warn('Sport: watch failed', err && err.message);
             UI.toast('The game could not be played. Try again.', { kind: 'error' });
         }
-    },
-
-    /** Remind me: play the game on its channel when that channel starts showing it, while Sport stays open. */
-    remind(id) {
-        this.closeMenu();
-        const g = this.game(id), ev = g && SportView.event(g);
-        if (!ev) return;
-        // already started on its channel: Watch now; any time before (a minute away too), wait for it
-        if (ev.start <= this.now()) { this.watch(id); return; }
-        if (this.waiting) clearTimeout(this.waiting.timer);
-        // #323 review: this reminder's own token; Cancel, a newer Remind me or leaving Sport replaces or clears it, and a
-        // timer (or the refresh it waits for) that finds it gone does nothing.
-        const token = { id };
-        const current = () => this.active && this.waiting === token;
-        const fire = async () => {
-            if (!current()) return;
-            await this.refresh();
-            if (!current()) return;
-            const fresh = this.game(id), at = fresh && SportView.event(fresh);
-            if (!at) { this.waiting = null; UI.toast(`${g.title} is no longer on your channels.`); return; }
-            if (at.start > this.now()) { token.timer = setTimeout(fire, Math.max(1000, at.start - this.now())); return; }
-            this.waiting = null;
-            this.watch(id);
-        };
-        token.timer = setTimeout(fire, Math.max(0, ev.start - this.now()));
-        this.waiting = token;
-        UI.toast(`${g.title} plays on ${ev.channel.name} at ${UI.clock(ev.start)}. Keep Sport open.`,
-            { action: { label: 'Cancel', run: () => { if (this.waiting === token) { clearTimeout(token.timer); this.waiting = null; } } } });
     },
 
     /** The channels airing a game now (its own times), for "Watch on…". */
@@ -130,27 +84,59 @@ Object.assign(SportsPage.prototype, {
         if (!root || !root.querySelectorAll) return;
         if (!this._chipSizes && typeof ResizeObserver !== 'undefined') this._chipSizes = new ResizeObserver(list => list.forEach(x => SportsPage.fadeEdges(x.target)));
         for (const el of root.querySelectorAll('.qchips')) { SportsPage.fadeEdges(el); this._chipSizes?.observe(el); }
+    },
+
+    /**
+     * D-65 (iPhone): touch and hold a picker row (`data-hold`) opens its chips in place (another hold closes them); the
+     * click that ends a hold does nothing. A right-click (a long press in most phone browsers) does the same.
+     */
+    holdRows(root) {
+        if (!root || root.dataset?.holdRows) return;
+        if (root.dataset) root.dataset.holdRows = '1';
+        let timer = null, at = null, heldAt = 0;
+        const toggle = (row) => {
+            const k = row.getAttribute('data-hold');
+            this.held = this.held === k ? null : k;
+            heldAt = Date.now();
+            for (const r of root.querySelectorAll('[data-hold]')) {
+                const open = r.getAttribute('data-hold') === this.held, chips = r.querySelector('.qchips');
+                if (chips) { chips.hidden = !open; if (open) SportsPage.fadeEdges(chips); }
+                for (const b of r.querySelectorAll('.qbest')) b.hidden = open; // the open row's chips show its best
+            }
+        };
+        const cancel = () => { clearTimeout(timer); timer = null; };
+        root.addEventListener('pointerdown', (e) => {
+            const row = e.target?.closest?.('[data-hold]');
+            cancel();
+            if (!row || e.target?.closest?.('.qchip')) return;
+            at = { x: e.clientX || 0, y: e.clientY || 0 };
+            timer = setTimeout(() => { timer = null; toggle(row); }, SportsPage.HOLD_MS);
+        });
+        root.addEventListener('pointermove', (e) => { if (timer && at && Math.hypot((e.clientX || 0) - at.x, (e.clientY || 0) - at.y) > 10) cancel(); });
+        root.addEventListener('pointerup', cancel);
+        root.addEventListener('scroll', (e) => { if (e.target?.classList?.contains?.('qchips')) SportsPage.fadeEdges(e.target); }, true);
+        root.addEventListener('pointercancel', cancel);
+        root.addEventListener('contextmenu', (e) => {
+            const row = e.target?.closest?.('[data-hold]');
+            if (!row) return;
+            e.preventDefault();
+            cancel();
+            if (Date.now() - heldAt > SportsPage.HOLD_MS) toggle(row);
+        });
+        root.addEventListener('click', (e) => {
+            if (Date.now() - heldAt < SportsPage.HOLD_MS && e.target?.closest?.('[data-hold]') && !e.target?.closest?.('.qchip')) { e.stopImmediatePropagation?.(); e.preventDefault?.(); }
+        }, true);
     }
 });
 
 Object.assign(SportsPage, {
-    /**
-     * The game's id as a recording carries it (`gameId`): a card's own id; a sport page's game without a card (a fixture,
-     * an F1 session, a cricket match) its `card`, the C-R card id of the same game (#347); null when it has none.
-     */
-    gameIdOf(g) {
-        if (!g) return null;
-        if (!g.synthetic) return g.id || null;
-        return typeof g.card === 'string' && g.card ? g.card : null;
-    },
+    HOLD_MS: 500, // D-65: touch and hold, as iOS's long press
+
 
     // ---------- iOS's windows (#327): the game's details (SportEventDetails) and the record page (RecordPage) ----------
 
     /** A channel's identity in the channel list (never a stored position). */
     channelKey(c) { return `${c.sourceId}:${c.stableId || c.id}`; },
-
-    /** A picker row's name: a single copy's own name, else the name its copies share (quality words aside). */
-    rowName(row) { const copies = row.chips.flatMap(x => x.channels); return copies.length === 1 ? copies[0].name : row.name; },
 
     /** "4K at 50 fps", "1080", "HD (not measured)": a chip's quality for a screen reader. */
     qualityWords(q) { return `${q.label || 'unknown quality'}${q.fps ? ` at ${q.fps} fps` : ''}${q.measured ? '' : ' (not measured)'}`; },

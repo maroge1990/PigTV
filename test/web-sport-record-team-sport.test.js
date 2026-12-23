@@ -56,13 +56,3 @@ test('every game of a competition the catalogue does not have is no choice; of o
     assert.match((await harness({ league: 'NBA G League' })).body(), off);
     assert.doesNotMatch((await harness()).body(), off);
 });
-
-test('the Sport page the league is shown on names its sport when the catalogue does not', async () => {
-    const h = await harness({ catalog: false });
-    h.p.path = 'Rugby league/NRL';
-    h.p.closeWindow();
-    h.p.openRecord('fx:NRL:77');
-    h.pick(2);
-    await h.save();
-    assert.deepEqual(JSON.parse(JSON.stringify(h.calls.find(c => c[0] === 'rule'))), ['rule', { kind: 'team', match: 'Storm', sport: 'Rugby league' }]);
-});

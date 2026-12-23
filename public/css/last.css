@@ -99,7 +99,7 @@
 .status-metric { color: var(--color-text-secondary); font-size: var(--text-sm); }
 .status-metric b { color: var(--color-text-primary); font-weight: 600; }
 
-/* #323: the Sport pages scroll in their page; their own rules are in sport.css (under .sp). */
+/* #323: Sport scrolls in its page (sport-home.css). */
 #page-sports { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 
 /* Settings › Sport (#199): tiles four across, two on a phone; a sport not followed is faded */
@@ -182,11 +182,6 @@ input[aria-invalid] { border-color: var(--color-error); }
   margin: 0;
   font-size: var(--text-xl);
   font-weight: 700;
-}
-
-#page-sports > .page-header {
-  padding-left: 0;
-  padding-right: 0;
 }
 
 @media (max-width: 480px) {

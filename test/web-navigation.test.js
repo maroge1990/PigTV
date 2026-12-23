@@ -262,12 +262,18 @@ test('F4: Enter and Space click a keyboard button; other keys and other targets 
     const app = vm.runInContext('Object.create(App.prototype)', c);
     let clicks = 0, prevented = 0;
     const el = { hasAttribute: (a) => a === 'data-key-activate', click: () => clicks++ };
-    const press = (key, target = el) => app.activateFromKeyboard({ key, target, preventDefault: () => prevented++ });
+    const press = (key, target = el, more = {}) => app.activateFromKeyboard({ key, target, preventDefault: () => prevented++, ...more });
     assert.equal(press('Enter'), true);
     assert.equal(press(' '), true);
     assert.equal(press('a'), false);
     assert.equal(press('Enter', { hasAttribute: () => false, click: () => clicks++ }), false);
     assert.deepEqual([clicks, prevented], [2, 2]);
+    // held down: a button or a row is pressed once, but − and + keep stepping
+    const inside = (...sels) => ({ hasAttribute: () => true, click: () => clicks++, closest: (s) => (sels.some(x => s.includes(x)) ? {} : null) });
+    assert.equal(press('Enter', inside('button'), { repeat: true }), true);
+    assert.deepEqual([clicks, prevented], [2, 3]);
+    assert.equal(press('Enter', inside('button', 'r-step'), { repeat: true }), true);
+    assert.equal(clicks, 3);
 });
 
 // F7: guide data is refreshed only while it is on screen, and only downloaded again when it changed.

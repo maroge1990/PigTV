@@ -191,14 +191,15 @@ const API = {
     // Sport: the pages (C-R, C-P, C-T, C-Q, C-X), what the account follows (C-U), and the admin's checks (C-I)
     sports: {
         front: () => API.request('GET', '/sports/front'),
-        pagePreferences: () => API.request('GET', '/sports/pages/preferences'),
-        /** One sport's or league's page. `key`: nfl, f1, cricket, `events:…`, else a league's own; `period` (C-X): a round, day or month from its strip. */
-        page: (key, { league, period } = {}) => {
-            let url = ['nfl', 'f1', 'cricket'].includes(key) ? `/sports/pages/${key}`
-                : key.startsWith('events:') ? `/sports/pages/events?league=${encodeURIComponent(league)}` : `/sports/pages/league/${encodeURIComponent(league)}`;
-            if (period) url += `${url.includes('?') ? '&' : '?'}period=${encodeURIComponent(period)}`;
-            return API.request('GET', url);
+        /** The games to come to the end of each season, a page at a time (C-AC). */
+        upcoming: ({ scope, league, team, limit, cursor } = {}) => {
+            const params = [`scope=${encodeURIComponent(scope)}`, `limit=${limit}`];
+            if (league) params.push(`league=${encodeURIComponent(league)}`);
+            if (team) params.push(`team=${encodeURIComponent(team)}`);
+            if (cursor) params.push(`cursor=${encodeURIComponent(cursor)}`);
+            return API.request('GET', `/sports/upcoming?${params.join('&')}`);
         },
+        pagePreferences: () => API.request('GET', '/sports/pages/preferences'),
         catalog: () => API.request('GET', '/sports/catalog'),
         follows: () => API.request('GET', '/sports/follows'),
         setFollows: (follows) => API.request('PUT', '/sports/follows', follows),
