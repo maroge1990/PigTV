@@ -1,5 +1,5 @@
 /**
- * R4 (Plan B1): a recording's end follows the guide. A schedule's `program_end` was fixed when
+ * R4 (Plan B1): a recording's end follows the guide (its start, for one booked by hand: recordingGuideStart.mts). A schedule's `program_end` was fixed when
  * it was made; sport overruns (extra time, rain, a red flag) then cut the end off. After each EPG
  * sync (and at start-up) every schedule that is scheduled, waiting or recording is matched to the
  * programme the guide now has in its slot, and its end moves to that programme's end:
@@ -26,7 +26,7 @@
  * which stays the floor. Unlinked, or with no fresh answer: exactly as before.
  */
 import { getDb } from '../db/sqlite.mts';
-import * as epgMapping from './epgMapping.mts';
+import { followStart, normTitle, tvgIdFor, SAME_START_MS } from './recordingGuideStart.mts';
 import * as overrun from './sportOverrun.mts';
 import { floorOf, stopOf, recordingWindow } from './recordingWindow.mts';
 import * as sportsClassify from './sportsClassify.mts';
@@ -43,20 +43,12 @@ export type Game = SourceGame;
 /** What the recorder reads of the score store. */
 export type ScoreStore = Pick<ReadStore, 'catalog' | 'latest' | 'game'>;
 interface Programme { title: string; start_time: number; end_time: number }
-export interface GuideMove { id: number; from: number; to: number; guideEnd: number }
+export interface GuideMove { id: number; from: number; to: number; guideEnd: number | null; start?: number }
 /** How a listed schedule ends (C-M, #217). */
 export interface EndView { endsWith: 'event' | 'guide'; stopsAt: number; overrun?: boolean }
-interface ItemRow { item_id: string; stable_id: string | null; tvg_id: string | null; data: string | null }
 
 const MATCH_WINDOW_MS = 30 * 60 * 1000;
-const SAME_START_MS = 2 * 60 * 1000;
 const MAX_EXTENSION_MS = 3 * 60 * 60 * 1000;
-
-function normTitle(t: unknown): string {
-    return String(t || '').toLowerCase()
-        .replace(/\(\s*live\s*\)|\blive\s*[:\-|]\s*|\s*[:\-|]\s*live\b/g, ' ')
-        .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-}
 
 /**
  * Pure: where `schedule` should end given the programmes on its channel around its start, or
@@ -74,47 +66,29 @@ function guideEndFor(schedule: ScheduledRow, programmes: Programme[]) {
     return end === schedule.program_end ? null : { end, original, guideEnd: match.end_time, title: match.title };
 }
 
-/**
- * The tvg-id a schedule's channel reads its guide from (an admin's mapping first). DVR-2 (0228): a
- * schedule with a channel identity reads only that channel; when it has gone from the playlist
- * there is no guide to follow (its old position may be another channel's now). The position is
- * for schedules that never had an identity.
- */
-function tvgIdFor(db: Db, schedule: ScheduledRow): string | null {
-    if (schedule.channel_stable_id) {
-        const listed = db.prepare<[number, string], ItemRow>(`
-            SELECT item_id, stable_id, tvg_id, data FROM playlist_items
-            WHERE source_id = ? AND type = 'live' AND stable_id = ?
-            ORDER BY CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END, sort_order ASC
-        `).all(schedule.source_id, schedule.channel_stable_id).map(r => epgMapping.rowTvgId(schedule.source_id, r));
-        // #480: listed under several guide ids: the one it was made on, while it is still listed
-        return listed.includes(schedule.guide_id) ? schedule.guide_id : listed[0] || null;
-    }
-    const row = db.prepare<[number, string], ItemRow>(`
-            SELECT item_id, stable_id, tvg_id, data FROM playlist_items
-            WHERE source_id = ? AND type = 'live' AND item_id = ? LIMIT 1
-        `).get(schedule.source_id, schedule.channel_item_id);
-    if (!row) return null;
-    return epgMapping.rowTvgId(schedule.source_id, row);
-}
-
-/** Apply guideEndFor to every pending/running schedule. Returns [{ id, from, to, guideEnd }]. */
+/** Apply followStart, then guideEndFor, to every pending/running schedule. Returns [{ id, from, to, guideEnd }] (the end), with `start` when that moved. */
 function apply({ now = Date.now(), db = getDb() }: { now?: number; db?: Db } = {}): GuideMove[] {
     const schedules = db.prepare<[], ScheduledRow>("SELECT * FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting', 'recording')")
         .all().filter(s => recordingWindow(s).stopsAt > now);
     const changes: GuideMove[] = [];
     const update = db.prepare(`UPDATE scheduled_recordings SET program_end = ?, program_end_original = COALESCE(program_end_original, ?) WHERE id = ?`);
-    for (const s of schedules) {
-        const tvg = tvgIdFor(db, s);
+    for (const booked of schedules) {
+        const tvg = tvgIdFor(db, booked);
         if (!tvg) continue;
+        let s = booked;
+        try { s = followStart(db, booked, tvg, now); } catch (e) { console.warn(`[Recordings] Schedule #${booked.id}: following its programme failed (${(e as Error).message})`); }
+        const moved = s.program_start !== booked.program_start ? { start: s.program_start } : {};
         const programmes = db.prepare<[string, number, number], Programme>(`
             SELECT title, start_time, end_time FROM epg_live
             WHERE channel_id = ? AND start_time BETWEEN ? AND ?
         `).all(tvg, s.program_start - MATCH_WINDOW_MS, s.program_start + MATCH_WINDOW_MS);
         const next = guideEndFor(s, programmes);
-        if (!next) continue;
+        if (!next) {
+            if (moved.start) changes.push({ id: s.id, from: booked.program_end, to: s.program_end, guideEnd: null, ...moved });
+            continue;
+        }
         update.run(next.end, next.original, s.id);
-        changes.push({ id: s.id, from: s.program_end, to: next.end, guideEnd: next.guideEnd });
+        changes.push({ id: s.id, from: booked.program_end, to: next.end, guideEnd: next.guideEnd, ...moved });
         console.log(`[Recordings] Schedule #${s.id} "${s.title}": the guide moved its end ${new Date(s.program_end).toISOString()} -> ${new Date(next.end).toISOString()}`);
     }
     return changes;

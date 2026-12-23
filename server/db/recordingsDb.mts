@@ -349,6 +349,11 @@ function initSchema() {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN clash_winner INTEGER');
     } catch (e) { /* already present */ }
 
+    // D-97: what the guide listed around a booking's programme when it last had it at its time (recordingGuideStart). Its own
+    // table: a schedule's row is given out whole. Older builds ignore it.
+    db.exec(`CREATE TABLE IF NOT EXISTS schedule_airing (schedule_id INTEGER PRIMARY KEY, note TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS schedule_airing_gone AFTER DELETE ON scheduled_recordings BEGIN DELETE FROM schedule_airing WHERE schedule_id = OLD.id; END;`);
+
     // #217: the fixture game a schedule records (the score collector's id: a team rule's game, or a client's `gameId`),
     // and where it stops instead of program_end + post-buffer while that game runs past it (recordingGuideEnd.eventStop);
     // both NULL for every schedule before 0434 and every non-sport one.
