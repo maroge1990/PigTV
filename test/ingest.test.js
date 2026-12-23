@@ -114,24 +114,34 @@ test('a dropped connection is reconnected and the subscribers carry on', async (
     sub.leave();
 });
 
-test('#588: the waits before a reconnect start again once the feed has been steady; one that drops again at once waits longer', async () => {
-    Object.assign(T, { backoffMs: [20, 400, 800], steadyMs: 1000, reconnectMs: 5000, placeholderCheck: false });
+test('#588: the waits before a reconnect start again once a feed has brought data for a good while; one that keeps dropping waits longer each time', async () => {
+    Object.assign(T, { backoffMs: [20, 400, 800], reconnectMs: 5000, placeholderCheck: false });
     const sub = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
     collect(sub);
-    const feed = sub.ingest, gaps = [];
+    const feed = sub.ingest, gaps = [], real = Date.now;
     sub.on('reconnected', (i) => gaps.push(i.gapSec * 1000));
-    const drop = async (liveForMs) => {
-        feed.reconnectedAt = Date.now() - liveForMs;
+    let ahead = 0;
+    Date.now = () => real() + ahead;
+    // `seconds` pass with a packet every `every` seconds, then the connection is lost.
+    const playsFor = async (seconds, every = 1) => {
+        for (let t = every; t <= seconds; t += every) { ahead += every * 1000; feed.onData(nextPackets(1)); }
+        ahead += (seconds % every) * 1000;
         const n = gaps.length;
         feed.dropRequest();
         feed.onUpstreamGone('a test');
         await until(() => gaps.length > n, 'reconnected');
     };
-    await drop(5000); await drop(5000); await drop(5000);
-    assert.ok(gaps.every(g => g < 350), `steady in between: the first wait each time (${gaps})`);
-    await drop(0);
-    assert.ok(gaps[3] >= 390, `dropped again at once: the second wait (${gaps[3]})`);
-    assert.equal(ingest.list()[0].reconnects, 4, 'the count on Status is of its whole life');
+    try {
+        for (let i = 0; i < 3; i++) await playsFor(310);
+        assert.ok(gaps.every(g => g < 350), `steady in between: the first wait each time (${gaps})`);
+        await playsFor(31); await playsFor(31);
+        assert.ok(gaps[3] >= 390 && gaps[4] >= 790, `dropped every 31 s: longer each time (${gaps})`);
+        await playsFor(400, 20);
+        assert.ok(gaps[5] >= 790, `mostly silent: not steady (${gaps})`);
+        await playsFor(310);
+        assert.ok(gaps[6] < 350, `steady again (${gaps})`);
+        assert.equal(ingest.list()[0].reconnects, 7, 'the count on Status is of its whole life');
+    } finally { Date.now = real; }
     sub.leave();
 });
 
