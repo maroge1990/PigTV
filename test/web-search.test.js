@@ -248,6 +248,42 @@ test('the menus: Watch only while it is on, the recording\'s own, and a channel\
     assert.deepEqual(b.calls.at(-1), ['favourite', 1, '11']);
 });
 
+test('a recording deleted here stays gone once its Undo is over, also from an answer still on its way', async () => {
+    const b = shown({}, JSON.parse(JSON.stringify(ANSWER)));
+    const asked = b.page.run('who');
+    b.page.forgetRecording('7');
+    b.page.render();
+    assert.ok(!b.rows().includes('recording:7'));
+    b.answers[0].resolve(JSON.parse(JSON.stringify(ANSWER)));
+    await asked;
+    assert.ok(!b.rows().includes('recording:7'), 'asked before it was deleted');
+    assert.ok(b.rows().includes('recording:8'));
+    // one waiting for its Undo is hidden as the Recordings page hides it
+    b.app.pages.recordings.visible = (list) => list.filter((r) => r.id !== 8);
+    b.page.render();
+    assert.ok(!b.rows().includes('recording:8'));
+});
+
+test('a row whose menu is empty has no ⋯; a finished game still in its slot has its airing\'s', () => {
+    const b = shown({ card: { ...CARD, status: 'finished' } });
+    b.app.pages.sports.gameMenu = () => [];
+    b.app.pages.recordings.menuItems = () => [];
+    b.page.render();
+    const more = b.results.querySelectorAll('.gcard-more').map((x) => x.getAttribute('data-more'));
+    assert.ok(!more.some((id) => id.startsWith('recording')));
+    assert.ok(more.includes('game:NBA:9'));
+    assert.deepEqual([...b.page.menuItems('game:NBA:9')].map((x) => x.label), ['Programme details']);
+});
+
+test('leaving the page ends a recording lookup still on its way; a shoot-out is never named here', () => {
+    const b = shown({ card: { ...CARD, sport: 'Football', league: 'EPL', progress: { period: 5 } } });
+    assert.match(b.html('game:NBA:9'), />Live</);
+    assert.doesNotMatch(b.html('game:NBA:9'), /Penalties/);
+    const before = b.app.pages.sports.lookup;
+    b.page.hide();
+    assert.equal(b.app.pages.sports.lookup, before + 1);
+});
+
 test('what is followed changed (a team\'s pop-up, its Undo): the ★ follows without another search', () => {
     const b = shown({}, JSON.parse(JSON.stringify(ANSWER)));
     b.page.followsRead({ sports: [{ sport: 'Basketball', leagues: ['NBA'], teams: ['whoville wolves'] }, { sport: 'Football', leagues: ['EPL'], teams: ['Who Hawks'] }] });
