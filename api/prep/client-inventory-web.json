@@ -513,7 +513,7 @@
         "literal"
       ],
       "sites": [
-        "public/js/pages/SportView.js:52"
+        "public/js/pages/SportView.js:47"
       ]
     },
     {
@@ -1336,7 +1336,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:564"
+        "public/js/app.js:565"
       ]
     }
   ]

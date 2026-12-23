@@ -507,11 +507,12 @@ test('#276 one rose button (btn-primary) per screen; a per-row action is never r
     // Scripts that draw buttons: at most this many btn-primary in the file, and why (each is its own screen or exclusive with the others).
     const SCRIPT_PRIMARIES = {
         'pages/RecordingsPage.js': [0, 'the empty page\'s and the load error\'s button is a state block\'s primary: true'],
-        'pages/SportsPage.js': [1, 'the record dialog\'s Record this game or Save recording (a screen of its own); the empty page\'s button is a state block\'s primary: true'],
+        'pages/SportsPage.js': [2, 'the record pop-up\'s Record game, or its Save changes (one or the other); the empty page\'s button is a state block\'s primary: true'],
         'pages/SportView.js': [0, 'the Sport pages\' rose button is the hero\'s Watch or Remind me (.pill.primary)'],
         'pages/ProvidersSettings.js': [1, 'Add provider on the one new card; a saved card\'s Save is secondary'],
         'pages/SportSettings.js': [1, 'Follow this sport'],
-        'components/EpgGuide.js': [2, 'the first action of a programme\'s window; Watch in a channel\'s'],
+        'components/EpgGuide.js': [1, 'Watch now or Record in a programme\'s pop-up'],
+        'components/PopUp.js': [1, 'a pop-up\'s one main action'],
         'components/SourceManager.js': [0, 'Show on a new group is a per-row action'],
         'components/ChannelList.js': [0, ''], 'pages/Settings.js': [0, ''], ...Object.fromEntries(SETTINGS_FILES.map((f) => [f, [0, '']])), 'pages/StatusPage.js': [0, ''], 'pages/BackupLinksSettings.js': [0, ''], 'ui.js': [1, 'a state block\'s action may ask for primary: true']
     };

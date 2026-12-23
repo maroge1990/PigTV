@@ -14,11 +14,6 @@ const SportView = (() => {
     const e = (v) => UI.escape(v);
     const ONGOING = ['live', 'break', 'suspended'];
     const TERMINAL = ['finished', 'cancelled', 'postponed'];
-    const ICON = {
-        rec: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none"/></svg>',
-        chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
-        back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>'
-    };
 
     // ---------- the hidden-scores decision (#192, #278) ----------
 
@@ -147,14 +142,6 @@ const SportView = (() => {
 
     const sameDay = (a, b) => UI.date(a) === UI.date(b);
     const weekday = (ms) => UI.date(ms).split(' ')[0];
-    /** "Saturday 14 November": the page header's date. */
-    function headerDate(now) {
-        try {
-            const parts = Object.fromEntries(new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
-                .formatToParts(new Date(now)).filter(p => p.type !== 'literal').map(p => [p.type, p.value]));
-            return `${parts.weekday} ${parts.day} ${parts.month}`;
-        } catch { return UI.date(now); }
-    }
     /** "On air · starts 3:10 pm". */
     const onAirLine = (g) => `On air · starts ${lowClock(g.start)}`;
 
@@ -256,8 +243,8 @@ const SportView = (() => {
     function lowClock(ms) { return String(UI.clock(ms)).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`); }
 
     return {
-        e, ICON, hidden, family, terminal, isOnAir, showsLive, isNextRound, twoSided, logo, statusWord, capitalized, scores, splitScore,
-        sameDay, weekday, headerDate, cardClock, event, action, followedSides, followedSide, label, sportOf, game, badge, leagueBadge, star,
+        e, hidden, family, terminal, isOnAir, showsLive, isNextRound, twoSided, logo, statusWord, capitalized, scores, splitScore,
+        sameDay, weekday, cardClock, event, action, followedSides, followedSide, label, sportOf, game, badge, leagueBadge, star,
         lowClock, fastRefresh
     };
 })();

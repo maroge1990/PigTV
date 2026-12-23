@@ -30,22 +30,6 @@ Object.assign(SportsPage.prototype, {
         }
     },
 
-    /** The followed team "Record every <team> game" is for: the follow the game is for, else its followed side. */
-    teamFor(g) {
-        if (!g || !this.front || !Array.isArray(g.competitors) || g.competitors.length !== 2) return null;
-        // #323 review: only the game's own sport's follows (an NFL "Giants" is not the AFL's GWS Giants), and the rule's
-        // sport is the game's
-        const sport = SportView.sportOf(g.league, null, this.front);
-        const follows = (this.front.follows || []).filter(f => (f.sport || SportView.sportOf(f.league, null, this.front)) === sport);
-        const same = (a, b) => { const x = String(a || '').toLowerCase(), y = String(b || '').toLowerCase(); return x === y || x.endsWith(` ${y}`) || y.endsWith(` ${x}`); };
-        const own = follows.find(f => f.gameId === g.id && g.competitors.some(c => same(c.name, f.name)));
-        // the server's followedSides are its own match within the game's sport; a name decides only within it
-        const side = own ? null : SportView.followedSide(g, follows.map(f => f.name));
-        const f = own || (side != null ? follows.find(x => same(x.name, g.competitors[side].name)) : null);
-        if (!f) return null;
-        return { name: f.name, sport };
-    },
-
     // ---------- what the menu's items do ----------
 
     /** #234: record a game once the TV Guide lists it (C-M `game`), or stop waiting for it. */
@@ -64,21 +48,7 @@ Object.assign(SportsPage.prototype, {
     airing(g, c) {
         const ev = SportView.event(g);
         return { start: Number.isFinite(c.start) ? c.start : ev.start, end: Number.isFinite(c.end) ? c.end : ev.end };
-    },
-
-    /**
-     * A league's catalogue sport, whether or not anyone follows it (Codex #327): the catalogue
-     * (/api/sports/catalog), else the front page's `sports[]`.
-     */
-    sportOfLeague(league) {
-        if (!league) return null;
-        const own = this.leagueSports && Object.hasOwn(this.leagueSports, league) ? this.leagueSports[league] : null;
-        if (own) return own;
-        return ((this.front && this.front.sports) || []).find(s => s.league === league)?.sport || null;
-    },
-
-    /** A team choice's sport: the follow's, else its league's; null when it cannot be told (the choice is then off). */
-    teamSport(w, g) { return w.sport || this.sportOfLeague(g.league); }
+    }
 });
 
 Object.assign(SportsPage, {
@@ -108,24 +78,6 @@ Object.assign(SportsPage, {
         if (r.channel_stable_id) return !!c.stableId && String(c.stableId) === String(r.channel_stable_id);
         return String(c.id) === String(r.channel_item_id);
     },
-
-    /** "Today", "Tomorrow", "Yesterday", else "Saturday 21 November" (DetailText.day). */
-    day(ms, now) {
-        const at = new Date(ms).toDateString(), d = (n) => { const x = new Date(now); x.setDate(x.getDate() + n); return x.toDateString(); };
-        if (at === d(0)) return 'Today';
-        if (at === d(1)) return 'Tomorrow';
-        if (at === d(-1)) return 'Yesterday';
-        return SportView.headerDate(ms);
-    },
-
-    /** "12 min", "1 h 5 min", "2 h", rounded up (SportRows.span). */
-    span(ms) {
-        const minutes = Math.max(1, Math.ceil(ms / 60000));
-        if (minutes < 60) return `${minutes} min`;
-        return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`;
-    },
-
-    range(a) { return `${UI.clock(a.start)} – ${UI.clock(a.end)}`; },
 
     /** The status word of a schedule's status (ScheduledRecording.statusWord). */
     statusWord(status) { return status === 'recording' ? 'Recording now' : status === 'waiting' ? 'Waiting to record' : 'Recording scheduled'; },

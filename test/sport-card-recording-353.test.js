@@ -33,8 +33,8 @@ async function harness(f, rows = []) {
     const save = async () => { b.document.body.querySelector('dialog [data-act="r-save"]').click(); await new Promise(setImmediate); await new Promise(setImmediate); };
     const choose = (id, v) => stepTo(b, p, id, v);
     const body = () => b.document.body.querySelector('dialog .ui-dialog-body')?.innerHTML || '';
-    // #358: the record window's Channel page (opened, read, then Back)
-    const channels = () => { pressIn(b, { 'data-act': 'r-screen', 'data-to': 'channel' }); const html = body(); pressIn(b, { 'data-act': 'r-screen', 'data-to': 'main' }); return html; };
+    // #358: the record window's Quality page (opened, read, then Back)
+    const channels = () => { pressIn(b, { 'data-act': 'r-screen', 'data-to': 'quality' }); const html = body(); pressIn(b, { 'data-act': 'r-screen', 'data-to': 'main' }); return html; };
     return { b, p, calls, el, save, choose, body, channels };
 }
 
@@ -77,7 +77,7 @@ test('#353: the annotated card through the web: Record, not Change recording; th
     // the record page on A, Finish late 30: a new schedule of A, never a PUT (or DELETE) of the unrelated programme
     h.p.openRecord('nxt', { pick: true });
     assert.match(h.channels(), /aria-checked="true" data-act="r-on" data-index="0"/, 'A chosen');
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-post', '30');
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'PUT' || c[0] === 'DELETE').length, 0);
     const made = h.calls.filter(c => c[0] === 'schedule').map(c => c[1]);
@@ -128,18 +128,17 @@ test('#353: the record page offers the Test\'s day two on the same channel, and 
     assert.deepEqual([made[0].channelItemId, made[0].programStart, made[0].programEnd, made[0].gameId], ['pos_7', NOW + 25 * H, NOW + 32 * H, card.id]);
 });
 
-test('#353: on the record page a channel row on two airings shows each chip\'s day and time, so the two days differ', async () => {
+test('#353: on the record page two airings of one channel are two rows, each with its day and time', async () => {
     const f = answer();
     const card = testMatchCard(NOW);
     f.games.push({ ...card, sport: 'Cricket' });
     const h = await harness(f);
     h.p.openRecord(card.id, { pick: true });
     const notes = [...h.channels().matchAll(
-/class="qb[^"]*qchip[^"]*"[^>]*data-act="r-on"[^>]*>[\s\S]*?<small class="pig-amount">([^<]+)<\/small>/g)].map(m => m[1]);
-    const UI = h.b.context.window.UI, at = (ms) => `${UI.date(ms).split(' ')[0]} ${UI.clock(ms)}`;
-    assert.deepEqual(notes, [at(NOW + H), at(NOW + 25 * H)].map(t => h.b.context.window.SportView.e(t)));
-    assert.notEqual(notes[0], notes[1]);
-    assert.match(notes[1], /^\S+ \S/, 'a weekday, then the time');
+/data-act="r-on"[^>]*>[\s\S]*?<span class="popup-sub pig-amount">([^<]+)<\/span>/g)].map(m => m[1]);
+    const UI = h.b.context.window.UI;
+    assert.deepEqual(notes, h.p.window.st.airings.map(a => h.b.context.window.SportView.e(`${a.c.name} · ${UI.dateRange(a.start, a.end)}`)));
+    assert.equal(new Set(notes).size, 2);
 });
 
 // Codex round 1 (medium): Change recording of a day-two schedule binds to day two, not the first airing on its channel.
@@ -156,7 +155,7 @@ test('#353 r1: Change recording of a Test\'s day two on day one\'s channel shows
     h.p.openRecord(card.id);
     await new Promise(setImmediate); await new Promise(setImmediate);
     assert.equal(h.p.window.st.index, 1, 'day two');
-    assert.match(h.body(), /class="rmeta pig-amount">Tomorrow · /, 'day two\'s date');
+    assert.ok(h.b.document.body.querySelector('.popup-meta').innerHTML.includes(h.b.context.window.UI.dateTime(row.program_start)), 'day two\'s date');
     h.b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
     assert.equal(h.p.cancels.has(5), true, 'Cancel recording is of schedule 5');
 });
