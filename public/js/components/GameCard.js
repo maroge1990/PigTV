@@ -1,5 +1,5 @@
 /**
- * The picture card of a game, an event or a programme (Recordings; Sport next): the two sides with their badges over
+ * The picture card of a game, an event or a programme (Sport, Recordings): the two sides with their badges over
  * their own colours, or a picture and a title; the competition or channel at the top left, a word at the top right,
  * the sport's line drawing behind, and how far it was watched along the foot. The same card as the Apple app's.
  *
@@ -107,35 +107,42 @@ const GameCard = (() => {
         } catch { /* cannot be read: as it is */ }
     }
 
-    /** The two sides under each other, or the picture with the title and a line under it. */
-    function body({ teams, followed = [], league, title, sub, image }) {
+    /** What is set to record it: a ring; recording now: the ring filled. The card's label says it in words. */
+    const MARK = { set: '<span class="rec-ring" aria-hidden="true"></span>', recording: '<span class="rec-ring is-on" aria-hidden="true"></span>' };
+
+    /** A side's score at the right of its row, its small part (overs, goals and behinds) before it; a cricket innings is set smaller, so the name keeps its room. */
+    const scoreHtml = (s) => (!s ? '' : `<span class="gcard-score${s.main.length > 3 ? ' is-long' : ''} pig-amount">${s.detail ? `<small>${UI.escape(s.detail)}</small>` : ''}<b>${UI.escape(s.main)}</b></span>`);
+
+    /** The two sides under each other, each with its score when there is one, or the picture with the title and a line under it. */
+    function body({ teams, followed = [], league, title, sub, subStar, image, scores }) {
         const e = UI.escape;
         if (Array.isArray(teams) && teams.length === 2) {
             return `<span class="gcard-sides">${teams.map((t, i) => `<span class="gcard-side">${SportView.badge(t.name, t.logo, 54, league)}`
-                + `<span class="gcard-name">${e(t.name)}${followed.includes(i) ? STAR : ''}</span></span>`).join('')}</span>`;
+                + `<span class="gcard-name">${e(t.name)}${followed.includes(i) ? STAR : ''}</span>${scores ? scoreHtml(scores[i]) : ''}</span>`).join('')}</span>`;
         }
         return `<span class="gcard-event">${image ? `<img class="gcard-image" src="${e(image)}" alt="" loading="lazy" draggable="false" data-hide-broken>` : ''}`
-            + `<span class="gcard-words"><span class="gcard-name">${e(title)}</span>${sub ? `<span class="gcard-sub">${e(sub)}</span>` : ''}</span></span>`;
+            + `<span class="gcard-words"><span class="gcard-name">${e(title)}</span>${sub ? `<span class="gcard-sub">${e(sub)}${subStar ? STAR : ''}</span>` : ''}</span></span>`;
     }
 
     /**
      * A card. `key` names it (data-id); `action` is its button's data-action; `label` what a screen reader calls it.
-     * `corner`: { text, tone } at the top right, tone 'live' (red dot), 'recording' (rose dot) or 'warn' (amber). `percent`: how far watched
+     * `corner`: { text, tone, lead, mark } at the top right, tone 'live' (red dot), 'recording' (rose dot) or 'warn' (amber),
+     * `lead` a quieter word before it, `mark` 'set' or 'recording'. `scores`: [{ main, detail }, …], one a side. `percent`: how far watched
      * (null: no bar). `more`: the ⋯ button's name. `picked`: true or false while choosing several, else undefined.
      */
     function html(card) {
         const e = UI.escape, { key, action = 'open', label, corner, percent = null, more, picked } = card;
         const warn = corner && corner.tone === 'warn';
         const word = !corner || !corner.text ? '' : `<span class="gcard-corner${corner.tone ? ` is-${corner.tone}` : ''} pig-amount">`
-            + `${DOT[corner.tone] || ''}${e(corner.text)}</span>`;
+            + `${MARK[corner.mark] || ''}${DOT[corner.tone] || ''}${corner.lead ? `<span class="gcard-lead">${e(corner.lead)}</span>` : ''}${e(corner.text)}</span>`;
         const pressed = picked === undefined ? '' : ` aria-pressed="${picked}"`;
         return `<article class="gcard${warn ? ' is-warn' : ''}${picked ? ' is-picked' : ''}"${warn ? '' : ` style="background:${background(card)}"`}>`
             + (warn ? '' : art(card.sport))
-            + `<button type="button" class="gcard-hit" data-action="${e(action)}" data-id="${e(key)}" aria-label="${e(label)}"${pressed}></button>`
+            + `<button type="button" class="gcard-hit" data-action="${e(action)}" data-id="${e(key)}" data-key="${e(`${action}:${key}`)}" aria-label="${e(label)}"${pressed}></button>`
             + `<span class="gcard-top"><span class="gcard-from">${e(card.from || '')}</span>${word}</span>${body(card)}`
             + (percent === null ? '' : `<span class="gcard-bar" aria-hidden="true"><span style="width:${percent}%"></span></span>`)
             + (picked ? '<span class="gcard-tick" aria-hidden="true">✓</span>' : '')
-            + (more ? `<button type="button" class="gcard-more" data-action="more" data-id="${e(key)}" aria-haspopup="menu" aria-expanded="false" aria-label="${e(more)}">⋯</button>` : '')
+            + (more ? `<button type="button" class="gcard-more" data-action="more" data-id="${e(key)}" data-key="${e(`more:${key}`)}" aria-haspopup="menu" aria-expanded="false" aria-label="${e(more)}">⋯</button>` : '')
             + '</article>';
     }
 

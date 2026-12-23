@@ -38,59 +38,6 @@
     },
     {
       "method": "GET",
-      "path": "/api/sports/pages/nfl",
-      "query": [
-        "period"
-      ],
-      "sites": [
-        "public/js/api.js:121"
-      ],
-      "why": "URL built in a variable (API.sports.page)"
-    },
-    {
-      "method": "GET",
-      "path": "/api/sports/pages/cricket",
-      "sites": [
-        "public/js/api.js:121"
-      ],
-      "why": "URL built in a variable (API.sports.page)"
-    },
-    {
-      "method": "GET",
-      "path": "/api/sports/pages/f1",
-      "query": [
-        "period"
-      ],
-      "sites": [
-        "public/js/api.js:121"
-      ],
-      "why": "URL built in a variable (API.sports.page)"
-    },
-    {
-      "method": "GET",
-      "path": "/api/sports/pages/league/{league}",
-      "query": [
-        "period"
-      ],
-      "sites": [
-        "public/js/api.js:121"
-      ],
-      "why": "URL built in a variable (API.sports.page)"
-    },
-    {
-      "method": "GET",
-      "path": "/api/sports/pages/events",
-      "query": [
-        "league",
-        "period"
-      ],
-      "sites": [
-        "public/js/api.js:121"
-      ],
-      "why": "URL built in a variable (API.sports.page)"
-    },
-    {
-      "method": "GET",
       "path": "/api/recordings/{p}/thumbnails/{p}/{p}.jpg",
       "sites": [
         "public/js/api.js:293"
@@ -148,6 +95,20 @@
         "unlinked"
       ],
       "why": "API.links.list(): a params array joined into the URL; empty filters are left out"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sports/upcoming",
+      "site": "public/js/api.js:200",
+      "fragment": "params.join('&')",
+      "names": [
+        "scope",
+        "limit",
+        "league",
+        "team",
+        "cursor"
+      ],
+      "why": "API.sports.upcoming(): a params array joined into the URL"
     }
   ],
   "appleStatusNotes": {
