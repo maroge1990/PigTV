@@ -113,6 +113,8 @@ class RecordingControls {
         this.on(this.video, 'waiting', loading(true));
         for (const type of ['canplay', 'playing', 'error', 'emptied']) this.on(this.video, type, loading(false));
         const landed = () => setTimeout(() => this.unfloat(), 0); // closing its window pauses the picture first
+        this.pausedAt = 0;
+        this.on(this.video, 'pause', () => { this.pausedAt = Date.now(); });
         this.on(this.video, 'leavepictureinpicture', landed);
         this.on(this.video, 'webkitpresentationmodechanged', () => { if (this.video.webkitPresentationMode === 'inline') landed(); });
         this.on(window, 'channelChanged', () => { if (this.floating) this.close(); }); // live TV starts: one thing plays
@@ -376,7 +378,8 @@ class RecordingControls {
     unfloat() {
         if (!this.floating || this.gone) return;
         this.floating = false;
-        if (this.video.paused) { this.close(); return; }
+        // #564: paused just now, its window was closed; paused a while ago, the person paused it and has come back
+        if (this.video.paused && Date.now() - this.pausedAt < 500) { this.close(); return; }
         this.overlay.hidden = false;
         this.onFloat?.(false);
         this.show();
