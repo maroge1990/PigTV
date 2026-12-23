@@ -5,6 +5,7 @@ import 'dotenv/config';
 import './start/logFilter.mts';
 import './start/crashGuard.mts';
 import './start/databaseGuard.mts';
+import './start/keepLogs.mts';
 import './db.mts';
 
 import { execSync } from 'node:child_process';
