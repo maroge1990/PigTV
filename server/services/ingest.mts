@@ -73,6 +73,10 @@ const tuning = {
     bufferBytes: num('PIGTV_INGEST_BUFFER_MB', 48, 4) * 1024 * 1024,
     bufferMs: num('PIGTV_INGEST_BUFFER_SEC', 20, 4) * 1000,
     slowBytes: num('PIGTV_INGEST_SLOW_MB', 16, 1) * 1024 * 1024,
+    // #568: a recording over that limit is still ended only when it stays there this long (a burst it is reading its way
+    // through is not lag), or at burstBytes: more than 60 s of 4K, sent at once.
+    slowMs: 15000,
+    burstBytes: 128 * 1024 * 1024,
     reconnectMs: num('PIGTV_INGEST_RECONNECT_MS', 10000, 1000),
     lingerMs: num('PIGTV_INGEST_LINGER_MS', 10000, 0),
     // R7 (FR-8): a feed this far behind real time, by its own clock (feedPace.mts), counts as lost.
@@ -156,6 +160,8 @@ class Subscription extends Readable {
     declare patCarry: Buffer | null;
     declare patTimer?: NodeJS.Timeout;
     declare backlogBytes: number;
+    /** #568: since when a recording has been over the slow-reader limit; null while it is under. */
+    declare slowSince: number | null;
     declare loopFilter?: (candidate: Candidate) => boolean;
     /** #558: a recording that tried this feed again only because its own copy is busy: it leaves a loop, with nowhere to go too. */
     declare endOnLoop?: boolean;
@@ -170,6 +176,7 @@ class Subscription extends Readable {
         this.awaitPat = false;
         this.patCarry = null;
         this.backlogBytes = 0;
+        this.slowSince = null;
     }
     override _read(): void { /* data is pushed by the ingest; pausing only grows our queue, which eviction bounds */ }
     deliver(chunk: Buffer): void {
@@ -193,7 +200,14 @@ class Subscription extends Readable {
         // #309: the join backlog is counted apart (it is handed over before the reader can read):
         // only what is queued beyond its unread part is lag.
         const unreadBacklog = Math.max(0, this.backlogBytes - (this.bytesOut - this.readableLength));
-        if (this.readableLength - unreadBacklog > tuning.slowBytes) this.finish('slow-consumer', { providerReason: false });
+        if (this.tooFarBehind(this.readableLength - unreadBacklog)) this.finish('slow-consumer', { providerReason: false });
+    }
+    /** A reader is over the limit; a recording has slowMs to get back under it (#568). */
+    tooFarBehind(lag: number): boolean {
+        if (lag <= tuning.slowBytes) { this.slowSince = null; return false; }
+        if (this.info.purpose !== 'recording' || lag > tuning.burstBytes) return true;
+        this.slowSince ??= performance.now();
+        return performance.now() - this.slowSince >= tuning.slowMs;
     }
     /**
      * Start at the next PAT the feed sends (#309). None within joinLookbackMs ends the reader with
