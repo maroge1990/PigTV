@@ -21,7 +21,7 @@ import * as providerPromotion from './providerPromotion.mts';
 import * as epgMapping from './epgMapping.mts';
 import { SHRINK, checkBackupSize, checkPlaylistSize, debugSync, heldError, logMemory, rememberBackupSize, rememberPlaylistSize } from './syncChecks.mts';
 import { RELINK_OWED_KEY, oweRelink, payRelink, readRelinkOwed, relinkIsOwed } from './relinkDebt.mts';
-import { dropGuide, epgCoverageLine, guideGoesLive, loadEpgFile, primaryGuideIsIn, programmeData } from './guideWrite.mts';
+import { dropGuide, dropRetired, epgCoverageLine, guideGoesLive, loadEpgFile, primaryGuideIsIn, programmeData } from './guideWrite.mts';
 import { addUnlistedChannels, dropBackupRows, dropLibraryRows, fetchOverlay, purgeStaleItems, saveCategories, saveStreams } from './channelWrite.mts';
 import { createRequire } from 'node:module';
 
@@ -835,7 +835,7 @@ class SyncService {
         const feed = await this._fetchFeed({ sourceId, kind: 'guide', url, compare: ifChanged, hasRows });
         if (feed.unchanged) {
             console.log(`[Sync] Guide unchanged (${feed.how}): the current guide is kept, nothing rewritten`);
-            for (const id of guideGoesLive(sourceId, activeGen)) await dropGuide(id);
+            await dropRetired(guideGoesLive(sourceId, activeGen));
             return UNCHANGED;
         }
         try {

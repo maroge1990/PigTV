@@ -98,31 +98,44 @@ export function primaryGuideIsIn(): boolean {
     return getDb().prepare<[], { id: number }>('SELECT source_id AS id FROM epg_state WHERE active_gen >= 0').all().some(r => guideIsTheMains(r.id));
 }
 
-/** 0182: remove a provider's guide (it became a backup, or its guide address was removed). */
-export async function dropGuide(sourceId: number) {
+/**
+ * The guides guideGoesLive() took off the screen, removed. The provider can have become the primary since (the main one was
+ * deleted) with a new guide of its own on screen or being read: that one stays. A sync of its own ends the removal, and
+ * removes the old rows itself before it writes (loadEpgFile). It is never waited for: a coming primary waits for this one.
+ */
+export async function dropRetired(ids: number[]) {
+    const state = getDb().prepare<[number], { active_gen: number }>('SELECT active_gen FROM epg_state WHERE source_id = ?');
+    const { default: sync } = lazyRequire('./syncService.mts');
+    for (const id of ids) await dropGuide(id, () => state.get(id)?.active_gen === -1 && !sync.isSyncing(id));
+}
+
+/** 0182: remove a provider's guide (it became a backup, or its guide address was removed). `wanted` is asked before every step: once it is not, what is left stays. */
+export async function dropGuide(sourceId: number, wanted: () => boolean = () => true) {
+    if (!wanted()) return;
     const db: Db = getDb();
     const had = db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(sourceId);
     db.prepare(`DELETE FROM sync_status WHERE source_id = ? AND type = 'epg'`).run(sourceId);
     feedCheck.forget(sourceId, 'guide');
     if (!had) { db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId); return; }
     withGuideMatches(() => db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, -1)').run(sourceId)); // off the lists at once
-    const removed = await purgeEpgRows(sourceId, '<>', -1);
+    const removed = await purgeEpgRows(sourceId, '<>', -1, wanted);
+    if (!wanted()) return;
     db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId);
     epgMapping.reset();
     console.log(`[Sync] Removed ${removed} guide programmes of source ${sourceId}`);
     try { lazyRequire('./sportsEvents.mts').scheduleRebuild(); } catch (e) { /* best-effort */ }
 }
 
-/** #595: the most programmes one slice deletes. At 20,000 a slice held the event loop for about 0.8 s on production's disk. */
+/** #595: the most programmes one slice deletes. At 20,000 a slice held the event loop for about 0.8 s on production's disk; far fewer take longer in all. */
 const PURGE_SLICE = 1000;
 
 /**
  * Delete a source's programmes whose generation is (op '=') or is not
  * (op '<>') the given one, in slices that yield between them.
  * #595: "not" is done as below, then above: both are ranges of idx_epg_source_gen, where `gen <> ?` read past every
- * programme of the live generation once a slice.
+ * programme of the live generation once a slice. Ends early once `wanted` (asked before each slice) says no.
  */
-export async function purgeEpgRows(sourceId: number, op: string, gen: number) {
+export async function purgeEpgRows(sourceId: number, op: string, gen: number, wanted: () => boolean = () => true) {
     const db: Db = getDb();
     let total = 0;
     for (const side of op === '=' ? ['='] : ['<', '>']) {
@@ -131,7 +144,7 @@ export async function purgeEpgRows(sourceId: number, op: string, gen: number) {
                 SELECT id FROM epg_programs WHERE source_id = ? AND gen ${side} ? LIMIT ${PURGE_SLICE}
             )
         `);
-        for (;;) {
+        while (wanted()) {
             const { changes } = stmt.run(sourceId, gen);
             if (!changes) break;
             total += changes;
@@ -269,7 +282,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
     // large guide does not hold the event loop (and every stream) hostage.
     const purged = await purgeEpgRows(sourceId, '<>', newGen);
     if (purged > 0) console.log(`[Sync] Removed ${purged} superseded programmes`);
-    for (const id of retired) await dropGuide(id);
+    await dropRetired(retired);
 
     // Save EPG Channels
     if (allChannels.length > 0) {
