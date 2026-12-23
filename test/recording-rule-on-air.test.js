@@ -171,6 +171,19 @@ test('a booking that moves to the showing on air keeps its place among clashes',
     assert.equal(active()[0].created_at, NOW - H);
 });
 
+test('... but does not push out one the old booking never clashed with', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); espn(5);
+    for (const [from, to, first] of [[-5, 10, false], [100, 200, true]]) { // over before the old one began; during both
+        again(); guide = [listing('two', 25, 145)]; await booked();
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET created_at = ?, pre_buffer_min = 0').run(NOW - H);
+        sqlite.getDb().prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_name, program_start, program_end, pre_buffer_min, post_buffer_min, status, created_at)
+            VALUES ('Other', ?, 'pos_two', 'other', ?, ?, 0, 0, 'scheduled', ?)`).run(source.id, NOW + from * M, NOW + to * M, NOW - H / 2);
+        guide = [listing('one', -10, 145), listing('two', 25, 145)]; await booked();
+        const [other, game] = ['other', 'one'].map(n => active().find(s => s.channel_name === n));
+        assert.equal(load('services/recordingClash.mts').outranks(game, other) < 0, first);
+    }
+});
+
 test('a race under way is joined on the channel that has it now, not one that joins it later', async () => {
     rule('sport', 'F1'); espn(-10, { id: 'espn:racing/f1:9', league: 'F1', sides: [], title: 'Italian Grand Prix', session: 'Race', state: 'live' });
     const race = later => { const one = listing('one', -20, 110, 'Formula 1: Italian Grand Prix - Race', 'F1'), [two] = listing('two', ...later).channels;
