@@ -7,6 +7,17 @@ const path = require('node:path');
 const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue, until: untilWith } = require('./helpers/fakeSegmentFfmpeg');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
+// #587: with `noHandles` set, every program gets Node's answer to EMFILE: a process with no pipes, its 'error' in the next tick.
+const childProcess = require('node:child_process');
+const realSpawn = childProcess.spawn;
+let noHandles = false;
+childProcess.spawn = (...args) => {
+    if (!noHandles) return realSpawn(...args);
+    const proc = new (require('node:events').EventEmitter)();
+    process.nextTick(() => proc.emit('error', new Error('spawn EMFILE')));
+    return proc;
+};
+
 // 0177 (multi-provider P7): recordings choose a provider with a free connection, move to the next provider when ffmpeg
 // cannot start on one, and continue when their provider dies (or stalls) mid-recording. #271 (D-48): every recording is
 // segmented, so a move is a new epoch of the same recording (one row, one work folder), never a part 2. The real engine,
@@ -144,6 +155,32 @@ const noUrl = (text, label) => {
 };
 
 // ------------------------------------------------------------------ choosing --
+
+test('#587: with no file handles left a capture does not start, the server goes on, and the recording starts once there are some', async () => {
+    const uncaught = [], onUncaught = (err) => { uncaught.push(err.message); };
+    process.on('uncaughtException', onUncaught);
+    try {
+        const s = due();
+        noHandles = true;
+        await engine.tick();
+        await sleep(50);
+        assert.deepEqual(uncaught, [], 'at its start');
+        assert.equal(activeFor(s.id), false, 'nothing is held as if it recorded');
+        await engine.tick();
+        await sleep(50);
+        assert.deepEqual(uncaught, [], 'as it goes on');
+        assert.equal(coordinator._leases.size, 0, 'no connection is kept for it');
+        noHandles = false;
+        await until(() => activeFor(s.id) && fs.existsSync(rowsOf(s.id)[0]?.work_dir ?? ''), 'it records');
+        assert.equal(rowsOf(s.id).length, 1, 'the same recording');
+        const [rec] = rowsOf(s.id);
+        await until(() => segments.archiveSegmentCount(rec.work_dir) > 0, 'its first segment');
+        noHandles = true;
+        await segments.ensureView(rec); // its watch copy
+        await sleep(50);
+        assert.deepEqual(uncaught, [], 'the watch copy');
+    } finally { noHandles = false; process.off('uncaughtException', onUncaught); }
+});
 
 test('primary busy with a viewer, backup free: records on the backup, nobody is asked', async () => {
     await viewerOn(A.id);

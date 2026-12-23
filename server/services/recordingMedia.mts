@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn } from './childSpawn.mts';
 import { createRequire } from 'node:module';
 import type { JoinJob } from './recordingJoinChild.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';

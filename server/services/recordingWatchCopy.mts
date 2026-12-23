@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn } from './childSpawn.mts';
 import * as media from './recordingMedia.mts';
 import * as hlsPlaylist from './hlsPlaylist.mts';
 import * as pieces from './recordingPieces.mts';
