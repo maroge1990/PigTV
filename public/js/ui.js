@@ -146,8 +146,9 @@ const UI = {
      * handles its own failure. Focus never falls to the page: an action made with the keyboard puts it on Undo; after
      * Undo it goes to `focus.undo()`, after the notice ends to `focus.end()` (else the page's heading), but only when it
      * was in the notice or had fallen, never away from where a pointer user has moved on. Returns the notice.
+     * `booking`: what a cancel waiting here would cancel, a schedule's row (or a function giving it), for keepBooking.
      */
-    undoable(message, { undo, commit, failText, focus = {} } = {}) {
+    undoable(message, { undo, commit, failText, focus = {}, booking = null } = {}) {
         const send = (ctl) => {
             if (!commit) return Promise.resolve();
             let result;
@@ -176,13 +177,26 @@ const UI = {
                 return sent;
             }
         });
-        Pending.setNotice(id, notice);
+        Pending.describe(id, { notice, booking, takeBack: () => {
+            if (!Pending.drop(id)) return undefined;
+            const done = undo && undo();
+            if (notice) notice.close(); // dropped above, so its end sends nothing
+            return done;
+        } });
         if (notice) {
             if (byKeyboard) notice.focusAction();
             else if (Focus.fell()) Focus.move(focus.end, { quiet: true });
         }
         return notice;
     },
+
+    /**
+     * Before an airing is set to record, on whichever page: a cancel of its booking still waiting for its Undo is undone
+     * (Record counts as Undo), and one already on its way is waited for. Else the server would answer with the booking it
+     * has, which the cancel then removes. `airing`: { sourceId, channelItemId, stableId, programStart, programEnd, gameId }. Resolves
+     * to the booking put back, or null.
+     */
+    keepBooking(airing) { return Pending.keep(airing); },
 
     /**
      * #276: send every change still waiting for its Undo notice now, with keepalive, and close its notice (its Undo is
@@ -503,7 +517,29 @@ const Pending = (() => {
     let seq = 0;
 
     function add(send) { const id = ++seq; waiting.set(id, { send, notice: null }); return id; }
-    function setNotice(id, notice) { const entry = waiting.get(id); if (entry) entry.notice = notice; }
+    function describe(id, facts) { const entry = waiting.get(id); if (entry) Object.assign(entry, facts); }
+    const rowOf = ({ booking }) => (typeof booking === 'function' ? booking() : booking) || null;
+
+    /** Whether `row` books `airing`, as the server matches them: the game's airing, else the channel (its stable id first) and start. */
+    function books(row, airing) {
+        if (!row) return false;
+        if (row.gameId && row.gameId === airing.gameId && Number(row.program_start) < airing.programEnd && Number(row.program_end) > airing.programStart) return true;
+        if (String(row.source_id) !== String(airing.sourceId) || Math.abs(Number(row.program_start) - Number(airing.programStart)) >= 60000) return false;
+        return row.channel_stable_id && airing.stableId ? String(row.channel_stable_id) === String(airing.stableId)
+            : String(row.channel_item_id) === String(airing.channelItemId);
+    }
+
+    async function keep(airing) {
+        let kept = null;
+        for (const entry of [...waiting.values()]) {
+            const row = rowOf(entry);
+            if (!books(row, airing)) continue;
+            kept = row;
+            try { await entry.takeBack(); } catch (err) { console.error('An Undo did not finish:', err); }
+        }
+        await Promise.all([...inFlight.values()].filter(f => books(rowOf(f), airing)).map(f => f.settled));
+        return kept;
+    }
     /** Undo: it will never be sent. False when it has been run already (in flight or done). */
     function drop(id) { return waiting.delete(id); }
 
@@ -523,7 +559,7 @@ const Pending = (() => {
             hold() { held = true; },
             dispatched() { markDispatched(); }
         };
-        const flight = { leave() { if (!leaving) { leaving = true; signal(); } }, dispatched: dispatchedP, settled: null };
+        const flight = { booking: entry.booking, leave() { if (!leaving) { leaving = true; signal(); } }, dispatched: dispatchedP, settled: null };
         inFlight.set(id, flight);
         let result;
         try { result = entry.send(ctl); } catch (err) { result = Promise.reject(err); }
@@ -572,7 +608,7 @@ const Pending = (() => {
         win.addEventListener('pagehide', () => { leave(); });
         win.addEventListener('visibilitychange', () => { if (typeof document !== 'undefined' && document.hidden) leave(); });
     }
-    return { add, setNotice, drop, run, flush, flushFor, size };
+    return { add, describe, keep, drop, run, flush, flushFor, size };
 })();
 
 /** #276: where focus goes around a notice, and whether the last thing the person did was with the keyboard. */

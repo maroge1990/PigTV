@@ -41,7 +41,8 @@ class RecordingsPage {
         // failed one: the same request), 'rule:2'. A pending item is never drawn, whatever a refresh brings back.
         this.pending = new Map();
         // How the page is shown. Kept until the browser page is left; not saved.
-        this.view = { section: 'recorded', filter: { ...RecordingsPage.NO_FILTER }, selecting: false, selected: new Set(), allContinuing: false };
+        this.view = { section: 'recorded', filter: { ...RecordingsPage.NO_FILTER }, selecting: false, selected: new Map(), allContinuing: false };
+        this.drawn = new Map(); // each card's key -> the ids of the recordings it was drawn with
         this.follows = []; // [{ sport, names }]: whose names have a star
         this.leagues = {}; // a league's name in words, by its code
         this.init();

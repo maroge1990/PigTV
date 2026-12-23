@@ -99,13 +99,15 @@ Object.assign(EpgGuide.prototype, {
                     UI.toast(`${data.title} is no longer set to record here, so nothing was cancelled.`);
                     return;
                 }
-                // Cancelled at once with a 10 s Undo; the request waits for it.
+                // Cancelled at once with a 10 s Undo; the request waits for it. Recording it again meanwhile is that Undo.
+                const booking = row || scheduled;
                 this.cancelled.add(scheduled.id);
                 this.schedules = this.schedules.filter((r) => r.id !== scheduled.id);
                 this.syncRecordingMarks?.();
                 close();
                 UI.undoable(`Recording cancelled: ${data.title}`, {
                     failText: 'Could not cancel the recording.',
+                    booking,
                     undo: async () => { this.cancelled.delete(scheduled.id); await this.loadSchedules(); this.syncRecordingMarks?.(); },
                     commit: async (ctl = {}) => {
                         // It may have started in those 10 s: then only Stop, which asks, ends it.
@@ -113,7 +115,7 @@ Object.assign(EpgGuide.prototype, {
                         this.cancelled.delete(scheduled.id);
                         const leaving = () => !!(ctl.leaving ?? ctl.keepalive);
                         const read = !leaving() && await Promise.race([this.loadSchedules(), ...(ctl.left ? [ctl.left.then(() => false)] : [])]);
-                        const now = this.schedules.find((r) => r.id === scheduled.id) || row || scheduled;
+                        const now = this.schedules.find((r) => r.id === scheduled.id) || booking;
                         const begins = Number(now.program_start) - (Number(now.pre_buffer_min) || 0) * 60000;
                         // a fresh answer says whether it records; without one, its start having passed does
                         if (now.status === 'recording' || (!read && begins <= Date.now())) {
@@ -122,10 +124,14 @@ Object.assign(EpgGuide.prototype, {
                             UI.toast(`${data.title} has started recording, so it was not cancelled.`);
                             return;
                         }
-                        const sent = API.recordings.cancelScheduled(scheduled.id, { keepalive: true });
+                        const sent = API.recordings.cancelScheduled(scheduled.id, { keepalive: true, booking });
                         ctl.dispatched?.();
                         try { await sent; }
-                        catch (err) { if (!ended(err)) throw err; UI.toast(endedText); }
+                        catch (err) {
+                            const kept = API.recordings.notCancelled(err, data.title);
+                            if (!kept && !ended(err)) throw err;
+                            UI.toast(kept || endedText);
+                        }
                         finally { if (!leaving()) { await this.loadSchedules(); this.syncRecordingMarks?.(); } }
                     }
                 });
@@ -148,11 +154,14 @@ Object.assign(EpgGuide.prototype, {
                 if (preBufferMin === null || postBufferMin === null) { body.querySelector('#record-options').open = true; return null; }
                 return { preBufferMin, postBufferMin };
             };
+            /** The minutes typed over the usual ones. */
+            const typed = () => ({ ...(preInput?.dataset?.typed ? { preBufferMin: UI.readWholeNumber(preInput) } : {}),
+                ...(postInput?.dataset?.typed ? { postBufferMin: UI.readWholeNumber(postInput) } : {}) });
             const recordButton = footer.querySelector('#modal-record');
             if (recordButton) recordButton.onclick = async () => {
                 const chosen = buffers();
                 if (!chosen) return;
-                await this.scheduleRecording({ ...data, ...chosen });
+                await this.scheduleRecording({ ...data, ...chosen, typed: typed() });
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();
                 close();
@@ -162,10 +171,12 @@ Object.assign(EpgGuide.prototype, {
                 const chosen = buffers();
                 if (!chosen) return;
                 const { preBufferMin, postBufferMin } = chosen;
+                const kept = await this.keepBooking(data);
                 try {
                     const rule = await API.recordings.addRule({ kind: 'series', match: data.title, sourceId: parseInt(data.sourceId, 10),
                         channelId: data.channelId, ...(data.stableId ? { stableId: data.stableId } : {}), channelName: data.channelName, preBufferMin, postBufferMin, newOnly });
                     UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''} (${rule.scheduled || 0} scheduled)`);
+                    await this.changeKept(kept, typed());
                 } catch (err) {
                     UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
                 }
