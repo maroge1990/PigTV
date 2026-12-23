@@ -33,9 +33,9 @@ test('navigation has four items, no Home, no Live TV, no Status, and Sport is th
 
 test('the Home page, its script and its styles are gone', () => {
     assert.ok(!html.includes('id="page-home"'));
-    assert.ok(!html.includes('HomePage.js'));
+    assert.ok(!html.includes('js/pages/HomePage.js'));
     assert.ok(!fs.existsSync(path.join(__dirname, '../public/js/pages/HomePage.js')));
-    assert.doesNotMatch(read('public/js/app.js'), /HomePage|pages\.home/);
+    assert.doesNotMatch(read('public/js/app.js'), /pages\/HomePage|new HomePage|pages\.home/);
     for (const sel of ['#page-home', '.dashboard-content', '.dashboard-section', '.scroll-arrow', '.scroll-wrapper', '.horizontal-scroll', '.channel-tile', '.tile-logo', '.tile-name'])
         assert.ok(!css.includes(sel), `${sel} is still in main.css`);
 });

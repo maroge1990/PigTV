@@ -176,26 +176,6 @@ test('the message is set as text: markup in it creates no element', () => {
     assert.equal(open()[0].querySelector('.ui-toast-text').children.length, 0);
 });
 
-test('Sport: a Remind me cancelled by closing the page is told once, when Sport is next shown, and only then', async () => {
-    // #323: the C-R page keeps the old rule: a pending "Remind me" (play when it starts) needs Sport open.
-    const b = browser(['pages/SportView.js', 'pages/SportsPage.js'], { API: { request: async () => { throw new Error('offline'); } } });
-    const page = new b.context.window.SportsPage({});
-    await page.show();
-    assert.deepEqual(b.text(), [], 'nothing to tell when nothing was waiting');
-    page.hide(); await page.show();
-    assert.deepEqual(b.text(), [], 'closing and reopening with nothing waiting says nothing');
-
-    page.waiting = { id: 'g', timer: setTimeout(() => {}, 60000) }; // a "Remind me"
-    page.hide();
-    assert.equal(page.waiting, null, 'leaving cancels it');
-    assert.deepEqual(b.text(), [], 'nothing while Sport is closed');
-    await page.show();
-    assert.deepEqual(b.text(), ['Remind me was cancelled because Sport was closed.']);
-    b.UI.toast('later');
-    page.hide(); await page.show();
-    assert.deepEqual(b.text(), ['later'], 'told once');
-});
-
 // #276: the Recordings page sends a delete only when its Undo notice ends without Undo, so the notice says how it ended.
 test('onEnd says how a notice ended: timeout, action, replaced or closed, once each', () => {
     const { UI, open } = browser();

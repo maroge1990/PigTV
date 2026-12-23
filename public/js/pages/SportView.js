@@ -1,7 +1,7 @@
 /**
- * #323: the web Sport section's words and markup, ported from the Apple apps' Sport views (SportFrontModels,
- * SportsGameModels, SportGameCard, SportBanner, SportFrontTVPage, SportFrontPhonePage, SportPhoneModels). Pure: every
- * function takes the server's answer and returns text or HTML (no fetching, no DOM), so the tests render the real thing.
+ * Sport's words and small parts, shared with the player, its channel list and Recordings: what a game is, where it is up
+ * to, its scores, its badges. Pure: every function takes the server's answer and returns text or HTML (no fetching, no DOM),
+ * so the tests render the real thing. Its other parts: pages/sport/ChannelView.js and HomeLists.js.
  *
  * Hidden scores (#192, #278: the OR rule). `SportView.hidden()` is the one answer: the account's choice (GET
  * /api/sports/pages/preferences `spoilerFree`; unknown, stale or unread counts as hidden) OR the answer's own
@@ -15,19 +15,9 @@ const SportView = (() => {
     const ONGOING = ['live', 'break', 'suspended'];
     const TERMINAL = ['finished', 'cancelled', 'postponed'];
     const ICON = {
-        play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg>',
         rec: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none"/></svg>',
-        bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15z"/><path d="M10 21h4"/></svg>',
         chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
-        back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
-        eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></svg>',
-        eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12s3.5-6 9-6c1.6 0 3 .5 4.2 1.2M21 12s-3.5 6-9 6c-1.6 0-3-.5-4.2-1.2"/><path d="M4 20L20 4"/></svg>',
-        info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
-        warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>',
-        channels: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="7" width="14" height="11" rx="2"/><path d="M7 4h12a2 2 0 0 1 2 2v9"/><path d="M8.5 10.5v4l3.5-2z" fill="currentColor"/></svg>',
-        repeat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 11a4 4 0 0 1 7-2.5M16 13a4 4 0 0 1-7 2.5"/><path d="M15 6v3h-3M9 18v-3h3"/></svg>',
-        sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
-        star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>'
+        back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>'
     };
 
     // ---------- the hidden-scores decision (#192, #278) ----------
@@ -54,6 +44,11 @@ const SportView = (() => {
     const isNextRound = (g) => g.nextRound === true && g.status === 'scheduled';
     const twoSided = (g) => Array.isArray(g.competitors) && g.competitors.length === 2;
 
+    /** #261: a game under way, or not over and within an hour of its start: refresh every 20 s, else 60 s. */
+    function fastRefresh(front, now) {
+        return (front.games || []).some(g => underWay(g.status) || (!terminal(g) && Math.abs(g.start - now) <= 3600000));
+    }
+
     /** Only cached same-server logos: `/api/logo/<key>`, no query, no "..". */
     function logo(path) {
         return typeof path === 'string' && /^\/api\/logo\/[A-Za-z0-9_.-]+$/.test(path) && !path.includes('..') ? path : null;
@@ -75,14 +70,6 @@ const SportView = (() => {
     }
     /** Swift's `capitalized`: "FINAL" -> "Final", "STATUS UNAVAILABLE" -> "Status Unavailable" (a row's or a line's words). */
     const capitalized = (s) => String(s).toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (m, a, c) => a + c.toUpperCase());
-
-    /** "Not on your channels" and friends: what the game's channel situation is, for a finished or channel-less game. */
-    function availabilityWord(g) {
-        if (g.status === 'finished') return 'Event ended';
-        if (g.availability === 'unmatched') return 'No channel found';
-        if (g.availability === 'unavailable') return 'Channel unavailable';
-        return (g.channels && g.channels[0] && g.channels[0].name) || 'No channel found';
-    }
 
     /** A football shoot-out reveals a draw: with scores hidden its period is never named, whatever the server sent. */
     function period(g, hide) {
@@ -150,11 +137,6 @@ const SportView = (() => {
         if (/^[\d.]+$/.test(inner)) return { main: head, detail: `${inner} ov` };
         return { main: head, detail: inner };
     }
-    /** Two sides' scores: the short score "245/6–180/3" and its detail "45.2 ov – 31.4 ov" (null when nothing moved). */
-    function shortScore(pair) {
-        const parts = pair.map(splitScore), details = parts.map(p => p.detail).filter(Boolean);
-        return { main: parts.map(p => p.main).join('–'), detail: details.length ? details.join(' – ') : null };
-    }
 
     function situation(g, front, hide) {
         if (front && front.scores === 'unavailable') return '';
@@ -165,11 +147,6 @@ const SportView = (() => {
 
     const sameDay = (a, b) => UI.date(a) === UI.date(b);
     const weekday = (ms) => UI.date(ms).split(' ')[0];
-    /** "5:30 pm" today, else "Sat 5:30 pm" (the viewer's zone). */
-    function when(ms, now) {
-        if (!Number.isFinite(ms)) return '';
-        return sameDay(ms, now) ? lowClock(ms) : `${weekday(ms)} ${lowClock(ms)}`;
-    }
     /** "Saturday 14 November": the page header's date. */
     function headerDate(now) {
         try {
@@ -180,20 +157,6 @@ const SportView = (() => {
     }
     /** "On air · starts 3:10 pm". */
     const onAirLine = (g) => `On air · starts ${lowClock(g.start)}`;
-    /** When it starts: "5:30 pm", "Sat 5:30 pm", or a next round's "Next round · Sat 22 Nov". */
-    function startLine(g, now) {
-        if (isNextRound(g)) return `Next round · ${UI.date(g.start)}`;
-        return when(g.start, now);
-    }
-    /** The channel words beside a game: its best channel, "No TV listing found" before it with none, nothing after. */
-    function channelLine(g) {
-        if (isNextRound(g)) return '';
-        const best = g.channels && g.channels[0];
-        return best ? best.name : terminal(g) ? '' : g.availability === 'unavailable' ? UNAVAILABLE : 'No TV listing found';
-    }
-    /** D-85 (Q8 A): a known channel that is blocked or unavailable: a grey dot and the words (red is live only). */
-    const UNAVAILABLE = 'Channel unavailable';
-    const channelHtml = (text) => (text === UNAVAILABLE ? `<span class="unav"><span class="adot" aria-hidden="true"></span>${e(text)}</span>` : e(text));
 
     /** A live card's short clock: "Q4 0:17", "2nd half 67'", "Top 5"; on air: "On air · starts 3:10 pm" (or "On air"). */
     function cardClock(g, front, hide, startShown = false) {
@@ -231,12 +194,8 @@ const SportView = (() => {
         if (ev.start <= now && now < ev.end) return 'watch';
         return ev.start > now ? 'remind' : 'details';
     }
-    function actionLabel(g, now) {
-        return { watch: 'Watch', remind: 'Record' }[action(g, now)]
-            || (action(g, now) === 'details' ? '' : terminal(g) || isNextRound(g) ? '' : 'Not on your channels');
-    }
 
-    // ---------- follows, stars, sections (SportFrontLayout) ----------
+    // ---------- follows ----------
 
     const lower = (s) => String(s || '').toLowerCase();
     function nameMatches(competitor, names) {
@@ -249,8 +208,6 @@ const SportView = (() => {
         if (Array.isArray(g.followedSides)) return g.followedSides.filter(i => i === 0 || i === 1);
         return [0, 1].filter(i => nameMatches(g.competitors[i].name, names));
     }
-    /** The sides a card stars (touch: a followed card whose side cannot be told keeps its outline instead). */
-    const cardStars = (g, names) => (g.followed === true ? followedSides(g, names) : []);
     /** Which competitor is this follow's (its name decides; else the server's match when it names one side). */
     function followedSide(g, names) {
         if (!twoSided(g)) return null;
@@ -261,16 +218,6 @@ const SportView = (() => {
     }
 
     const label = (league, labels) => (labels && labels[league]) || league;
-    /** The catalogue's one-league sports (server/services/sportCatalog.mts), until the catalogue itself is read. */
-    const ONE_LEAGUE = { 'American football': 'NFL', 'Ice hockey': 'NHL', Baseball: 'MLB', Combat: 'UFC', Netball: 'Super Netball' };
-    /**
-     * Mark (round 50): a sport whose catalogue has exactly one league is titled by that league's pill name everywhere in
-     * Sport ("NFL", not "American football"); a sport of two or more leagues keeps its own name.
-     */
-    function sportTitle(sport, ctx = {}) {
-        const leagues = ctx.catalog && Array.isArray(ctx.catalog[sport]) ? ctx.catalog[sport] : ONE_LEAGUE[sport] ? [ONE_LEAGUE[sport]] : null;
-        return leagues && leagues.length === 1 ? label(leagues[0], ctx.labels) : sport;
-    }
     /** The sport a league belongs to: the rail's own, else its `sports[]` entry's, else the league. */
     function sportOf(league, railSport, front) {
         if (railSport) return railSport;
@@ -278,94 +225,6 @@ const SportView = (() => {
         return (s && s.sport) || league;
     }
     const game = (front, id) => (id == null ? null : (front.games || []).find(g => g.id === id) || null);
-    const railGames = (front, rail) => (rail.gameIds || []).map(id => game(front, id)).filter(Boolean);
-
-    /** One section per sport with a rail that has a game, in the order its first rail comes. */
-    function sections(front) {
-        const order = [], rails = new Map();
-        for (const rail of front.rails || []) {
-            if (!railGames(front, rail).length) continue;
-            const sport = sportOf(rail.league, rail.sport, front);
-            if (!rails.has(sport)) { order.push(sport); rails.set(sport, []); }
-            rails.get(sport).push(rail);
-        }
-        return order.map(sport => ({ sport, rails: rails.get(sport) }));
-    }
-    /** Every followed sport once, in `sports[]` order (then any only a rail names). */
-    function allSports(front) {
-        const out = [];
-        for (const name of [...(front.sports || []).map(s => s.sport || s.league), ...(front.rails || []).map(r => sportOf(r.league, r.sport, front))]) {
-            if (!out.includes(name)) out.push(name);
-        }
-        return out;
-    }
-    /** "Also in your sports": followed sports with no rail. */
-    function alsoInYourSports(front) {
-        const shown = sections(front).map(s => s.sport);
-        return allSports(front).filter(s => !shown.includes(s));
-    }
-    function nextStart(sport, front) {
-        const starts = (front.sports || []).filter(s => (s.sport || s.league) === sport && s.next && Number.isFinite(s.next.start)).map(s => s.next.start);
-        return starts.length ? Math.min(...starts) : null;
-    }
-    /** A section header's line: "Premier League, A-League Men · 2 live", "NBA · Sun 11:30 am". */
-    function headerLine(section, front, now, labels) {
-        const leagues = section.rails.map(r => r.league).filter(l => l !== section.sport).map(l => label(l, labels));
-        const live = (front.sports || []).filter(s => (s.sport || s.league) === section.sport).reduce((n, s) => n + (s.live || 0), 0);
-        const parts = leagues.length ? [leagues.join(', ')] : [];
-        if (live > 0) parts.push(`${live} live`);
-        else { const next = nextStart(section.sport, front); if (next != null) parts.push(when(next, now)); }
-        return parts.join(' · ');
-    }
-    const alsoLine = (sport, front, now) => { const next = nextStart(sport, front); return next == null ? '' : when(next, now); };
-
-    function opponent(follow, g) {
-        const mine = followedSide(g, [follow.name]);
-        return mine == null ? null : g.competitors[1 - mine].name;
-    }
-    /** A follow row's right-hand words: "Live · v Man City", "Race · Mon 7:00 am", "Mon 5:00 am", "Nothing in 3 days". */
-    function followTrailing(follow, front, now) {
-        const g = game(front, follow.gameId);
-        if (follow.state === 'live') {
-            if (g && isOnAir(g)) return g.session ? `${g.session} · ${onAirLine(g)}` : onAirLine(g);
-            const other = g && twoSided(g) ? opponent(follow, g) : null;
-            return other ? `Live · v ${other}` : 'Live';
-        }
-        if (follow.state === 'next') {
-            const start = Number.isFinite(follow.start) ? follow.start : g ? g.start : null;
-            if (start == null) return 'Next';
-            if (g && isNextRound(g)) return startLine(g, now);
-            const w = when(start, now);
-            return g && g.session ? `${g.session} · ${w}` : w;
-        }
-        return 'Nothing in 3 days';
-    }
-    const yours = (sport) => ({ Motorsport: 'Your driver', Tennis: 'Your player', Golf: 'Your player', Combat: 'Your fighter' })[sport] || 'Your team';
-    function kickerWord(g) {
-        if (underWay(g.status)) return 'Live';
-        if (g.status === 'scheduled') return isOnAir(g) ? 'On air' : 'Next';
-        if (g.status === 'finished') return 'Final';
-        return g.broadcastStatus === 'on-tv' ? 'On TV' : 'Next';
-    }
-
-    /** The hero's words: kicker, live dot, title, one line. No score or situation when hidden. */
-    function hero(g, front, hide, now, labels) {
-        const sport = sportOf(g.league, null, front), league = label(g.league, labels);
-        const kicker = [kickerWord(g)];
-        if (lower(sport) !== lower(g.league) && lower(sport) !== lower(league)) kicker.push(sport);
-        kicker.push(league);
-        if (g.followed === true) kicker.push(yours(sport));
-        const line = [], sc = scores(g, front, hide), sit = situation(g, front, hide);
-        if (sc) line.push(sc.join('–'));
-        if (sit) line.push(sit);
-        if (g.status === 'scheduled') {
-            const w = isOnAir(g) ? onAirLine(g) : startLine(g, now);
-            line.push(g.session ? `${g.session} · ${w}` : w);
-        }
-        if (!isNextRound(g)) line.push((g.channels && g.channels[0] && g.channels[0].name) || (terminal(g) ? availabilityWord(g) : 'No TV listing found'));
-        return { kicker: kicker.join(' · '), live: showsLive(g), title: g.title, line: line.join(' · ') };
-    }
-    const NO_HERO = { kicker: 'Your sports', live: false, title: 'Nothing on right now', line: 'The next games you follow are below.' };
 
     // ---------- markup: small parts ----------
 
@@ -378,19 +237,12 @@ const SportView = (() => {
     /** #326: iOS's league colours (SportFrontText.leagueColorName), as the class that fills a disc or a league badge. */
     const LEAGUE_TONE = { NFL: 'nfl', F1: 'f1', NBA: 'nba', AFL: 'afl', AFLW: 'afl', Cricket: 'cricket', EPL: 'epl', MLB: 'mlb', NRL: 'nrl' };
     const tone = (league) => `lg-${LEAGUE_TONE[league] || 'other'}`;
-    /** A team's own colour from a league page ("013369" or "#013369"), else null. */
-    const teamHex = (c) => (typeof c === 'string' && /^#?[0-9A-Fa-f]{6}$/.test(c) ? `#${c.replace('#', '')}` : null);
-    /**
-     * A team's badge: the cached logo, else a disc (also when the logo fails, `onBadgeError`): the monogram in the
-     * league's colour, or with `team` ({ abbr, color }, a league page's team) its abbreviation in its own colour.
-     */
-    function badge(name, path, size = 26, league = null, team = null) {
-        const src = logo(path), abbr = team && team.abbr ? String(team.abbr) : null, mono = abbr || monogram(name);
-        const box = `width:${size}px;height:${size}px`, fill = abbr ? teamHex(team.color) : null, cls = fill ? '' : tone(abbr ? null : league);
-        const font = Math.round(size * (abbr ? 0.34 : 0.38));
+    /** A team's badge: the cached logo, else a disc (also when the logo fails): the monogram in the league's colour. */
+    function badge(name, path, size = 26, league = null) {
+        const src = logo(path), mono = monogram(name), cls = tone(league), box = `width:${size}px;height:${size}px`;
         return src
-            ? `<img class="badge" src="${e(src)}" alt="" width="${size}" height="${size}" loading="lazy" data-mono="${e(mono)}" data-tone="${e(cls)}"${fill ? ` data-fill="${e(fill)}"` : ''} style="${box}">`
-            : `<span class="${cls ? `disc ${cls}` : 'disc'}" aria-hidden="true" style="${box};font-size:${font}px${fill ? `;background:${fill}` : ''}">${e(mono)}</span>`;
+            ? `<img class="badge" src="${e(src)}" alt="" width="${size}" height="${size}" loading="lazy" data-mono="${e(mono)}" data-tone="${e(cls)}" style="${box}">`
+            : `<span class="disc ${cls}" aria-hidden="true" style="${box};font-size:${Math.round(size * 0.38)}px">${e(mono)}</span>`;
     }
     /** A league's square badge ("F1", "NAS") in the league's colour, for a session row or a league list. */
     function leagueBadge(league) {
@@ -400,44 +252,13 @@ const SportView = (() => {
     const star = (word = 'Your team') => `<span class="star" aria-hidden="true">★</span><span class="visually-hidden">${e(word)}, </span>`;
     const dot = () => '<span class="dot" aria-hidden="true"></span>';
 
-    function scoresChip(hide) {
-        return `<span class="chip-state">${hide ? ICON.eyeOff : ICON.eye}${hide ? 'Scores hidden' : 'Scores shown'}</span>`;
-    }
-    /** The page header: the title (and date, or a back link), the scores chip. */
-    function header({ title, now, hide, back = null, extra = '' }) {
-        const backLink = back ? `<button type="button" class="back-link" data-act="back">${ICON.back}<span>${e(back)}</span></button>` : '';
-        const date = back ? '' : `<span class="date">${e(headerDate(now))}</span>`;
-        return `<div class="sp-head"><div class="titles">${backLink}<h2>${e(title)}</h2>${date}</div>${extra}${scoresChip(hide)}</div>`;
-    }
-    const scoresNote = () => `<p class="sp-note" role="status">${ICON.info}<span>The scores feed isn’t available right now. The guide’s channels and times are shown.</span></p>`;
-    function staleNote(since) {
-        const text = since ? `Couldn’t update. Showing what you had at ${lowClock(since)}.` : 'Couldn’t update. Showing what you had before.';
-        return `<div class="sp-note sp-stale" role="status">${ICON.warn}<span>${e(text)}</span><button type="button" class="btn btn-secondary btn-sm" data-act="retry">Try again</button></div>`;
-    }
-
-    // ---------- a sport's page (SportPageRules, SportPageView; SportPhonePage, SportPhonePageLayout) ----------
-
-    const sportName = (entry) => entry.sport || entry.league;
-    /** The sport's followed leagues in the order sent (playing now first); else the leagues its rails name. */
-    function sportLeagues(sport, front) {
-        const entries = (front.sports || []).filter(s => sportName(s) === sport);
-        if (entries.length) return entries;
-        const seen = [];
-        for (const r of front.rails || []) if (sportOf(r.league, r.sport, front) === sport && !seen.includes(r.league)) seen.push(r.league);
-        return seen.map(league => ({ league, live: 0, next: null, line: 'quiet', sport }));
-    }
-    const unique = (games) => games.filter((g, i) => games.findIndex(x => x.id === g.id) === i);
-
-    /** Rule 17: "7:15 pm" today, "Sat 11:30 pm" in the coming week, "Sat 20 Dec" beyond it or before today. */
     /** Rule 17: a clock in lower case, "7:15 pm" (UI.clock gives the locale's "7:15 PM"). */
     function lowClock(ms) { return String(UI.clock(ms)).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`); }
 
     return {
-        e, ICON, hidden, family, terminal, underWay, isOnAir, showsLive, isNextRound, twoSided, logo, statusWord, capitalized, availabilityWord,
-        progressLabel, situationLabel, scores, splitScore, shortScore, situation, sameDay, weekday, when, headerDate, onAirLine, startLine,
-        channelLine, channelHtml, cardClock, event, action, actionLabel, lower, followedSides, cardStars, followedSide, label, sportTitle, sportOf,
-        game, railGames, sections, allSports, alsoInYourSports, nextStart, headerLine, alsoLine, followTrailing, yours, kickerWord, hero, NO_HERO,
-        monogram, badge, leagueBadge, star, dot, scoresChip, header, scoresNote, staleNote, sportLeagues, unique, lowClock
+        e, ICON, hidden, family, terminal, isOnAir, showsLive, isNextRound, twoSided, logo, statusWord, capitalized, scores, splitScore,
+        sameDay, weekday, headerDate, cardClock, event, action, followedSides, followedSide, label, sportOf, game, badge, leagueBadge, star,
+        lowClock, fastRefresh
     };
 })();
 

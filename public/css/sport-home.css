@@ -1,0 +1,110 @@
+/* Sport's home: Catch up, Live now and Coming up, and its two lists. The cards: cards.css. */
+.sport-home { max-width: 1680px; margin: 0 auto; padding: var(--space-xs) var(--space-page) var(--space-2xl); }
+.sh-cols { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: var(--space-lg); }
+.sh-col { display: flex; flex-direction: column; min-width: 0; }
+.sh-title { margin: 0 0 var(--space-md); font-size: var(--text-xl); font-weight: 700; line-height: 1.2; }
+.sh-count { margin-left: var(--space-xs); color: var(--color-text-secondary); font-size: var(--text-lg); font-weight: 400; }
+.sh-cards { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; flex: 1; gap: var(--space-md); }
+.sh-cards > .gcard, .sh-cards > .rec-sk-card { --badge: 50px; height: 206px; }
+.sh-cards .gcard-score b { font-size: var(--text-3xl); }
+.sh-cards .gcard-score.is-long b { font-size: var(--text-xl); }
+/* Three cards a lane; a fourth in a tall window. */
+.sh-cards > .gcard:nth-child(n + 4) { display: none; }
+.sh-col.is-wide { grid-column: span var(--lanes); }
+.sh-col.is-wide .sh-cards { grid-template-columns: repeat(var(--lanes), minmax(0, 1fr)); column-gap: var(--space-lg); }
+.sh-col.is-wide .sh-cards > .gcard:nth-child(-n + 6), .sh-col.is-wide[style*="3"] .sh-cards > .gcard:nth-child(-n + 9) { display: flex; }
+@media (min-width: 1024px) and (min-height: 1024px) {
+  .sh-cards > .gcard:nth-child(4), .sh-col.is-wide .sh-cards > .gcard { display: flex; }
+}
+.rec-pill.sh-all { width: 100%; min-height: 46px; margin-top: var(--space-md); border-radius: 20px; }
+.sh-none { margin: 0; color: var(--color-text-secondary); }
+.sh-cards > .sh-none { min-height: 46px; }
+.sh-note { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); margin: 0 0 var(--space-md); color: var(--color-text-secondary); }
+
+/* An upright iPad's width: the three stacked, each with its cards in a row. */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .sh-cols { grid-auto-flow: row; gap: var(--space-lg); }
+  .sh-title { margin-bottom: var(--space-sm); }
+  .sh-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sh-cards > .gcard:nth-child(n + 4) { display: none; }
+  .sh-cards > .gcard { --badge: 40px; }
+  .sh-cards .gcard-name { font-size: var(--text-lg); }
+  .sh-cards .gcard-score small { display: none; }
+  .sh-cards .gcard-score b { font-size: var(--text-xl); }
+  .sh-cards .gcard-score.is-long b { font-size: var(--text-md); }
+  .sh-cards .gcard-image { width: 60px; }
+  .sh-cards > .sh-none { grid-column: 1 / -1; }
+}
+/* The phone (the iPhone design): one long page. */
+@media (max-width: 767px) {
+  .sport-home { padding-inline: var(--space-md); }
+  .sh-cols { grid-auto-flow: row; gap: var(--space-lg); }
+  .sh-title { margin-bottom: var(--space-sm); }
+  .sh-cards { gap: var(--space-sm); }
+  .sh-cards > .gcard, .sh-cards > .rec-sk-card { --badge: 34px; height: 124px; }
+  .sh-cards .gcard-score b { font-size: var(--text-2xl); }
+  .rec-pill.sh-all { min-height: 44px; margin-top: var(--space-sm); border-radius: 16px; }
+}
+
+/* A list over the home: its title, its filters, then the list, which scrolls. */
+.popup-wide { width: min(1240px, calc(100vw - 80px)); max-width: none; height: min(960px, calc(100dvh - 80px)); max-height: none; }
+.popup-wide .ui-dialog-header { display: flex; align-items: center; gap: var(--space-md); min-height: 0; background: none; }
+.popup-wide .ui-dialog-title, .popup-wide .popup-meta { flex: none; max-width: none; }
+.popup-wide .popup-meta { margin: 0; color: var(--media-text-secondary); }
+.popup-pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-sm); margin-left: auto; }
+.popup-wide .rec-pill { background: var(--media-fill-secondary); color: var(--media-text); }
+.popup-wide .rec-pill:hover { background: var(--media-fill-secondary-hover); }
+.popup-wide .rec-pill[aria-pressed="true"] { background: color-mix(in srgb, var(--media-accent) 28%, transparent); }
+.rec-pill.has-menu::after { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 0 var(--space-xs) var(--space-sm); border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.popup-wide .ui-dialog-body { flex: 1; min-height: 0; padding: 0 var(--space-lg) var(--space-lg); overflow-y: auto; overscroll-behavior: contain; }
+.popup-wide :is(.sh-none, .sh-note) { padding: var(--space-md) 0; color: var(--media-text-secondary); }
+.sh-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-md); }
+.sh-grid > .gcard { --badge: 34px; height: 150px; }
+.sh-grid .gcard-score b { font-size: var(--text-xl); }
+.sh-grid .gcard-name { font-size: var(--text-lg); }
+.sh-grid .gcard-image { width: 60px; height: 36px; }
+
+.su-rows { margin: 0; padding: 0; list-style: none; }
+.su-columns, .su-row { display: grid; grid-template-columns: 112px 92px 92px minmax(0, 5fr) minmax(0, 2fr) 24px; align-items: center; column-gap: var(--space-md); padding: 0 var(--space-md); }
+.su-columns { position: sticky; top: 0; z-index: 1; min-height: 32px; background: var(--media-sheet); color: var(--media-text-secondary); font-size: var(--text-sm); }
+.su-columns > :nth-child(3) { grid-column: span 2; }
+.su-row { position: relative; min-height: 76px; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.su-row > :not(.su-hit, .su-more) { min-width: 0; pointer-events: none; }
+.su-hit { position: absolute; inset: 0; padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; }
+.su-hit:hover { background: rgba(255, 255, 255, .08); }
+.su-hit:active { background: rgba(255, 255, 255, .14); }
+.su-art { display: flex; align-items: center; gap: var(--space-sm); }
+.su-art img:not(.badge) { max-width: 84px; max-height: 44px; object-fit: contain; }
+.su-what { display: flex; flex-direction: column; gap: var(--space-2xs); }
+.su-title { font-size: var(--text-lg); font-weight: 600; line-height: 1.3; }
+.su-row .star { margin-left: var(--space-xs); color: var(--media-accent); font-size: var(--text-sm); }
+.su-sub { color: var(--media-text-secondary); font-size: var(--text-sm); }
+.su-from { color: var(--media-text-soft); }
+.su-mark { display: grid; place-items: center; }
+.su-row .su-more { top: 18px; right: 6px; }
+.su-row:is(:hover, :focus-within) .su-more, .su-more[aria-expanded="true"] { opacity: 1; }
+
+@media (max-width: 1024px) { .popup-wide .ui-dialog-header { flex-wrap: wrap; } }
+@media (max-width: 767px) {
+  .popup-wide { width: 100vw; max-width: 100vw; height: calc(100dvh - 48px); }
+  .popup-wide .ui-dialog-header { padding: var(--space-md); }
+  .popup-pills { flex-wrap: nowrap; justify-content: flex-start; width: calc(100% + 2 * var(--space-md)); margin: 0 calc(-1 * var(--space-md)); padding: 0 var(--space-md); overflow-x: auto; scrollbar-width: none; }
+  .popup-pills > * { flex: none; }
+  .popup-wide .ui-dialog-body { padding-inline: var(--space-md); }
+  .sh-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); }
+  .sh-grid .gcard-score b { font-size: var(--text-2xl); }
+  .sh-grid > .gcard { height: 124px; }
+  .su-columns { display: none; }
+  .su-row { grid-template-columns: 68px auto minmax(0, 1fr) 24px 32px; grid-template-areas: "art what what mark ." "art date start mark ."; row-gap: 0; align-content: center; padding: var(--space-sm) 0; }
+  .su-art { grid-area: art; gap: var(--space-xs); }
+  .su-art .badge, .su-art .disc { width: 28px !important; height: 28px !important; }
+  .su-art img:not(.badge) { max-width: 60px; }
+  .su-what { grid-area: what; }
+  .su-title { font-size: var(--text-md); }
+  .su-from { display: none; }
+  .su-mark { grid-area: mark; }
+  .su-date { grid-area: date; }
+  .su-start { grid-area: start; }
+  .su-date, .su-start { color: var(--media-text-secondary); font-size: var(--text-sm); }
+  .su-row .su-more { top: calc(50% - 22px); right: 0; opacity: 1; }
+}

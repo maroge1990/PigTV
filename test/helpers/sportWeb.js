@@ -14,31 +14,14 @@ function browser(api = {}) {
     const document = createDocument();
     // The page's refresh timers must not keep the test process alive.
     const later = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; };
-    const context = vm.createContext({ console: { ...console, log() {}, warn() {}, error() {} }, document, setTimeout: later, clearTimeout, Date,
+    const context = vm.createContext({ console: { ...console, log() {}, warn() {}, error() {} }, document, setTimeout: later, clearTimeout, Date, URLSearchParams,
         localStorage: { getItem: () => 'tok' }, API: api });
     context.window = context;
     nameCalls(context);
     loadUi(context);
-    vm.runInContext(webSource('js/pages/SportView.js'), context);
+    for (const f of ['js/components/GameCard.js', 'js/components/PopUp.js', 'js/pages/SportView.js']) vm.runInContext(webSource(f), context);
     vm.runInContext(webSource('js/pages/SportsPage.js'), context);
-    const V = context.window.SportView, page = context.window.SportsPage || vm.runInContext('SportsPage', context);
-    const front = V.front, apply = page.prototype.apply;
-    V.front = (ctx) => front({ ...ctx, front: asServer(ctx.front, V) });
-    page.prototype.apply = function (a) { return apply.call(this, asServer(a, V)); };
-    return { context, document, V };
-}
-
-/**
- * The server always sends `sections` and `more` (sportFront.mts). A test about something else may leave them out: they are then
- * the first four sports and the rest, live first. What the page does with the server's own is web-sport-r50.test.js's.
- */
-function asServer(front, V) {
-    if (!front || (front.sections && front.more)) return front;
-    const live = (sport) => (front.sports || []).filter(s => (s.sport || s.league) === sport).reduce((n, s) => n + (s.live || 0), 0);
-    const soon = (front.games || []).some(g => V.showsLive(g) || (g.status === 'scheduled' && g.start - front.now <= 12 * 3600000));
-    const sections = front.sections || (soon ? V.sections(front).slice(0, 4).map(s => ({ sport: s.sport, reason: live(s.sport) ? 'live' : 'soon', leagues: [] })) : []);
-    const rest = V.allSports(front).filter(s => !sections.some(x => x.sport === s)).map(sport => ({ sport, live: live(sport), leagues: [], next: null }));
-    return Object.assign(front, { sections, more: front.more || [...rest.filter(m => m.live), ...rest.filter(m => !m.live)] });
+    return { context, document, V: context.window.SportView };
 }
 
 const NOW = Date.UTC(2026, 10, 14, 9, 0);
