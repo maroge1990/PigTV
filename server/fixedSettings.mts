@@ -5,7 +5,8 @@
  * and recording read them there.
  *
  * One exception: an encoder an older server stored still counts (ENCODERS), because Auto takes the best encoder found and
- * can't fall back to software when that one fails. It can't be chosen any more, only kept.
+ * can't fall back to software when that one fails. It can't be chosen any more, only kept or, by
+ * saving 'auto', given up.
  */
 const FIXED = Object.freeze({
     segmentedRecordings: true,      // R3: record as segments in appdata (watch from the start), MP4 to the share at the end

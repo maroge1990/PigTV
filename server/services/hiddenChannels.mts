@@ -210,8 +210,15 @@ export function after(db: Db, sourceId: number, state?: BeforeSync | null, compl
         const hideGroup = db.prepare(`UPDATE categories SET is_hidden = 1 WHERE source_id = ? AND type = 'live' AND category_id = ?`);
         const hideRows = db.prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND type = 'live' AND category_id = ?`);
         const excluded = [...(state?.neverImported || [])];
-        for (const id of excluded.filter(g => occupied.has(g))) { hideGroup.run(sourceId, id); hideRows.run(sourceId, id); }
-        if (excluded.some(g => occupied.has(g))) capture(db, sourceId);
+        // Added to the record, never `capture`: this list can be a part of it, and a channel hidden by hand but missing from it
+        // would lose its record and come back on screen.
+        const keep = db.prepare('INSERT OR IGNORE INTO hidden_channels (source_id, category_id, identity) VALUES (?, ?, ?)');
+        const hide = (group: string) => {
+            hideGroup.run(sourceId, group);
+            hideRows.run(sourceId, group);
+            for (const r of rows) if (r.category_id === group) keep.run(sourceId, group, r.key);
+        };
+        for (const id of excluded.filter(g => occupied.has(g))) hide(id);
         if (complete) settleNeverImported(db, sourceId, excluded.filter(g => !occupied.has(g)));
         // The first sync of a source shows everything, as before: there is nothing yet to keep tidy.
         if (!state || state.groups.size === 0 || restoring(db, sourceId)) return listed;
@@ -224,12 +231,10 @@ export function after(db: Db, sourceId: number, state?: BeforeSync | null, compl
             if (state.groups.has(g.category_id) || state.neverImported.has(g.category_id)) continue;
             const ids = members.all(sourceId, g.category_id).map(r => r.identity);
             if (ids.some(id => state.shown.has(id))) continue; // a renamed group: its channels stay on screen
-            hideGroup.run(sourceId, g.category_id);
-            hideRows.run(sourceId, g.category_id);
+            hide(g.category_id);
             list.run(sourceId, g.category_id, g.name, ids.length, now);
             listed.push({ categoryId: g.category_id, name: g.name, channels: ids.length });
         }
-        if (listed.length) capture(db, sourceId);
         return listed;
     })();
     libraryRev.bumpLineupRev(); // 0894: rows' flags changed mid-sync

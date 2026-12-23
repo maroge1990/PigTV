@@ -24,7 +24,7 @@ test('Playback has two switches, and the options with one right value have gone'
     }
     // Nor does any page still save one of them.
     const js = settingsSource() + webSource('js/components/VideoPlayer.js') + webSource('js/pages/LivePage.js') + webSource('js/api.js');
-    assert.doesNotMatch(js, /arrowKeysChangeChannel|sharedIngestEnabled|ingestReconnectRenewal|warmNextChannel|hwEncoder|vaapi(HwDecode|CpuScale)|recordingPromptTimeoutMin|import-exclusions/);
+    assert.doesNotMatch(js, /arrowKeysChangeChannel|sharedIngestEnabled|ingestReconnectRenewal|warmNextChannel|vaapi(HwDecode|CpuScale)|recordingPromptTimeoutMin|import-exclusions/);
 });
 
 test('what moved is in its new place, once', () => {
@@ -98,6 +98,23 @@ test('notifications are read once when Status opens, and saved together', async 
     await el('notify-save').listeners.click();
     assert.deepEqual(sent, [{ notifyWebhookUrl: 'https://ntfy.example/other', notifyWebhookFormat: 'text' }]);
     assert.equal(el('notify-status').textContent, 'Saved');
+});
+
+test('Status names an encoder chosen on an older server, and gives it up', async () => {
+    const sent = [];
+    let encoder = 'vaapi', auto = null;
+    const { settings, el } = page({ settings: { get: async () => ({ hwEncoder: encoder }), hardware: async () => ({ recommended: 'nvenc' }),
+        update: async (body) => { sent.push({ ...body }); encoder = body.hwEncoder; return {}; } } });
+    const box = el('hw-info-container');
+    box.querySelector = (s) => (s === '[data-hw-auto]' && box.innerHTML.includes('data-hw-auto') ? { addEventListener: (type, run) => { auto = run; } } : null);
+    const { hardware } = settings;
+    await hardware.loadHardwareInfo();
+    assert.match(box.innerHTML, /Encoder in use: <strong>VAAPI<\/strong>/);
+    assert.doesNotMatch(box.innerHTML, /Using software/);
+    await auto();
+    await new Promise(setImmediate);
+    assert.deepEqual(sent, [{ hwEncoder: 'auto' }]);
+    assert.doesNotMatch(box.innerHTML, /Encoder in use/);
 });
 
 test('Providers reads its sync and User-Agent settings when it opens, and Status its hardware with the details', () => {
