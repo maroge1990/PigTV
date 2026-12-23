@@ -39,8 +39,7 @@ after(() => {
 test('C-2: a caller that hands in no recordings still sees the recording on the only connection', async () => {
     assert.equal(coordinator.hasFreeConnection(null, S), false, 'hasFreeConnection: not free');
     assert.equal(coordinator.tryReserveFree(null, 'standby', S), null, 'tryReserveFree: no lease');
-    assert.equal(coordinator.tryReserveFree(null, 'warm', S, { owner: 'device:tv' }), null, 'tryReserveFree with options: no lease');
-    assert.equal(await coordinator.reserveTakingWarm(null, 'standby', S), null, 'reserveTakingWarm: no lease');
+    assert.equal(coordinator.tryReserveFree(null, 'standby', S, { owner: 'device:tv' }), null, 'tryReserveFree with options: no lease');
     assert.equal(coordinator.canAdmitWithoutDisturbing({ owner: 'device:tv', settings: S }), false, 'canAdmitWithoutDisturbing: not admitted');
     const verdict = coordinator.requestForViewer({ owner: 'device:tv', settings: S });
     assert.equal(verdict.allowed, false, 'requestForViewer: not admitted');
@@ -55,7 +54,7 @@ test('C-2: recordings that cannot be read are not counted as none: the decision 
     try {
         for (const [name, fn] of [
             ['hasFreeConnection', () => coordinator.hasFreeConnection(null, { ...S, maxProviderStreams: 5 })],
-            ['tryReserveFree', () => coordinator.tryReserveFree(null, 'warm', { ...S, maxProviderStreams: 5 })],
+            ['tryReserveFree', () => coordinator.tryReserveFree(null, 'standby', { ...S, maxProviderStreams: 5 })],
             ['canAdmitWithoutDisturbing', () => coordinator.canAdmitWithoutDisturbing({ owner: 'device:tv', settings: { ...S, maxProviderStreams: 5 } })],
             ['canRecordFreely', () => coordinator.canRecordFreely(null, { ...S, maxProviderStreams: 5 })]
         ]) assert.throws(fn, /database is locked/, `${name} throws`);

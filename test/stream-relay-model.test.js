@@ -208,7 +208,7 @@ async function fakeResolve(opts) {
 function installStubs() {
     replaceExport(sessions, 'getAllSessions', () => [...registry.values()].map(s => ({ id: s.id, url: s.url, status: s.status, startTime: s.startTime, lastAccess: s.lastAccess,
         idleMs: Date.now() - s.lastAccess, paused: s.pausedUntil > Date.now(), owner: s.options.owner || null, providerId: s.options.providerId ?? null,
-        standby: s.options.standby === true, warm: false, ...(s.ingestKey ? { ingestKey: s.ingestKey } : {}) })));
+        standby: s.options.standby === true, ...(s.ingestKey ? { ingestKey: s.ingestKey } : {}) })));
     replaceExport(sessions, 'removeSession', async (id) => { const s = registry.get(id); if (s) { registry.delete(id); await s.cleanup(); } });
     replaceExport(sessions, 'getSession', (id) => registry.get(id) || null);
     replaceExport(sessions, 'peekSession', (id) => registry.get(id) || null);

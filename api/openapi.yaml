@@ -1985,7 +1985,7 @@ paths:
   /api/playback/warm:
     post:
       operationId: postPlaybackWarm
-      summary: Keep a channel's stream warm for a quick start
+      summary: Does nothing since D-96 (kept for installed apps)
       tags:
         - Playback
       x-pigtv-clients:
@@ -2001,13 +2001,13 @@ paths:
               $ref: "#/components/schemas/ResolveRequest"
       responses:
         "200":
-          description: OK
+          description: Older servers only; this server never sends it
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/WarmResult"
         "204":
-          description: Warming is off or did not start
+          description: Always, nothing is started ahead (D-96)
           x-pigtv-no-body: true
         "400":
           $ref: "#/components/responses/Error"

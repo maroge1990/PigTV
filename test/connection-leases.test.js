@@ -231,7 +231,7 @@ test('an unbound lease expires, with a warning, and stops counting', async () =>
     assert.equal(coordinator.LEASE_TTL_MS, 60000);
 });
 
-// ------------------------------------------------------ standby and warm --
+// --------------------------------------------------------------- standby --
 
 test('tryReserveFree: a lease only when a connection is free, atomically, and never by disturbing anybody', async () => {
     const one = coordinator.tryReserveFree(null, 'standby', S);
@@ -244,7 +244,7 @@ test('tryReserveFree: a lease only when a connection is free, atomically, and ne
     assert.equal(sessions().length, 1, 'nothing was reclaimed');
     activeRecordings = [{ id: 1, providerId: null }];
     await transcodeSession.removeSession(s.id);
-    assert.equal(coordinator.tryReserveFree(null, 'warm', S), null, 'a recording holds it');
+    assert.equal(coordinator.tryReserveFree(null, 'standby', S), null, 'a recording holds it');
 });
 
 test('a standby start loses cleanly to a viewer that arrives during its probe', async () => {
@@ -267,60 +267,8 @@ test('a standby start loses cleanly to a viewer that arrives during its probe', 
     coordinator.releaseLease(verdict.lease);
 });
 
-test('warm is reclaimed first and silently: before a standby, with no prompt and no terminal-status note', async () => {
-    const two = { ...S, maxProviderStreams: 2 };
-    const warm = await transcodeSession.createSession('http://provider.invalid/live/w.ts', { owner: 'device:tv', live: true, warm: true });
-    const standby = await transcodeSession.createSession('http://provider.invalid/live/s.ts', { owner: 'standby:r', live: true, standby: true });
-    const verdict = await coordinator.admitViewer({ owner: 'device:ipad', settings: two });
-    assert.equal(verdict.allowed, true);
-    assert.deepEqual(verdict.release.map(r => [r.stream.id, r.cause]), [[warm.id, 'warm']]);
-    assert.equal(sessions().some(s => s.id === warm.id), false, 'the warm session is gone');
-    assert.equal(sessions().some(s => s.id === standby.id), true, 'the standby is untouched while the warm one sufficed');
-    assert.equal(coordinator.terminalStatus(warm.id, 'device:tv'), 'none', 'its owner is not told it was taken over');
-    assert.equal(coordinator.pendingPrompt(S), null);
-    coordinator.releaseLease(verdict.lease);
-});
-
-test('warm never displaces a viewer or a recording, and a recording takes it first', async () => {
-    const warm = await transcodeSession.createSession('http://provider.invalid/live/w2.ts', { owner: 'device:tv', live: true, warm: true });
-    const schedule = { id: 90, title: 'Match', channel_name: 'Sport', program_end: Date.now() + 3600000, post_buffer_min: 0 };
-    const verdict = await coordinator.requestForRecording(schedule, S);
-    assert.equal(verdict.allowed, true);
-    assert.match(verdict.reason, /warm session gave up/);
-    assert.equal(sessions().some(s => s.id === warm.id), false);
-    assert.ok(verdict.lease);
-    // The recording holds the only connection: a warm lease is refused, and a viewer is asked, not given it.
-    assert.equal(coordinator.tryReserveFree(null, 'warm', S), null);
-    assert.equal(coordinator.requestForViewer({ owner: 'device:ipad', settings: S }).allowed, false);
-    coordinator.releaseLease(verdict.lease);
-});
-
-test('a warm lease is reclaimed by a viewer mid-probe, calling onReclaim', async () => {
-    let told = null;
-    const lease = coordinator.tryReserveFree(null, 'warm', S, { owner: 'device:tv', onReclaim: (why) => { told = why; } });
-    const verdict = await coordinator.admitViewer({ owner: 'device:ipad', settings: S });
-    assert.equal(verdict.allowed, true);
-    assert.deepEqual(verdict.release.map(r => r.cause), ['warm']);
-    assert.equal(told, 'reclaimed');
-    assert.equal(coordinator.leaseAlive(lease), false);
-    coordinator.releaseLease(verdict.lease);
-});
-
-test('a standby takes the only spare connection from a warm channel; nothing else does', async () => {
-    let reclaimed = 0;
-    const warm = coordinator.takeLease(null, 'warm', { owner: 'device:tv', onReclaim: () => { reclaimed++; } });
-    assert.equal(coordinator.tryReserveFree(null, 'standby', S), null, 'no free connection while the warm one holds it');
-    assert.equal(coordinator.tryReserveFree(null, 'warm', S), null, 'a second warm takes nothing');
-    const standby = await coordinator.reserveTakingWarm(null, 'standby', S);
-    assert.ok(standby, 'the standby gets the connection');
-    assert.equal(coordinator.leaseAlive(warm), false, 'the warm channel gave it up');
-    assert.equal(reclaimed, 1);
-    assert.equal(await coordinator.reserveTakingWarm(null, 'standby', S), null, 'with no warm channel left, nothing more is taken');
-    coordinator.releaseLease(standby);
-});
-
-test('a warm lease that is reading the provider counts until that read has closed, and starts nothing more', async () => {
-    const lease = coordinator.tryReserveFree(null, 'warm', S, { owner: 'device:tv' });
+test('a standby lease that is reading the provider counts until that read has closed, and starts nothing more', async () => {
+    const lease = coordinator.tryReserveFree(null, 'standby', S, { owner: 'standby:r1' });
     const reading = coordinator.beginReading(lease);
     let admitted = null;
     const asked = coordinator.admitViewer({ owner: 'device:ipad', settings: S }).then(v => { admitted = v; });
@@ -341,11 +289,11 @@ test('a warm lease that is reading the provider counts until that read has close
     coordinator.releaseLease(admitted.lease);
 });
 
-test('a warm start that got its session while an earlier release was awaited: the session goes, not only the lease', async () => {
+test('a standby start that got its session while an earlier release was awaited: the session goes, not only the lease', async () => {
     const two = { ...S, maxProviderStreams: 2 };
-    const lease = coordinator.tryReserveFree(null, 'warm', two, { owner: 'device:tv' });
+    const lease = coordinator.tryReserveFree(null, 'standby', two, { owner: 'standby:r1' });
     const verdict = coordinator.requestForViewer({ owner: 'device:ipad', settings: S });
-    const session = await transcodeSession.createSession('http://provider.invalid/late.ts', { warm: true, owner: 'device:tv' });
+    const session = await transcodeSession.createSession('http://provider.invalid/late.ts', { standby: true, owner: 'standby:r1' });
     assert.equal(coordinator.bindLease(lease, session.id), true);
     await coordinator.releaseStream(verdict.release[0].stream);
     assert.equal(transcodeSession.peekSession(session.id) || null, null);

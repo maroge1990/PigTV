@@ -256,7 +256,7 @@ class Relay {
             lost: null, joined: false, removed: false, startedAt: Date.now(), tail: [], lastSegAt: 0 };
         // Its segments stay listed after its ffmpeg has gone: the relay removes the folder.
         session.retainDir = true;
-        if (!session.options.standby && !session.options.warm) session.options.relayTimeline = this.renewalEnabled();
+        if (!session.options.standby) session.options.relayTimeline = this.renewalEnabled();
         session.once('timeline-restart', ({ feed }: ReconnectInfo & { feed: Subscription }) => {
             if (leg !== this.active || this.closed || this.switching) return;
             // Keep the same ingest alive through retirement AND the next probe/start, including
@@ -799,7 +799,7 @@ class Relay {
                 // it counts too, so a fallback never takes the connection reserved for it.
                 // #371 (Codex, 0911): after a failed renewal, `known` (the renewal's snapshot) tells another tab apart.
                 if (known ? newerPlay(ctx.owner, adopt, known)
-                    : (coordinator.activeStreams().some(s => s.owner && s.owner === ctx.owner && s.id !== adopt && !s.warm)
+                    : (coordinator.activeStreams().some(s => s.owner && s.owner === ctx.owner && s.id !== adopt)
                     || (ctx.owner && coordinator.listLeases().some(l => l.purpose === 'viewer' && l.owner === ctx.owner && !l.sessionId)))) {
                     this.close('the viewer is watching something else');
                     return STOP;
@@ -895,8 +895,6 @@ class Relay {
         }
         // R11: the connection is leased in the same step it is found free, so a viewer or recording
         // arriving while the standby probes counts it (and, as it is only a standby, takes it).
-        // A free connection anywhere first; failing that, one a warm channel holds (continuity of the
-        // channel being watched comes before a guess at the next one: coordinator.reserveTakingWarm).
         const opts = { owner: `standby:${this.id}` };
         let candidate: Candidate | undefined, leg: Leg | null;
         // #497: one that turns out to be the placeholder as it starts is given back, and the next is tried at once.
@@ -910,10 +908,6 @@ class Relay {
             // C-2: when the running recordings cannot be read these throw before any lease is taken;
             // tendStandby logs it and tries again after STANDBY_RETRY_MS.
             candidate = usable.find(c => (lease = coordinator.tryReserveFree(c.providerId, 'standby', ctx.settings, opts)));
-            for (const c of candidate ? [] : usable) {
-                if (this.closed || this.standby) return;
-                if ((lease = await coordinator.reserveTakingWarm(c.providerId, 'standby', ctx.settings, opts))) { candidate = c; break; }
-            }
             if (!candidate) return;
             try { leg = await this.startLeg(candidate, { owner: `standby:${this.id}`, standby: true, lease }); } finally { coordinator.releaseUnbound(lease); }
             if (leg) break;
@@ -1002,8 +996,8 @@ function ownPlays(owner: string | null, self: string): KnownPlays {
 
 /**
  * #371: has `owner` started a play since `known` was taken? A stream of a play not known then (a session whose lease was
- * known, still probing then, counts as known), or a viewer lease taken since and not yet bound. Not `adopt`, nor a
- * warm session. A plain login is one owner across its tabs: a tab already playing is known, so never "newer".
+ * known, still probing then, counts as known), or a viewer lease taken since and not yet bound. Not `adopt`.
+ * A plain login is one owner across its tabs: a tab already playing is known, so never "newer".
  */
 /**
  * #371 (0913, 0914): what a failed renewal's recovery of play `self` must never replace: the owner's streams of a play in
@@ -1032,7 +1026,7 @@ function newerPlay(owner: string | null, adopt: string | null, known: KnownPlays
     if (!owner || !known) return false;
     const leases = coordinator.listLeases();
     const knownLeaseSession = new Set(leases.filter(l => known.leases.has(l.id) && l.sessionId).map(l => l.sessionId));
-    return coordinator.activeStreams().some(s => s.owner === owner && s.id !== adopt && !s.warm
+    return coordinator.activeStreams().some(s => s.owner === owner && s.id !== adopt
             && !known.plays.has(playOf(s.id)) && !knownLeaseSession.has(s.id))
         || leases.some(l => l.purpose === 'viewer' && l.owner === owner && !l.sessionId && !known.leases.has(l.id)
             && !(l.relay && known.plays.has(String(l.relay)))); // #371 (0913): a known play's recovery, still probing

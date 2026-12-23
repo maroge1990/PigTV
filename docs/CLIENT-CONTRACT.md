@@ -73,7 +73,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `scheduleHistory` | 0156 | `recordings/scheduled?include=recent` adds missed/failed of the last 7 days | Asks `include=recent` |
 | `providerReminders` | 0168 | `GET /api/providers/reminders` (C-K) | Daily reminder popup |
 | `providers` | 0174 | Resolve carries `provider` (C-J) | Shown in Stream info |
-| `warming` | R12 (0198) | `POST /api/playback/warm`; `warmingEnabled` beside `features` says whether it is on: always false since D-92 | Warms the likely next channel when both are true |
+| `warming` | R12 (0198) | `POST /api/playback/warm` exists. Nothing is started ahead since D-96: it always answers 204, and `warmingEnabled` beside `features` is always false | Asks only when both are true, so never |
 | `recordingPositions` | 0207 | `GET/PUT /api/recordings/:id/position`; recording rows carry `position_sec`, `watched` | Per-login resume |
 | `recordingWatchedFlag` | 1046 | `PUT /api/recordings/:id/position` with `{ watched: bool }` alone (no `position_sec`) sets only this login's flag, keeping its stored position (0 when none), and answers the row, whichever boolean (shipped Apple 1.6.1 sends `{ watched: false }` alone and relies on it) | Watched / Unwatched (1.5.0); from Apple 1.6.2 Unwatched sends `{ position_sec: 0, watched: false }`, so Resume starts again from the beginning |
 | `recordingMoveStableId` | 1083 | `POST /api/recordings/scheduled/:id/move` takes an optional `stableId` (resolved to the channel's current position inside the move; 409 when it is no longer listed), refuses an airing already over (409), and a move onto where the schedule already is writes nothing (200, the row) | Apple 1.6.2: Record on another channel or quality moves the schedule only when listed; without it the Record pop-up says "Already set to record on X" as before |
@@ -189,7 +189,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   Status uses relay reason `reconnected`. From 0904 a planned renewal that cannot land (no playlist from its new leg, or its feed
   not settled by the deadline) no longer ends the play: the relay recovers as from a stall (the client sees the usual
   `EXT-X-DISCONTINUITY` join), renewal is blocked for the rest of that play, and the relay's reason reads
-  `renewal-failed`. Since 0924 the setting is on by default (D-81). Recordings, probes, warm/standby readers, sessions without a relay, the 0191
+  `renewal-failed`. Since 0924 the setting is on by default (D-81). Recordings, probes, standby readers, sessions without a relay, the 0191
   direct-read guard, ffmpeg flags and Apple 30 s live hold are unchanged. A promoted standby becomes a viewer. This has
   synthetic/local tests and the fake provider only; on by default from 0924 by Mark's choice (D-81).
 - **0307** prepares a container upgrade to a pinned FFmpeg/ffprobe **9.0.2** pair, matching Linux CI's release/feature

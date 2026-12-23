@@ -55,7 +55,7 @@ function node(g, id) {
     return id;
 }
 // The playback core: the modules a live play goes through.
-const CORE_IDS = ['streamCoordinator', 'ingest', 'providerRouting', 'transcodeSession', 'channelWarming', 'playbackStrategy', 'feedLag']
+const CORE_IDS = ['streamCoordinator', 'ingest', 'providerRouting', 'transcodeSession', 'playbackStrategy', 'feedLag']
     .map(n => `services/${n}`);
 // Sport's pure helpers the recording window reads (the overrun cap), which load nothing else.
 const SPORT_LEAVES = new Set(['services/sportOverrun', 'services/sportOnAir']);

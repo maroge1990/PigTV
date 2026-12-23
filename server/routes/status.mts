@@ -329,7 +329,7 @@ function providersStatus(settings = {}) {
     }
 }
 
-/** R16: each provider's connections with what each is for. A new purpose string (e.g. 'warm') just flows through. */
+/** R16: each provider's connections with what each is for. A new purpose string just flows through. */
 function connectionUse(providers: ReturnType<typeof providersStatus>) {
     const out: Record<number, { purpose: string; channel: string | null; ageSec: number | null; shared?: boolean }[]> = {};
     try {
@@ -337,7 +337,7 @@ function connectionUse(providers: ReturnType<typeof providersStatus>) {
         for (const s of sessions) {
             const id = s.providerId;
             if (id === null || id === undefined) continue;
-            const purpose = String(transcodeSession.peekSession(s.id)?.purpose || (s.warm ? 'warm' : s.standby ? 'standby' : 'viewer')).slice(0, 24);
+            const purpose = String(transcodeSession.peekSession(s.id)?.purpose || (s.standby ? 'standby' : 'viewer')).slice(0, 24);
             (out[id] ||= []).push({ purpose, channel: transcodeSession.peekSession(s.id)?.options?.channelName || null, ageSec: Math.round((Date.now() - s.startTime) / 1000),
                 ...(s.ingestKey ? { shared: true } : {}) }); // bug 9: on a shared connection (Wave 5)
         }
@@ -380,10 +380,6 @@ router.get('/', async (req, res) => {
             leastReliable: leastReliable(),
             // 0188: streams lost mid-play in the last 7 days, and how long they took to come back.
             interruptions: interruptionsSummary(),
-            // R11: channels warmed ahead (the warmNextChannel setting).
-            // #61 (0601): the page's "Warming: N channels ready" line reads enabled and active, so those two
-            // are sent with details closed too; the counters stay a detail.
-            warming: (() => { const w = lazyRequire('../services/channelWarming.mts').status(settings); return full ? w : { enabled: w.enabled, active: w.active }; })(),
             // 0189: streams a relay is keeping going (Settings: In-stream recovery), and their standbys.
             relay: detail(() => { const r = lazyRequire('../services/streamRelay.mts'); return { ...r.modeOf(settings), streams: r.list() }; }),
             // Wave 5: shared ingests (one provider connection each), their subscribers, buffer and rate.
