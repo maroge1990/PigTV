@@ -60,6 +60,13 @@ const HLS_DELETE_THRESHOLD = 12;
 const PROBESIZE = '5000000';
 const ANALYZE_US = { full: '5000000', short: '2000000' };
 
+/**
+ * The 5.1 -> stereo downmix: ITU-R BS.775, balanced and transparent (#322: the only mix now); stereo and mono pass. The
+ * surrounds are the back pair (BL/BR) in AAC, and the side pair (SL/SR) as ffmpeg reads AC-3, E-AC-3 and DTS: both are
+ * named, or a Dolby feed's are lost (#589).
+ */
+const STEREO_DOWNMIX = 'pan=stereo|FL=FL+0.707*FC+0.707*BL+0.707*SL+0.5*LFE|FR=FR+0.707*FC+0.707*BR+0.707*SR+0.5*LFE';
+
 // 0144: seconds of a finite source read at full speed before real-time pacing
 // starts. PIGTV_READRATE_BURST=0 goes back to plain -re. Read on every use so
 // the env var can be changed in tests.
@@ -220,9 +227,6 @@ function buildSourceArgs(job: FfmpegJob): string[] {
     const heAacBlocked = (isHeAac && job.options.heaacCopy !== true) || labelBlocked;
     const isStereoAac = audioCodec.includes('aac') && audioChannels === 2 && !heAacBlocked;
 
-    // The 5.1 -> stereo downmix: ITU-R BS.775, balanced and transparent (#322: the only mix now).
-    const ITU_DOWNMIX = 'pan=stereo|FL=FL+0.707*FC+0.707*BL+0.5*LFE|FR=FR+0.707*FC+0.707*BR+0.5*LFE';
-
     // Raw ADTS AAC — the framing MPEG-TS/live sources use — carries no
     // Audio Specific Config; MP4-family containers (fMP4/HLS-CMAF, and
     // plain MP4) require one instead, in the sample description rather
@@ -273,7 +277,7 @@ function buildSourceArgs(job: FfmpegJob): string[] {
             '-c:a', 'aac',
             '-ar', '48000',
             '-b:a', '192k',
-            '-af', `${ITU_DOWNMIX},aresample=async=1`
+            '-af', `${STEREO_DOWNMIX},aresample=async=1`
         );
     }
 
@@ -612,4 +616,4 @@ function addSoftwareEncoderArgs(job: FfmpegJob, args: string[], height: number, 
     );
 }
 
-export { ffmpegArgs, buildSourceArgs, addHwAccelInputArgs, addVideoEncoderArgs, paceArgs, readrateBurstSec, SEGMENT_DURATION, DTS_DELTA_THRESHOLD_SEC, HLS_LIST_SIZE, HLS_DELETE_THRESHOLD, ANALYZE_US };
+export { ffmpegArgs, buildSourceArgs, addHwAccelInputArgs, addVideoEncoderArgs, paceArgs, readrateBurstSec, SEGMENT_DURATION, DTS_DELTA_THRESHOLD_SEC, HLS_LIST_SIZE, HLS_DELETE_THRESHOLD, ANALYZE_US, STEREO_DOWNMIX };
