@@ -167,7 +167,7 @@ test('the guide pages /api/library/guide 500 rows at a time over the window on s
     assert.equal(guideCalls[0].get('limit'), '500');
     assert.equal(guideCalls[1].get('cursor'), 'CUR1');
     const start = Number(guideCalls[0].get('start')), end = Number(guideCalls[0].get('end'));
-    assert.ok(Math.abs(start - Date.now()) <= 60 * 60 * 1000, 'a window starting at the current hour');
+    assert.ok(Math.abs(start - Date.now()) <= 80 * 60 * 1000, 'a window starting at the hour that was on 20 minutes ago');
     assert.equal(end - start, 24 * 60 * 60 * 1000, 'and 24 hours long (the route caps it there)');
 
     assert.deepEqual(plain(guide.rows.map(r => [r.id, r.number, r.groupTitle])), [['pos_1', 1, 'News'], ['pos_2', 2, 'Sport']]);
