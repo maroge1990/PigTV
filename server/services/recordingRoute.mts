@@ -215,13 +215,17 @@ async function isChannelMissing(row: ScheduledRow): Promise<boolean> {
 }
 /** #582: a list half written by a sync lacks a channel too: a booking not yet due keeps its place until it has been gone this long. */
 const GONE_MS = 5 * 60 * 1000;
-const goneSince: Map<number, number> = new Map();
+const goneSince: Map<number, { channel: string; since: number }> = new Map(); // one per booking, so a moved one starts afresh
+let lookedAt = 0; // channels are looked at only while something is due: after a break, "gone since" is not known
+/** #582: a booking moved, so how long its channel was gone is not about where it is now, or where it may go back to. */
+const forgetGone = (id: number): void => { goneSince.delete(id); };
 /** #582: those the last look found with no channel. Nobody waits for one; nothing is written on it, as it may not be due yet. */
 const unlisted: Set<number> = new Set();
 const noChannel = (row: ScheduledRow): boolean => unlisted.has(row.id) || waitsForChannel(row);
 /** #582: before any booking is weighed against another: which have no channel now. Returns those that waited for one and have it again. */
 async function lookForChannels(rows: ScheduledRow[]): Promise<ScheduledRow[]> {
     const gone: number[] = [], back: ScheduledRow[] = [], now = Date.now();
+    if (rows.length) { if (now - lookedAt > 60000) goneSince.clear(); lookedAt = now; } // ticks are 15 s apart
     for (const row of rows) {
         if (row.status !== 'scheduled' && row.status !== 'waiting') continue;
         let missing: boolean;
@@ -231,8 +235,9 @@ async function lookForChannels(rows: ScheduledRow[]): Promise<ScheduledRow[]> {
             continue;
         }
         if (!missing) { goneSince.delete(row.id); if (waitsForChannel(row)) back.push(row); continue; }
-        const since = goneSince.get(row.id) ?? now;
-        goneSince.set(row.id, since);
+        const channel = `${row.source_id} ${row.channel_stable_id || row.channel_item_id}`, kept = goneSince.get(row.id);
+        const since = kept?.channel === channel ? kept.since : now;
+        goneSince.set(row.id, { channel, since });
         if (recordingWindow(row).startsAt <= now || now - since >= GONE_MS) gone.push(row.id);
     }
     unlisted.clear();
@@ -604,6 +609,7 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
+    forgetGone,
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, isFree, onFailed, failedAt, streamKey, noteRead, readsAnyway, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
     CHANNEL_GONE, GONE_MS, lookForChannels, noChannel, waitsForChannel, openRow, ruledOut, chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

@@ -590,7 +590,16 @@ const Pending = (() => {
     function run(id, { keepalive = false } = {}) {
         const entry = waiting.get(id);
         if (!entry) return inFlight.has(id) ? inFlight.get(id).settled : Promise.resolve();
-        if (entry.held && !keepalive) { entry.due = true; return Promise.resolve(); }
+        if (entry.held && !keepalive) {
+            // held 10 s at most past its Undo, and never into the programme, whatever is still being asked
+            if (entry.due) return Promise.resolve();
+            const row = rowOf(entry), left = Number(row?.program_start) - (Number(row?.pre_buffer_min) || 0) * 60000 - 60000 - Date.now();
+            if (left > 0) {
+                entry.due = true;
+                setTimeout(() => { entry.held = false; run(id); }, Math.min(left, 10000))?.unref?.();
+                return Promise.resolve();
+            }
+        }
         waiting.delete(id);
         let leaving = keepalive, signal, held = false, markDispatched;
         const left = new Promise((r) => { signal = r; });

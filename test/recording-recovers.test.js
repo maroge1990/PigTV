@@ -767,8 +767,7 @@ test('#582: a booking not yet due keeps its place while its channel is only just
             await waited();
             assert.equal(scheduled.getById(other.id).status, 'waiting', 'a list half written by a sync lacks it too');
             if (later) {
-                Date.now = () => real() + later;
-                await waited();
+                for (let t = 50000; t <= later; t += 50000) { Date.now = () => real() + t; await waited(1); } // looked at all along
                 assert.equal(scheduled.getById(other.id).status, 'recording', 'gone for minutes: it holds nobody');
             } else {
                 relist(); back = true;
@@ -781,6 +780,76 @@ test('#582: a booking not yet due keeps its place while its channel is only just
             await waited(1);
         } finally { Date.now = real; if (!back) relist(); await done(); }
     }
+});
+
+test('#582: a channel once missing hours ago is not counted as gone all the while since', async () => {
+    const real = Date.now;
+    const { book, done } = await oneConnection();
+    let relist = unlist(), now = 0;
+    Date.now = () => real() + now;
+    try {
+        const first = book(1, 3 * 3600000, 4 * 3600000);  // made first, hours away
+        const early = book(3, -500, 1000);                // due, so channels are looked at
+        await waited();
+        relist(); relist = null;
+        scheduled.setStatus(early.id, 'cancelled');
+        await engine.stopAllActive(3000);
+        await waited();                                   // nothing is due: nothing is looked at
+        now = 3 * 3600000 - 2000;
+        relist = unlist();                                // missing again, just before it starts
+        const other = book(3, now - 500, 3 * 3600000 + 1800000);
+        await waited();
+        assert.deepEqual([scheduled.getById(other.id).status, scheduled.getById(first.id).status], ['waiting', 'scheduled']);
+    } finally { Date.now = real; relist?.(); await done(); }
+});
+
+test('#582: moving a booking frees whatever waited for it', async () => {
+    const { book, done } = await oneConnection();
+    try {
+        const first = book(2, 30 * 60000, 50 * 60000), second = book(1, -500, 60 * 60000);
+        await until(() => scheduled.getById(second.id).status === 'waiting', 'it waits');
+        const moved = engine.moveScheduled(first.id, { sourceId: A.id, channelItemId: 'pos_3', stableId: 's103', programStart: first.program_start, programEnd: first.program_end, channelName: 'Fox Footy' });
+        assert.ok(!moved.error, moved.error);
+        assert.equal(scheduled.getById(second.id).clash_winner, null);
+    } finally { await done(); }
+});
+
+test('#582: how long a channel has been gone is not carried to the channel a booking is moved to', async () => {
+    const { book, done } = await oneConnection();
+    const relist = unlist(), real = Date.now;
+    try {
+        const first = book(1, 3 * 3600000, 4 * 3600000), other = book(2, -500, 3 * 3600000 + 1800000);
+        for (let t = 0; t <= 6 * 60000; t += 50000) { Date.now = () => real() + t; await waited(1); }
+        assert.equal(scheduled.getById(other.id).status, 'recording', 'gone for minutes');
+        await engine.cancelScheduled(other.id);
+        scheduled.setStatus(other.id, 'cancelled');
+        assert.ok(!engine.moveScheduled(first.id, { sourceId: A.id, channelItemId: 'pos_3', stableId: 's103', programStart: first.program_start, programEnd: first.program_end, channelName: 'Fox Footy' }).error);
+        d().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_3'").run(); // and the new channel is missing at the next look
+        const third = book(2, -500, 3 * 3600000 + 1800000);
+        await waited(1);
+        assert.equal(scheduled.getById(third.id).status, 'waiting');
+    } finally { Date.now = real; relist(); await done(); }
+});
+
+test('#582: a booking moved away and back to a missing channel starts its time afresh', async () => {
+    const { book, done } = await oneConnection();
+    let relist = unlist(); const real = Date.now;
+    try {
+        const first = book(1, 3 * 3600000, 4 * 3600000), other = book(2, -500, 3 * 3600000 + 1800000);
+        for (let t = 0; t <= 6 * 60000; t += 50000) { Date.now = () => real() + t; await waited(1); }
+        assert.equal(scheduled.getById(other.id).status, 'recording', 'gone for minutes');
+        await engine.cancelScheduled(other.id);
+        scheduled.setStatus(other.id, 'cancelled');
+        const move = (to) => assert.ok(!engine.moveScheduled(first.id, { sourceId: A.id, programStart: first.program_start, programEnd: first.program_end, ...to }).error);
+        move({ channelItemId: 'pos_3', stableId: 's103', channelName: 'Fox Footy' });
+        await waited(1);
+        relist();
+        move({ channelItemId: first.channel_item_id, stableId: first.channel_stable_id, channelName: first.channel_name });
+        relist = unlist();
+        const third = book(2, -500, 3 * 3600000 + 1800000);
+        await waited(1);
+        assert.equal(scheduled.getById(third.id).status, 'waiting');
+    } finally { Date.now = real; relist(); await done(); }
 });
 
 test('#582: a fault in the look at one booking costs the others nothing', async () => {
@@ -805,8 +874,7 @@ test('#582: a booking that lost to another still remembers it when both channels
         relist = unlist();
         d().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_2'").run();
         await waited();
-        Date.now = () => real() + 6 * 60000; // both gone for minutes: neither is waited for
-        await waited();
+        for (let t = 50000; t <= 6 * 60000; t += 50000) { Date.now = () => real() + t; await waited(1); } // both gone for minutes: neither is waited for
         assert.equal(scheduled.getById(second.id).clash_winner, first.id);
     } finally { Date.now = real; relist?.(); await done(); }
 });
