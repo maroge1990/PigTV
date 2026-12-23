@@ -49,23 +49,6 @@ for (const phone of [false, true]) {
     });
 }
 
-test('Formula 1\'s session plays, waits and records as a game on its channel\'s own airing', async () => {
-    const sent = [];
-    const b = browser({ request: async (m, url) => (url === '/sports/front' ? answer() : url === '/sports/pages/preferences' ? { spoilerFree: false }
-        : url === '/info' ? { features: { sportPages: true } } : url === '/sports/pages/f1' ? f1() : {}),
-        recordings: { schedule: async (d) => { sent.push(d); return {}; } } });
-    const p = page(b, { setLocation() {} });
-    await p.show('Motorsport/F1');
-    await new Promise(setImmediate); await new Promise(setImmediate);
-    assert.match(p.root.innerHTML, /<h2 class="xtitle">Motorsport<\/h2>[\s\S]*?<button type="button" class="xpill on" data-act="pill" data-league="F1"/, 'round 50: the sport\'s title, F1\'s pill chosen');
-    const race = p.game('f1s:race');
-    assert.equal(race.title, 'Mexico City GP · Race');
-    await p.record('f1s:race');
-    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ sourceId: 1, channelItemId: '506', stableId: 'f', channelName: 'Fox Sports 506', title: 'Mexico City GP · Race',
-        programStart: NOW + 6 * D - 600000, programEnd: NOW + 6 * D + 2 * H }]);
-    assert.equal(p.game('f1s:practice 1').status, 'finished');
-});
-
 test('Formula 1 with no weekend: "No race scheduled"', () => {
     const { V } = browser();
     assert.match(V.leaguePage('Motorsport', 'F1', 'f1', { answer: { available: true, weekend: null } }, ctx(V, answer())), /No race scheduled[\s\S]*The next race weekend shows here once the scores feed lists it\./);

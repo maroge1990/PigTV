@@ -109,13 +109,13 @@ Object.assign(RecordingsPage.prototype, {
             from: row.league ? this.leagueName(row.league) : row.channel_name || '', image: teams ? null : row.image || row.channel_logo || null };
     },
 
-    cardHtml(entry, { continuing = false } = {}) {
+    cardHtml(entry, { continuing = false, home = false } = {}) {
         const face = this.faceOf(entry), look = this.look(face), { kind } = entry;
         const when = UI.dateTime(entry.at);
         const corner = this.cornerOf(entry);
         const percent = kind === 'problem' ? null : this.percentOfEntry(entry);
         const label = [entry.title, look.from, corner.text, when, kind === 'single' ? this.missingText(face) : '', percent === 100 ? 'watched' : percent ? `${percent}% watched` : ''].filter(Boolean).join(', ');
-        const { selecting, selected } = this.view;
+        const { selected } = this.view, selecting = this.view.selecting && !home;
         const pick = selecting && this.pickable(entry);
         return GameCard.html({ ...look, key: entry.key, label, corner, percent, sub: kind === 'single' ? [this.missingShort(face), when].filter(Boolean).join(' · ') : kind === 'problem' ? when : '',
             action: pick ? 'pick' : selecting ? 'none' : 'open', picked: pick ? selected.has(entry.key) : undefined,
@@ -210,8 +210,8 @@ Object.assign(RecordingsPage.prototype, {
             rows: [{ label: 'Delete', danger: true, run: () => entry.schedule ? this.deleteProblem(row.id) : this.deleteRecording(row.id) }] });
     },
 
-    /** What a card's ⋯ menu offers. */
-    menuItems(key) {
+    /** What a card's ⋯ menu offers; on Sport's home (`home`) only what is about watching it. */
+    menuItems(key, { home = false } = {}) {
         const [kind, id] = String(key).split(':');
         const one = kind === 'continue' ? (this.data.recordings || []).find(r => String(r.id) === id) : null;
         const entry = one ? this.entries([one])[0] : this.entryOf(key);
@@ -224,7 +224,7 @@ Object.assign(RecordingsPage.prototype, {
             const watched = done.every(i => i.watched);
             rows.push({ label: watched ? 'Unwatched' : 'Watched', run: () => this.setWatched(done, !watched) });
         }
-        if (item && item.status === 'completed') {
+        if (!home && item && item.status === 'completed') {
             rows.push({ label: 'Download', href: API.recordings.downloadUrl(item.id), download: true });
             // #62: as the Apple app's Find breaks; not while a search runs, and not where this image has no detector.
             if (!['running', 'pending', 'unavailable'].includes(item.ad_detect_status)) {
@@ -233,7 +233,7 @@ Object.assign(RecordingsPage.prototype, {
             }
         }
         rows.push({ label: 'Delete', run: () => this.deleteEntry(entry), danger: true });
-        rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key) });
+        if (!home) rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key) });
         return rows;
     },
 

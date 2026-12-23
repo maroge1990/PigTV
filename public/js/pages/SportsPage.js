@@ -8,7 +8,12 @@
  * while the page is shown and the browser tab visible. A failed refresh keeps what is shown under a slim notice.
  * No server change: every route here already exists.
  *
+ * The page is one home (Dec 2026 web design): Catch up, Live now and Coming up. The pages of single sports are gone; their
+ * old addresses (#sports/Football/EPL) open the home.
+ *
  * Its other parts are in pages/sport/, each added to SportsPage and loaded after this file by index.html:
+ *   HomePage      the home: its columns, a card's press and its menu, an event's sessions
+ *   SportLists    All live games and Upcoming, each in a pop-up
  *   LeaguePages   the league pages' data and choices: which league, its round, table and map
  *   Watch         Watch, Remind me, and the channel and quality pickers
  *   GameMenu      a game's menu: the ⋯, right-click and touch and hold
@@ -32,6 +37,10 @@ class SportsPage {
         this.f1Map = null; this.f1Asked = false;
         this.timer = null; this.waiting = null; this.watchCancelled = false;
         this.menu = null;
+        this.list = null;     // the open list (All live games, Upcoming): pages/sport/SportLists.js
+        this.popUp = null;    // the last pop-up of rows this page opened, and an event's sessions when it is one
+        this.sessions = null;
+        this._renderWanted = false; // a draw that waits for a menu or a pop-up to close
         this.path = '';
         this.stack = [];      // the Sport places this visit pushed, so the page's own Back can go back through history
         this.chosen = {};     // a sport page's chosen league, by sport
@@ -40,9 +49,9 @@ class SportsPage {
         this.fixtureChoice = {}; // its chosen round, standings view and table group, by key
         this.prefsAnswer = null; // the preferences as read (the followed names per league)
         this.cancels = new Map(); // Opus review of #327: recordings cancelled while their Undo is open, by schedule id
-        // round 50 (rule 29): three shapes: wide (>= 1100 px), tall (768-1099), phone (< 768)
+        // round 50 (rule 29): three shapes: wide, tall (768 to 1024 px), phone
         this.phoneQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 767.98px)') : null;
-        this.tallQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 1099.98px)') : null;
+        this.tallQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 1024px)') : null;
         this.phoneQuery?.addEventListener?.('change', () => { this.render(); if (this.active && this.shownLeague()) this.loadLeague(); });
         this.tallQuery?.addEventListener?.('change', () => this.render());
         if (typeof document !== 'undefined' && document.addEventListener) {
@@ -52,8 +61,10 @@ class SportsPage {
                 else { this.prefs.known = false; this.refresh(); }
             });
         }
-        // #327: a window made wider or narrower changes which rails run on past the screen
-        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('resize', () => this.updateRails());
+        if (typeof document !== 'undefined' && document.addEventListener) {
+            // a pop-up closed: what waited for it is drawn (its own close handlers first)
+            document.addEventListener('close', () => setTimeout(() => { if (this.active) this.drawWaiting(); }, 0), true);
+        }
         if (this.root) this.wire(this.root);
     }
 
@@ -78,7 +89,8 @@ class SportsPage {
 
     async show(sub) {
         this.active = true;
-        this.path = sub || '';
+        this.path = '';
+        if (sub) this.app?.setLocation?.('sports', undefined, 'replace'); // a sport page's old address
         this.stack = [];
         this.prefs.known = false; this.mayShow = false; // Apple 90: the choice is forgotten until it is read again
         if (this.watchCancelled) { this.watchCancelled = false; UI.toast('Remind me was cancelled because Sport was closed.'); }
@@ -92,10 +104,12 @@ class SportsPage {
         if (this.waiting) { clearTimeout(this.waiting.timer); this.waiting = null; this.watchCancelled = true; }
         this.closeMenu();
         this.closeWindow();
+        this.closePopUps();
         this.serial++;
     }
     openPath(sub, history = 'none') {
-        const path = sub || '';
+        const path = '';
+        if (sub) history = 'replace';
         if (history === 'push' || history === 'replace') this.app?.setLocation?.('sports', path || undefined, history);
         else {
             // Back or Forward: the browser has moved; a place this visit pushed is popped
@@ -149,7 +163,7 @@ class SportsPage {
         // hidden or unread: off the page before the answer is waited for (it may be slow, or never come)
         if (!this.prefs.known || this.prefs.spoilerFree) this.conceal();
         this.loadLabels();
-        this.loadFeatures();
+        this.loadCatchUp();
         let answered = false;
         try {
             const answer = await API.sports.front();
@@ -166,8 +180,8 @@ class SportsPage {
         this.loaded = true;
         // only this refresh's own answer is disclosed; a failed one leaves the page as it was (concealed stays concealed)
         if (answered) this.mayShow = this.prefs.known && !this.prefs.spoilerFree;
-        this.loadMap();
         this.render();
+        this.sessions?.draw();
         // #353 (Codex sign-off): an open record window follows the new answer (a cancellation begun or finished elsewhere)
         // #357: a refusal is rechecked against the schedule list even when the front could not be read
         const w = this.window;
@@ -179,7 +193,7 @@ class SportsPage {
     conceal() {
         if (!this.mayShow) return;
         this.mayShow = false;
-        this.render();
+        this.render({ now: true });
     }
     schedule() {
         clearTimeout(this.timer);
@@ -277,13 +291,19 @@ class SportsPage {
         return !!(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     }
     /** The whole page, keeping the focused control and each rail's scroll across a redraw. */
-    render() {
+    render({ now = false } = {}) {
         if (!this.active || !this.root) return;
+        this.list?.draw();
+        // a menu or a pop-up has the page's buttons to go back to: the page is drawn when it closes. Hiding scores never waits.
+        if (now && UI.menu.isOpen()) UI.menu.close();
+        if (!now && (UI.menu.isOpen() || document.querySelector?.('dialog[open]'))) { this._renderWanted = true; return; }
+        this._renderWanted = false;
         const focusKey = typeof document !== 'undefined' && this.root.contains?.(document.activeElement) ? document.activeElement?.getAttribute?.('data-key') : null;
         const scrolls = {};
         for (const el of this.root.querySelectorAll?.('[data-rail], [data-carousel]') || []) scrolls[el.getAttribute('data-rail') || el.getAttribute('data-carousel')] = el.scrollLeft;
         this.root.innerHTML = this.markup();
         this.bindState();
+        this.attachMenus(this.root);
         for (const el of this.root.querySelectorAll?.('[data-rail], [data-carousel]') || []) {
             const k = el.getAttribute('data-rail') || el.getAttribute('data-carousel');
             if (scrolls[k]) el.scrollLeft = scrolls[k];
@@ -296,24 +316,9 @@ class SportsPage {
 
     /** The markup for what is shown now: the header, then the state block or the page. */
     markup() {
-        const V = SportView, now = this.now(), hide = this.hidden, { sport } = this.route;
-        const loading = !this.loaded && !this.front, failed = this.failed && !this.front;
-        let head, body;
-        if (sport) {
-            // round 50 (rules 1-12, 29, 51): every sport page is the one skeleton; the title and pills are the page's heading
-            const league = this.shownLeague(), kind = this.leagueKind(), ctx = this.context();
-            let page;
-            if (loading || (league && !this.featuresLoaded)) page = V.skeletonLoading(sport, league, ctx);
-            else if (failed) page = V.cantReach(sport, null, ctx);
-            else page = V.sportSkeleton(sport, league, kind, this.leaguePages[this.leagueKey()] || null, ctx, this.route.list);
-            return `<div class="sp sp50${this.phone ? ' is-phone' : ''}">${page}</div>`;
-        }
-        head = V.header({ title: 'Sport', now, hide });
-        if (loading) body = V.placeholder('front', this.phone);
-        else if (failed) body = '<div class="sp-state" id="sp-state" data-state="error"></div>';
-        else if (V.isEmpty(this.front)) body = (this.front.scores === 'unavailable' ? V.scoresNote() : '') + '<div class="sp-state" id="sp-state" data-state="empty"></div>';
-        else body = V.front(this.context());
-        return `<div class="sp${this.phone ? ' is-phone' : ''}">${head}${body}</div>`;
+        if (this.failed && !this.front) return '<div class="sport-home"><div class="sp-state" id="sp-state" data-state="error"></div></div>';
+        if (this.front && !(this.front.sports || []).length && !(this.catchUp() || []).length) return '<div class="sport-home"><div class="sp-state" id="sp-state" data-state="empty"></div></div>';
+        return this.homeMarkup();
     }
 
     /** The state block (UI.setState): loading, the error with Try again, or nothing followed. */
@@ -390,21 +395,14 @@ class SportsPage {
 
     wire(root) {
         root.addEventListener('click', (e) => {
-            const el = e.target?.closest?.('[data-act]');
-            if (!el || !root.contains(el)) return;
-            this.act(el.getAttribute('data-act'), el, e);
+            const el = e.target?.closest?.('[data-action]');
+            if (el && root.contains(el)) this.onAction(el.getAttribute('data-action'), el);
         });
         // Right-click (a long press on a phone) on a game opens its menu, as the ⋯ does.
-        root.addEventListener('contextmenu', (e) => {
-            const el = e.target?.closest?.('[data-act="game"]');
-            if (!el || !root.contains(el)) return;
-            const g = this.game(el.getAttribute('data-id'));
-            if (!g) return;
-            e.preventDefault();
-            this.openMenu(g, el, { point: Number.isFinite(e.clientX) && e.clientX > 0 ? { x: e.clientX, y: e.clientY } : null });
-        });
+        root.addEventListener('contextmenu', (e) => this.onContextMenu(e));
+        root.addEventListener('load', (e) => { if (e.target?.matches?.('img.badge')) GameCard.checkInk(e.target); }, true);
         // A logo that does not load becomes its monogram disc.
-        root.addEventListener('error', (e) => this.badgeFallback(e), true);
+        root.addEventListener('error', (e) => this.onImageError(e), true);
         // The carousel's dots follow the card in view; a rail's ‹ › follow its ends.
         root.addEventListener('scroll', (e) => {
             const c = e.target;
@@ -417,6 +415,20 @@ class SportsPage {
             if (d && d.classList.contains('dots')) d.outerHTML = SportView.dots(cards.length, at);
         }, true);
     }
+
+    /** The right button (or a long press) on a card opens its ⋯ menu. */
+    onContextMenu(e) {
+        const more = e.target?.closest?.('.gcard, .su-row')?.querySelector?.('.gcard-more');
+        if (!more) return;
+        e.preventDefault();
+        more.click();
+    }
+    /** A picture that fails goes; a badge becomes its disc. */
+    onImageError(e) {
+        if (e.target?.matches?.('[data-hide-broken]')) e.target.remove(); else this.badgeFallback(e);
+    }
+    /** The recordings page drew itself: something was watched, deleted or undone there, or from here. */
+    recordingsDrawn() { if (this.active) this.render(); }
 
     /** A badge whose logo does not load becomes its monogram disc. */
     badgeFallback(e) {
@@ -481,11 +493,15 @@ class SportsPage {
     }
     game(id) {
         let g;
-        if (typeof id === 'string' && id.startsWith('fx:')) g = this.fixtureById(id);
+        if (this.list && this.list.items && !(this.front && SportView.game(this.front, id))) g = this.list.items.find(x => x.id === id) || null;
+        else if (typeof id === 'string' && id.startsWith('fx:')) g = this.fixtureById(id);
         else if (typeof id === 'string' && (id.startsWith('f1s:') || id.startsWith('ck:'))) g = this.pageGame(id);
         else g = this.front ? SportView.game(this.front, id) : null;
         // a recording whose cancel waits for its Undo is gone from the game at once (iOS: it leaves the lists at once)
-        return g && g.recording && this.cancels.has(g.recording.scheduleId) ? { ...g, recording: null } : g;
+        if (g && g.recording && this.cancels.has(g.recording.scheduleId)) return { ...g, recording: null };
+        // a game days away waits for the guide by a rule the front page's answer does not reach
+        const rule = g && !g.recording && !g.recordWhenListed ? this.waitingRule(id) : null;
+        return rule ? { ...g, recordWhenListed: { ruleId: rule.id } } : g;
     }
     /** The front page's games drop a recording whose cancel waits for its Undo (their cards lose the mark at once). */
     hideCancelled() {

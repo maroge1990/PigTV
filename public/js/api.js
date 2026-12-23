@@ -191,6 +191,7 @@ const API = {
     // Sport: the pages (C-R, C-P, C-T, C-Q, C-X), what the account follows (C-U), and the admin's checks (C-I)
     sports: {
         front: () => API.request('GET', '/sports/front'),
+        upcoming: (query = {}) => API.request('GET', `/sports/upcoming?${new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null)).toString()}`),
         pagePreferences: () => API.request('GET', '/sports/pages/preferences'),
         /** One sport's or league's page. `key`: nfl, f1, cricket, `events:…`, else a league's own; `period` (C-X): a round, day or month from its strip. */
         page: (key, { league, period } = {}) => {

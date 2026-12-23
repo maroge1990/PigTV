@@ -38,7 +38,6 @@ test('a refresh whose preference read says hidden takes the scores off at once, 
     h.queue.prefs.shift().resolve({ spoilerFree: true });
     await tick(); await tick();
     assertNoScores(h.html(), 'hidden before the answer comes');
-    assert.match(h.html(), /Scores hidden/);
     assert.equal(h.queue.front.length, 1, 'the answer is still out, and never comes');
     void again;
 });
