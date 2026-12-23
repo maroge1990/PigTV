@@ -1,0 +1,96 @@
+From 2858a764fea3699658ee8e527e1814ac8b98ea67 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 18:52:24 +0000
+Subject: [PATCH 8/8] fix: a sign-out that fails keeps no delete for later
+ (shared, Recordings)
+
+The session goes on, so a delete with no answer was kept for the next session, which was this one: it was sent again and again.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigState/AppModel.swift        |  5 ++++-
+ PigKit/Sources/PigState/BrowseModel.swift     |  2 +-
+ .../RecordingsCore/RecordingsData.swift       |  3 ++-
+ PigTVTests/RecordedDeleteTests.swift          | 20 +++++++++++++++++++
+ 4 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index ba1a8fc..bcc3746 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -405,7 +405,10 @@ final package class AppModel: ChangeSuppressing {
+             #endif
+             clearSession()
+             if chooseServer { signInAtServer = true }
+-        } catch { self.error = UserMessage.text(for: error) }
++        } catch {
++            browse?.markSigningOut(false)
++            self.error = UserMessage.text(for: error)
++        }
+     }
+ 
+     // MARK: A 401 mid-session (#54)
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index a99d338..02a58f0 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -162,7 +162,7 @@ final package class BrowseModel: ObservableObject {
+     package func replayPendingRemovals() { recordingsData.replayPendingRemovals() }
+     package func deleteWithUndo(_ item: Recording, presenter: AppPresenter) { recordingsData.deleteWithUndo(item, presenter: presenter) }
+     package func deleteSeveralWithUndo(_ items: [Recording], presenter: AppPresenter, confirmedLive: Set<Int> = []) { recordingsData.deleteSeveralWithUndo(items, presenter: presenter, confirmedLive: confirmedLive) }
+-    package func markSigningOut() { recordingsData.markSigningOut() }
++    package func markSigningOut(_ on: Bool = true) { recordingsData.markSigningOut(on) }
+     package static var keptForReplay: (@MainActor () -> Void)? { get { RecordingsData.keptForReplay } set { RecordingsData.keptForReplay = newValue } }
+     package func cancelWithUndo(_ item: ScheduledRecording, presenter: AppPresenter) { recordingsData.cancelWithUndo(item, presenter: presenter) }
+     @discardableResult package func cancelWithUndo(_ item: ScheduledRecording, message: String, presenter: AppPresenter) -> Bool { recordingsData.cancelWithUndo(item, message: message, presenter: presenter) }
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index 881e815..88e5b4d 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -1326,7 +1326,8 @@ final package class RecordingsData {
+     /// 1.17.0 (Codex fix checks): Sign out has begun: a removal left with no answer from here on stays in the removal
+     /// log, and `keptForReplay` tells the next session to send it (it may have run its replay pass meanwhile).
+     private(set) package var signingOut = false
+-    package func markSigningOut() { signingOut = true }
++    /// `false`: the sign-out failed and this session goes on (one kept from here would be sent again and again).
++    package func markSigningOut(_ on: Bool = true) { signingOut = on }
+ 
+     /// Called (by AppModel) when a removal of a session that has gone was kept with no answer.
+     package static var keptForReplay: (@MainActor () -> Void)?
+diff --git a/PigTVTests/RecordedDeleteTests.swift b/PigTVTests/RecordedDeleteTests.swift
+index 4a1eb2f..bc55e19 100644
+--- a/PigTVTests/RecordedDeleteTests.swift
++++ b/PigTVTests/RecordedDeleteTests.swift
+@@ -366,6 +366,26 @@ final class RecordedDeleteTests: XCTestCase {
+         }
+     }
+ 
++    /// Codex on the joined change (medium): Sign out that fails leaves the session as it was: a delete with no answer is not
++    /// kept for a next session (this one would send it again and again).
++    func testAFailedSignOutKeepsNothingForLater() async throws {
++        let configuration = URLSessionConfiguration.ephemeral
++        configuration.protocolClasses = [NoAnswerProtocol.self]
++        let model = BrowseModel(client: APIClient(address: try ServerAddress("https://fixture.invalid"), token: "fixture",
++                                                  session: URLSession(configuration: configuration), accountID: 1), accountID: 1)
++        model.removalLog = PendingRemovalLog(defaults: defaults)
++        let told = Locked(0)
++        BrowseModel.keptForReplay = { told.value += 1 }
++        defer { BrowseModel.keptForReplay = nil; model.retirePrivateCaches() }
++        model.markSigningOut()
++        model.markSigningOut(false)
++        model.removalLog.add(PendingRemoval(kind: .recording, id: 40, scope: try XCTUnwrap(model.removalScope)))
++        model.replayPendingRemovals()
++        await waitUntil { model.removalLog.all().isEmpty }
++        XCTAssertTrue(model.removalLog.all().isEmpty)
++        XCTAssertEqual(told.value, 0)
++    }
++
+     func testOneRecordingGoesTheSingleDeletesWay() throws {
+         let log = Locked<[String]>([])
+         let http = try server(log)
+-- 
+2.43.0
+

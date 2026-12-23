@@ -1,0 +1,109 @@
+From 3421f110512b3b3050fb7276b5f7ddd9a2412dab Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:14 +0000
+Subject: [PATCH 5/8] Recordings: "Record this one instead" asks in the page's
+ own pop-up
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../RecordingsUI/ScheduledSection.swift       | 57 ++++++++++++++++---
+ PigTVTests/RecordingsLookTests.swift          |  7 +++
+ 2 files changed, 55 insertions(+), 9 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index cfd6776..8e78a2a 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -160,15 +160,18 @@ struct RecordingsScheduledSection: View {
+             BookingOptionsCard(request: asked, client: model.client, pick: { picked($0, asked) }, close: { request = nil })
+                 .pigPopUpPresentation(width: .narrow)
+         }
+-        .closesForOutsidePlay { request = nil }
+-        .confirmationDialog(Text(choosing.map { "Record \($0.title) instead?" } ?? ""), isPresented: Binding(
+-            get: { choosing != nil }, set: { if !$0 { choosing = nil } }
+-        ), titleVisibility: .visible, presenting: choosing) { item in
+-            Button("Record this one") { Task { await model.chooseWhenFree(item) } }
+-                .accessibilityIdentifier("scheduled.choose.confirm")
+-            Button("Cancel", role: .cancel) {}
+-        } message: { item in
+-            Text(item.chooseMessage(in: model.schedules))
++        // The page's own pop-up, as the booking's (it was the system's dialog).
++        .pigPopUp(item: $choosing) { item in
++            ChooseInsteadCard(title: "Record \(item.title) instead?", message: item.chooseMessage(in: model.schedules), choose: {
++                // At once, not after the close: an outside play drops what waits for it, and this was confirmed.
++                Task { await model.chooseWhenFree(item) }
++                choosing = nil
++            }, close: { choosing = nil })
++                .pigPopUpPresentation(width: .narrow)
++        }
++        .closesForOutsidePlay {
++            request = nil
++            choosing = nil
+         }
+         .task { await model.reloadRules() }
+         .accessibilityElement(children: .contain)
+@@ -476,6 +479,42 @@ struct BookingOptionsCard: View {
+     }
+ }
+ 
++/// A clash's "Record this one instead" asks first (it makes another recording wait): the question and its one answer. Back
++/// or a tap outside leaves things as they are.
++private struct ChooseInsteadCard: View {
++    let title: String
++    let message: String
++    let choose: () -> Void
++    let close: () -> Void
++    @FocusState private var focused: Bool
++    @Environment(\.pigPopUpCover) private var cover
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: PigSpacing.m) {
++            VStack(alignment: .leading, spacing: PigSpacing.xs) {
++                Text(title).font(.system(size: RecordedText.title, weight: .bold)).accessibilityAddTraits(.isHeader)
++                Text(message).font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary)
++            }
++            .fixedSize(horizontal: false, vertical: true)
++            Button(action: choose) { Text("Record this one").foregroundStyle(Color.pigText).lineLimit(1) }
++                .buttonStyle(RecordedRowStyle())
++                .focused($focused)
++                .accessibilityIdentifier("scheduled.choose.confirm")
++        }
++        .padding(RecordedHeaderMetrics.cardPadding)
++        .frame(width: RecordedHeaderMetrics.cardWidth)
++        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        #if os(tvOS)
++        .focusSection()
++        .onExitCommand(perform: cover == nil ? close : nil)
++        #endif
++        .defaultFocus($focused, true)
++        .onAppear { focused = true }
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("scheduled.choose")
++    }
++}
++
+ // MARK: Recurring (Mock 22)
+ 
+ struct RecordingsRecurringSection: View {
+diff --git a/PigTVTests/RecordingsLookTests.swift b/PigTVTests/RecordingsLookTests.swift
+index f16a97b..64c95a4 100644
+--- a/PigTVTests/RecordingsLookTests.swift
++++ b/PigTVTests/RecordingsLookTests.swift
+@@ -34,6 +34,13 @@ final class RecordingsLookTests: XCTestCase {
+         XCTAssertFalse(downloads.contains("ContentUnavailableView"))
+     }
+ 
++    /// The clash's question is the app's own pop-up on Apple TV and iPad.
++    func testRecordThisOneInsteadAsksInThePagesPopUp() throws {
++        let source = try SourceFiles.text("ScheduledSection.swift")
++        XCTAssertTrue(source.contains(".pigPopUp(item: $choosing"))
++        XCTAssertFalse(source.contains("after.choose { Task { await model.chooseWhenFree"), "a play from outside dropped the answer")
++    }
++
+     // MARK: #416: missed and failed in the library
+ 
+     private func recording(_ id: Int, _ title: String, at start: Double, status: String = "completed") throws -> Recording {
+-- 
+2.43.0
+

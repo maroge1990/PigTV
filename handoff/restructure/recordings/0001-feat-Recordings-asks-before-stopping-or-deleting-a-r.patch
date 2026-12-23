@@ -1,0 +1,281 @@
+From 2eaf373e654a969c615f1c8708954a7a59e83f18 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:30:21 +0000
+Subject: [PATCH 1/8] feat: Recordings asks before stopping or deleting a
+ recording in progress (audit B2)
+
+Mark, 21 Dec: ask first everywhere. The iPhone's Scheduled page and recording page, and the record page, now ask with the words the
+pop-ups use. Everything else still acts at once with Undo. The source test covers Upcoming too, so it goes in with this one.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ PigKit/Sources/RecordingsUI/RecordPage.swift  | 17 ++++++++-
+ .../Sources/RecordingsUI/RecordingView.swift  | 35 ++++++++-----------
+ .../Sources/RecordingsUI/ScheduledPage.swift  | 13 +++++--
+ PigTVTests/ScheduledRulesTests.swift          | 17 +++++++++
+ PigTVUITests/RecordPageUITests.swift          | 16 +++++++++
+ PigTVUITests/TouchLayoutUITests.swift         | 23 ++++++++++++
+ 6 files changed, 97 insertions(+), 24 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsUI/RecordPage.swift b/PigKit/Sources/RecordingsUI/RecordPage.swift
+index b52ed50..bb57ef4 100644
+--- a/PigKit/Sources/RecordingsUI/RecordPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordPage.swift
+@@ -35,6 +35,8 @@ package struct RecordPage: View {
+     @State private var airingIndex = 0
+     @State private var error: String?
+     @State private var busy = false
++    /// B2: the recording in progress whose Stop is being confirmed.
++    @State private var stopping: ScheduledRecording?
+     /// #452 (Codex R2, high): the presenter's presentation this card is (`AppPresenter.generation` as it first drew).
+     @State private var shownAs: Int
+     private enum Focus: Hashable { case primary, cancel, channelRow, extraRow, channel(Int), before, after }
+@@ -121,6 +123,7 @@ package struct RecordPage: View {
+         .pigPopUpDismissDisabled(busy)
+         .defaultFocus($focus, .primary)
+         .accessibilityIdentifier("record.page")
++        .stopRecordingQuestion($stopping, stop: stop)
+         // Codex 5a round 1: once it records, Start early shows (and keeps) the schedule's own value, never an edit that
+         // the server would refuse; the list is refreshed while Change recording is open.
+         // Codex sign-off of #347: a card listing cancellations waits for a newer scheduled-list read; while open, every
+@@ -943,7 +946,8 @@ package struct RecordPage: View {
+         if changing {
+             let button = Button {
+                 guard let live else { return }
+-                if model.stillBinds(live, request) { cancel(live) } else { error = PageWords.bindingChangedText }
++                guard model.stillBinds(live, request) else { error = PageWords.bindingChangedText; return }
++                if live.status == "recording" { stopping = live } else { cancel(live) }
+             } label: {
+                 Text(live?.status == "recording" ? "Stop recording" : "Cancel recording")
+                     .lineLimit(1)
+@@ -1032,6 +1036,17 @@ package struct RecordPage: View {
+         model.cancelWithUndo(schedule, presenter: presenter)
+     }
+ 
++    /// B2: Stop recording, answered: the page stays, busy, until the server has stopped it, and says why when it has not
++    /// (Codex round 2, medium: it closed first, so a stop that failed looked like one that worked).
++    private func stop(_ schedule: ScheduledRecording) {
++        busy = true
++        Task {
++            let failure = await model.cancelCommitted(schedule)
++            busy = false
++            if let failure { error = failure } else { closeAfterSave() }
++        }
++    }
++
+     /// iPhone (#358, Mark's iPhone design): a half-height sheet for the main and Extra time pages, the full height for the
+     /// Channel page, on the page background. The television's cover is the whole screen. 1.11.1 (items 13-14): the
+     /// iPad's is a card in the pop-up host (`hosted`): no sheet, so nothing to size and no background of its own.
+diff --git a/PigKit/Sources/RecordingsUI/RecordingView.swift b/PigKit/Sources/RecordingsUI/RecordingView.swift
+index fd40b07..42c6e24 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingView.swift
+@@ -367,25 +367,12 @@ package struct RecordingView: View {
+             }
+             // Apple 122 (D-44 point 9): at once, with the 10 s Undo; the page closes.
+             // 1.17.0 (Codex R2 high): one still recording asks first (its capture stops and is erased).
+-            Button {
+-                if deleteAsksFirst { askingStop = true; return }
+-                model.deleteWithUndo(item, presenter: presenter)
+-                dismiss()
+-            } label: { PigOneWidthLabel("Delete", colour: Color.pigDangerText) }
++            Button(action: delete) { PigOneWidthLabel("Delete", colour: Color.pigDangerText) }
+             .pigSecondaryButton()
+             .disabled(model.mutationBusy)
+             .accessibilityLabel("Delete \(item.title)")
+             .accessibilityIdentifier("recording.delete")
+-            .confirmationDialog(RecordedRules.stopAndDeleteTitle(.init(id: "r:\(item.id)", kind: .single, parts: [item])),
+-                                isPresented: $askingStop, titleVisibility: .visible) {
+-                Button(RecordedRules.stopAndDelete, role: .destructive) {
+-                    model.deleteWithUndo(item, presenter: presenter)
+-                    dismiss()
+-                }
+-                .accessibilityIdentifier("recording.stopAndDelete")
+-            } message: {
+-                Text(RecordedRules.stopAndDeleteMessage(.init(id: "r:\(item.id)", kind: .single, parts: [item])))
+-            }
++            .stopAndDeleteQuestion(item, isPresented: $askingStop, delete: deleteNow)
+         }
+     }
+ 
+@@ -438,17 +425,23 @@ package struct RecordingView: View {
+         RecordingDownloadButton(recording: item, client: model.client, fills: compact)
+         #endif
+         // 1.5.0 (R2): no Find breaks on any platform (`detectAds` stays for Settings' ad detection, off by default).
+-        // Apple 122 (D-44 point 9): at once, with the 10 s Undo; the page closes. The server stops a recording still
+-        // being made before deleting it.
+-        Button(role: .destructive) {
+-            model.deleteWithUndo(item, presenter: presenter)
+-            dismiss()
+-        } label: {
++        // Apple 122 (D-44 point 9): at once, with the 10 s Undo; the page closes. One still recording asks first (B2).
++        Button(role: .destructive, action: delete) {
+             Text("Delete").foregroundStyle(Color.pigDanger).frame(maxWidth: compact ? .infinity : nil)
+         }
+         .disabled(model.mutationBusy)
+         .accessibilityLabel("Delete \(item.title)")
+         .accessibilityIdentifier("recording.delete")
++        .stopAndDeleteQuestion(item, isPresented: $askingStop, delete: deleteNow)
++    }
++
++    private func delete() {
++        if deleteAsksFirst { askingStop = true } else { deleteNow() }
++    }
++
++    private func deleteNow() {
++        model.deleteWithUndo(item, presenter: presenter)
++        dismiss()
+     }
+ 
+     @ViewBuilder
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledPage.swift b/PigKit/Sources/RecordingsUI/ScheduledPage.swift
+index 513272d..568a778 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledPage.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledPage.swift
+@@ -125,6 +125,8 @@ struct ScheduledPage: View {
+     @State private var cardWidth: CGFloat = 0
+     /// #12 (D-42): the losing schedule whose "Record this one instead" is being confirmed.
+     @State private var choosing: ScheduledRecording?
++    /// B2: the recording in progress whose Stop is being confirmed.
++    @State private var stopping: ScheduledRecording?
+     #if os(iOS)
+     @Environment(\.horizontalSizeClass) private var sizeClass
+     #endif
+@@ -171,11 +173,16 @@ struct ScheduledPage: View {
+                 .accessibilityIdentifier("scheduled.card")
+                 .task { await model.reloadRules() }
+                 .modifier(ScheduledChoice(model: model, choosing: $choosing))
++                .stopRecordingQuestion($stopping, stop: stop)
+         } else {
+             page
+         }
+     }
+ 
++    private func stop(_ item: ScheduledRecording) {
++        Task { await model.cancelCommitted(item) }
++    }
++
+     private var page: some View {
+         ScrollView {
+             content
+@@ -191,6 +198,7 @@ struct ScheduledPage: View {
+         .accessibilityIdentifier("scheduled.page")
+         .task { await model.reloadRules() }
+         .modifier(ScheduledChoice(model: model, choosing: $choosing))
++        .stopRecordingQuestion($stopping, stop: stop)
+     }
+ 
+     private var content: some View {
+@@ -280,6 +288,7 @@ struct ScheduledPage: View {
+                 ScheduleRow(item: item, all: model.schedules, rule: ScheduledRows.ruleChip(item, rules: rules),
+                             compact: compact, busy: actions.mutationBusy,
+                             cancel: {
++                                if item.status == "recording" { stopping = item; return }
+                                 // 1.4.2 (item 9): a game waiting for its channel is its rule: Cancel removes it, with Undo.
+                                 if let rule = PendingGames.rule(of: item, in: rules) {
+                                     model.removeRuleWithUndo(rule, presenter: presenter)
+@@ -312,8 +321,8 @@ struct ScheduledPage: View {
+     }
+ }
+ 
+-/// "Record this one instead" (#12) still asks first: it makes another recording wait. Every other action on the page acts
+-/// at once with the 10 s Undo (Apple 122).
++/// "Record this one instead" (#12) still asks first: it makes another recording wait. So does stopping a recording in
++/// progress (B2). Every other action on the page acts at once with the 10 s Undo (Apple 122).
+ private struct ScheduledChoice: ViewModifier {
+     let model: BrowseModel
+     @Binding var choosing: ScheduledRecording?
+diff --git a/PigTVTests/ScheduledRulesTests.swift b/PigTVTests/ScheduledRulesTests.swift
+index f9fffbd..b845429 100644
+--- a/PigTVTests/ScheduledRulesTests.swift
++++ b/PigTVTests/ScheduledRulesTests.swift
+@@ -370,6 +370,23 @@ final class ScheduledRulesTests: XCTestCase {
+         XCTAssertEqual([ScheduledRules.stopConfirm, ScheduledRules.stopKeep], ["Stop recording", "Keep recording"])
+     }
+ 
++    /// Audit B2 (Mark, 21 Dec, "Ask first everywhere"): each other screen that can stop or delete a recording in progress
++    /// asks with the shared questions (StopQuestions.swift). Reads the sources, so it skips where they are absent.
++    func testEveryScreenThatStopsOrDeletesARecordingInProgressAsksFirst() throws {
++        for file in ["ScheduledPage.swift", "RecordPage.swift", "SportScheduleViews.swift"] {
++            let text = try SourceFiles.text(file)
++            XCTAssertTrue(text.contains(".stopRecordingQuestion($stopping)") || text.contains(".stopRecordingQuestion($stopping,"), file)
++            XCTAssertTrue(text.contains("status == \"recording\" { stopping = "), "\(file): Stop acts without asking")
++        }
++        for file in ["RecordingView.swift", "SportHomePage.swift"] {
++            let text = try SourceFiles.text(file)
++            XCTAssertTrue(text.contains(".stopAndDeleteQuestion("), file)
++        }
++        let sport = try SourceFiles.text("SportFrontBanners.swift")
++        XCTAssertTrue(sport.contains("case .delete where recording.status == \"recording\" && !confirmedLive: asksFirst?(recording)"),
++                      "Sport's Catch up deletes a recording in progress without asking")
++    }
++
+     /// Codex validation (medium): what the pop-up's press does, as the view runs it.
+     func testWhatAPressOnTheBookingPopUpDoes() {
+         let live = booking(1, "Evening News", at: base - hour, status: "recording")
+diff --git a/PigTVUITests/RecordPageUITests.swift b/PigTVUITests/RecordPageUITests.swift
+index c750fc4..2e0e8dc 100644
+--- a/PigTVUITests/RecordPageUITests.swift
++++ b/PigTVUITests/RecordPageUITests.swift
+@@ -133,5 +133,21 @@ final class RecordPageUITests: XCTestCase {
+         XCTAssertTrue(extraRow.label.hasSuffix("1 min early, 1 min late"), extraRow.label)
+         attach(app, "record-game-extra-chosen")
+     }
++
++    /// Audit B2 (Mark, 21 Dec): Stop on a recording in progress asks first; Menu keeps it recording and the page stays.
++    @MainActor
++    func testStoppingARecordingInProgressAsksFirst() throws {
++        let app = launch("record-change", flip: "recording")
++        let stop = app.buttons["record.cancelRecording"]
++        XCTAssertTrue(stop.waitForExistence(timeout: 5))
++        XCTAssertTrue(waitUntil(10) { stop.label.hasPrefix("Stop recording") }, stop.label)
++        focus(app, "record.cancelRecording")
++        XCUIRemote.shared.press(.select)
++        XCTAssertTrue(app.staticTexts["What it has recorded so far is kept."].waitForExistence(timeout: 5), "Stop did not ask first")
++        attach(app, "record-change-stop-question")
++        XCUIRemote.shared.press(.menu)
++        XCTAssertTrue(waitUntil { stop.isHittable }, "the page closed")
++        XCTAssertFalse(app.descendants(matching: .any)["undo.toast"].exists, "nothing was stopped")
++    }
+ }
+ #endif
+diff --git a/PigTVUITests/TouchLayoutUITests.swift b/PigTVUITests/TouchLayoutUITests.swift
+index 6a681b1..69729a2 100644
+--- a/PigTVUITests/TouchLayoutUITests.swift
++++ b/PigTVUITests/TouchLayoutUITests.swift
+@@ -76,6 +76,29 @@ final class TouchLayoutUITests: XCTestCase {
+         }
+     }
+ 
++    /// Audit B2 (Mark, 21 Dec): Stop on a recording in progress asks first, on the iPhone and iPad: Keep recording leaves
++    /// it as it was (before, one press stopped it and closed the page).
++    @MainActor
++    func testStoppingARecordingInProgressAsksFirst() throws {
++        XCUIDevice.shared.orientation = .portrait
++        let app = XCUIApplication()
++        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "record-change"
++        app.launchEnvironment["PIGTV_UI_TEST_RECORD_FLIP"] = "recording"
++        app.launch()
++        let stop = app.buttons["record.cancelRecording"]
++        XCTAssertTrue(stop.waitForExistence(timeout: 15), "no record page")
++        let recording = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Stop recording'"), object: stop)
++        XCTAssertEqual(XCTWaiter.wait(for: [recording], timeout: 15), .completed, stop.label)
++        stop.tap()
++        XCTAssertTrue(app.staticTexts["What it has recorded so far is kept."].waitForExistence(timeout: 5), "Stop did not ask first")
++        XCTAssertFalse(app.descendants(matching: .any)["undo.toast"].exists, "nothing has stopped yet")
++        let keep = app.buttons["Keep recording"]
++        // A dialog drawn as a popover (iPad) has no cancel button: a tap outside it is Keep recording.
++        if keep.exists { keep.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap() }
++        XCTAssertTrue(app.staticTexts["What it has recorded so far is kept."].waitForNonExistence(timeout: 5))
++        XCTAssertFalse(app.descendants(matching: .any)["undo.toast"].exists, "it was kept")
++    }
++
+     /// #255: in iPhone landscape a programme's or channel's menu ran off the bottom of the screen (its last rows could not
+     /// be reached). It is capped at the screen and its rows scroll.
+     @MainActor
+-- 
+2.43.0
+

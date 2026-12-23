@@ -1,0 +1,65 @@
+From ab538c2043c6a039554c3265ab2c83e28be97047 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 18:43:56 +0000
+Subject: [PATCH 6/8] refactor: a delete can say whether it was asked about
+ while recording (shared rules, Recordings)
+
+Nothing uses it yet.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/SportCore/RecordedRules.swift          | 11 +++++++++++
+ .../Sources/SportCore/RecordingsHome+SportCore.swift  |  5 ++++-
+ 2 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/PigKit/Sources/SportCore/RecordedRules.swift b/PigKit/Sources/SportCore/RecordedRules.swift
+index d6cbec1..416dcee 100644
+--- a/PigKit/Sources/SportCore/RecordedRules.swift
++++ b/PigKit/Sources/SportCore/RecordedRules.swift
+@@ -785,6 +785,17 @@ nonisolated package enum RecordedRules {
+     /// Codex R2 (high): a group put together from titles alone (an event without one game id, a series) can hold
+     /// recordings that are not one thing; its Delete shows each part (name, channel, day) and asks first.
+     package static func deleteAsks(_ tile: Tile) -> Bool { tile.isRecording || isInferred(tile) }
++    /// Whether Delete asks now: `shown` is what the menu was opened on, `now` the same tile as the library has it. A part that
++    /// has started recording since the question (or since the menu opened) is asked about, whatever was answered before.
++    package static func deleteAsks(_ now: Tile, shown: Tile, confirming: Bool) -> Bool {
++        confirming ? !liveIDs(now).isSubset(of: liveIDs(shown)) : deleteAsks(now)
++    }
++    /// The recordings of `tile` being made: what a Stop and delete question names, and so what its answer covers.
++    package static func liveIDs(_ tile: Tile) -> Set<Int> { Set(tile.parts.filter { $0.status == "recording" }.map(\.id)) }
++    /// `tile` with its recordings as they are now (a menu can stay open over a refresh).
++    package static func current(_ tile: Tile, in recordings: [Recording]) -> Tile {
++        Tile(id: tile.id, kind: tile.kind, parts: tile.parts.map { part in recordings.first { $0.id == part.id } ?? part })
++    }
+     package static func isInferred(_ tile: Tile) -> Bool {
+         switch tile.kind {
+         case .single: false
+diff --git a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+index 88e076f..2d6f782 100644
+--- a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
++++ b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+@@ -215,6 +215,8 @@ nonisolated package struct PendingRemoval: Codable, Equatable, Sendable {
+     /// Only while the server still lists it as failed or missed, asked again just before it is sent (nil: an operation
+     /// logged by an earlier version, or one that needs no such check).
+     package var onlyFailed: Bool?
++    /// A recording's delete that was asked about while it was being made, so it may stop it. nil: not (or an older version's).
++    package var stops: Bool? = nil
+ 
+     /// The key the lists hide it by (`RecordingsHome.key`).
+     package var key: String { Self.key(kind, id) }
+@@ -228,7 +230,8 @@ nonisolated package struct PendingRemoval: Codable, Equatable, Sendable {
+         }
+     }
+ 
+-    package init(kind: Kind, id: Int, scope: String, onlyFailed: Bool? = nil) {
++    package init(kind: Kind, id: Int, scope: String, onlyFailed: Bool? = nil, stops: Bool = false) {
++        self.stops = stops ? true : nil
+         self.kind = kind
+         self.id = id
+         self.scope = scope
+-- 
+2.43.0
+

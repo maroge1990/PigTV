@@ -1,0 +1,908 @@
+From 51187b4d62e0452fee00057dceafdb1493dd42d4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:14 +0000
+Subject: [PATCH 4/8] Recordings: a missed or failed recording is an amber card
+ where the recording would be
+
+Mark's option C. Refs maroge1990/PigTV#416
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../RecordingsCore/RecordingsData.swift       |  62 +++++-
+ .../Sources/RecordingsUI/AttentionCards.swift | 138 ++++++++++++
+ .../Sources/RecordingsUI/RecordedPage.swift   | 198 ++++++++++++------
+ .../Sources/RecordingsUI/RecordingsView.swift |   9 +-
+ .../Sources/RecordingsUI/ScheduledPage.swift  |   2 +-
+ .../RecordingsUI/ScheduledSection.swift       |  62 +++---
+ PigKit/Sources/SportCore/RecordedRules.swift  |  13 ++
+ PigTVTests/RecordedDeleteTests.swift          |  85 ++++++++
+ PigTVTests/RecordingsLookTests.swift          |  30 +++
+ 9 files changed, 499 insertions(+), 100 deletions(-)
+ create mode 100644 PigKit/Sources/RecordingsUI/AttentionCards.swift
+
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index 3da0608..a484e8c 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -722,11 +722,15 @@ final package class RecordingsData {
+     /// return to the foreground (`replayPendingRemovals`, Codex 5b round 1, high). Undo puts the item back with no
+     /// call; a refused call puts it back, says why and stays in the log. The server stops a recording still being made
+     /// before deleting it (C-M).
+-    private func removeWithUndo(_ kind: PendingRemoval.Kind, id: Int, message: String, presenter: AppPresenter) {
++    /// `stands`: checked at the press and as the Undo ends; false leaves the item as it is. `onlyFailed`: the server is
++    /// asked too, just before the call.
++    private func removeWithUndo(_ kind: PendingRemoval.Kind, id: Int, message: String, presenter: AppPresenter, onlyFailed: Bool = false,
++                                while stands: @escaping @MainActor () -> Bool = { true }) {
+         let key = PendingRemoval.key(kind, id)
+         // Codex check of 320: a second removal of something whose removal is already in progress is not made (it would
+         // commit the first one's Undo early).
+         guard !recordingStore.pendingRemovals.contains(key), recordingStore.uncertainRemovals[key] == nil else { return }
++        guard stands() else { actionError = Self.noLongerFailed; return }
+         PigHaptic.play(.delete)
+         recordingStore.pendingRemovals.insert(key)
+         // Apple 126 (Codex 5b round 2, high): while its Undo is open, a logged removal of this item is never replayed.
+@@ -743,9 +747,14 @@ final package class RecordingsData {
+             guard let self else { return }
+             self.openUndoKeys.remove(key)
+             self.undoHosts[key] = nil
+-            let op = self.removalScope.map { PendingRemoval(kind: kind, id: id, scope: $0) }
++            guard stands() else {
++                self.recordingStore.pendingRemovals.remove(key)
++                self.actionError = Self.noLongerFailed
++                return
++            }
++            let op = self.removalScope.map { PendingRemoval(kind: kind, id: id, scope: $0, onlyFailed: onlyFailed ? true : nil) }
+             if let op, !self.isFixture { self.removalLog.add(op) }
+-            self.sendRemoval(kind, id: id, logged: self.isFixture ? nil : op)
++            self.sendRemoval(kind, id: id, onlyFailed: onlyFailed, logged: self.isFixture ? nil : op)
+         }
+     }
+ 
+@@ -1022,7 +1031,7 @@ final package class RecordingsData {
+     private var scheduleTickets = ScheduleTickets()
+ 
+     /// Sends one removal (a committed Undo, or one replayed from the log) and settles the log and the lists.
+-    private func sendRemoval(_ kind: PendingRemoval.Kind, id: Int, logged op: PendingRemoval?,
++    private func sendRemoval(_ kind: PendingRemoval.Kind, id: Int, onlyFailed: Bool = false, logged op: PendingRemoval?,
+                              reported: (@MainActor (RemovalOutcome) -> Void)? = nil) {
+         let key = PendingRemoval.key(kind, id)
+         // 1.12.0 (Codex R1 #3): a held cancel committed by `record`, which holds the slot for it (`slotHeldFor`).
+@@ -1040,7 +1049,7 @@ final package class RecordingsData {
+             // Done meanwhile by another send of the same operation: nothing to do.
+             // (A delete of several counts it as done: another send of it is under way.)
+             if let op, !self.removalLog.contains(op) { self.answerRemovalWaiters(key, nil); reported?(.done); return }
+-            let outcome = await self.performRemoval(kind, id: id, takesSlot: !insideRecord)
++            let outcome = await self.performRemoval(kind, id: id, onlyFailed: onlyFailed, takesSlot: !insideRecord)
+             switch outcome {
+             case .done:
+                 if let op { self.removalLog.remove(op) }
+@@ -1097,7 +1106,8 @@ final package class RecordingsData {
+         for op in removalLog.pending(scope: scope)
+         where !removalLog.inFlight.contains(op.flightKey) && !openUndoKeys.contains(op.key) {
+             recordingStore.pendingRemovals.insert(op.key)
+-            sendRemoval(op.kind, id: op.id, logged: op)
++            // `.deleteSchedule` is only ever a failed or missed one's, also when an earlier version logged it unmarked.
++            sendRemoval(op.kind, id: op.id, onlyFailed: op.onlyFailed == true || op.kind == .deleteSchedule, logged: op)
+         }
+     }
+ 
+@@ -1117,15 +1127,37 @@ final package class RecordingsData {
+     /// `unknown`: no answer came (a transport error or a timeout): the server may or may not have done it.
+     package enum RemovalOutcome: Equatable { case done, failed(String), unknown(String) }
+ 
++    /// Whether the server lists the item as failed or missed now; nil when it is gone. The page's own list can be minutes
++    /// old, and a delete stops a recording in progress and erases its file.
++    private func stillFailed(_ kind: PendingRemoval.Kind, id: Int) async throws -> Bool? {
++        let status: String?
++        if kind == .recording {
++            let list: [Recording] = try await client.decodedOffMain("recordings")
++            status = list.first { $0.id == id }?.status
++        } else {
++            let list: [ScheduledRecording] = try await client.decodedOffMain(
++                "recordings/scheduled", query: [URLQueryItem(name: "include", value: "recent")])
++            status = list.first { $0.id == id }?.status
++        }
++        return status.map { ["missed", "failed"].contains($0) }
++    }
++
+     /// One removal's call. The item already gone (404, or the server's "not found") counts as done.
+     /// `takesSlot` false (1.12.0, Codex R1 #3): sent inside `record`'s operation, which holds the slot and releases it.
+-    private func performRemoval(_ kind: PendingRemoval.Kind, id: Int, takesSlot: Bool = true) async -> RemovalOutcome {
++    private func performRemoval(_ kind: PendingRemoval.Kind, id: Int, onlyFailed: Bool = false, takesSlot: Bool = true) async -> RemovalOutcome {
+         struct Deleted: Decodable { let cancelled: Int? }
+         if takesSlot { mutationBusy = true }
+         actionError = nil
+         actionMessage = nil
+         defer { if takesSlot { mutationBusy = false } }
+         do {
++            if onlyFailed, !isFixture {
++                switch try await stillFailed(kind, id: id) {
++                case true?: break
++                case false?: return .failed(Self.noLongerFailed)
++                case nil: return .done
++                }
++            }
+             switch kind {
+             case .recording:
+                 #if DEBUG
+@@ -1163,6 +1195,16 @@ final package class RecordingsData {
+         }
+     }
+ 
++    /// A failed recording's Delete (its amber card, Needs attention). Codex on the look fixes (high): only while it is still
++    /// failed, at the press, as its Undo ends, and on the server just before it is sent (`stillFailed`; it can wait for
++    /// another change, or for the next launch): one that records again meanwhile was never asked about and is kept.
++    package func deleteFailedWithUndo(_ item: Recording, presenter: AppPresenter) {
++        deletesBegun[item.id, default: 0] += 1
++        removeWithUndo(.recording, id: item.id, message: "\(item.title) deleted", presenter: presenter, onlyFailed: true) { [weak self] in
++            (self?.recordings.first { $0.id == item.id } ?? item).status == "failed"
++        }
++    }
++
+     package func deleteWithUndo(_ item: Recording, presenter: AppPresenter) {
+         deletesBegun[item.id, default: 0] += 1
+         removeWithUndo(.recording, id: item.id, message: "\(item.title) deleted", presenter: presenter)
+@@ -1284,9 +1326,13 @@ final package class RecordingsData {
+ 
+     /// A failed or missed schedule (Needs attention), with its partial files.
+     package func deleteScheduleWithUndo(_ item: ScheduledRecording, presenter: AppPresenter) {
+-        removeWithUndo(.deleteSchedule, id: item.id, message: "\(item.title) deleted", presenter: presenter)
++        removeWithUndo(.deleteSchedule, id: item.id, message: "\(item.title) deleted", presenter: presenter, onlyFailed: true) { [weak self] in
++            ["missed", "failed"].contains((self?.schedules.first { $0.id == item.id } ?? item).status)
++        }
+     }
+ 
++    package static let noLongerFailed = "That recording has started again, so it was kept."
++
+     package func removeRuleWithUndo(_ rule: RecordingRule, presenter: AppPresenter) {
+         removeWithUndo(.rule, id: rule.id, message: "Rule removed: \(rule.summary)", presenter: presenter)
+     }
+diff --git a/PigKit/Sources/RecordingsUI/AttentionCards.swift b/PigKit/Sources/RecordingsUI/AttentionCards.swift
+new file mode 100644
+index 0000000..4feaec2
+--- /dev/null
++++ b/PigKit/Sources/RecordingsUI/AttentionCards.swift
+@@ -0,0 +1,138 @@
++import SwiftUI
++import PigBase
++import PigState
++import RecordingsCore
++import SportCore
++import SportUI
++
++// #416 (Mark, 22 Dec 2026: option C; app-review/attention/AttentionBoard.png): on the Apple TV and the iPad a missed or
++// failed recording is an amber card in Recorded's library, where the recording would have been. A press opens its pop-up
++// with one action, Delete, at once with Undo. The iPhone keeps its Needs attention list (`ScheduledPage`).
++
++nonisolated extension AttentionItem {
++    var title: String {
++        switch self {
++        case .schedule(let item): item.title
++        case .recording(let item): item.title
++        }
++    }
++
++    /// When it should have been recorded.
++    var date: Date? {
++        switch self {
++        case .schedule(let item): item.start
++        case .recording(let item): item.started
++        }
++    }
++
++    var channel: String? {
++        switch self {
++        case .schedule(let item): item.channel_name
++        case .recording(let item): item.channel_name
++        }
++    }
++
++    /// The card's amber word.
++    var word: String {
++        if case .schedule(let item) = self, item.status == "missed" { return "Missed" }
++        return "Failed"
++    }
++}
++
++/// What the library's grid draws, in order: its tiles, and each missed or failed recording in its place among them.
++nonisolated enum LibraryEntry: Identifiable {
++    case tile(RecordedRules.Tile)
++    case attention(AttentionItem)
++
++    var id: String {
++        switch self {
++        case .tile(let tile): tile.id
++        case .attention(let item): "a:" + item.id
++        }
++    }
++
++    static func merged(_ library: [RecordedRules.Tile], attention: [AttentionItem], sort: RecordedRules.Sort) -> [LibraryEntry] {
++        var before: [Int: [AttentionItem]] = [:]
++        for item in attention {
++            before[RecordedRules.place(date: item.date ?? .distantPast, title: item.title, in: library, by: sort), default: []].append(item)
++        }
++        return (0...library.count).flatMap { index -> [LibraryEntry] in
++            let items = (before[index] ?? []).sorted { a, b in
++                switch sort {
++                case .newest: (a.date ?? .distantPast) > (b.date ?? .distantPast)
++                case .oldest: (a.date ?? .distantPast) < (b.date ?? .distantPast)
++                case .title: RecordedRules.fold(a.title) < RecordedRules.fold(b.title)
++                }
++            }
++            return items.map(LibraryEntry.attention) + (library.indices.contains(index) ? [.tile(library[index])] : [])
++        }
++    }
++}
++
++/// The amber card's pop-up asked.
++struct AttentionRequest: Identifiable {
++    let id = UUID()
++    let item: AttentionItem
++    let look: RecordedLook
++    let meta: String
++}
++
++/// The library's card (`SportHomeCard`) on the warning tint, its amber word where a recording has its length.
++struct AttentionCard: View {
++    let item: AttentionItem
++    let look: RecordedLook
++    let client: APIClient
++    let metrics: SportHomeCardMetrics
++
++    var body: some View {
++        SportHomeCard(left: look.competition ?? item.channel, corner: .problem(item.word), content: content, league: look.league,
++                      client: client, metrics: metrics)
++    }
++
++    private var content: SportHomeCard.Content {
++        guard look.sides.count == 2 else {
++            return .event(title: look.title, subtitle: look.subtitle, logo: look.logo, followed: look.followed)
++        }
++        return .sides(look.sides.indices.map { index in
++            SportHomeCard.Side(name: look.sides[index].name, logo: look.sides[index].cachedLogo,
++                               followed: look.followedSides.contains(index))
++        })
++    }
++
++    /// VoiceOver: what the card shows, in reading order.
++    static func words(_ item: AttentionItem, look: RecordedLook, day: String?) -> String {
++        [look.sides.count == 2 ? "\(look.sides[0].name) v \(look.sides[1].name)" : look.title, look.competition ?? item.channel,
++         item.word, day].compactMap { $0 }.joined(separator: ", ")
++    }
++}
++
++/// The pop-up: the header, then Delete (focused). Back or a tap outside closes it.
++struct AttentionOptionsCard: View {
++    let request: AttentionRequest
++    let client: APIClient
++    let delete: () -> Void
++    let close: () -> Void
++    @FocusState private var focused: Bool
++    @Environment(\.pigPopUpCover) private var cover
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: PigSpacing.m) {
++            RecordedHeader(look: request.look, meta: request.meta, client: client)
++            Button(action: delete) { Text("Delete").foregroundStyle(Color.pigDangerText).lineLimit(1) }
++                .buttonStyle(RecordedRowStyle())
++                .focused($focused)
++                .accessibilityIdentifier("attention.delete")
++        }
++        .padding(RecordedHeaderMetrics.cardPadding)
++        .frame(width: RecordedHeaderMetrics.cardWidth)
++        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        #if os(tvOS)
++        .focusSection()
++        .onExitCommand(perform: cover == nil ? close : nil)
++        #endif
++        .defaultFocus($focused, true)
++        .onAppear { focused = true }
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("attention.options")
++    }
++}
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+index f320cd7..2628d35 100644
+--- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+@@ -163,6 +163,8 @@ struct RecordedPage<Other: View>: View {
+     let presenter: AppPresenter
+     /// The recordings shown (the shelf, without those being removed).
+     let shelf: [Recording]
++    /// #416: the missed and failed ones, drawn in the library while no filter narrows it.
++    let attention: [AttentionItem]
+     /// Content (the library), or the state's own view (loading, failed, empty) under the header.
+     let hasContent: Bool
+     /// A recording with nothing to play yet: its page (the TV) or card (the iPad).
+@@ -178,6 +180,7 @@ struct RecordedPage<Other: View>: View {
+     @State private var panel: RecordedPanel?
+     @State private var choice: RecordedChoiceRequest?
+     @State private var hold: RecordedHoldRequest?
++    @State private var problem: AttentionRequest?
+     @State private var after = PigPopUpDeferredChoice<@MainActor () -> Void>()
+     @State private var selecting = false
+     @State private var selection = RecordedRules.Selection()
+@@ -194,13 +197,14 @@ struct RecordedPage<Other: View>: View {
+     @FocusState private var focus: String?
+     #endif
+ 
+-    init(model: BrowseModel, presenter: AppPresenter, shelf: [Recording], hasContent: Bool,
++    init(model: BrowseModel, presenter: AppPresenter, shelf: [Recording], attention: [AttentionItem] = [], hasContent: Bool,
+          openDetails: @escaping (Recording) -> Void, play: @escaping (RecordingPlay) -> Void,
+          showsDownloads: Bool = false, openDownloads: @escaping () -> Void = {},
+          @ViewBuilder other: @escaping () -> Other) {
+         self.model = model
+         self.presenter = presenter
+         self.shelf = shelf
++        self.attention = attention
+         self.hasContent = hasContent
+         self.openDetails = openDetails
+         self.play = play
+@@ -222,7 +226,11 @@ struct RecordedPage<Other: View>: View {
+         let labels = model.sportFront.labels
+         let games = games, known = known
+         var table: [Int: RecordedRules.Facts] = [:]
+-        for item in shelf {
++        let failed = attention.compactMap { item -> Recording? in
++            if case .recording(let value) = item { return value }
++            return nil
++        }
++        for item in shelf + failed {
+             let game = RecordingsTV.game(for: item, in: games)
+             let teams = RecordingTeams.match(item, games: games, known: known)?.map(\.name) ?? []
+             // #460: the recording's own league and sport (server 3.15.0) once the front page no longer has its game.
+@@ -310,8 +318,10 @@ struct RecordedPage<Other: View>: View {
+         let tiles = RecordedRules.tiles(shelf, facts: facts)
+         let filter = RecordedRules.normalized(navigation.recordedFilter, tiles: tiles, facts: facts, progress: progress)
+         let library = RecordedRules.filtered(tiles, filter, facts: facts, progress: progress)
++        let entries = LibraryEntry.merged(library, attention: filter.isActive ? [] : attention, sort: filter.sort)
+         let continuing = filter.isActive || selecting ? [] : RecordedRules.continueWatching(shelf, progress: progress)
+-        return GeometryReader { proxy in
++        // In two steps: one chain with every pop-up is past what the compiler can type-check.
++        let content = GeometryReader { proxy in
+             #if os(iOS)
+             let fills = SportWindow.fillsScreen(width: Double(proxy.size.width)) // #460 Codex R1: a narrow window
+             #else
+@@ -319,7 +329,7 @@ struct RecordedPage<Other: View>: View {
+             #endif
+             let layout = RecordedLayout(width: proxy.size.width, height: proxy.size.height, fillsScreen: fills)
+             ZStack(alignment: .trailing) {
+-                page(layout: layout, tiles: tiles, library: library, continuing: continuing, filter: filter, facts: facts)
++                page(layout: layout, tiles: tiles, library: library, entries: entries, continuing: continuing, filter: filter, facts: facts)
+                     .opacity(panel == nil ? 1 : 0.45)
+                     #if os(tvOS)
+                     .disabled(panel != nil)
+@@ -341,27 +351,7 @@ struct RecordedPage<Other: View>: View {
+             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+         }
+         .pigAnimation(value: panel)
+-        .onChange(of: library.map(\.id)) { old, new in
+-            selection.keep(library) // Codex R2 (high): only what is on screen stays chosen
+-            if case .group(let id) = panel, !new.contains(id) { panel = nil }
+-            #if os(tvOS)
+-            // Default (brief): after a removal focus goes to the next card, else the previous one.
+-            if let focused = focus ?? lastCard, focused.hasPrefix("l:") {
+-                let id = String(focused.dropFirst(2))
+-                let removed = Set(old).subtracting(new)
+-                if removed.contains(id) {
+-                    let target = RecordedRules.focusAfterRemoval(order: old, removed: removed, focused: id)
+-                    // Codex check of 661: saved with no neighbour too (Undo brings it back), and the first removal under a
+-                    // toast keeps its record (a later change of the library cannot replace it).
+-                    if let toast = presenter.pendingUndo?.id, afterToast?.toast != toast {
+-                        afterToast = .init(toast: toast, removed: focused, target: target.map { "l:" + $0 },
+-                                           order: old.map { "l:" + $0 })
+-                    }
+-                    if let target { Task { focus = "l:" + target } }
+-                }
+-            }
+-            #endif
+-        }
++        .onChange(of: entries.map(\.id)) { old, new in libraryChanged(old, new, library: library) }
+         #if os(tvOS)
+         .onChange(of: focus) { _, now in if let now, now.hasPrefix("l:") { lastCard = now } }
+         .onChange(of: presenter.lastUndoEnd) { _, end in
+@@ -369,44 +359,82 @@ struct RecordedPage<Other: View>: View {
+             guard let end, let saved = afterToast, saved.toast == end.id else { return }
+             afterToast = nil
+             guard let target = FocusAfterToast.target(saved, toast: end.id, undone: end.undone, hadFocus: end.hadFocus,
+-                                                      shown: library.map { "l:" + $0.id }) else { return }
++                                                      shown: entries.map { "l:" + $0.id }) else { return }
+             Task { focus = target }
+         }
+         #endif
+         .onChange(of: hasContent) { _, has in if !has { selecting = false; selection = .init(); panel = nil } }
+-        .pigPopUp(item: $choice, afterClose: runAfter) { asked in
+-            RecordedChoiceCard(request: asked, client: model.client, pick: { pick($0, asked) }, close: { choice = nil })
+-                .pigPopUpPresentation(width: .narrow)
+-        }
+-        .pigPopUp(item: $hold, afterClose: runAfter) { asked in
+-            RecordedHoldCard(request: asked, client: model.client, pick: { holdPicked($0, asked) },
+-                             download: { downloadPicked(asked) }, close: { hold = nil })
+-                .pigPopUpPresentation(width: .narrow)
+-        }
+-        .closesForOutsidePlay {
+-            choice = nil
+-            hold = nil
+-        }
+-        .onDisappear { watchPress = nil }
+-        // Codex R1 (medium): a closed panel's part, or any newer press, drops a position lookup still on its way.
+-        .onChange(of: panel) { watchPress = nil }
+-        // Codex R1 (medium): the Sport data the cards and filter read, when nothing has loaded it yet (the iPad opened
+-        // straight on Recordings).
+-        .task {
+-            if model.sportEnabled, sport.front == nil { await sport.load() }
+-        }
++        return popUps(content)
++            .onDisappear { watchPress = nil }
++            // Codex R1 (medium): a closed panel's part, or any newer press, drops a position lookup still on its way.
++            .onChange(of: panel) { watchPress = nil }
++            // Codex R1 (medium): the Sport data the cards and filter read, when nothing has loaded it yet (the iPad opened
++            // straight on Recordings).
++            .task {
++                if model.sportEnabled, sport.front == nil { await sport.load() }
++            }
+         #if DEBUG
+-        .overlay(alignment: .topLeading) {
+-            // 1.18.0 UI tests (Codex validation): what the fixture was asked to cancel ("95", else "none"), never shown.
+-            if model.isFixture {
+-                Text(model.recordingStore.fixtureCancels.isEmpty ? "none" : model.recordingStore.fixtureCancels.map(String.init).joined(separator: ","))
+-                    .font(.system(size: PigType.caption)).opacity(0.01).allowsHitTesting(false)
+-                    .accessibilityIdentifier("fixture.cancels")
++            .overlay(alignment: .topLeading) {
++                // 1.18.0 UI tests (Codex validation): what the fixture was asked to cancel ("95", else "none"), never shown.
++                if model.isFixture {
++                    Text(model.recordingStore.fixtureCancels.isEmpty ? "none" : model.recordingStore.fixtureCancels.map(String.init).joined(separator: ","))
++                        .font(.system(size: PigType.caption)).opacity(0.01).allowsHitTesting(false)
++                        .accessibilityIdentifier("fixture.cancels")
++                }
++            }
++        #endif
++            .accessibilityElement(children: .contain)
++            .accessibilityIdentifier("recorded")
++    }
++
++    /// The page's pop-ups: which recording to play, a hold's choices, and a missed or failed one's.
++    private func popUps(_ content: some View) -> some View {
++        content
++            .pigPopUp(item: $choice, afterClose: runAfter) { asked in
++                RecordedChoiceCard(request: asked, client: model.client, pick: { pick($0, asked) }, close: { choice = nil })
++                    .pigPopUpPresentation(width: .narrow)
++            }
++            .pigPopUp(item: $hold, afterClose: runAfter) { asked in
++                RecordedHoldCard(request: asked, client: model.client, pick: { holdPicked($0, asked) },
++                                 download: { downloadPicked(asked) }, close: { hold = nil })
++                    .pigPopUpPresentation(width: .narrow)
++            }
++            .pigPopUp(item: $problem, afterClose: runAfter) { asked in
++                AttentionOptionsCard(request: asked, client: model.client, delete: {
++                    let model = model, presenter = presenter
++                    after.choose { ScheduledRows.delete(asked.item, model: model, presenter: presenter) }
++                    problem = nil
++                }, close: { problem = nil })
++                    .pigPopUpPresentation(width: .narrow)
++            }
++            .closesForOutsidePlay {
++                problem = nil
++                choice = nil
++                hold = nil
++            }
++    }
++
++    /// What a change of the library leaves chosen, open and focused.
++    private func libraryChanged(_ old: [String], _ new: [String], library: [RecordedRules.Tile]) {
++        selection.keep(library) // Codex R2 (high): only what is on screen stays chosen
++        if case .group(let id) = panel, !new.contains(id) { panel = nil }
++        #if os(tvOS)
++        // Default (brief): after a removal focus goes to the next card, else the previous one.
++        if let focused = focus ?? lastCard, focused.hasPrefix("l:") {
++            let id = String(focused.dropFirst(2))
++            let removed = Set(old).subtracting(new)
++            if removed.contains(id) {
++                let target = RecordedRules.focusAfterRemoval(order: old, removed: removed, focused: id)
++                // Codex check of 661: saved with no neighbour too (Undo brings it back), and the first removal under a
++                // toast keeps its record (a later change of the library cannot replace it).
++                if let toast = presenter.pendingUndo?.id, afterToast?.toast != toast {
++                    afterToast = .init(toast: toast, removed: focused, target: target.map { "l:" + $0 },
++                                       order: old.map { "l:" + $0 })
++                }
++                if let target { Task { focus = "l:" + target } }
+             }
+         }
+         #endif
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("recorded")
+     }
+ 
+     private func runAfter() {
+@@ -417,7 +445,7 @@ struct RecordedPage<Other: View>: View {
+     // MARK: The page
+ 
+     private func page(layout: RecordedLayout, tiles: [RecordedRules.Tile], library: [RecordedRules.Tile],
+-                      continuing: [Recording], filter: RecordedRules.Filter,
++                      entries: [LibraryEntry], continuing: [Recording], filter: RecordedRules.Filter,
+                       facts: @escaping (Recording) -> RecordedRules.Facts) -> some View {
+         VStack(alignment: .leading, spacing: PigSpacing.m) {
+             header(library: library, filter: filter)
+@@ -437,7 +465,7 @@ struct RecordedPage<Other: View>: View {
+                         if !continuing.isEmpty {
+                             continueRow(continuing, tiles: tiles, layout: layout, facts: facts)
+                         }
+-                        libraryGrid(library, filter: filter, layout: layout, facts: facts)
++                        libraryGrid(library, entries: entries, filter: filter, layout: layout, facts: facts)
+                     }
+                     .padding(.bottom, PigSpacing.l)
+                     .padding(.vertical, PigSpacing.s)
+@@ -558,7 +586,7 @@ struct RecordedPage<Other: View>: View {
+ 
+     // MARK: Library (item 2)
+ 
+-    private func libraryGrid(_ library: [RecordedRules.Tile], filter: RecordedRules.Filter, layout: RecordedLayout,
++    private func libraryGrid(_ library: [RecordedRules.Tile], entries: [LibraryEntry], filter: RecordedRules.Filter, layout: RecordedLayout,
+                              facts: @escaping (Recording) -> RecordedRules.Facts) -> some View {
+         VStack(alignment: .leading, spacing: PigSpacing.s) {
+             HStack(alignment: .firstTextBaseline, spacing: PigSpacing.m) {
+@@ -567,7 +595,7 @@ struct RecordedPage<Other: View>: View {
+                     .foregroundStyle(Color.pigSecondary).pigFigures().lineLimit(1)
+                     .accessibilityIdentifier("recorded.counts")
+             }
+-            if library.isEmpty {
++            if entries.isEmpty {
+                 Text("Nothing matches").font(.system(size: RecordedText.title)).foregroundStyle(Color.pigSecondary)
+                     .padding(.vertical, PigSpacing.l)
+                     .accessibilityIdentifier("recorded.library.empty")
+@@ -576,10 +604,15 @@ struct RecordedPage<Other: View>: View {
+                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(layout.cardWidth), spacing: RecordedLayout.gap, alignment: .top),
+                                          count: layout.columns),
+                           alignment: .leading, spacing: RecordedLayout.gap) {
+-                    ForEach(library) { tile in
+-                        let lead = facts(tile.lead)
+-                        cardButton(tile, id: "l:" + tile.id, look: tile.isGroup ? groupLook(tile, facts: lead) : look(tile.lead, facts: lead),
+-                                   metrics: metrics, facts: facts)
++                    ForEach(entries) { entry in
++                        switch entry {
++                        case .tile(let tile):
++                            let lead = facts(tile.lead)
++                            cardButton(tile, id: "l:" + tile.id, look: tile.isGroup ? groupLook(tile, facts: lead) : look(tile.lead, facts: lead),
++                                       metrics: metrics, facts: facts)
++                        case .attention(let item):
++                            attentionButton(item, id: "l:" + entry.id, metrics: metrics, facts: facts)
++                        }
+                     }
+                 }
+                 #if os(tvOS)
+@@ -620,6 +653,45 @@ struct RecordedPage<Other: View>: View {
+         .accessibilityIdentifier("recorded.card.\(id)")
+     }
+ 
++    // MARK: Missed and failed (#416)
++
++    private func attentionLook(_ item: AttentionItem, facts: (Recording) -> RecordedRules.Facts) -> RecordedLook {
++        switch item {
++        case .recording(let value):
++            var look = look(value, facts: facts(value))
++            if look.logo == nil, !look.isSport { look.logo = value.image ?? value.channel_logo }
++            return look
++        case .schedule(let value):
++            var look = BookingLook.make(value, front: front, labels: model.sportFront.labels).header(title: value.title)
++            if look.competition == nil { look.competition = value.channel_name }
++            if look.logo == nil { look.logo = value.image }
++            return look
++        }
++    }
++
++    private func attentionButton(_ item: AttentionItem, id: String, metrics: SportHomeCardMetrics,
++                                 facts: @escaping (Recording) -> RecordedRules.Facts) -> some View {
++        let look = attentionLook(item, facts: facts)
++        let day = item.date.map { RecordingsTV.date(of: $0, now: Date()) }
++        return Button {
++            watchPress = nil
++            let time = item.date.map { $0.formatted(date: .omitted, time: .shortened) }
++            problem = AttentionRequest(item: item, look: look,
++                                       meta: [look.competition ?? item.channel, day, time].compactMap { $0 }.joined(separator: " · "))
++        } label: {
++            AttentionCard(item: item, look: look, client: model.client, metrics: metrics)
++        }
++        .buttonStyle(SportGameTileStyle())
++        // Select several deletes recordings; there is nothing here to choose.
++        .disabled(selecting)
++        .opacity(selecting ? 0.45 : 1)
++        #if os(tvOS)
++        .focused($focus, equals: id)
++        #endif
++        .accessibilityLabel(AttentionCard.words(item, look: look, day: day))
++        .accessibilityIdentifier("recorded.card.\(id)")
++    }
++
+     // MARK: Press (item 3)
+ 
+     private func press(_ tile: RecordedRules.Tile, look: RecordedLook) {
+diff --git a/PigKit/Sources/RecordingsUI/RecordingsView.swift b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+index dafe570..c6fa3ac 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingsView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+@@ -220,7 +220,12 @@ package struct RecordingsView: View {
+     }
+ 
+     /// #280: what the page shows (the model's answer, not worked out here): the list is empty when nothing is recorded.
+-    private var state: PageState { model.recordingsState(isEmpty: shelf.isEmpty) }
++    private var state: PageState { model.recordingsState(isEmpty: shelf.isEmpty && attention.isEmpty) }
++
++    /// #416: the missed and failed recordings Recorded shows (Apple TV and iPad; the iPhone lists them under Scheduled).
++    private var attention: [AttentionItem] {
++        compact ? [] : ScheduledRows.attention(recordings: model.recordings, schedules: model.schedules, hidden: store.pendingRemovals)
++    }
+ 
+     @ViewBuilder
+     private var status: some View {
+@@ -274,7 +279,7 @@ package struct RecordingsView: View {
+     /// 1.18.0 (item 5): the strip's Scheduled and Recurring are sections of this page (ScheduledSection.swift), no longer
+     /// the pages and card 1.17.0 opened.
+     private func recordedPage(openDetails: @escaping (Recording) -> Void) -> some View {
+-        RecordedPage(model: model, presenter: presenter, shelf: shelf, hasContent: hasContent,
++        RecordedPage(model: model, presenter: presenter, shelf: shelf, attention: attention, hasContent: hasContent,
+                      openDetails: openDetails, play: { playing = $0 },
+                      showsDownloads: recordedShowsDownloads, openDownloads: { path.append(.downloads) }) {
+             recordedOther
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledPage.swift b/PigKit/Sources/RecordingsUI/ScheduledPage.swift
+index 4c945b1..6c0f649 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledPage.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledPage.swift
+@@ -350,7 +350,7 @@ extension ScheduledRows {
+     @MainActor static func delete(_ item: AttentionItem, model: BrowseModel, presenter: AppPresenter) {
+         switch item {
+         case .schedule(let value): model.deleteScheduleWithUndo(value, presenter: presenter)
+-        case .recording(let value): model.deleteWithUndo(value, presenter: presenter)
++        case .recording(let value): model.recordingsData.deleteFailedWithUndo(value, presenter: presenter)
+         }
+     }
+ }
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index b702c46..cfd6776 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -56,6 +56,40 @@ struct BookingLook {
+     var followed: Bool { gameFollowed || !followedSides.isEmpty }
+     /// Team badges only when the Sport data has a logo for a side (else the competition's logo, else the programme's art).
+     var showsBadges: Bool { sides.count == 2 && sides.contains { $0.logo != nil } }
++
++    /// A booking as the Sport data shows it (the Scheduled rows, and #416: a missed one's card).
++    static func make(_ item: ScheduledRecording, front: SportFront?, labels: [String: String]) -> BookingLook {
++        let games = front?.games ?? []
++        let follows = front?.follows.map(\.name) ?? []
++        let known = RecordingTeams.known(games: games, follows: front?.follows ?? [])
++        let game = item.game.flatMap { id in games.first { $0.id == id } }
++        var look = BookingLook()
++        look.league = game?.league
++        look.competition = game.map { SportLabels.label($0.league, in: labels) }
++        look.competitionLogo = game?.cachedCompetitionLogo
++        look.image = item.image
++        look.gameFollowed = game?.followed == true
++        if let teams = RecordingTeams.match(title: item.title, games: games, gameId: item.game, known: known), teams.count == 2 {
++            look.sides = teams
++            look.followedSides = Set(teams.indices.filter { index in
++                follows.contains { RecordingTeams.same(teams[index].name, $0) || RecordingTeams.same($0, teams[index].name) }
++            })
++        }
++        return look
++    }
++
++    /// The pop-up's header.
++    func header(title: String) -> RecordedLook {
++        var header = RecordedLook(title: title)
++        header.sides = sides.map { RecordingSides.Side(name: $0.name, logo: $0.logo) }
++        header.followedSides = followedSides
++        header.followed = followed
++        header.league = league
++        header.logo = competitionLogo
++        header.competition = competition
++        header.isSport = !sides.isEmpty || league != nil
++        return header
++    }
+ }
+ 
+ /// The booking pop-up asked (Mock 21).
+@@ -171,24 +205,7 @@ struct RecordingsScheduledSection: View {
+     // MARK: A row
+ 
+     private func bookingLook(_ item: ScheduledRecording) -> BookingLook {
+-        let front = sport.front
+-        let games = front?.games ?? []
+-        let follows = front?.follows.map(\.name) ?? []
+-        let known = RecordingTeams.known(games: games, follows: front?.follows ?? [])
+-        let game = item.game.flatMap { id in games.first { $0.id == id } }
+-        var look = BookingLook()
+-        look.league = game?.league
+-        look.competition = game.map { SportLabels.label($0.league, in: sport.labels) }
+-        look.competitionLogo = game?.cachedCompetitionLogo
+-        look.image = item.image
+-        look.gameFollowed = game?.followed == true
+-        if let teams = RecordingTeams.match(title: item.title, games: games, gameId: item.game, known: known), teams.count == 2 {
+-            look.sides = teams
+-            look.followedSides = Set(teams.indices.filter { index in
+-                follows.contains { RecordingTeams.same(teams[index].name, $0) || RecordingTeams.same($0, teams[index].name) }
+-            })
+-        }
+-        return look
++        BookingLook.make(item, front: sport.front, labels: sport.labels)
+     }
+ 
+     private func row(_ item: ScheduledRecording) -> some View {
+@@ -267,14 +284,7 @@ struct RecordingsScheduledSection: View {
+         guard !actions.isEmpty else { return nil } // being cancelled: nothing to do
+         var titles: [ScheduledRules.Action: String] = [:]
+         for action in actions { titles[action] = ScheduledRules.actionTitle(action, item, rules: rules) }
+-        var header = RecordedLook(title: item.title)
+-        header.sides = look.sides.map { RecordingSides.Side(name: $0.name, logo: $0.logo) }
+-        header.followedSides = look.followedSides
+-        header.followed = look.followed
+-        header.league = look.league
+-        header.logo = look.competitionLogo
+-        header.competition = look.competition
+-        header.isSport = !look.sides.isEmpty || look.league != nil
++        let header = look.header(title: item.title)
+         let meta = [RecordingsHome.when(item.start, now: Date()), item.isWaitingForChannel ? nil : item.channel_name,
+                     ScheduledRules.scheduledBy(item, rules: rules)].compactMap { $0 }.joined(separator: " · ")
+         return BookingRequest(item: item, actions: actions, titles: titles, look: header, meta: meta)
+diff --git a/PigKit/Sources/SportCore/RecordedRules.swift b/PigKit/Sources/SportCore/RecordedRules.swift
+index a6ff166..d6cbec1 100644
+--- a/PigKit/Sources/SportCore/RecordedRules.swift
++++ b/PigKit/Sources/SportCore/RecordedRules.swift
+@@ -413,6 +413,19 @@ nonisolated package enum RecordedRules {
+         }
+     }
+ 
++    /// #416: where in the library (sorted by `sort`) a missed or failed recording goes: the index of the tile it is drawn
++    /// before, `library.count` for the end. One recording now stays first.
++    package static func place(date: Date, title: String, in library: [Tile], by sort: Sort) -> Int {
++        let time = date.timeIntervalSince1970 * 1000
++        return library.firstIndex { tile in
++            switch sort {
++            case .newest: !tile.isRecording && tile.newest < time
++            case .oldest: tile.oldest > time
++            case .title: fold(Self.title(tile)) > fold(title)
++            }
++        } ?? library.count
++    }
++
+     package enum ContentType: String, CaseIterable, Identifiable, Sendable {
+         case all, sport, shows
+         package var id: String { rawValue }
+diff --git a/PigTVTests/RecordedDeleteTests.swift b/PigTVTests/RecordedDeleteTests.swift
+index 9df8859..0a6a6e3 100644
+--- a/PigTVTests/RecordedDeleteTests.swift
++++ b/PigTVTests/RecordedDeleteTests.swift
+@@ -161,6 +161,91 @@ final class RecordedDeleteTests: XCTestCase {
+         XCTAssertEqual(presenter.pendingUndo?.message, "3 recordings deleted")
+     }
+ 
++    private func row(_ status: String) -> String { #"{"id":40,"title":"Final","status":"\#(status)"}"# }
++    private func finalGame(_ status: String) throws -> Recording {
++        try JSONDecoder().decode(Recording.self, from: Data(row(status).utf8))
++    }
++
++    /// Codex on the look fixes (high): a failed recording's Delete never takes one that has started again, at the press or
++    /// while its Undo is open.
++    func testAFailedRecordingThatRecordsAgainIsKept() async throws {
++        let log = Locked<[String]>([])
++        let http = try server(log, listed: "[\(row("recording"))]")
++        defer { http.stop() }
++        let model = try model(http)
++        let failed = try finalGame("failed")
++        model.recordings = [failed]
++        let presenter = presenter()
++        model.recordingsData.deleteFailedWithUndo(failed, presenter: presenter)
++        XCTAssertEqual(presenter.pendingUndo?.message, "Final deleted")
++        model.recordings = [try finalGame("recording")]
++        presenter.commitPendingUndo()
++        XCTAssertEqual(shownIDs(model), [40], "it records again: kept, and back on the page")
++        XCTAssertEqual(model.actionError, RecordingsData.noLongerFailed)
++        model.recordingsData.deleteFailedWithUndo(failed, presenter: presenter)
++        XCTAssertNil(presenter.pendingUndo, "an old card's Delete")
++        try await Task.sleep(for: .milliseconds(300))
++        XCTAssertFalse(log.value.contains { $0.hasPrefix("DELETE") }, "\(log.value)")
++    }
++
++    /// Codex fix check (high): the page still says failed, but the server records it again by the time the delete is sent
++    /// (it waited for another change, or was logged and is sent at the next launch): kept. Still failed: deleted.
++    func testTheServerIsAskedJustBeforeAFailedRecordingIsDeleted() async throws {
++        for (listed, sent) in [("recording", 0), ("failed", 1)] {
++            for replayed in [false, true] {
++                let log = Locked<[String]>([])
++                let http = try server(log, listed: "[\(row(listed))]")
++                defer { http.stop() }
++                let model = try model(http)
++                model.recordings = [try finalGame("failed")]
++                if replayed {
++                    let scope = CacheScope(address: model.client.address, accountID: 1).digest
++                    model.removalLog.add(PendingRemoval(kind: .recording, id: 40, scope: scope, onlyFailed: true))
++                    model.replayPendingRemovals()
++                } else {
++                    let presenter = presenter()
++                    model.mutationBusy = true
++                    model.recordingsData.deleteFailedWithUndo(model.recordings[0], presenter: presenter)
++                    presenter.commitPendingUndo()
++                    try await Task.sleep(for: .milliseconds(200))
++                    XCTAssertFalse(model.removalLog.all().isEmpty, "it waits for the other change")
++                    XCTAssertFalse(log.value.contains { $0.hasPrefix("DELETE") })
++                    model.mutationBusy = false
++                }
++                await waitUntil { model.removalLog.all().isEmpty && !model.mutationBusy }
++                XCTAssertEqual(log.value.filter { $0 == "DELETE /api/recordings/40" }.count, sent, "\(listed), replayed \(replayed)")
++                XCTAssertTrue(model.removalLog.all().isEmpty, "decided: nothing runs later")
++                XCTAssertEqual(model.actionError, sent == 0 ? RecordingsData.noLongerFailed : nil)
++            }
++        }
++    }
++
++    func testAMissedScheduleThatRecordsAfterAllIsKept() async throws {
++        @Sendable func schedule(_ status: String) -> String {
++            #"{"id":7,"title":"Final","channel_name":"ABC TV","program_start":1000,"program_end":2000,"status":"\#(status)"}"#
++        }
++        let log = Locked<[String]>([])
++        let http = try LocalHTTPServer { request in
++            log.value.append("\(request.method) \(request.path)")
++            return .json(request.path == "/api/recordings/scheduled" ? "[\(schedule("recording"))]" : "[]")
++        }
++        defer { http.stop() }
++        let model = try model(http)
++        let missed = try JSONDecoder().decode(ScheduledRecording.self, from: Data(schedule("missed").utf8))
++        model.schedules = [missed]
++        let presenter = presenter()
++        model.deleteScheduleWithUndo(missed, presenter: presenter)
++        presenter.commitPendingUndo()
++        await waitUntil { model.removalLog.all().isEmpty && !model.mutationBusy }
++        XCTAssertEqual(model.actionError, RecordingsData.noLongerFailed)
++        // Logged by an earlier version, with no mark: asked too.
++        let scope = CacheScope(address: model.client.address, accountID: 1).digest
++        model.removalLog.add(PendingRemoval(kind: .deleteSchedule, id: 7, scope: scope))
++        model.replayPendingRemovals()
++        await waitUntil { model.removalLog.all().isEmpty && !model.mutationBusy }
++        XCTAssertFalse(log.value.contains { $0.hasPrefix("DELETE") }, "\(log.value)")
++    }
++
+     func testOneRecordingGoesTheSingleDeletesWay() throws {
+         let log = Locked<[String]>([])
+         let http = try server(log)
+diff --git a/PigTVTests/RecordingsLookTests.swift b/PigTVTests/RecordingsLookTests.swift
+index 5f89a08..f16a97b 100644
+--- a/PigTVTests/RecordingsLookTests.swift
++++ b/PigTVTests/RecordingsLookTests.swift
+@@ -33,4 +33,34 @@ final class RecordingsLookTests: XCTestCase {
+         XCTAssertTrue(record.contains("onAir ? Color.pigDanger : Color.pigText"))
+         XCTAssertFalse(downloads.contains("ContentUnavailableView"))
+     }
++
++    // MARK: #416: missed and failed in the library
++
++    private func recording(_ id: Int, _ title: String, at start: Double, status: String = "completed") throws -> Recording {
++        try JSONDecoder().decode(Recording.self, from: JSONSerialization.data(withJSONObject: [
++            "id": id, "title": title, "status": status, "started_at": start]))
++    }
++
++    private func missed(_ id: Int, _ title: String, at start: Double) throws -> ScheduledRecording {
++        try JSONDecoder().decode(ScheduledRecording.self, from: JSONSerialization.data(withJSONObject: [
++            "id": id, "title": title, "channel_name": "ABC TV", "program_start": start, "program_end": start + 1, "status": "missed"]))
++    }
++
++    /// A missed or failed recording sits where the recording would have been, in every sort; one recording now stays first.
++    func testAProblemSitsInTheRecordingsPlace() throws {
++        let hour: Double = 3_600_000
++        let shelf = [try recording(1, "Apples", at: 10 * hour), try recording(2, "Melons", at: 20 * hour),
++                     try recording(3, "Zebras", at: 30 * hour, status: "recording")]
++        let tiles = shelf.map { RecordedRules.Tile(id: "r:\($0.id)", kind: .single, parts: [$0]) }
++        let attention: [AttentionItem] = [.schedule(try missed(7, "The Headland", at: 15 * hour)),
++                                          .recording(try recording(8, "Bananas", at: 40 * hour, status: "failed"))]
++        func order(_ sort: RecordedRules.Sort) -> [String] {
++            LibraryEntry.merged(RecordedRules.sorted(tiles, by: sort), attention: attention, sort: sort).map(\.id)
++        }
++        XCTAssertEqual(order(.newest), ["r:3", "a:recording-8", "r:2", "a:schedule-7", "r:1"])
++        XCTAssertEqual(order(.oldest), ["r:1", "a:schedule-7", "r:2", "r:3", "a:recording-8"])
++        XCTAssertEqual(order(.title), ["r:1", "a:recording-8", "r:2", "a:schedule-7", "r:3"])
++        XCTAssertEqual(LibraryEntry.merged([], attention: attention, sort: .newest).count, 2, "with nothing recorded they still show")
++        XCTAssertEqual(attention.map(\.word), ["Missed", "Failed"])
++    }
+ }
+-- 
+2.43.0
+

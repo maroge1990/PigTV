@@ -1,0 +1,43 @@
+From 9c015e8b94c08a1dd54bedf340205c36fe645a7f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 08:55:48 +0000
+Subject: [PATCH 2/8] shared: a logged delete can be for a failed or missed
+ recording only
+
+Nothing uses it until the Recordings patch that follows; an operation logged by an earlier version still reads.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ PigKit/Sources/SportCore/RecordingsHome+SportCore.swift | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+index 89a073f..88e076f 100644
+--- a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
++++ b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+@@ -212,6 +212,9 @@ nonisolated package struct PendingRemoval: Codable, Equatable, Sendable {
+     package let kind: Kind
+     package let id: Int
+     package let scope: String
++    /// Only while the server still lists it as failed or missed, asked again just before it is sent (nil: an operation
++    /// logged by an earlier version, or one that needs no such check).
++    package var onlyFailed: Bool?
+ 
+     /// The key the lists hide it by (`RecordingsHome.key`).
+     package var key: String { Self.key(kind, id) }
+@@ -225,9 +228,10 @@ nonisolated package struct PendingRemoval: Codable, Equatable, Sendable {
+         }
+     }
+ 
+-    package init(kind: Kind, id: Int, scope: String) {
++    package init(kind: Kind, id: Int, scope: String, onlyFailed: Bool? = nil) {
+         self.kind = kind
+         self.id = id
+         self.scope = scope
++        self.onlyFailed = onlyFailed
+     }
+ }
+-- 
+2.43.0
+
