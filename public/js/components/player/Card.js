@@ -201,7 +201,7 @@ Object.assign(VideoPlayer.prototype, {
         this._feedsOf = game.id;
         this._feeds = list.gameFeeds(game);
         const html = this._feeds.map((f, i) => `<button type="button" class="pl-row pl-row-flow" data-feed="${i}"${list.isPlaying(f.library) ? ' aria-current="true"' : ''}>`
-            + `<span class="pl-row-text"><span class="pl-row-2">${e(VideoPlayer.qualityWords(SportView.qualityOf(f.channel)))}</span><span class="pl-row-1"><span>${e(f.channel.name)}</span></span></span></button>`).join('')
+            + `<span class="pl-row-text"><span class="pl-row-2">${e(SportView.qualityWords(SportView.qualityOf(f.channel)))}</span><span class="pl-row-1"><span>${e(f.channel.name)}</span></span></span></button>`).join('')
             || '<p class="pl-none">No other quality for this game</p>';
         if (box.innerHTML !== html) box.innerHTML = html;
     },
@@ -266,11 +266,6 @@ Object.assign(VideoPlayer, {
         channels: { button: 'btn-channels', panel: 'channel-list', label: 'Channels', game: false },
         games: { button: 'btn-games', panel: 'channel-list', label: 'Live games', game: true },
         quality: { button: 'btn-quality', panel: 'player-list-quality', label: 'Quality', game: true }
-    },
-    /** "4K · 50 fps", "HD 1080 · 25 fps", "SD", "Quality unknown" (S17). */
-    qualityWords(q) {
-        const name = { '1080': 'HD 1080', '720': 'HD 720' }[q && q.label] || (q && q.label);
-        return name ? `${name}${q.fps ? ` · ${q.fps} fps` : ''}` : 'Quality unknown';
     },
     /** What fits in the Quality button: "4K", "HD", "SD", or "?" when nothing says. */
     qualityShort(q) {

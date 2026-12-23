@@ -170,16 +170,11 @@ class SportsPage {
         this.labelsLoaded = true;
         try {
             const catalog = await API.sports.catalog();
-            const labels = {}, sports = {}, leagues = {};
+            const labels = {};
             for (const s of catalog?.sports || []) {
-                for (const l of s.leagues || []) {
-                    if (l && l.league && l.label) labels[l.league] = l.label;
-                    if (l && l.league && s && typeof s.sport === 'string' && s.sport) { sports[l.league] = s.sport; (leagues[s.sport] = leagues[s.sport] || []).push(l.league); }
-                }
+                for (const l of s.leagues || []) if (l && l.league && l.label) labels[l.league] = l.label;
             }
             this.labels = labels;
-            this.leagueSports = sports;
-            this.catalog = leagues;
             this.render();
         } catch { this.labelsLoaded = false; }
     }

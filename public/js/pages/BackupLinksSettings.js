@@ -351,7 +351,6 @@ class BackupLinksSettings {
             <div class="search-wrapper"><input type="text" id="links-pick-search" class="search-input" placeholder="Search ${ProviderFormat.esc(col.name)}…" value="${ProviderFormat.esc(channel.name)}"></div>
             <div id="links-pick-results" class="links-pick-results">${UI.stateBlock('loading', 'Searching…')}</div>
             <div id="links-pick-error" class="lineup-status error"></div>`;
-        dialog.footer.innerHTML = '<button class="btn btn-secondary" id="modal-cancel" data-dialog-close>Cancel</button>';
         dialog.open();
         const input = document.getElementById('links-pick-search');
         input.addEventListener('input', UI.debounce(() => this.searchPick(input.value), 300));

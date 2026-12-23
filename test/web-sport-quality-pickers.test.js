@@ -1,14 +1,10 @@
 'use strict';
-// #266 (D-65 option C) on the web: wherever Sport offers a choice of channels for a game (the menu's "Watch on…", the
-// details window, the record page's "Record on"), one row per channel name (quality words aside), with one chip per
-// measured quality and frame rate, best first (4K, 1080, 720, SD, then the higher frame rate); copies with the same
-// name, quality and frame rate fold into one chip, which plays or records the first of them in the server's best-first
-// order; a copy never measured shows a dashed chip with its name's label; a name in one quality has no chips. Narrow
-// window (iPhone layout): the row shows its best chip, a tap plays the best copy, and touch and hold opens the chips.
-// The old pickers listed every copy as its own row with the name's quality tag only.
+// #266 (D-65), S17: wherever Sport offers a choice of feeds for a game (the card's Quality, the record pop-up's Quality)
+// there is one row per feed: its measured quality and frame rate, then its channel. Feeds of one channel name (quality
+// words aside) stand together, best first (4K, 1080, 720, SD, then the higher frame rate), in the server's best-first
+// order of channels; one never measured goes by its name's label.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { FakeEvent } = require('./helpers/fakeDom');
 const { browser, answer, NOW, page } = require('./helpers/sportWeb');
 
 const H = 3600000;
@@ -49,13 +45,6 @@ async function harness({ phone = false, channels = SKY } = {}) {
     return { b, p, played, dialog, body, press, settle: () => new Promise(setImmediate) };
 }
 const plain = (o) => JSON.parse(JSON.stringify(o));
-/** Each quality badge or chip in `html` as "label fps [accent] [dashed] [→ its channel or #index]". */
-const chipsOf = (html) => [...html.matchAll(/<(button|span) (class="qb[^"]*"[^>]*)>([^<]*)(?:<i class="pig-amount">(\d+)<\/i>)?(?:<small class="pig-amount">[^<]*<\/small>)?<\/\1>/g)].map(m => {
-    const attr = (k) => (m[2].match(new RegExp(`\\b${k}="([^"]*)"`)) || [])[1];
-    const cls = attr('class'), ch = attr('data-channel'), ix = attr('data-index');
-    return `${m[3]}${m[4] ? ` ${m[4]}` : ''}${/\btop\b/.test(cls) ? ' accent' : ''}${/\bguess\b/.test(cls) ? ' dashed' : ''}${ch ? ` → ${ch}` : ix ? ` → #${ix}` : ''}`;
-});
-
 test('grouping: one row per name (quality words aside), chips best first, same quality and fps folded in server order', () => {
     const { V } = browser();
     const rows = V.channelGroups(SKY);
@@ -72,27 +61,26 @@ test('grouping: one row per name (quality words aside), chips best first, same q
     assert.equal(V.baseName('BBC One/Two'), 'BBC One/Two', 'a slash between other words stays');
     assert.deepEqual(plain(V.channelGroups([{ name: 'UK| SKY SPORTS F1 UHD/4K' }, { name: 'UK| SKY SPORTS F1 FHD' }]).map(r => r.name)), ['UK| SKY SPORTS F1'],
         'without the server\'s nameKey the copies still share one row');
-    // the badge: 4K the accent, the others subtle, then fps; a name's label dashed
-    assert.match(V.qualityBadge({ label: '4K', fps: 50, measured: true }), /^<span class="qb top" title="Measured 4K at 50 fps">4K<i class="pig-amount">50<\/i><\/span>$/);
-    assert.match(V.qualityBadge({ label: 'HD', fps: null, measured: false }), /^<span class="qb guess" title="HD from the channel’s name \(not measured yet\)">HD<\/span>$/);
+    assert.deepEqual([{ label: '4K', fps: 50 }, { label: '1080', fps: 25 }, { label: '720', fps: null }, { label: 'SD' }, { label: null, fps: null }, undefined].map(q => V.qualityWords(q)),
+        ['4K · 50 fps', 'HD 1080 · 25 fps', 'HD 720', 'SD', 'Quality unknown', 'Quality unknown']);
 });
 
-test('the record page (wide): one Channel row per name, its chips choose the copy, the chosen chip pressed', async () => {
-    const h = await harness();
-    h.p.openRecord('ars');
-    const channelPage = () => h.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
-    channelPage();
-    let html = h.body();
-    assert.match(html, /<div class="rchg"><button type="button" class="rchoice rch on" role="radio" aria-checked="true" data-act="r-on" data-index="0"[^>]*>[\s\S]*?<b>UK\| SKY SPORTS F1<\/b>/);
-    const chips = () => chipsOf(h.body().slice(h.body().indexOf('class="rchg"'), h.body().indexOf('</div>', h.body().indexOf('class="qchips"'))));
-    assert.deepEqual(chips(), ['4K 50 accent → #1', '1080 50 → #0', '1080 25 → #3', 'SD dashed → #4']);
-    assert.match(html, /class="qb qchip on" type="button" data-act="r-on" data-index="0" data-key="r:q:0"[^>]*aria-pressed="true"/, 'the server\'s first copy is chosen: its chip (1080 50)');
-    h.press({ 'data-act': 'r-on', 'data-index': '1' });
-    assert.match(h.body(), /<span class="rrn">Channel<\/span><span class="rrv"><b>UK\| SKY SPORTS F1 FHD<\/b>/, '#358: back on the main page, the copy it records on');
-    channelPage();
-    html = h.body();
-    assert.match(html, /class="qb top qchip on" type="button" data-act="r-on" data-index="1"[^>]*aria-pressed="true"/, '4K chosen');
-    assert.match(html, /role="radio" aria-checked="false" data-act="r-on" data-index="5"[^>]*>[\s\S]*?<b>Stan Sport 1<\/b>/);
+/** The Quality page's rows: [index, quality, channel, chosen]. */
+const rowsOf = (html) => [...html.matchAll(/aria-checked="(true|false)" data-act="r-on" data-index="(\d)"[\s\S]*?popup-label">([^<]+)<\/span><span class="popup-sub pig-amount">([^<]+)</g)].map(m => [m[2], m[3], m[4], m[1] === 'true']);
+
+test('the record pop-up\'s Quality page, on a computer and a phone: a row per feed, best first within a channel, the chosen one ticked', async () => {
+    for (const phone of [false, true]) {
+        const h = await harness({ phone });
+        h.p.openRecord('ars');
+        h.press({ 'data-act': 'r-screen', 'data-to': 'quality' });
+        const want = [['1', '4K · 50 fps', 'UK| SKY SPORTS F1 FHD'], ['0', 'HD 1080 · 50 fps', 'UK| SKY SPORTS F1 ᵁᴴᴰ'], ['2', 'HD 1080 · 50 fps', 'UK| SKY SPORTS F1 HD'],
+            ['3', 'HD 1080 · 25 fps', 'UK| SKY SPORTS F1 HD'], ['4', 'SD', 'UK| SKY SPORTS F1 SD'], ['5', 'Quality unknown', 'Stan Sport 1']];
+        assert.deepEqual(rowsOf(h.body()), want.map(r => [...r, r[0] === '0']), 'the server\'s first is chosen');
+        h.press({ 'data-act': 'r-on', 'data-index': '1' });
+        assert.match(h.body(), />Quality<\/span><\/span><span class="popup-value pig-amount">4K · 50 fps<\/span>/, 'back on the main page, the feed it records');
+        h.press({ 'data-act': 'r-screen', 'data-to': 'quality' });
+        assert.deepEqual(rowsOf(h.body()).filter(r => r[3]).map(r => r[0]), ['1']);
+    }
 });
 
 test('the server\'s nameKey decides the rows when it is sent (both clients group alike)', () => {
@@ -106,49 +94,16 @@ test('the server\'s nameKey decides the rows when it is sent (both clients group
 });
 
 // Codex (medium): copies of one name in the same quality but on different airings (C-I's own start/end per channel)
-// were folded into one chip, so only the first could be recorded. They fold only when the airing is the same too;
-// a different airing is its own chip, with its start time when that differs from the row's.
-test('same name and quality on different airings: two chips, both can be recorded or watched', async () => {
+// were folded into one, so only the first could be recorded.
+test('same name and quality on different airings: two rows, each says when, both can be recorded', async () => {
     const h = await harness({ channels: [
         { sourceId: 1, stableId: 'u1', id: '201', name: 'Sky Sports F1 HD', measured: { label: '1080', fps: 50 }, start: NOW - H, end: NOW + 2 * H },
         { sourceId: 1, stableId: 'u2', id: '202', name: 'Sky Sports F1', measured: { label: '1080', fps: 50 }, start: NOW - H / 2, end: NOW + 3 * H }
     ] });
     h.p.openRecord('ars');
-    h.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
-    const html = h.body();
-    const chips = chipsOf(html.slice(html.indexOf('class="qchips"')));
-    assert.equal(chips.length, 2, 'not folded');
-    assert.deepEqual(chips.map(c => c.split(' → ')[1]), ['#0', '#1'], 'each airing schedulable');
-    assert.match(html, /data-index="1"[^>]*aria-label="Record Sky Sports F1 in 1080 at 50 fps, starting [^"]+"[^>]*>1080<i class="pig-amount">50<\/i><small class="pig-amount">[^<]+<\/small>/, 'the later airing says when it starts');
+    h.press({ 'data-act': 'r-screen', 'data-to': 'quality' });
+    const UI = h.b.context.window.UI, st = h.p.window.st;
+    assert.deepEqual(rowsOf(h.body()).map(r => r[2]), st.airings.map(a => `${a.c.name} · ${UI.dateRange(a.start, a.end)}`));
     h.press({ 'data-act': 'r-on', 'data-index': '1' });
-    assert.match(h.body(), /<span class="rrn">Channel<\/span><span class="rrv"><b>Sky Sports F1<\/b>/, 'the second airing chosen');
-});
-
-test('a row showing its chips has no best badge of its own (the first chip is it); a closed row keeps it (Mark, T3)', async () => {
-    const wide = await harness();
-    wide.p.openRecord('ars');
-    wide.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
-    const rec = wide.body(), button
- = rec.slice(rec.indexOf('class="rchg"'), rec.indexOf('class="qchips"', rec.indexOf('class="rchg"')));
-    assert.doesNotMatch(button, /class="qb/, 'the Record on row with chips shown: no row badge');
-
-    const phone = await harness({ phone: true });
-    phone.p.openRecord('ars');
-    phone.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
-    assert.match(phone.body(), /<span class="qb top qbest" title="Measured [^"]+">|class="qb[^"]*qbest"/, 'a closed row: its best badge');
-    assert.doesNotMatch(phone.body(), /class="qb[^"]*qbest"[^>]* hidden/);
-});
-
-test('a chip row wider than its box fades at the edge it overflows (the scroll cue), never when it fits', () => {
-    const b = browser({ request: async () => ({}) });
-    const vm = require('node:vm');
-    const P = vm.runInContext('SportsPage', b.context);
-    const el = (scrollWidth, clientWidth, scrollLeft) => { const n = b.document.createElement('span'); Object.assign(n, { scrollWidth, clientWidth, scrollLeft }); P.fadeEdges(n); return n.className; };
-    assert.equal(el(300, 300, 0), '', 'fits: no fade');
-    assert.equal(el(500, 300, 0), 'fade-r');
-    assert.equal(el(500, 300, 100), 'fade-l fade-r');
-    assert.equal(el(500, 300, 200), 'fade-l');
-    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public/css/sport.css'), 'utf8');
-    assert.match(css, /\.qchips\.fade-r[^{]*\{[^}]*mask-image: linear-gradient/);
-    assert.match(css, /\.qchips\.fade-l[^{]*\{[^}]*mask-image: linear-gradient/);
+    assert.equal(st.airings[st.index].c.stableId, 'u2', 'the second airing chosen');
 });

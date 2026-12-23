@@ -36,9 +36,9 @@ const writes = (h) => h.calls.filter(c => c[0] === 'schedule' || c[0] === 'DELET
 
 test('Record on Kayo 5 for a game set on Stan Sport 2: Change recording of it; Record on Kayo 5 instead moves it in one request', async () => {
     const h = await harness();
-    assert.match(h.body(), /<p class="rset"><span class="rdot" aria-hidden="true"><\/span>Set to record<\/p>/);
+    assert.match(h.b.document.body.querySelector('.popup-meta').innerHTML, /<p class="pig-amount">Set to record<\/p>/);
 
-    assert.match(h.body(), /<div class="rmove"><p>Set to record on Stan Sport 2\.<\/p><button type="button" class="pill" data-act="r-move" data-key="r:move"><svg[\s\S]*?<\/svg>Record on Kayo 5 instead<\/button><\/div>/);
+    assert.match(h.body(), /Set to record on Stan Sport 2\.<\/p><button type="button" class="popup-row" data-act="r-move" data-key="r:move"><span class="popup-label">Record on Kayo 5 instead<\/span><\/button>/);
     await h.move();
     assert.deepEqual(JSON.parse(JSON.stringify(writes(h))), [['POST', '/recordings/scheduled/4/move',
         { sourceId: 2, channelItemId: '505', stableId: 'k5', channelName: 'Kayo 5', programStart: h.nxt.start + H, programEnd: h.nxt.start + 3 * H }]],
@@ -52,14 +52,14 @@ test('the move is refused: nothing else is sent, the recording on Stan Sport 2 s
     await h.move();
     assert.equal(writes(h).length, 1, 'the move alone: no cancel, no schedule');
     assert.ok(h.b.document.body.querySelector('dialog'));
-    assert.match(h.body(), /<p class="rerr" role="alert">It couldn’t be set to record on Kayo 5\. That channel is not available\. It still records on Stan Sport 2\.<\/p>/);
+    assert.match(h.body(), /<p class="popup-error" role="alert">It couldn’t be set to record on Kayo 5\. That channel is not available\. It still records on Stan Sport 2\.<\/p>/);
 });
 
 test('#329: it started recording meanwhile (409): the server\'s words, nothing changed', async () => {
     const h = await harness({ fail: Object.assign(new Error('It is already recording on Stan Sport 2; stop it first to record on another channel.'), { status: 409 }) });
     await h.move();
     assert.equal(writes(h).length, 1);
-    assert.match(h.body(), /<p class="rerr" role="alert">It couldn’t be set to record on Kayo 5\. It is already recording on Stan Sport 2; stop it first to record on another channel\.<\/p>/);
+    assert.match(h.body(), /<p class="popup-error" role="alert">It couldn’t be set to record on Kayo 5\. It is already recording on Stan Sport 2; stop it first to record on another channel\.<\/p>/);
 });
 
 test('while it records, no move is offered (it would stop the recording)', async () => {

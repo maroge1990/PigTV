@@ -4,7 +4,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { browser } = require('./helpers/sportWeb');
-const { rulesFor } = require('./helpers/sportCss');
+const { css, rulesFor } = require('./helpers/sportCss');
 
 test('a monogram disc and a league badge take the league\'s colour', () => {
     const { V } = browser();
@@ -15,8 +15,8 @@ test('a monogram disc and a league badge take the league\'s colour', () => {
     assert.match(V.leagueBadge('NASCAR'), /class="lbadge lg-other"[^>]*>NAS</);
     assert.match(V.badge('Arsenal', '/api/logo/ars', 26, 'EPL'), /<img class="badge" [^>]*data-tone="lg-epl"/, 'a logo that fails keeps the colour');
     for (const [k, hex] of [['nfl', '#013369'], ['f1', '#E10600'], ['afl', '#0B3D91'], ['cricket', '#1F7A3A'], ['epl', '#3D195B']]) {
-        assert.match(rulesFor('.sp'), new RegExp(`--lg-${k}:\\s*${hex}`), k);
-        assert.match(rulesFor(`.sp .lg-${k}`), new RegExp(`background:\\s*var\\(--lg-${k}\\)`), k);
+        assert.match(rulesFor('.popup'), new RegExp(`--lg-${k}:\\s*${hex}`), k);
+        assert.ok(css.includes(`.popup, .rec-art, .search-art) .lg-${k} { background: var(--lg-${k}); }`), k);
     }
 });
 
