@@ -172,7 +172,7 @@ function bookedChannels(): Set<string> {
 const identityOf = (r: { name: string; tvg_id: string | null }): string => `${r.name}\n${r.tvg_id ?? ''}`;
 
 /** A name to compare: its plain name without the spaces ("FoxSports 505"), but for those between two figures ("Event 1 12" is not "Event 11 2"). */
-const spelling = (name: string): string => plainName(name).replace(/(?<!\d) | (?!\d)/g, '');
+const spelling = (name: string): string => plainName(name).replace(/(?<!\p{N}) | (?!\p{N})/gu, '');
 
 /**
  * #581: is a stream still the channel it was noted as? The same name and guide id; or the same guide id, and a name that differs
