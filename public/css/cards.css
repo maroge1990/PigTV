@@ -81,6 +81,14 @@
   border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .popup-day { margin: 0; padding: var(--space-md) var(--space-md) var(--space-xs); color: var(--media-text-secondary); font-size: var(--text-sm); font-weight: 600; }
 .popup-row + .popup-row::before { content: ""; position: absolute; inset: 0 var(--space-md) auto; height: 1px; background: rgba(255, 255, 255, .08); }
+.popup-line { position: relative; }
+.popup-line > .popup-row { padding-right: var(--space-2xl); }
+.popup-line + .popup-line::before { content: ""; position: absolute; inset: 0 var(--space-md) auto; height: 1px; background: rgba(255, 255, 255, .08); }
+.popup-more { position: absolute; top: calc(50% - 22px); right: var(--space-xs); display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: var(--media-text);
+  font-size: var(--text-lg); line-height: 1; cursor: pointer; opacity: 0; }
+.popup-line:is(:hover, :focus-within) > .popup-more, .popup-more[aria-expanded="true"] { opacity: 1; }
+.popup-more:hover { background: rgba(255, 255, 255, .14); }
+@media (hover: none) { .popup-more { opacity: 1; } }
 .popup-row:hover { background: rgba(255, 255, 255, .08); }
 .popup-row:active { background: rgba(255, 255, 255, .14); }
 .popup-row.is-danger { color: var(--media-live-text); }

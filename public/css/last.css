@@ -12,7 +12,7 @@
 .popup-row:focus-visible {
   outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); border-radius: var(--radius-sm);
 }
-.gcard-hit:focus-visible, .gcard-more:focus-visible { outline-offset: -3px; } /* the card clips; it keeps its corners */
+.gcard-hit:focus-visible, .gcard-more:focus-visible, .popup-more:focus-visible { outline-offset: -3px; } /* the card clips; it keeps its corners */
 .captions-option {
   display: block;
   width: 100%;
