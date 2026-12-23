@@ -61,7 +61,8 @@ import type { ScheduledRow } from '../db/recordingsDb.mts';
 
 /** One provider's stream of the channel a recording wants (providerRouting.plan's candidate, plus its address). */
 export interface Candidate { providerId: number; providerName: string | null; role: string; via: string; url: string; channelKey: string | null;
-    channelName?: string | null; channelRef?: { sourceId: number; channelId: string | null } }
+    channelName?: string | null; channelRef?: { sourceId: number; channelId: string | null };
+    /** #567: found while the channel's own provider doesn't list it (providerRouting.linkedWays). */ unlisted?: boolean }
 /** `held` (#558): ways left out because they failed a short while ago (withHeld); `fresh`: how many of `candidates` come before those added back. */
 export interface Route { candidates: Candidate[]; primaryKey: string | null; multi: boolean; oneProvider?: boolean; held?: Candidate[]; fresh?: number;
     /** #558: it goes on to a copy that was just tried and found good (recordingMove.mts). */ proven?: boolean }
@@ -156,6 +157,17 @@ async function ownCandidate(row: ScheduledRow, route: Route): Promise<Candidate 
     } catch (e) { return null; }
 }
 
+/** Has it been said since this way was found that it is another channel (its link rejected), or (#567) is its stream no longer what was linked? */
+function wrongChannel(c: Candidate, channels: ScheduledRow[]): boolean {
+    const id = c.channelKey?.replace(/^s(?=\d+$)/, '') ?? null; // an identity names its stream id; a sibling's link names its identity
+    const rejected = getDb().prepare("SELECT 1 FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND backup_source_id = ? AND backup_stream_id IN (?, ?) AND status = 'rejected'");
+    if (channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, c.channelKey, id))) return true;
+    return !!c.unlisted && !channels.some(x => x.channel_stable_id && providerRouting.linkedWays(x.source_id, x.channel_stable_id)
+        .some(w => w.providerId === c.providerId && w.channelKey === c.channelKey));
+}
+/** The same, asked just before a capture opens on `c`: its feed and its connection were awaited since the route was made. */
+const ruledOut = (row: ScheduledRow, c: Candidate): boolean => c.via !== 'primary' && wrongChannel(c, [row, followMove(row)]);
+
 /**
  * Of the ways a part had, those that can still be taken, at their address now: the provider is on, and nobody has said since
  * that it is the wrong channel. The booked and the new provider have their own way, so of theirs only another copy of the channel.
@@ -167,8 +179,7 @@ async function stillAWay(before: Candidate[], channels: ScheduledRow[]): Promise
         try {
             const source = await sourcesDb.getById(c.providerId);
             const id = c.channelKey?.replace(/^s(?=\d+$)/, '') ?? null; // an identity names its stream id
-            const rejected = getDb().prepare("SELECT 1 FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND backup_source_id = ? AND backup_stream_id IN (?, ?) AND status = 'rejected'");
-            if (!source?.enabled || channels.some(x => rejected.get(x.source_id, x.channel_stable_id ?? x.channel_item_id, c.providerId, c.channelKey, id))) continue; // a sibling's link names its identity
+            if (!source?.enabled || wrongChannel(c, channels)) continue;
             const url = id === null ? c.url : providerRouting.siblingUrl(source, c.channelKey!) || providerRouting.backupUrl(source, id);
             if (url) kept.push({ ...c, url });
         } catch (e) { /* not a way to go on */ }
@@ -462,5 +473,5 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 
 export {
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, isFree, onFailed, failedAt, streamKey, noteRead, readsAnyway, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    CHANNEL_GONE, waitsForChannel, chooseProvider, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
+    CHANNEL_GONE, waitsForChannel, ruledOut, chooseProvider, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

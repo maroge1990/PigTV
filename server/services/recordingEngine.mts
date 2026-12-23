@@ -40,7 +40,7 @@ import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHA
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
 import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
-    announceProviderFor, finiteAnswers, noteStream, waitsForChannel } from './recordingRoute.mts';
+    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
     captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
@@ -400,7 +400,7 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
     if (!startStillWanted(schedule, owner)) return false;
     const feed = await feedFor(settings, candidate, route, schedule, joinId); // Wave 5
     await coordinator.takeoverDecided(lease);
-    if (!startStillWanted(schedule, owner)) return abandonStart(schedule, feed);
+    if (!startStillWanted(schedule, owner) || ruledOut(schedule, candidate)) return abandonStart(schedule, feed);
     // Let in to join a feed that has gone since: it has no connection of its own, so the next tick asks for one.
     if (joinId !== null && !feed) {
         waitForSlot(schedule, 'Waiting: the connection it was going to share has closed', schedule.clash_winner ?? null);
@@ -792,7 +792,7 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
         await coordinator.takeoverDecided(lease);
         if (!ours()) { removeEmpty(folder.dir); return abandonStart(schedule, feed); }
         // #510: a viewer took its connection while it was opening: never a direct capture beside them.
-        if (taken || !way || lost()) { removeEmpty(folder.dir); return notNow('its connection was taken while it opened'); }
+        if (taken || !way || lost() || ruledOut(schedule, candidate)) { removeEmpty(folder.dir); return notNow('its connection was taken, or its link rejected, while it opened'); }
         if (way.joinId !== null && !feed) { removeEmpty(folder.dir); return notNow('the connection it was going to share has closed'); }
         if (refused && !feed && refusedRetry(route, candidate)) { // #558
             removeEmpty(folder.dir);

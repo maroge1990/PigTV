@@ -149,8 +149,8 @@ async function linkedBackup(primaryId = A.id, key = 's101') {
     if (!B) B = await db.sources.create({ type: 'xtream', name: 'Trex', url: 'http://trex.invalid', username: 'u', password: 'p', role: 'backup', priority: 1 });
     else await db.sources.update(B.id, { enabled: true });
     d().prepare('INSERT OR IGNORE INTO backup_channels (source_id, stream_id, name) VALUES (?, ?, ?)').run(B.id, '5001', 'Fox Sports 505');
-    d().prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
-        VALUES (?, ?, ?, '5001', 'exact', 'auto', 1, 100, ?)`).run(primaryId, key, B.id, Date.now());
+    d().prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at, backup_identity)
+        VALUES (?, ?, ?, '5001', 'exact', 'auto', 1, 100, ?, 'Fox Sports 505\n')`).run(primaryId, key, B.id, Date.now());
 }
 const noBackup = async () => { d().prepare('DELETE FROM channel_links').run(); if (B) await db.sources.update(B.id, { enabled: false }); };
 
@@ -168,6 +168,66 @@ test('#567: a booking whose channel its provider dropped records from the linked
         await load('services/channelLinks.mts').relinkAll();
         assert.equal(d().prepare("SELECT count(*) n FROM channel_links WHERE primary_key = 's101'").get().n, 0, 'an automatic link stays only for a booking');
     } finally { relist(); await noBackup(); }
+});
+
+test('#567: a kept link is never used once the backup gives its stream number to another channel', async () => {
+    const links = load('services/channelLinks.mts');
+    const tvg = { main: d().prepare("UPDATE playlist_items SET tvg_id = ? WHERE item_id = 'pos_1'"), copy: d().prepare("UPDATE backup_channels SET tvg_id = ? WHERE stream_id = '5001'") };
+    await linkedBackup();
+    d().prepare('UPDATE channel_links SET backup_identity = NULL').run(); // as after the update that added it
+    tvg.main.run('fs505.au'); tvg.copy.run('fs505.au');
+    await links.relinkAll(); // the channel is listed: what the stream is, is noted
+    assert.equal(d().prepare("SELECT backup_identity AS i FROM channel_links WHERE primary_key = 's101' AND rank = 1").get().i, 'Fox Sports 505\nfs505.au');
+    const s = due();
+    const relist = unlist();
+    const rename = (name) => d().prepare("UPDATE backup_channels SET name = ? WHERE stream_id = '5001'").run(name);
+    try {
+        await links.relinkAll();
+        assert.equal((await engine._routeFor(scheduled.getById(s.id))).candidates.length, 1, 'still the same channel: a way');
+        rename('Cartoon Network');
+        await assert.rejects(engine._routeFor(scheduled.getById(s.id)), /not found/); // before the relink too
+        await links.relinkAll();
+        await waited();
+        assert.equal(captures().length, 0);
+        assert.equal(scheduled.getById(s.id).status, 'waiting');
+        assert.equal(d().prepare("SELECT count(*) n FROM channel_links WHERE primary_key = 's101'").get().n, 0);
+    } finally { rename('Fox Sports 505'); relist(); tvg.main.run(null); tvg.copy.run(null); await noBackup(); }
+});
+
+test('#567: a link rejected while the recording gets ready is not recorded from', async () => {
+    await linkedBackup();
+    const s = due();
+    const relist = unlist();
+    const real = coordinator.takeoverDecided;
+    let rejected = 0;
+    replaceExport(coordinator, 'takeoverDecided', async (lease) => {
+        if (!rejected++) d().prepare("UPDATE channel_links SET status = 'rejected' WHERE primary_key = 's101'").run();
+        return real(lease);
+    });
+    try {
+        await waited();
+        assert.ok(rejected > 0, 'it was getting ready');
+        assert.equal(captures().length, 0);
+        assert.equal(scheduled.getById(s.id).status, 'waiting');
+    } finally { replaceExport(coordinator, 'takeoverDecided', real); relist(); await noBackup(); }
+});
+
+test('#567: nor is one rejected while a recording goes over to it', async () => {
+    await linkedBackup();
+    setBehaviour(url.A, 'refuses');
+    const s = due();
+    const real = coordinator.takeoverDecided;
+    let rejected = 0;
+    replaceExport(coordinator, 'takeoverDecided', async (lease) => {
+        if (captures().length === 1 && !rejected++) d().prepare("UPDATE channel_links SET status = 'rejected' WHERE primary_key = 's101'").run();
+        return real(lease);
+    });
+    try {
+        await until(() => rejected > 0, 'it goes over');
+        await waited();
+        assert.deepEqual(captures().map(hostOf).filter(h => h === 'trex.invalid'), []);
+        assert.ok(['recording', 'waiting'].includes(scheduled.getById(s.id).status), 'it goes on trying its own provider');
+    } finally { replaceExport(coordinator, 'takeoverDecided', real); await noBackup(); }
 });
 
 test('#567: with no copy it waits, asks no viewer, holds nobody back, and records once the channel is listed again', async () => {

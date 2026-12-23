@@ -31,6 +31,8 @@ export type LinkStatus = 'auto' | 'pending' | 'approved' | 'manual' | 'rejected'
 export interface LinkRow {
     id: number; primary_source_id: number; primary_key: string; backup_source_id: number; backup_stream_id: string;
     method: string; status: LinkStatus; rank: number; score: number | null; updated_at: number | null;
+    /** #567: what the backup's stream was (identityOf) at the last relink that saw the channel itself; null when not known. */
+    backup_identity?: string | null;
 }
 /** A link a relink will write, its place in the list being its rank. */
 type PlannedLink = Pick<LinkRow, 'backup_stream_id' | 'method' | 'status' | 'score' | 'updated_at'> & { id: number | null };
@@ -135,8 +137,8 @@ type NewLink = Omit<LinkRow, 'id'> & { id: number | null };
 function writeRows(where: string, params: number[], rows: NewLink[]): void {
     const db: Db = getDb();
     const insert = db.prepare(`
-        INSERT INTO channel_links (id, primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
-        VALUES (@id, @primary_source_id, @primary_key, @backup_source_id, @backup_stream_id, @method, @status, @rank, @score, @updated_at)
+        INSERT INTO channel_links (id, primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at, backup_identity)
+        VALUES (@id, @primary_source_id, @primary_key, @backup_source_id, @backup_stream_id, @method, @status, @rank, @score, @updated_at, @backup_identity)
     `);
     db.transaction(() => {
         db.prepare(`DELETE FROM channel_links WHERE ${where}`).run(...params);
@@ -166,10 +168,25 @@ function bookedChannels(): Set<string> {
     } catch { return new Set(); } // no recordings table yet
 }
 
+/** #567: a backup's stream by its name and guide id: a provider can give a stream number to another channel. */
+const identityOf = (r: { name: string; tvg_id: string | null }): string => `${r.name}\n${r.tvg_id ?? ''}`;
+
+/** #567: the usable links of a channel its own provider doesn't list now: only to a stream that is still what it was when the channel was. */
+export function linksWhileMissing(primarySourceId: number | string, primaryKey: string): ReturnType<typeof usableLinks> {
+    const now = getDb().prepare<[number, string, number, string], { backup_identity: string | null; name: string; tvg_id: string | null }>(`
+        SELECT l.backup_identity, b.name, b.tvg_id FROM channel_links l JOIN backup_channels b ON b.source_id = l.backup_source_id AND b.stream_id = l.backup_stream_id
+        WHERE l.primary_source_id = ? AND l.primary_key = ? AND l.backup_source_id = ? AND l.backup_stream_id = ?`);
+    return usableLinks(primarySourceId, primaryKey).filter(l => {
+        const row = now.get(Number(primarySourceId), String(primaryKey), l.backupSourceId, l.streamId);
+        return !!row && row.backup_identity === identityOf(row);
+    });
+}
+
 /** Plan and write the links of one provider. `candidates(p)` gives a channel's fresh candidates. */
-function commit({ where, params, backupSourceId, channels, candidates, exists, now }: {
+function commit({ where, params, backupSourceId, channels, candidates, exists, identity = () => null, now }: {
     where: string; params: number[]; backupSourceId: number; channels: PrimaryChannel[]; now: number;
     candidates: (p: PrimaryChannel) => (Candidate | SiblingCandidate)[]; exists: (streamId: string) => boolean;
+    identity?: (streamId: string) => string | null;
 }): StatusCounts {
     const db: Db = getDb();
     const existing = db.prepare<number[], LinkRow>(`SELECT * FROM channel_links WHERE ${where}`).all(...params);
@@ -181,26 +198,28 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, n
     }
     const out: NewLink[] = [];
     const counts: StatusCounts = { auto: 0, pending: 0, approved: 0, manual: 0, rejected: 0, broken: 0 };
-    const emit = (primarySourceId: number, primaryKey: string, planned: PlannedLink[]): void => rankedOrder(planned).forEach(([r, rank]) => {
+    const emit = (primarySourceId: number, primaryKey: string, planned: PlannedLink[], said: (streamId: string) => string | null): void => rankedOrder(planned).forEach(([r, rank]) => {
         counts[r.status] = (counts[r.status] || 0) + 1;
         out.push({
             id: r.id ?? null, primary_source_id: primarySourceId, primary_key: primaryKey, backup_source_id: backupSourceId,
             backup_stream_id: r.backup_stream_id, method: r.method, status: r.status, rank,
-            score: r.score ?? null, updated_at: r.updated_at ?? now
+            score: r.score ?? null, updated_at: r.updated_at ?? now, backup_identity: said(r.backup_stream_id)
         });
     });
     for (const p of channels) {
         const k = `${p.sourceId}\u0000${p.key}`;
-        emit(p.sourceId, p.key, planLinks(byChannel.get(k) || [], candidates(p), exists, now));
+        emit(p.sourceId, p.key, planLinks(byChannel.get(k) || [], candidates(p), exists, now), identity);
         byChannel.delete(k);
     }
     // Channels not visible now keep their decisions (a hidden category may come back). #567: one with a recording to come
-    // keeps its automatic links to other providers too: that is where it records while its own doesn't list it.
+    // keeps its automatic links to other providers too, each while its stream is still the same channel: that is where it
+    // records while its own doesn't list it.
     const booked = byChannel.size ? bookedChannels() : new Set<string>();
     for (const [k, rows] of byChannel) {
-        const still = booked.has(k) ? rows.filter(r => r.status === 'auto' && r.primary_source_id !== r.backup_source_id && exists(r.backup_stream_id)) : [];
+        const still = booked.has(k) ? rows.filter(r => r.status === 'auto' && r.primary_source_id !== r.backup_source_id && r.backup_identity && r.backup_identity === identity(r.backup_stream_id)) : [];
         const links = still.sort((a, b) => a.rank - b.rank).map(r => ({ streamId: r.backup_stream_id, method: r.method, status: r.status, score: r.score ?? 0 }));
-        emit(rows[0]!.primary_source_id, rows[0]!.primary_key, planLinks(rows, links as Candidate[], exists, now));
+        emit(rows[0]!.primary_source_id, rows[0]!.primary_key, planLinks(rows, links as Candidate[], exists, now),
+            id => rows.find(r => r.backup_stream_id === id)?.backup_identity ?? null);
     }
     writeRows(where, params, out);
     return counts;
@@ -245,10 +264,10 @@ function allVisible(primaries: Provider[]): PrimaryChannel[] {
 async function linkBackup(backup: Provider, channels: PrimaryChannel[], now: number): Promise<StatusCounts> {
     const rows = await loadBackup(backup.id);
     const idx = indexBackup(rows);
-    const listed = new Set(rows.map(r => String(r.stream_id)));
+    const listed = new Map(rows.map((r): [string, string] => [String(r.stream_id), identityOf(r)]));
     return commit({
         where: 'backup_source_id = ?', params: [backup.id], backupSourceId: backup.id, channels, now,
-        candidates: p => candidatesFor(p, idx), exists: id => listed.has(String(id))
+        candidates: p => candidatesFor(p, idx), exists: id => listed.has(String(id)), identity: id => listed.get(String(id)) ?? null
     });
 }
 

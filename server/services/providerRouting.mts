@@ -56,6 +56,7 @@ export type ChannelId = string | number;
 export interface Candidate {
     providerId: number; providerName: string; role: 'primary' | 'backup'; via: 'primary' | 'sibling' | 'backup' | 'copy';
     url: string; channelKey: string; channelName: string | null;
+    /** #567: a way found while the channel's own provider doesn't list it (linkedWays). */ unlisted?: boolean;
 }
 /** What the breaker and the holds read of a candidate. */
 type Held = { providerId: ProviderId; channelKey: ChannelKey };
@@ -535,10 +536,10 @@ function linkedWays(sourceId: number, key: string): Candidate[] {
     const map = providerMap();
     const out: Candidate[] = [];
     try {
-        for (const link of channelLinks.usableLinks(sourceId, key)) {
+        for (const link of channelLinks.linksWhileMissing(sourceId, key)) {
             const id = Number(link.backupSourceId);
             const c = id === Number(sourceId) ? null : backupCandidate(id, String(link.streamId), map, null);
-            if (c && isStreamUrl(c.url)) out.push(c);
+            if (c && isStreamUrl(c.url)) out.push({ ...c, unlisted: true });
         }
     } catch { /* the ways found so far */ }
     return out;
