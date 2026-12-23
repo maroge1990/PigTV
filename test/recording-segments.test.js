@@ -723,7 +723,8 @@ test('DVR-5: the last-resort .ts cannot be opened on the share - no uncaught err
             try { for (let i = 0; i < 3; i++) await segments.finishOne(recordings.getById(rec.id)); } finally { restore(); }
             await sleep(50);
             const now = recordings.getById(rec.id);
-            assert.deepEqual([now.status, now.segment_state], ['recording', 'finishing'], 'it waits for the share (#569)');
+            assert.equal(now.status, 'failed');
+            assert.match(now.error, /segments are kept in appdata/);
             assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')), 'segments kept');
         });
     } finally {
@@ -2789,7 +2790,7 @@ test('#287: finishOne called twice at once for one recording runs once', async (
 // #287 (N1): a link the share refuses with an errno is a failed attempt, not a stall: three remuxes, then the .ts, then
 // 'failed' with the segments kept - never a remux every tick.
 for (const [code, kept] of [['EOPNOTSUPP', false], ['EIO', true]]) {
-    test(`#287: a share whose link always answers ${code} uses up the attempts and waits (#569), its segments kept`, async () => {
+    test(`#287: a share whose link always answers ${code} uses up the attempts and ends failed, its segments kept`, async () => {
         const shareFs = load('services/shareFs.mts');
         const realLink = shareFs.link;
         replaceExport(shareFs, 'link', async () => { throw Object.assign(new Error(code), { code }); });
@@ -2802,13 +2803,13 @@ for (const [code, kept] of [['EOPNOTSUPP', false], ['EIO', true]]) {
                 await segments.finishOne(recordings.getById(rec.id)).catch(() => {});
                 assert.equal(recordings.getById(rec.id).segment_attempts, 1, 'the attempt counts');
                 assert.deepEqual(journal(), kept ? [mp4] : [], kept ? 'the name it may have made stays journalled' : 'no link was made: not journalled');
-                for (let i = 0; i < 5; i++) await segments.processQueue();
+                for (let i = 0; i < 5; i++) await segments.finishOne(recordings.getById(rec.id)).catch(() => {});
             });
         } finally { replaceExport(shareFs, 'link', realLink); }
         const row = recordings.getById(rec.id);
         assert.equal(remuxes, 3, 'three remuxes, no more');
-        assert.equal(row.segment_state, 'finishing');
-        assert.equal(row.status, 'recording');
+        assert.equal(row.segment_state, 'failed');
+        assert.equal(row.status, 'failed');
         assert.ok(fs.existsSync(workDir), 'its segments are kept in appdata');
         assert.deepEqual(fs.readdirSync(path.dirname(mp4)).filter(n => n.startsWith(row.segment_name) && !n.endsWith('.partial')), [], 'nothing published');
     });

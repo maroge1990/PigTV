@@ -158,14 +158,6 @@ function rankedOrder<R extends { status: LinkStatus }>(rows: R[]): [R, number][]
     return [...live.map((r, i): [R, number] => [r, i + 1]), ...out.map((r, i): [R, number] => [r, start + i + 1])];
 }
 
-/** The channels with a recording to come or under way, as commit() names them. */
-function bookedChannels(): Set<string> {
-    try {
-        return new Set(getDb().prepare<[], { source_id: number; k: string }>(`SELECT DISTINCT source_id, channel_stable_id AS k FROM scheduled_recordings
-            WHERE channel_stable_id IS NOT NULL AND status IN ('scheduled', 'waiting', 'recording')`).all().map(r => `${r.source_id}\u0000${r.k}`));
-    } catch { return new Set(); } // no recordings table yet
-}
-
 /** Plan and write the links of one provider. `candidates(p)` gives a channel's fresh candidates. */
 function commit({ where, params, backupSourceId, channels, candidates, exists, now }: {
     where: string; params: number[]; backupSourceId: number; channels: PrimaryChannel[]; now: number;
@@ -194,13 +186,9 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, n
         emit(p.sourceId, p.key, planLinks(byChannel.get(k) || [], candidates(p), exists, now));
         byChannel.delete(k);
     }
-    // Channels not visible now keep their decisions (a hidden category may come back). #567: one with a recording to come
-    // keeps its automatic links to other providers too: that is where it records while its own doesn't list it.
-    const booked = byChannel.size ? bookedChannels() : new Set<string>();
-    for (const [k, rows] of byChannel) {
-        const still = booked.has(k) ? rows.filter(r => r.status === 'auto' && r.primary_source_id !== r.backup_source_id && exists(r.backup_stream_id)) : [];
-        const links = still.sort((a, b) => a.rank - b.rank).map(r => ({ streamId: r.backup_stream_id, method: r.method, status: r.status, score: r.score ?? 0 }));
-        emit(rows[0]!.primary_source_id, rows[0]!.primary_key, planLinks(rows, links as Candidate[], exists, now));
+    // Channels not visible now keep their decisions (a hidden category may come back).
+    for (const rows of byChannel.values()) {
+        emit(rows[0]!.primary_source_id, rows[0]!.primary_key, planLinks(rows, [], exists, now));
     }
     writeRows(where, params, out);
     return counts;

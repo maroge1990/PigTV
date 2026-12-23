@@ -519,31 +519,6 @@ function lastFailedAt(candidate: Pick<Candidate, 'providerId' | 'channelKey'>, n
     return Math.max(q, down);
 }
 
-/** A linked channel on a backup provider as a way to play it, or null when that provider cannot be used at all. */
-function backupCandidate(id: number, streamId: string, map: ReturnType<typeof providerMap>, channelName: string | null): Candidate | null {
-    const source = map.get(id);
-    if (!source || source.enabled === false || source.role !== 'backup' || isExpired(source)) return null;
-    const url = backupUrl(source, streamId);
-    return url ? { providerId: id, providerName: providerName(id, map), role: 'backup', via: 'backup', url, channelKey: streamId, channelName } : null;
-}
-
-/**
- * #567: the backups linked to a channel its own provider doesn't list now, which plan() can't be asked about: in their
- * Settings order, those held back too (a recording's caller sorts them). `key`: its stable id, never a list position.
- */
-function linkedWays(sourceId: number, key: string): Candidate[] {
-    const map = providerMap();
-    const out: Candidate[] = [];
-    try {
-        for (const link of channelLinks.usableLinks(sourceId, key)) {
-            const id = Number(link.backupSourceId);
-            const c = id === Number(sourceId) ? null : backupCandidate(id, String(link.streamId), map, null);
-            if (c && isStreamUrl(c.url)) out.push(c);
-        }
-    } catch { /* the ways found so far */ }
-    return out;
-}
-
 /**
  * Everything the route needs to play a channel with failover:
  *   { candidates: [{ providerId, providerName, role, via, url, channelKey }],
@@ -608,9 +583,13 @@ async function plan(sourceId: number | string, channelId: ChannelId, now = Date.
                 const url = siblingUrl(primarySource, streamId);
                 if (url) candidate = { ...primary, via: 'sibling', url, channelKey: streamId };
             } else {
+                const source = map.get(id);
+                if (!source || source.enabled === false || source.role !== 'backup') continue;
+                if (isExpired(source)) continue;
                 skip = providerState(id, now) === 'down' || isQuarantined(id, streamId, now);
                 if (skip && !keepTrying) continue;
-                candidate = backupCandidate(id, streamId, map, primary.channelName);
+                const url = backupUrl(source, streamId);
+                if (url) candidate = { providerId: id, providerName: providerName(id, map), role: 'backup', via: 'backup', url, channelKey: streamId, channelName: primary.channelName };
             }
             if (candidate && isStreamUrl(candidate.url)) (skip ? held : candidates).push(candidate);
         } catch { /* not a candidate */ }
@@ -713,7 +692,6 @@ function reset(): void {
 
 export {
     plan,
-    linkedWays,
     candidatesFor,
     streamUrlFor,
     streamUrlForChannel,

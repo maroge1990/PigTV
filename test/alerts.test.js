@@ -23,6 +23,8 @@ const alerts = load('services/alerts.mts');
 const alertDevices = load('services/alertDevices.mts');
 const pushKey = load('services/pushKey.mts');
 const pushSend = load('services/pushSend.mts');
+// What this machine's own disk, guide and backups are like is no part of these tests (alerts-system.test.js sets them).
+Object.assign(load('services/alertSystem.mts').probes, { disk: () => [], guide: () => [], backup: () => [] });
 const recordingsDb = load('db/recordingsDb.mts');
 const { scheduled, recordings } = recordingsDb;
 
