@@ -286,3 +286,20 @@ test('#576 Record another day, with only the second day set to record: it opens 
     for (let i = 0; i < 5; i++) await new Promise(setImmediate);
     assert.equal(h.p.window.st.airings[h.p.window.st.index].start, g.start);
 });
+
+test('#573 today\'s games failing to load on the first visit leaves Catch up, with Try again', async () => {
+    const h = await home({ recordings: [{ id: 1, title: 'Game', gameId: 'g1', status: 'completed', started_at: 1 }], request: (m, url) => { if (url === '/sports/front') throw new Error('down'); return undefined; } });
+    assert.deepEqual(h.ids('catchUp'), ['r1']);
+    assert.match(h.col('live'), /Today’s games could not be loaded/);
+    assert.match(h.html(), /Sport didn’t load\.<button[^>]*data-action="retry"/);
+});
+
+test('#573 a recording of a game with no matched channel can still be changed', async () => {
+    const f = answer(), g = f.games.find(x => x.id === 'nxt');
+    Object.assign(g, { channels: [], events: [], recording: { scheduleId: 4, status: 'scheduled' } });
+    const h = await home({ front: f, request: (m, url) => (url === '/recordings/scheduled' ? [{ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 0, channel_name: 'Stan Sport 2', program_start: g.start, program_end: g.start + 2 * H }] : undefined) });
+    h.p.gameMenu('nxt').find(r => r.label === 'Change recording').run();
+    await settle();
+    assert.equal(h.p.window?.st.loaded, true);
+    assert.equal(h.p.window.st.airings[h.p.window.st.index].c.name, 'Stan Sport 2');
+});

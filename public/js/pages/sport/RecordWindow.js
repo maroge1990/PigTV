@@ -91,11 +91,15 @@ Object.assign(SportsPage.prototype, {
      */
     openRecord(id, { channel = null, opener = null, pick = false } = {}) {
         const g = this.game(id), ev = g && SportView.event(g);
-        if (!ev || SportView.terminal(g)) return undefined;
+        // #573: a recording of a game with no matched channel any more is still changed, from its own schedule
+        if (!g || SportView.terminal(g) || (!ev && (pick || !SportsPage.recordingOf(g)))) return undefined;
         const now = this.now();
         // #353: the card's `slots` when it has them (a Test's day two on day one's channel is a choice of its own)
-        let airings = SportsPage.slotsOf(g).map(c => ({ c, key: SportsPage.channelKey(c), ...this.airing(g, c) })).filter(a => a.end > now);
-        if (!airings.length) airings = [{ c: ev.channel, key: SportsPage.channelKey(ev.channel), start: ev.start, end: ev.end }];
+        let airings = ev ? SportsPage.slotsOf(g).map(c => ({ c, key: SportsPage.channelKey(c), ...this.airing(g, c) })).filter(a => a.end > now) : [];
+        if (!airings.length) {
+            airings = [ev ? { c: ev.channel, key: SportsPage.channelKey(ev.channel), start: ev.start, end: ev.end }
+                : { c: { name: 'The channel it was set on' }, key: null, start: g.start, end: g.end || g.start + 3 * 3600000 }];
+        }
         const rec = pick ? null : SportsPage.recordingOf(g);
         // Opus review of #327: the chosen channel is never switched silently: one whose airing has ended by now leaves
         // the choice to the person

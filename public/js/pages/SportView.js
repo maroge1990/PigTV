@@ -237,7 +237,6 @@ const SportView = (() => {
         return `<span class="lbadge ${tone(league)}" aria-hidden="true">${e(text)}</span>`;
     }
     const star = (word = 'Your team') => `<span class="star" aria-hidden="true">★</span><span class="visually-hidden">${e(word)}, </span>`;
-    const dot = () => '<span class="dot" aria-hidden="true"></span>';
 
     /** Rule 17: a clock in lower case, "7:15 pm" (UI.clock gives the locale's "7:15 PM"). */
     function lowClock(ms) { return String(UI.clock(ms)).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`); }
