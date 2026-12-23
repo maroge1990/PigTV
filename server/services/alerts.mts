@@ -31,7 +31,7 @@ export interface Kind<I = any> {
     /** the app's name for the buttons it shows */
     category: string;
     /** is it still true, and still news for this account? Asked as it is sent. */
-    still(item: I, userId: string, now: number): boolean;
+    still(item: I, userId: string, now: number, admin: boolean): boolean;
     words(items: I[], userId: string, now: number): Words;
 }
 /** One thing to tell. `users` empty: seen, and nobody is told. `expiresAt`: of no use after. */
@@ -101,7 +101,7 @@ async function pushFor(alert: AlertRow, device: PushDevice | undefined, now: num
     const user = await db.users.getById(alert.user_id);
     if (!user || (user.sessionEpoch || 0) !== device.epoch || !deviceAuth.isDeviceValid(device.device_id) || (kind.adminOnly && !isAdmin(user))) return null;
     if (alertDevices.prefs(alert.user_id).off.includes(kind.id)) return null;
-    const items = (JSON.parse(alert.items) as unknown[]).filter(i => kind.still(i, alert.user_id, now));
+    const items = (JSON.parse(alert.items) as unknown[]).filter(i => kind.still(i, alert.user_id, now, isAdmin(user)));
     if (!items.length) return null;
     return { deviceToken: device.token, collapseId: alert.uuid, expiresAt: alert.expires_at, payload: payloadOf(kind, kind.words(items, alert.user_id, now), alert.urgent === 1) };
 }
@@ -128,6 +128,14 @@ async function drain(clock: () => number): Promise<void> {
                 store.prepare('UPDATE alert_sends SET state = ?, attempts = attempts + 1, next_at = ? WHERE alert_id = ? AND install_id = ? AND ? IS (SELECT rev FROM alerts WHERE id = alert_id)')
                     .run(state, nextAt, row.alert_id, row.install_id, alert?.rev ?? null);
             };
+            // each time, not only the first: quiet hours may have begun, or been changed, since it was written down
+            const hold = alert ? alertDevices.afterQuiet(alertDevices.prefs(alert.user_id).quietHours, now) : now;
+            if (alert && hold > now && hold < alert.expires_at) {
+                store.prepare("UPDATE alert_sends SET next_at = ? WHERE alert_id = ? AND install_id = ?").run(hold, row.alert_id, row.install_id);
+                store.prepare('UPDATE alerts SET not_before = ? WHERE id = ?').run(hold, alert.id);
+                continue;
+            }
+            if (hold > now) { settle('dropped'); continue; }
             let push: pushSend.Push | null = null;
             try { push = alert ? await pushFor(alert, device, now) : null; } catch (err) { console.warn('[Alerts] An alert could not be made:', (err as Error).message); }
             if (!push) { settle('dropped'); continue; }
@@ -152,10 +160,16 @@ async function look(clock: () => number): Promise<void> {
         return;
     }
     const users = new Map((await db.users.getAll()).map(u => [String(u.id), u])), admins = [...users.values()].filter(isAdmin).map(u => String(u.id));
-    const facts = sources.flatMap(s => { try { return s.facts(now, admins); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); return []; } });
-    if (!noted) {
+    // an account that is gone (an older server removed it, which knows nothing of these)
+    if (users.size) for (const id of alertDevices.owners()) if (!users.has(id)) alertDevices.forgetUser(id, { account: true });
+    let facts: Fact[] | null = null;
+    for (const s of sources) s.fresh();
+    try { facts = sources.flatMap(s => s.facts(now, admins)); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); }
+    // a look that failed has noted nothing: the next one that works is the first
+    if (!facts) { /* what was written down before is still sent */ } else if (!noted) {
+        const all = facts;
         const put = store.prepare('INSERT OR IGNORE INTO alert_facts (key, at) VALUES (?, ?)');
-        store.transaction(() => { for (const key of [BASELINE, ...facts.map(f => f.key)]) put.run(key, now); })();
+        store.transaction(() => { for (const key of [BASELINE, ...all.map(f => f.key)]) put.run(key, now); })();
     } else for (const f of facts) tell(f, listening, users, now);
     if (now - prunedAt > DAY) {
         prunedAt = now;

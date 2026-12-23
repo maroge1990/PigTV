@@ -11,7 +11,7 @@ import * as sqlite from '../db/sqlite.mts';
 import * as recordingsDb from '../db/recordingsDb.mts';
 import type { RecordingRow, ScheduledRow } from '../db/recordingsDb.mts';
 import * as officialGames from './officialGames.mts';
-import * as sportPagePrefs from './sportPagePrefs.mts';
+import { cap, hidesScores, safeTitle, several, sporty, stageOnly, tidy } from './alertWords.mts';
 import { holds } from './recordingSchedules.mts';
 import { recordingWindow } from './recordingWindow.mts';
 import type { Fact, Kind, Words } from './alerts.mts';
@@ -52,38 +52,32 @@ function rowsOf(id: number): Rows | null {
 }
 
 // ---- what a recording is called
-const KNOCKOUT = /\b(final|semi|quarter|round of \d+|play-?off|knockout|elimination|wild card|divisional|championship|super bowl)/i;
-/** Something like "3-1" or "102 – 98" (not "9-1-1", a year or a time). */
-const SCORE = /(?<![\d\-–:/.])\d{1,3}\s?[-–]\s?\d{1,3}(?![\d\-–:/.])/;
-
-function hidesScores(userId: string): boolean {
-    try { return sportPagePrefs.follows(Number(userId)).spoilerFree; } catch { return true; }
+const gameIdOf = ({ schedule: s, parts }: Rows): string | null => s.sport_game_id ?? parts.find(r => r.sport_game_id)?.sport_game_id ?? null;
+/** Booked by a rule that records sport (or one that is gone): its title is a match's, joined to a fixture or not. */
+function bySportRule(s: ScheduledRow): boolean {
+    if (!s.rule_id) return false;
+    try { return Boolean(!sqlite.getDb().prepare("SELECT 1 FROM recording_rules WHERE id = ? AND kind = 'series'").get(s.rule_id)); } catch { return true; }
 }
 /**
- * A game by its two sides, whatever the guide called it (a listing can carry a result). With scores hidden, a finals game
- * is only its stage: who is in it gives away another result. Anything else by its title.
+ * A game by its two sides, never by a listing's title (it can carry the result), and with scores hidden only by its stage
+ * when it is a finals game, or when its fixture is gone and nobody can say. Anything else by its title, if that is safe.
  */
-function nameOf({ schedule: s, parts }: Rows, userId: string): string {
-    const gameId = s.sport_game_id ?? parts.find(r => r.sport_game_id)?.sport_game_id ?? null;
-    if (gameId) {
-        let stage: string | null = null;
-        try { stage = officialGames.game(gameId)?.stage ?? null; } catch { /* no fixtures */ }
-        if (stage && KNOCKOUT.test(stage) && hidesScores(userId)) return SCORE.test(stage) ? 'Your game' : stage;
-        try {
-            const row = sqlite.getDb().prepare<[string], { teams: string }>('SELECT teams FROM sport_game_teams WHERE game_id = ?').get(gameId);
-            const teams = (row ? JSON.parse(row.teams) : []) as { name?: unknown }[];
-            if (teams.length === 2 && teams.every(t => typeof t.name === 'string' && t.name)) return teams.map(t => t.name).join(' v ');
-        } catch { /* its title, then */ }
-    }
-    const title = String(s.title || '').replace(/\s+/g, ' ').trim();
-    if (!title || SCORE.test(title)) return gameId ? 'Your game' : 'Your recording';
-    return Array.from(title).length > 80 ? `${Array.from(title).slice(0, 79).join('').trimEnd()}…` : title;
+function nameOf(rows: Rows, userId: string): string {
+    const s = rows.schedule, gameId = gameIdOf(rows), hidden = hidesScores(userId);
+    if (!gameId) return (hidden && sporty(s.title)) || bySportRule(s) ? 'your recording' : safeTitle(s.title, 'your recording');
+    try {
+        const game = officialGames.game(gameId), only = stageOnly(game?.stage, hidden);
+        if (only || (hidden && !game)) return only ?? 'your game';
+        const row = sqlite.getDb().prepare<[string], { teams: string }>('SELECT teams FROM sport_game_teams WHERE game_id = ?').get(gameId);
+        const teams = (row ? JSON.parse(row.teams) : []) as { name?: unknown }[];
+        if (teams.length === 2 && teams.every(t => typeof t.name === 'string' && t.name)) return tidy(teams.map(t => t.name).join(' v '));
+    } catch { /* no fixtures */ }
+    return 'your game';
 }
-const quoted = (rows: Rows, userId: string): string => `“${nameOf(rows, userId)}”`;
-function several(names: string[]): string {
-    const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
-    return `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
-}
+const quoted = (rows: Rows, userId: string): string => { const name = nameOf(rows, userId); return name.startsWith('your ') ? name : `“${name}”`; };
+
+/** Whose it is: who booked it, or admins when nobody did. Asked again as an alert is sent: an admin may be one no more. */
+const isFor = (s: ScheduledRow, userId: string, admin: boolean): boolean => (s.created_by === null || s.created_by === undefined ? admin : String(s.created_by) === userId);
 
 // ---- the kinds
 interface Item { schedule: number; other?: number }
@@ -104,15 +98,15 @@ function seenBy(userId: string, parts: RecordingRow[], now: number): boolean {
 
 const ready: Kind<Item> = {
     id: 'recordingReady', group: 'recordings', adminOnly: false, mergeMs: MERGE_MS, category: 'RECORDING_READY',
-    still({ schedule }, userId, now) {
+    still({ schedule }, userId, now, admin) {
         const rows = rowsOf(schedule);
-        return Boolean(rows && ['ready', 'pending'].includes(outcomeOf(rows, now)) && rows.parts.some(r => r.status === 'completed') && !seenBy(userId, rows.parts, now));
+        return Boolean(rows && isFor(rows.schedule, userId, admin) && ['ready', 'pending'].includes(outcomeOf(rows, now)) && rows.parts.some(r => r.status === 'completed') && !seenBy(userId, rows.parts, now));
     },
     words(items, userId) {
         const rows = found(items);
         return rows.length === 1
-            ? { title: 'Recording ready', body: `${quoted(rows[0]!, userId)} is ready to play.`, about: about('recordingReady', rows) }
-            : { title: `${rows.length} recordings ready`, body: `${several(rows.map(r => quoted(r, userId)))} are ready to play.`, about: about('recordingReady', rows) };
+            ? { title: 'Recording ready', body: cap(`${quoted(rows[0]!, userId)} is ready to play.`), about: about('recordingReady', rows) }
+            : { title: `${rows.length} recordings ready`, body: cap(`${several(rows.map(r => quoted(r, userId))) || 'they'} are ready to play.`), about: about('recordingReady', rows) };
     }
 };
 
@@ -127,24 +121,28 @@ function whyOf(error: string | null): string {
 }
 const problem: Kind<Item> = {
     id: 'recordingProblem', group: 'recordings', adminOnly: false, mergeMs: MERGE_MS, category: 'RECORDING_PROBLEM',
-    still({ schedule }, _userId, now) {
+    still({ schedule }, userId, now, admin) {
         const rows = rowsOf(schedule);
-        return Boolean(rows && ['failed', 'missed', 'cut'].includes(outcomeOf(rows, now)));
+        return Boolean(rows && (admin || isFor(rows.schedule, userId, admin)) && ['failed', 'missed', 'cut'].includes(outcomeOf(rows, now)));
     },
     words(items, userId, now) {
         const rows = found(items);
-        if (rows.length > 1) return { title: `${rows.length} recordings had a problem`, body: `${several(rows.map(r => quoted(r, userId)))}. Open Recordings to see why.`, about: about('recordingProblem', rows) };
+        if (rows.length > 1) return { title: `${rows.length} recordings had a problem`, body: cap(`${[several(rows.map(r => quoted(r, userId))), 'Open Recordings to see why.'].filter(Boolean).join('. ')}`), about: about('recordingProblem', rows) };
         const name = quoted(rows[0]!, userId), why = whyOf(rows[0]!.schedule.error);
         const [title, body] = {
             missed: ['Recording missed', `${name} was not recorded.${why}`],
             cut: ['Recording cut short', `${name} stopped early.${why} What was recorded is kept.`]
         }[outcomeOf(rows[0]!, now) as string] ?? ['Recording failed', `${name} did not record.${why}`];
-        return { title: title!, body: body!, about: about('recordingProblem', rows) };
+        return { title: title!, body: cap(body!), about: about('recordingProblem', rows) };
     }
 };
 
+/** This look's clashes: working them out is the dear part, so once, not for each alert and device. */
+let held: Clash[] | null = null;
+const fresh = (): void => { held = null; };
+interface Clash { loser: ScheduledRow; winner: ScheduledRow }
 /** Still to be chosen between: the pair of a schedule that will wait, and the one it waits for. */
-function clashes(now: number): { loser: ScheduledRow; winner: ScheduledRow }[] {
+function clashes(now: number): Clash[] {
     const rows = recordingsDb.scheduled.listUpcoming().filter(s => !s.cancelling), byId = new Map(rows.map(r => [r.id, r]));
     return [...holds(rows, db.settings.getSync())].flatMap(([id, by]) => {
         const loser = byId.get(id), winner = by.map(w => byId.get(w)).find(Boolean);
@@ -153,12 +151,13 @@ function clashes(now: number): { loser: ScheduledRow; winner: ScheduledRow }[] {
 }
 const clash: Kind<Item> = {
     id: 'recordingClash', group: 'recordings', adminOnly: false, mergeMs: MERGE_MS, category: 'RECORDING_CLASH',
-    still: ({ schedule, other }, _userId, now) => clashes(now).some(c => c.loser.id === schedule && c.winner.id === other && !c.winner.chosen_at),
+    still: ({ schedule, other }, userId, now, admin) => (held ??= clashes(now)).some(c => [schedule, other].includes(c.loser.id) && [schedule, other].includes(c.winner.id) && !c.winner.chosen_at && recordingWindow(c.loser).startsAt > now
+        && (isFor(c.loser, userId, admin) || isFor(c.winner, userId, admin))),
     words(items, userId) {
         const rows = found(items);
         if (rows.length > 1) return { title: `${rows.length} recording clashes`, body: 'There is no room for all of them. Open PigTV to choose which to keep.', about: about('recordingClash', rows) };
-        const other = rowsOf(items[0]!.other!)!;
-        return { title: 'Two recordings clash', body: `There is no room for both ${quoted(other, userId)} and ${quoted(rows[0]!, userId)}. Choose which to keep.`, about: about('recordingClash', rows) };
+        const a = quoted(rowsOf(items[0]!.other!)!, userId), b = quoted(rows[0]!, userId);
+        return { title: 'Two recordings clash', body: `There is no room for ${a === b ? 'two recordings at the same time' : `both ${a} and ${b}`}. Choose which to keep.`, about: about('recordingClash', rows) };
     }
 };
 
@@ -180,14 +179,15 @@ function facts(now: number, admins: string[]): Fact<Item>[] {
         out.push({ key, kind: outcome === 'ready' ? ready.id : problem.id, item: { schedule: s.id }, expiresAt: now + NEWS_MS,
             users: !tell ? [] : outcome === 'ready' ? maker(s) : [...new Set([...maker(s), ...admins])] });
     }
-    for (const { loser, winner } of clashes(now)) {
+    for (const { loser, winner } of (held = clashes(now))) {
         const starts = recordingWindow(loser).startsAt, last = loser.created_at >= winner.created_at ? loser : winner;
-        const told = Boolean(winner.chosen_at) || (last.rule_id === null && now - last.created_at < JUST_BOOKED_MS);
+        // who just booked one by hand was told by the app; the other's owner was not
+        const knows = last.rule_id === null && now - last.created_at < JUST_BOOKED_MS ? String(last.created_by) : null;
         out.push({ key: `clash:${Math.min(loser.id, winner.id)}:${Math.max(loser.id, winner.id)}`, kind: clash.id, item: { schedule: loser.id, other: winner.id },
-            expiresAt: starts, urgent: starts - now <= HOUR, users: told ? [] : [...new Set([...maker(loser), ...maker(winner)])] });
+            expiresAt: starts, urgent: starts - now <= HOUR, users: winner.chosen_at ? [] : [...new Set([...maker(loser), ...maker(winner)])].filter(u => u !== knows) });
     }
     return out;
 }
 
 const kinds = [ready, problem, clash];
-export { kinds, facts, outcomeOf, nameOf };
+export { kinds, facts, fresh, outcomeOf, nameOf };

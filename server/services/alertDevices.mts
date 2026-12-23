@@ -57,6 +57,9 @@ function listening(): Map<string, PushDevice[]> {
     return by;
 }
 
+/** Every account with a registration, on or off. */
+const owners = (): string[] => getDb().prepare<[], { user_id: string }>('SELECT DISTINCT user_id FROM push_devices').all().map(r => r.user_id);
+
 function forgetPaired(deviceId: string): void { getDb().prepare('DELETE FROM push_devices WHERE device_id = ?').run(deviceId); }
 /** `account`: it is deleted, so its switches and what it was told go too. */
 function forgetUser(userId: number | string, { account = false }: { account?: boolean } = {}): void {
@@ -110,4 +113,4 @@ function afterQuiet(quiet: QuietHours, now: number): number {
     return now;
 }
 
-export { register, remove, removeToken, list, get, listening, forgetPaired, forgetUser, prefs, setPrefs, isTime, afterQuiet, MAX_DEVICES };
+export { register, remove, removeToken, list, get, listening, owners, forgetPaired, forgetUser, prefs, setPrefs, isTime, afterQuiet, MAX_DEVICES };

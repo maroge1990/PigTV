@@ -465,13 +465,23 @@ test('no alert carries a score, how long a recording is, or who reached a final 
         .run(NOW - 3 * HOUR, JSON.stringify({ title: 'Collingwood at Brisbane Lions', competitors: [], stage: 'Grand Final' }));
     await listen();
     let t = NOW;
-    const say = async (title, game) => { asked = []; t += HOUR; finished({ title, game, start: t - 3 * HOUR, end: t - HOUR, part: { ended: t - HOUR } }); await pass(t); return texts()[0].body; };
+    const say = async (title, game) => { asked = []; t += 31 * MIN; finished({ title, game, start: t - 3 * HOUR, end: t - HOUR, part: { ended: t - HOUR } }); await pass(t); return texts()[0].body; };
     assert.equal(await say('Cats 102-98 Blues: extra time', 'afl:1'), '“Geelong Cats v Carlton” is ready to play.');
-    assert.equal(await say('Replay: Reds 3 – 1 Blues', null), '“Your recording” is ready to play.');
+    assert.equal(await say('Replay: Reds 3 – 1 Blues', null), 'Your recording is ready to play.');
     assert.equal(await say('9-1-1', null), '“9-1-1” is ready to play.');
     const hide = on => prefs.setFollows(mark.id, { spoilerFree: on });
     hide(false); assert.equal(await say('GF', 'afl:2'), '“Collingwood v Brisbane Lions” is ready to play.');
-    hide(true); assert.equal(await say('GF', 'afl:2'), '“Grand Final” is ready to play.');
+    hide(true); assert.equal(await say('GF', 'afl:2'), 'Your grand final is ready to play.');
+    assert.equal(await say('Cats into the last four', 'afl:404'), 'Your game is ready to play.'); // its fixture is gone
+    assert.equal(await say('Reds v Blues', null), 'Your recording is ready to play.');
+    assert.equal(await say('Grand Final: the Cats', null), 'Your recording is ready to play.');
+    assert.equal(await say('The News', null), '“The News” is ready to play.');
+    // ESPN's own words for a tie can say who went through
+    teams.prepare("UPDATE sport_games SET data = json_set(data, '$.stage', 'Semifinals - 2nd Leg - Real Madrid advance on penalties') WHERE id = 'afl:2'").run();
+    games._reset?.();
+    assert.equal(await say('SF', 'afl:2'), 'Your semi-final is ready to play.');
+    hide(false); assert.equal(await say('SF', 'afl:2'), '“Collingwood v Brisbane Lions” is ready to play.');
+    assert.equal(await say('Cats beat Blues', 'afl:405'), 'Your game is ready to play.'); // linked, and its teams were never saved
     assert.ok(!/3723|1:02|62 min/.test(JSON.stringify(asked)));
 });
 
@@ -503,6 +513,224 @@ test('a clash settled while the alert waited is not told', async () => {
     assert.deepEqual(asked, []);
 });
 
+test('a stage is said in our words, and one we do not know is no stage at all', () => {
+    const { stageOnly } = load('services/alertWords.mts');
+    for (const [espn, ours] of [['Round 20', null], ['Week 5', null], ['3rd Test', null], ['Group C', null], [null, null],
+        ['Grand Final', 'your grand final'], ['Semifinals - 2nd Leg - Real Madrid advance on penalties', 'your semi-final'], ['Quarter-finals', 'your quarter-final'],
+        ['Eliminator', 'your eliminator'], ['Qualifier 1', 'your qualifier'], ['NBA Play-In - East - 9th Place vs 10th Place', 'your play-in game'], ['2nd Leg', 'your game'],
+        ['World Series - Game 7', 'your World Series game'], ['Stanley Cup Final - Game 2', 'your Stanley Cup game'], ['Round of 16', 'your knockout game'], ['Finals week 2', 'your finals game'],
+        ['Super Bowl', 'your Super Bowl'], ['Wild Card', 'your wild card game'], ['Reds lead series 3-1', 'your game'], ['Round 20 - Reds win', 'your game']]) {
+        assert.equal(stageOnly(espn, true), ours, espn);
+        assert.equal(stageOnly(espn, false), null);
+    }
+});
+
+test('a title that could carry a result is not used; an ordinary one is', () => {
+    const { safeTitle } = load('services/alertWords.mts');
+    for (const title of ['Reds win 3-1.', 'Reds 3-1: highlights', '15.12.102 - 14.14.98', 'Reds 3:1 Blues', 'Reds 3 \u2212 1 Blues', 'Reds 3\u20141 Blues', 'Reds 3 to 1 Blues', 'Reds beat Blues by 4 points',
+        'Cats win the Grand Final', 'Cats 102 Blues 98', 'Reds \uff13\uff0d\uff11 Blues', 'Reds one-nil Blues', 'Cats through to the final', 'Champions Reds return', 'Blues knocked out', 'England 245/6', ' ', null]) {
+        assert.equal(safeTitle(title, 'your recording'), 'your recording', title);
+    }
+    for (const title of ['The News', '9-1-1', 'Champions League: Reds v Blues', 'Bluey', 'Area 51', 'Vera S3 E4', 'Taskmaster Series 3 Episode 4', 'Gardening Australia']) assert.equal(safeTitle(title, 'x'), title);
+});
+
+test('recordings that may not be named are counted, not listed', async () => {
+    await listen();
+    finished({ title: 'Reds win 3-1' }); finished({ title: 'Blues 2-0' }); await pass();
+    assert.equal(texts()[0].body, 'They are ready to play.');
+    finished({ title: 'The News' }); await pass(NOW + MIN);
+    assert.equal(texts()[1].body, '“The News” and 2 more are ready to play.');
+});
+
+// ---------------------------------------------------------------- what is asked again as it is sent
+test('an alert tried again falls under quiet hours too, a restart between or not', async () => {
+    await listen();
+    const late = NOW + 9 * HOUR + 54 * MIN, morning = NOW + 19 * HOUR; // 9:54 pm, 7 am
+    finished({ start: late - 2 * HOUR, end: late - HOUR, part: { ended: late - HOUR } });
+    answer = () => ({ status: 503 });
+    await pass(late); assert.equal(asked.length, 1);
+    answer = () => ({ status: 200 });
+    alerts._reset(); pushKey._reset();
+    await pass(late + 16 * MIN); await pass(morning - MIN); assert.equal(asked.length, 1);
+    await pass(morning); assert.equal(asked.length, 2);
+});
+
+/** One alert written down and waiting for Apple, then `change`, and what is sent once Apple answers again. */
+async function waiting(change, { wait = 16 * MIN, make = () => finished() } = {}) {
+    make();
+    answer = () => ({ status: 503 });
+    await pass(); assert.ok(asked.length);
+    asked = []; answer = () => ({ status: 200 });
+    await change();
+    await pass(NOW + wait);
+    return asked.length;
+}
+test('a kind switched off, a device unpaired and an admin made viewer get nothing that was waiting', async () => {
+    await listen();
+    assert.equal(await waiting(() => {}), 1);
+    assert.equal(await waiting(() => call(mark, 'PUT', '', { kinds: { recordingReady: false } }), { make: () => finished({ title: 'Two' }) }), 0);
+    await call(mark, 'PUT', '', { kinds: { recordingReady: true } });
+    // the row of a paired device that is gone, as an older server leaves it
+    alerts._reset();
+    assert.equal(await waiting(() => sqlite.getDb().prepare("UPDATE push_devices SET device_id = 'gone'").run(), { make: () => finished({ title: 'Three' }) }), 0);
+    sqlite.getDb().prepare('UPDATE push_devices SET device_id = NULL').run();
+    alerts._reset();
+    const other = await db.users.create({ username: `other${Date.now()}`, passwordHash: 'x', role: 'admin' });
+    await join(other, 7);
+    try {
+        const sent = await waiting(() => db.users.update(other.id, { role: 'viewer' }), { make: () => failed('x', { by: anna }) });
+        assert.equal(sent, 1); // mark, who still is one
+        assert.equal(asked[0].token, phone(1));
+    } finally { await db.users.delete(other.id); }
+});
+
+test('an alert is not sent once it is of no use', async () => {
+    await listen();
+    assert.equal(await waiting(() => {}, { wait: 2 * DAY + MIN }), 0);
+});
+
+test('a registration left by an account an older server deleted goes, whether on or off', async () => {
+    await listen();
+    for (const [n, on] of [[8, 1], [9, 0]]) sqlite.getDb().prepare("INSERT INTO push_devices (install_id, user_id, epoch, device_id, token, name, platform, enabled, created_at, updated_at) VALUES (?, ?, 0, NULL, ?, NULL, 'iPhone', ?, 1, 1)").run(install(n), `99${n}`, phone(n), on);
+    await pass();
+    assert.deepEqual(sqlite.getDb().prepare('SELECT install_id FROM push_devices').all().map(r => r.install_id), [install(1)]);
+});
+
+test('a first look that fails notes nothing, and the next does not tell what was there', async () => {
+    await join(mark, 1);
+    finished({ title: 'Old' });
+    const real = recordingsDb.scheduled.listUpcoming;
+    recordingsDb.scheduled.listUpcoming = () => { throw new Error('busy'); };
+    try { await pass(); } finally { recordingsDb.scheduled.listUpcoming = real; }
+    await pass(NOW + MIN); await pass(NOW + 2 * MIN);
+    assert.deepEqual(asked, []);
+    finished({ title: 'New' }); await pass(NOW + 3 * MIN);
+    assert.deepEqual(texts().map(t => t.body), ['“New” is ready to play.']);
+});
+
+// ---------------------------------------------------------------- what Apple answers
+test('a wrong app name keeps every device and asks again in an hour', async () => {
+    await listen(mark, 1); await join(mark, 2);
+    finished();
+    answer = () => ({ status: 400, reason: 'DeviceTokenNotForTopic' });
+    await pass(); await pass(NOW + 50 * MIN);
+    assert.equal(asked.length, 2);
+    assert.equal((await call(mark, 'GET')).body.devices.length, 2);
+    assert.ok(logged.join().includes('DeviceTokenNotForTopic'));
+    asked = []; answer = () => ({ status: 200 });
+    await pass(NOW + 61 * MIN); assert.equal(asked.length, 2);
+});
+
+test('an address Apple calls bad goes, but not the new one the app has registered since', async () => {
+    await listen(mark, 1); await join(mark, 2);
+    finished();
+    answer = a => (a.token === phone(1) ? { status: 400, reason: 'BadDeviceToken' } : { status: 200 });
+    await pass();
+    assert.deepEqual(alertDevices.list(mark.id).map(d => d.install_id), [install(2)]);
+    finished({ title: 'Next', start: NOW - HOUR, end: NOW }); asked = [];
+    answer = a => {
+        if (a.token !== phone(2)) return { status: 200 };
+        alertDevices.register({ installId: install(2), userId: mark.id, epoch: 0, deviceId: null, token: phone(22), name: null, platform: 'iPhone', on: true }, NOW);
+        return { status: 410, reason: 'Unregistered' };
+    };
+    await pass(NOW + HOUR);
+    assert.deepEqual(alertDevices.list(mark.id).map(d => d.token), [phone(22)]);
+});
+
+test('too many alerts for one device holds that one back only', async () => {
+    await listen(mark, 1); await join(mark, 2);
+    finished();
+    answer = a => (a.token === phone(1) ? { status: 429, reason: 'TooManyRequests' } : { status: 200 });
+    await pass(); await pass(NOW + MIN);
+    assert.deepEqual(asked.map(a => a.token).sort(), [phone(1), phone(2)].sort());
+});
+
+test('a provider token Apple calls expired is made again and the alert sent at once', async () => {
+    await listen();
+    pushKey.providerToken(pushKey.read().key, NOW - 30 * MIN);
+    finished();
+    answer = () => (asked.length === 1 ? { status: 403, reason: 'ExpiredProviderToken' } : { status: 200 });
+    await pass();
+    assert.equal(asked.length, 2);
+    assert.notEqual(asked[0].headers.authorization, asked[1].headers.authorization);
+});
+
+test('an alert is given up after its sixtieth try', async () => {
+    await listen();
+    finished();
+    answer = () => ({ status: 503 });
+    await pass();
+    sqlite.getDb().prepare('UPDATE alert_sends SET attempts = 59').run();
+    await pass(NOW + 16 * MIN); await pass(NOW + 5 * HOUR);
+    assert.equal(asked.length, 2);
+});
+
+test('nothing listening at Apple’s address is waited out, not a crash', async () => {
+    await listen();
+    const real = pushSend.tuning.origin;
+    pushSend.tuning.origin = 'http://127.0.0.1:1';
+    finished();
+    try { await pass(); } finally { pushSend.tuning.origin = real; }
+    assert.deepEqual(asked, []);
+    await pass(NOW + 2 * MIN); assert.equal(asked.length, 1);
+});
+
+test('a key on another curve is no key', () => {
+    fs.writeFileSync(keyFile, crypto.generateKeyPairSync('ec', { namedCurve: 'P-384' }).privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    assert.equal(pushKey.read().state, 'unreadable');
+});
+
+// ---------------------------------------------------------------- clashes
+test('who booked a clash by hand was told by the app; the other’s owner is told here', async () => {
+    db.settings.getSync();
+    await listen(mark, 1); await join(anna, 2);
+    const soon = NOW + 30 * MIN;
+    book({ title: 'First', start: soon, end: soon + HOUR, by: mark });
+    await pass();
+    book({ title: 'Second', start: soon, end: soon + HOUR, by: anna, channel: 'c2', created: NOW });
+    await pass(NOW + MIN); await pass(NOW + 20 * MIN);
+    assert.deepEqual(asked.map(a => a.token), [phone(1)]);
+    assert.equal(asked[0].body.aps['interruption-level'], 'time-sensitive'); // within the hour
+});
+
+test('a clash already chosen is not told, nor one found in quiet hours that starts before they end', async () => {
+    db.settings.getSync();
+    await listen();
+    const soon = NOW + 3 * HOUR;
+    const a = book({ title: 'A', start: soon, end: soon + HOUR }), b = book({ title: 'B', start: soon, end: soon + HOUR, channel: 'c2' });
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET chosen_at = ? WHERE id IN (?, ?)').run(NOW, a, b);
+    await pass(); assert.deepEqual(asked, []);
+    const night = NOW + 12 * HOUR, early = NOW + 18 * HOUR; // midnight, 6 am
+    book({ title: 'C', start: early, end: early + HOUR }); book({ title: 'D', start: early, end: early + HOUR, channel: 'c2' });
+    await pass(night); await pass(early - MIN); await pass(NOW + 19 * HOUR);
+    assert.deepEqual(asked, []);
+});
+
+test('a clash chosen while its alert waits is not told, and one chosen from the start does not send another again', async () => {
+    db.settings.getSync();
+    await listen();
+    const pair = (day, letters) => letters.map((title, i) => book({ title, start: NOW + day * DAY, end: NOW + day * DAY + HOUR, channel: `c${i + 1}` }));
+    const choose = ids => { for (const id of ids) sqlite.getDb().prepare('UPDATE scheduled_recordings SET chosen_at = ? WHERE id = ?').run(NOW, id); };
+    const first = pair(1, ['A', 'B']);
+    assert.equal(await waiting(() => choose(first), { make: () => {} }), 0);
+    pair(2, ['C', 'D']);
+    await pass(NOW + 60 * MIN); assert.equal(asked.length, 1);
+    choose(pair(3, ['E', 'F']));
+    await pass(NOW + 61 * MIN); assert.equal(asked.length, 1);
+});
+
+test('clashes are worked out once a look, however many alerts and devices there are', async () => {
+    db.settings.getSync();
+    await listen(mark, 1); await join(mark, 2); await join(anna, 3);
+    for (let i = 1; i <= 5; i++) for (const channel of ['c1', 'c2']) book({ title: `${channel} ${i}`, start: NOW + i * DAY, end: NOW + i * DAY + HOUR, channel, by: i % 2 ? mark : anna });
+    const real = recordingsDb.scheduled.listUpcoming;
+    let read = 0;
+    recordingsDb.scheduled.listUpcoming = function () { read++; return real.call(this); };
+    try { await pass(); } finally { recordingsDb.scheduled.listUpcoming = real; }
+    assert.equal(asked.length, 3);
+    assert.equal(read, 1);
+});
+
 // ---------------------------------------------------------------- the test alert, and what is kept to itself
 test('Send a test goes at once whatever the switches and the hour, and says what went wrong', async () => {
     await join(mark, 1);
@@ -526,4 +754,13 @@ test('the key, what it signs and a device’s address are in no log line, answer
     sqlite.getDb().pragma('wal_checkpoint(TRUNCATE)');
     const file = fs.readFileSync(sqlite.getDb().name);
     for (const s of [bearer, secret, KEY_ID]) assert.ok(!file.includes(s));
+});
+
+test('test alerts are limited: ten in ten minutes for an account', async () => {
+    const guest = await db.users.create({ username: `tester${Date.now()}`, passwordHash: 'x', role: 'viewer' });
+    await join(guest, 1);
+    const said = [];
+    for (let i = 0; i < 11; i++) said.push((await call(guest, 'POST', `/devices/${install(1)}/test`)).status);
+    assert.deepEqual(said, [...Array(10).fill(200), 429]);
+    assert.equal(asked.length, 10);
 });
