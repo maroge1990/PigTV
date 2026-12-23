@@ -224,3 +224,12 @@ test('The player records the programme of the listing being watched, with its gu
     guide.rows[1].programmes = football;
     assert.deepEqual(await record({ ...tuned, tvgId: 'one.old' }), ['News', 'one.news'], 'its guide id is no longer listed: the row the programme came from');
 });
+
+test('#574 a change to the bookings redraws Search too, whose rows have the ring', () => {
+    const { guide, context } = browser([]);
+    let redrawn = 0;
+    context.window.app = { pages: { search: { redraw: () => redrawn++ } } };
+    guide.container = null;
+    guide.syncRecordingMarks();
+    assert.equal(redrawn, 1);
+});

@@ -389,3 +389,40 @@ test('Codex 10 (sign-off): a boundary crossed between drawing the rows and sched
     t.fn();
     assert.equal(b.onNow('Starting'), true);
 });
+
+test('#574 leaving Search, or another press, while a programme loads: its window is not opened over what is shown', async () => {
+    const b = shown();
+    const [, later] = b.rows().filter((id) => id.startsWith('programme'));
+    let done = [];
+    b.app.epgGuide.loadSchedules = () => new Promise((r) => done.push(r));
+    b.page.active = true;
+    const left = b.page.press(later);
+    b.page.hide();
+    done.shift()();
+    await left;
+    assert.equal(b.menus.length, 0, 'left meanwhile');
+    b.page.active = true;
+    const first = b.page.press(later), second = b.page.press(later);
+    done.forEach((r) => r());
+    await Promise.all([first, second]);
+    assert.equal(b.menus.length, 1, 'a double press opens one');
+    const before = b.app.pages.sports.lookup;
+    b.page.press('team:NBA:13');
+    assert.equal(b.app.pages.sports.lookup, before + 1, 'a press ends a recording lookup still on its way');
+});
+
+test('#574 Done goes by the history entry: one opened by its address is never "gone back" from', () => {
+    const { page, context, calls, went } = browser();
+    context.history.state = { page: 'search' };
+    page.over = true; // left over from a later visit by the magnifier
+    page.done();
+    assert.ok(!calls.some((c) => c[0] === 'back'));
+    assert.deepEqual(went.at(-1), ['sports', 'replace']);
+    context.history.state = { page: 'search', over: true };
+    page.done();
+    assert.deepEqual(calls.at(-1), ['back']);
+});
+
+test('#574 a row\'s disc (a team with no logo) has its colour, so its letters can be read in light mode', () => {
+    assert.match(read('css/sport.css'), /\.popup, \.rec-art, \.search-art \{ --disc:/);
+});

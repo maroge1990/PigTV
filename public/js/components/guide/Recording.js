@@ -7,6 +7,7 @@
 Object.assign(EpgGuide.prototype, {
     /** Put the record marks right on the cells on screen, after the schedules changed (no redraw of the grid). */
     syncRecordingMarks() {
+        window.app?.pages?.search?.redraw?.(); // its rows have the ring too (#574)
         if (!this.container) return;
         for (const cell of this.container.querySelectorAll('.epg-program[data-start]')) {
             const row = cell.dataset.sourceId && cell.dataset.channelId
