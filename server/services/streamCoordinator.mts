@@ -780,6 +780,41 @@ function providerLimit(providerId: ProviderId, settings: SomeSettings = {}, dir:
 }
 
 /**
+ * D-93: how many recordings may run at once: the connections of the enabled providers added up, one of them kept for
+ * watching, never below one. Sources that are one account are one pool, so they count once; an expired provider has
+ * nothing to give. With no backup there is one pool and its limit (providerLimit).
+ */
+function recordingSlots(settings: SomeSettings = {}): number {
+    const dir = providerDirectory();
+    let total = 0;
+    if (!dir.multi) total = providerLimit(null, settings, dir);
+    else {
+        const seen = new Set<Pool>();
+        for (const src of db.sources.listParsed()) {
+            if (!src || src.type === 'epg' || src.enabled === false || expired(src)) continue;
+            const pool = poolKey(src.id, dir);
+            if (seen.has(pool)) continue;
+            seen.add(pool);
+            total += providerLimit(src.id, settings, dir);
+        }
+    }
+    return Math.max(1, Math.floor(total) - 1);
+}
+const expired = (src: Source): boolean => { try { return accounts.isExpired(src, accounts.getAccount(src.id)); } catch (e) { return false; } };
+
+/** D-93: the pool each running (or starting) recording holds a connection of, by schedule id. */
+function recordingPools(): Map<number, Pool> {
+    const dir = providerDirectory();
+    return new Map(recordingsNow().map((r): [number, Pool] => [Number(r.id), poolKey(recordingProvider(r), dir)]));
+}
+
+/** The connections of this provider's pool that no recording holds (`but`: a schedule not counted). A recording is never stacked onto a full one. */
+function leftByRecordings(providerId: ProviderId, settings: SomeSettings = {}, but: number | null = null, dir: Directory = providerDirectory()): number {
+    const others = recordingsNow().filter(r => but === null || Number(r.id) !== Number(but));
+    return providerLimit(providerId, settings, dir) - recordingsInPool(others, poolKey(providerId, dir), dir).length;
+}
+
+/**
  * This owner's streams on every provider except `providerId`'s: a device watches
  * one thing, so admitting it on one provider replaces what it had on the others.
  * Empty for an unidentified caller, and always empty with one provider (one pool).
@@ -924,8 +959,8 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
         ? settings.viewerIdleTimeoutSec! : DEFAULT_IDLE_TIMEOUT_SEC;
 
     // Within the pool of the provider the recording will use (0173); with no
-    // backup configured that is every stream, as before. As before, only viewer
-    // streams are counted here, not other recordings (see canRecordFreely).
+    // backup configured that is every stream, as before. Only viewer streams are
+    // asked or reclaimed; a connection another recording holds is not there to take (D-93).
     const dir = providerDirectory();
     const pool = poolKey(providerId, dir);
 
@@ -936,7 +971,8 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
 
     // More than one provider connection available? Then there is nothing to
     // arbitrate and everything proceeds as before.
-    const limit = providerLimit(providerId, settings, dir);
+    const limit = leftByRecordings(providerId, settings, schedule.id, dir);
+    if (limit < 1) return KEPT;
     let streams = streamsInPool(pool, dir);
     if (streams.length < limit) {
         return leased({ allowed: true, reason: 'A provider connection is free' });
@@ -1030,7 +1066,8 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
 const VIEWER_USING = 'Waiting: a viewer is using the provider\'s connection';
 const VIEWER_DECLINED = 'Viewer declined; waiting for playback to stop';
 // What was released for it did not free a connection: another recording keeps that feed. Asked again on the next tick.
-const KEPT: RecordingVerdict = { allowed: false, prompted: false, reason: 'Waiting: another recording is using the provider\'s connection' };
+const RECORDING_USING = 'Waiting: another recording is using the provider\'s connection';
+const KEPT: RecordingVerdict = { allowed: false, prompted: false, reason: RECORDING_USING };
 
 /**
  * Could a recording start on this provider now without asking anybody? True when
@@ -1135,9 +1172,10 @@ function pausePrompt(scheduleId: number | string): void {
 function announceUpcoming(schedule: ScheduleRow, settings: SomeSettings = {}, providerId: ProviderId = undefined): void {
     // Only the viewers of the provider the recording will use are warned (0173).
     const dir = providerDirectory();
-    const limit = providerLimit(providerId, settings, dir);
+    const limit = leftByRecordings(providerId, settings, schedule.id, dir);
     // 0189 / R12: a standby or a warm session is not a viewer to warn; it gives way when the recording starts.
-    if (streamsInPool(poolKey(providerId, dir), dir).filter(s => !s.standby && !s.warm).length < limit) return;
+    // (Held by recordings alone, a viewer giving up would free nothing.)
+    if (limit < 1 || streamsInPool(poolKey(providerId, dir), dir).filter(s => !s.standby && !s.warm).length < limit) return;
     const key = promptKey(schedule);
     if (prompts.get(schedule.id)?.key === key) return; // 1079: one about another channel (moved since) is replaced
     // dueSince stays null: the answer-timeout (0158) counts from when the recording
@@ -1437,6 +1475,10 @@ export {
     setRecordingsSource,
     // Provider pools (0173)
     providerLimit,
+    recordingSlots,
+    recordingPools,
+    leftByRecordings,
+    RECORDING_USING,
     hasFreeConnection,
     samePool,
     canAdmitWithoutDisturbing,

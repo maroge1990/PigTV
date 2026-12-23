@@ -14,6 +14,7 @@
  * `postRecordKeepOriginal`. So was the web's arrow-keys switch (`arrowKeysChangeChannel`): they change the channel.
  * So was the pilot's list of groups a sync never imports (`importExclusions`): hiding a group does the job,
  * and a stored list is turned into hidden groups at the next sync (services/hiddenChannels.mts).
+ * So was `maxConcurrentRecordings`: the providers' connections decide it (D-93, streamCoordinator.recordingSlots).
  */
 const RETIRED: readonly string[] = Object.freeze(['autoPlayNextEpisode', 'autoTranscode', 'forceProxy', 'forceRemux', 'forceTranscode',
     'forceVideoTranscode', 'probeCacheTTL', 'requireStreamAuth', 'seriesProbeCacheDays', 'showMovies', 'showSeries',
@@ -22,5 +23,6 @@ const RETIRED: readonly string[] = Object.freeze(['autoPlayNextEpisode', 'autoTr
     'maxResolution', 'quality', 'audioMixPreset', 'upscaleEnabled', 'upscaleMethod', 'upscaleTarget',
     'overlayDuration', 'defaultVolume', 'rememberVolume',
     'comskipIniPath',
-    'postRecordCodec', 'postRecordBitrateKbps', 'postRecordKeepOriginal', 'arrowKeysChangeChannel', 'importExclusions']);
+    'postRecordCodec', 'postRecordBitrateKbps', 'postRecordKeepOriginal', 'arrowKeysChangeChannel', 'importExclusions',
+    'maxConcurrentRecordings']);
 export default RETIRED;

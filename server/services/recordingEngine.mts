@@ -39,7 +39,7 @@ import { soundClockFor, beginAgain } from './recordingSound.mts'; // #549
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
-import { bookingWaits, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
+import { bookingWaits, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider, keyToJoin,
     announceProviderFor, finiteAnswers, noteStream } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
@@ -137,7 +137,7 @@ function hasFreeSpace(dir: string, minGB: number, factor = 1): { ok: boolean; fr
 
 // #12: why a due recording waits for the recording slot, and why it was missed if it never got one.
 const SLOT_REASON = 'Another recording is using the recording slot.';
-const SLOT_MISSED = 'Other recordings used every recording slot for the whole programme (Settings → Recordings: simultaneous recordings).';
+const SLOT_MISSED = 'Other recordings used the connections for recording for the whole programme.';
 
 /** #12: how many provider connections the active recordings hold (recordings on one shared ingest are one). */
 function recordingConnections(): number {
@@ -149,23 +149,13 @@ function recordingConnections(): number {
     return keys.size + own;
 }
 
-/**
- * #12, #133: the ingest key of an active recording this schedule would join: a candidate of its resolved route has a
- * live shared ingest that a running recording reads, so recording it costs no connection. null otherwise (sharing
- * off, nothing recording, the channel's URL changed since, or it cannot be resolved).
- */
-async function sharedRecordingKey(schedule: ScheduledRow, settings: Settings): Promise<string | null> {
-    if (!ingest.enabled(settings)) return null;
-    const keys = new Set([...active.values()].map(entry => entry.ingestKey).filter(Boolean));
-    if (!keys.size) return null;
-    let route;
-    try { route = await routeFor(schedule); } catch (e) { return null; }
-    for (const candidate of route.candidates) {
-        if (!liveIngestFor(candidate)) continue;
-        const key = ingestKeyOf(candidate);
-        if (keys.has(key)) return key;
-    }
-    return null;
+/** #12, #133: the ingest key of an active recording this schedule would join at no cost (keyToJoin), else null. */
+const sharedRecordingKey = (schedule: ScheduledRow, settings: Settings): Promise<string | null> =>
+    keyToJoin(schedule, settings, new Set([...active.values()].map(entry => entry.ingestKey).filter(Boolean)));
+
+/** When the last of the running recordings on this shared ingest ends. */
+function sharedUntil(key: string): number {
+    return Math.max(0, ...[...active.values()].filter(entry => entry.ingestKey === key).map(entry => currentStopTime(entry.schedule)));
 }
 
 function listActive() {
@@ -774,7 +764,7 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
         let route = null;
         try { route = await routeFor(schedule, cont.resume.before); } catch (e) { route = null; }
         // (Backups removed meanwhile: the route is the primary alone, tried the same way.)
-        let index = route ? nextCandidate(route, settings, recordingsDb.getById(cont.resume.recordingId)) : -1;
+        let index = route ? nextCandidate(route, settings, recordingsDb.getById(cont.resume.recordingId), schedule) : -1;
         // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).
         const mustJoin = cont.notStarted && recordingConnections() >= recordingSlots(settings) ? await sharedRecordingKey(schedule, settings) : undefined;
         if (route && mustJoin !== undefined) index = mustJoin ? route.candidates.findIndex(c => ingestKeyOf(c) === mustJoin) : -1;
@@ -1017,8 +1007,9 @@ async function tick(): Promise<void> {
                 if (!pending || movedFrom(pending, schedule)) continue;
                 // D-42: a schedule that loses its clash waits for the winner, even when a connection is free now (it would
                 // otherwise hold the connection the winner needs later). Joining a running recording costs no connection.
+                // D-93: only for as long as that recording lasts: one that would go on after it then holds the connection by itself.
                 const epoch = choiceEpoch;
-                if (!joins) {
+                if (!joins || recordingWindow(schedule).floor > sharedUntil(joins)) {
                     // 0412 (0411 Codex round 2, high): a choice made during an earlier start of this tick changes who wins
                     if (!outcome || outcome.epoch !== epoch) { outcome = holds(scheduledDb.listUpcoming(), settings); outcome.epoch = epoch; }
                     const winnerId = (outcome.get(schedule.id) || [])[0];
@@ -1051,6 +1042,8 @@ async function tick(): Promise<void> {
                     continue;
                 }
                 if (!verdict.allowed) {
+                    // D-93: no `clash_winner`, which would hold it for good: it starts once a provider that costs nobody is free.
+                    if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); continue; }
                     // the reason it waits now; one that would join was not weighed against a clash: what it lost to stays
                     waitForSlot(current, verdict.reason, joins ? current.clash_winner : null);
                     continue;
@@ -1096,7 +1089,7 @@ async function tick(): Promise<void> {
             // "the window passed" is not.
             const wasWaiting = schedule.status === 'waiting';
             setScheduleStatus(schedule.id, 'missed', {
-                error: wasWaiting && schedule.error === SLOT_REASON ? SLOT_MISSED
+                error: wasWaiting && (schedule.error === SLOT_REASON || schedule.error === coordinator.RECORDING_USING) ? SLOT_MISSED
                     : wasWaiting && String(schedule.error || '').startsWith(CLASH_PREFIX) ? `Not recorded. ${schedule.error}`
                     : wasWaiting ? 'Playback continued for the whole programme, so the provider stream was never free.'
                         : 'Recording window passed without starting.'
