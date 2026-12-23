@@ -1,13 +1,13 @@
 /**
- * Settings -> Sports -> "Your sport" (#199, D-41; a first panel of its own out of Settings.js, #64). Per account.
+ * Settings › Sport (#199, D-41; a panel of its own out of Settings.js, #64). Per account, on every device it signs in on.
  *
- * The account's sports in its order, each with its leagues (at least one, in order, offered under the catalogue's
- * headings) and the teams or people it follows from those leagues (each once, picked from the leagues' names); the
- * Hide scores switch; the suggested competitions of its teams (Add / No thanks); "Record every game" on a followed team
- * (a household recording rule, kind `team`); unfollowing a team that has one switches the rule off at once and deletes
- * it when the Undo notice ends (Undo switches it back on).
- * Uses GET /api/sports/catalog, GET+PUT /api/sports/follows, GET /api/sports/names, GET /api/sports/suggestions,
- * POST /api/sports/suggestions/decline (C-U) and /api/recordings/rules (C-M).
+ * My sports: a tile per sport, the followed ones first in the account's order, the rest faded. A faded tile follows its
+ * sport (Undo); a followed one opens its pop-up (Following, a switch per competition, its place); a mouse drags it to another place.
+ * My favourites: a tile per followed team or person, opening its pop-up (Following, Record every game: a household recording
+ * rule, kind `team`), and Add favourite, one search across every sport. Scores: Hide scores, Score delay.
+ * Unfollowing a team that has a rule switches the rule off at once and deletes it when the Undo notice ends (Undo switches it back on).
+ * Uses GET /api/sports/catalog, GET+PUT /api/sports/follows, GET /api/sports/names and /names/search, GET /api/sports/suggestions,
+ * POST /api/sports/suggestions/decline (C-U), GET+PUT the C-O preferences and /api/recordings/rules (C-M).
  *
  * SportFollowModel holds the pure helpers (tested without a DOM).
  */
@@ -17,7 +17,25 @@ const SportFollowModel = {
 
     same(a, b) { return String(a).trim().toLowerCase() === String(b).trim().toLowerCase(); },
 
-    copy(state) { return { spoilerFree: !!state.spoilerFree, sports: state.sports.map(s => ({ sport: s.sport, leagues: [...s.leagues], teams: [...s.teams] })) }; },
+    copy(state) { return { spoilerFree: !!state.spoilerFree, sports: state.sports.map(s => ({ sport: s.sport, leagues: [...s.leagues], teams: [...s.teams], ...(s.teamIds ? { teamIds: [...s.teamIds] } : {}) })) }; },
+
+    /** What is saved: a sport's team ids go with the names it still follows (C-U `teamIds`), and only those. */
+    toSave(state) {
+        const next = SportFollowModel.copy(state);
+        for (const s of next.sports) {
+            const ids = (s.teamIds || []).filter(t => s.teams.some(n => SportFollowModel.same(n, t.name)));
+            if (ids.length) s.teamIds = ids; else delete s.teamIds;
+        }
+        return next;
+    },
+
+    /** Sport `sport` moved to where `target` is. */
+    moveSport(state, sport, target) {
+        const next = SportFollowModel.copy(state), at = (name) => next.sports.findIndex(s => s.sport === name);
+        const from = at(sport), to = at(target);
+        if (from >= 0 && to >= 0) next.sports.splice(to, 0, ...next.sports.splice(from, 1));
+        return next;
+    },
 
     /** `list` with item `index` moved by `delta` (-1 up, +1 down); unchanged at either end. */
     move(list, index, delta) {
@@ -37,11 +55,42 @@ const SportFollowModel = {
         return next;
     },
 
+    /** Follow a league; a sport not followed yet starts with it. */
     addLeague(state, sport, league) {
         const next = SportFollowModel.copy(state);
         const s = next.sports.find(x => x.sport === sport);
-        if (s && !s.leagues.includes(league)) s.leagues.push(league);
+        if (!s) next.sports.push({ sport, leagues: [league], teams: [] });
+        else if (!s.leagues.includes(league)) s.leagues.push(league);
         return next;
+    },
+
+    /** Whether a search result ({ name, espnId, league, sport }) is followed: its name, and its id where the follow has ids. */
+    followsResult(state, result) {
+        const s = state.sports.find(x => x.sport === result.sport);
+        if (!s || !SportFollowModel.follows(state, result.sport, result.name)) return false;
+        const ids = (s.teamIds || []).filter(t => SportFollowModel.same(t.name, result.name));
+        return !result.espnId || !ids.length || ids.some(t => t.espnId === result.espnId);
+    },
+
+    /**
+     * Follow a search result: its name and id. Its league is followed too when no followed league lists it (`results`: every
+     * row of the search, a club once per league), so its games show. -> { state, error }
+     */
+    followResult(state, result, results = [result]) {
+        const M = SportFollowModel, { sport, league, name, espnId } = result;
+        const chosen = state.sports.find(s => s.sport === sport)?.leagues || [];
+        const listed = results.some(r => r.sport === sport && M.same(r.name, name) && r.espnId === espnId && chosen.includes(r.league));
+        let next = listed ? state : M.addLeague(state, sport, league);
+        if (!M.follows(next, sport, name)) {
+            const added = M.addName(next, sport, name);
+            if (added.error) return { state, error: added.error };
+            next = added.state;
+        }
+        if (!espnId) return { state: next };
+        next = M.copy(next);
+        const s = next.sports.find(x => x.sport === sport), ids = (s.teamIds ||= []);
+        if (!ids.some(t => M.same(t.name, name) && t.espnId === espnId)) ids.push({ name: s.teams.find(t => M.same(t, name)), espnId, league });
+        return { state: next };
     },
 
     /**
@@ -97,6 +146,8 @@ const SportFollowModel = {
         for (const n of removed.before.teams) {
             if (!removed.names.some(r => SportFollowModel.same(r, n)) || s.teams.some(t => SportFollowModel.same(t, n))) continue;
             at(s.teams, n, removed.before.teams);
+            const ids = (removed.before.teamIds || []).filter(t => SportFollowModel.same(t.name, n));
+            if (ids.length) s.teamIds = [...(s.teamIds || []), ...ids];
         }
         return next;
     },
@@ -105,13 +156,6 @@ const SportFollowModel = {
     follows(state, sport, name) {
         const s = state.sports.find(x => x.sport === sport);
         return !!s && s.teams.some(t => SportFollowModel.same(t, name));
-    },
-
-    /** The names a sport's chosen leagues offer, each once, in name order (`namesOf(league)`: a list or null). */
-    offered(entry, namesOf) {
-        const out = new Map();
-        for (const l of entry.leagues) for (const n of namesOf(l) || []) if (!out.has(n.toLowerCase())) out.set(n.toLowerCase(), n);
-        return [...out.values()].sort((a, b) => a.localeCompare(b));
     },
 
     /** The "Record every game" rule on a followed name, if any (`rules`: GET /api/recordings/rules). */
@@ -140,8 +184,17 @@ class SportFollowSettings {
         this.queue = Promise.resolve(); // 0420: one change at a time, each built from the state the last one left
         this.pendingRules = new Set();  // #276: rule ids whose switch-off waits for the end of its Undo notice
         this.lastSaveOk = false;
-        root?.addEventListener('click', (e) => this.onClick(e));
-        root?.addEventListener('change', (e) => this.onChange(e));
+        this.sheet = null; // the open pop-up: { kind: 'sport' | 'team' | 'add', sport, name, ctl }
+        this.listen(root);
+        root?.addEventListener('dragstart', (e) => this.onDrag(e));
+        for (const type of ['dragover', 'drop', 'dragend']) root?.addEventListener(type, (e) => this.onDrag(e));
+    }
+
+    listen(el) {
+        el?.addEventListener('click', (e) => this.onClick(e));
+        el?.addEventListener('change', (e) => this.onChange(e));
+        // A badge that cannot be loaded is the name's letters.
+        el?.addEventListener('error', (e) => { if (e.target?.matches?.('img.sport-badge')) e.target.outerHTML = SportFollowSettings.badge(null, e.target.dataset.name); }, true);
     }
 
     namesOf = (league) => (this.names.has(league) ? this.names.get(league) : null);
@@ -177,20 +230,30 @@ class SportFollowSettings {
             this.delay = p && Number.isInteger(p.scoreDelaySeconds) && Number.isInteger(p.revision) ? p : null;
         } catch { this.delay = null; }
     }
-    /** Save the typed delay (0-300 whole seconds) with the revision it was read at; a newer one elsewhere is said. */
+    /** Ten seconds more or less (0-300): shown at once, saved one at a time with the revision last read, the latest value last. */
+    stepDelay(step) {
+        if (!this.delay) return undefined;
+        const seconds = Math.max(0, Math.min(300, this.delay.scoreDelaySeconds + step));
+        if (seconds === this.delay.scoreDelaySeconds) return this.delaySaving;
+        this.delay = { ...this.delay, scoreDelaySeconds: seconds };
+        this.delayWanted = seconds;
+        this.message = '';
+        this.render();
+        this.delaySaving ||= this.saveDelay().finally(() => { this.delaySaving = null; });
+        return this.delaySaving;
+    }
     async saveDelay() {
-        const input = this.root.querySelector('#sport-delay');
-        if (!input || !this.delay) return;
-        const seconds = UI.readWholeNumber(input);
-        if (seconds === null) { input.focus?.(); return; }
-        try {
-            this.delay = await API.sports.savePreferences({ scoreDelaySeconds: seconds, revision: this.delay.revision });
-            this.message = `Score delay saved: ${seconds} seconds.`;
-        } catch (err) {
-            if (err && err.status === 409) {
+        while (this.delayWanted !== undefined) {
+            const seconds = this.delayWanted;
+            this.delayWanted = undefined;
+            try {
+                const kept = await API.sports.savePreferences({ scoreDelaySeconds: seconds, revision: this.delay.revision });
+                this.delay = this.delayWanted === undefined ? kept : { ...kept, scoreDelaySeconds: this.delayWanted };
+            } catch (err) {
+                this.delayWanted = undefined;
                 await this.loadDelay();
-                this.message = 'Score delay was changed on another device. It shows that value now: save again to change it.';
-            } else this.message = UI.errorText(err, 'Score delay was not saved.');
+                this.message = err && err.status === 409 ? 'Score delay was changed on another device. It shows that value now.' : UI.errorText(err, 'Score delay was not saved.');
+            }
         }
         this.render();
     }
@@ -222,7 +285,7 @@ class SportFollowSettings {
     async saveNow(next, done) {
         this.lastSaveOk = false;
         try {
-            this.state = await API.sports.setFollows(next);
+            this.state = await API.sports.setFollows(SportFollowModel.toSave(next));
             this.lastSaveOk = true;
             this.message = typeof done === 'function' ? done() : done;
             await Promise.all([this.loadNames(), this.loadSuggestions()]);
@@ -239,56 +302,66 @@ class SportFollowSettings {
 
     async onChange(e) {
         const t = e.target;
-        if (t.id === 'sport-follow-spoilers') { const on = t.checked; return this.save(s => ({ ...SportFollowModel.copy(s), spoilerFree: on }), on ? 'Scores are hidden.' : 'Scores are shown.'); }
-        if (t.dataset.addLeague !== undefined && t.value) { const sport = t.dataset.addLeague, league = t.value; return this.save(s => SportFollowModel.addLeague(s, sport, league), `Added ${this.label(league)}.`); }
+        if (t.id === 'sport-follow-spoilers') { const on = t.checked; return this.save(s => ({ ...SportFollowModel.copy(s), spoilerFree: on })); }
+        if (t.dataset.addLeague !== undefined && t.value) { const sport = t.dataset.addLeague, league = t.value; return this.save(s => SportFollowModel.addLeague(s, sport, league)); }
+        if (t.dataset.removeLeague !== undefined) return this.act({ act: 'league-remove', sport: t.dataset.removeLeague, league: t.value });
+        if (t.dataset.act) return this.act(t.dataset);
         if (t.dataset.recordEvery !== undefined) return this.toggleRecording(t.dataset.sport, t.dataset.recordEvery, t.checked, t);
     }
 
     async onClick(e) {
         const b = e.target?.closest?.('button[data-act]');
-        if (!b) return;
-        const { act, sport, league, name } = b.dataset;
-        if (act === 'delay-save') return this.saveDelay();
+        return b ? this.act(b.dataset) : undefined;
+    }
+
+    async act({ act, sport, league, name, step, target, index: row }) {
         const M = SportFollowModel;
-        const index = this.state.sports.findIndex(s => s.sport === sport);
-        if (act === 'sport-up' || act === 'sport-down') {
-            return this.save(st => ({ ...M.copy(st), sports: M.move(st.sports, st.sports.findIndex(s => s.sport === sport), act === 'sport-up' ? -1 : 1) }));
+        if (act === 'delay') return this.stepDelay(Number(step));
+        if (act === 'open-sport') return this.openSheet({ kind: 'sport', sport, leagues: this.state.sports.find(s => s.sport === sport)?.leagues });
+        if (act === 'open-team') {
+            const entry = this.state.sports.find(s => s.sport === sport);
+            return this.openSheet({ kind: 'team', sport, name, teamIds: (entry?.teamIds || []).filter(t => M.same(t.name, name)), leagues: entry?.leagues || [] });
         }
-        if (act === 'league-up' || act === 'league-down') {
-            return this.save(st => {
-                const next = M.copy(st), s = next.sports.find(x => x.sport === sport);
-                if (s) s.leagues = M.move(s.leagues, s.leagues.indexOf(league), act === 'league-up' ? -1 : 1);
-                return next;
-            });
-        }
+        if (act === 'open-add') return this.openSheet({ kind: 'add', results: [] });
+        if (act === 'sport-move') return this.save(st => M.moveSport(st, sport, target));
+        if (act === 'result-follow') return this.followResult(this.sheet?.results?.[Number(row)]);
         if (act === 'league-remove') {
-            const { state, orphans, error } = M.removeLeague(this.state, sport, league, this.namesOf);
-            if (error) { this.message = error; return this.render(); }
+            // The last one: the sport is no longer followed.
+            if (this.state.sports.find(s => s.sport === sport)?.leagues.length === 1) return this.act({ act: 'sport-remove', sport });
+            const { orphans } = M.removeLeague(this.state, sport, league, this.namesOf);
             // #276 (C12): no question; Undo for 10 s puts the league (and any team it took with it) back.
             const alone = orphans.length ? ` ${orphans.join(', ')} ${orphans.length === 1 ? 'plays' : 'play'} in no other league you follow in ${sport}, so ${orphans.length === 1 ? 'it is' : 'they are'} unfollowed too.` : '';
             return this.removeWithUndo({ message: `Removed ${this.label(league)}.${alone}`, sport, names: orphans, leagues: [league],
                 next: st => M.removeNames(M.removeLeague(st, sport, league).state, sport, orphans),
-                undoFocus: `button[data-act="league-remove"][data-sport="${CSS.escape(sport)}"][data-league="${CSS.escape(league)}"]` });
+                undoFocus: `league ${league}` });
         }
         if (act === 'sport-add') {
-            const pick = this.root.querySelector('#sport-follow-add');
-            const value = pick?.value;
-            if (value) return this.save(st => M.addSport(st, value, this.catalog), `Following ${value}. Choose its leagues below.`);
+            if (this.state.sports.some(s => s.sport === sport) || this.adding === sport) return;
+            this.adding = sport;
+            const before = this.sheet?.leagues; // switched off and on again in its pop-up: the competitions it had
+            await this.save(st => (before ? before.reduce((to, l) => M.addLeague(to, sport, l), st) : M.addSport(st, sport, this.catalog)));
+            this.adding = null;
+            if (!this.lastSaveOk || this.sheet) return; // in its pop-up the switch is the way back
+            const first = this.state.sports.find(s => s.sport === sport)?.leagues;
+            UI.undoable(`Following ${sport}: ${(first || []).map(l => this.label(l)).join(', ')}.`, {
+                undo: () => this.save(st => ({ ...M.copy(st), sports: st.sports.filter(s => s.sport !== sport || s.teams.length > 0) })),
+                focus: { undo: () => this.control(`sport ${sport}`), end: () => this.control(`sport ${sport}`) }
+            });
             return;
         }
         if (act === 'sport-remove') {
-            const entry = this.state.sports[index];
+            const entry = this.state.sports.find(s => s.sport === sport);
             if (!entry) return;
             return this.removeWithUndo({ message: `Stopped following ${sport}${entry.teams.length ? ` and ${entry.teams.join(', ')}` : ''}.`, sport, names: entry.teams, leagues: entry.leagues,
                 next: st => ({ ...M.copy(st), sports: st.sports.filter(s => s.sport !== sport) }),
-                undoFocus: `button[data-act="sport-remove"][data-sport="${CSS.escape(sport)}"]` });
+                undoFocus: `sport ${sport}` });
         }
-        if (act === 'name-add') return this.addName(sport);
+        if (act === 'name-add') return this.addName(sport, name);
         if (act === 'name-remove') {
             return this.removeWithUndo({ message: `Unfollowed ${name}.`, sport, names: [name], leagues: [], next: st => M.removeNames(st, sport, [name]),
-                undoFocus: `button[data-act="name-remove"][data-sport="${CSS.escape(sport)}"][data-name="${CSS.escape(name)}"]` });
+                undoFocus: `team ${sport} ${name}` });
         }
-        if (act === 'suggest-add') return this.save(st => M.addLeague(st, sport, league), `Added ${this.label(league)}.`);
+        if (act === 'suggest-add') return this.save(st => M.addLeague(st, sport, league));
         if (act === 'suggest-no') {
             try { await API.sports.declineSuggestion(name, league); } catch (err) { this.message = UI.errorText(err, 'Not saved.'); }
             await this.loadSuggestions();
@@ -296,16 +369,38 @@ class SportFollowSettings {
         }
     }
 
-    addName(sport) {
-        const input = this.root.querySelector(`input[data-name-for="${CSS.escape(sport)}"]`);
-        const value = input?.value || '';
-        const entry = this.state.sports.find(s => s.sport === sport);
-        const offered = SportFollowModel.offered(entry, this.namesOf);
-        const known = offered.find(n => SportFollowModel.same(n, value));
-        if (offered.length && !known) { this.message = `${value.trim() || 'That'} is not in the leagues you follow in ${sport}.`; return this.render(); }
-        const { error } = SportFollowModel.addName(this.state, sport, known || value);
-        if (error) { this.message = error; return this.render(); }
-        return this.save(st => SportFollowModel.addName(st, sport, known || value).state, `Following ${known || value.trim()}.`);
+    /** Followed again from its own pop-up: with the ids and, if its sport went meanwhile, the leagues it had. */
+    addName(sport, name) {
+        const M = SportFollowModel, { teamIds = [], leagues = [] } = this.sheet || {};
+        return this.save(st => {
+            let next = st.sports.some(s => s.sport === sport) ? st : leagues.reduce((to, l) => M.addLeague(to, sport, l), st);
+            const added = M.addName(next, sport, name);
+            next = M.copy(added.state);
+            const entry = next.sports.find(s => s.sport === sport);
+            if (entry && teamIds.length && !added.error) entry.teamIds = [...(entry.teamIds || []), ...teamIds];
+            return next;
+        });
+    }
+
+    followResult(result) {
+        if (!result) return undefined;
+        const M = SportFollowModel, results = this.sheet?.results;
+        const { error } = M.followResult(this.state, result, results);
+        if (error) { this.message = error; this.render(); return undefined; }
+        return this.save(st => M.followResult(st, result, results).state);
+    }
+
+    /** What the search box holds, looked for in every sport; an older answer arriving last is dropped. */
+    async search(q) {
+        const sheet = this.sheet, mine = (sheet.asked = (sheet.asked || 0) + 1);
+        const text = q.trim();
+        let results = [], failed = false;
+        if (text.length >= 2) {
+            try { results = (await API.sports.searchNames(text)).results || []; } catch (err) { console.error('The search failed:', err); failed = true; }
+        }
+        if (this.sheet !== sheet || sheet.asked !== mine) return;
+        Object.assign(sheet, { q: text, results: results.filter(r => r.sport), failed });
+        this.renderSheet();
     }
 
     /**
@@ -362,7 +457,7 @@ class SportFollowSettings {
         const index = this.state.sports.findIndex(s => s.sport === sport);
         const entry = this.state.sports[index];
         if (!entry) return;
-        const removed = { sport, index, before: { leagues: [...entry.leagues], teams: [...entry.teams] }, leagues, names };
+        const removed = { sport, index, before: { leagues: [...entry.leagues], teams: [...entry.teams], teamIds: entry.teamIds || [] }, leagues, names };
         const found = await this.activeRules(sport, names);
         if (found.rules.length) {
             const off = await this.setRules(found.rules, false);
@@ -403,7 +498,6 @@ class SportFollowSettings {
         const stops = found.rules.map(x => x.name);
         if (found.unknown) this.message = this.after('', { unknown: true, length: 0 });
         this.render();
-        const root = this.root;
         UI.undoable(stops.length ? `${message} Recording every ${stops.join(', ')} game stops too.` : message, {
             undo: async () => {
                 await this.save(st => M.restore(st, removed), '');
@@ -454,9 +548,8 @@ class SportFollowSettings {
                 }
             },
             focus: {
-                undo: () => root?.querySelector?.(undoFocus),
-                end: () => (this.state.sports.some(s => s.sport === sport)
-                    ? root?.querySelector?.(`input[data-name-for="${CSS.escape(sport)}"]`) : root?.querySelector?.('#sport-follow-add'))
+                undo: () => this.control(undoFocus),
+                end: () => this.control(undoFocus) || this.control(`sport ${sport}`)
             }
         });
     }
@@ -478,7 +571,7 @@ class SportFollowSettings {
                 // #276 (C12): off at once on the page; the rule is deleted when the notice ends, Undo keeps it.
                 this.pendingRules.add(rule.id);
                 this.message = '';
-                const box = () => this.root?.querySelector?.(`input[data-record-every="${CSS.escape(name)}"][data-sport="${CSS.escape(sport)}"]`);
+                const box = () => this.control(`record ${sport} ${name}`) || this.control(`team ${sport} ${name}`);
                 UI.undoable(`Stopped recording every ${name} game. Recordings already made stay.`, {
                     undo: () => { this.pendingRules.delete(rule.id); this.render(); },
                     // Sent once (UI.undoable), always with keepalive.
@@ -494,7 +587,6 @@ class SportFollowSettings {
                     focus: { undo: box, end: box }
                 });
             }
-            this.message = on ? `Recording every ${name} game.` : this.message;
         } catch (err) {
             this.message = UI.errorText(err, 'Not saved.');
             if (box) box.checked = !on;
@@ -508,70 +600,179 @@ class SportFollowSettings {
         return league;
     }
 
+    /** Drag a followed tile onto another: it takes that place. (By touch or keyboard: Earlier and Later in the pop-up.) */
+    onDrag(e) {
+        const tile = e.target?.closest?.('.sport-tile[draggable="true"]'), sport = tile?.dataset.sport;
+        const mark = (el) => { this.root.querySelectorAll('.is-target').forEach(t => t.classList.remove('is-target')); el?.classList.add('is-target'); };
+        if (e.type === 'dragstart') {
+            this.dragged = sport;
+            if (sport) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', sport); }
+            return;
+        }
+        if (!this.dragged) return;
+        if (e.type === 'dragend') { this.dragged = null; mark(null); return; }
+        if (sport) e.preventDefault();
+        if (e.type === 'dragover') { mark(sport && sport !== this.dragged ? tile : null); return; }
+        const dragged = this.dragged;
+        this.dragged = null;
+        mark(null);
+        if (sport && sport !== dragged) this.act({ act: 'sport-move', sport: dragged, target: sport });
+    }
+
+    /** The control a key names, in the open pop-up or on the page. */
+    control(key) {
+        const find = (el) => el?.querySelector?.(`[data-key="${CSS.escape(key)}"]`) || null;
+        return find(this.sheet?.ctl.body) || (this.sheet ? null : find(this.root));
+    }
+
+    /** New contents for `el`; the control that had the focus has it again. */
+    fill(el, html) {
+        const active = typeof document === 'undefined' ? null : document.activeElement;
+        const key = active && el.contains?.(active) ? active.dataset.key : null;
+        el.innerHTML = html;
+        if (!key) return;
+        const same = el.querySelector(`[data-key="${CSS.escape(key)}"]`);
+        // At the end of its run (first place, 300 seconds) it is off: its partner has the focus.
+        (same?.disabled ? same.parentElement.querySelector('button:enabled') : same)?.focus({ preventScroll: true });
+    }
+
+    openSheet(sheet) {
+        const title = sheet.kind === 'sport' ? sheet.sport : sheet.kind === 'team' ? this.team(sheet.sport, sheet.name).title : 'Add favourite';
+        this.message = '';
+        this.sheet = sheet;
+        const opener = sheet.kind === 'sport' ? `sport ${sheet.sport}` : sheet.kind === 'team' ? `team ${sheet.sport} ${sheet.name}` : 'add';
+        sheet.ctl = UI.dialog.create({ title, className: 'sport-sheet', onClose: () => {
+            this.sheet = null;
+            this.message = '';
+            this.render();
+            (this.control(opener) || this.control('add'))?.focus();
+        } });
+        this.listen(sheet.ctl.body);
+        if (sheet.kind === 'add') {
+            sheet.ctl.body.innerHTML = `<input type="search" class="search-input sport-search" placeholder="Search teams and people" aria-label="Search teams and people" maxlength="60" autocomplete="off">
+                <div class="sport-results"></div>`;
+            const input = sheet.ctl.body.querySelector('input'), look = UI.debounce(() => { if (this.sheet === sheet) this.search(input.value); }, 250);
+            input.addEventListener('input', look);
+        }
+        this.renderSheet();
+        sheet.ctl.open();
+    }
+
+    /** A followed name as it is shown: its club's short name and badge when the server knows them (C-U `teamIds`). */
+    team(sport, name) {
+        const known = (this.state.sports.find(s => s.sport === sport)?.teamIds || []).find(t => SportFollowModel.same(t.name, name));
+        return { title: known?.shortName || name, badge: SportFollowSettings.badge(known?.logo, known?.shortName || name) };
+    }
+
+    static badge(logo, name) {
+        if (logo && /^\/api\/logo\//.test(logo)) return `<img class="sport-badge" src="${UI.escape(logo)}" data-name="${UI.escape(name)}" alt="" loading="lazy">`;
+        const letters = String(name).split(/\s+/).map(w => w[0]).filter(Boolean);
+        return `<span class="sport-badge sport-badge-letters" aria-hidden="true">${UI.escape((letters[0] || '') + (letters.length > 1 ? letters.at(-1) : ''))}</span>`;
+    }
+
+    /** "AFL", "EPL, FA Cup", else "3 of 19 competitions". */
+    leaguesLine(s) {
+        const all = this.catalog.find(c => c.sport === s.sport)?.leagues.length || s.leagues.length;
+        const names = s.leagues.map(l => this.label(l)).join(', ');
+        return names.length <= 22 ? names : `${s.leagues.length} of ${all} competitions`;
+    }
+
+    /** A line with its switch. `attrs` says what a change does (onChange). */
+    static line(label, on, attrs, note = '') {
+        const e = UI.escape;
+        return `<label class="settings-line"><span>${e(label)}${note ? `<span class="settings-note">${e(note)}</span>` : ''}</span>
+            <span class="setting-toggle"><input type="checkbox" ${attrs} ${on ? 'checked' : ''}><span class="toggle-slider"></span></span></label>`;
+    }
+
     render() {
         if (!this.root || this.loadFailed) return;
         this.onState?.(this.state);
         const e = UI.escape, M = SportFollowModel;
-        const me = this.currentUser()?.username;
-        const unfollowed = this.catalog.filter(c => !this.state.sports.some(s => s.sport === c.sport));
+        const followed = this.state.sports;
+        const art = (sport) => `<img class="sport-art" src="/img/sport/${e(sport.toLowerCase().replace(/ /g, '-'))}.svg" alt="" draggable="false">`;
+        const tiles = followed.map(s => `<li><button type="button" class="sport-tile" data-act="open-sport" data-sport="${e(s.sport)}" data-key="sport ${e(s.sport)}" draggable="true" aria-haspopup="dialog">
+                <span class="sport-tile-name">${e(s.sport)}</span><span class="sport-tile-line">${e(this.leaguesLine(s))}</span>${art(s.sport)}</button></li>`)
+            .concat(this.catalog.filter(c => !followed.some(s => s.sport === c.sport)).map(c => `<li><button type="button" class="sport-tile is-off" data-act="sport-add" data-sport="${e(c.sport)}" data-key="sport ${e(c.sport)}" aria-label="Follow ${e(c.sport)}">
+                <span class="sport-tile-name">${e(c.sport)}</span>${art(c.sport)}</button></li>`)).join('');
         const suggestions = this.suggestions.map(s => `<li class="sport-follow-suggestion"><span>${e(s.label)} has <b>${e(s.team)}</b> games too
             (the first ${e(M.day(s.start))}).</span>
-            <button class="btn btn-sm btn-secondary" data-act="suggest-add" data-sport="${e(s.sport)}" data-league="${e(s.league)}">Add ${e(s.label)}</button>
-            <button class="btn btn-sm btn-secondary" data-act="suggest-no" data-name="${e(s.team)}" data-league="${e(s.league)}">No thanks</button></li>`).join('');
-        const cards = this.state.sports.map((s, i) => {
-            const entry = this.catalog.find(c => c.sport === s.sport) || { leagues: [] };
-            const person = ['Tennis', 'Golf', 'Combat', 'Motorsport'].includes(s.sport);
-            const leagues = s.leagues.map((l, j) => `<li class="sport-follow-row"><span>${e(this.label(l))}</span><span class="sport-follow-actions">
-                <button class="btn btn-sm btn-secondary" data-act="league-up" data-sport="${e(s.sport)}" data-league="${e(l)}" ${j === 0 ? 'disabled' : ''} aria-label="Move ${e(this.label(l))} up">▲</button>
-                <button class="btn btn-sm btn-secondary" data-act="league-down" data-sport="${e(s.sport)}" data-league="${e(l)}" ${j === s.leagues.length - 1 ? 'disabled' : ''} aria-label="Move ${e(this.label(l))} down">▼</button>
-                <button class="btn btn-sm btn-secondary" data-act="league-remove" data-sport="${e(s.sport)}" data-league="${e(l)}" aria-label="Remove ${e(this.label(l))}">✕</button></span></li>`).join('');
-            const groups = new Map();
-            for (const l of entry.leagues) if (!s.leagues.includes(l.league)) {
-                if (!groups.has(l.heading)) groups.set(l.heading, []);
-                groups.get(l.heading).push(l);
-            }
-            const options = [...groups].map(([heading, ls]) => {
-                const opts = ls.map(l => `<option value="${e(l.league)}">${e(l.label)}</option>`).join('');
-                return heading ? `<optgroup label="${e(heading)}">${opts}</optgroup>` : opts;
-            }).join('');
-            const addLeague = options ? `<select class="sport-follow-select" data-add-league="${e(s.sport)}" aria-label="Add a league to ${e(s.sport)}"><option value="">Add a league…</option>${options}</select>` : '';
-            const names = s.teams.map(t => {
-                const rule = M.ruleFor(this.rules, s.sport, t);
-                const by = rule?.createdByName && rule.createdByName !== me ? ` (set by ${e(rule.createdByName)})` : '';
-                const record = person ? '' : `<label class="sport-follow-record"><input type="checkbox" data-record-every="${e(t)}" data-sport="${e(s.sport)}" ${rule?.enabled && !this.pendingRules.has(rule.id) ? 'checked' : ''}> Record every game${by}</label>`;
-                return `<li class="sport-follow-row"><span>${e(t)}</span><span class="sport-follow-actions">${record}
-                    <button class="btn btn-sm btn-secondary" data-act="name-remove" data-sport="${e(s.sport)}" data-name="${e(t)}" aria-label="Unfollow ${e(t)}">✕</button></span></li>`;
-            }).join('');
-            const offered = M.offered(s, this.namesOf);
-            const listId = `sport-follow-names-${i}`;
-            return `<section class="sport-follow-card">
-                <div class="sport-follow-head"><h4>${e(s.sport)}</h4><span class="sport-follow-actions">
-                    <button class="btn btn-sm btn-secondary" data-act="sport-up" data-sport="${e(s.sport)}" ${i === 0 ? 'disabled' : ''} aria-label="Move ${e(s.sport)} up">▲</button>
-                    <button class="btn btn-sm btn-secondary" data-act="sport-down" data-sport="${e(s.sport)}" ${i === this.state.sports.length - 1 ? 'disabled' : ''} aria-label="Move ${e(s.sport)} down">▼</button>
-                    <button class="btn btn-sm btn-secondary" data-act="sport-remove" data-sport="${e(s.sport)}">Stop following</button></span></div>
-                <h5>Leagues, in your order</h5><ul class="sport-follow-list">${leagues}</ul>${addLeague}
-                <h5>${person ? 'Players, fighters and drivers' : 'Teams'}</h5>
-                ${names ? `<ul class="sport-follow-list">${names}</ul>` : `<p class="setting-hint">None yet: they are highlighted in every league above they play in.</p>`}
-                <div class="sport-follow-add"><input type="search" list="${listId}" data-name-for="${e(s.sport)}" placeholder="Search ${person ? 'names' : 'teams'}…" aria-label="Follow in ${e(s.sport)}">
-                    <datalist id="${listId}">${offered.map(n => `<option value="${e(n)}">`).join('')}</datalist>
-                    <button class="btn btn-sm btn-secondary" data-act="name-add" data-sport="${e(s.sport)}">Follow</button></div>
-                ${offered.length ? '' : '<p class="setting-hint">The list fills in once these leagues\' fixtures have been read.</p>'}
-            </section>`;
-        }).join('');
-        this.root.innerHTML = `<h3>Your sport</h3>
-            <p class="setting-hint">For your account only, on every device you sign in on: the sports you follow, in your order, their leagues and your teams.</p>
-            <fieldset class="sport-follow-body" ${this.unknown ? 'disabled' : ''}>
-            <div class="setting-item"><label class="setting-toggle"><input type="checkbox" id="sport-follow-spoilers" ${this.state.spoilerFree ? 'checked' : ''}><span class="toggle-slider"></span></label>
-                <div class="setting-info"><span class="setting-label">Hide scores</span></div></div>
-            ${this.delay ? `<div class="setting-item sport-delay"><div class="setting-info"><label class="setting-label" for="sport-delay">Score delay</label></div>
-                <div class="sport-delay-field"><input type="number" id="sport-delay" min="0" max="300" step="1" inputmode="numeric" value="${e(this.delay.scoreDelaySeconds)}">
-                <button class="btn btn-sm btn-secondary" data-act="delay-save">Save score delay</button></div></div>` : ''}
-            ${suggestions ? `<ul class="sport-follow-suggestions">${suggestions}</ul>` : ''}
-            ${cards || UI.stateBlock('empty', { title: 'You follow no sport yet', detail: 'Choose one below to follow it.' })}
-            ${unfollowed.length ? `<div class="sport-follow-add"><select id="sport-follow-add" class="sport-follow-select" aria-label="Add a sport">${unfollowed.map(c => `<option value="${e(c.sport)}">${e(c.sport)}</option>`).join('')}</select>
-                <button class="btn btn-sm btn-primary" data-act="sport-add">Follow this sport</button></div>` : ''}
+            <button type="button" class="btn btn-secondary" data-act="suggest-add" data-sport="${e(s.sport)}" data-league="${e(s.league)}">Add ${e(s.label)}</button>
+            <button type="button" class="btn btn-secondary" data-act="suggest-no" data-name="${e(s.team)}" data-league="${e(s.league)}">No thanks</button></li>`).join('');
+        const favourites = followed.flatMap(s => s.teams.map(name => {
+            const { title, badge } = this.team(s.sport, name);
+            return `<li><button type="button" class="favourite-tile" data-act="open-team" data-sport="${e(s.sport)}" data-name="${e(name)}" data-key="team ${e(s.sport)} ${e(name)}" aria-haspopup="dialog">
+                ${badge}<span class="favourite-tile-words"><span class="sport-tile-name">${e(title)}</span><span class="sport-tile-line">${e(s.sport)}</span></span></button></li>`;
+        })).join('');
+        const delay = this.delay && this.delay.scoreDelaySeconds;
+        this.fill(this.root, `<fieldset class="sport-follow-body" ${this.unknown ? 'disabled' : ''}>
+            <section><h3 class="settings-heading">My sports</h3><ul class="sport-tiles">${tiles}</ul>
+            ${suggestions ? `<ul class="sport-follow-suggestions">${suggestions}</ul>` : ''}</section>
+            <section><h3 class="settings-heading">My favourites</h3><ul class="sport-tiles">${favourites}
+                <li><button type="button" class="favourite-tile is-add" data-act="open-add" data-key="add" aria-haspopup="dialog"><span aria-hidden="true">+</span> Add favourite</button></li></ul></section>
+            <section class="sport-scores"><h3 class="settings-heading">Scores</h3><div class="settings-list">
+                ${SportFollowSettings.line('Hide scores', this.state.spoilerFree, 'id="sport-follow-spoilers" data-key="spoilers"')}
+                ${this.delay ? `<div class="settings-line"><span>Score delay</span><span class="score-delay">
+                    <button type="button" data-act="delay" data-step="-10" data-key="delay less" aria-label="10 seconds less" ${delay <= 0 ? 'disabled' : ''}>−10</button>
+                    <output aria-live="polite">${e(delay)} second${delay === 1 ? '' : 's'}</output>
+                    <button type="button" data-act="delay" data-step="10" data-key="delay more" aria-label="10 seconds more" ${delay >= 300 ? 'disabled' : ''}>+10</button></span></div>` : ''}
+            </div></section>
             </fieldset>
-            <p class="lineup-status" role="status">${e(this.message)}</p>`;
+            <p class="lineup-status" role="status">${e(this.message)}</p>`);
+        this.renderSheet();
+    }
+
+    renderSheet() {
+        const sheet = this.sheet;
+        if (!sheet) return;
+        const html = sheet.kind === 'sport' ? this.sportSheet(sheet) : sheet.kind === 'team' ? this.teamSheet(sheet) : this.resultRows(sheet);
+        const into = sheet.kind === 'add' ? sheet.ctl.body.querySelector('.sport-results') : sheet.ctl.body;
+        this.fill(into, `<fieldset class="sport-follow-body" ${this.unknown ? 'disabled' : ''}>${html}</fieldset>
+            ${this.message ? `<p class="lineup-status" role="status">${UI.escape(this.message)}</p>` : ''}`);
+    }
+
+    /** A sport's pop-up: Following, its place among My sports, a switch per competition under the catalogue's headings. */
+    sportSheet({ sport }) {
+        const e = UI.escape, sports = this.state.sports, at = sports.findIndex(s => s.sport === sport), chosen = sports[at]?.leagues || [];
+        const groups = new Map();
+        for (const l of this.catalog.find(c => c.sport === sport)?.leagues || []) {
+            const heading = l.heading || 'Competitions';
+            if (!groups.has(heading)) groups.set(heading, []);
+            groups.get(heading).push(l);
+        }
+        const move = (words, to) => `<button type="button" class="btn btn-secondary" data-act="sport-move" data-sport="${e(sport)}" data-target="${e(sports[to]?.sport || '')}" data-key="move ${words}" ${at < 0 || !sports[to] ? 'disabled' : ''}>${words}</button>`;
+        return `<div class="settings-list">
+                ${SportFollowSettings.line('Following', at >= 0, `data-act="${at >= 0 ? 'sport-remove' : 'sport-add'}" data-sport="${e(sport)}" data-key="sport ${e(sport)}"`)}
+                <div class="settings-line"><span>Order</span><span class="sport-place">${move('Earlier', at - 1)}${move('Later', at < 0 ? -1 : at + 1)}</span></div></div>
+            ${[...groups].map(([heading, ls]) => `<h3 class="sport-sheet-heading">${e(heading)}</h3><div class="settings-list">${ls.map(l => {
+                const on = chosen.includes(l.league);
+                return SportFollowSettings.line(l.label, on, `data-${on ? 'remove' : 'add'}-league="${e(sport)}" value="${e(l.league)}" data-key="league ${e(l.league)}"`);
+            }).join('')}</div>`).join('')}`;
+    }
+
+    /** A team's or person's pop-up. A person has no Record every game (a rule is by team). */
+    teamSheet({ sport, name }) {
+        const e = UI.escape, M = SportFollowModel, on = M.follows(this.state, sport, name);
+        const rule = M.ruleFor(this.rules, sport, name), by = rule?.createdByName;
+        const person = ['Tennis', 'Golf', 'Combat', 'Motorsport'].includes(sport);
+        return `<div class="settings-list">
+            ${SportFollowSettings.line('Following', on, `data-act="${on ? 'name-remove' : 'name-add'}" data-sport="${e(sport)}" data-name="${e(name)}" data-key="team ${e(sport)} ${e(name)}"`)}
+            ${person ? '' : SportFollowSettings.line('Record every game', on && rule?.enabled && !this.pendingRules.has(rule.id),
+                `data-record-every="${e(name)}" data-sport="${e(sport)}" data-key="record ${e(sport)} ${e(name)}" ${on ? '' : 'disabled'}`, by && by !== this.currentUser()?.username ? `Set by ${by}` : '')}
+            </div>`;
+    }
+
+    resultRows({ q = '', results, failed }) {
+        const e = UI.escape;
+        if (failed) return UI.stateBlock('error', 'The search did not work. Try again.');
+        if (q.length < 2) return '';
+        if (!results.length) return UI.stateBlock('empty', { title: `Nothing found for “${q}”` });
+        return `<ul class="sport-result-list">${results.map((r, i) => {
+            const on = SportFollowModel.followsResult(this.state, r), label = this.label(r.league);
+            return `<li class="settings-line${on ? ' is-followed' : ''}">${SportFollowSettings.badge(r.logo, r.name)}
+                <span class="favourite-tile-words"><span class="sport-tile-name">${e(r.name)}${on ? ' <span class="sport-star" role="img" aria-label="followed">★</span>' : ''}</span>
+                <span class="sport-tile-line">${e(label === r.sport ? label : `${label} · ${r.sport}`)}</span></span>
+                ${on ? '' : `<button type="button" class="btn btn-secondary" data-act="result-follow" data-index="${i}" data-key="result ${i}" aria-label="Follow ${e(r.name)}, ${e(label)}">Follow</button>`}</li>`;
+        }).join('')}</ul>`;
     }
 }
 

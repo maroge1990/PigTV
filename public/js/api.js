@@ -206,6 +206,7 @@ const API = {
         follows: () => API.request('GET', '/sports/follows'),
         setFollows: (follows) => API.request('PUT', '/sports/follows', follows),
         names: (league) => API.request('GET', `/sports/names?league=${encodeURIComponent(league)}`),
+        searchNames: (q) => API.request('GET', `/sports/names/search?q=${encodeURIComponent(q)}`), // 1.16.0 (C-U)
         suggestions: () => API.request('GET', '/sports/suggestions'),
         declineSuggestion: (team, league) => API.request('POST', '/sports/suggestions/decline', { team, league }),
         preferences: () => API.request('GET', '/sports/preferences'),
