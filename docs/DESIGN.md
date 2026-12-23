@@ -74,6 +74,8 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
   Yours (Sport, TV Guide, Appearance, Account, About) and, for admins, Server (Status, Providers, Channels, Recording, Playback,
   Devices, Users), each row with one short state line; on a phone the menu is its own screen and a row opens its page.
   There is no Home and no Live TV page (D-94): the app opens on Sport, and old `#home` and `#live` links land there.
+- Search is a page (the iPad's): one field, pills with counts, one ranked list of 70 px rows, no buttons on them; a press plays or opens,
+  ⋯ or a right-click is the menu. On a phone (the iPhone's) the field and Done take the top bar's place and results are grouped by kind.
 - The player (Dec 2026 web design; the iPad's) fills the window over the page it was opened from, always dark. Top: Close (stops, back
   to that page), Picture in picture (that page with the picture floating; "Keep playing" with a bar at the foot where the browser
   can't float it), Volume, Full screen. Middle: ±10 seconds and pause. One card at the foot: what is on, 48 px round buttons with

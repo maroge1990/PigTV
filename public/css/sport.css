@@ -148,10 +148,10 @@
 .live-games .gr-rec.on::after { background: var(--color-accent); }
 .live-games .gr-rec.wait::after { border-style: dashed; } /* Codex 7: records when the guide lists it (as Sport's .rmark.wait) */
 .live-games .gr-row:has(.gr-rec) .gr-st { padding-right: var(--space-md); }
-:is(.live-games, .pl-what, .gcard, .popup, .rec-art) .badge { display: block; flex: none; object-fit: contain; }
-:is(.live-games, .pl-what, .gcard, .popup, .rec-art) .disc { display: grid; flex: none; place-items: center; border-radius: 50%; background: var(--disc); color: #fff; font-weight: 800; line-height: 1; }
-:is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lbadge { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--disc); color: #fff;
+:is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .badge { display: block; flex: none; object-fit: contain; }
+:is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .disc { display: grid; flex: none; place-items: center; border-radius: 50%; background: var(--disc); color: #fff; font-weight: 800; line-height: 1; }
+:is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lbadge { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--disc); color: #fff;
   font-size: 9px; font-weight: 800; }
-:is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lg-nfl { background: var(--lg-nfl); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lg-f1 { background: var(--lg-f1); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lg-nba { background: var(--lg-nba); }
-:is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lg-afl { background: var(--lg-afl); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lg-cricket { background: var(--lg-cricket); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lg-epl { background: var(--lg-epl); }
-:is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lg-mlb { background: var(--lg-mlb); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lg-nrl { background: var(--lg-nrl); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art) .lg-other { background: var(--lg-other); }
+:is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lg-nfl { background: var(--lg-nfl); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lg-f1 { background: var(--lg-f1); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lg-nba { background: var(--lg-nba); }
+:is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lg-afl { background: var(--lg-afl); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lg-cricket { background: var(--lg-cricket); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lg-epl { background: var(--lg-epl); }
+:is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lg-mlb { background: var(--lg-mlb); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lg-nrl { background: var(--lg-nrl); } :is(.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art) .lg-other { background: var(--lg-other); }

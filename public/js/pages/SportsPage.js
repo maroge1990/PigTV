@@ -92,7 +92,8 @@ class SportsPage {
 
     /** The account's choice, then the answer (drawn only after it). A failed read leaves the choice unknown: hidden. */
     async refresh() {
-        if (!this.active) return;
+        // what was done here from Search (a recording set, cancelled or stopped) is Search's to read
+        if (!this.active) return this.app?.pages?.search?.changed?.();
         clearTimeout(this.timer);
         const serial = ++this.serial;
         // the choice not known (a first visit, a return, the tab shown again): what is on the page is hidden now
@@ -139,6 +140,24 @@ class SportsPage {
         this.mayShow = false;
         this.render({ now: true });
     }
+    /**
+     * Today's games read for Search, which draws and presses them as this page does. Nothing is disclosed by it: the next
+     * visit here reads the account's choice first, as always.
+     */
+    async readBehind() {
+        if (this.active) return;
+        const serial = ++this.serial;
+        this.mayShow = false;
+        this.loadLabels();
+        try {
+            const answer = await API.sports.front();
+            if (serial === this.serial && !this.active && answer && typeof answer === 'object') this.apply(answer);
+        } catch (err) { console.warn('Search: today’s games could not be read:', err && err.message); }
+        this.sessions?.draw();
+    }
+    /** The game with event `id` (C-I) as one of its airings, on Sport's front page. */
+    cardOfEvent(id) { return ((this.front && this.front.games) || []).find(g => (g.events || []).some(x => x.id === id)) || null; }
+    lookOfGame(g) { return SportView.lookOf(g, this.front || {}, this.labels); }
     schedule() {
         clearTimeout(this.timer);
         if (!this.active || (typeof document !== 'undefined' && document.hidden)) return;
@@ -179,6 +198,7 @@ class SportsPage {
 
     /** The whole page, keeping the focused control across a redraw. */
     render({ now = false } = {}) {
+        if (!this.active) this.app?.pages?.search?.redraw?.();
         if (!this.active || !this.root) return;
         this.list?.draw();
         // a menu or a pop-up has the page's buttons to go back to: the page is drawn when it closes. Hiding scores never waits.

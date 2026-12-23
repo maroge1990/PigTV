@@ -39,6 +39,16 @@ test('Recordings: Cancel after its Undo goes to the cancel-only route, never the
     assert.deepEqual(h.writes(), ['POST /recordings/scheduled/5/cancel']);
 });
 
+test('a deleted recording is taken out of Search\'s results too, only once its Undo is over', async () => {
+    const h = recordingsPage(() => json([])), gone = [];
+    h.page.app.pages = { search: { forgetRecording: (id) => gone.push(id) } };
+    h.page.deleteRecording(7);
+    assert.deepEqual(gone, []);
+    await h.toasts.at(-1)[1].onEnd('timeout');
+    await settle();
+    assert.deepEqual(gone, ['7']);
+});
+
 test('Recordings: a booking that failed during the Undo answers 409 ended: nothing deleted, a plain notice, the page refreshed', async () => {
     let status = 'scheduled';
     const h = recordingsPage((url) => {

@@ -10,11 +10,19 @@ Object.assign(SportsPage.prototype, {
     async playRecordingOf(g) {
         const token = this.lookup;
         let rows;
-        try { rows = await API.recordings.getAll(); } catch (err) { return undefined; }
-        if (token !== this.lookup || !this.active) return undefined; // an older answer never plays over a newer press
+        try { rows = await API.recordings.getAll(); } catch (err) {
+            if (token === this.lookup) UI.toast('The recordings could not be loaded.', { kind: 'error' });
+            return undefined;
+        }
+        if (token !== this.lookup) return undefined; // an older answer never plays over a newer press
         const rec = SportsPage.recordingFor(rows, g);
         const recordings = this.app && this.app.pages && this.app.pages.recordings;
-        if (!rec || !recordings || typeof recordings.play !== 'function') return undefined;
+        if (!rec) {
+            const over = { finished: 'has finished', cancelled: 'was cancelled', postponed: 'was postponed' }[g.status];
+            UI.toast(over ? `${g.title} ${over}.` : 'This game isn’t on your channels right now.');
+            return undefined;
+        }
+        if (!recordings || typeof recordings.play !== 'function') return undefined;
         return recordings.play(rec.id, { row: rec, ...(rec.status === 'recording' ? { watch: true, noLive: true } : {}) });
     },
 
