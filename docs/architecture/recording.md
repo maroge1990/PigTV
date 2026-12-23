@@ -15,24 +15,29 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
 - `scheduled → waiting → recording → …`, where `waiting` = due but held back, by a viewer on the provider's stream or (0324,
   #12) by the recording slot (`error` "Another recording is using the recording slot."; missed with its own text) (listed,
   cancellable, duplicate-checked).
-- **One connection, one stream (D-28, 0324, #12).** `maxConcurrentRecordings` (default 1) counts provider connections, not
+- **One connection, one stream (D-28, 0324, #12).** The limit (D-93, `streamCoordinator.recordingSlots()`: the enabled providers' connections less one, at least one) counts connections, not
   recordings: recordings on one shared ingest are one (`recordingConnections()`). A due recording passes the cap without
   a slot only when its resolved candidate has a live ingest that a running recording reads (`sharedRecordingKey()`);
   `chooseProvider()` then gives it that candidate (0326, #137), and at the cap its start is abandoned back to waiting if
   the feed it gets is not that one (`joinedAsPromised()`, 0325, #133). Clashes
   are shown when scheduling: `listScheduled()` adds `conflictsWith` (up to ten ids) to each upcoming schedule that, at
-  some moment of its window (with pre/post padding, and a sport event's overrun once it runs over), is one of more connections than the cap or than its source's
-  provider pool allows (`clashOutcome()`, one sweep over the windows' boundaries with live schedules grouped by connection, #134, #138). With shared ingest on a channel's
-  schedules share one connection; with it off each needs its own (#135). Backups are not counted (#136), so it may warn
-  when a backup could have carried one. `POST /recordings/schedule` answers with it too; the web guide's toast and
+  some moment of its window (with pre/post padding, and a sport event's overrun once it runs over), is one of more connections than the cap or than the
+  providers with those channels can give (each is put on its own provider's pool or a linked backup's; `clashOutcome()`, one sweep over the windows' boundaries with live schedules grouped by connection, #134, #138). With shared ingest on a channel's
+  schedules share one connection; with it off each needs its own (#135). A running one counts where it is, so it may warn of one that
+  frees itself. `POST /recordings/schedule` answers with it too; the web guide's toast and
   Recordings list say it.
   **Who wins (0410, D-42):** at each overloaded moment connections are given out in rank order (`outranks()`: running,
   then chosen (`chosen_at`), then earliest made); a schedule on one that does not fit gets `beatenBy` and, when due,
   waits whole with the winner named (`clashReason()`), even if a connection is free then, so it never holds the
   connection the winner needs later. `chooseScheduled()` ("Record this one instead") never stops a running recording.
-  0411: holds count the recording limit only (`hard`; the advisory `conflictsWith` keeps the provider pools); a loser
+  0411: holds count what is certain (`hard`: the limit and, since D-93, the pools, a running recording free to be on any of its own); a loser
   keeps its winner (`clash_winner`) until that is cancelled, deleted or missed, so it never records the part after it;
   a choice made while another start is under way makes that start re-check (`choiceEpoch`, `startStillWanted()`).
+  **Where it starts (D-93):** `placeFor()` takes, of a shared connection open for its channel and the free providers, the first that costs no
+  other booking (`costsOf()`; one waiting for a winner it lost to, or held back by such a one, counts only in choosing between providers, never to wait or ask), then the first that costs only later ones, wrong sound (#549) after both; else it asks a viewer where that costs no earlier one; else it waits with
+  `clashReason()` and no `clash_winner`, so it starts once such a provider is free. A recording going on after a break picks the same way but
+  never waits for a booking. A running recording's connection is joined unweighed only when it lasts as long; two pools for one channel are two connections. One whose providers are all held by recordings waits ("Waiting: another recording is using the provider's
+  connection"), no viewer is asked, and the list gives it `beatenBy` (`shutOut()`).
 - **Start and stop are never stored** (0444, #49): every reader works them out from `program_start`/`program_end` and
   `pre_buffer_min`/`post_buffer_min` (`findDueToStart`, `stopTimeOf()` with the event stop and its cap). So
   `editScheduled()` ("Change recording", `PUT /recordings/scheduled/:id`) only changes those two columns; for a running

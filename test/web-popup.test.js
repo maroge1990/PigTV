@@ -41,6 +41,24 @@ test('a pop-up: its rows in order, escaped; a press closes it, then acts; an emp
     assert.deepEqual(did, [false], 'closed before it acted');
 });
 
+test('a row with a menu of its own: its ⋯ beside it, a choice closes the pop-up first, a link leaves it open', () => {
+    const { context, PopUp, dialog, body } = browser();
+    const did = [], attached = [];
+    context.UI.menu.attach = (button, items, options) => attached.push({ items, options });
+    const all = context.document.createElement('div').constructor.prototype, find = all.querySelectorAll;
+    all.querySelectorAll = function (q) { // the fake page has no parsed rows
+        return q === '.popup-more' ? [...String(this.innerHTML).matchAll(/class="popup-more" aria-label="([^"]*)"/g)].map(([, label]) => ({ getAttribute: () => label })) : find.call(this, q);
+    };
+    PopUp.open({ title: 'Bluey', rows: [{ label: 'Plain' }, { label: 'Ep <1>', more: () => [{ label: 'Download', href: '/x' }, { label: 'Delete', run: () => did.push(!!dialog()) }] }] });
+    assert.equal(body().match(/popup-line/g).length, 1);
+    assert.equal(attached.length, 1);
+    const [link, remove] = attached[0].items();
+    assert.equal(link.href, '/x');
+    assert.equal(link.run, undefined);
+    remove.run();
+    assert.deepEqual(did, [false], 'closed before it acted');
+});
+
 test('a row that stays keeps the pop-up open and can show other rows', () => {
     const { PopUp, press, dialog, body } = browser();
     const popup = PopUp.open({ title: 'Filter', rows: [{ label: 'Sport', stay: true, run: () => popup.update({ title: 'Sport', rows: [{ label: 'Cricket' }] }) }] });

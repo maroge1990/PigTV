@@ -8,7 +8,7 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
-import { clashOutcome } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
+import { clashOutcome, shutOut, storedHolds } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
 import { channelIdentity } from './recordingRoute.mts';
@@ -238,11 +238,12 @@ function chooseScheduled(id: number, { expectBeatenBy = null }: { expectBeatenBy
 function listScheduled({ includeRecent = false, settings = null }: { includeRecent?: boolean; settings?: Settings | null } = {}) {
     // R6 (additive): `image` in place of image_url, the only change to these rows.
     // #12 (C-M, additive): `conflictsWith` lists the schedules this one clashes with, when there are any.
-    // #12 (D-42, additive): `beatenBy` lists those that win its clashes: this one waits for them (clashReason).
+    // #12 (D-42, additive): `beatenBy` lists those that win its clashes: this one waits for them (clashReason), or
+    // for the connection a running one holds (D-93, shutOut).
     const rows = scheduledDb.listUpcoming();
     const known = settings || db.settings.getSync();
     const found = clashOutcome(rows, known).conflicts;
-    const beatenBy = holds(rows, known);
+    const beatenBy = new Map([...shutOut(rows, known), ...holds(rows, known)]);
     const upcoming = rows.map((r): Clashing => found.has(r.id) || beatenBy.has(r.id)
         ? { ...r, conflictsWith: found.get(r.id) || beatenBy.get(r.id), ...(beatenBy.has(r.id) ? { beatenBy: beatenBy.get(r.id) } : {}) } : r)
         .map(withEndView(rows)).map(withImage) as Listed<Clashing & EndView>[];
@@ -415,16 +416,7 @@ let choiceEpoch = 0;
  */
 function holds(rows: ScheduledRow[], settings: Partial<Settings>): Map<number, number[]> & { epoch?: number } {
     const out = new Map(clashOutcome(rows, settings, { hard: true }).beatenBy);
-    const windowOf = (r: ScheduledRow): [number, number] => { const w = recordingWindow(r); return [w.startsAt, w.floor]; };
-    for (const r of rows) {
-        if (out.has(r.id) || !r.clash_winner || r.status !== 'waiting') continue;
-        const w = scheduledDb.getById(r.clash_winner);
-        if (!w || ['cancelled', 'missed'].includes(w.status)) continue;
-        // 0412: never a hold back on one this schedule now beats (two waiting on each other would both be missed)
-        if ((out.get(w.id) || []).includes(r.id)) continue;
-        const [a0, a1] = windowOf(r), [b0, b1] = windowOf(w);
-        if (a0 < b1 && b0 < a1) out.set(r.id, [w.id]);
-    }
+    for (const [id, winner] of storedHolds(rows, out, scheduledDb.getById)) out.set(id, [winner]);
     return out;
 }
 /** The schedule `id` waits for now, or null. */
