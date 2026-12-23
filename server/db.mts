@@ -55,7 +55,7 @@ export interface Settings {
   recordingsPath: string; defaultPreBufferMin: number; defaultPostBufferMin: number;
   minFreeSpaceGB: number; segmentedRecordings: boolean;
   maxProviderStreams: number; viewerIdleTimeoutSec: number; recordingPromptLeadMin: number; recordingPromptTimeoutMin: number;
-  warmNextChannel: boolean; adDetectionEnabled: boolean; adAutoSkip: boolean;
+  adDetectionEnabled: boolean; adAutoSkip: boolean;
   notifyWebhookUrl: string; notifyWebhookFormat: string;
 }
 

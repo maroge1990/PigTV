@@ -14,7 +14,7 @@ A client asks for a channel; the server picks a provider's copy, starts or joins
 | Recovery in the middle of a play, hot standby | `services/streamRelay.mts`, `services/stallWatchdog.mts` |
 | Feed faults: loop, behind, placeholder | `services/feedLoop.mts`, `feedPace.mts`, `feedLag*.mts`, `feedPlaceholder.mts` |
 | Error words the viewer sees | `services/playbackErrors.mts` |
-| Warming the next channel; where a start's time goes | `services/channelWarming.mts`; `services/startPhases.mts` |
+| Where a start's time goes | `services/startPhases.mts` |
 
 **Before a change:** capture first (AGENTS.md › Rules): `scripts/stream-doctor.js`; the steps are in
 [`architecture/playback.md`](../architecture/playback.md) › Diagnosing playback. A real provider connection needs Mark's yes.

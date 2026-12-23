@@ -461,14 +461,14 @@ test('FR-22: a reconnect while the replacement is starting is absorbed before pu
     } finally { replaceExport(strategy, 'resolve', resolve); }
 });
 
-test('FR-22: bare, warm and standby sessions carry on when a managed viewer renews', async () => {
+test('FR-22: bare and standby sessions carry on when a managed viewer renews', async () => {
     db.settings._fixedForTests({ ingestReconnectRenewal: true }); await db.settings.update({ relayEnabled: true });
     relay.tuning.reconnectSettleMs = 100;
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
     const followed = relay.get(r.body.sessionId);
     const others = [];
-    for (const mode of [{}, { warm: true }, { standby: true }]) {
+    for (const mode of [{}, { standby: true }]) {
         const s = await transcodeSession.createSession(`${base}/1.ts`, { ffmpegPath: FFMPEG, live: true, ...mode,
             ingestSource: { pool: coordinator.poolOf(A.id), url: `${base}/1.ts`, providerId: A.id } });
         await s.start();

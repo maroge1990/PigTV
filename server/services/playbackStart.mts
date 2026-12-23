@@ -18,13 +18,8 @@
  *   - The route's forced pass (routes/playback.mts, after the walk): the first candidate only,
  *     no "without disturbing" check, a 409 to the caller, recordings it displaces stopped and
  *     their ingests closed: it is the deliberate disturbance this walk avoids.
- *   - The route's warm adopt (routes/playback.mts, before the walk): adopts a warm session's
- *     existing lease; nothing is started and no candidate is walked.
- *   - The relay's standby start (streamRelay.mts, startStandby): tryReserveFree /
- *     reserveTakingWarm, never admitViewer: a standby may only take a free (or warm)
- *     connection and is never a viewer.
- *   - Warming (channelWarming.mts, warm): tryReserveFree only, no failover: a guess must never
- *     disturb anybody nor walk the providers.
+ *   - The relay's standby start (streamRelay.mts, startStandby): tryReserveFree, never
+ *     admitViewer: a standby may only take a free connection and is never a viewer.
  *   - Recording (recordingEngine.js, chooseProvider / startPart): requestForRecording /
  *     canRecordFreely and releaseLease: a recording has its own admission rules (it may
  *     prompt a viewer) and its lease outlives the start.
