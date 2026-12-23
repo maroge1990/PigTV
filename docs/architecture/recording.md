@@ -176,9 +176,6 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   (`stereo-tried` in the work folder, made first): after any failure or a restart, and when the recordings folder is on the
   captures' own file system or that cannot be told, the MP4 has its Dolby track alone. It costs about 80 s of CPU for each recorded
   hour (4 s without it) and 88 MB. Preparation of an older capture adds none: that file is served before its check. The watch copy still has Dolby alone: hls.js cannot play it, and the web player says so.
-- **A Dolby track can arrive timed too short**: three frames to a timestamp, and the timestamps moved on by one frame, so the sound
-  runs three times too fast in both tracks. `makeMp4` compares the track's times with its frames' own length (`soundOf().lengths`) and,
-  when the frames fit the picture and the times do not, makes the file again with the frames one after another (`retime`).
 - **A finished recording's file is never written in place** (D-83, #374): every writer makes a new file and renames it
   into place. `/stream` and `media.mp4` make a finished file read-only when they serve it, and only a finished one gets a
   strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one. An MP4 moved from

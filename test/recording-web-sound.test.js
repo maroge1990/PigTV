@@ -77,8 +77,7 @@ test('when the stereo copy cannot be hidden, the recording is made with its Dolb
     const out = path.join(sandbox, 'fallback.mp4');
     const broken = { ...io, hideStereo: async () => { throw new Error('no'); } };
     assert.equal((await media.makeMp4(dolby, out, await media.probeCodecs(dolby), { stereo: true, signal: null, io: broken })).code, 0);
-    const { codecs, stereo } = await io.soundOf(out);
-    assert.deepEqual({ codecs, stereo }, { codecs: ['eac3'], stereo: null });
+    assert.deepEqual(await io.soundOf(out), { codecs: ['eac3'], stereo: null });
     const hung = { ...io, hideStereo: async () => { throw Object.assign(new Error('hung'), { code: 'SHARE_UNRESPONSIVE' }); } };
     await assert.rejects(media.makeMp4(dolby, out, await media.probeCodecs(dolby), { stereo: true, signal: null, io: hung }), { code: 'SHARE_UNRESPONSIVE' }, 'a share that hangs is tried again later');
 });
@@ -151,77 +150,6 @@ test('stereo.mp4 sends the web\'s version by any range, on the share and in appd
         replaceExport(shareFs, 'version', async (f) => { const v = await real(f); fs.unlinkSync(f); return v; });
         try { assert.match((await get('gone/stereo.mp4')).body.toString(), /changed while it was read/); } finally { replaceExport(shareFs, 'version', real); }
     } finally { server.close(); }
-});
-
-/** `file` as recording 219's provider sent it: three Dolby frames to a timestamp, each one frame (32 ms) after the last. */
-function squeezed(file, out) {
-    const b = fs.readFileSync(file);
-    let first = null, n = 0;
-    for (let i = 0; i < b.length; i += 188) {
-        const pes = i + 4 + (b[i + 3] & 0x20 ? b[i + 4] + 1 : 0);
-        if (!(b[i + 1] & 0x40) || b.readUIntBE(pes, 3) !== 1 || b[pes + 3] !== 0xbd) continue; // private stream 1: the Dolby sound
-        const at = pes + 9;
-        first ??= ((b[at] >> 1) & 7) * 2 ** 30 + (b[at + 1] << 22) + ((b[at + 2] >> 1) << 15) + (b[at + 3] << 7) + (b[at + 4] >> 1);
-        const t = first + n++ * 2880;
-        b[at] = 0x21 | (Math.floor(t / 2 ** 30) << 1); b[at + 1] = t >> 22; b[at + 2] = ((t >> 15) << 1) | 1; b[at + 3] = t >> 7; b[at + 4] = (t << 1) | 1;
-    }
-    fs.writeFileSync(out, b);
-    return n;
-}
-/** When the beeps of a sound track start (one a second in the source). */
-function beeps(file) {
-    const r = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0,aformat=sample_fmts=flt:sample_rates=8000:channel_layouts=mono', '-f', 'f32le', '-'], { maxBuffer: 1 << 28 });
-    const found = [];
-    for (let i = 0, last = -9999; i < r.stdout.length / 4; i++) if (Math.abs(r.stdout.readFloatLE(i * 4)) > 0.05) { if (i - last > 2000) found.push(i / 8000); last = i; }
-    return found;
-}
-
-test('sound whose timestamps run too slowly plays in step with the picture, in Dolby and in stereo', { skip }, async () => {
-    const good = path.join(sandbox, 'beeps.ts'), bad = path.join(sandbox, 'squeezed.ts');
-    for (const [layouts, name] of [[['5.1(side)'], 'one layout'], [['5.1(side)', 'stereo'], 'a change of channels in the middle']]) {
-        const parts = layouts.map((layout, i) => {
-            const file = path.join(sandbox, `beeps-${i}.ts`);
-            ff(['-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-i', "aevalsrc='0.8*sin(2*PI*1000*t)*lt(mod(t,1),0.05)':s=48000", '-t', '24',
-                '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p', '-af', `aformat=channel_layouts=${layout}`, '-c:a', 'eac3', '-b:a', '192k',
-                '-output_ts_offset', String(i * 24), '-f', 'mpegts', file]);
-            return file;
-        });
-        fs.writeFileSync(good, Buffer.concat(parts.map(p => fs.readFileSync(p))));
-        const frames = parts.length * 750;
-        assert.ok(Math.abs(squeezed(good, bad) - frames / 3) < 5, 'three frames to a timestamp');
-        for (const [how, input] of [['right', good], ['squeezed', bad]]) {
-            const out = path.join(sandbox, `beeps-${how}.mp4`), web = `${out}.web.mp4`;
-            assert.equal((await make(input, out)).code, 0);
-            fs.writeFileSync(web, await webVersion(out));
-            const { picture } = (await io.soundOf(out)).lengths;
-            for (const f of [out, web]) {
-                const label = `${name}, ${how}, ${f === web ? 'stereo' : 'Dolby'}`;
-                assert.ok(Math.abs(tracks(f)[0].seconds - picture) < 0.3, `${label}: ${tracks(f)[0].seconds} s of sound, ${picture} s of picture`);
-                const at = beeps(f);
-                assert.ok(at.length >= frames * 0.032 - 2, `${label}: ${at.length} beeps`);
-                for (const t of at) assert.ok(Math.abs(t - Math.round(t)) < 0.12, `${label}: a beep at ${t} s`);
-            }
-        }
-    }
-});
-
-test('only sound that fits the picture is timed again', { skip }, async () => {
-    const runs = [];
-    const real = media.nativeTools.ffmpeg;
-    media.nativeTools.ffmpeg = async (args) => { runs.push(args.includes('-bsf:a:0')); return { code: 0, tail: [] }; };
-    const lengths = (picture, timed, sounded) => ({ ...io, hideStereo: async () => true, soundOf: async () => ({ codecs: ['eac3'], stereo: null, lengths: { picture, timed, sounded } }) });
-    try {
-        for (const [call, want] of [[lengths(266, 91, 264), [false, true]], [lengths(3600, 3600, 3598), [false]], [lengths(3600, 3600, 3640), [false]],
-            [lengths(3600, 3592, 3600), [false]], [{ ...io, hideStereo: async () => true, soundOf: async () => { throw new Error('no'); } }, [false]]]) {
-            for (const stereo of [true, false]) {
-                runs.length = 0;
-                await media.makeMp4('in', 'out.partial', { video: 'h264', audio: 'eac3', audioChannels: 6 }, { stereo, signal: null, io: call });
-                assert.deepEqual(runs, want);
-            }
-        }
-        const hung = { ...io, soundOf: async () => { throw Object.assign(new Error('hung'), { code: 'SHARE_UNRESPONSIVE' }); } };
-        await assert.rejects(media.makeMp4('in', 'out.partial', { video: 'h264', audio: 'eac3', audioChannels: 6 }, { stereo: false, signal: null, io: hung }), { code: 'SHARE_UNRESPONSIVE' }, 'a share that hangs is tried again later');
-    } finally { media.nativeTools.ffmpeg = real; }
 });
 
 test('a stereo copy that is cut short is not kept', { skip }, async () => {
