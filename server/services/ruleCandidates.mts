@@ -246,12 +246,13 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         // or moved by a rule, whatever an older guide listing still says (a finished one still records a later airing:
         // a delayed broadcast)
         if (calledOff(g.id)) continue;
+        const left = (a: { start: number; end: number }): number => a.end - Math.max(a.start, now, g.startKnown ? g.start : 0); // of the game
         // 0417 (0416 Codex round 2, high): each channel by its own airing (C-I merges overlapping broadcasts into one
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
-        const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end))
+        const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (a.start > now || (onAir(g, a, now) && !(anyRule && saidNo(g.id, a)))))
             .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
-        const next = airings.find(a => a.start > now);
-        const pick = airings.find(a => onAir(g, a, now) && (!next || beats(g, a, next, now)) && !(anyRule && saidNo(g.id, a))) ?? next;
+        const most = Math.max(...airings.map(left)), real = airings.filter(a => left(a) >= most / 4); // not a news block or a preview beside the game itself
+        const next = real.find(a => a.start > now), pick = real.find(a => a.start <= now && (!next || beats(g, a, next, now))) ?? next;
         if (!pick) continue;
         const { e, ch } = pick;
         out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: e.title, titles: [e.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
