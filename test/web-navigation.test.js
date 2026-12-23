@@ -339,7 +339,7 @@ test('a day button, overtaken by a check that then fails, still moves the grid t
     assert.ok(!calls.includes('render'), 'a failed check alone redraws nothing');
 });
 
-test('new guide data under somebody scrolling leaves the grid where it was; opening the Guide starts at the top', async () => {
+test('new guide data under somebody scrolling leaves the grid where it was; another redraw starts at the top', async () => {
     const { epg, server, c } = guideWithServer();
     delete epg.render; // the real one
     loadUi(c);
