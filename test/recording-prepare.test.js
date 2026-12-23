@@ -593,6 +593,20 @@ test('#555: an MP4 given to another recording while it was checked is neither de
     }
 });
 
+test('#555: deleting a recording removes its file though another\'s has the same name in other capitals', async (t) => {
+    const lower = path.join(dir, 'capitals.ts'), upper = path.join(dir, 'CAPITALS.ts');
+    fs.writeFileSync(lower, 'one');
+    if (fs.existsSync(upper)) return t.skip('this disk does not tell capitals apart');
+    fs.writeFileSync(upper, 'two');
+    const a = makeRecording(), b = makeRecording();
+    pointAt(a.id, 'file_path', lower);
+    pointAt(b.id, 'file_path', upper);
+    await engine.deleteRecording(a.id);
+    assert.deepEqual([fs.existsSync(lower), fs.existsSync(upper)], [false, true]);
+    await engine.deleteRecording(b.id);
+    assert.equal(fs.existsSync(upper), false);
+});
+
 test('#555: what is another recording\'s: its file, its kept original, or a file being put in place; in any case', () => {
     const a = makeRecording(), b = makeRecording(), file = path.join(dir, 'Whose.mp4');
     assert.equal(owners.anothers(file, a.id), false);
