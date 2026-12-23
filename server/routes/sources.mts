@@ -15,7 +15,6 @@ import * as providerAccounts from '../services/providerAccounts.mts';
 import * as redactApi from '../redact.mts';
 import * as sourceTest from '../services/sourceTest.mts';
 import * as backupChannels from '../services/backupChannels.mts';
-import * as importFilters from '../services/importFilters.mts';
 import * as providerPromotion from '../services/providerPromotion.mts';
 import * as providerRemoval from '../services/providerRemoval.mts';
 import { createRequire } from 'node:module';
@@ -176,32 +175,6 @@ router.get('/:id/catalogue', async (req, res) => {
         console.error('Error getting source catalogue:', err);
         res.status(500).json({ error: 'Failed to get source catalogue' });
     }
-});
-
-/**
- * R8 (pilot): live groups this source's sync never imports.
- * GET  /api/sources/:id/import-exclusions -> { groups: [{ id, name, imported, excluded, skippedAtLastSync }] }
- * PUT  /api/sources/:id/import-exclusions { categoryIds: [...] } -> { ok } | 409 { blocked: [{ id, reason }] }
- * Takes effect at the next sync. A group with a favourite or a scheduled recording's channel is refused.
- */
-router.get('/:id/import-exclusions', requireAdmin, async (req, res) => {
-    const sourceId = parseInt(req.params.id as string, 10);
-    if (!Number.isInteger(sourceId) || !(await sources.getById(sourceId))) return res.status(404).json({ error: 'Source not found' });
-    res.json({ groups: await importFilters.overview(sourceId) });
-});
-
-router.put('/:id/import-exclusions', requireAdmin, async (req, res) => {
-    const sourceId = parseInt(req.params.id as string, 10);
-    if (!Number.isInteger(sourceId) || !(await sources.getById(sourceId))) return res.status(404).json({ error: 'Source not found' });
-    if (!Array.isArray(req.body?.categoryIds)) return res.status(400).json({ error: 'categoryIds must be a list' });
-    const filters = importFilters;
-    const result = await filters.setExcluded(sourceId, req.body.categoryIds);
-    if (!result.ok) {
-        const names = new Map((await filters.overview(sourceId)).map(g => [g.id, g.name]));
-        const why = result.blocked.map(b => `${names.get(b.id) || b.id} (${b.reason})`).join('; ');
-        return res.status(409).json({ error: `Not changed. These groups can't be excluded: ${why}`, blocked: result.blocked });
-    }
-    res.json({ ok: true });
 });
 
 /** The rules a new source's type and address meet: creating one and testing one (#330) share them. */

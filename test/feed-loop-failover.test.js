@@ -126,7 +126,7 @@ before(async () => {
     base = `http://127.0.0.1:${provider.address().port}`;
     A = await db.sources.create({ type: 'm3u', name: 'Strong8K', url: 'http://a.invalid/list.m3u' });
     B = await db.sources.create({ type: 'm3u', name: 'Dream 4K', url: 'http://b.invalid/list.m3u', role: 'backup', priority: 1 });
-    await db.settings.update({ maxProviderStreams: 1, sharedIngestEnabled: true, relayEnabled: true, standbyEnabled: true });
+    await db.settings.update({ maxProviderStreams: 1, relayEnabled: true, standbyEnabled: true });
     candA = { providerId: A.id, providerName: 'Strong8K', role: 'primary', via: 'primary', url: `${base}/loop.ts`, channelKey: 'fox-footy', channelName: 'FOX Footy' };
     channelRef.sourceId = A.id;
     candB = { providerId: B.id, providerName: 'Dream 4K', role: 'backup', via: 'backup', url: `${base}/live.ts`, channelKey: '504', channelName: 'FOX Footy' };

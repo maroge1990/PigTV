@@ -15,7 +15,6 @@ class LivePage {
         if (!step) return;
         const { player } = this.app;
         if (player && (player._list || player._prompt)) return; // the open list's, or a question is waiting
-        if (player && !player.settings.arrowKeysChangeChannel) return; // they are the volume (Settings › Player)
         e.preventDefault();
         this.app.channelList.step(step);
     }
