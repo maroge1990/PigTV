@@ -1122,6 +1122,23 @@ reviews.
   (Status › Detected hardware names it and can go back to Auto), and a group on the
   pilot's list never to import is imported hidden (`hiddenChannels.mts`), after an upgrade and after restoring an older backup.
 
+### D-93. How many recordings run at once is worked out, not set (22 Dec 2026, built 23 Dec; Mark)
+
+- **Context:** the setting said 1 with three providers of one connection each. Mark picked automatic, with one connection kept for watching.
+- **Choice:** Mark: the enabled providers' connections added up, less one; the setting goes. Claude's rules: never below one; sources that
+  are one account count once; an expired provider gives nothing; a channel records on its own provider or a backup it is linked to, never
+  another; recordings of one channel share a connection (D-28); the one booked first still wins (D-42), so a recording that could only
+  start by taking the one provider an earlier booking has waits instead, and says for which.
+- **Limits:** the connection kept for watching is a number, not a provider: a recording whose channel is only where somebody is watching asks
+  them, even with another provider idle, and one who does not answer is stopped after `recordingPromptTimeoutMin` (3 minutes). With one
+  provider and no backup its connections are `maxProviderStreams` (1 unless changed; no web page offers it), so an account that allows 4
+  still gives one recording, as everywhere else (`providerLimit`). A running recording that drops out and finds nothing free waits without asking anybody.
+- **Consequence:** `streamCoordinator.recordingSlots()`; `recordingClash.mts` puts each connection on a provider that has its channel, so two
+  channels only the main provider has now clash with a hold (amends 0411), and two that fit no longer warn (amends #136). A recording starts,
+  joins and goes on where it costs the others least (`costsOf`), and is never put on a connection another recording holds. A recording
+  joins one of its channel at no cost only when that one lasts at least as long; one that goes on longer is weighed as a connection of its own.
+  A provider with wrong sound (#549) comes after a good one that costs only later bookings. `maxConcurrentRecordings` is retired.
+
 ### D-94. The web has no Live TV page; the player fills the window (22 Dec 2026, built 23 Dec; Mark)
 
 - **Context:** the web's Live TV page (channel list beside a small player) had no counterpart on the iPad, whose layout the wide web follows.
