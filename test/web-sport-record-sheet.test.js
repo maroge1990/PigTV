@@ -280,3 +280,17 @@ test('Codex #358: + then − back to the usual clears the change, so Record send
     const sent = plain(h.calls.find(c => c[0] === 'schedule')[1]);
     assert.ok(!('postBufferMin' in sent) && !('preBufferMin' in sent), JSON.stringify(sent));
 });
+test('#576 Escape on the Extra time page goes back to the main page, keeping the minutes; a second Escape closes', async () => {
+    const h = await harness();
+    h.p.openRecord('nxt');
+    await h.settle();
+    h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
+    h.press({ 'data-act': 'r-step', 'data-field': 'post', 'data-delta': '1' });
+    const dialog = () => h.b.document.body.querySelector('dialog');
+    dialog().escape();
+    assert.ok(dialog(), 'still open');
+    assert.match(h.body(), />Extra time<\/span><\/span><span class="popup-value pig-amount">3 min early, 1 min late</);
+    dialog().escape();
+    assert.equal(dialog(), null);
+});
+

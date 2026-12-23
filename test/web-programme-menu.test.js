@@ -579,3 +579,15 @@ test('#582 a rule\'s cancel cannot go out while a new series rule is being added
         assert.deepEqual(calls.map(c => c[0]), fails ? ['addRule', 'cancel'] : ['addRule'], fails ? 'no rule: cancelled after all' : 'no cancel');
     }
 });
+
+test('#576 Escape on the Extra time page goes back to the menu, keeping the minutes', async () => {
+    const { document, guide, calls } = browser();
+    await guide.showProgramDetails(programme(SOON));
+    await new Promise((r) => setImmediate(r));
+    press(document, { 'data-act': 'r-screen', 'data-to': 'extra' });
+    step(document, 'post', 1);
+    dialogEl(document).escape();
+    assert.equal(shown(document, 'modal-extra-value'), '1 min early, 6 min late');
+    await button(document, 'modal-record').onclick({});
+    assert.equal(calls[0][1].postBufferMin, 6);
+});

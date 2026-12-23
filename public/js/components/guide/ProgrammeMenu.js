@@ -64,6 +64,13 @@ Object.assign(EpgGuide.prototype, {
             st.screen = to;
             draw(to === 'extra' ? 'r:back' : 'r:row:extra');
         });
+        // Escape on a page of the menu goes back to the menu, keeping what was chosen there (#576).
+        dialog.el.addEventListener('cancel', (e) => {
+            if (st.screen === 'main') return;
+            e.preventDefault();
+            st.screen = 'main';
+            draw('r:row:extra');
+        });
         ExtraTime.listen(dialog.el, (field, delta) => {
             const next = ExtraTime.step(pad(), field, delta);
             if (next === null || busy || !dialog.isOpen()) return false;

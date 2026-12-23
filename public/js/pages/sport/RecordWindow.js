@@ -30,6 +30,14 @@ Object.assign(SportsPage.prototype, {
             if (w.st?.busy) d.body.setAttribute('aria-busy', 'true'); else d.body.removeAttribute('aria-busy');
             if (key) [...(d.el.querySelectorAll?.('[data-key]') || [])].find(n => n.getAttribute('data-key') === key)?.focus?.({ preventScroll: true });
         };
+        // Escape on a page of the window goes back to its main page, keeping what was chosen there (#576)
+        d.el.addEventListener('cancel', (e) => {
+            const from = w.st?.screen;
+            if (!from || from === 'main') return;
+            e.preventDefault();
+            w.st.screen = 'main';
+            w.redraw(`r:row:${from}`);
+        });
         d.el.addEventListener('click', (e) => {
             const el = e.target?.closest?.('[data-act]');
             if (!el || !d.el.contains(el) || el.disabled || tooSoon(e)) return;
