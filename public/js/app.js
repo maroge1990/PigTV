@@ -47,6 +47,8 @@ class App {
         if (searchBtn) searchBtn.addEventListener('click', () => this.pages.search.open());
         document.addEventListener('keydown', (e) => {
             if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || this.currentPage === 'live') return;
+            const recording = this.pages.recordings?._playerOverlay;
+            if (recording && !recording.hidden) return; // not over a recording being watched (#564); floating, it is hidden
             const t = e.target;
             if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || (t.closest && t.closest('dialog')))) return;
             e.preventDefault();
@@ -74,6 +76,7 @@ class App {
 
         // Handle browser back/forward buttons
         window.addEventListener('popstate', (e) => {
+            this.closePopUps();
             // A state-less entry (the first one, or a hand-typed hash) is read from the hash like a start-up.
             // An entry naming a page that no longer exists ({page:'home'}, written before 0535) goes to Sport (navigateTo).
             const route = e.state?.page ? { page: e.state.page, sub: e.state.sub } : this.parseHash(window.location.hash.slice(1));
@@ -302,6 +305,11 @@ class App {
      * entry), 'none' (Back/Forward: the browser has already moved, so writing an
      * entry here would cut off the forward history it is traversing).
      */
+    /** The browser's Back and Forward leave no pop-up of the page before over the one shown (#576; Search's team window, #574). */
+    closePopUps() {
+        document.querySelectorAll('dialog.popup[open], dialog.sport-sheet[open]').forEach((d) => d.close());
+    }
+
     navigateTo(pageName, historyMode = 'push', sub) {
         if (pageName === 'status') { pageName = 'settings'; sub = 'status'; } // an old history entry
         // #276 review: a page that does not exist (an old {page:'home'} history entry, a typo) is Sport, in place;
@@ -358,6 +366,7 @@ class App {
             page.classList.toggle('active', page.id === `page-${pageName}`);
         });
 
+        this._goingBack = false;
         // Notify page controllers
         this.pages.recordings?.leavePlay?.(); // Sport and Search play recordings too
         if (this.pages[this.currentPage]?.hide) {
@@ -407,9 +416,10 @@ class App {
 
     /** The player was closed, or its picture floats: back to the page it was opened over. */
     leavePlayer() {
-        if (this.currentPage !== 'live') return;
+        if (this.currentPage !== 'live' || this._goingBack) return;
         this._playerAsk = (this._playerAsk || 0) + 1; // Back comes a moment later
-        if (this.playerOpenedOver) history.back();
+        // Back is on its way until it arrives: a double click on Close goes back once (#564)
+        if (this.playerOpenedOver) { this._goingBack = true; history.back(); }
         else this.navigateTo('sports', 'replace');
     }
 

@@ -11,7 +11,7 @@ import { recordingWindow, stopOf } from './recordingWindow.mts';
 import { clashOutcome, shutOut, storedHolds } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
-import { channelIdentity, openRow, waitsForChannel } from './recordingRoute.mts';
+import { channelIdentity, openRow, noChannel, forgetGone } from './recordingRoute.mts';
 import { active } from './recordingCapture.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as notify from './notify.mts';
@@ -243,7 +243,7 @@ function listScheduled({ includeRecent = false, settings = null }: { includeRece
     const rows = scheduledDb.listUpcoming();
     const known = settings || db.settings.getSync();
     const found = clashOutcome(rows, known).conflicts;
-    const beatenBy = new Map([...shutOut(rows.filter(r => !waitsForChannel(r)), known), ...holds(rows, known)]);
+    const beatenBy = new Map([...shutOut(rows.filter(r => !noChannel(r)), known), ...holds(rows, known)]);
     const upcoming = rows.map((r): Clashing => found.has(r.id) || beatenBy.has(r.id)
         ? { ...r, conflictsWith: found.get(r.id) || beatenBy.get(r.id), ...(beatenBy.has(r.id) ? { beatenBy: beatenBy.get(r.id) } : {}) } : r)
         .map(withEndView(rows)).map(withImage) as Listed<Clashing & EndView>[];
@@ -342,10 +342,13 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
             chosen_at = NULL, clash_winner = NULL WHERE id = ?`)
             .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), listed ? listed.guideId : null, target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
+        // #582: nor does any other wait for where this one was: it lost to a booking that has gone from there
+        getDb().prepare('UPDATE scheduled_recordings SET clash_winner = NULL WHERE clash_winner = ?').run(id);
         return { from: row, to: scheduledDb.getById(id) };
     })();
     if (result.error) return result;
     if (result.same) return { row: listScheduled().find(r => r.id === id) || withImage(result.same) };
+    forgetGone(id);
     coordinator.clearPrompt(id); // a viewer asked for the old channel's connection is asked no more
     choiceEpoch++; // a start under way re-checks (startStillWanted: the row no longer names its channel)
     console.log(`[Recordings] Schedule #${id} "${result.to!.title}" moved from ${result.from!.channel_name || '?'} to ${result.to!.channel_name || '?'}`);
@@ -415,7 +418,7 @@ let choiceEpoch = 0;
  * judged to `floor`, not an overrun (`stopsAt`): a schedule due during a winner's overtime is not held for it and starts late.
  */
 function holds(rows: ScheduledRow[], settings: Partial<Settings>): Map<number, number[]> & { epoch?: number } {
-    const out = new Map(clashOutcome(rows.filter(r => !waitsForChannel(r)), settings, { hard: true }).beatenBy);
+    const out = new Map(clashOutcome(rows.filter(r => !noChannel(r)), settings, { hard: true }).beatenBy);
     for (const [id, winner] of storedHolds(rows, out, openRow)) out.set(id, [winner]);
     return out;
 }

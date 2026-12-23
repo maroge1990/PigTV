@@ -256,6 +256,8 @@ the previous image first):
 - One that was running when the backup was made shows as failed; if it finished later, its file is on the share.
 - Pieces in `recordings-work/` of a recording the backup does not know are kept there as `kept-rec-<number>-<time>` (#570; the log says
   so). Each `e<n>` folder in it plays from its `archive.m3u8` in VLC. Delete the folder when it is not needed.
+  A leftover folder with footage but no mark of this database is kept the same way, also one from before build 1213 whose
+  recording was deleted. Nothing limits how much they take, and only the log and this folder list them.
 
 **Rolling back that restore** (from the same folder, `before-restore-<date-time>`):
 

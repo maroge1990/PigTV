@@ -96,6 +96,20 @@ test('one stream listed twice under two guide ids: the booking marks the program
     assert.equal(marked({ title: 'Reds v Blues', channel_item_id: 'pos_99' })[0], true, 'listed once: it can only be this one');
 });
 
+test('#564 two listings under a minute apart on one channel: the booking marks, and is cancelled from, only the one it starts with', () => {
+    const { guide } = browser([]);
+    const short = prog('Ident', at), next = prog('Derby', at + 30000);
+    const one = { id: 'pos_4', sourceId: 1, stableId: 's1', name: 'One', programmes: [short, next] };
+    guide.byIdentity = new Map([['1:s1', [one]]]);
+    const booked = row({ channel_stable_id: 's1', title: 'Derby', program_start: at + 30000 });
+    guide.schedules = [booked];
+    assert.equal(guide.scheduleFor(1, 'pos_4', at, 's1', 'Ident'), null);
+    assert.equal(guide.scheduleFor(1, 'pos_4', at + 30000, 's1', 'Derby'), booked);
+    // a booking whose start the guide has since moved by seconds is still found
+    one.programmes = [prog('Derby', at + 40000)];
+    assert.equal(guide.scheduleFor(1, 'pos_4', at + 40000, 's1', 'Derby'), booked);
+});
+
 test('a programme is told apart by channel and start, not by title', () => {
     const { guide } = browser([]);
     guide.schedules = [row({ source_id: 2 }), row({ id: 12, channel_item_id: 'pos_9' })];
@@ -209,4 +223,26 @@ test('The player records the programme of the listing being watched, with its gu
     guide.rows.pop();
     guide.rows[1].programmes = football;
     assert.deepEqual(await record({ ...tuned, tvgId: 'one.old' }), ['News', 'one.news'], 'its guide id is no longer listed: the row the programme came from');
+});
+
+test('#574 a change to the bookings redraws Search too, whose rows have the ring', () => {
+    const { guide, context } = browser([]);
+    let redrawn = 0;
+    context.window.app = { pages: { search: { redraw: () => redrawn++ } } };
+    guide.container = null;
+    guide.syncRecordingMarks();
+    assert.equal(redrawn, 1);
+});
+
+test('#564 a viewer with no channels is not told to add a provider', () => {
+    const { guide, context } = browser([]);
+    const said = [];
+    context.UI.setState = (el, kind, text) => said.push(text.detail);
+    Object.assign(guide, { rows: [], container: {}, visibleRows: new Map(), syncClip() {}, focusIdentity() {}, settleGroup() {}, drawBand() {} });
+    context.window.app = { currentUser: { role: 'viewer' } };
+    guide.render();
+    context.window.app = { currentUser: { role: 'admin' } };
+    guide.render();
+    assert.doesNotMatch(said[0], /provider|Settings/);
+    assert.match(said[1], /add a provider/);
 });

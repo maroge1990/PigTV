@@ -280,3 +280,36 @@ test('Codex #358: + then − back to the usual clears the change, so Record send
     const sent = plain(h.calls.find(c => c[0] === 'schedule')[1]);
     assert.ok(!('postBufferMin' in sent) && !('preBufferMin' in sent), JSON.stringify(sent));
 });
+test('#576 Escape on the Extra time page goes back to the main page, keeping the minutes; a second Escape closes', async () => {
+    const h = await harness();
+    h.p.openRecord('nxt');
+    await h.settle();
+    h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
+    h.press({ 'data-act': 'r-step', 'data-field': 'post', 'data-delta': '1' });
+    const dialog = () => h.b.document.body.querySelector('dialog');
+    dialog().escape();
+    assert.ok(dialog(), 'still open');
+    assert.match(h.body(), />Extra time<\/span><\/span><span class="popup-value pig-amount">3 min early, 1 min late</);
+    dialog().escape();
+    assert.equal(dialog(), null);
+});
+
+
+test('#576 focus never drops to the page: after a failed save it is back on Record game; at a stepper\'s limit on the other stepper', async () => {
+    const h = await harness();
+    h.b.context.API.recordings.schedule = async () => { throw new Error('No.'); };
+    h.p.openRecord('nxt');
+    await h.settle();
+    const doc = h.b.document;
+    h.footer('r-save').focus();
+    h.footer('r-save').click();
+    doc.activeElement = doc.body; // what a browser does once the focused button is replaced by one that is off
+    await h.settle();
+    assert.equal(doc.activeElement.getAttribute('data-key'), 'r:r-save');
+
+    const to = [];
+    const button = (key, off) => ({ disabled: off, getAttribute: () => key, focus: () => to.push(key) });
+    const at = [button('r:pre:-1', true), button('r:pre:1', false)];
+    h.b.context.window.ExtraTime.refocus({ querySelectorAll: () => at }, 'r:pre:-1');
+    assert.deepEqual(to, ['r:pre:1']);
+});

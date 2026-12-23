@@ -16,6 +16,7 @@ class SearchPage {
         this.active = false;
         this.answer = null;
         this.seq = 0;
+        this.turn = 0;            // the latest press; leaving ends it too
         this.query = '';
         this.error = '';
         this.kind = 'all';        // the pill chosen
@@ -56,6 +57,8 @@ class SearchPage {
         if (this.app.currentPage !== 'search') {
             this.over = true;
             this.app.navigateTo('search');
+            // kept on the history entry too: one opened by its address has nothing to go back to, whatever came since (#574)
+            window.history.replaceState?.({ ...window.history.state, over: true }, '');
         }
         this.input?.focus();
         this.input?.select?.();
@@ -63,7 +66,8 @@ class SearchPage {
 
     /** Done, on a phone: back to the page it was opened over. */
     done() {
-        if (this.over) history.back();
+        const entry = window.history.state;
+        if (entry ? entry.over : this.over) history.back();
         else this.app.navigateTo('sports', 'replace');
     }
 
@@ -80,6 +84,7 @@ class SearchPage {
 
     hide() {
         this.active = false;
+        this.turn++;
         clearTimeout(this._boundary);
         clearTimeout(this._around);
         this._boundary = this._around = null;
@@ -363,20 +368,30 @@ class SearchPage {
         } else if (at('pill')) { this.kind = at('pill'); this.render(); } else if (at('row')) this.press(at('row'), t);
     }
 
+    /**
+     * A press is taken: it ends what an earlier one, here or a recording being looked up for Sport's card, is still loading.
+     * Answers whether it is still the latest one, on this page.
+     */
+    take() {
+        const turn = ++this.turn, sports = this.sports();
+        if (sports) sports.lookup++;
+        return () => this.active && turn === this.turn;
+    }
+
     /** What a press of a row does: watch what is on, play a recording, else open what can be done with it. */
     press(id, el = null) {
         const row = this.rowOf(id);
         if (!row) return this.gone();
         SearchPage.remember(this.query);
-        const { kind, item } = row;
+        const { kind, item } = row, still = this.take();
         if (kind === 'game' && row.card) return this.sports().press(row.card.id, el);
-        if (kind === 'team') return this.app.pages.settings.sportFollow?.openTeam(item);
+        if (kind === 'team') return this.app.pages.settings.sportFollow?.openTeam(item, still);
         if (kind === 'recording') return this.recordings().openRecording(item);
         if (kind === 'channel') return this.watch(item);
         const now = SearchPage.now();
         // Codex 10: the row may have been drawn before its airing ended: still on now, or nothing tunes
         if (row.end <= now) return this.gone(item.title);
-        return row.start <= now && row.channel ? this.watch(row.channel) : this.details(row);
+        return row.start <= now && row.channel ? this.watch(row.channel) : this.details(row, still);
     }
     gone(title) {
         if (title) UI.toast(`${title} isn’t on now.`);
@@ -404,10 +419,11 @@ class SearchPage {
     }
 
     /** The Guide's window for this airing (Record, Record every episode, Cancel). */
-    async details({ item, channel, start, end }) {
+    async details({ item, channel, start, end }, still = this.take()) {
         const guide = this.app.epgGuide;
         if (!channel) return undefined;
         await guide.loadSchedules();
+        if (!still()) return undefined;
         return guide.showProgramDetails({
             title: item.title || '', description: [item.episode, item.subtitle].filter(Boolean).join(' · '),
             start: new Date(start).toISOString(), stop: new Date(end).toISOString(), recordable: String(end > SearchPage.now()),

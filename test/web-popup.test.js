@@ -126,3 +126,17 @@ test('a card escapes what it is given and has one button with a name', () => {
     assert.equal((html.match(/<button/g) || []).length, 1);
     assert.match(html, /class="live-dot"/);
 });
+
+test('#573 #564 the second press of a double click, landing outside, leaves the pop-up open: a question is not answered No by it', async () => {
+    const { PopUp, dialog } = browser();
+    let answer = null;
+    PopUp.askStop('Arsenal').then((a) => { answer = a; });
+    const d = dialog();
+    d.dispatchEvent(new FakeEvent('mousedown', { clientX: 0, clientY: 0 }));
+    d.dispatchEvent(new FakeEvent('click', { clientX: 0, clientY: 0, detail: 2 }));
+    await tick();
+    assert.deepEqual([dialog() === d, answer], [true, null]);
+    d.backdropClick();
+    await tick();
+    assert.equal(answer, false, 'a single press outside still leaves it');
+});

@@ -167,3 +167,17 @@ test('Record another day, with the card already set to record: the airings to ch
     assert.match(h.b.document.body.querySelector('.popup-meta').innerHTML, /<p class="pig-amount">Set to record<\/p>/, 'Change recording: the named schedule\'s own window');
 
 });
+
+test('Record another day with every day already set to record: Record is off', async () => {
+    const h = await harness();
+    const later = h.nxt.start + 26 * H;
+    h.nxt.channels.push({ sourceId: 2, stableId: 'k6', id: '506', name: 'Kayo 6', start: later, end: later + 2 * H });
+    h.nxt.recording = { scheduleId: 4, status: 'scheduled' };
+    h.state.scheduled = [row({ program_start: h.nxt.start, program_end: h.nxt.start + 2 * H, gameId: 'nxt' }),
+        row({ id: 5, source_id: 2, channel_stable_id: 'k6', channel_item_id: '506', program_start: later, program_end: later + 2 * H, gameId: 'nxt' })];
+    h.p.closeWindow();
+    h.p.gameMenu('nxt').find(r => r.label === 'Record another day').run();
+    await new Promise(setImmediate);
+    assert.match(h.body(), /Every day shown is already set to record/);
+    assert.equal(h.p.window.st.index, -1);
+});

@@ -30,6 +30,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import * as media from './recordingMedia.mts';
 import { getDb } from '../db/sqlite.mts';
 import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
@@ -836,7 +837,7 @@ function setAside(dir: string): void {
     fs.renameSync(dir, kept);
     console.warn(`[Recordings] ${path.basename(dir)} holds a recording this database does not know (was an older backup restored?): kept as ${kept}`);
 }
-const holdsFootage = (dir: string): boolean => epochs(dir).some(e => fs.readdirSync(e.dir).some(f => /^a\d+\.ts$/.test(f)));
+const holdsFootage = (dir: string): boolean => epochs(dir).some(e => fs.readdirSync(e.dir).some(f => /^a\d+\.ts(\.tmp)?$/.test(f))); // #581: a first piece cut off in the writing is footage too
 // #570: folders with another recording's pieces that could not be renamed, by number: no recording gets that number, and it is tried again.
 const KEPT_KEY = 'recordings_kept_folders';
 function keptFolders(): number[] {
@@ -845,6 +846,20 @@ function keptFolders(): number[] {
 function writeKept(ids: number[]): void {
     getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(KEPT_KEY, JSON.stringify(ids));
 }
+// #580: which recording a work folder is of, in the folder and in the database both.
+const identityFile = (dir: string): string => path.join(dir, 'identity');
+/** Null for a folder made before this, or one that could not be marked. A file that cannot be read throws: nothing is deleted then. */
+function identityOf(dir: string): string | null {
+    try { return fs.readFileSync(identityFile(dir), 'utf8').trim() || null; } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
+}
+function markFolder(dir: string): void {
+    try {
+        fs.mkdirSync(dir, { recursive: true });
+        const identity = randomUUID();
+        recordingsDb.noteFolder(identity);
+        fs.writeFileSync(identityFile(dir), identity);
+    } catch (err) { console.warn(`[Recordings] ${path.basename(dir)} could not be marked as this recording's: ${(err as Error).message}`); } // judged by its number
+}
 /** A recording's new row and its work folder: a number whose folder holds another's pieces, and keeps its name, is passed over. */
 function newRecording(fields: Parameters<typeof recordingsDb.create>[0]): { recording: RecordingRow; workDir: string } {
     for (;;) {
@@ -852,6 +867,7 @@ function newRecording(fields: Parameters<typeof recordingsDb.create>[0]): { reco
         const workDir = workDirFor(recording.id);
         try {
             if (holdsFootage(workDir)) setAside(workDir);
+            markFolder(workDir);
             return { recording, workDir };
         } catch (err) {
             console.error(`[Recordings] ${path.basename(workDir)} holds another recording's pieces and could not be renamed (${(err as Error).message}); the next number is used`);
@@ -873,9 +889,11 @@ async function removeOrphanWork(now = Date.now()): Promise<number> {
             const st = await fsp.stat(dir);
             if (!st.isDirectory() || now - st.mtimeMs < ORPHAN_MIN_AGE_MS) continue;
             if (recordingsDb.getById(Number(m[1]))) continue; // looked at again: a row may have come since
-            // A number never given out here was given out by a newer database than this one.
-            const id = Number(m[1]), kept = keptFolders();
-            if ((id > recordingsDb.lastId() || kept.includes(id)) && holdsFootage(dir)) {
+            // #580: footage goes only from a folder that its mark proves is this database's. With no mark, or an empty one, nothing
+            // tells a deleted recording's pieces from those of another history, whatever the number: they are kept aside.
+            const id = Number(m[1]), kept = keptFolders(), identity = identityOf(dir);
+            const ours = !!identity && recordingsDb.knowsFolder(identity);
+            if ((!ours || kept.includes(id)) && holdsFootage(dir)) {
                 setAside(dir);
                 if (kept.includes(id)) writeKept(kept.filter(k => k !== id));
                 continue;

@@ -293,6 +293,11 @@ class VideoPlayer {
     /** Codex r4: an explicit Stop (the button, the Now playing bar): nothing plays and no game is pending. */
     userStop() {
         this.stop();
+        // nothing plays: a floating window left open would be an empty one (#564)
+        if (this.floating?.()) {
+            if (this.video.webkitPresentationMode === 'picture-in-picture') this.video.webkitSetPresentationMode?.('inline');
+            else document.exitPictureInPicture?.()?.catch?.(() => { });
+        }
         window.app?.channelList?.playEnded?.();
     }
 

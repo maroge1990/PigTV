@@ -44,6 +44,18 @@ const ExtraTime = {
     },
 
     /**
+     * Focus back on the control `key` names in `el`, once redrawn; a stepper that has reached its limit is off and cannot
+     * have it, so its other one does (#576: focus never drops to the page).
+     */
+    refocus(el, key) {
+        const all = [...(el.querySelectorAll?.('[data-key]') || [])], by = (k) => all.find(n => n.getAttribute('data-key') === k);
+        let to = by(key);
+        const step = /^(r:(?:pre|post):)(-?1)$/.exec(key);
+        if (step && (!to || to.disabled || to.hasAttribute?.('disabled'))) to = by(`${step[1]}${-step[2]}`);
+        to?.focus?.({ preventScroll: true });
+    },
+
+    /**
      * Presses of − and + in `el`: `step(field, delta)` once a press, and again and again while it is held, until it is let
      * go, the pointer leaves the button, or it answers false. The click that ends a hold steps no more; a single press is the click, so a keyboard works the same.
      */

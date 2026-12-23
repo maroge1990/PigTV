@@ -40,7 +40,7 @@ import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHA
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
 import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider, keyToJoin,
-    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut } from './recordingRoute.mts';
+    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, CHANNEL_GONE, lookForChannels, noChannel } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
     captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
@@ -387,7 +387,7 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
     const candidate = route.candidates[index]!;
     // #519: a viewer being let in may take this connection: nothing is opened, nor captured, before that is decided.
     await coordinator.takeoverDecided(lease);
-    if (!startStillWanted(schedule, owner)) return false;
+    if (!startStillWanted(schedule, owner) || ruledOut(schedule, candidate)) return false; // #581: not even a connection for a rejected link
     const feed = await feedFor(settings, candidate, route, schedule, joinId); // Wave 5
     await coordinator.takeoverDecided(lease);
     if (!startStillWanted(schedule, owner) || ruledOut(schedule, candidate)) return abandonStart(schedule, feed);
@@ -778,7 +778,7 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
         lease = way?.lease ?? null;
         await coordinator.takeoverDecided(lease);
         const lost = (): boolean => !!lease && !coordinator.leaseAlive(lease);
-        if (way && ours() && !lost()) feed = await feedFor(settings, candidate, route, schedule, way.joinId, { noteTaken: () => { taken = true; }, noteRefused: () => { refused = true; } }); // Wave 5
+        if (way && ours() && !lost() && !ruledOut(schedule, candidate)) feed = await feedFor(settings, candidate, route, schedule, way.joinId, { noteTaken: () => { taken = true; }, noteRefused: () => { refused = true; } }); // Wave 5
         await coordinator.takeoverDecided(lease);
         if (!ours()) { removeEmpty(folder.dir); return abandonStart(schedule, feed); }
         // #510: a viewer took its connection while it was opening: never a direct capture beside them.
@@ -984,6 +984,8 @@ async function tick(): Promise<void> {
         try { recordingRules.checkOffGames(now, { tick: true }); } catch (err) { console.warn('[Recordings] Called-off games not checked:', (err as Error).message); }
 
         const due = scheduledDb.findDueToStart(now);
+        // #582: who has no channel, or has it back after a sync, is known before any booking is weighed against another
+        for (const row of await lookForChannels(due.length ? scheduledDb.listUpcoming() : [])) waitForSlot(row, undefined, row.clash_winner ?? null);
         // #12 (D-42): who wins each clash, once per tick (only when something is due).
         let outcome: (Map<number, number[]> & { epoch?: number }) | null = null;
         for (const listed of due) {
@@ -1010,16 +1012,18 @@ async function tick(): Promise<void> {
                 // D-93: only for as long as that recording lasts: one that would go on after it then holds the connection by itself.
                 const epoch = choiceEpoch;
                 const outlasts = !joins || recordingWindow(schedule).floor > sharedUntil(joins);
+                let winner: ScheduledRow | null | undefined = null;
                 if (outlasts) {
                     // 0412 (0411 Codex round 2, high): a choice made during an earlier start of this tick changes who wins
                     if (!outcome || outcome.epoch !== epoch) { outcome = holds(scheduledDb.listUpcoming(), settings); outcome.epoch = epoch; }
                     const winnerId = (outcome.get(schedule.id) || [])[0];
-                    const winner = winnerId ? scheduledDb.getById(winnerId) : null;
-                    if (winner) { waitForSlot(schedule, clashReason(winner), winner.id); continue; }
+                    winner = winnerId ? scheduledDb.getById(winnerId) : null;
                 }
                 const atCap = recordingConnections() >= recordingSlots(settings);
-                if (!joins && atCap) {
-                    waitForSlot(schedule);
+                if (winner || (!joins && atCap)) {
+                    // #582: one with no channel left waits for that, not for a connection, and remembers what it lost to
+                    if (noChannel(schedule)) waitForSlot(schedule, CHANNEL_GONE, winner?.id ?? schedule.clash_winner ?? null);
+                    else if (winner) waitForSlot(schedule, clashReason(winner), winner.id); else waitForSlot(schedule);
                     continue;
                 }
 
@@ -1046,7 +1050,7 @@ async function tick(): Promise<void> {
                     // D-93: no `clash_winner`, which would hold it for good: it starts once a provider that costs nobody is free.
                     if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); continue; }
                     // the reason it waits now; one that would join was not weighed against a clash: what it lost to stays
-                    waitForSlot(current, verdict.reason, outlasts ? null : current.clash_winner);
+                    waitForSlot(current, verdict.reason, outlasts && verdict.reason !== CHANNEL_GONE ? null : current.clash_winner);
                     continue;
                 }
 

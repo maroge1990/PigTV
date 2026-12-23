@@ -47,8 +47,9 @@ Object.assign(SportsPage.prototype, {
         const V = SportView, P = SportsPage, ctx = this.context(), front = this.front, rec = this.recordingsPage();
         const games = front ? { live: V.liveNow(front, ctx.now), coming: V.comingUp(front) } : null;
         const catchUp = this.catchUp(), failed = !catchUp && !!(rec && rec.failed && rec.failed.recordings);
-        const lists = { catchUp: failed || !rec ? [] : catchUp, live: games && games.live, coming: games && games.coming };
-        const counts = Object.fromEntries(Object.entries(lists).map(([id, list]) => [id, id === 'catchUp' && failed ? null : list && list.length]));
+        const down = this.failed && !front; // today's games could not be read (Catch up is still drawn)
+        const lists = { catchUp: failed || !rec ? [] : catchUp, live: down ? [] : games && games.live, coming: down ? [] : games && games.coming };
+        const counts = Object.fromEntries(Object.entries(lists).map(([id, list]) => [id, (id === 'catchUp' && failed) || (id !== 'catchUp' && down) ? null : list && list.length]));
         const columns = this.shape === 'wide' ? V.columnsFor(counts) : (this.phone ? ['live', 'coming', 'catchUp'] : ['catchUp', 'live', 'coming']).map(id => ({ id, lanes: 1 }));
         const cards = {
             catchUp: (x) => rec.cardHtml(x, { home: true }),
@@ -59,14 +60,14 @@ Object.assign(SportsPage.prototype, {
             const col = P.COLUMNS[id], list = lists[id];
             const body = !list ? `<p class="visually-hidden" role="status">Loading…</p>${'<span class="rec-sk rec-sk-card" aria-hidden="true"></span>'.repeat(3)}`
                 : list.length ? list.slice(0, P.PER_LANE * lanes).map(cards[id]).join('')
-                    : `<p class="sh-none">${UI.escape(id === 'catchUp' && failed ? 'The recordings could not be loaded' : col.none)}</p>`;
-            const all = id !== 'live' || (list && list.length) ? `<button type="button" class="rec-pill sh-all" data-action="${col.act}" data-key="${col.act}">${col.all}</button>` : '';
+                    : `<p class="sh-none">${UI.escape(id === 'catchUp' && failed ? 'The recordings could not be loaded' : id !== 'catchUp' && down ? 'Today’s games could not be loaded' : col.none)}</p>`;
+            const all = (id === 'catchUp' || !down) && (id !== 'live' || (list && list.length)) ? `<button type="button" class="rec-pill sh-all" data-action="${col.act}" data-key="${col.act}">${col.all}</button>` : '';
             return `<section class="sh-col${lanes > 1 ? ' is-wide' : ''}" data-col="${id}"${lanes > 1 ? ` style="--lanes:${lanes}"` : ''} aria-labelledby="sh-${id}"><h3 class="sh-title" id="sh-${id}">${col.title}`
                 + `${counts[id] ? ` <span class="sh-count pig-amount">${counts[id]}</span>` : ''}</h3><div class="sh-cards">${body}</div>${all}</section>`;
         };
-        const words = this.stale ? (this.updatedAt ? `Couldn’t update. Showing what you had at ${V.lowClock(this.updatedAt)}.` : 'Couldn’t update.')
+        const words = down ? 'Sport didn’t load.' : this.stale ? (this.updatedAt ? `Couldn’t update. Showing what you had at ${V.lowClock(this.updatedAt)}.` : 'Couldn’t update.')
             : front && front.scores === 'unavailable' ? 'Scores aren’t available right now.' : '';
-        const note = words ? `<p class="sh-note" role="status">${UI.escape(words)}${this.stale ? '<button type="button" class="rec-pill" data-action="retry" data-key="retry">Try again</button>' : ''}</p>` : '';
+        const note = words ? `<p class="sh-note" role="status">${UI.escape(words)}${this.stale || down ? '<button type="button" class="rec-pill" data-action="retry" data-key="retry">Try again</button>' : ''}</p>` : '';
         return `<div class="sport-home" data-shape="${this.shape}"><h2 class="visually-hidden">Sport</h2>${note}<div class="sh-cols">${columns.map(column).join('')}</div></div>`;
     },
 
