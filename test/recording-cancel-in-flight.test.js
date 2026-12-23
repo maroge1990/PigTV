@@ -236,6 +236,34 @@ test('POST scheduled/:id/cancel: a failed or missed schedule answers 409 ended a
     assert.equal(status(active.body.id), 'cancelled');
 });
 
+// The web's Cancel waits 10 s for its Undo. A recording that starts after the page's last look, or a booking moved to
+// another channel or airing meanwhile (it keeps its id), is not what the viewer cancelled: refused, and nothing changes.
+test('POST scheduled/:id/cancel with its conditions: started or moved meanwhile answers 409 and nothing changes', async () => {
+    const at = NOW + 50 * H, booked = await call('POST', '/api/recordings/schedule', on('pos_1', 'Fox Footy', at));
+    const route = `/api/recordings/scheduled/${booked.body.id}`, expect = { sourceId: source.id, channelItemId: 'pos_1', stableId: 'ff', programStart: at };
+    const cancel = async (body) => { const r = await call('POST', `${route}/cancel`, body); return [r.status, r.body.code, r.body.status]; };
+    for (const bad of [{ notStarted: 'yes' }, { expect: {} }, { expect: 'pos_1' }, { expect: { ...expect, programStart: 'soon' } }]) {
+        assert.equal((await cancel(bad))[0], 400, JSON.stringify(bad));
+    }
+
+    const capture = capturing(booked.body.id);
+    assert.deepEqual(await cancel({ notStarted: true, expect }), [409, 'started', 'recording']);
+    assert.equal(status(booked.body.id), 'recording', 'still recording');
+    engine._active.delete(booked.body.id);
+    capture.release();
+    sqlite.getDb().prepare(`UPDATE scheduled_recordings SET status = 'scheduled' WHERE id = ?`).run(booked.body.id);
+
+    const moved = await call('POST', `${route}/move`, { ...on('pos_2', 'Fox Footy 2', at), stableId: 'ff2' });
+    assert.equal(moved.status, 200);
+    assert.deepEqual(await cancel({ notStarted: true, expect }), [409, 'moved', 'scheduled'], 'another channel');
+    const there = { ...expect, channelItemId: 'pos_2', stableId: 'ff2' };
+    assert.deepEqual(await cancel({ expect: { ...there, programStart: at - H } }), [409, 'moved', 'scheduled'], 'another airing');
+    assert.equal(status(booked.body.id), 'scheduled', 'kept');
+    // The same channel at another place in the list is still that channel; without a stable id its place decides.
+    assert.deepEqual(await cancel({ expect: { ...there, stableId: undefined, channelItemId: 'pos_9' } }), [409, 'moved', 'scheduled']);
+    assert.deepEqual(await cancel({ notStarted: true, expect: { ...there, channelItemId: 'pos_9' } }), [200, undefined, 'cancelled']);
+});
+
 // #417 (the web's cancels now go here too): a booking that failed during the Undo with a failed recording and its partial
 // file: the cancel-only route keeps the schedule, the recording row and the file; only the explicit DELETE removes them.
 test('POST scheduled/:id/cancel on one that failed during the Undo keeps its failed recording row and partial file', async () => {

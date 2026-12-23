@@ -19,6 +19,7 @@ import * as sportsDashboard from '../services/sportsDashboard.mts';
 import * as sportFrontBanners from '../services/sportFrontBanners.mts';
 import type { Request, Response } from 'express';
 import type { RecordingRow, ScheduledRow } from '../db/recordingsDb.mts';
+import type { ExpectedBooking } from '../services/recordingRemoval.mts';
 import type { ScheduleGame } from '../services/ruleShared.mts';
 
 /** What the errors this router answers carry (shareFs, recordingEngine and recordingThumbs set them). */
@@ -328,13 +329,27 @@ router.delete('/scheduled/:id', async (req, res) => {
     }
 });
 
+/** The channel and airing a cancel was shown for, from its body; null when it does not say all of it. */
+function expectedBooking(body: Record<string, unknown>): ExpectedBooking | null {
+    const sourceId = Number(body.sourceId), programStart = Number(body.programStart), { channelItemId, stableId } = body;
+    if (!Number.isInteger(sourceId) || !(programStart > 0) || typeof channelItemId !== 'string' || !channelItemId) return null;
+    return { sourceId, channelItemId, stableId: typeof stableId === 'string' && stableId ? stableId : null, programStart };
+}
+
 // 1.18.0 (C-M "Cancel only", flag `recordingCancelOnly`; Codex R1, R2 and fix checks, high): a cancel (or stop) that
 // never deletes. An app sends it after its Undo (and replays it later); one that has failed or been missed meanwhile
 // answers 409 `{ error, code: "ended", status }` and nothing changes, where the DELETE above would remove it with its
 // failed files. Its own route, so an older or rolled-back server answers 404 and changes nothing. Unknown: 410 `gone`.
+// Optional conditions (additive): `notStarted` (true) and `expect` (the channel and airing the viewer saw). One that does
+// not hold answers 409 `started` or `moved` and nothing changes.
 router.post('/scheduled/:id/cancel', async (req, res) => {
+    const { notStarted, expect } = req.body || {};
+    if (notStarted !== undefined && typeof notStarted !== 'boolean') return res.status(400).json({ error: 'notStarted must be true or false' });
+    const conditional = expect !== undefined && expect !== null;
+    const booking = conditional ? expectedBooking(expect) : null;
+    if (conditional && !booking) return res.status(400).json({ error: 'expect must have sourceId, channelItemId and programStart' });
     try {
-        res.json(await recordingEngine.cancelScheduled(parseInt(req.params.id), { cancelOnly: true }));
+        res.json(await recordingEngine.cancelScheduled(parseInt(req.params.id), { cancelOnly: true, notStarted: notStarted === true, expect: booking }));
     } catch (err) {
         if ((err as RouteError).status === 409) return res.status(409).json({ error: (err as Error).message, code: (err as RouteError).code, status: (err as RouteError).scheduleStatus });
         if ((err as RouteError).status === 404) return res.status(410).json({ error: (err as Error).message, code: 'gone' });

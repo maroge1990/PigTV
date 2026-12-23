@@ -35,23 +35,34 @@ function wire(steps: EngineSteps): void { ({ stopRecording, endSegmentCapture, c
 /** #220: a recording or schedule that is not there: the route answers 404 (the text stays, C-M). */
 const notFound = (message: string) => Object.assign(new Error(message), { status: 404 });
 
+/** What a cancel was shown for: the channel (its stable id wins over its place in the list) and the airing. */
+export interface ExpectedBooking { sourceId: number; channelItemId: string; stableId: string | null; programStart: number }
+
+/** A cancel that changes nothing (409): `code` says why, `scheduleStatus` what the schedule is now. */
+const refuse = (message: string, code: string, scheduleStatus: string) => Object.assign(new Error(message), { status: 409, code, scheduleStatus });
+
+/** Whether a schedule is still the booking the viewer saw: a move to another channel or airing keeps its id. */
+function isExpected(row: ScheduledRow, expect: ExpectedBooking): boolean {
+    const sameChannel = expect.stableId && row.channel_stable_id ? row.channel_stable_id === expect.stableId : row.channel_item_id === expect.channelItemId;
+    return row.source_id === expect.sourceId && sameChannel && row.program_start === expect.programStart;
+}
+
 /**
  * Cancel (or, for a failed or missed one, delete) a schedule. #347: an active one is marked `cancelling` at once, before
  * anything is awaited, so while its recording stops a new request for the same programme or game makes a new schedule
  * (never this one, which the cancel then ends), and nothing starts it; a cancel that fails clears the mark (its status is
- * unchanged), as does one that finishes.
+ * unchanged), as does one that finishes. `notStarted` and `expect` are the caller's conditions: they are checked with
+ * nothing awaited before the mark, so neither a start nor a move can come between.
  */
-async function cancelScheduled(id: number, { cancelOnly = false }: { cancelOnly?: boolean } = {}) {
+async function cancelScheduled(id: number, { cancelOnly = false, notStarted = false, expect = null }: { cancelOnly?: boolean; notStarted?: boolean; expect?: ExpectedBooking | null } = {}) {
     const schedule = scheduledDb.getById(id);
     if (!schedule) throw notFound('Scheduled recording not found');
     // 1.18.0 (Codex R1, high): a cancel only (an app's held Undo) never deletes a problem and its failed files.
     if (cancelOnly && (schedule.status === 'failed' || schedule.status === 'missed')) {
-        const err: Error & { status?: number; code?: string; scheduleStatus?: string } = new Error('That recording has already ended.');
-        err.status = 409;
-        err.code = 'ended';
-        err.scheduleStatus = schedule.status;
-        throw err;
+        throw refuse('That recording has already ended.', 'ended', schedule.status);
     }
+    if (expect && !isExpected(schedule, expect)) throw refuse('That recording has moved to another channel or time.', 'moved', schedule.status);
+    if (notStarted && schedule.status === 'recording') throw refuse('That recording has already started.', 'started', schedule.status);
     const marked = ['scheduled', 'waiting', 'recording'].includes(schedule.status) && scheduledDb.setCancelling(id, true);
     try {
         return await cancelMarked(id, schedule);

@@ -564,6 +564,11 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   unchanged (a failed or missed one is deleted with its failed recordings, 0207: Needs attention's Delete). The Apple
   app from 1.18.0 sends every Cancel / Skip / Stop here (also after its Undo, and replayed later). It is its own route
   so that an older or rolled-back server answers 404 and changes nothing (the app then says the server needs updating).
+  Optional body (additive, no flag; an older server ignores it): `{ "notStarted": true, "expect": { sourceId,
+  channelItemId, stableId?, programStart } }`. With `notStarted` a schedule that is `recording` answers **409** `code:
+  "started"`; with `expect` one that has since moved to another channel or airing (its id stays) answers **409** `code:
+  "moved"`; both carry `status`, the schedule's own, and nothing changes. Channels are compared by stable id when both
+  have one, else by item id. A malformed body is 400. Send both for a Cancel held behind an Undo, neither for Stop.
 - **Checked choice (1.18.0, additive, flag `recordingChooseChecked`).** `POST /api/recordings/scheduled/:id/choose/checked`
   `{ "beatenBy": [ids] }` (required, 400 without) is "Record this one instead" over exactly the winners the viewer was
   asked about: if the current winners differ, nothing is chosen and it answers **409**
