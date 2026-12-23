@@ -25,7 +25,10 @@ const PopUp = (() => {
         return `<button type="button" class="popup-row${row.danger ? ' is-danger' : ''}${row.dim ? ' is-dim' : ''}" data-row="${i}"${role}>${words}${end}${mark}</button>`;
     }
 
-    /** Opens it; answers { close, update(spec) }. A row's `run` happens once it has closed, or in it with `stay: true`. */
+    /**
+     * Opens it; answers { close, update(spec) }. `careful`: no press in its first moments; `single`: a double click is one press.
+     * A row's `run` happens once it has closed, or in it with `stay: true`.
+     */
     function open(spec) {
         const e = UI.escape;
         let rows = [];
@@ -51,7 +54,7 @@ const PopUp = (() => {
         dialog.body.addEventListener('click', (ev) => {
             const hit = ev.target && ev.target.closest && ev.target.closest('[data-row]');
             const row = hit && rows[Number(hit.dataset ? hit.dataset.row : hit.getAttribute('data-row'))];
-            if (!row || (spec.careful && tooSoon(ev))) return;
+            if (!row || (spec.careful && tooSoon(ev)) || (spec.single && ev.detail > 1)) return;
             if (!row.stay) dialog.close();
             if (row.run) row.run();
         });
