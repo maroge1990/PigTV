@@ -64,7 +64,7 @@ function harness(video) {
         video, hls: null, currentStrategy: 'remux',
         currentChannel: { sourceId: 1, id: 'c1' }, currentStreamUrl: 'http://provider.invalid/1.ts',
         loadingSpinner: { classList: { remove() {} } },
-        updateTranscodeStatus: (mode, text) => statuses.push({ mode, text }),
+        playerNotice: (text, { kind }) => statuses.push({ kind, text }),
         reportClientEvent: (payload) => reports.push(payload)
     });
     return { proto, self, reports, statuses };
@@ -77,7 +77,7 @@ test('a real failure is shown to the user and reported once, not on every repeat
     assert.equal(reports.length, 1);
     assert.equal(reports[0].event, 'media-error');
     assert.equal(reports[0].path, '/api/remux');
-    assert.deepEqual(statuses[0], { mode: 'error', text: 'Playback error (MEDIA_ERR_DECODE)' });
+    assert.deepEqual(statuses[0], { kind: 'error', text: 'The stream could not be played.' });
 
     self.video.currentSrc += '&retry=1'; // a new attempt is a new report
     proto.handleMediaError.call(self);
@@ -108,7 +108,7 @@ test("Chrome's own 'Empty src attribute' error, with the old URL still in curren
     assert.ok(self.video.currentSrc.includes('/api/remux'), 'the fixture reproduces the trap: currentSrc is still the old URL');
     proto.handleMediaError.call(self);
     assert.equal(reports.length, 0, 'nothing is reported to the server log');
-    assert.equal(statuses.length, 0, 'and no red badge appears');
+    assert.equal(statuses.length, 0, 'and no error appears');
 });
 
 test('the message alone is enough, even if the attribute is somehow still set', () => {

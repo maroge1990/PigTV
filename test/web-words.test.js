@@ -72,8 +72,8 @@ test('UI.date, UI.dateParts and the year option: the same words as UI.dateTime, 
     assert.doesNotMatch(UI.dateTime(at, o), /:\d\d:\d\d/, 'never seconds');
 });
 
-test('the Sport pages\' times are the app\'s one format: "5:30 pm" today, "Sat 5:30 pm" another day, never a made-up one', () => {
-    // #323 (SportFrontText.when): the viewer's zone, through UI.clock and UI.date.
+test('Sport\'s times are the app\'s one format: "5:30 pm"', () => {
+    // #323: the viewer's zone, through UI.clock.
     const c = sandbox({ document: { hidden: false, addEventListener() {} }, API: {} });
     vm.runInContext(webSource('js/pages/SportView.js'), c);
     const V = c.window.SportView;
@@ -81,11 +81,8 @@ test('the Sport pages\' times are the app\'s one format: "5:30 pm" today, "Sat 5
     const at = Date.UTC(2026, 10, 6, 16, 50);
     // rule 17 (round 50): Sport's times are UI.clock in lower case, "5:30 pm", with a plain space
     const low = (ms) => UI.clock(ms).replace(/[  ]/g, ' ').replace(/\b([AaPp])\.?\s?[Mm]\.?/g, (_, x) => `${x.toLowerCase()}m`);
-    assert.equal(V.when(at, at), low(at), 'today: the time alone');
-    assert.match(V.when(at, at), /^\d{1,2}:\d{2} [ap]m$/, 'lower case');
-    assert.equal(V.when(at, at + 3 * 86400000), `${UI.date(at).split(' ')[0]} ${low(at)}`, 'another day: its weekday and the time');
-    assert.equal(V.when(NaN, at), '', 'no time, never a wrong one');
-    assert.equal(V.when(undefined, at), '');
+    assert.equal(V.lowClock(at), low(at));
+    assert.match(V.lowClock(at), /^\d{1,2}:\d{2} [ap]m$/, 'lower case');
     for (const f of ['SportsPage.js', 'SportView.js']) assert.doesNotMatch(read(`public/js/pages/${f}`), /toLocale(Date|Time)?String/);
 });
 
@@ -241,16 +238,17 @@ test('a reload and Back/Forward return to the same Settings tab', () => {
     assert.equal(calls.at(-1)[2], '#guide');
     app.navigateTo('settings', 'push');
     assert.equal(calls.at(-1)[2], '#settings/channels/epg');
-    // The retired #home and a hash with nothing behind it are Live TV.
-    assert.equal(app.parseHash('home').page, 'live');
+    // The retired #home and #live, and a hash with nothing behind it, are Sport.
+    assert.equal(app.parseHash('home').page, 'sports');
+    assert.equal(app.parseHash('live').page, 'sports');
     assert.deepEqual(plain(app.parseHash('settings/')), { page: 'settings' });
     assert.equal(c.window.location.hash, '#settings/channels/epg');
 });
 
-test('document.title names the page: "Live TV · PigTV", "TV Guide · PigTV", "Sport · PigTV"', () => {
+test('document.title names the page: "TV Guide · PigTV", "Sport · PigTV"', () => {
     const { app, doc } = appWithSettings();
     const titles = {};
-    for (const [page, title] of [['guide', 'TV Guide · PigTV'], ['sports', 'Sport · PigTV'], ['recordings', 'Recordings · PigTV'], ['status', 'Settings · Status · PigTV'], ['live', 'Live TV · PigTV']]) {
+    for (const [page, title] of [['guide', 'TV Guide · PigTV'], ['sports', 'Sport · PigTV'], ['recordings', 'Recordings · PigTV'], ['status', 'Settings · Status · PigTV']]) {
         app.navigateTo(page, 'push');
         titles[page] = doc.title;
         assert.equal(doc.title, title);
@@ -259,10 +257,10 @@ test('document.title names the page: "Live TV · PigTV", "TV Guide · PigTV", "S
     assert.equal(doc.title, 'Settings · Status · PigTV', 'the page left last');
 });
 
-test('Live TV has a page heading for assistive technology that the layout does not draw', () => {
+test('The player has a page heading for assistive technology that the layout does not draw', () => {
     const html = read('public/index.html');
     const live = html.slice(html.indexOf('id="page-live"'), html.indexOf('id="page-guide"'));
-    assert.match(live, /<h2 class="visually-hidden">Live TV<\/h2>/);
+    assert.match(live, /<h2 class="visually-hidden">Player<\/h2>/);
     assert.match(webSource('css/main.css'), /\.visually-hidden\s*\{[^}]*position:\s*absolute[^}]*clip:/);
     // The Sport page's "Choose your sport" goes by the address.
     assert.match(webSource('js/pages/SportsPage.js'), /navigateTo\('settings', 'push', 'sport'\)/);
@@ -270,19 +268,14 @@ test('Live TV has a page heading for assistive technology that the layout does n
 
 // ---- no waits on the input path --------------------------------------------------------------------------------------
 
-test('C2: the drawer closes in the tap, the guide does not sleep, the details open before the settings arrive, local filters do not debounce', () => {
-    const app = read('public/js/app.js');
-    const drawer = app.slice(app.indexOf("channelSidebar.addEventListener('click'"), app.indexOf('// Desktop sidebar collapse'));
-    assert.match(drawer, /classList\.remove\('active'\)/);
-    assert.doesNotMatch(drawer, /setTimeout/);
+test('C2: the guide does not sleep, the details open before the settings arrive, local filters do not debounce', () => {
     const guide = webSource('js/components/EpgGuide.js');
     assert.doesNotMatch(guide, /setTimeout\(\s*r\s*,\s*100\s*\)/);
-    assert.match(guide, /await window\.app\.navigateTo\('live'\)/, 'it waits for the page, not for a number of milliseconds');
+    assert.match(guide, /await window\.app\.openPlayer\(\)/, 'it waits for the page, not for a number of milliseconds');
     const details = guide.slice(guide.indexOf('async showProgramDetails')).split(/\n    \},?\n/)[0];
     assert.ok(details.indexOf('dialog.open(opener)') > 0 && details.indexOf('dialog.open(opener)') < details.indexOf('API.settings.get()'), 'the dialog opens first');
     assert.doesNotMatch(details, /await API\.settings\.get\(\)/);
     assert.doesNotMatch(guide.slice(guide.indexOf('this.searchInput.addEventListener')), /^[^;]*debounce/, 'guide search');
-    assert.doesNotMatch(webSource('js/components/ChannelList.js'), /searchInput\.addEventListener\('input', UI\.debounce/);
     const settings = settingsSource();
     assert.doesNotMatch(settings, /lineup-search'\);\s*search\?\.addEventListener\('input', UI\.debounce/);
     assert.doesNotMatch(settings, /filter\?\.addEventListener\('input', UI\.debounce/);
@@ -328,7 +321,7 @@ test('Recording settings: a bad number is refused with a message beside it and n
     const page = newSettingsPage(c.window);
     const set = (id, value, min, max) => Object.assign(doc.getElementById(id), { value, min: String(min), max: String(max) });
     const fill = (over = {}) => {
-        const v = { 'dvr-setting-pre': ['1', 0, 60], 'dvr-setting-post': ['5', 0, 120], 'dvr-setting-max': ['1', 1, 10], 'dvr-setting-prompt-timeout': ['3', 1, 60],
+        const v = { 'dvr-setting-pre': ['1', 0, 60], 'dvr-setting-post': ['5', 0, 120], 'dvr-setting-max': ['1', 1, 10],
             'dvr-setting-minfree': ['10', 0, 10000], ...over };
         for (const [id, [value, min, max]] of Object.entries(v)) set(id, value, min, max);
         Object.assign(doc.getElementById('dvr-setting-path'), { value: '/rec' });
@@ -345,6 +338,7 @@ test('Recording settings: a bad number is refused with a message beside it and n
     assert.equal(saved.length, 1);
     assert.equal(saved[0].defaultPreBufferMin, 0, 'a typed 0 is 0');
     assert.ok(!Object.keys(saved[0]).some(k => k.startsWith('postRecord')), 'compression\'s settings are gone');
+    assert.ok(!('recordingPromptTimeoutMin' in saved[0]), 'and the prompt\'s wait, fixed at 3 minutes');
     assert.equal(doc.getElementById('dvr-setting-pre').after, null);
 });
 
@@ -379,64 +373,14 @@ test('a failed switch save in Settings says so when it flips back', async () => 
     const c = sandbox({ document: { getElementById: el, addEventListener() {}, querySelectorAll: () => [] }, API: { settings: { update: async () => { throw new Error('offline'); } } } });
     vm.runInContext(settingsSource(), c);
     const page = newSettingsPage(c.window);
-    page.hardware.initHwDecodeSettings();
-    const sw = el('setting-vaapi-hw-decode');
+    page.playback.initPlaybackSettings();
+    const sw = el('setting-relay-enabled');
     sw.checked = true;
-    await sw.listeners.change();
+    sw.listeners.change();
+    await new Promise(r => setImmediate(r));
     assert.equal(sw.checked, false, 'flipped back');
     assert.equal(c.toasts.length, 1);
     // #64: and why (here, no answer from the server).
     assert.deepEqual(plain(c.toasts[0]), ['That setting was not saved: the server could not be reached. It is back to how it was.', { kind: 'error' }]);
 });
 
-// ---- the guide's column resize ---------------------------------------------------------------------------------------
-
-test('C9: the guide\'s column resize uses pointer events with capture (touch and pen work, it cannot stick)', () => {
-    const src = webSource('js/components/EpgGuide.js');
-    assert.doesNotMatch(src.slice(src.indexOf('initResizer()'), src.indexOf('Navigate time')), /mousedown|mousemove|mouseup/);
-    const docListeners = {};
-    const vars = {};
-    const handle = { listeners: {}, captured: null, cls: new Set(['resize-handle']),
-        classList: { contains: (n) => handle.cls.has(n), add: (n) => handle.cls.add(n), remove: (n) => handle.cls.delete(n) },
-        setPointerCapture(id) { handle.captured = id; }, addEventListener(t, fn) { handle.listeners[t] = fn; }, removeEventListener(t) { delete handle.listeners[t]; } };
-    const document = { addEventListener: (t, fn) => { docListeners[t] = fn; }, querySelector: () => ({ getBoundingClientRect: () => ({ width: 200 }) }),
-        documentElement: { style: { setProperty: (k, v) => { vars[k] = v; } } }, body: { style: {} }, querySelectorAll: () => [] };
-    const c = sandbox({ document, API: {}, Icons: {} });
-    vm.runInContext(webSource('js/components/EpgGuide.js'), c);
-    const guide = Object.create(c.window.EpgGuide.prototype);
-    guide.updateNowIndicator = () => { guide.moved = (guide.moved || 0) + 1; };
-    guide.initResizer();
-    assert.ok(docListeners.pointerdown && !docListeners.mousedown && !docListeners.mousemove && !docListeners.mouseup);
-    const down = (extra = {}) => docListeners.pointerdown({ target: handle, clientX: 100, pointerId: 7, pointerType: 'touch', button: 0, preventDefault() {}, ...extra });
-    down({ button: 2, pointerType: 'mouse' });
-    assert.equal(handle.captured, null, 'a right click does not start it');
-    down();
-    assert.equal(handle.captured, 7, 'the handle captures the pointer');
-    assert.ok(handle.cls.has('active'));
-    handle.listeners.pointermove({ clientX: 160 });
-    assert.equal(vars['--epg-sidebar-width'], '260px');
-    handle.listeners.pointermove({ clientX: 900 });
-    assert.equal(vars['--epg-sidebar-width'], '500px', 'at most 500');
-    handle.listeners.pointermove({ clientX: -900 });
-    assert.equal(vars['--epg-sidebar-width'], '150px', 'at least 150');
-    handle.listeners.pointerup();
-    assert.ok(!handle.cls.has('active'));
-    assert.equal(document.body.style.cursor, '');
-    assert.deepEqual(Object.keys(handle.listeners), [], 'its listeners are gone');
-    // A drag the browser takes away (a scroll, a lost capture) ends too: it cannot stick.
-    down();
-    handle.listeners.lostpointercapture();
-    assert.ok(!handle.cls.has('active'));
-    down();
-    handle.listeners.pointercancel();
-    assert.equal(document.body.style.cursor, '');
-    assert.match(webSource('css/main.css'), /\.resize-handle\s*\{[^}]*touch-action:\s*none/);
-});
-
-test('the guide toolbar keeps Earlier, the date and Later together, and wraps as a group', () => {
-    const html = read('public/index.html');
-    assert.match(html, /<div class="guide-pager">\s*<button id="guide-prev"[^>]*>[^<]*<\/button>\s*<span id="guide-date"[^>]*>[^<]*<\/span>\s*<button id="guide-next"/);
-    const css = webSource('css/main.css');
-    assert.match(css, /\.guide-pager\s*\{[^}]*display:\s*flex/);
-    assert.match(css, /@media[^{]*\{[\s\S]*?\.guide-pager\s*\{[^}]*flex:\s*1 1 100%/, 'at phone width the group takes its own row');
-});

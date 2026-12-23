@@ -18,47 +18,34 @@ Object.assign(RecordingsPage.prototype, {
         UI.undoable(message, {
             undo: () => this.undo(key),
             commit: (ctl) => this.commitPending(key, ctl),
-            focus: { undo: () => this.controlOf(key), end: () => (near && this.controlOf(near)) || this.landingOf(key) }
+            booking: cancel && cancel.booking,
+            focus: { undo: () => this.controlOf(key), end: () => (near && this.buttonOf(...near)) || this.landing() }
         });
     },
 
-    /** The list a key's item is drawn in. */
-    listOf(key) {
+    /** The button that stands for a key ('recording:3', 'schedule:7', 'rule:2'), as [its action, its id]. */
+    buttonKey(key) {
         const [kind, id] = key.split(':');
-        if (kind === 'recording') return { el: this.recordingsList, section: 'recorded', items: this.visible(this.data.recordings, 'recording') };
-        if (kind === 'rule') return { el: this.rulesList, section: 'rules', items: this.visible(this.data.rules, 'rule'), attr: 'data-rule-id' };
-        const recent = (this.data.recent || []).some(x => String(x.id) === id);
-        return recent ? { el: this.recentProblemsList, section: 'problems', items: this.visible(this.data.recent, 'schedule') }
-            : { el: this.scheduledList, section: 'scheduled', items: this.visible(this.data.upcoming, 'schedule') };
+        if (kind === 'rule') return this.recurring().some(r => String(r.id) === id) ? ['rule', id] : ['waiting-game', id];
+        if (kind === 'schedule' && (this.data.upcoming || []).some(x => String(x.id) === id)) return ['booking', id];
+        const entry = this.allEntries().find(x => kind === 'schedule' ? x.key === `problem:${id}` : x.items.some(i => String(i.id) === id));
+        return ['open', entry ? entry.key : ''];
     },
+    controlOf(key) { return this.buttonOf(...this.buttonKey(key)); },
 
-    /** The key of the item after this one in its list (else the one before), for focus once it has gone. */
+    /** The button after this key's (else before it), as [action, id], for focus once it has gone. */
     neighbour(key) {
-        const [kind, id] = key.split(':');
-        const { items } = this.listOf(key);
-        const i = items.findIndex(x => String(x.id) === id);
-        if (i < 0) return null;
-        const other = items[i + 1] || items[i - 1];
-        return other ? `${kind}:${other.id}` : null;
+        const [action, id] = this.buttonKey(key), mine = this.buttonOf(action, id);
+        const list = mine && mine.closest ? mine.closest('.rec-grid, .rec-continue, #scheduled-section, #recurring-section') : null;
+        const all = list ? [...list.querySelectorAll('.gcard-hit, .rec-row')] : [], i = all.indexOf(mine);
+        const other = i < 0 ? null : all[i + 1] || all[i - 1];
+        return other ? [other.dataset.action, other.dataset.id] : null;
     },
 
-    /** An item's main control (its first button), when it is drawn. */
-    controlOf(key) {
-        const id = key.split(':')[1];
-        const { el, attr = 'data-id' } = this.listOf(key);
-        return el && el.querySelector ? el.querySelector(`[${attr}="${id}"] button`) : null;
-    },
-
-    /** Where focus goes when a list has nothing left to focus: the action of its empty block, else its heading. */
-    landingOf(key) {
-        const { el, section } = this.listOf(key);
-        const action = el && el.querySelector ? el.querySelector('.state-block-action') : null;
-        if (action) return action;
-        const heading = typeof document !== 'undefined' && document.getElementById ? document.getElementById(`${section}-heading`) : null;
-        const shown = heading && heading.closest ? heading.closest('section') : null;
-        if (!heading || (shown && shown.hidden)) return null;
-        if (heading.getAttribute && heading.getAttribute('tabindex') === null) heading.setAttribute('tabindex', '-1');
-        return heading;
+    /** Where focus goes when a list has nothing left to focus: its empty block's action, else its button at the top. */
+    landing() {
+        const { section } = this.view, el = this.lists[section];
+        return (el && el.querySelector && el.querySelector('.state-block-action')) || document.getElementById(`${section}-tab`);
     },
 
     undo(key) {
@@ -83,23 +70,30 @@ Object.assign(RecordingsPage.prototype, {
             ctl.hold?.();
             let started;
             try { started = await this.hasStarted(entry.id, { fresh: !leaving(), left: ctl.left }); } catch { started = true; }
-            if (started) {
+            if (started || ctl.withdrawn) {
                 ctl.dispatched?.();
                 this.pending.delete(key);
                 this.draw();
-                UI.toast(`${entry.title ? `${entry.title} has` : 'It has'} started recording, so it was not cancelled. Use Stop to end it.`);
+                if (ctl.withdrawn) return; // recorded again meanwhile, on another page
+                UI.toast(`${entry.title ? `${entry.title} has` : 'It has'} started recording, so it was not cancelled.`);
                 return;
             }
         }
         // #417: a cancel goes to the cancel-only route (POST), never the DELETE: one that failed or was missed during the
         // Undo would otherwise be deleted with its failed recordings and their files. Only deletes send the DELETE.
         const request = entry.send({ keepalive: true });
-        ctl.dispatched?.();
+        ctl.dispatched?.(request);
         try {
             await request;
         } catch (err) {
             this.pending.delete(key);
             this.draw();
+            const kept = entry.cancel && API.recordings.notCancelled(err, entry.title);
+            if (kept) {
+                UI.toast(kept);
+                if (refresh && !leaving()) await this.refresh();
+                return;
+            }
             if (entry.cancel && API.recordings.nothingToCancel(err)) {
                 UI.toast(this.endedText(entry.title));
                 if (refresh && !leaving()) await this.refresh();
@@ -140,7 +134,8 @@ Object.assign(RecordingsPage.prototype, {
     forget(key) {
         const [kind, id] = key.split(':');
         const keep = (x) => String(x.id) !== id;
-        if (kind === 'recording' && this.data.recordings) this.recordings = this.data.recordings = this.data.recordings.filter(keep);
+        if (kind === 'recording' && this.data.recordings) this.data.recordings = this.data.recordings.filter(keep);
+        if (kind === 'recording') this.app?.pages?.search?.forgetRecording?.(id);
         if (kind === 'schedule') {
             if (this.data.upcoming) this.data.upcoming = this.data.upcoming.filter(keep);
             if (this.data.recent) this.data.recent = this.data.recent.filter(keep);
@@ -154,26 +149,55 @@ Object.assign(RecordingsPage.prototype, {
     },
 
     /**
-     * #62: delete the ticked recordings with one confirmation and one 10-second Undo for all of them, like a single
-     * delete. A recording in progress is never ticked (nor sent here if it started meanwhile); Stop ends it.
+     * Delete a card's recordings: at once with Undo, but asking first when one is still being recorded (that stops it)
+     * or when the card was put together by its title, which can hold more than was meant.
      */
-    deleteSelected() {
-        const byId = new Map((this.data.recordings || []).map(r => [String(r.id), r]));
-        const ids = this.selectedIds().filter(id => byId.get(id) && this.pickable(byId.get(id)));
-        if (!ids.length) return;
-        if (!confirm(ids.length === 1 ? 'Delete this recording?' : `Delete these ${ids.length} recordings?`)) return;
-        this.view.selecting = false;
-        this.view.selected = new Set();
-        this.deleteRecordings(ids);
+    async deleteEntry(entry) {
+        const live = entry.items.find(i => i.status === 'recording');
+        if (live && !await PopUp.ask({ title: `Stop and delete ${entry.title}?`, meta: this.partLines(entry), yes: 'Stop and delete', no: 'Keep recording' })) return;
+        if (!live && entry.kind === 'series' && !await this.askSeries([entry])) return;
+        this.deleteRecordings(entry.items.map(i => i.id));
     },
 
-    deleteRecordings(ids) {
-        const keys = ids.map(id => `recording:${id}`);
-        const near = this.neighbour(keys[keys.length - 1]);
-        ids.forEach((id, i) => this.pending.set(keys[i], { key: keys[i], failText: 'Could not delete it', send: (options) => API.recordings.delete(id, options), committing: false, cancel: false }));
+    /** Each recording of a card, a line each, for a question about them. */
+    partLines(entry) {
+        if (entry.items.length < 2) return [];
+        const names = this.partNames(entry);
+        return entry.items.map((i, n) => [names[n], i.channel_name, i.status === 'recording' ? 'Recording now' : UI.date(i.started_at)].filter(Boolean).join(' · '));
+    },
+    askSeries(entries) {
+        const n = entries.reduce((sum, x) => sum + (x.items.length || 1), 0);
+        const series = entries.filter(x => x.kind === 'series');
+        return PopUp.ask({ title: `Delete these ${n} recordings?`, meta: series.length === 1 ? [series[0].title, ...this.partLines(series[0])] : series.map(x => `${x.title} · ${this.cornerCount(x)}`),
+            yes: `Delete ${n} recordings`, no: 'Keep them' });
+    },
+
+    /**
+     * The chosen cards, with one Undo for all of them. One that started recording meanwhile is not sent, nor a recording
+     * its card gained after it was chosen.
+     */
+    async deleteSelected() {
+        const chosen = () => this.allEntries().filter(x => this.view.selected.has(x.key) && this.pickable(x))
+            .map(x => this.only(x, this.view.selected.get(x.key))).filter(x => x.items.length || x.schedule);
+        let entries = chosen();
+        if (!entries.length) return;
+        if (entries.some(x => x.kind === 'series')) {
+            if (!await this.askSeries(entries)) return;
+            entries = chosen(); // a refresh meanwhile may have taken some away
+        }
+        if (!entries.length) return;
+        this.stopSelecting();
+        this.deleteRecordings(entries.flatMap(x => x.items.map(i => i.id)), entries.filter(x => x.schedule).map(x => x.schedule.id));
+    },
+
+    /** Recordings, and bookings that were missed or failed (`problems`), gone together. */
+    deleteRecordings(ids, problems = []) {
+        const entries = [...ids.map(id => [`recording:${id}`, (options) => API.recordings.delete(id, options)]),
+            ...problems.map(id => [`schedule:${id}`, (options) => API.recordings.deleteScheduled(id, options)])];
+        const keys = entries.map(([key]) => key), near = this.neighbour(keys[keys.length - 1]);
+        for (const [key, send] of entries) this.pending.set(key, { key, failText: 'Could not delete it', send, committing: false, cancel: false });
         this.draw();
-        const survivor = () => { const k = near && !this.pending.has(near) ? near : null; return k ? this.controlOf(k) : null; };
-        UI.undoable(ids.length === 1 ? 'Recording deleted' : `${ids.length} recordings deleted`, {
+        UI.undoable(keys.length === 1 ? 'Recording deleted' : `${keys.length} recordings deleted`, {
             undo: () => {
                 for (const k of keys) { const entry = this.pending.get(k); if (entry && !entry.committing) this.pending.delete(k); }
                 this.draw();
@@ -182,21 +206,17 @@ Object.assign(RecordingsPage.prototype, {
                 await Promise.all(keys.map(k => this.commitPending(k, ctl, { refresh: false })));
                 if (!(ctl.leaving ?? ctl.keepalive)) await this.refresh();
             },
-            focus: { undo: () => this.controlOf(keys[0]), end: () => survivor() || this.landingOf(keys[0]) }
+            focus: { undo: () => this.controlOf(keys[0]), end: () => (near && this.buttonOf(...near)) || this.landing() }
         });
     },
 
     // Its recordings that have not started are cancelled by the server, but for those another rule wants (#547); anything recorded is kept.
-    deleteRule(id) {
-        // #276 (C12): say what else goes with it, from the count the row shows.
-        const rule = (this.data.rules || []).find(x => String(x.id) === String(id));
-        const n = Number(rule && rule.upcoming) || 0;
-        const message = n > 0 ? `Rule deleted. Its ${n} scheduled ${n === 1 ? 'recording is' : 'recordings are'} cancelled, unless another rule wants ${n === 1 ? 'it' : 'them'}.` : 'Rule deleted';
-        this.defer({ key: `rule:${id}`, message, failText: 'Could not delete the rule',
+    deleteRule(id, message) {
+        this.defer({ key: `rule:${id}`, message, failText: 'Could not stop it',
             send: (options) => API.recordings.deleteRule(id, options) });
     },
 
-    // 0207: a failed or missed schedule from "Recent problems": the server deletes it along
+    // 0207: a failed or missed schedule (an amber card): the server deletes it along
     // with its failed recordings and their files, so the library is refreshed as well.
     deleteProblem(id) {
         this.defer({ key: `schedule:${id}`, message: 'Failed recording deleted', failText: 'Could not delete it',
@@ -208,12 +228,13 @@ Object.assign(RecordingsPage.prototype, {
         return `${title ? `${title} had` : 'It had'} already ended, so there was nothing to cancel.`;
     },
 
-    // Cancel has Undo; Stop on a recording in progress cannot be undone, so it still asks first.
-    // #417: both go to the cancel-only route, which never deletes.
-    async cancelScheduled(id) {
-        const item = (this.data.upcoming || []).find(x => String(x.id) === String(id));
+    // Cancel and Skip have Undo; stopping a recording in progress cannot be undone, so it asks first.
+    // #417: both go to the cancel-only route, which never deletes. `shown`: the booking as its pop-up was opened with it, which
+    // is what is cancelled: a refresh behind the pop-up may have brought it moved to another channel or airing.
+    async cancelScheduled(id, { skip = false, shown = null } = {}) {
+        const item = (this.data.upcoming || []).find(x => String(x.id) === String(id)) || shown, booking = shown || item || null;
         if (item && item.status === 'recording') {
-            if (!confirm('Stop this recording now? It cannot be resumed.')) return;
+            if (!await PopUp.askStop(item.title)) return;
             try {
                 await API.recordings.cancelScheduled(id);
             } catch (err) {
@@ -226,7 +247,7 @@ Object.assign(RecordingsPage.prototype, {
             await this.refresh();
             return;
         }
-        this.defer({ key: `schedule:${id}`, message: 'Recording cancelled', failText: 'Could not cancel it',
-            send: (options) => API.recordings.cancelScheduled(id, options), cancel: { id, title: item && item.title } });
+        this.defer({ key: `schedule:${id}`, message: skip ? `${item ? item.title : 'Recording'} skipped` : 'Recording cancelled', failText: 'Could not cancel it',
+            send: (options) => API.recordings.cancelScheduled(id, { ...options, booking }), cancel: { id, title: item && item.title, booking } });
     }
 });

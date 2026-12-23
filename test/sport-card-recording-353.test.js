@@ -33,8 +33,8 @@ async function harness(f, rows = []) {
     const save = async () => { b.document.body.querySelector('dialog [data-act="r-save"]').click(); await new Promise(setImmediate); await new Promise(setImmediate); };
     const choose = (id, v) => stepTo(b, p, id, v);
     const body = () => b.document.body.querySelector('dialog .ui-dialog-body')?.innerHTML || '';
-    // #358: the record window's Channel page (opened, read, then Back)
-    const channels = () => { pressIn(b, { 'data-act': 'r-screen', 'data-to': 'channel' }); const html = body(); pressIn(b, { 'data-act': 'r-screen', 'data-to': 'main' }); return html; };
+    // #358: the record window's Quality page (opened, read, then Back)
+    const channels = () => { pressIn(b, { 'data-act': 'r-screen', 'data-to': 'quality' }); const html = body(); pressIn(b, { 'data-act': 'r-screen', 'data-to': 'main' }); return html; };
     return { b, p, calls, el, save, choose, body, channels };
 }
 
@@ -66,22 +66,18 @@ test('#353: a card never names a schedule of another game, nor one overlapping i
     assert.equal(linked.recording?.scheduleId, 13, 'a schedule naming this game comes first');
 });
 
-test('#353: the annotated card through the web: Record, not Change recording; More options schedules the airing chosen, the unrelated one untouched', async () => {
+test('#353: the annotated card through the web: Record, not Change recording; the record page schedules the airing chosen, the unrelated one untouched', async () => {
     const f = answer();
     const nxt = f.games.find(g => g.id === 'nxt');
     delete nxt.recording;
     Object.assign(nxt, cardOf(), { start: START });
     annotateRecordings([nxt], [unrelated, otherGame]);
     const h = await harness(f, [unrelated]);
-    h.p.openMenu(h.p.game('nxt'), (() => { const n = h.b.document.createElement('button'); h.b.document.body.appendChild(n); return n; })());
-    const menu = h.b.document.body.querySelector('.sp-menu').innerHTML;
-    assert.match(menu, /data-act="record" data-id="nxt"/, 'Record this game');
-    assert.doesNotMatch(menu, /change-recording/, 'no Change recording of another programme');
-    h.p.closeMenu();
-    // More options on A, Finish late 30: a new schedule of A, never a PUT (or DELETE) of the unrelated programme
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    assert.deepEqual(Array.from(h.p.gameMenu('nxt'), r => r.label), ['Record'], 'no Change recording of another programme');
+    // the record page on A, Finish late 30: a new schedule of A, never a PUT (or DELETE) of the unrelated programme
+    h.p.openRecord('nxt', { pick: true });
     assert.match(h.channels(), /aria-checked="true" data-act="r-on" data-index="0"/, 'A chosen');
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-post', '30');
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'PUT' || c[0] === 'DELETE').length, 0);
     const made = h.calls.filter(c => c[0] === 'schedule').map(c => c[1]);
@@ -118,13 +114,12 @@ test('#353: a Test on one channel both days: `channels` as before (once), `slots
     assert.equal(one.slots, undefined);
 });
 
-test('#353: More options offers the Test\'s day two on the same channel, and choosing it records day two', async () => {
+test('#353: the record page offers the Test\'s day two on the same channel, and choosing it records day two', async () => {
     const f = answer();
     const card = testMatchCard(NOW);
     f.games.push({ ...card, sport: 'Cricket' });
-    f.rails[0].gameIds.push(card.id);
     const h = await harness(f);
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': card.id })[k] ?? null });
+    h.p.openRecord(card.id, { pick: true });
     assert.match(h.channels(), /data-act="r-on" data-index="1"/, 'day two is a choice');
     h.el('r-on', { 'data-index': '1' }).click();
     await h.save();
@@ -133,19 +128,17 @@ test('#353: More options offers the Test\'s day two on the same channel, and cho
     assert.deepEqual([made[0].channelItemId, made[0].programStart, made[0].programEnd, made[0].gameId], ['pos_7', NOW + 25 * H, NOW + 32 * H, card.id]);
 });
 
-test('#353: in More options a channel row on two airings shows each chip\'s day and time, so the two days differ', async () => {
+test('#353: on the record page two airings of one channel are two rows, each with its day and time', async () => {
     const f = answer();
     const card = testMatchCard(NOW);
     f.games.push({ ...card, sport: 'Cricket' });
-    f.rails[0].gameIds.push(card.id);
     const h = await harness(f);
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': card.id })[k] ?? null });
+    h.p.openRecord(card.id, { pick: true });
     const notes = [...h.channels().matchAll(
-/class="qb[^"]*qchip[^"]*"[^>]*data-act="r-on"[^>]*>[\s\S]*?<small class="pig-amount">([^<]+)<\/small>/g)].map(m => m[1]);
-    const UI = h.b.context.window.UI, at = (ms) => `${UI.date(ms).split(' ')[0]} ${UI.clock(ms)}`;
-    assert.deepEqual(notes, [at(NOW + H), at(NOW + 25 * H)].map(t => h.b.context.window.SportView.e(t)));
-    assert.notEqual(notes[0], notes[1]);
-    assert.match(notes[1], /^\S+ \S/, 'a weekday, then the time');
+/data-act="r-on"[^>]*>[\s\S]*?<span class="popup-sub pig-amount">([^<]+)<\/span>/g)].map(m => m[1]);
+    const UI = h.b.context.window.UI;
+    assert.deepEqual(notes, h.p.window.st.airings.map(a => h.b.context.window.SportView.e(`${a.c.name} · ${UI.dateRange(a.start, a.end)}`)));
+    assert.equal(new Set(notes).size, 2);
 });
 
 // Codex round 1 (medium): Change recording of a day-two schedule binds to day two, not the first airing on its channel.
@@ -158,12 +151,11 @@ test('#353 r1: Change recording of a Test\'s day two on day one\'s channel shows
     annotateRecordings([card], [row]);
     assert.equal(card.recording?.scheduleId, 5);
     f.games.push({ ...card, sport: 'Cricket' });
-    f.rails[0].gameIds.push(card.id);
     const h = await harness(f, [row]);
-    h.p.act('change-recording', { getAttribute: (k) => ({ 'data-id': card.id })[k] ?? null });
+    h.p.openRecord(card.id);
     await new Promise(setImmediate); await new Promise(setImmediate);
     assert.equal(h.p.window.st.index, 1, 'day two');
-    assert.match(h.body(), /class="rmeta pig-amount">Tomorrow · /, 'day two\'s date');
+    assert.ok(h.b.document.body.querySelector('.popup-meta').innerHTML.includes(h.b.context.window.UI.dateTime(row.program_start)), 'day two\'s date');
     h.b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
     assert.equal(h.p.cancels.has(5), true, 'Cancel recording is of schedule 5');
 });
@@ -180,14 +172,11 @@ test('#353 r1: a cancelling schedule of the game is `recordingCancelling`; the w
     assert.equal(card.recording, undefined, '`recording` keeps its contract: never a cancelling schedule');
     assert.deepEqual(card.recordingCancelling, [{ scheduleId: 6, start: NOW + H, end: NOW + 8 * H }]);
     f.games.push({ ...card, sport: 'Cricket' });
-    f.rails[0].gameIds.push(card.id);
     const h = await harness(f);
-    h.p.openMenu(h.p.game(card.id), (() => { const n = h.b.document.createElement('button'); h.b.document.body.appendChild(n); return n; })());
-    assert.match(h.b.document.body.querySelector('.sp-menu').innerHTML, /data-act="record" data-id="[^"]+" disabled aria-disabled="true">[\s\S]*?<b>Cancelling…<\/b>/);
+    assert.deepEqual(Array.from(h.p.gameMenu(card.id), r => r.label), ['Cancelling…']);
     await h.p.record(card.id);
     assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 0, 'Record of day one waits');
-    h.p.closeMenu();
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': card.id })[k] ?? null });
+    h.p.openRecord(card.id, { pick: true });
     const save = () => h.b.document.body.querySelector('dialog [data-act="r-save"]');
     assert.equal(save().textContent, 'Cancelling…');
     assert.equal(save().disabled, true);
@@ -207,14 +196,14 @@ test('#353 sign-off 2: an unrelated programme being cancelled on the later chann
     const news = { ...unrelated, id: 41, status: 'cancelling', program_start: START + H, program_end: START + 2 * H, program_end_original: null };
     const h = await harness(f, [news]);
     await h.p.record('nxt');
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    h.p.openRecord('nxt', { pick: true });
     await h.save();
     assert.deepEqual(h.calls.filter(c => c[0] === 'schedule').map(c => [c[1].channelItemId, c[1].programStart]), [['102', A.start], ['102', A.start]],
-        'Record this game and More options both record on A');
+        'the quick Record and the record page both record on A');
     // the game's own airing on B being cancelled still holds B
     const own = { ...news, id: 42, program_start: B.start, program_end: B.end };
     const h2 = await harness(f, [own]);
-    h2.p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    h2.p.openRecord('nxt', { pick: true });
     h2.el('r-on', { 'data-index': '1' }).click();
     await h2.save();
     assert.equal(h2.calls.filter(c => c[0] === 'schedule').length, 0);

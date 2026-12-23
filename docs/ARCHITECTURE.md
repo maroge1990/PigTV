@@ -20,7 +20,7 @@ Decisions behind the shape are numbered in [`DECISIONS.md`](DECISIONS.md); what 
 - **Server** (Node 24, Express 5, SQLite via `better-sqlite3`, ffmpeg): M3U/Xtream + XMLTV sources, a primary provider and
   ordered backups with failover, the guide and library APIs, one playback path (resolve → HLS session), recordings (DVR
   with Comskip ad detection), channel numbers, channel health, EPG matching, sport events, a logo cache, device pairing.
-- **Web app** (`public/`, no build step): Home, Live TV, Guide, Recordings, Status (admin) and Settings (Providers,
+- **Web app** (`public/`, no build step): Sport, Guide, Recordings, the player, and Settings (Status, Providers,
   Channels, Playback, Recording, Sports, System). It talks to the same API as the Apple client. A big page, component or
   stylesheet is a main file plus parts the page loads straight after it: `components/VideoPlayer.js` + `components/player/`,
   `ChannelList.js` + `components/channels/`, `EpgGuide.js` + `components/guide/`, `pages/RecordingsPage.js` +
@@ -249,8 +249,8 @@ and next 5 recordings, the last 50 plays (first-picture time, cold/warm/profile,
 sync per source, free disk (transcode tmpfs, recordings), build. Never a URL: fields are whitelisted and the document is
 scrubbed. Look here before `docker logs`. Since 0288 it opens on providers, what is playing and recording, the last 7 days
 (problems only when there are some) and a "Needs attention" box (a failed sync, recordings stuck in appdata); everything else
-(recent plays, stream internals, interruptions, feed lag, server load, fixtures, sync, catch-up, backups, disk, EPG
-categories) is behind "Show details", remembered per browser (`pigtv.statusDetails`); with it closed the page asks for
+(recent plays, stream internals, interruptions, feed lag, server load, fixtures, sync, catch-up, disk, graphics hardware,
+guide categories) is behind "Show details", remembered per browser (`pigtv.statusDetails`); with it closed the page asks for
 `?details=0`, which skips building those parts (0370; the catch-up summary is also cached until a sync, 0369). Since 0364
 sessions and plays name their device or login (`ownerName`; a device's app build from `X-PigTV-Client`, 0363). Since 0133 it also lists the **least reliable channels** (7 days; since 0142 also
 channels that only stall, ranked by failed starts + stalls per hour watched, hours floored at 30 min; stalls and minutes shown).

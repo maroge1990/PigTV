@@ -7,12 +7,12 @@
 }
 /* R16, #276: inside a box that clips (the navbar, the menus, the TV Guide grid) the same ring is drawn inside the control. */
 .nav-link:focus-visible, .nav-search-btn:focus-visible,
-.captions-option:focus-visible, .overflow-menu-item:focus-visible, .context-item:focus-visible, .ui-menu-item:focus-visible,
-.epg-program:focus-visible, .epg-channel-name:focus-visible {
+.captions-option:focus-visible, .ui-menu-item:focus-visible,
+.epg-program:focus-visible, .epg-channel-info:focus-visible, .pl-row:focus-visible,
+.popup-row:focus-visible {
   outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); border-radius: var(--radius-sm);
 }
-/* A favourite heart hidden until hover shows when it has keyboard focus. */
-.favorite-btn:focus-visible, .channel-item:focus-within .favorite-btn { opacity: 1; }
+.gcard-hit:focus-visible, .gcard-more:focus-visible { outline-offset: -3px; } /* the card clips; it keeps its corners */
 .captions-option {
   display: block;
   width: 100%;
@@ -52,18 +52,6 @@
 }
 .page-splash .splash-text p { margin: var(--space-md) 0 0; } /* app.js: Reload, when a file did not load */
 
-/* Playback menus and the now-playing panel stay on a protected dark surface in either page appearance. */
-.watch-captions-menu,
-.player-overflow-menu,
-.now-playing-overlay {
-  --color-text-primary: var(--media-text);
-  --color-text-muted: var(--media-text-secondary);
-  --color-accent: var(--media-accent);
-  --color-accent-dim: var(--media-accent-dim);
-  --color-bg-tertiary: var(--media-raised);
-  background: var(--media-panel-strong);
-  border-color: var(--media-boundary);
-}
 
 /* Secondary settings fields share the same palette as the main forms. */
 .settings-section input:is([type="text"], [type="number"], [type="password"], [type="email"], [type="url"]),
@@ -86,13 +74,9 @@
   font-size: var(--text-md);
   font-family: inherit;
 }
-.record-options input[type="number"] {
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-primary);
-  padding: var(--space-2xs) var(--space-sm);
- border-color: var(--color-control-border); 
+@media (pointer: coarse) {
+  .settings-section input:is([type="text"], [type="number"], [type="password"], [type="email"], [type="url"]):not([class]),
+  .settings-section select:not([class]) { min-height: 44px; }
 }
 
 /* R16: Status page - compact connection list, queue and loop-delay lines. */
@@ -107,7 +91,7 @@
 .status-metric { color: var(--color-text-secondary); font-size: var(--text-sm); }
 .status-metric b { color: var(--color-text-primary); font-weight: 600; }
 
-/* #323: the Sport pages scroll in their page; their own rules are in sport.css (under .sp). */
+/* #323: Sport scrolls in its page (sport-home.css). */
 #page-sports { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 
 /* Settings › Sport (#199): tiles four across, two on a phone; a sport not followed is faded */
@@ -137,7 +121,7 @@ label.settings-line { cursor: pointer; }
 .score-delay button:disabled { color: var(--color-text-muted); cursor: default; }
 .sport-place { display: flex; gap: var(--space-xs); }
 .sport-place .btn { min-width: 88px; }
-.ui-dialog.sport-sheet { width: min(520px, calc(100vw - 32px)); }
+@media (min-width: 768px) { .ui-dialog.sport-sheet { width: 520px; } }
 .sport-sheet-heading { margin: 0 0 var(--space-xs); font-size: var(--text-md); font-weight: 500; color: var(--color-text-secondary); }
 .sport-search { width: 100%; margin-bottom: var(--space-md); }
 .sport-results { min-height: 240px; }
@@ -192,11 +176,6 @@ input[aria-invalid] { border-color: var(--color-error); }
   font-weight: 700;
 }
 
-#page-sports > .page-header {
-  padding-left: 0;
-  padding-right: 0;
-}
-
 @media (max-width: 480px) {
   .page-header {
     padding: var(--space-sm) var(--space-md);
@@ -216,18 +195,16 @@ input[aria-invalid] { border-color: var(--color-error); }
    opacity (100 ms). */
 @media (prefers-reduced-motion: no-preference) {
   .btn:active:not(:disabled, [aria-disabled="true"]),
-  .watch-btn:active,
-  .channel-toggle-btn:active,
+  .pl-pill:active,
+  .pl-round:active:not(:disabled),
+  .pl-cell:active .pl-disc,
   .ui-toast button:active {
     transform: scale(0.97);
   }
 }
 
-.channel-item:active,
-.group-header:active,
-.context-item:active,
-.overflow-menu-item:active,
 .captions-option:active,
+.pl-row:active,
 .ui-menu-item:active,
 .links-pick-row:active {
   background: var(--color-hover-raised);
@@ -239,35 +216,24 @@ input[aria-invalid] { border-color: var(--color-error); }
   opacity: 0.75;
 }
 
-.watch-btn,
 .ui-toast button {
   transition: transform var(--transition-press), background-color var(--transition-fast);
 }
 
-/* The captions, overflow and context menus fade and scale from the corner nearest their button, opening and closing
-   (display is animated discretely, so .hidden / not .active still removes them at the end). */
-.watch-captions-menu,
-.player-overflow-menu,
-.context-menu {
+/* The player's lists fade and scale from the button they belong to, opening and closing (display is animated discretely,
+   so .hidden still removes them at the end). */
+.pl-list {
+  transform-origin: bottom right;
   transition: opacity var(--transition-menu), transform var(--transition-menu), display var(--transition-menu) allow-discrete;
 }
 
-.watch-captions-menu,
-.player-overflow-menu {
-  transform-origin: bottom right;
-}
-
-.watch-captions-menu.hidden,
-.player-overflow-menu.hidden,
-.context-menu:not(.active) {
+.pl-list.hidden {
   opacity: 0;
   transform: scale(0.96);
 }
 
 @starting-style {
-  .watch-captions-menu:not(.hidden),
-  .player-overflow-menu:not(.hidden),
-  .context-menu.active {
+  .pl-list:not(.hidden) {
     opacity: 0;
     transform: scale(0.96);
   }
@@ -293,18 +259,14 @@ input[aria-invalid] { border-color: var(--color-error); }
     scroll-behavior: auto !important;
   }
 
-  .ui-toast,
-  .watch-captions-menu,
-  .player-overflow-menu,
-  .context-menu,
-  .favorite-btn:hover,
-  .favorite-btn.active,
-  .skip-ad-btn:hover {
-    transform: none;
+  /* a pop-up only fades */
+  .ui-dialog[open] {
+    animation: uiFade var(--transition-fast) !important;
   }
 
-  .watch-center-play:hover {
-    transform: translate(-50%, -50%);
+  .ui-toast,
+  .pl-list {
+    transform: none;
   }
 }
 
@@ -314,25 +276,23 @@ input[aria-invalid] { border-color: var(--color-error); }
   :root {
     --media-panel: var(--media-raised);
     --media-panel-strong: var(--media-raised);
+    --media-plate: var(--media-raised);
+    --media-plate-solid: var(--media-raised);
     --color-accent-dim: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg-secondary));
     --color-fill-secondary: color-mix(in srgb, var(--color-text-primary) 10%, var(--color-bg-secondary));
     --color-fill-secondary-hover: color-mix(in srgb, var(--color-text-primary) 16%, var(--color-bg-secondary));
   }
 
-  .ui-dialog::backdrop,
-  .channel-sidebar-overlay,
-  .recording-player-overlay,
-  .player-overlay {
+  .ui-dialog::backdrop {
     background: var(--color-bg-primary);
+  }
+
+  .player-overlay {
+    background: var(--media-raised);
   }
 
   .watch-overlay {
     background: none;
-  }
-
-  .watch-top-bar,
-  .watch-bottom-bar {
-    background: var(--media-raised);
   }
 }
 
@@ -353,8 +313,7 @@ input[aria-invalid] { border-color: var(--color-error); }
   }
 
   .settings-row.active,
-  .subtab.active,
-  .channel-item.active {
+  .subtab.active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -377,75 +336,15 @@ input[aria-invalid] { border-color: var(--color-error); }
   }
 }
 
-/* TV Guide: programmes found by the search (#321), and the record mark on a scheduled programme (#62) */
-.epg-hits { margin-bottom: var(--space-md); }
-.epg-hits-title { font-size: var(--text-sm); color: var(--color-text-muted); margin: 0 0 var(--space-xs); }
-.epg-hits ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-xs); max-height: 40vh; overflow: auto; }
-.epg-hit {
-  display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 44px;
-  padding: var(--space-sm) var(--space-md); text-align: left; cursor: pointer;
-  background: var(--color-bg-tertiary); color: var(--color-text-primary);
-  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
-}
-.epg-hit:hover { background: var(--color-accent-dim); }
-.epg-hit-where, .epg-hits-more { font-size: var(--text-xs); color: var(--color-text-muted); }
 /* D-85 (rule 14): a ring will record, a filled dot is recording now (with its halo). */
 .epg-rec-mark {
   display: inline-block; box-sizing: border-box; width: 0.6em; height: 0.6em; margin-right: var(--space-xs); border-radius: 50%;
   background: transparent; border: 2px solid var(--color-accent); vertical-align: baseline;
 }
 .epg-rec-mark.recording-now { background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-accent-dim); }
-.programme-menu-status { font-weight: 600; }
-
-/* #62: the recordings player's own status: Preparing…, or the reason it did not play, with Try again. */
-.recording-player-status {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-lg);
-}
-.recording-player-status[hidden] { display: none; }
-.recording-player-status .state-block {
-  background: var(--color-bg-secondary);
-  border-radius: var(--radius-md);
-  padding: var(--space-xl) var(--space-lg);
-}
-
-/* #514: this browser can play none of the recording's sound tracks */
-.recording-sound-note { margin: var(--space-sm) 0 0; color: var(--media-white); }
-.recording-sound-note[hidden] { display: none; }
-
-/* #335 (D-67): Go to live on a recording still recording: the player's last control, set apart, red, its own icon;
-   never shown by itself. After the jump, "Jumped to live" with Back for 8 s. */
-.recording-player-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-md);
-  margin-top: var(--space-sm);
-}
-.go-live-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-  margin-left: var(--space-lg);
-  min-height: 44px;
-  border-radius: 99px;
-  font-weight: 700;
-}
-.go-live-btn[hidden], .go-live-note[hidden] { display: none; }
-.go-live-note {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  color: var(--media-white);
-}
 
 /* =====================================================
-   Search (#57, D-66): the magnifier in the top bar of every page, and its window: the query on the left and the
-   results on the right on a wide window, one above the other on a narrow one.
+   The magnifier (#57, D-66) in the top bar of every page; its page is css/search.css.
    ===================================================== */
 .nav-search-btn {
   display: inline-flex;
@@ -465,86 +364,10 @@ input[aria-invalid] { border-color: var(--color-error); }
 .nav-search-btn:hover { background: var(--color-fill-secondary-hover); }
 .nav-search-btn .icon { width: 22px; height: 22px; }
 
-.ui-dialog.search-window { width: min(64rem, calc(100vw - 32px)); max-width: none; }
-.search-window .ui-dialog-body { padding-top: var(--space-sm); }
-.search-layout {
-  display: grid;
-  grid-template-columns: minmax(14rem, 18rem) minmax(0, 1fr);
-  gap: var(--space-lg);
-  align-items: start;
-  min-height: min(28rem, 60vh);
-}
-.search-side { display: flex; flex-direction: column; gap: var(--space-md); position: sticky; top: 0; }
-.search-recent-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
-.search-recent-list, .search-list { list-style: none; margin: 0; padding: 0; }
-.search-recent-item {
-  display: block;
-  width: 100%;
-  padding: var(--space-sm) var(--space-xs);
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  text-align: left;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.search-recent-item:hover { background: var(--color-bg-tertiary); }
-.search-results { display: flex; flex-direction: column; gap: var(--space-lg); min-width: 0; }
-.search-group-title {
-  margin: 0 0 var(--space-xs);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.search-hit {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-  padding: var(--space-sm) 0;
-  border-bottom: 1px solid var(--color-border);
-}
-.search-hit:last-child { border-bottom: 0; }
-.search-hit-logo {
-  flex: 0 0 auto;
-  width: 48px;
-  height: 32px;
-  object-fit: contain;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-tertiary);
-}
-.search-hit-text { flex: 1; min-width: 0; }
-.search-hit-title, .search-hit-meta { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search-hit-title { color: var(--color-text-primary); font-size: var(--text-md); font-weight: 500; }
-.search-hit-meta { color: var(--color-text-secondary); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-.search-hit-actions { display: flex; flex: 0 0 auto; gap: var(--space-xs); }
-.search-hit-note { color: var(--color-text-secondary); font-size: var(--text-sm); }
-.search-badge {
-  display: inline-block;
-  padding: 0 var(--space-xs);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  vertical-align: 0.1em;
-}
-.search-rec { display: inline-flex; align-items: center; gap: var(--space-xs); margin-right: var(--space-2xs); color: var(--color-accent-text); font-weight: 600; }
 .rec-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent); }
-.search-live { display: inline-flex; align-items: center; gap: var(--space-xs); margin-right: var(--space-2xs); color: var(--color-error-text); font-weight: 600; }
-.search-live.is-upcoming { color: var(--color-text-secondary); }
-.search-badge-new { color: var(--color-accent-text); background: var(--color-accent-dim); }
-.search-state { margin: var(--space-xl) auto; }
+@media (max-width: 480px) { .nav-search-btn { width: 44px; height: 44px; } }
 
-@media (max-width: 768px) {
-  .search-layout { grid-template-columns: minmax(0, 1fr); min-height: 0; }
-  .search-side { position: static; }
-  .search-hit { flex-wrap: wrap; }
-  .search-hit-actions { width: 100%; justify-content: flex-end; }
-  .search-hit-actions .btn { min-height: 44px; }
-}
-@media (max-width: 480px) {
-  .nav-search-btn { width: 44px; height: 44px; }
-  .ui-dialog.search-window { width: 100vw; }
-}
+/* Settings -> Providers -> All providers: each control takes half its row */
+#provider-options .setting-item > select,
+#provider-options .setting-item > input { flex: 0 0 50%; width: 50%; min-width: 0; }
+#status-notifications { margin-top: var(--space-lg); }

@@ -69,16 +69,26 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 
 ## Web patterns
 
-- Navigation, in this order: Live TV · TV Guide · Sport · Recordings · Settings, for everyone, in one glass pill between the pig
-  and the round Search button; below 768 px (the iPhone design) the same five are a tab bar at the foot. Settings is one menu:
+- Navigation, in this order: Sport · TV Guide · Recordings · Settings, for everyone, in one glass pill between the pig
+  and the round Search button; below 768 px (the iPhone design) the same four are a tab bar at the foot. Settings is one menu:
   Yours (Sport, TV Guide, Appearance, Account, About) and, for admins, Server (Status, Providers, Channels, Recording, Playback,
   Devices, Users), each row with one short state line; on a phone the menu is its own screen and a row opens its page.
-  There is no Home page (#276, option C): the app opens on Live TV, an old `#home` link lands there, and the favourites
-  are the first group of the channel list. With none, one hint above the groups says how to add one.
+  There is no Home and no Live TV page (D-94): the app opens on Sport, and old `#home` and `#live` links land there.
+- Search is a page (the iPad's): one field, pills with counts, one ranked list of 70 px rows, no buttons on them; a press plays or opens,
+  ⋯ or a right-click is the menu. On a phone (the iPhone's) the field and Done take the top bar's place and results are grouped by kind.
+- The player (Dec 2026 web design; the iPad's) fills the window over the page it was opened from, always dark. Top: Close (stops, back
+  to that page), Picture in picture (that page with the picture floating; "Keep playing" with a bar at the foot where the browser
+  can't float it), Volume, Full screen. Middle: ±10 seconds and pause. One card at the foot: what is on, 48 px round buttons with
+  their names under them, and the progress line with Live or Go to live. Lists open above their button; the button is rose while its
+  list is open, the row playing has a rose ring. A game shows its score there, and Live games and Quality (S17: quality first)
+  in place of Favourite and Channels. ↑ ↓ and Page Up/Down change channel. Phones: the same card, full width.
+- TV Guide (Dec 2026 web design): one band (the category list; Now, Tonight, Tomorrow and the next weekday in full), logo tiles
+  132 × 70, about 3 hours across, now 20 minutes in. A click on what is on now watches it, on a later programme opens its
+  window, on a logo lists that channel's programmes; ⋯ (pointing), a right-click, the menu key or a held finger opens the
+  window at any time, and Favourite on a logo. The wheel, a trackpad or a drag moves it. Below 768 px: one row per channel, on now and next.
 - Text: body, labels, form fields, buttons and list rows are 16 px; secondary text (captions, tags, counts, times) 14 or
   12 px, never under 12. Two recorded exceptions, denser but never under 12 px: the TV Guide grid (Mark, 10 Nov;
-  recorded 11 Nov 2026), and the Live TV channel list and admin tables at 14 px, the channel list's programme line
-  12 px, so names fit (Mark, 11 Nov 2026).
+  recorded 11 Nov 2026), and admin tables at 14 px so names fit (Mark, 11 Nov 2026).
 - Every viewing action is a real button or link with keyboard semantics (the 15 Oct review's F4); native browser buttons
   and dialogs keep focus.
 - A setting saves only its own key and says "Saved" or shows the server's error (#9 is the open defect).
@@ -100,20 +110,29 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 - One rose button (`btn-primary`) per screen or Settings tab, at rest (web and touch; Apple TV buttons are white until focused, D-85); a per-row action is always secondary, a translucent white fill with no outline; a dialog is its own screen.
 - Secondary buttons are a translucent white fill (`--color-fill-secondary`: 10% white on dark, 6% black on light), never
   outlined; the keyboard ring is drawn on `:focus-visible` only and hover never draws one (D-85).
-- No selected rows (D-85, rule 26): the channel playing in Live TV is marked by a rose play glyph, a favourite channel by
-  the follow tint and a star after its name; the TV Guide marks now with the rose "now" pill and shades the part of an
+- No selected rows (D-85, rule 26): the channel playing has a rose ring in the player's Channels, a favourite channel by
+  the follow tint and a star after its name; the TV Guide marks now with the time in a rose pill and shades the part of an
   on-now programme already gone. Selection is a tint on pills and chips only.
 - A failed action says what could not be done, in plain words, and adds the server's sentence only when the server worded
   it for people (a 4xx answer); anything else is a fixed sentence and the detail goes to the console (`UI.errorText`).
 - Every date or time goes through `UI.time` / `UI.clock` / `UI.date` / `UI.dateTime` / `UI.dateRange`, never seconds; a
   figure (count, size, time, number) carries `pig-amount`. The page title and the address follow the place
   ("Settings · Recording · PigTV", `#settings/recording`); Settings tabs and sub-tabs are in the address.
-- Recordings (#276, option B): Recorded first as picture cards (one rose Play, on the newest recording not yet watched;
-  "Open the TV Guide" when there are none), Coming up as a strip, then Recording rules and Recent problems side by side.
-  A card writes its reasons (Partial, a failure) instead of hiding them in a tooltip; Download
-  and Delete sit in a "⋯" menu (`UI.menu`). Deleting a recording, a recent problem or a rule, and cancelling a
-  schedule, happen at once with a 10-second Undo; only Stop on a recording in progress confirms. Dates use
-  `UI.dateTime` / `UI.dateRange` ("Sat 7 Nov, 3:50 – 5:30 am").
+- Recordings (Dec 2026 web design; the iPad's): Recorded, Scheduled and Recurring behind three buttons. Recorded is Continue watching
+  (one sideways row) over the Library: one card a game or programme, one for a game's parts or a series' episodes, three across, two
+  below 1024 px, one on a phone. One that failed or was missed is an amber card in its place, its reason in its pop-up. No buttons on
+  a card: a press plays it or opens its pop-up; the rest is in "⋯" (shown on hover, focus and touch; right click opens it too).
+- The picture card (`components/GameCard.js`): the two sides' colours, kept dark enough for white text, in both themes. The pop-up
+  (`components/PopUp.js`): a coloured heading and rows, in the middle, at the right for a list, a sheet on a phone; the page
+  behind has a 6 px blur and a 15 % scrim. Every dialog fades and grows (Reduce Motion: a fade). One rose button at the foot, red
+  words for cancel or stop, no Cancel or Done: Escape or a click outside leaves it (× shows for the keyboard only).
+- Recording a game: Quality (quality first, its channel under it), Extra time (`components/ExtraTime.js`) and Record game. Every game
+  of a team is its switch in Settings › Sport.
+- The recordings player has the live player's card (`recordings/Controls.js`): a line that is dragged, with a preview picture; Auto-skip
+  (kept in this browser) and Audio & subtitles; Skip break (amber) and Go to live (red) in their own place on the line. A game shows
+  both sides with "v", never a score.
+- Deleting, cancelling and stopping a rule happen at once with a 10-second Undo, on every page. What asks first: stopping a recording
+  in progress (`PopUp.askStop`), and deleting a card put together by its title. Dates use `UI.dateTime`, `UI.dayHeading`, `UI.dayTime`.
 
 ## Brand
 
@@ -334,10 +353,10 @@ Proposed availability markers reuse existing visual vocabulary but need explicit
 - Recording uses the rose recording mark (ring = will record, dot = recorded or recording, half = partly watched) **with a recording label/icon**. Color alone cannot distinguish
   recording from an unavailable feed. Do not probe/tune channels just to populate these markers.
 
-On iPhone/iPad: touch-and-hold opens the card's menu; web (#326): a 44 × 44 "⋯" button in the card's corner ("More
-options for …", after the card in keyboard order), shown with a mouse only while the card is hovered or focused and
-always on touch; right-click opens the same menu. On a wide window a sport's page is iPad's: the banner, then the
-shown league's own page embedded under it; under 768 px the iPhone layout.
+On iPhone/iPad: touch-and-hold opens the card's menu; web: a "⋯" button in the card's corner ("More for …", after the
+card in keyboard order), shown with a mouse only while the card is hovered or focused and always on touch; right-click
+opens the same menu. The web has one Sport page, the iPad's home (no sport pages, Mark, 22 Dec): Catch up, Live now and
+Coming up side by side above 1024 px, one under the other below it, and on a phone Live now, Coming up, Catch up.
 Apple TV: remote select/long press, native focus, readable team names and distinct focused card styling. Screen readers
 must receive the same spoiler-safe fields as sighted users. Real graphics should use cached source team/league or driver/
 constructor assets with name/initial fallback; validate availability, attribution and permitted use before shipping.

@@ -73,7 +73,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `scheduleHistory` | 0156 | `recordings/scheduled?include=recent` adds missed/failed of the last 7 days | Asks `include=recent` |
 | `providerReminders` | 0168 | `GET /api/providers/reminders` (C-K) | Daily reminder popup |
 | `providers` | 0174 | Resolve carries `provider` (C-J) | Shown in Stream info |
-| `warming` | R12 (0198) | `POST /api/playback/warm`; `warmingEnabled` beside `features` says whether the admin switched it on | Warms the likely next channel when both are true |
+| `warming` | R12 (0198) | `POST /api/playback/warm`; `warmingEnabled` beside `features` says whether it is on: always false since D-92 | Warms the likely next channel when both are true |
 | `recordingPositions` | 0207 | `GET/PUT /api/recordings/:id/position`; recording rows carry `position_sec`, `watched` | Per-login resume |
 | `recordingWatchedFlag` | 1046 | `PUT /api/recordings/:id/position` with `{ watched: bool }` alone (no `position_sec`) sets only this login's flag, keeping its stored position (0 when none), and answers the row, whichever boolean (shipped Apple 1.6.1 sends `{ watched: false }` alone and relies on it) | Watched / Unwatched (1.5.0); from Apple 1.6.2 Unwatched sends `{ position_sec: 0, watched: false }`, so Resume starts again from the beginning |
 | `recordingMoveStableId` | 1083 | `POST /api/recordings/scheduled/:id/move` takes an optional `stableId` (resolved to the channel's current position inside the move; 409 when it is no longer listed), refuses an airing already over (409), and a move onto where the schedule already is writes nothing (200, the row) | Apple 1.6.2: Record on another channel or quality moves the schedule only when listed; without it the Record pop-up says "Already set to record on X" as before |
@@ -175,7 +175,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   ≥4 s under the level it drops 2 s. Levels persist across redeploys; no-PCR feeds keep the default silence rule.
   Since 0298, concurrent ingests of one provider/channel share their learned level and count overlapping reading
   time once. The Apple hold stays 30 s; no ffmpeg flags change.
-- **0307 setting** `ingestReconnectRenewal` (web Settings → Playback; on by default since 0924, D-81, off before) opts a relay viewer into
+- **0307 setting** `ingestReconnectRenewal` (always on since D-92, with no switch; on by default since 0924, D-81) opts a relay viewer into
   renewing its ffmpeg timeline after a successful shared-ingest reconnect. It requires both relay and shared ingest to be
   enabled. The same provider and playback URL are retained; the new timeline follows `EXT-X-DISCONTINUITY` (and a fresh
   `EXT-X-MAP` for fMP4). The relay settles for 6 live seconds, forces a renewal attempt after 8 s and caps the full wait
@@ -570,6 +570,11 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   unchanged (a failed or missed one is deleted with its failed recordings, 0207: Needs attention's Delete). The Apple
   app from 1.18.0 sends every Cancel / Skip / Stop here (also after its Undo, and replayed later). It is its own route
   so that an older or rolled-back server answers 404 and changes nothing (the app then says the server needs updating).
+  Optional body (additive, no flag; an older server ignores it): `{ "notStarted": true, "expect": { sourceId,
+  channelItemId, stableId?, programStart } }`. With `notStarted` a schedule that is `recording` answers **409** `code:
+  "started"`; with `expect` one that has since moved to another channel or airing (its id stays) answers **409** `code:
+  "moved"`; both carry `status`, the schedule's own, and nothing changes. Channels are compared by stable id when both
+  have one, else by item id. A malformed body is 400. Send both for a Cancel held behind an Undo, neither for Stop.
 - **Checked choice (1.18.0, additive, flag `recordingChooseChecked`).** `POST /api/recordings/scheduled/:id/choose/checked`
   `{ "beatenBy": [ids] }` (required, 400 without) is "Record this one instead" over exactly the winners the viewer was
   asked about: if the current winners differ, nothing is chosen and it answers **409**
@@ -884,18 +889,17 @@ so it cannot tune. The catalog final's retention/removal is unchanged. Only the 
 never a current raw final or an endDate envelope. Actual airing eligibility is recomputed from start/end at request time:
 C-I's per-minute `live` bit is not authoritative at a boundary. These airing bounds do not establish LIVE sport play.
 
-#### Web Sport section (#323, Web 3): the Apple apps' pages on C-R, C-P, C-Q, C-S, C-T and C-V
+#### Web Sport section: one page, on C-R and C-AC
 
-- The web Sport section reads the same endpoints as the Apple apps: `sports/front` (C-R) for the front page and each
-  sport's page, `sports/pages/league/:l` (C-T, C-Q), `sports/pages/f1` (C-P), `sports/pages/cricket` (C-S) and
-  `sports/pages/events` (C-V), and `sports/pages/preferences` for Hide scores and Score delay. It no longer reads C-O
-  (the web app always runs against its own server, so it needs no fallback). No new endpoint or response shape.
+- The web's Sport is one page: `sports/front` (C-R) for its live and coming games, `/api/recordings` for Catch up,
+  `sports/upcoming` (C-AC) for Upcoming, and `sports/pages/preferences` for Hide scores. It has no sport pages, so it no
+  longer reads `sports/pages/f1`, `nfl`, `cricket`, `events` or `league/:l`; the Apple apps do.
 - Hidden scores: hidden is the OR of the preference's `spoilerFree` and the answer's; an unknown or failed read counts
   as hidden. With scores hidden no score, result, standing, position or result word is put in the page or its
   accessibility tree; a refresh redraws the cached answer hidden as soon as its preference read says hidden, fails or is
   unknown, and shows scores only from a refresh whose own answers both arrived.
-- Recording from Sport uses the record menu (game, team and listing rules through the existing routes); nothing new on
-  the server.
+- Recording from Sport uses the record window (one game, or its rule while it waits for a listing); team rules are made in
+  Settings › Sport. Nothing new on the server.
 
 #### Apple 60 mobile adaptation (local checks pass; device acceptance pending)
 
@@ -1890,7 +1894,7 @@ anything a sync writes.
   otherwise, changing nothing. `order` is the account's order (shown and hidden); `hidden` the ones it hides; categories
   the admin does not offer and repeats are dropped. A category the lists do not name (away for now, or back since the
   client read the list) keeps its stored choice and place (1026, 1027). Answers the `?all=1` list. The web reads `?all=1`
-  for its group names (it does not hide categories yet).
+  and its Guide filters All and the category list itself from `hidden`, as the Apple app does (Favourites ignore hiding).
 - The Guide's All, on request: `library/guide` and `library/channels` with `hidden=omit` and no `category` (and, for
   `/channels`, no `search`) leave out the rows in the account's hidden categories; a channel also listed in a shown
   category keeps that row; `total` and cursors follow. Without `hidden=omit` both answer every row as before (1026):

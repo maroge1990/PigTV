@@ -37,7 +37,7 @@ for (const file of files) {
     const reReq2 = /API\.request\(\s*(['"`])([A-Z]+)\1\s*,\s*(['"`])((?:(?!\3)[^\\\n]|\\.)*)\3/g;
     while ((m = reReq2.exec(text))) add(m[2], m[4], file, lineOf(m.index), 'API.request');
     // authFetch / fetch with a literal /api URL; method from a nearby { method: 'X' }
-    const reF = /(?:authFetch|fetch|withStreamToken)\(\s*(['"`])(\/api(?:(?!\1)[^\\\n]|\\.)*)\1([^;]{0,200})/g;
+    const reF = /(?:authFetch|fetch|withStreamToken)\(\s*(['"`])(\/api(?:(?!\1)[^\\\n]|\\.)*)\1(?=([^;]{0,200}))/g; // looked at, not used up: the next request may start in it
     while ((m = reF.exec(text))) {
         const mm = /method:\s*['"]([A-Z]+)['"]/.exec(m[3]);
         const kind = /withStreamToken/.test(m[0]) ? 'media-url' : 'fetch';

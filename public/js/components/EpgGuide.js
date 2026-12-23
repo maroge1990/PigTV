@@ -1,9 +1,12 @@
 /**
- * EPG Guide Component
- * Cable TV-style program guide grid
+ * The TV Guide: channels down, time across (Mark's web design, 22 Dec 2026; /docs/DESIGN.md). Under 768 px it is the
+ * iPhone's: one row per channel with what is on now and next.
+ * A click on a programme on now watches it, on a later one opens its window, on a logo lists that channel's programmes.
+ * ⋯, a right-click, the menu key or a held finger opens a programme's window whatever its time, and a channel's menu on a logo.
  *
  * Its other parts are in components/guide/, each added to EpgGuide and loaded after this file by index.html:
- *   Search         programmes found by the search field
+ *   Band           the category list and the day buttons above the grid
+ *   ChannelDay     one channel's programmes, and its menu (Favourite)
  *   Recording      record marks, and which booking belongs to which programme
  *   ProgrammeMenu  a programme's own window: what it is, Watch now, Record and Cancel
  */
@@ -11,11 +14,8 @@
 class EpgGuide {
     constructor() {
         this.container = document.getElementById('epg-grid');
-        this.dateDisplay = document.getElementById('guide-date');
-        this.prevBtn = document.getElementById('guide-prev');
-        this.nextBtn = document.getElementById('guide-next');
-        this.groupSelect = document.getElementById('epg-group-select');
-        this.searchInput = document.getElementById('epg-search');
+        this.categoryButton = document.getElementById('guide-category');
+        this.dayButtons = document.getElementById('guide-days');
 
         // 0121 (W2.1): the guide reads /api/library/guide - visible channels, in
         // number order, each with its programmes across the loaded window.
@@ -27,15 +27,14 @@ class EpgGuide {
         this.byChannel = new Map();  // "sourceId:id" -> programmes
         this.byTvgId = new Map();    // tvgId -> programmes
         this.byName = new Map();     // lower-case channel name -> programmes
-        this.currentDate = new Date();
-        this.timeOffset = 0; // Hours offset from now
-        this.pixelsPerMinute = 6.67; // Width scaling (30min = 200px)
+        this.jump = null;            // the start (ms) of the day button chosen; null is Now
+        this.pixelsPerMinute = 6.67; // set from the window's width by each render (layout)
         this.favorites = new Set(); // Set<"sourceId:identity"> (see favKey)
         this.selectedGroup = 'Favorites'; // Default to Favorites
 
         // Virtual scrolling properties
         this.filteredChannels = [];
-        this.rowHeight = 60; // Height of each channel row in pixels
+        this.rowHeight = 78; // each channel's row with the space under it, in pixels (layout)
         this.bufferRows = 5; // Extra rows to render above/below viewport
         this.startTime = null;
         this.endTime = null;
@@ -44,7 +43,7 @@ class EpgGuide {
         this.scrollContainer = null;
         this.visibleRows = new Map(); // Map<index, rowElement>
         this.schedules = [];         // recordings scheduled or running (GET /api/recordings/scheduled)
-        this._scrollHandler = null;
+        this.cancelled = new Set();  // those whose cancel waits for its Undo: not listed meanwhile
         this._lastVisibleStart = -1;
         this._lastVisibleEnd = -1;
 
@@ -62,107 +61,181 @@ class EpgGuide {
     }
 
     init() {
-        this.prevBtn.addEventListener('click', () => this.navigate(-2));
-        this.nextBtn.addEventListener('click', () => this.navigate(2));
-
-        // Group filter change
-        this.groupSelect?.addEventListener('change', () => {
-            this.selectedGroup = this.groupSelect.value;
-            this.render();
-        });
+        this.initBand();
 
         // A hidden tab stops the now-line's timer; coming back moves the line at once
         document.addEventListener?.('visibilitychange', () => this.syncNowIndicatorTimer());
+        window.addEventListener?.('resize', UI.debounce(() => this.onResize(), 150));
 
-        // Search input
-        if (this.searchInput) {
-            // #276 (C2): the guide's channels are in memory, so a keystroke filters at once.
-            this.searchInput.addEventListener('input', () => { this.render(); this.searchProgrammesSoon(); });
+        const grid = this.container;
+        if (!grid?.addEventListener) return;
+        grid.addEventListener('click', (e) => this.onGridClick(e));
+        grid.addEventListener('contextmenu', (e) => {
+            if (this.openMenuFor(e.target)) e.preventDefault();
+        });
+        this.initHold(grid);
+        this.initDrag(grid);
+    }
+
+    /** A new width: the grid is drawn again for it, at the time and the channels it was showing. */
+    onResize() {
+        if (!this.loaded || window.app?.currentPage !== 'guide') return;
+        const was = this._layout, is = this.layout();
+        if (was && was.list === is.list && was.rowHeight === is.rowHeight && was.pixelsPerMinute === is.pixelsPerMinute) return;
+        if (this.dropDay()) { this.goTo(null); return; }
+        this.render({ keepScroll: true });
+    }
+
+    isList() {
+        return !!window.matchMedia?.(EpgGuide.PHONE)?.matches;
+    }
+
+    /** The phone's list has no days: one chosen before the phone was turned upright is let go. True when there was one. */
+    dropDay() {
+        if (!this.jump || !this.isList()) return false;
+        this.jump = null;
+        return true;
+    }
+
+    /**
+     * What fits this window: `list` under 768 px (the iPhone upright), else the grid: 3 hours across, 2 in a window under
+     * 480 px high (a phone on its side), never so narrow that a half hour is unreadable.
+     */
+    layout() {
+        if (this.isList()) return { list: true, rowHeight: 96, column: 0, pixelsPerMinute: this.pixelsPerMinute };
+        const low = !!window.matchMedia?.('(max-height: 480px)')?.matches;
+        const column = low ? 88 : 140; // the logo tile and the space after it
+        const width = (this.container?.clientWidth || 1400) - column;
+        return { list: false, rowHeight: low ? 52 : 78, column, pixelsPerMinute: Math.max(4, Math.round(width / (low ? 120 : 186) * 100) / 100) };
+    }
+
+    /** What a click or a key on `target` is about: a programme, a channel's logo, or nothing. */
+    targetOf(target) {
+        const row = target?.closest?.('.epg-channel-row');
+        if (!row) return null;
+        const cell = target.closest('.epg-program');
+        if (cell) return { row, cell };
+        return target.closest('.epg-channel-info') ? { row, tile: true } : null;
+    }
+
+    onGridClick(e) {
+        if (this._ignoreClick) { this._ignoreClick = false; return; } // the end of a drag or a hold
+        const at = this.targetOf(e.target);
+        if (!at) return;
+        const { row, cell } = at;
+        if (e.target.closest('.epg-more')) { this.openMenuFor(e.target); return; }
+        if (!cell) { this.showChannelDay(this.rowChannel(row)); return; }
+        const d = cell.dataset, now = Date.now();
+        // A channel with no listings can still be watched.
+        if (!d.start || (Date.parse(d.start) <= now && Date.parse(d.stop) > now)) {
+            return this.playChannel(row.dataset.channelName, row.dataset.channelId, row.dataset.sourceId);
         }
-        // #321 (5): a programme found by its title opens the programme menu.
-        this.container?.addEventListener?.('click', (e) => {
-            const hit = e.target?.closest?.('[data-hit]');
-            if (!hit) return;
-            const found = (this._hits || {}).list?.[Number(hit.dataset.hit)];
-            if (found) this.showProgramDetails(this.programmeData(found.channel, found.programme));
-        });
-
-        this.initResizer();
+        return this.showProgramDetails(d);
     }
 
-    /**
-     * Initialize sidebar resizer
-     */
-    initResizer() {
-        // #276 (C9): Pointer Events with capture, so a finger or pen drags it too and the drag cannot stick: the handle
-        // keeps every move, and the release, cancel or lost capture ends it.
-        let handle = null, startX = 0, startWidth = 0;
+    /** ⋯, a right-click, the menu key or a hold: the programme's window, or the channel's menu. False when neither is there. */
+    openMenuFor(target) {
+        const at = this.targetOf(target);
+        if (!at) return false;
+        if (at.cell?.dataset.start) this.showProgramDetails(at.cell.dataset);
+        else this.showChannelMenu(this.rowChannel(at.row), at.row.querySelector('.epg-channel-info'));
+        return true;
+    }
 
+    rowChannel(row) {
+        return this.findRow(row.dataset.sourceId, row.dataset.channelId) || this.filteredChannels[Number(row.dataset.index)];
+    }
+
+    /** A finger held still for half a second is the right-click (Safari on a phone sends none of its own). */
+    initHold(grid) {
+        let timer = null, from = null;
+        const stop = () => { clearTimeout(timer); timer = null; };
+        grid.addEventListener('pointerdown', (e) => {
+            stop();
+            this._ignoreClick = false;
+            if (e.pointerType !== 'touch') return;
+            from = { x: e.clientX, y: e.clientY };
+            timer = setTimeout(() => { timer = null; this._ignoreClick = this.openMenuFor(e.target); }, 500);
+        });
+        grid.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 10) stop(); });
+        for (const type of ['pointerup', 'pointercancel', 'contextmenu']) grid.addEventListener(type, stop);
+    }
+
+    /** The mouse drags the grid through time and channels, as a finger does by itself. Under 6 px it is a click. */
+    initDrag(grid) {
+        let from = null;
         const end = () => {
-            if (!handle) return;
-            handle.classList.remove('active');
-            handle = null;
-            document.body.style.cursor = '';
+            if (from?.on) {
+                this._ignoreClick = true;
+                setTimeout(() => { this._ignoreClick = false; }, 0); // the click, if one comes, comes first
+                grid.classList.remove('is-dragging');
+            }
+            from = null;
         };
-
-        document.addEventListener('pointerdown', (e) => {
-            if (!e.target.classList || !e.target.classList.contains('resize-handle')) return;
-            if (e.button !== undefined && e.button > 0) return;
-            const sidebar = document.querySelector('.epg-channel-info');
-            if (!sidebar) return;
-            handle = e.target;
-            startX = e.clientX;
-            startWidth = sidebar.getBoundingClientRect().width;
-            handle.classList.add('active');
-            document.body.style.cursor = 'col-resize';
-            try { handle.setPointerCapture(e.pointerId); } catch (err) { /* no capture: the move below still works over the handle */ }
-            e.preventDefault(); // Prevent text selection
-            const move = (m) => {
-                if (!handle) return;
-                const width = Math.max(150, Math.min(500, startWidth + (m.clientX - startX))); // Min 150px, Max 500px
-                document.documentElement.style.setProperty('--epg-sidebar-width', `${width}px`);
-                this.updateNowIndicator(); // Update line position
-            };
-            const done = () => {
-                handle?.removeEventListener('pointermove', move);
-                handle?.removeEventListener('pointerup', done);
-                handle?.removeEventListener('pointercancel', done);
-                handle?.removeEventListener('lostpointercapture', done);
-                end();
-            };
-            handle.addEventListener('pointermove', move);
-            handle.addEventListener('pointerup', done);
-            handle.addEventListener('pointercancel', done);
-            handle.addEventListener('lostpointercapture', done);
+        grid.addEventListener('pointerdown', (e) => {
+            const pane = this.scrollContainer;
+            if (e.pointerType !== 'mouse' || e.button !== 0 || !pane || !e.target.closest?.('.epg-scroll-container')) return;
+            // a press on the scroll bar is the browser's
+            const box = pane.getBoundingClientRect();
+            if (e.clientX - box.left >= pane.clientWidth || e.clientY - box.top >= pane.clientHeight) return;
+            from = { x: e.clientX, y: e.clientY, left: pane.scrollLeft, top: pane.scrollTop, id: e.pointerId, on: false };
         });
+        grid.addEventListener('pointermove', (e) => {
+            const pane = this.scrollContainer;
+            if (!from || !pane) return;
+            if (!(e.buttons & 1)) { end(); return; } // let go outside the window
+            const x = e.clientX - from.x, y = e.clientY - from.y;
+            if (!from.on) {
+                if (Math.hypot(x, y) < 6) return;
+                from.on = true;
+                try { grid.setPointerCapture(from.id); } catch { /* it still drags while over the grid */ }
+                grid.classList.add('is-dragging');
+            }
+            pane.scrollLeft = from.left - x;
+            pane.scrollTop = from.top - y;
+        });
+        for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) grid.addEventListener(type, end);
     }
 
-    /**
-     * Navigate time
-     */
-    async navigate(hours) {
-        this.timeOffset += hours;
+    /** A day button: `start` in ms, or null for Now. */
+    async goTo(jump) {
+        let failed = false;
+        this.jump = jump;
+        this.drawBand();
         // The guide is fetched for the window it shows: moving it fetches again.
         const { start } = this.renderWindow();
         // W1 (0238): every move is the newest intent, also one back to the window already
         // loaded: a load still running for the window just left must not publish over it.
         if (this._guideLoad && this._guideLoad.start !== start) this.supersedeGuideLoad();
         if (!this.window || this.window.start !== start) {
+            this.container?.setAttribute?.('aria-busy', 'true');
             try {
                 // A newer move (or a refresh for another window) superseded this one:
                 // the newer request draws, this one must not.
                 if (!(await this.fetchEpgData())) return;
             } catch (err) {
                 console.error('Error loading EPG:', err);
+                if (this.jump === jump) { // back to the day on screen, which is not always the one pressed before
+                    failed = true;
+                    this.jump = this._drawnJump ?? null;
+                    this.drawBand();
+                    UI.toast('That day could not be loaded. Try again.', { kind: 'error' });
+                }
+                return;
+            } finally {
+                if (failed || this.jump === jump) this.container?.removeAttribute?.('aria-busy');
             }
         }
-        this.render();
+        this.container?.removeAttribute?.('aria-busy'); // of a day left before it came
+        this.render({ keepRows: true });
     }
 
-    /** The 24 h the grid shows: from the top of the hour, moved by timeOffset. */
+    /** The 24 h the grid shows: from the chosen day's button, or from the hour that was on 20 minutes ago (Now). */
     renderWindow() {
-        const start = new Date();
-        start.setHours(start.getHours() + this.timeOffset);
+        // Midnight or the evening came while the page was open: a day that has begun is Now.
+        this.dropDay();
+        if (this.jump && this.jump <= Date.now()) this.jump = null;
+        const start = new Date(this.jump || Date.now() - EpgGuide.BEFORE_NOW_MS);
         start.setMinutes(0, 0, 0);
         return { start: start.getTime(), end: start.getTime() + 24 * 60 * 60 * 1000 };
     }
@@ -170,7 +243,7 @@ class EpgGuide {
     /**
      * Keep the loaded guide current while somebody is looking at it (review F7). Every five
      * minutes, only when the browser tab is visible and the page on screen shows guide data
-     * (Guide, or Live TV's now/next): ask /api/library/guide/version first, and download the
+     * (Guide, or the player's now/next): ask /api/library/guide/version first, and download the
      * guide again only when that changed or the hour (the window) moved. Elsewhere nothing
      * runs; coming back to the tab catches up at once if a check is due, and opening the page always asks.
      */
@@ -240,7 +313,7 @@ class EpgGuide {
             const published = await this.refreshIfChanged({ force: true });
             await this.loadSchedules();
             if (published || this.loaded) this.render();
-            else this.drawWhenLoaded(); // overtaken by a newer load, which may be Live TV's: that one never draws
+            else this.drawWhenLoaded(); // overtaken by a newer load, which may be the player's: that one never draws
 
             // The channel list's "now" line can use the loaded window from here on
             if (window.app?.channelList) {
@@ -272,7 +345,7 @@ class EpgGuide {
     }
 
     /**
-     * The data without the grid (Live TV's now/next): loaded once, then kept current by the
+     * The data without the grid (the player's now/next): loaded once, then kept current by the
      * background refresh while a page that shows it is on screen.
      */
     async ensureLoaded() {
@@ -288,7 +361,10 @@ class EpgGuide {
             start: new Date(p.startTime).toISOString(),
             stop: new Date(p.endTime).toISOString(),
             startMs: p.startTime,
-            stopMs: p.endTime
+            stopMs: p.endTime,
+            // where the guide says them: the player's card
+            ...(p.episode ? { episode: p.episode } : {}),
+            ...(p.subtitle ? { subtitle: p.subtitle } : {})
         };
     }
 
@@ -303,6 +379,7 @@ class EpgGuide {
             tvgId: row.tvgId || null,
             tvgLogo: row.logo || null,
             groupTitle: categoryNames.get(`${row.sourceId}:${row.category}`) || row.category || 'Uncategorized',
+            category: `${row.sourceId}:${row.category}`,
             programmes: (row.programmes || []).map(p => this.toProgramme(p))
         };
     }
@@ -457,25 +534,12 @@ class EpgGuide {
         };
     }
 
-    /**
-     * Update filtered channels based on search or group
-     */
+    /** The channels of the chosen category. Favourites are every favourite; the others leave out the categories this account hides (C-AB). */
     updateFilteredChannels() {
-        const searchTerm = this.searchInput ? this.searchInput.value.toLowerCase().trim() : '';
-
-        // SEARCH MODE: Filter all channels by name (or an exact channel number)
-        if (searchTerm) {
-            this.filteredChannels = this.allMatchedChannels.filter(ch =>
-                String(ch.name || '').toLowerCase().includes(searchTerm) ||
-                (ch.number !== null && ch.number !== undefined && String(ch.number) === searchTerm));
-            return;
-        }
-
-        // GROUP MODE (Default)
         if (this.selectedGroup === 'Favorites') {
             // One row per channel, even when it is listed in more than one category.
             const seen = new Set();
-            this.filteredChannels = this.allMatchedChannels.filter(ch => {
+            this.filteredChannels = this.rows.filter(ch => {
                 const key = this.favKey(ch);
                 if (!this.favorites.has(key) || seen.has(key)) return false;
                 seen.add(key);
@@ -483,149 +547,111 @@ class EpgGuide {
             });
             return;
         }
-
-        if (!this.selectedGroup || this.selectedGroup === 'All') {
-            this.filteredChannels = [...this.allMatchedChannels];
-        } else {
-            this.filteredChannels = this.allMatchedChannels.filter(ch =>
-                (ch.groupTitle || 'Uncategorized') === this.selectedGroup);
-        }
+        const hidden = new Set(this.categories.filter(c => c.hidden).map(c => `${c.sourceId}:${c.id}`));
+        this.filteredChannels = this.rows.filter(ch => !hidden.has(ch.category)
+            && (!this.selectedGroup || (ch.groupTitle || 'Uncategorized') === this.selectedGroup));
     }
 
     /**
-     * Render the EPG grid. `keepScroll`: new data under somebody who is looking at it, so the grid stays where they
-     * scrolled to (sideways only while it starts at the same hour).
+     * Draw the grid. `keepScroll`: new data (or a new window size) under somebody who is looking at it, so it stays at the
+     * channels and the time they scrolled to. `keepRows`: at the channels only, for another day or on coming back.
      */
-    render({ keepScroll = false } = {}) {
-        const at = keepScroll && this.scrollContainer
-            ? { top: this.scrollContainer.scrollTop, left: this.scrollContainer.scrollLeft, start: this.startTime?.getTime(), group: this.selectedGroup } : null;
-        const allChannels = this.rows || [];
+    render({ keepScroll = false, keepRows = keepScroll } = {}) {
+        const pane = keepRows ? this.scrollContainer : null, old = this._layout;
+        this.syncClip();
+        const at = pane && old ? {
+            row: this._rowsTop / old.rowHeight, group: this._drawnGroup, following: this.followsNow(),
+            time: !keepScroll || old.list || !this.startTime ? null : this.startTime.getTime() + pane.scrollLeft / old.pixelsPerMinute * 60000
+        } : null;
         // W2 (0239): the markup is rebuilt; keyboard focus goes back to the same channel or
         // programme (by identity, not by node), or the nearest row if that one has gone.
         const focus = this.focusIdentity();
+        this.scrollContainer = this.epgContainer = this.epgSpacer = null;
+        this.visibleRows.clear();
 
-        if (allChannels.length === 0) {
+        this.settleGroup();
+        this.drawBand();
+        if (!this.rows.length) {
             UI.setState(this.container, 'empty', { title: 'No channels to show',
                 detail: 'Choose what to show under Settings → Channels → Manage content, or add a provider in Settings.' });
             return;
         }
-
-        // Groups in the provider's category order; any the category list lacks
-        // follow in the order they first appear.
-        const categoryOrder = new Map();
-        this.categories.forEach((c, i) => { if (!categoryOrder.has(c.name)) categoryOrder.set(c.name, i); });
-        const groups = [...new Set(allChannels.map(ch => ch.groupTitle || 'Uncategorized'))]
-            .map((name, i) => ({ name, i, order: categoryOrder.has(name) ? categoryOrder.get(name) : Infinity }))
-            .sort((a, b) => (a.order - b.order) || (a.i - b.i))
-            .map(g => g.name);
-
-        // Add Favorites at the top if there are any
-        const hasFavorites = this.favorites.size > 0;
-
-        // Only rebuild dropdown if groups have changed (performance optimization)
-        const groupsKey = groups.join('|') + (hasFavorites ? '|FAV' : '');
-        if (this.groupSelect && this._lastGroupsKey !== groupsKey) {
-            this._lastGroupsKey = groupsKey;
-            const currentValue = this.selectedGroup;
-            let optionsHtml = '';
-
-            if (hasFavorites) {
-                optionsHtml += `<option value="Favorites" ${currentValue === 'Favorites' ? 'selected' : ''}>Favourites</option>`;
-            }
-
-            optionsHtml += `<option value="" ${currentValue === '' ? 'selected' : ''}>All groups</option>`;
-            optionsHtml += groups.map(g => `<option value="${UI.escape(g)}" ${g === currentValue ? 'selected' : ''}>${UI.escape(g)}</option>`).join('');
-
-            this.groupSelect.innerHTML = optionsHtml;
-        } else if (this.groupSelect) {
-            // Just update the selected value without rebuilding
-            this.groupSelect.value = this.selectedGroup;
-        }
-
-        // Handle case where we defaulted to Favorites but user has none
-        if (this.selectedGroup === 'Favorites' && !hasFavorites) {
-            this.selectedGroup = ''; // Fallback to 'All groups'
-            if (this.groupSelect) this.groupSelect.value = '';
-        }
-
-        // Store all channels for filtering
-        this.allMatchedChannels = allChannels;
         this.updateFilteredChannels();
+        if (!this.filteredChannels.length) {
+            UI.setState(this.container, 'empty', { title: 'No channels to show', detail: 'Every category is switched off.' },
+                { label: 'Edit categories', run: () => this.editCategories() });
+            return;
+        }
 
-        // Calculate time range and store for batch rendering
+        this._drawnGroup = this.selectedGroup;
+        const layout = this._layout = this.layout();
+        this.rowHeight = layout.rowHeight;
+        this.pixelsPerMinute = layout.pixelsPerMinute;
         const win = this.renderWindow();
+        this._drawnJump = this.jump;
         this.startTime = new Date(win.start);
         this.endTime = new Date(win.end); // Show 24 hours of programming
-
-        // Update date display
-        this.updateDateDisplay(this.startTime);
-
-        // Generate time slots
-        const timeSlots = this.generateTimeSlots(this.startTime, this.endTime);
-
-        // Calculate total height for virtual scrolling
-        const totalHeight = this.filteredChannels.length * this.rowHeight;
-
-        // Build HTML structure - header is INSIDE scroll container for natural sync
-        if (!(this.searchInput && this.searchInput.value.trim())) this._hits = null;
+        this.container.classList?.toggle('is-list', layout.list);
+        const width = layout.column + (win.end - win.start) / 60000 * layout.pixelsPerMinute;
+        // The time header is INSIDE the scroll container, so it moves with the grid
         this.container.innerHTML = `
-      ${this.programmeHitsHtml()}
-      <div class="epg-container" style="position: relative;">
-        <div class="epg-scroll-container" style="overflow: auto; max-height: calc(100vh - 200px);">
-          <div class="epg-time-header">
-            <div class="epg-header-corner"></div>
-            <div class="epg-time-slots">
-              ${timeSlots.map(slot => `
-                <div class="epg-time-slot pig-amount" style="width: ${30 * this.pixelsPerMinute}px;">
-                  ${UI.time(slot)}
-                </div>
-              `).join('')}
-            </div>
-          </div>
-          <div class="epg-spacer" style="height: ${totalHeight}px; position: relative;">
-            <div class="epg-channel-rows" style="position: absolute; top: 0; left: 0; right: 0;"></div>
+      <div class="epg-scroll-container">
+        <div class="epg-canvas"${layout.list ? '' : ` style="width: ${Math.round(width)}px;"`}>
+          ${layout.list ? '' : `<div class="epg-time-header"><div class="epg-times"><div class="epg-slots">${this.timesHtml(win)}</div></div></div>`}
+          <div class="epg-spacer" style="height: ${this.filteredChannels.length * this.rowHeight}px;">
+            <div class="epg-channel-rows"></div>
+            ${layout.list ? '' : '<div class="epg-now-layer" aria-hidden="true"></div>'}
           </div>
         </div>
-      </div>
-    `;
+      </div>`;
 
-        // Get references for virtual scrolling
         this.scrollContainer = this.container.querySelector('.epg-scroll-container');
         this.epgSpacer = this.container.querySelector('.epg-spacer');
         this.epgContainer = this.container.querySelector('.epg-channel-rows');
 
-        if (at && at.group === this.selectedGroup) {
-            this.scrollContainer.scrollTop = at.top;
-            if (at.start === win.start) this.scrollContainer.scrollLeft = at.left;
+        const sameRows = at && at.group === this.selectedGroup;
+        if (sameRows) this.scrollContainer.scrollTop = Math.round(at.row * this.rowHeight);
+        if (!layout.list) {
+            if (at && at.time !== null && !at.following) this.scrollContainer.scrollLeft = Math.max(0, Math.round((at.time - win.start) / 60000 * this.pixelsPerMinute));
+            else this.scrollToNow();
         }
 
-        // Clear visible rows cache
-        this.visibleRows.clear();
         this._lastVisibleStart = -1;
         this._lastVisibleEnd = -1;
-
-        // Remove old scroll handler if exists
-        if (this._scrollHandler) {
-            this.scrollContainer?.removeEventListener('scroll', this._scrollHandler);
-        }
-
-        // Get reference to time slots container for horizontal scroll sync
-        this.timeSlotsContainer = this.container.querySelector('.epg-time-slots');
-
-        // Set up scroll handler for virtual scrolling (debounced for performance)
-        this._scrollHandler = UI.debounce(() => this.updateVisibleRows(), 16); // ~60fps
-        this.scrollContainer.addEventListener('scroll', this._scrollHandler);
+        // The tiles and the times stay put while the programmes slide under them: --x and --y say where to cut them off
+        // (the page's own background shows between the tiles, so nothing can cover them).
+        const drawRows = UI.debounce(() => this.updateVisibleRows(), 16); // ~60fps
+        this.scrollContainer.addEventListener('scroll', () => { this.syncClip(); drawRows(); }, { passive: true });
 
         // Initial render of visible rows
+        this.syncClip();
         this.updateVisibleRows();
         this.restoreFocus(focus);
-
-        // Sync header corner width with actual sidebar width (handles CSS overrides)
-        this.syncHeaderCornerWidth();
 
         // Add now indicator; the minute timer that moves it runs only while the Guide is shown
         this.updateNowIndicator();
         this.syncNowIndicatorTimer();
+    }
+
+    syncClip() {
+        const pane = this.scrollContainer;
+        if (!pane) return;
+        if (pane.clientHeight !== 0) this._rowsTop = pane.scrollTop; // the pane forgets it while another page is shown
+        if (!pane.style?.setProperty) return;
+        pane.style.setProperty('--x', `${pane.scrollLeft}px`);
+        pane.style.setProperty('--y', `${pane.scrollTop}px`);
+    }
+
+    /** Now is drawn 20 minutes in from the left. A day's button starts at its hour. */
+    scrollToNow() {
+        const left = this.jump ? 0 : Math.round((Date.now() - EpgGuide.BEFORE_NOW_MS - this.startTime.getTime()) / 60000 * this.pixelsPerMinute);
+        this.scrollContainer.scrollLeft = left;
+        this._nowLeft = this.scrollContainer.scrollLeft;
+    }
+
+    /** Whether the grid is where scrollToNow left it: nobody has moved it through time since. */
+    followsNow() {
+        return !this.jump && !!this.scrollContainer && Math.abs(this.scrollContainer.scrollLeft - (this._nowLeft ?? -99)) < 2;
     }
 
     /** The Guide is now the page shown (true) or no longer is (false). */
@@ -658,7 +684,7 @@ class EpgGuide {
         const prog = el.closest('.epg-program');
         return {
             sourceId: row.dataset.sourceId, channelId: row.dataset.channelId, index: Number(row.dataset.index) || 0,
-            part: prog ? 'programme' : el.closest('.favorite-btn') ? 'favourite' : 'channel',
+            part: prog ? 'programme' : 'channel',
             start: prog ? prog.dataset.start || null : null, title: prog ? prog.dataset.title || null : null
         };
     }
@@ -676,7 +702,6 @@ class EpgGuide {
         const row = this.visibleRows.get(index);
         if (!row) return;
         let target = null;
-        if (same && id.part === 'favourite') target = row.querySelector('.favorite-btn');
         if (same && id.part === 'programme' && id.start) {
             const at = Date.parse(id.start);
             const progs = [...row.querySelectorAll('.epg-program[data-start]')];
@@ -685,21 +710,8 @@ class EpgGuide {
                 || progs.find(p => p.dataset.title === id.title && Math.abs(Date.parse(p.dataset.start) - at) < 3 * 3600000)
                 || progs.find(p => Date.parse(p.dataset.start) <= at && at < Date.parse(p.dataset.stop)) || null;
         }
-        target = target || row.querySelector('.epg-channel-name');
+        target = target || row.querySelector('.epg-channel-info');
         if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
-    }
-
-    /**
-     * Sync header corner width with actual sidebar width
-     * This handles cases where CSS variables are overridden on mobile
-     */
-    syncHeaderCornerWidth() {
-        const sidebar = this.container.querySelector('.epg-channel-info');
-        const headerCorner = this.container.querySelector('.epg-header-corner');
-        if (sidebar && headerCorner) {
-            const actualWidth = sidebar.offsetWidth;
-            headerCorner.style.width = `${actualWidth}px`;
-        }
     }
 
     /**
@@ -755,92 +767,35 @@ class EpgGuide {
      */
     createChannelRow(index) {
         const channel = this.filteredChannels[index];
-        const isFavorite = this.favorites.has(this.favKey(channel));
-
-        const channelProgrammes = (channel.programmes || [])
-            .filter(p => p.startMs < this.endTime.getTime() && p.stopMs > this.startTime.getTime());
-
         const row = document.createElement('div');
-        row.className = 'epg-channel-row';
+        row.className = `epg-channel-row${this.favorites.has(this.favKey(channel)) ? ' is-favourite' : ''}`;
         row.dataset.channelId = channel.id;
         row.dataset.sourceId = channel.sourceId;
         row.dataset.favKey = this.favKey(channel);
         row.dataset.channelName = channel.name || '';
         row.dataset.index = index;
         // Position absolutely for virtual scrolling
-        row.style.position = 'absolute';
         row.style.top = `${index * this.rowHeight}px`;
-        row.style.left = '0';
-        row.style.right = '0';
-        row.style.height = `${this.rowHeight}px`;
 
-        row.innerHTML = `
-          <div class="epg-channel-info">
-            <button class="favorite-btn ${isFavorite ? 'active' : ''}" title="${isFavorite ? 'Remove from favourites' : 'Add to favourites'}"
-                    aria-label="Favourite ${UI.escape(channel.name)}" aria-pressed="${isFavorite}">
-              ${isFavorite ? Icons.favorite : Icons.favoriteOutline}
-            </button>
-            <img class="epg-channel-logo" src="${UI.escape(this.logoUrl(channel.tvgLogo))}"
-                 alt="" onerror="this.onerror=null;this.src='/img/placeholder.png'">
-            <span class="epg-channel-name" role="button" tabindex="0" data-key-activate
-                  aria-label="Play ${UI.escape(channel.name)}">${UI.escape(channel.name)}</span>
-            <div class="resize-handle"></div>
-          </div>
-          <div class="epg-programs">
-            ${this.renderProgrammes(channelProgrammes, this.startTime, this.endTime, channel)}
-          </div>
-        `;
-
-        this.attachRowListeners(row);
+        const name = UI.escape(channel.name), logo = channel.tvgLogo;
+        // A channel with no logo, or whose logo does not load, shows its name on the tile
+        const tile = `
+          <div class="epg-channel-info${logo ? '' : ' no-logo'}" role="button" tabindex="0" data-key-activate aria-haspopup="dialog" title="${name}"
+               aria-label="${name}: programmes">
+            ${logo ? `<img class="epg-channel-logo" src="${UI.escape(this.logoUrl(logo))}" alt="" draggable="false" onerror="this.parentNode.classList.add('no-logo');this.remove()">` : ''}
+            <span class="epg-channel-name">${name}</span>
+          </div>`;
+        const programmes = (channel.programmes || [])
+            .filter(p => p.startMs < this.endTime.getTime() && p.stopMs > this.startTime.getTime());
+        row.innerHTML = tile + (this._layout?.list ? this.nowNextHtml(channel, programmes)
+            : `<div class="epg-programs">${this.renderProgrammes(programmes, this.startTime, this.endTime, channel)}</div>`);
         return row;
     }
 
-    /**
-     * Attach event listeners to an EPG row
-     */
-    attachRowListeners(row) {
-        // Program click handlers
-        row.querySelectorAll('.epg-program').forEach(prog => {
-            prog.addEventListener('click', () => this.showProgramDetails(prog.dataset));
-        });
-
-        const info = row.querySelector('.epg-channel-info');
-        if (info) {
-            const channelId = row.dataset.channelId;
-            const sourceId = row.dataset.sourceId;
-            const channelName = row.dataset.channelName;
-
-            // The whole channel cell tunes the channel, not just the text.
-            // Anything with its own click behaviour (favourite star, the
-            // column resize handle) is excluded via closest().
-            info.addEventListener('click', (e) => {
-                if (e.target.closest('.favorite-btn') || e.target.closest('.resize-handle')) return;
-                e.stopPropagation();
-                this.playChannel(channelName, channelId, sourceId);
-            });
-
-            // Favorite click
-            const favBtn = info.querySelector('.favorite-btn');
-            if (favBtn) {
-                favBtn.addEventListener('click', async (e) => {
-                    e.stopPropagation();
-                    const sourceId = parseInt(row.dataset.sourceId);
-                    const channelId = row.dataset.channelId;
-                    await this.toggleFavorite(sourceId, channelId);
-                });
-            }
-        }
-    }
-
-    /** Every star for this channel in the grid, whichever listing it is. */
+    /** The star and tint of this channel's rows, whichever listing each is. */
     setFavoriteButtons(key, isFavorite) {
         const safe = String(key).replace(/"/g, '\\"');
-        this.container.querySelectorAll(`.epg-channel-row[data-fav-key="${safe}"] .favorite-btn`).forEach(btn => {
-            btn.classList.toggle('active', isFavorite);
-            btn.innerHTML = isFavorite ? Icons.favorite : Icons.favoriteOutline;
-            btn.title = isFavorite ? 'Remove from favourites' : 'Add to favourites';
-            btn.setAttribute('aria-pressed', String(isFavorite));
-        });
+        this.container.querySelectorAll(`.epg-channel-row[data-fav-key="${safe}"]`).forEach(row => row.classList.toggle('is-favourite', isFavorite));
     }
 
     findRow(sourceId, channelId) {
@@ -849,12 +804,12 @@ class EpgGuide {
 
     /**
      * Toggle favorite (bare id; stored and matched on the channel's identity). Codex r6: through the shared favourites,
-     * the one write path with Live TV and the player heart.
+     * the one write path with the player's Favourite.
      */
     async toggleFavorite(sourceId, channelId) {
         const store = this.favStore();
         if (!store) return false;
-        const channel = this.findRow(sourceId, channelId) || window.app?.channelList?.findLibraryChannel?.(sourceId, channelId) || { sourceId, id: channelId };
+        const channel = this.findRow(sourceId, channelId) || window.app?.channelList?.findChannel?.(sourceId, channelId) || { sourceId, id: channelId };
         let ok = true;
         try {
             await store.toggle(channel);
@@ -863,7 +818,7 @@ class EpgGuide {
             ok = false;
         }
         // Re-render if viewing Favorites group (so new favorites appear immediately)
-        if (this.selectedGroup === 'Favorites') this.render();
+        if (this.selectedGroup === 'Favorites') this.render({ keepScroll: true });
         return ok;
     }
 
@@ -887,73 +842,91 @@ class EpgGuide {
         if (this.container) this.setFavoriteButtons(e.key, e.on);
     }
 
-    /**
-     * Generate time slots
-     */
-    generateTimeSlots(start, end) {
-        const slots = [];
-        const current = new Date(start);
-
-        while (current < end) {
-            slots.push(new Date(current));
-            current.setMinutes(current.getMinutes() + 30);
+    /** The half hours along the top. */
+    timesHtml({ start, end }) {
+        let html = '';
+        for (let t = start; t < end; t += 30 * 60000) {
+            html += `<span class="epg-time-slot pig-amount" data-time="${t}" style="left: ${Math.round((t - start) / 60000 * this.pixelsPerMinute)}px;">${UI.clock(t)}</span>`;
         }
+        return html;
+    }
 
-        return slots;
+    /** What names a programme's channel for its window and its record mark; nothing for a channel that cannot be played. */
+    channelAttrs(channel) {
+        if (!(channel && channel.sourceId && channel.id)) return '';
+        return `data-source-id="${UI.escape(channel.sourceId)}" data-channel-id="${UI.escape(channel.id)}" data-stable-id="${UI.escape(channel.stableId || '')}" data-guide-id="${UI.escape(channel.tvgId || '')}" data-channel-name="${UI.escape(channel.name || '')}" data-channel-logo="${UI.escape(channel.tvgLogo || '')}"`;
+    }
+
+    /** The programme as a cell carries it: a grid cell and the phone's row are the same to clicks, marks and focus. */
+    cellAttrs(prog, channel, schedule, now) {
+        const attrs = this.channelAttrs(channel);
+        return `role="button" tabindex="0" data-key-activate
+             aria-label="${UI.escape(EpgGuide.cellLabel(prog.title, prog.startMs, prog.stopMs, schedule, now))}"
+             data-title="${UI.escape(prog.title || '')}"
+             data-description="${UI.escape(prog.description || '')}"
+             data-start="${prog.start}"
+             data-stop="${prog.stop}"
+             data-recordable="${!!attrs && prog.stopMs > now}"
+             ${attrs}`;
+    }
+
+    /** What a cell is and what a click on it does. */
+    static cellLabel(title, startMs, stopMs, schedule, now = Date.now()) {
+        const mark = schedule ? `, ${EpgGuide.recordingText(schedule).toLowerCase()}` : '';
+        return `${title || 'Unknown'}, ${UI.clock(startMs)}${mark}: ${startMs <= now && stopMs > now ? 'watch' : 'details'}`;
+    }
+
+    scheduleOf(prog, channel) {
+        return channel && channel.sourceId && channel.id
+            ? this.scheduleFor(channel.sourceId, channel.id, prog.startMs, channel.stableId, prog.title, channel.tvgId) : null;
     }
 
     /**
      * Render programmes for a channel
      */
     renderProgrammes(programmes, startTime, endTime, channel) {
-        // Recordable channels must actually map to a playable stream (source + bare id)
-        const canRecord = !!(channel && channel.sourceId && channel.id);
-        const channelAttrs = canRecord
-            ? `data-source-id="${UI.escape(channel.sourceId)}" data-channel-id="${UI.escape(channel.id)}" data-stable-id="${UI.escape(channel.stableId || '')}" data-guide-id="${UI.escape(channel.tvgId || '')}" data-channel-name="${UI.escape(channel.name || '')}" data-channel-logo="${UI.escape(channel.tvgLogo || '')}"`
-            : '';
-
         if (programmes.length === 0) {
             const width = (endTime - startTime) / 60000 * this.pixelsPerMinute;
-            return `<div class="epg-program" style="width: ${width}px;"><span class="epg-program-title">No data</span></div>`;
+            return `<div class="epg-program is-empty" role="button" tabindex="0" data-key-activate aria-label="${UI.escape(channel?.name || 'Channel')}, no guide: watch" style="width: ${width}px; --w: ${width}px;"><div class="epg-program-text"><span class="epg-program-title">No guide</span></div></div>`;
         }
 
         const now = Date.now();
         let html = '';
         let currentPos = startTime.getTime();
 
-        for (const prog of programmes) {
-            const progStart = Math.max(prog.startMs, startTime.getTime());
-            const progEnd = Math.min(prog.stopMs, endTime.getTime());
+        // Where two overlap the first is cut short, so neither is hidden; both begun before the grid's edge, the first has
+        // nothing left to show before the second, and goes after it.
+        const order = programmes.filter(p => p.stopMs > p.startMs);
+        for (let i = 0; i + 1 < order.length; i++) {
+            if (order[i].startMs < order[i + 1].startMs && order[i + 1].startMs < currentPos && order[i + 1].stopMs > currentPos) order.splice(i, 2, order[i + 1], order[i]);
+        }
+        for (const [i, prog] of order.entries()) {
+            const progStart = Math.max(prog.startMs, currentPos);
+            const next = order.slice(i + 1).find(p => p.startMs > progStart);
+            const progEnd = Math.min(prog.stopMs, endTime.getTime(), next ? next.startMs : Infinity);
+            if (progEnd <= progStart) continue;
 
             // Fill gap if needed
             if (progStart > currentPos) {
                 const gapWidth = (progStart - currentPos) / 60000 * this.pixelsPerMinute;
-                html += `<div class="epg-program" style="width: ${gapWidth}px;"></div>`;
+                html += `<div class="epg-gap" style="width: ${gapWidth}px;"></div>`;
             }
 
             const width = (progEnd - progStart) / 60000 * this.pixelsPerMinute;
             const isCurrent = prog.startMs <= now && prog.stopMs > now;
             // D-85 (Q5 C): the part of the programme on now that has gone is shaded darker, up to now within this cell
             const elapsed = isCurrent ? EpgGuide.elapsedPercent(now, progStart, progEnd) : null;
-            const isRecordable = canRecord && prog.stopMs > now; // can't record something already over
-            const schedule = canRecord ? this.scheduleFor(channel.sourceId, channel.id, prog.startMs, channel.stableId, prog.title, channel.tvgId) : null;
+            const schedule = this.scheduleOf(prog, channel);
 
             html += `
-        <div class="epg-program ${isCurrent ? 'current' : ''}"
-             role="button" tabindex="0" data-key-activate
-             aria-label="${UI.escape(prog.title || 'Unknown')}, ${UI.time(prog.startMs)}${schedule ? `, ${EpgGuide.recordingText(schedule).toLowerCase()}` : ''}: details"
-             style="width: ${width}px;${elapsed !== null ? ` --elapsed: ${elapsed}%;` : ''}"
-             data-title="${UI.escape(prog.title || '')}"
-             data-description="${UI.escape(prog.description || '')}"
-             data-start="${prog.start}"
-             data-stop="${prog.stop}"
-             data-vis-start="${progStart}" data-vis-end="${progEnd}"
-             data-recordable="${isRecordable}"
-             ${channelAttrs}>
-          <div class="epg-program-title">${EpgGuide.recordingMarkHtml(schedule)}${UI.escape(prog.title || 'Unknown')}</div>
-          <div class="epg-program-time pig-amount">
-            ${UI.time(prog.startMs)}
+        <div class="epg-program ${isCurrent ? 'current' : ''}" ${this.cellAttrs(prog, channel, schedule, now)}
+             style="width: ${width}px; --w: ${width}px;${elapsed !== null ? ` --elapsed: ${elapsed}%;` : ''}"
+             data-vis-start="${progStart}" data-vis-end="${progEnd}">
+          <div class="epg-program-text">
+            <div class="epg-program-title">${EpgGuide.recordingMarkHtml(schedule)}${UI.escape(prog.title || 'Unknown')}</div>
+            <div class="epg-program-time pig-amount">${UI.clock(prog.startMs)}</div>
           </div>
+          <span class="epg-more" aria-hidden="true">⋯</span>
         </div>
       `;
 
@@ -963,21 +936,23 @@ class EpgGuide {
         return html;
     }
 
-    /**
-     * Update date display
-     */
-    updateDateDisplay(date) {
-        const today = new Date();
-        const tomorrow = new Date(today);
-        tomorrow.setDate(tomorrow.getDate() + 1);
-
-        if (date.toDateString() === today.toDateString()) {
-            this.dateDisplay.textContent = 'Today';
-        } else if (date.toDateString() === tomorrow.toDateString()) {
-            this.dateDisplay.textContent = 'Tomorrow';
-        } else {
-            this.dateDisplay.textContent = UI.date(date);
+    /** The phone's row: the channel, what is on now with how far it is, and the next programme with its time. */
+    nowNextHtml(channel, programmes, now = Date.now()) {
+        const on = programmes.find(p => p.startMs <= now && p.stopMs > now);
+        const next = programmes.find(p => p.startMs > now);
+        const name = `<div class="epg-list-channel">${UI.escape(channel.name)}</div>`;
+        const later = next ? `<div class="epg-list-next"><span class="pig-amount">${UI.clock(next.startMs)}</span> ${UI.escape(next.title || 'Unknown')}</div>` : '';
+        if (!on) {
+            return `<div class="epg-program epg-list-now is-empty" role="button" tabindex="0" data-key-activate aria-label="${UI.escape(channel.name)}: watch">${name}<div class="epg-program-title">No guide</div>${later}</div>`;
         }
+        const schedule = this.scheduleOf(on, channel);
+        return `<div class="epg-program epg-list-now current" ${this.cellAttrs(on, channel, schedule, now)}
+             style="--elapsed: ${EpgGuide.elapsedPercent(now, on.startMs, on.stopMs)}%;">
+          ${name}
+          <div class="epg-program-title">${EpgGuide.recordingMarkHtml(schedule)}${UI.escape(on.title || 'Unknown')}</div>
+          <div class="epg-list-progress"></div>
+          ${later}
+        </div>`;
     }
 
     /** How much of a cell's visible span (visStart..visEnd, ms) has gone by `now`, in percent to one decimal. */
@@ -996,7 +971,11 @@ class EpgGuide {
             const d = cell.dataset || {};
             const start = Date.parse(d.start), stop = Date.parse(d.stop);
             const on = start <= now && stop > now;
-            cell.classList.toggle('current', on);
+            if (cell.classList.contains('current') !== on) {
+                cell.classList.toggle('current', on);
+                const row = d.sourceId && d.channelId ? this.scheduleFor(d.sourceId, d.channelId, start, d.stableId, d.title, d.guideId) : null;
+                cell.setAttribute('aria-label', EpgGuide.cellLabel(d.title, start, stop, row, now));
+            }
             if (on) {
                 const vs = Number(d.visStart) || start, ve = Number(d.visEnd) || stop;
                 cell.style.setProperty('--elapsed', `${EpgGuide.elapsedPercent(now, vs, ve)}%`);
@@ -1006,32 +985,48 @@ class EpgGuide {
         }
     }
 
+    /** The minute clock: the cells on now, the rose line and time, and the grid itself while nobody has moved it. */
     updateNowIndicator() {
-        const now = new Date(Date.now());
-        this.syncCurrentCells(now.getTime());
-        // Place indicator inside the spacer so it scrolls with content
-        const spacer = this.container.querySelector('.epg-spacer');
-        if (!spacer) return;
+        const now = Date.now();
+        if (this._layout?.list) { this.refreshListRows(now); return; }
+        this.syncCurrentCells(now);
+        const layer = this.container.querySelector('.epg-now-layer'), times = this.container.querySelector('.epg-times');
+        if (!layer || !times || !this.startTime) return;
+        if (this.followsNow()) this.scrollToNow();
+        layer.querySelector('.epg-now-line')?.remove();
+        times.querySelector('.epg-now-pill')?.remove();
 
-        // Remove existing indicator
-        const existing = spacer.querySelector('.epg-now-line');
-        if (existing) existing.remove();
+        const minutes = (now - this.startTime.getTime()) / 60000;
+        const shown = minutes >= 0 && minutes <= 1440; // within the 24 h drawn
+        // a half hour's label under the pill would show from behind it
+        for (const slot of times.querySelectorAll('.epg-time-slot')) {
+            const away = (Number(slot.dataset.time) - now) / 60000 * this.pixelsPerMinute;
+            slot.classList.toggle('is-under-now', shown && away > -105 && away < 48);
+        }
+        if (!shown) return;
+        const left = `${Math.round(minutes * this.pixelsPerMinute)}px`;
+        const line = document.createElement('div'), pill = document.createElement('div');
+        line.className = 'epg-now-line';
+        pill.className = 'epg-now-pill pig-amount';
+        pill.textContent = UI.clock(now);
+        line.style.left = pill.style.left = left;
+        layer.appendChild(line);
+        times.appendChild(pill);
+    }
 
-        // Calculate position relative to EPG start time
-        const minutesFromStart = (now - this.startTime) / 60000;
-        if (minutesFromStart < 0 || minutesFromStart > 1440) return; // Not in visible 24h range
-
-        // Get sidebar width to offset the indicator
-        const sidebar = this.container.querySelector('.epg-channel-info');
-        const sidebarWidth = sidebar ? sidebar.offsetWidth : 150;
-
-        // Position is sidebar + time offset
-        const leftPos = sidebarWidth + (minutesFromStart * this.pixelsPerMinute);
-
-        const indicator = document.createElement('div');
-        indicator.className = 'epg-now-line';
-        indicator.style.left = `${leftPos}px`;
-        spacer.appendChild(indicator);
+    /** The phone's rows on the minute clock: the progress moves, and a row whose programme has ended is drawn again. */
+    refreshListRows(now) {
+        const focus = this.focusIdentity();
+        let redrawn = false;
+        for (const [index, row] of this.visibleRows) {
+            const cell = row.querySelector('.epg-program'), start = Date.parse(cell?.dataset.start), stop = Date.parse(cell?.dataset.stop);
+            if (start <= now && stop > now) { cell.style.setProperty('--elapsed', `${EpgGuide.elapsedPercent(now, start, stop)}%`); continue; }
+            const fresh = this.createChannelRow(index);
+            row.replaceWith(fresh);
+            this.visibleRows.set(index, fresh);
+            redrawn = true;
+        }
+        if (redrawn) this.restoreFocus(focus);
     }
 
     /**
@@ -1042,16 +1037,8 @@ class EpgGuide {
 
         const cl = window.app.channelList;
 
-        // Navigate to the Live TV page FIRST so the player element is in
-        // the DOM when selectChannel tries to play.
-        // #276 (C2): wait for the page itself (navigateTo hands back what show() is doing, which loads the channels
-        // when they are not loaded yet), not for a fixed 100 ms.
-        await window.app.navigateTo('live');
-
-        // Ensure channels are loaded (they may not be if the user hasn't visited Live TV yet this session).
-        if (cl.channels.length === 0) {
-            await cl.loadChannels();
-        }
+        // The player first, so its element is there; it may be closed again while the channels load (openPlayer)
+        try { if (!(await window.app.openPlayer())) return; } catch (err) { UI.toast('The channels could not be loaded. Try again.', { kind: 'error' }); return; }
 
         // The guide and the channel list share the library's ids.
         let channel = cl.findChannel(sourceId, channelId);
@@ -1063,13 +1050,15 @@ class EpgGuide {
         if (channel) {
             await cl.selectChannel({ channelId: channel.id, sourceId: channel.sourceId });
         } else {
-            console.warn('[EpgGuide] Could not find channel:', channelName, channelId);
+            UI.toast('That channel isn’t in your channel list.', { kind: 'error' });
+            window.app.leavePlayer();
         }
     }
 }
 
 // Export
 EpgGuide.REFRESH_MS = 5 * 60 * 1000;
-EpgGuide.SEARCH_PAUSE_MS = 200;
+EpgGuide.BEFORE_NOW_MS = 20 * 60 * 1000; // how much of what has gone shows before now
+EpgGuide.PHONE = '(max-width: 767px)';
 
 window.EpgGuide = EpgGuide;

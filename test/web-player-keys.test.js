@@ -17,7 +17,7 @@ function harness({ page = 'live', documentExtra = {} } = {}) {
     const player = Object.create(context.window.VideoPlayer.prototype);
     const calls = [];
     player.video = { paused: true, muted: false, volume: 0.5, play() { calls.push('play'); }, pause() { calls.push('pause'); } };
-    player.settings = { arrowKeysChangeChannel: true };
+    player.settings = {};
     player.toggleFullscreen = () => calls.push('fullscreen');
     player.channelUp = () => calls.push('channelUp');
     player.channelDown = () => calls.push('channelDown');
@@ -58,3 +58,10 @@ test('a text field still keeps its own keys on Live TV', () => {
     assert.deepEqual(calls, []);
 });
 
+
+test('Page Up and Down change no channel under a question', () => {
+    const { player, calls } = harness();
+    player._prompt = {};
+    for (const k of ['PageUp', 'PageDown', 'ChannelUp', 'ChannelDown']) player.handleKeyboard(key(k));
+    assert.deepEqual(calls, []);
+});

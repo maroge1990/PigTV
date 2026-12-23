@@ -64,8 +64,7 @@ class GuideCategorySettings {
         if (!root) return;
         this.page.menu?.set('guide', SettingsMenu.guide(this.rows));
         if (!this.rows.length) { UI.setState(root, 'empty', { title: 'No categories yet', detail: 'They arrive with the first provider.' }); return; }
-        root.innerHTML = `<h3 class="settings-heading">Categories</h3>
-            <p class="setting-hint">For the TV Guide in the app. The Guide in the browser does not follow them yet.</p><ul class="guide-category-list">${this.rows.map(r => `
+        root.innerHTML = `<h3 class="settings-heading">Categories</h3><ul class="guide-category-list">${this.rows.map(r => `
             <li class="guide-category${r.hidden ? ' is-off' : ''}" data-category="${e(GuideCategorySettings.key(r))}">
                 <button type="button" class="guide-category-handle" aria-label="Move ${e(r.name)}"><span aria-hidden="true">≡</span></button>
                 <span class="guide-category-name">${e(r.name)}</span>

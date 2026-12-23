@@ -5,15 +5,15 @@ const { loadUi } = require('./helpers/webUi');
 const { createDocument } = require('./helpers/fakeDom');
 const { webSource } = require('./helpers/webSource');
 
-// #320 (5): the player remembers the last channel per signed-in user in this browser, Live TV opens on it with a
-// one-click Resume (never auto-play), the tab says what is playing, and Media Session carries the channel and programme.
+// #320 (5): the player remembers the last channel per signed-in user in this browser, a page reloaded (or a tab closed and restored) while a channel played offers it once
+// with a one-click Resume over whichever page opens (never auto-play), the tab says what is playing, and Media Session carries the channel and programme.
 // The real VideoPlayer and ChannelList scripts over a fake DOM.
 const read = (f) => webSource(f);
 
 const SEVEN = { id: '7', sourceId: 's1', name: 'Seven News', tvgLogo: 'https://logos.example/seven.png' };
 const NINE = { id: '9', sourceId: 's1', name: 'Nine', tvgLogo: '' };
 
-function harness({ user = { id: 5, username: 'mark' }, storage = new Map(), blocked = false, mediaSession = true } = {}) {
+function harness({ user = { id: 5, username: 'mark' }, storage = new Map(), session = new Map(), blocked = false, mediaSession = true } = {}) {
     const document = createDocument();
     document.title = 'Live TV · PigTV';
     const overlay = document.createElement('div');
@@ -27,11 +27,16 @@ function harness({ user = { id: 5, username: 'mark' }, storage = new Map(), bloc
         findChannel: (sourceId, id) => [SEVEN, NINE].find(c => c.id === String(id) && c.sourceId === sourceId),
         selectChannel: (dataset, opts) => { selected.push([dataset, opts]); }
     };
-    const handlers = {};
+    const handlers = {}, navigations = [], toasts = [];
     const navigator = mediaSession ? { mediaSession: { metadata: null, setActionHandler: (a, fn) => { handlers[a] = fn; } } } : {};
     const context = vm.createContext({
         document, navigator, console: { ...console, log() {}, warn() {}, error() {} },
         MediaMetadata: class { constructor(init) { Object.assign(this, init); } },
+        sessionStorage: {
+            getItem: (k) => { if (blocked) throw new Error('blocked'); return session.has(k) ? session.get(k) : null; },
+            setItem: (k, v) => { if (blocked) throw new Error('blocked'); session.set(k, String(v)); },
+            removeItem: (k) => session.delete(k)
+        },
         localStorage: {
             getItem: (k) => { if (blocked) throw new Error('blocked'); return storage.has(k) ? storage.get(k) : null; },
             setItem: (k, v) => { if (blocked) throw new Error('blocked'); storage.set(k, String(v)); },
@@ -40,7 +45,9 @@ function harness({ user = { id: 5, username: 'mark' }, storage = new Map(), bloc
     });
     context.window = context;
     context.app = { currentUser: user, currentPage: 'live', channelList, pages: {}, titleFor: (page) => `${page === 'live' ? 'Live TV' : page} · PigTV` };
+    Object.assign(context.app, { openPlayer: async () => { navigations.push('live'); return true; }, leavePlayer: () => navigations.push('left') });
     loadUi(context);
+    vm.runInContext('UI', context).toast = (text, opts) => toasts.push([text, opts]);
     vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
     const player = Object.create(vm.runInContext('VideoPlayer', context).prototype);
     Object.assign(player, {
@@ -51,7 +58,7 @@ function harness({ user = { id: 5, username: 'mark' }, storage = new Map(), bloc
         reportPlayEnd() {}, clearStartWatch() {}, stopTranscodeSession() {}, stopConflictWatch() {},
         channelUp: () => played.push('up'), channelDown: () => played.push('down')
     });
-    return { context, document, player, storage, selected, played, handlers, overlay, content, navigator };
+    return { context, document, player, storage, session, navigations, toasts, selected, played, handlers, overlay, content, navigator };
 }
 
 test('the last channel is kept per signed-in user, in this browser', () => {
@@ -68,45 +75,49 @@ test('blocked storage: nothing is remembered and nothing throws', () => {
     const { player } = harness({ blocked: true });
     assert.doesNotThrow(() => player.rememberChannel(SEVEN));
     assert.equal(player.recallChannel(), null);
-    assert.doesNotThrow(() => player.offerResume());
+    assert.doesNotThrow(() => { player.rememberForReload(SEVEN); player.offerAfterReload(); });
 });
 
-test('Live TV opens on the last channel, selected but not playing, with a Resume button', () => {
-    const { player, storage, selected, played, content } = harness();
-    storage.set('pigtv_last_channel:5', JSON.stringify({ sourceId: 's1', id: '7' }));
-    player.offerResume();
-    assert.deepEqual(played, [], 'nothing plays unasked');
-    assert.equal(selected.length, 1);
-    assert.equal(selected[0][0].channelId, '7');
-    assert.deepEqual({ ...selected[0][1] }, { play: false });
-    const button = content.querySelector('.player-resume-btn');
-    assert.ok(button, 'Resume is in the player area');
-    assert.equal(button.textContent, 'Resume');
-    assert.match(content.textContent, /Seven News/);
-    button.click();
-    assert.equal(selected.length, 2);
-    assert.equal(selected[1][0].channelId, '7');
-    assert.equal(selected[1][1], undefined, 'the click plays it (selectChannel with its default)');
-    assert.equal(player._resumeChannel, null);
+test('a reload with a channel playing: the next start offers it once, over whichever page opens, and plays nothing unasked', async () => {
+    const session = new Map();
+    harness({ session }).player.rememberForReload(SEVEN);
+    const h = harness({ session });
+    h.player.offerAfterReload();
+    assert.deepEqual([h.played, h.selected, h.navigations], [[], [], []], 'nothing plays unasked');
+    const [text, { action }] = h.toasts[0];
+    assert.equal(text, 'Last watched: Seven News');
+    assert.equal(action.label, 'Resume');
+    await action.run();
+    assert.deepEqual(h.navigations, ['live']);
+    assert.deepEqual({ ...h.selected[0][0] }, { sourceId: 's1', channelId: '7' });
+    h.player.offerAfterReload();
+    assert.equal(h.toasts.length, 1, 'once');
 });
 
-test('no saved channel, or one that is gone from the line-up: the usual prompt, no Resume', () => {
-    const h = harness();
-    h.player.offerResume();
-    h.player.renderIdleOverlay();
-    assert.equal(h.content.querySelector('.player-resume-btn'), null);
-    assert.match(h.content.textContent, /Select a channel/);
-    h.storage.set('pigtv_last_channel:5', JSON.stringify({ sourceId: 's1', id: 'gone' }));
-    h.player.offerResume();
-    assert.deepEqual(h.selected, []);
+test('no offer to another account, over a channel already playing, or with nothing left behind', () => {
+    const session = new Map();
+    harness({ session }).player.rememberForReload(SEVEN);
+    const other = harness({ session, user: { id: 6 } });
+    other.player.offerAfterReload();
+    assert.equal(other.toasts.length, 0);
+    harness({ session }).player.rememberForReload(SEVEN);
+    const busy = harness({ session });
+    busy.player._playing = true;
+    busy.player.offerAfterReload();
+    assert.equal(busy.toasts.length, 0);
+    const none = harness();
+    none.player.offerAfterReload();
+    assert.equal(none.toasts.length, 0);
 });
 
-test('nothing is offered over a channel that is already playing', () => {
-    const { player, storage, selected } = harness();
-    storage.set('pigtv_last_channel:5', JSON.stringify({ sourceId: 's1', id: '7' }));
-    player._playing = true;
-    player.offerResume();
-    assert.deepEqual(selected, []);
+test('Resume on a channel gone from the line-up says so and leaves the player', async () => {
+    const session = new Map();
+    harness({ session }).player.rememberForReload({ ...SEVEN, id: 'gone' });
+    const h = harness({ session });
+    h.player.offerAfterReload();
+    await h.toasts[0][1].action.run();
+    assert.match(h.toasts[1][0], /isn’t in your channel list any more/);
+    assert.deepEqual(h.navigations, ['live', 'left']);
 });
 
 test('the tab says what is playing on Live TV, and goes back to the page name when it stops or another page shows', () => {
@@ -151,53 +162,6 @@ test('a browser without Media Session is left alone', () => {
     assert.doesNotThrow(() => { player.initMediaSessionHandlers(); player.updateMediaSession(SEVEN, null); });
 });
 
-test('ChannelList.selectChannel with play:false selects but does not start the player', async () => {
-    const context = vm.createContext({
-        console: { ...console, log() {}, warn() {}, error() {} }, window: {}, document: { addEventListener() {}, querySelectorAll: () => [], getElementById: () => null },
-        Icons: {}, localStorage: { getItem: () => null, setItem() {} }, setTimeout: () => 0
-    });
-    const plays = [];
-    context.window.app = { player: { play: (c) => plays.push(c) } };
-    loadUi(context);
-    vm.runInContext(webSource('js/components/ChannelList.js'), context);
-    const list = Object.create(vm.runInContext('ChannelList', context).prototype);
-    list.channels = [SEVEN];
-    list.container = { querySelectorAll: () => [], querySelector: () => null };
-    list.renderedChannels = [];
-    await list.selectChannel({ channelId: '7', sourceId: 's1' }, { play: false });
-    assert.deepEqual(plays, []);
-    assert.equal(list.currentChannel, SEVEN);
-    await list.selectChannel({ channelId: '7', sourceId: 's1' });
-    assert.deepEqual(plays, [SEVEN]);
-});
-
-test('restoring the last channel (play:false) leaves the groups the person had open; a real selection still focuses its group', async () => {
-    for (const [play, otherCollapsed] of [[false, false], [true, true]]) {
-        const document = createDocument();
-        const mk = (group) => { const h = document.createElement('div'); h.className = 'group-header'; h.dataset = { group }; return h; };
-        const mine = mk('News'), other = mk('Sport');
-        document.body.appendChild(mine); document.body.appendChild(other);
-        const item = document.createElement('div');
-        item.classList.add('channel-item');
-        item.dataset = { renderId: 'r1' };
-        item.scrollIntoView = () => {};
-        item.closest = () => ({ querySelector: () => mine });
-        const context = vm.createContext({
-            console: { ...console, log() {}, warn() {}, error() {} }, window: { app: { player: { play() {} } } }, document,
-            Icons: {}, localStorage: { getItem: () => null, setItem() {} }, setTimeout: () => 0
-        });
-        loadUi(context);
-        vm.runInContext(webSource('js/components/ChannelList.js'), context);
-        const list = Object.create(vm.runInContext('ChannelList', context).prototype);
-        Object.assign(list, {
-            channels: [SEVEN], renderedChannels: [], collapsedGroups: new Set(), saveCollapsedState() {},
-            container: { querySelectorAll: () => [], querySelector: () => item }
-        });
-        await list.selectChannel({ channelId: '7', sourceId: 's1', renderId: 'r1' }, { play });
-        assert.equal(other.classList.contains('collapsed'), otherCollapsed, `play:${play}`);
-    }
-});
-
 test('the Media Session play key with nothing loaded resumes the remembered channel, and plays the video when something is loaded', () => {
     const { player, handlers, storage, selected } = harness();
     storage.set('pigtv_last_channel:5', JSON.stringify({ sourceId: 's1', id: '7' }));
@@ -212,4 +176,12 @@ test('the Media Session play key with nothing loaded resumes the remembered chan
     handlers.play();
     assert.equal(videoPlays, 1);
     assert.equal(selected.length, 1);
+});
+
+test('Resume when the channels cannot be loaded says that, not that the channel has gone', async () => {
+    const h = harness();
+    h.context.app.openPlayer = async () => { throw new Error('offline'); };
+    await h.player.watchAgain({ sourceId: 1, id: '7' });
+    assert.deepEqual(h.toasts.map(t => t[0]), ['The channels could not be loaded. Try again.']);
+    assert.deepEqual(h.navigations, []);
 });

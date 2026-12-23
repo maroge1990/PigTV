@@ -1,43 +1,19 @@
 /**
- * The subtitles and audio menus.
+ * What Audio & subtitles lists: the stream's audio tracks and its subtitles.
  * One part of VideoPlayer (components/VideoPlayer.js), added to its prototype; index.html loads it after that file.
  */
 'use strict';
 
 Object.assign(VideoPlayer.prototype, {
     /**
-     * Toggle captions menu visibility
-     */
-    toggleCaptionsMenu() {
-        if (!this.captionsMenu) return;
-
-        this.captionsMenuOpen = !this.captionsMenuOpen;
-
-        if (this.captionsMenuOpen) {
-            this.updateCaptionsTracks();
-            this.captionsMenu.classList.remove('hidden');
-        } else {
-            this.captionsMenu.classList.add('hidden');
-        }
-    },
-
-    /**
-     * Close captions menu
-     */
-    closeCaptionsMenu() {
-        if (!this.captionsMenu) return;
-        this.captionsMenuOpen = false;
-        this.captionsMenu.classList.add('hidden');
-    },
-
-    /**
      * Update available caption tracks in the menu
      */
     updateCaptionsTracks() {
+        this.captionsList ||= document.getElementById('player-captions-list');
         if (!this.captionsList) return;
 
         // Clear existing list (keep only Off option)
-        this.captionsList.innerHTML = '<button class="captions-option" data-index="-1" aria-pressed="false">Off</button>';
+        this.captionsList.innerHTML = '<button type="button" class="captions-option active" data-index="-1" aria-pressed="true">Off</button>';
 
         // Add tracks
         if (this.video.textTracks && this.video.textTracks.length > 0) {
@@ -71,6 +47,9 @@ Object.assign(VideoPlayer.prototype, {
                 if (!hasActiveTrack) {
                     offBtn.classList.add('active');
                     offBtn.setAttribute('aria-pressed', 'true');
+                } else {
+                    offBtn.classList.remove('active');
+                    offBtn.setAttribute('aria-pressed', 'false');
                 }
                 offBtn.onclick = (e) => {
                     e.stopPropagation();
@@ -96,7 +75,7 @@ Object.assign(VideoPlayer.prototype, {
             this.video.textTracks[index].mode = 'showing';
         }
 
-        this.closeCaptionsMenu();
+        this.closeList();
     },
 
     /** The stream's audio tracks: hls.js's, else the element's own (Safari). [{label, selected, select()}] */
@@ -125,13 +104,12 @@ Object.assign(VideoPlayer.prototype, {
         return [];
     },
 
-    /** The Audio button only when there is a choice; its menu lists the tracks, the playing one marked. */
+    /** The audio tracks, only when there is a choice, the playing one marked. */
     updateAudioTracks() {
         const wrapper = document.getElementById('player-audio-wrapper');
         if (!wrapper) return;
         const tracks = this.audioTracks();
         wrapper.classList.toggle('hidden', tracks.length < 2);
-        if (tracks.length < 2) this.closeAudioMenu();
         const list = document.getElementById('player-audio-list');
         if (!list) return;
         list.replaceChildren();
@@ -144,26 +122,10 @@ Object.assign(VideoPlayer.prototype, {
             button.addEventListener('click', (e) => {
                 if (e && e.stopPropagation) e.stopPropagation();
                 track.select();
-                this.closeAudioMenu();
+                this.closeList();
                 this.updateAudioTracks();
             });
             list.appendChild(button);
         });
-    },
-
-    toggleAudioMenu() {
-        if (this._audioMenuOpen) { this.closeAudioMenu(); return; }
-        this.updateAudioTracks();
-        const menu = document.getElementById('player-audio-menu');
-        if (!menu) return;
-        this._audioMenuOpen = true;
-        menu.classList.remove('hidden');
-        document.getElementById('btn-audio')?.setAttribute('aria-expanded', 'true');
-    },
-
-    closeAudioMenu() {
-        this._audioMenuOpen = false;
-        document.getElementById('player-audio-menu')?.classList.add('hidden');
-        document.getElementById('btn-audio')?.setAttribute('aria-expanded', 'false');
     }
 });

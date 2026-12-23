@@ -102,7 +102,8 @@ test('LivePage and GuidePage switch their timers on show and off hide; both comp
     const calls = [];
     const b = browser(['pages/LivePage.js', 'pages/Guide.js']);
     const app = {
-        channelList: { channels: [1], setEpgRefreshActive: (a) => calls.push(['list', a]) },
+        channelList: { channels: [1], setEpgRefreshActive: (a) => calls.push(['list', a]), updateVisibleEpgInfo() {} },
+        player: { setAway() {}, updateTabTitle() {}, closeList() {}, floating: () => false, userStop() {} },
         epgGuide: { loaded: true, setNowIndicatorActive: (a) => calls.push(['guide', a]), render() {}, refreshTick() {}, ensureLoaded: async () => {} }
     };
     const live = new b.c.window.LivePage(app), guidePage = new b.c.window.GuidePage(app);

@@ -8,55 +8,46 @@ Object.assign(RecordingsPage.prototype, {
     /**
      * Open the player. #62: the page asks the server for the address (`/playback?async=1`, or `/watch` for a recording
      * still in progress), shows "Preparing…" while the server gets it ready, then plays it; every failure is written in
-     * the player with Try again, never a silent black box. `watch` plays a recording in progress from its start; `noLive` leaves out its Go to live.
+     * the player with Try again, never a silent black box. `watch` plays a recording in progress from its start, or from its
+     * newest point with `live`; `noLive` leaves out its Go to live. `from`: where to start (seconds); without it, one that was
+     * part watched asks Resume or Start again first (0207: this login's own place). `row`: the recording as another page's
+     * list answered it, for what the card says when this page has not loaded it.
      */
-    async play(id, { watch = false, noLive = false } = {}) {
+    async play(id, { watch = false, noLive = false, live = false, from, row = null } = {}) {
         this.closePlayer();
+        const ask = this._playAsk, left = () => ask !== this._playAsk; // closed, asked again, or its page left meanwhile
+        const known = (this.data.recordings || []).find(r => String(r.id) === String(id)) || row;
+        let resumeAt = from || 0;
+        if (!watch && from === undefined) {
+            const pos = await API.recordings.getPosition(id).catch(() => known); // the newest answer, else what the page holds
+            if (left()) return;
+            if (pos && pos.position_sec > 10 && !pos.watched) resumeAt = await this.askResume(id, pos.position_sec);
+        }
+        if (resumeAt === null || left()) return; // left without choosing
 
         const overlay = document.createElement('div');
         overlay.className = 'recording-player-overlay';
         overlay.setAttribute('role', 'dialog');
         overlay.setAttribute('aria-modal', 'true');
         overlay.setAttribute('aria-label', 'Recording player');
-        overlay.innerHTML = `
-            <div class="recording-player-box">
-                <button class="recording-player-close" aria-label="Close player">&times;</button>
-                <video controls></video>
-                <div class="recording-player-status" hidden></div>
-                <div class="ad-markers" aria-hidden="true"></div>
-                <p class="recording-sound-note" role="status" hidden></p>
-                <button class="skip-ad-btn" hidden>Skip ad</button>
-                <div class="recording-player-actions">
-                    <div class="go-live-note" role="status" hidden><span class="go-live-note-text">Jumped to live</span><button type="button" class="btn btn-secondary btn-sm go-live-back"></button></div>
-                    <button type="button" class="btn btn-danger go-live-btn" hidden>${RecordingsPage.GO_LIVE_ICON}<span>Go to live</span></button>
-                </div>
-            </div>
-        `;
+        overlay.innerHTML = RecordingControls.html(known, known && this.look(known));
         overlay.querySelector('.recording-player-close').addEventListener('click', () => this.closePlayer());
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) this.closePlayer();
-        });
 
         document.body.appendChild(overlay);
         this._playerOverlay = overlay;
         // Escape closes it, and focus returns to what opened it when it closes.
         this._playerOpener = document.activeElement;
-        this._onPlayerKey = (e) => { if (e.key === 'Escape') this.closePlayer(); };
+        const controls = overlay._controls = new RecordingControls(overlay, { id, watching: watch, close: () => this.closePlayer(), clock: (sec) => this.formatClock(sec) });
+        this._onPlayerKey = (e) => { if (!controls.floating && !controls.key(e) && e.key === 'Escape') this.closePlayer(); };
         document.addEventListener('keydown', this._onPlayerKey);
-        overlay.querySelector('.recording-player-close').focus?.();
+        overlay.setAttribute('tabindex', '-1');
+        overlay.focus?.(); // Tab goes on to Close
+        // The page behind takes no focus while the player covers it; a floating picture gives it back.
+        controls.onFloat = (floating) => { this.coverPage(!floating); if (floating) this.focusPlayerOpener(); };
+        this.coverPage(true);
+        if (this.app?.player?._playing) this.app.player.userStop(); // a floating channel ends: one thing plays
 
-        // 0207: where this login stopped last time. Asked before anything plays; a failure
-        // to read it just means playing from the start. A recording in progress always plays from its start.
-        let resumeAt = 0;
-        if (!watch) {
-            try {
-                const pos = await API.recordings.getPosition(id);
-                if (pos && pos.position_sec > 10 && !pos.watched) resumeAt = await this.askResume(overlay, pos.position_sec);
-            } catch (err) { /* play from the start */ }
-        }
-        if (resumeAt === null || this._playerOverlay !== overlay) return; // closed while asking
-
-        await this.startPlayback(overlay, id, { watch, resumeAt, noLive });
+        await this.startPlayback(overlay, id, { watch, resumeAt, noLive, live });
     },
 
     /** Show a state in the player's status area (hidden when `kind` is null). */
@@ -66,6 +57,18 @@ Object.assign(RecordingsPage.prototype, {
         area.hidden = !kind;
         if (kind) UI.setState(area, kind, text, action);
         else area.innerHTML = '';
+        overlay.querySelector('.recording-player-box')?.classList?.toggle('has-status', !!kind);
+        overlay._controls?.show();
+    },
+
+    coverPage(covered) {
+        const app = document.getElementById('app');
+        if (app) app.inert = covered;
+    },
+
+    focusPlayerOpener() {
+        const opener = this._playerOpener;
+        if (opener && opener.focus && opener.isConnected !== false) opener.focus();
     },
 
     /**
@@ -87,8 +90,10 @@ Object.assign(RecordingsPage.prototype, {
     },
 
     /** Resolve, then play; any failure is shown with Try again, which starts this again. */
-    async startPlayback(overlay, id, { watch, resumeAt, noLive = false }) {
-        const retry = () => this.startPlayback(overlay, id, { watch, resumeAt, noLive });
+    async startPlayback(overlay, id, { watch, resumeAt, noLive = false, live = false }) {
+        // Where it is, once it is there: Try again goes on from it, and only then is a place saved (before, it reads 0)
+        const place = { at: resumeAt, reached: false };
+        const retry = () => this.startPlayback(overlay, id, { watch, resumeAt: place.at, noLive, live: live && !place.reached });
         const fail = (title, final = false) => this.playerStatus(overlay, 'error', final ? { title } : { title, detail: 'Your place in it is kept.' }, final ? undefined : { label: 'Try again', run: retry });
         this.teardownMedia(overlay);
         this.playerStatus(overlay, 'loading', { title: 'Preparing…', detail: watch ? 'Getting this recording ready to watch while it records.' : 'Getting this recording ready to play. A long one can take a minute.' });
@@ -110,11 +115,13 @@ Object.assign(RecordingsPage.prototype, {
         const url = API.withStreamToken(silent && target.stereoUrl || target.url);
         const hlsUrl = target.container === 'hls';
         this.soundNote(overlay, silent && !target.stereoUrl);
-        const onFatal = () => { if (this._playerOverlay === overlay) { this.teardownMedia(overlay); fail('This recording stopped playing.'); } };
+        const { signal } = overlay._media = new AbortController();
+        const note = () => { if (place.reached && video.currentTime > 0) place.at = video.currentTime; };
+        const onFatal = () => { note(); if (this._playerOverlay === overlay) { this.teardownMedia(overlay); fail('This recording stopped playing.'); } };
 
         if (hlsUrl && window.Hls && window.Hls.isSupported()) {
             // Follows a growing recording: hls.js reloads the EVENT playlist, and playback starts at its beginning.
-            const hls = new window.Hls({ enableWorker: true, startPosition: 0, maxBufferHole: 1.0, manifestLoadingMaxRetry: 4, fragLoadingMaxRetry: 6 });
+            const hls = new window.Hls({ enableWorker: true, startPosition: live ? -1 : 0, maxBufferHole: 1.0, manifestLoadingMaxRetry: 4, fragLoadingMaxRetry: 6 });
             overlay._hls = hls;
             overlay._hlsUsed = true;
             let recovered = false;
@@ -145,13 +152,24 @@ Object.assign(RecordingsPage.prototype, {
         }
 
         this.playerStatus(overlay, null);
-        if (resumeAt > 0) video.addEventListener('loadedmetadata', () => { video.currentTime = resumeAt; }, { once: true });
-        video.addEventListener('error', onFatal, { once: true });
+        video.addEventListener('loadedmetadata', () => {
+            if (resumeAt > 0) {
+                video.addEventListener('seeked', () => { place.reached = true; }, { once: true, signal });
+                video.currentTime = resumeAt;
+                return;
+            }
+            place.reached = true;
+            if (!live || overlay._hls || !target.live) return;
+            const s = video.seekable; // Safari's own HLS starts at the beginning
+            if (s && s.length) video.currentTime = Math.max(0, s.end(s.length - 1) - RecordingsPage.LIVE_MARGIN_SEC);
+        }, { once: true, signal });
+        video.addEventListener('timeupdate', note, { signal });
+        video.addEventListener('error', onFatal, { once: true, signal });
         video.autoplay = true;
         if (video.play) { const started = video.play(); if (started && started.catch) started.catch(() => {}); }
 
         if (!watch) {
-            this.trackPosition(overlay, video, id);
+            this.trackPosition(overlay, video, id, place);
             this.attachAdSkipping(overlay, id);
         }
         // #335 (D-67): a recording still being made can catch up to its newest point, never by itself
@@ -160,16 +178,16 @@ Object.assign(RecordingsPage.prototype, {
     },
 
     /**
-     * #335 (D-67): Go to live on a recording still recording (/watch): the modal's last control, red, never shown by
-     * itself like Skip ad; it appears only while playback is more than 30 s behind the newest recorded point and goes
-     * once the recording has finished. The jump says "Jumped to live" with "Back to h:mm:ss" for 8 s, which returns to
-     * the exact place left.
+     * #335 (D-67): Go to live on a recording still recording (/watch): the last control on the player's line, red. It appears only while playback is more than 30 s behind the newest recorded point and goes
+     * once the recording has finished. After the jump "Back to h:mm:ss" is in its place for 8 s, which returns to the
+     * exact place left.
      */
     attachGoToLive(overlay, video, id = null) {
         const button = overlay.querySelector('.go-live-btn');
         const note = overlay.querySelector('.go-live-note');
         const back = overlay.querySelector('.go-live-back');
         if (!button || !video) return;
+        overlay.querySelector('.recording-player-box')?.classList?.add('can-go-live'); // keeps its place on the line
         const state = overlay._goLive = { finished: false, away: false, from: null, timer: null, poll: null };
         // the newest point: hls.js's live edge, else the end of what can be seeked less a few seconds
         const newest = () => {
@@ -245,6 +263,7 @@ Object.assign(RecordingsPage.prototype, {
 
     /** Let go of what the player is playing (hls.js, the element's source) and its position saving. */
     teardownMedia(overlay) {
+        overlay._media?.abort(); // its listeners: an attempt that failed says nothing about the next one
         if (overlay._goLive) { clearTimeout(overlay._goLive.timer); clearTimeout(overlay._goLive.poll); overlay._goLive = null; }
         for (const sel of ['.go-live-btn', '.go-live-note']) { const n = overlay.querySelector(sel); if (n) n.hidden = true; }
         if (this._positionTracker) {
@@ -291,37 +310,27 @@ Object.assign(RecordingsPage.prototype, {
         }
     },
 
-    /**
-     * Resume or start over. Resolves with the seconds to start at (0 = start over), or null
-     * if the player was closed without choosing.
-     */
-    askResume(overlay, positionSec) {
+    /** Resume or start again: the seconds to start at (0: the start), or null when left without choosing. */
+    askResume(id, positionSec) {
+        const item = (this.data.recordings || []).find(r => String(r.id) === String(id));
+        const head = item ? this.popUpHead(item, [`${this.look(item).from} · ${this.minutesText(positionSec)} of ${this.lengthOf(item)}`, this.missingText(item)]) : { title: 'Continue watching' };
         return new Promise((resolve) => {
-            const box = overlay.querySelector('.recording-player-box');
-            const panel = document.createElement('div');
-            panel.className = 'resume-choice';
-            panel.innerHTML = `
-                <p>Continue where you left off?</p>
-                <div class="resume-choice-actions">
-                    <button class="btn btn-primary" data-choice="resume">Resume from ${this.formatClock(positionSec)}</button>
-                    <button class="btn btn-secondary" data-choice="restart">Start over</button>
-                </div>
-            `;
-            box.insertBefore(panel, box.firstChild);
-            const settle = (value) => { panel.remove(); resolve(value); };
-            panel.querySelector('[data-choice="resume"]').addEventListener('click', () => settle(positionSec));
-            panel.querySelector('[data-choice="restart"]').addEventListener('click', () => settle(0));
-            this._resumePrompt = () => settle(null);
+            let chosen = false;
+            const choose = (value) => () => { chosen = true; resolve(value); };
+            this._resumeAsk = this.popUp({ ...head, rows: [
+                { label: 'Resume', value: this.formatClock(positionSec), run: choose(positionSec) },
+                { label: 'Start again', run: choose(0) }
+            ], onClose: () => setTimeout(() => { if (!chosen) resolve(null); }, 0) });
         });
     },
 
-    /** Save the position every ~10 s while playing, on pause, and on close (failures ignored). */
-    trackPosition(overlay, video, id) {
+    /** Save the position every ~10 s while playing, on pause, and on close (failures ignored); never before `place` is reached. */
+    trackPosition(overlay, video, id, place) {
         // Closing pauses the video and clears its source; the pause event lands after that,
         // when currentTime reads 0, so once closed nothing more is saved.
         let closed = false;
         const save = () => {
-            if (closed || !Number.isFinite(video.currentTime)) return;
+            if (closed || !place.reached || !Number.isFinite(video.currentTime)) return;
             API.recordings.setPosition(id, Math.floor(video.currentTime)).catch(() => {});
         };
         const timer = setInterval(() => { if (!video.paused && !video.ended) save(); }, 10000);
@@ -332,11 +341,9 @@ Object.assign(RecordingsPage.prototype, {
     /**
      * Show detected commercial breaks and let them be skipped.
      *
-     * The button only exists while playback is inside a break, so it is absent
-     * the rest of the time rather than being another permanent control. The
-     * markers on the scrub bar matter during tuning: they are how you judge
-     * whether detection got it right, which is hard to tell from a button that
-     * may simply never appear.
+     * Skip break shows only while playback is inside a break, in a place of its own on the line, and a break beginning
+     * brings the controls up with it; with Auto-skip on, playback goes past the break instead. The markers on the line
+     * are how you judge whether detection got it right.
      */
     async attachAdSkipping(overlay, id) {
         const video = overlay.querySelector('video');
@@ -345,20 +352,15 @@ Object.assign(RecordingsPage.prototype, {
         if (!video || !button) return;
 
         let markers = [];
-        let autoSkip = false;
-
         try {
-            const [data, settings] = await Promise.all([
-                API.recordings.getMarkers(id),
-                API.settings.get().catch(() => ({}))
-            ]);
+            const data = await API.recordings.getMarkers(id);
             markers = (data.markers || []).map(m => ({ start: m.startMs / 1000, end: m.endMs / 1000 }));
-            autoSkip = settings.adAutoSkip === true;
         } catch (err) {
             return; // no markers is simply a player without the feature
         }
 
-        if (markers.length === 0) return;
+        if (markers.length === 0 || this._playerOverlay !== overlay) return;
+        overlay.querySelector('.recording-player-box')?.classList?.add('has-breaks');
 
         const paint = () => {
             const total = video.duration;
@@ -380,32 +382,42 @@ Object.assign(RecordingsPage.prototype, {
                 button.hidden = true;
                 return;
             }
-            if (autoSkip) {
+            if (RecordingControls.autoSkip()) {
+                button.hidden = true;
                 video.currentTime = active.end;
                 return;
             }
-            const left = Math.max(1, Math.round(active.end - video.currentTime));
-            button.textContent = `Skip ad · ${left}s`;
+            if (button.hidden) overlay._controls?.show();
             button.hidden = false;
         });
 
         button.addEventListener('click', () => {
             const active = currentBreak(video.currentTime);
             if (active) video.currentTime = active.end;
+            if (document.activeElement === button) overlay.focus?.(); // the button goes
             button.hidden = true;
         });
     },
 
+    /** Another page is shown (App.navigateTo): a recording still being looked up, or asking where to start, does not open over it. */
+    leavePlay() {
+        if (!this._playerOverlay) this.closePlayer();
+    },
+
     closePlayer() {
-        if (this._resumePrompt) { const settle = this._resumePrompt; this._resumePrompt = null; settle(); }
+        this._playAsk = (this._playAsk || 0) + 1;
+        this._resumeAsk?.close();
+        this._resumeAsk = null;
         if (this._playerOverlay) this.teardownMedia(this._playerOverlay); // saves the position before the video goes
         if (this._onPlayerKey) { document.removeEventListener('keydown', this._onPlayerKey); this._onPlayerKey = null; }
         if (this._playerOverlay) {
+            const { _controls: controls } = this._playerOverlay;
+            controls?.destroy();
             this._playerOverlay.remove();
             this._playerOverlay = null;
-            const opener = this._playerOpener;
+            this.coverPage(false);
+            if (!controls?.floating) this.focusPlayerOpener(); // floating: the focus went back when it began
             this._playerOpener = null;
-            if (opener && opener.focus && opener.isConnected !== false) opener.focus();
         }
     }
 });

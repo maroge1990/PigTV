@@ -33,7 +33,7 @@ function makePlayer({ stored = {}, storageThrows = false } = {}) {
     vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
 
     const reports = [];
-    const badge = [];
+    const failures = [];
     const video = {
         currentSrc: 'blob:http://pigtv.local/6f1a', getAttribute: () => 'blob:http://pigtv.local/6f1a',
         error: null, paused: false, seeking: false, currentTime: 0, networkState: 2, readyState: 0,
@@ -44,7 +44,7 @@ function makePlayer({ stored = {}, storageThrows = false } = {}) {
     const player = Object.assign(Object.create(context.window.VideoPlayer.prototype), {
         video, hls: null, currentStrategy: null, settings: {}, currentChannel: null,
         reportClientEvent: (p) => reports.push(p),
-        updateTranscodeStatus: (mode, text) => badge.push({ mode, text }),
+        showFailure: (message) => failures.push(message),
         getCodecCapabilities: () => ({ hevc: false }),
         getHlsConfig: () => ({}),
         loadingSpinner: null,
@@ -53,7 +53,7 @@ function makePlayer({ stored = {}, storageThrows = false } = {}) {
         nowPlaying: { classList: { add() {}, remove() {} } },
         stopTranscodeSession() {}
     });
-    return { player, video, reports, badge, requests, store, FakeHls, tick: (ms) => { clock += ms; }, now: () => clock };
+    return { player, video, reports, failures, requests, store, FakeHls, tick: (ms) => { clock += ms; }, now: () => clock };
 }
 
 const channel = { sourceId: 1, id: 'pos_7' };
@@ -74,18 +74,6 @@ test('an old "pigtv_hls_delivery" value left in storage changes nothing', async 
     const { player, requests } = makePlayer({ stored: { pigtv_hls_delivery: '0' } });
     await player.resolvePlayback(channel, 'http://x/1.ts');
     assert.equal(requests[0].body.capabilities.segmentedDelivery, true);
-});
-
-test('an HLS session decision is labelled as HLS', async () => {
-    for (const [videoMode, expected] of [['copy', 'HLS (video copied)'], ['encode', 'HLS (video encoded)']]) {
-        const decision = { strategy: 'transcode', container: 'hls', videoMode, url: '/api/transcode/abc/stream.m3u8', sessionId: 'abc' };
-        const { player, badge } = makePlayer();
-        player.playHls = () => {};
-        player.updateQualityBadge = player.updateNowPlaying = player.showNowPlayingOverlay = player.fetchEpgData = player.startConflictWatch = () => {};
-        player.beginPlayMeasurement();
-        await player.playDecision(decision, channel);
-        assert.equal(badge[0].text, expected);
-    }
 });
 
 test('0115: a master.m3u8 decision is played as it is - nothing assumes stream.m3u8 in the URL', async () => {
@@ -133,7 +121,7 @@ test('a fatal media error is first recovered in place, once, without asking the 
 });
 
 test('when that does not hold, or the error is not a media error, the server is asked again - once', () => {
-    const { player, replays, reports, badge } = playing();
+    const { player, replays, reports, failures } = playing();
     player.playHls('http://pigtv.local/api/transcode/abc/stream.m3u8');
     let hls = player.hls;
     hls.handlers.error({}, { fatal: true, type: 'mediaError', details: 'bufferAppendError' });
@@ -149,7 +137,7 @@ test('when that does not hold, or the error is not a media error, the server is 
     hls = player.hls;
     hls.handlers.error({}, { fatal: true, type: 'networkError', details: 'fragLoadError', response: { code: 404 } });
     assert.equal(replays.length, 1, 'no second retry: it can never loop');
-    assert.equal(badge.at(-1).mode, 'error', 'the second failure is shown');
+    assert.equal(failures.length, 1, 'the second failure is shown');
 });
 
 test('a new selection gets its own retry', async () => {
@@ -243,7 +231,7 @@ test('stop() is the method the class really uses, and it does the closing-out', 
 });
 
 test('a fatal hls.js error is shown and reported once, without the URL or token', () => {
-    const { player, reports, badge } = makePlayer();
+    const { player, reports, failures } = makePlayer();
     player.playHls('http://pigtv.local/api/transcode/abc123/stream.m3u8?token=SECRET');
     const hls = player.hls;
     const fatal = { fatal: true, type: 'networkError', details: 'manifestLoadError', response: { code: 404 },
@@ -259,15 +247,14 @@ test('a fatal hls.js error is shown and reported once, without the URL or token'
     assert.equal(report.path, '/api/transcode/abc123/stream.m3u8', 'the playlist path, not the blob: URL');
     assert.equal(report.strategy, 'hls');
     assert.ok(!JSON.stringify(report).includes('SECRET'));
-    assert.equal(badge.at(-1).mode, 'error');
-    assert.match(badge.at(-1).text, /HLS manifestLoadError/);
+    assert.equal(failures[0], 'This channel could not start playing. Try again, or choose another channel.');
     assert.equal(hls.destroyed, true, 'existing behaviour kept: the failed instance is destroyed');
 });
 
 test('a non-fatal hls.js error is left alone, as before', () => {
-    const { player, reports, badge } = makePlayer();
+    const { player, reports, failures } = makePlayer();
     player.playHls('http://pigtv.local/api/transcode/abc123/stream.m3u8');
     player.hls.handlers.error({}, { fatal: false, type: 'networkError', details: 'fragLoadError' });
     assert.equal(reports.length, 0);
-    assert.equal(badge.length, 0);
+    assert.equal(failures.length, 0);
 });

@@ -10,6 +10,7 @@ class FakeEvent {
         Object.assign(this, { type, bubbles: true, cancelable: true, defaultPrevented: false, target: null }, init);
     }
     preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    stopPropagation() { this.stopped = true; }
 }
 
 function parseSimple(sel) {
@@ -24,6 +25,7 @@ function parseSimple(sel) {
         else if ((m = rest.match(/^\.([\w-]+)/))) out.classes.push(m[1]);
         else if ((m = rest.match(/^\[([\w-]+)(?:=["']?([^\]"']*)["']?)?\]/))) out.attrs.push([m[1], m[2]]);
         else if ((m = rest.match(/^:not\(\[([\w-]+)=["']?([^\]"']*)["']?\]\)/))) out.nots.push([m[1], m[2]]);
+        else if ((m = rest.match(/^:focus(-visible)?/))) out.focus = true;
         else throw new Error(`fakeDom: unsupported selector part ${rest}`);
         rest = rest.slice(m[0].length);
     }
@@ -103,7 +105,7 @@ class FakeElement {
         if (!s.classes.every(c => this.classList.contains(c))) return false;
         const has = ([k, v]) => k in this.attributes && (v === undefined || this.attributes[k] === v);
         if (!s.attrs.every(has)) return false;
-        return !s.nots.some(has);
+        return !s.nots.some(has) && (!s.focus || this.ownerDocument.activeElement === this);
     }
     closest(sel) { for (let n = this; n && n.matches; n = n.parentNode) if (n.matches(sel)) return n; return null; }
     querySelectorAll(sel) {
@@ -121,6 +123,7 @@ class FakeElement {
             (n.listeners?.[ev.type] || []).slice().forEach(fn => fn.call(n, ev));
             if (ev.type === 'click' && typeof n.onclick === 'function' && n === ev.target) n.onclick(ev);
             if (!ev.bubbles) break;
+            if (ev.stopped) return !ev.defaultPrevented;
         }
         if (!ev.target.parentNode && ev.target.ownerDocument.listeners?.[ev.type] && ev.target !== ev.target.ownerDocument) {
             // detached targets do not reach the document

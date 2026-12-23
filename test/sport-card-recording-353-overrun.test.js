@@ -88,7 +88,6 @@ test('#353 r1: More options on an overrunning game never pads the programme that
     assert.equal(c.recording, undefined);
     const f = answer();
     f.games.push({ ...c, sport: 'Cricket' });
-    f.rails[0].gameIds.push(ID);
     const calls = [];
     const b = browser({ request: async (m, url, body) => {
         calls.push([m, url, body]);
@@ -97,8 +96,8 @@ test('#353 r1: More options on an overrunning game never pads the programme that
     }, recordings: { schedule: async (d) => { calls.push(['schedule', d]); return {}; } } });
     const p = page(b, { setLocation() {}, navigateTo() {} });
     await p.show('');
-    p.act('record-options', { getAttribute: (k) => ({ 'data-id': ID })[k] ?? null });
-    require('./helpers/sportWeb').stepTo(b, p, 'sp-rec-post', 30);
+    p.openRecord(ID, { pick: true });
+    require('./helpers/sportWeb').stepTo(b, p, 'extra-post', 30);
     b.document.body.querySelector('dialog [data-act="r-save"]').click();
     for (let i = 0; i < 4; i++) await new Promise(setImmediate);
     assert.equal(calls.filter(x => x[0] === 'PUT').length, 0, 'the News is untouched');
@@ -123,7 +122,6 @@ async function adjacent({ rows = [], annotate = rows } = {}) {
     annotateRecordings([c], annotate);
     const f = webAnswer();
     f.games.push({ ...c, sport: 'Cricket' });
-    f.rails[0].gameIds.push(ID);
     const calls = [], state = { rows, front: f };
     const b = webBrowser({ request: async (m, url, body) => {
         calls.push([m, url, body]);
@@ -146,11 +144,11 @@ test('#353 sign-off: Change recording of the next airing binds to it, not to the
     const row = schedRow({ id: 31, program_start: shift(NOW + 5 * MIN), program_end: shift(NOW + 3 * H) });
     const h = await adjacent({ rows: [row] });
     assert.equal(h.c.recording?.scheduleId, 31);
-    h.p.act('change-recording', { getAttribute: (k) => ({ 'data-id': ID })[k] ?? null });
+    h.p.openRecord(ID);
     await h.settle();
     assert.equal(h.p.window.st.index, 1, 'the next airing');
     const UI = h.b.context.window.UI;
-    assert.ok(h.body().includes(h.b.context.window.SportView.e(`${UI.clock(row.program_start)} – ${UI.clock(row.program_end)}`)), 'its own times');
+    assert.ok(h.b.document.body.querySelector('.popup-meta').innerHTML.includes(UI.dateTime(row.program_start)), 'its own time');
     h.b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
     assert.equal(h.p.cancels.has(31), true, 'Cancel recording is of schedule 31');
 });
@@ -159,10 +157,8 @@ test('#353 sign-off: the next airing being cancelled does not hold Record of the
     const going = schedRow({ id: 32, status: 'cancelling', program_start: shift(NOW + 5 * MIN), program_end: shift(NOW + 3 * H) });
     const h = await adjacent({ annotate: [going] });
     assert.deepEqual(h.c.recordingCancelling, [{ scheduleId: 32, start: shift(NOW + 5 * MIN), end: shift(NOW + 3 * H) }]);
-    h.p.openMenu(h.p.game(ID), (() => { const n = h.b.document.createElement('button'); h.b.document.body.appendChild(n); return n; })());
-    assert.match(h.b.document.body.querySelector('.sp-menu').innerHTML, /<b>Record this game<\/b>/, 'the overrunning airing records');
-    h.p.closeMenu();
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': ID })[k] ?? null });
+    assert.deepEqual(Array.from(h.p.gameMenu(ID), r => r.label), ['Record'], 'the overrunning airing records');
+    h.p.openRecord(ID, { pick: true });
     assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Record game', false], 'the overrunning airing chosen');
     h.pick(1);
     assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Cancelling…', true], 'the airing being cancelled waits');
@@ -172,9 +168,9 @@ test('#353 sign-off: the next airing being cancelled does not hold Record of the
     assert.deepEqual(h.calls.filter(x => x[0] === 'schedule').map(x => x[1].programStart), [shift(NOW - 3.5 * H)]);
 });
 
-test('#353 sign-off: More options left open follows a cancellation begun and finished elsewhere, and checks the list at the press', async () => {
+test('#353 sign-off: the record page left open follows a cancellation begun and finished elsewhere, and checks the list at the press', async () => {
     const h = await adjacent();
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': ID })[k] ?? null });
+    h.p.openRecord(ID, { pick: true });
     h.pick(1);
     assert.equal(h.save().textContent, 'Record game');
     // another client starts cancelling the next airing's schedule: the refresh's card says so
@@ -192,10 +188,10 @@ test('#353 sign-off: More options left open follows a cancellation begun and fin
     h.save().click();
     await h.settle();
     assert.equal(h.calls.filter(x => x[0] === 'schedule').length, 0);
-    assert.match(h.body(), /class="rerr" role="alert">A recording of this is being cancelled/);
+    assert.match(h.body(), /class="popup-error" role="alert">A recording of this is being cancelled/);
 });
 
-test('#353 sign-off: the menu\'s Record this game checks the list at the press: a cancel of that airing begun elsewhere waits', async () => {
+test('#353 sign-off: Record checks the list at the press: a cancel of that airing begun elsewhere waits', async () => {
     const h = await adjacent();
     h.state.rows = [schedRow({ id: 34, status: 'cancelling', program_start: shift(NOW - 3.5 * H), program_end: shift(NOW - 30 * MIN) })];
     await h.p.record(ID);
@@ -211,13 +207,13 @@ test('#353 sign-off: the menu\'s Record this game checks the list at the press: 
 // Bound to its own slot (channel and start), it is the overrunning airing's: the next airing on that channel is another.
 test('#353 split: a rolled-end schedule of the overrunning airing never takes the next airing\'s Record, active or cancelling', async () => {
     const rolled = (o) => schedRow({ program_start: shift(NOW - 3.5 * H), program_end: WEB_NOW2 + 10 * MIN, ...o });
-    // active: More options on the next airing records it; the earlier recording is not padded
+    // active: the record page on the next airing records it; the earlier recording is not padded
     const active = rolled({ id: 51 });
     const h = await adjacent({ rows: [active] });
     assert.equal(h.c.recording?.scheduleId, 51);
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': ID })[k] ?? null });
+    h.p.openRecord(ID, { pick: true });
     h.pick(1);
-    require('./helpers/sportWeb').stepTo(h.b, h.p, 'sp-rec-post', 30);
+    require('./helpers/sportWeb').stepTo(h.b, h.p, 'extra-post', 30);
 
     h.save().click();
     await h.settle();
@@ -227,7 +223,7 @@ test('#353 split: a rolled-end schedule of the overrunning airing never takes th
     const going = rolled({ id: 52, status: 'cancelling' });
     const g2 = await adjacent({ rows: [going] });
     assert.deepEqual(g2.c.recordingCancelling, [{ scheduleId: 52, start: shift(NOW - 3.5 * H), end: shift(NOW - 30 * MIN) }]);
-    g2.p.act('record-options', { getAttribute: (k) => ({ 'data-id': ID })[k] ?? null });
+    g2.p.openRecord(ID, { pick: true });
     assert.equal(g2.save().textContent, 'Cancelling…', 'the overrunning airing waits');
     g2.pick(1);
     assert.deepEqual([g2.save().textContent, !!g2.save().disabled], ['Record game', false]);

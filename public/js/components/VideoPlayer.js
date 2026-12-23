@@ -5,11 +5,12 @@
  * Its other parts are in components/player/, each added to VideoPlayer and loaded after this file by index.html:
  *   Session     what the server is asked: how to play, the clash with another viewer, ending a session
  *   Recovery    reconnects, the stall watch, and why a play failed
- *   Report      what a play tells the server and the badges: start-up time, how it ended, the delivery and quality
+ *   Report      what a play tells the server: start-up time and how it ended
  *   Controls    the controls over the picture, full screen, picture in picture and the keys
- *   Tracks      the subtitles and audio menus
+ *   Tracks      the audio tracks and subtitles
  *   Actions     Favourite, Record, Last channel, and a question asked inside the player
- *   NowPlaying  what is on: the information panel, the bar on the other pages, the tab title, the system's media controls, and the offer to resume
+ *   NowPlaying  what is on: the bar on the other pages, the tab title, the system's media controls, and the offer to resume
+ *   Card        the card at the foot: what is on, its progress, the lists above it; leaving the player
  */
 
 class VideoPlayer {
@@ -24,11 +25,8 @@ class VideoPlayer {
 
         this.container = document.querySelector('.video-container');
         this.overlay = document.getElementById('player-overlay');
-        this.nowPlaying = document.getElementById('now-playing');
         this.hls = null;
         this.currentChannel = null;
-        this.overlayTimer = null;
-        this.overlayDuration = 5000; // 5 seconds
         this.currentUrl = null;
         this.settingsLoaded = false;
 
@@ -54,42 +52,22 @@ class VideoPlayer {
      */
     getDefaultSettings() {
         return {
-            arrowKeysChangeChannel: true,
-            lastVolume: 80,
-            epgRefreshInterval: '24'
+            lastVolume: 80
         };
     }
 
     /**
      * Load settings from server API
      */
-    /**
-     * #9 (0358): this browser's own player preferences. They never go to the server: they are not the household's,
-     * and saving them used to write a whole page-load copy of every setting back.
-     */
-    static get LOCAL_KEYS() { return ['arrowKeysChangeChannel']; }
-
-    localPrefs() {
-        try {
-            const saved = JSON.parse(localStorage.getItem('pigtv_player_prefs') || '{}');
-            return Object.fromEntries(VideoPlayer.LOCAL_KEYS.filter(k => k in saved).map(k => [k, saved[k]]));
-        } catch { return {}; }
-    }
-
     async loadSettingsFromServer() {
         try {
             const serverSettings = await API.settings.get();
-            this.settings = { ...this.getDefaultSettings(), ...serverSettings, ...this.localPrefs() };
+            this.settings = { ...this.getDefaultSettings(), ...serverSettings };
             this.settingsLoaded = true;
             console.log('[Player] Settings loaded from server');
         } catch (err) {
             console.warn('[Player] Failed to load settings from server, using defaults:', err.message);
-            // Fall back to localStorage for backwards compatibility
-            try {
-                this.settings = { ...this.getDefaultSettings(), ...this.localPrefs() };
-            } catch (localErr) {
-                console.error('[Player] Error loading localStorage settings:', localErr);
-            }
+            this.settings = this.getDefaultSettings();
         }
     }
 
@@ -97,33 +75,6 @@ class VideoPlayer {
         try {
             localStorage.setItem('pigtv_last_volume', String(this.settings.lastVolume));
         } catch (err) { /* volume still works when browser storage is disabled */ }
-    }
-
-    /**
-     * #9 (0358): save only the named settings. This browser's own preferences go to localStorage; the rest are PUT one
-     * key at a time, so a save can never put back a value another tab or switch has since changed. Resolves
-     * { ok, error } so the page can say "Saved" or why not; a refused server value is not kept in this copy.
-     */
-    async saveSettings(keys) {
-        const list = Array.isArray(keys) ? keys : [keys];
-        const local = list.filter(k => VideoPlayer.LOCAL_KEYS.includes(k));
-        const remote = list.filter(k => !VideoPlayer.LOCAL_KEYS.includes(k));
-        if (local.length) {
-            try {
-                const saved = JSON.parse(localStorage.getItem('pigtv_player_prefs') || '{}');
-                for (const k of local) saved[k] = this.settings[k];
-                localStorage.setItem('pigtv_player_prefs', JSON.stringify(saved));
-            } catch { /* browser storage off: the preference lasts until the page reloads */ }
-        }
-        if (!remote.length) return { ok: true };
-        try {
-            const saved = await API.settings.update(Object.fromEntries(remote.map(k => [k, this.settings[k]])));
-            if (saved && typeof saved === 'object') for (const k of remote) if (k in saved) this.settings[k] = saved[k];
-            return { ok: true };
-        } catch (err) {
-            console.error('[Player] Could not save', remote.join(', '), err);
-            return { ok: false, error: err.message || 'Could not save' };
-        }
     }
 
     /**
@@ -185,7 +136,6 @@ class VideoPlayer {
                     width: this.video.videoWidth,
                     height: this.video.videoHeight
                 };
-                this.updateQualityBadge();
             }
         });
 
@@ -195,9 +145,6 @@ class VideoPlayer {
         this.initMediaSessionHandlers();
         this.initPageLifecycle();
         this.initNowPlayingBar();
-
-        // Click on video shows overlay
-        this.video.addEventListener('click', () => this.showNowPlayingOverlay());
     }
 
     /**
@@ -231,10 +178,9 @@ class VideoPlayer {
             if (options.reconnect) this.showReconnecting();
             this._resolveAbort = typeof AbortController === 'function' ? new AbortController() : null;
             const signal = this._resolveAbort ? this._resolveAbort.signal : null;
-            this.updateTranscodeStatus('hidden');
             this.beginPlayMeasurement();
 
-            // Hide "select a channel" overlay
+            // The idle overlay goes
             this.overlay.classList.add('hidden');
 
             // Show custom controls overlay
@@ -359,6 +305,7 @@ class VideoPlayer {
         this.loadingSpinner?.classList.remove('show');
         this.controlsOverlay?.classList.add('hidden');
         this.overlay?.classList.remove('hidden');
+        if (window.app?.currentPage === 'live') window.app.leavePlayer?.(); // nothing plays: back to the page before
     }
 
     /**
@@ -395,17 +342,14 @@ class VideoPlayer {
         this.cancelPrompt();
         this.updateTabTitle();
         this.updateMediaSession(null);
-        this.renderIdleOverlay(); // "Select a channel", or the one-click Resume
+        this.closeList();
+        this.renderIdleOverlay(); // on its way, or the one-click Resume
         this.overlay.classList.remove('hidden');
         this.controlsOverlay?.classList.add('hidden'); // Hide controls
         this.loadingSpinner?.classList.remove('show');
-        this.nowPlaying.classList.add('hidden');
 
-        // Hide quality badge
         this.currentStreamInfo = null;
         this.currentStrategy = null;
-        const badge = document.getElementById('player-quality-badge');
-        if (badge) badge.classList.add('hidden');
     }
 
     /**
@@ -427,13 +371,11 @@ class VideoPlayer {
         const channel = this.currentChannel;
         this.stopTranscodeSession({ keepalive: true });
         this.stop();
-        if (channel) this.offerResumeFor(channel);
+        if (channel) { this.offerResumeFor(channel); this.rememberForReload(channel); }
     }
 
     handlePageRestored() {
-        if (this._playing) return;
-        if (this._resumeChannel) this.renderIdleOverlay();
-        else this.offerResume();
+        if (!this._playing) this.renderIdleOverlay();
     }
 }
 

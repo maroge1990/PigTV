@@ -1,41 +1,11 @@
 /**
- * What is on: the information panel, the bar on the other pages, the tab title, the system's media controls, and the offer to resume.
+ * What is on: the bar on the other pages, the tab title, the system's media controls, and the offer to resume.
  * One part of VideoPlayer (components/VideoPlayer.js), added to its prototype; index.html loads it after that file.
  */
 'use strict';
 
 Object.assign(VideoPlayer.prototype, {
-    /**
-     * Show the now playing overlay briefly
-     */
-    showNowPlayingOverlay() {
-        if (!this.currentChannel) return;
-
-        // Clear existing timer
-        if (this.overlayTimer) {
-            clearTimeout(this.overlayTimer);
-        }
-
-        // Show overlay
-        this.nowPlaying.classList.remove('hidden');
-
-        // Hide after duration
-        this.overlayTimer = setTimeout(() => {
-            this.nowPlaying.classList.add('hidden');
-        }, this.overlayDuration);
-    },
-
-    /**
-     * Hide the now playing overlay
-     */
-    hideNowPlayingOverlay() {
-        if (this.overlayTimer) {
-            clearTimeout(this.overlayTimer);
-        }
-        this.nowPlaying.classList.add('hidden');
-    },
-
-    // ---- #321: the Now playing bar, on every page but Live TV while a stream plays ----
+    // ---- #321: the Now playing bar, on the other pages while a stream plays that the browser can't float ----
 
     initNowPlayingBar() {
         const live = document.getElementById('now-playing-bar-live');
@@ -45,9 +15,10 @@ Object.assign(VideoPlayer.prototype, {
         this.renderNowPlayingBar();
     },
 
-    /** LivePage says whether the player is out of sight (another page shows): the bar shows while something plays. */
+    /** LivePage says whether the player is out of sight (another page shows): the bar shows while something plays there. */
     setAway(away) {
         this._away = !!away;
+        if (!away) this._keepPlaying = false;
         this.renderNowPlayingBar();
     },
 
@@ -56,7 +27,7 @@ Object.assign(VideoPlayer.prototype, {
         const bar = document.getElementById('now-playing-bar');
         if (!bar) return;
         const channel = this.currentChannel;
-        const show = !!(this._away && (this._playing || this._reconnecting) && channel);
+        const show = !!(this._away && !this.floating() && (this._playing || this._reconnecting) && channel);
         bar.classList.toggle('hidden', !show);
         if (document.body && document.body.classList) document.body.classList.toggle('has-now-playing-bar', show);
         if (!show) return;
@@ -78,13 +49,6 @@ Object.assign(VideoPlayer.prototype, {
             const current = programmes.find(p => p.startMs <= now && p.stopMs > now)
                 || (channel.now && channel.now.startTime <= now && channel.now.endTime > now
                     ? { title: channel.now.title, start: channel.now.startTime, stop: channel.now.endTime, description: '' } : null);
-            let upcoming = programmes
-                .filter(p => p.startMs > now)
-                .slice(0, 5)
-                .map(p => ({ title: p.title, start: new Date(p.startMs), stop: new Date(p.stopMs), description: p.description || '' }));
-            if (upcoming.length === 0 && channel.next && channel.next.startTime > now) {
-                upcoming = [{ title: channel.next.title, start: new Date(channel.next.startTime), stop: new Date(channel.next.endTime), description: '' }];
-            }
             if (!current) {
                 this.updateNowPlaying(channel, null);
                 return;
@@ -95,8 +59,7 @@ Object.assign(VideoPlayer.prototype, {
                     start: new Date(current.startMs ?? current.start),
                     stop: new Date(current.stopMs ?? current.stop),
                     description: current.description || ''
-                },
-                upcoming
+                }
             });
         } catch (err) {
             console.log('EPG data not available:', err.message);
@@ -104,37 +67,11 @@ Object.assign(VideoPlayer.prototype, {
     },
 
     /**
-     * Update now playing display
+     * What is on changed: the card, the bar and the system's media controls say it
      */
     updateNowPlaying(channel, epgData = null) {
-        const channelName = this.nowPlaying.querySelector('.channel-name');
-        const programTitle = this.nowPlaying.querySelector('.program-title');
-        const programTime = this.nowPlaying.querySelector('.program-time');
-        const upNextList = document.getElementById('up-next-list');
-
-        channelName.textContent = channel.name || channel.tvgName || 'Unknown channel';
-
         this._programmeTitle = epgData && epgData.current ? String(epgData.current.title || '') : '';
-        if (epgData && epgData.current) {
-            programTitle.textContent = epgData.current.title;
-            const start = UI.time(epgData.current.start);
-            const end = UI.time(epgData.current.stop);
-            programTime.textContent = `${start} - ${end}`;
-        } else {
-            programTitle.textContent = '';
-            programTime.textContent = '';
-        }
-
-        // Update up next
-        upNextList.innerHTML = '';
-        if (epgData && epgData.upcoming) {
-            epgData.upcoming.slice(0, 3).forEach(prog => {
-                const li = document.createElement('li');
-                const time = UI.time(prog.start);
-                li.textContent = `${time} - ${prog.title}`;
-                upNextList.appendChild(li);
-            });
-        }
+        this.drawCard();
         this.updateMediaSession(channel, epgData);
         this.renderNowPlayingBar();
     },
@@ -166,16 +103,33 @@ Object.assign(VideoPlayer.prototype, {
     },
 
     /**
-     * Live TV opened with nothing playing: select the channel last watched (scrolled into view, not played) and offer a
-     * one-click Resume. Never plays by itself: that would open a provider connection nobody asked for.
+     * The page went away with a channel playing (a reload, the tab closed): the next start offers it, once, over whichever
+     * page opens. Never plays by itself: that would open a provider connection nobody asked for.
      */
-    offerResume() {
-        if (this._playing) return;
-        const channel = this.savedChannel();
-        const list = window.app && window.app.channelList;
-        if (!channel) return;
-        this.offerResumeFor(channel);
-        list.selectChannel({ channelId: channel.id, sourceId: channel.sourceId }, { play: false });
+    rememberForReload(channel) {
+        const key = this.lastChannelKey();
+        if (!key || !channel) return;
+        try {
+            sessionStorage.setItem('pigtv_was_watching', JSON.stringify({ key, sourceId: channel.sourceId, id: channel.id, name: channel.name || channel.tvgName || '' }));
+        } catch (err) { /* storage may be blocked: nothing is offered */ }
+    },
+
+    offerAfterReload() {
+        let saved = null;
+        try {
+            saved = JSON.parse(sessionStorage.getItem('pigtv_was_watching'));
+            sessionStorage.removeItem('pigtv_was_watching');
+        } catch (err) { return; }
+        if (!saved || saved.key !== this.lastChannelKey() || this._playing) return;
+        UI.toast(`Last watched: ${saved.name}`, { action: { label: 'Resume', run: () => this.watchAgain(saved) } });
+    },
+
+    async watchAgain(saved) {
+        const app = window.app;
+        try { if (!(await app.openPlayer())) return undefined; } catch (err) { return UI.toast('The channels could not be loaded. Try again.', { kind: 'error' }); }
+        if (app.channelList.findChannel(saved.sourceId, saved.id)) return app.channelList.selectChannel({ sourceId: saved.sourceId, channelId: saved.id });
+        UI.toast('That channel isn’t in your channel list any more.', { kind: 'error' });
+        return app.leavePlayer();
     },
 
     /** The remembered channel, if it is still in the line-up. */
@@ -194,14 +148,13 @@ Object.assign(VideoPlayer.prototype, {
     renderIdleOverlay() {
         const content = this.overlay && this.overlay.querySelector('.overlay-content');
         if (!content) return;
-        const p = document.createElement('p');
         const channel = this._resumeChannel;
         if (!channel) {
-            p.textContent = 'Select a channel to start watching';
-            content.replaceChildren();
-            content.appendChild(p);
+            // On its way: the channels are being read, or the channel asked for is about to start
+            content.innerHTML = '<div class="loading-spinner" role="status" aria-label="Loading"></div>';
             return;
         }
+        const p = document.createElement('p');
         p.textContent = `Last watched: ${channel.name || channel.tvgName || 'Unknown channel'}`;
         const button = document.createElement('button');
         button.type = 'button';
@@ -223,7 +176,7 @@ Object.assign(VideoPlayer.prototype, {
         else this.play(channel, null);
     },
 
-    /** The tab says what is playing ("Seven News · PigTV") while Live TV shows; every other page names itself. */
+    /** The tab says what is playing ("Seven News · PigTV") while the player shows; every other page names itself. */
     updateTabTitle() {
         const app = window.app;
         if (this._playing && this.currentChannel && (!app || app.currentPage === 'live')) {

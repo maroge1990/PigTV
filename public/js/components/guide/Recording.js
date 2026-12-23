@@ -13,8 +13,7 @@ Object.assign(EpgGuide.prototype, {
                 ? this.scheduleFor(cell.dataset.sourceId, cell.dataset.channelId, Date.parse(cell.dataset.start), cell.dataset.stableId, cell.dataset.title, cell.dataset.guideId) : null;
             const title = cell.querySelector('.epg-program-title');
             if (title) title.innerHTML = EpgGuide.recordingMarkHtml(row) + UI.escape(cell.dataset.title || 'Unknown');
-            const base = `${cell.dataset.title || 'Unknown'}, ${UI.time(Date.parse(cell.dataset.start))}`;
-            cell.setAttribute('aria-label', `${base}${row ? `, ${EpgGuide.recordingText(row).toLowerCase()}` : ''}: details`);
+            cell.setAttribute('aria-label', EpgGuide.cellLabel(cell.dataset.title, Date.parse(cell.dataset.start), Date.parse(cell.dataset.stop), row));
         }
     },
 
@@ -56,17 +55,34 @@ Object.assign(EpgGuide.prototype, {
     async loadSchedules() {
         try {
             const rows = await API.recordings.getScheduledWithRecent();
-            this.schedules = (Array.isArray(rows) ? rows : []).filter(EpgGuide.isActiveSchedule);
+            this.schedules = (Array.isArray(rows) ? rows : []).filter((r) => EpgGuide.isActiveSchedule(r) && !this.cancelled.has(r.id));
         } catch (err) {
             return false;
         }
         return true;
     },
 
+    airingOf(data) {
+        return { sourceId: data.sourceId, channelItemId: data.channelId, stableId: data.stableId, programStart: new Date(data.start).getTime() };
+    },
+
+    /** A programme about to be recorded whose cancel still waits for its Undo: undone. -> the booking put back, or null. */
+    keepBooking(data) {
+        return UI.keepBooking(this.airingOf(data));
+    },
+
+    /** A booking put back keeps its own minutes, but for those typed when it was asked for again. */
+    async changeKept(kept, typed) {
+        if (!kept || !typed || !Object.keys(typed).length) return;
+        try { await API.recordings.updateScheduled(kept.id, typed); }
+        catch (err) { UI.toast(UI.errorText(err, 'Could not change its minutes.'), { kind: 'error' }); }
+    },
+
     /**
      * Schedule a DVR recording for an EPG program
      */
     async scheduleRecording(data) {
+        const kept = await this.keepBooking(data);
         try {
             const made = await API.recordings.schedule({
                 sourceId: parseInt(data.sourceId),
@@ -82,6 +98,8 @@ Object.assign(EpgGuide.prototype, {
                 preBufferMin: data.preBufferMin,
                 postBufferMin: data.postBufferMin
             });
+
+            if (kept && made?.id === kept.id) await this.changeKept(kept, data.typed);
 
             // #12: a clash is said now, not discovered when a recording waits or is missed.
             const clashes = Array.isArray(made?.conflictsWith) ? made.conflictsWith.length : 0;

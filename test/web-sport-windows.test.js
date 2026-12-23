@@ -2,13 +2,12 @@
 // #327 (Mark, 15 Nov 2026): iOS's game details (SportEventDetails, `presenter.open(event, .details)`) and record page
 // (RecordPage, behind "More options…") on the web, so a person can choose the channel to watch or record. Details: every
 // channel airing the game, each with Watch (only while it airs, checked at the press) and Record on it. Record page (#358,
-// Mark's final design): What (this game, every <team> game, every <league> game), then Channel and Extra time rows that
+// Mark's final design): Quality and Extra time rows that
 // open a page of the window (Back); a game already set to record is changed with PUT (0662), never scheduled twice. Hard rule: with scores hidden no score, result or winner
 // in either window.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { browser, answer, NOW, page, assertNoScores, stepTo } = require('./helpers/sportWeb');
-const { rulesFor } = require('./helpers/sportCss');
 
 const H = 3600000;
 function front() {
@@ -60,19 +59,6 @@ async function harness({ phone = false, scheduled = [], hide = false } = {}) {
 }
 const plain = (o) => JSON.parse(JSON.stringify(o));
 
-test('#345: pressing a game to come opens its menu (the record options), not a details window; a game on now still plays', async () => {
-    const h = await harness();
-    const card = h.b.document.createElement('button'); h.p.root.appendChild(card);
-    h.p.select('nxt', card);
-    assert.equal(h.dialog(), null, 'no details window');
-    const menu = h.b.document.body.querySelector('.sp-menu');
-    assert.ok(menu, 'the record options');
-    assert.match(menu.innerHTML, /data-act="record" data-id="nxt"/);
-    assert.doesNotMatch(menu.innerHTML, /data-act="details"|<b>Details<\/b>/, 'no Details in the menu');
-    await h.p.select('ars', card);
-    assert.deepEqual(h.played, ['p1']);
-});
-
 test('Watch on a channel is decided again at the press, on that channel\'s own airing', async () => {
     const h = await harness();
     h.p.received = Date.now() - 1.5 * H; // the page was left open: Stan Sport 1's airing has ended, the HD one's has not
@@ -88,13 +74,14 @@ test('Record on the second channel opens the record page on it and records it th
     h.p.openRecord('nxt', { channel: '2:k5' });
     const rec = h.body();
     assert.equal(h.b.document.body.querySelectorAll('dialog').length, 1, 'one window at a time');
-    assert.match(rec, /<span class="rk">RECORD · PREMIER LEAGUE<\/span><span class="rmeta pig-amount">[^<]+ · [^<]+<\/span>/);
-    assert.match(rec, /<button type="button" class="rrow" data-act="r-screen" data-to="channel" data-key="r:row:channel"><span class="rrn">Channel<\/span><span class="rrv"><b>Kayo 5<\/b>/, 'the Channel row names it');
-    h.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
+    const nxtStart = h.f.games.find(x => x.id === 'nxt').start;
+    assert.equal(h.dialog().querySelector('.ui-dialog-title').textContent, 'Newcastle v Tottenham');
+    assert.ok(h.dialog().querySelector('.popup-meta').innerHTML.startsWith(`<p class="pig-amount">Premier League · ${h.b.context.window.UI.dateTime(nxtStart + H)}</p>`), 'the league, and when it airs there');
+    assert.match(rec, /<button type="button" class="popup-row" data-act="r-screen" data-to="quality" data-key="r:row:quality"><span class="popup-words"><span class="popup-label">Quality<\/span><\/span><span class="popup-value pig-amount">Kayo 5<\/span>/, 'its quality is not known: the Quality row names the channel');
+    h.press({ 'data-act': 'r-screen', 'data-to': 'quality' });
     const list = h.body();
-    assert.match(list, /role="radio" aria-checked="true" data-act="r-on" data-index="1"[\s\S]*?<b>Kayo 5<\/b>/);
-    assert.match(list, /data-index="0"[^>]*><span class="rtick" aria-hidden="true"><\/span><span class="rcht"><b>Stan Sport 2<\/b><span class="pig-amount">[^<]+<\/span><\/span><span class="rbest">BEST<\/span>/,
-        'BEST on the first; the airings differ in time, so each row says when');
+    assert.match(list, /role="radio" aria-checked="true" data-act="r-on" data-index="1"[\s\S]*?>Quality unknown<\/span><span class="popup-sub pig-amount">Kayo 5 · [^<]+<\/span><\/span><span class="popup-tick"/);
+    assert.match(list, /data-index="0"[^>]*>[\s\S]*?<span class="popup-sub pig-amount">Stan Sport 2 · [^<]+<\/span><\/span><\/button>/, 'the airings differ in time, so each row says when');
     h.press({ 'data-act': 'r-screen', 'data-to': 'main' });
     assert.equal(h.footer('r-save').textContent, 'Record game');
     h.footer('r-save').click();
@@ -107,76 +94,56 @@ test('Record on the second channel opens the record page on it and records it th
     assert.match(h.b.context.toasts.at(-1)[0], /^Set to record on Kayo 5: Newcastle v Tottenham\.$/);
 });
 
-test('More options…: What (this game, every Tottenham game, every Premier League game), padding, then a team rule', async () => {
+test('the record page: one game only (every game of a team is Settings › Sport), its padding, and no rule made', async () => {
     const h = await harness();
-    h.p.act('record-options', Object.assign(h.b.document.createElement('button'), { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null }));
+    h.p.openRecord('nxt', { pick: true });
     const html = h.body();
-    const whats = [...html.matchAll(/class="rsegb(?: on)?" role="radio" aria-checked="(true|false)" data-act="r-what" data-index="\d" data-key="[^"]+">([^<]+)<\/button>/g)].map(m => [m[2], m[1]]);
-    assert.deepEqual(whats, [['This game', 'true'], ['Every Tottenham game', 'false'], ['Every Premier League game', 'false']]);
-    assert.doesNotMatch(html, /When it stops|<select/, '#358: no When it stops, no selects');
-    assert.match(html, /<span class="rrn">Extra time<\/span><span class="rrv"><b>Usual<\/b><\/span>/);
-    assert.ok(!html.includes('provider connection'));
+    assert.doesNotMatch(html, /[Ee]very |When it stops|<select/, '#358 and Q5: no plan choices, no When it stops, no selects');
+    assert.match(html, /<span class="popup-label">Extra time<\/span><\/span><span class="popup-value pig-amount">Usual<\/span>/);
     await h.settle();
-    h.press({ 'data-act': 'r-what', 'data-index': '1' });
-    assert.equal(h.footer('r-save').textContent, 'Record every game');
-    assert.doesNotMatch(h.body(), /data-to="channel"/, 'a rule records each game on its own channel: no Channel row');
-    h.choose('sp-rec-pre', '5');
+    h.choose('extra-pre', '5');
+    h.choose('extra-post', '30');
+    assert.match(h.body(), />5 min early, 30 min late</, 'the Extra time row says what was chosen');
     assert.ok(!h.body().includes('the recording waits'), 'no provider-connection note');
-    h.choose('sp-rec-post', '30');
-    assert.match(h.body(), /<b>5 min early, 30 min late<\/b>/, 'the Extra time row says what was chosen');
+    assert.equal(h.footer('r-save').textContent, 'Record game');
     h.footer('r-save').click();
     await h.settle();
-    assert.deepEqual(plain(h.calls.find(c => c[0] === 'rule')), ['rule', { kind: 'team', match: 'Tottenham', sport: 'Football', preBufferMin: 5, postBufferMin: 30 }]);
-    assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 0);
+    const sent = plain(h.calls.find(c => c[0] === 'schedule')[1]);
+    assert.deepEqual([sent.gameId, sent.preBufferMin, sent.postBufferMin], ['nxt', 5, 30]);
+    assert.equal(h.calls.filter(c => c[0] === 'rule').length, 0);
 });
 
-test('every Premier League game is a `sport` rule on the league; a failure stays in the window with its error', async () => {
+test('a failure to record stays in the window with its error', async () => {
     const h = await harness();
-    h.b.context.API.recordings.addRule = async () => { throw Object.assign(new Error('nope'), { status: 400, data: { error: 'That rule is not valid.' } }); };
+    h.b.context.API.recordings.schedule = async () => { throw Object.assign(new Error('nope'), { status: 400, data: { error: 'That time is not valid.' } }); };
     h.p.openRecord('nxt');
-    h.press({ 'data-act': 'r-what', 'data-index': '2' });
     h.footer('r-save').click();
     await h.settle();
     assert.ok(h.dialog(), 'it stays open');
-    assert.match(h.body(), /<p class="rerr" role="alert">[^<]+<\/p>/);
-});
-
-test('a page game without a card (no game id): Settings\' Finish late, and no game id sent', async () => {
-    const h = await harness();
-    const g = { ...h.f.games.find(x => x.id === 'nxt'), id: 'fx:EPL:9', synthetic: true, followed: false };
-    h.p.game = (id) => (id === g.id ? g : null);
-    h.p.openRecord(g.id);
-    await h.settle();
-    h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
-    assert.match(h.body(), /<span class="rval pig-amount" id="sp-rec-post" aria-live="polite">5 min<\/span>/, 'no game: Finish late starts at Settings\' usual');
-    h.press({ 'data-act': 'r-screen', 'data-to': 'main' });
-    h.footer('r-save').click();
-    await h.settle();
-    assert.equal(h.calls.find(c => c[0] === 'schedule')[1].gameId, undefined);
+    assert.match(h.body(), /<p class="popup-error" role="alert">[^<]+<\/p>/);
 });
 
 // 0662 (#323 Codex review of step 5): a game already set to record is changed, never scheduled a second time.
 const row = (o) => ({ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, endsWith: 'event', source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2', ...o });
 for (const [entry, how] of [['the record page on another channel', (h) => { h.p.openRecord('nxt', { channel: '2:k5' }); }]]) {
-    test(`Change recording from ${entry}: Set to record, its own padding, Done sends only what changed with PUT`, async () => {
+    test(`Change recording from ${entry}: Set to record, its own padding, Save changes sends only what changed with PUT`, async () => {
         const h = await harness({ scheduled: [row()] });
         h.f.games.find(x => x.id === 'nxt').recording = { scheduleId: 4, status: 'scheduled' };
         how(h);
         await h.settle();
         const html = h.body();
-        assert.match(html, /<span class="rk">RECORD · PREMIER LEAGUE<\/span><span class="rmeta pig-amount">[^<]+<\/span>/);
-        assert.match(html, /<p class="rset"><span class="rdot" aria-hidden="true"><\/span>Set to record<\/p>/);
-        assert.match(html, /<div class="rrow"><span class="rrn">Channel<\/span><span class="rrv"><b>Stan Sport 2<\/b>/, 'the channel it records on, not a choice');
-        assert.doesNotMatch(html, /r-what|data-to="channel"/, 'one schedule: no What, no channel to choose');
-        assert.match(html, /<b>2 min early, 15 min late<\/b>/, 'its own padding');
+        assert.match(h.dialog().querySelector('.popup-meta').innerHTML, /^<p class="pig-amount">Premier League · [^<]+<\/p><p class="pig-amount">Set to record<\/p>/);
+        assert.match(html, /<div class="popup-row"><span class="popup-words"><span class="popup-label">Quality<\/span><\/span><span class="popup-value pig-amount">Stan Sport 2<\/span>/, 'the channel it records on, not a choice');
+        assert.doesNotMatch(html, /data-to="quality"/, 'one schedule: no channel to choose');
+        assert.match(html, />2 min early, 15 min late</, 'its own padding');
         h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
-        assert.match(h.body(), /id="sp-rec-pre" aria-live="polite">2 min</);
-        assert.match(h.body(), /id="sp-rec-post" aria-live="polite">15 min</);
+        assert.match(h.body(), /id="extra-pre" aria-live="polite">2 min</);
+        assert.match(h.body(), /id="extra-post" aria-live="polite">15 min</);
         h.press({ 'data-act': 'r-screen', 'data-to': 'main' });
-        assert.equal(h.footer('r-save').textContent, 'Done');
         assert.equal(h.footer('r-cancel').textContent, 'Cancel recording');
-        assert.equal(h.footer('r-close'), null, 'two buttons: Cancel recording and Done');
-        h.choose('sp-rec-post', '30');
+        assert.equal(h.footer('r-save'), null, 'nothing changed yet: nothing to save');
+        h.choose('extra-post', '30');
+        assert.equal(h.footer('r-save').textContent, 'Save changes');
         h.footer('r-save').click();
         await h.settle();
         assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 0, 'no second schedule');
@@ -184,20 +151,20 @@ for (const [entry, how] of [['the record page on another channel', (h) => { h.p.
     });
 }
 
-// #347 (Codex sign-off 2): More options… always picks an airing first, even with the game set to record; Save then
+// #347 (Codex sign-off 2): Record another day (a Test on for days) picks an airing first, even with the game set to record; Save then
 // changes the schedule of the airing chosen (0662: never a second schedule of it), or records another airing.
-test('More options… on a game set to record: the airings to choose; the same airing chosen changes its schedule with PUT', async () => {
+test('Record another day on a game set to record: the airings to choose; the same airing chosen changes its schedule with PUT', async () => {
     const listed = [];
     const h = await harness({ scheduled: listed });
     const nxt = h.f.games.find(x => x.id === 'nxt');
     nxt.recording = { scheduleId: 4, status: 'scheduled' };
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    h.p.openRecord('nxt', { pick: true });
     await h.settle();
-    assert.doesNotMatch(h.body(), /class="rset"/, 'not the set-to-record window');
-    h.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
+    assert.doesNotMatch(h.dialog().querySelector('.popup-meta').innerHTML, /Set to record/, 'not the set-to-record window');
+    h.press({ 'data-act': 'r-screen', 'data-to': 'quality' });
     assert.match(h.body(), /aria-checked="true" data-act="r-on" data-index="0"/, 'the best airing chosen, the others offered');
     h.press({ 'data-act': 'r-screen', 'data-to': 'main' });
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-post', '30');
     listed.push(row({ program_start: nxt.channels[0].start, program_end: nxt.channels[0].end, gameId: 'nxt' }));
     h.footer('r-save').click();
     await h.settle();
@@ -210,14 +177,14 @@ test('Change recording while it records: Start early is locked, only Finish late
     h.f.games.find(x => x.id === 'ars').recording = { scheduleId: 4, status: 'recording' };
     h.p.openRecord('ars');
     await h.settle();
-    assert.match(h.body(), /Recording now<\/p>/);
+    assert.match(h.dialog().querySelector('.popup-meta').innerHTML, /Recording now<\/p>/);
     h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
-    assert.match(h.body(), /<div class="rstepper off"><span class="rrn">Start early<\/span><span class="rval pig-amount" id="sp-rec-pre" aria-live="polite">Started<\/span><\/div>/, 'Start early: Started, no − or +');
+    assert.match(h.body(), /<div class="popup-row is-off"><span class="popup-words"><span class="popup-label">Start early<\/span><\/span><span class="popup-minutes pig-amount" id="extra-pre" aria-live="polite">Started<\/span><\/div>/, 'Start early: Started, no − or +');
     assert.match(h.body(), /data-field="post" data-delta="-1"/, 'Finish late still changes');
     assert.doesNotMatch(h.body(), /data-field="pre"/);
     h.press({ 'data-act': 'r-screen', 'data-to': 'main' });
     assert.equal(h.footer('r-cancel').textContent, 'Stop recording');
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-post', '30');
     h.footer('r-save').click();
     await h.settle();
     assert.deepEqual(plain(h.calls.find(c => c[0] === 'PUT')), ['PUT', '/recordings/scheduled/4', { postBufferMin: 30 }]);
@@ -226,13 +193,10 @@ test('Change recording while it records: Start early is locked, only Finish late
     gone.f.games.find(x => x.id === 'nxt').recording = { scheduleId: 4, status: 'scheduled' };
     gone.p.openRecord('nxt');
     await gone.settle();
-    assert.match(gone.body(), /<p class="rset off"><span class="rdot" aria-hidden="true"><\/span>Ended<\/p>/);
+    assert.match(gone.dialog().querySelector('.popup-meta').innerHTML, /<p class="pig-amount">Ended<\/p>/);
     assert.match(gone.body(), /This recording has finished or no longer exists, so it cannot be changed\./);
     assert.doesNotMatch(gone.body(), /data-to="extra"/, 'nothing to change');
-    assert.equal(gone.footer('r-cancel').disabled, true);
-    gone.footer('r-save').click();
-    await gone.settle();
-    assert.equal(gone.dialog(), null, 'Done only closes');
+    assert.deepEqual([gone.footer('r-cancel'), gone.footer('r-save')], [null, null], 'nothing to press');
     assert.equal(gone.calls.filter(c => c[0] === 'PUT').length, 0);
 
 });
@@ -260,17 +224,10 @@ test('HARD RULE: with scores hidden the record page holds no score, result or wi
             open(id);
             await h.settle();
             const d = h.dialog();
-            const text = [h.body(), d.querySelector('.ui-dialog-title').textContent, d.getAttribute('aria-label') || '',
+            const text = [h.body(), d.querySelector('.popup-meta').innerHTML, d.querySelector('.ui-dialog-title').textContent, d.getAttribute('aria-label') || '',
                 ...d.querySelectorAll('button').map(btn => `${btn.textContent} ${btn.getAttribute('aria-label') || ''}`)].join('\n');
             assertNoScores(text, `${id} window`);
             assert.doesNotMatch(text, /\bFinal\b|FINAL|won\b|winner/i, `${id}: no result`);
         }
     }
-});
-
-test('on a phone the windows are a sheet from the bottom with full-width buttons', () => {
-    assert.match(rulesFor('.ui-dialog.sp-window', { media: 'max-width: 768px' }), /margin:\s*auto 0 0/);
-    assert.match(rulesFor('.ui-dialog.sp-window', { media: 'max-width: 768px' }), /border-radius:\s*20px 20px 0 0/);
-    assert.match(rulesFor('.ui-dialog.sp-window .ui-dialog-footer .btn', { media: 'max-width: 768px' }), /min-height:\s*44px/);
-    assert.match(rulesFor('.sp-win .rchoice.on'), /background:\s*var\(--sel\)/);
 });

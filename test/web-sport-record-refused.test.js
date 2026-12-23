@@ -31,14 +31,14 @@ async function harness(fail) {
     return { b, p, f, calls, settle, save, body, state };
 }
 
-test('#347: the cancel begins between the page\'s check and the POST: More options shows Cancelling… and why, until the schedule list says that cancel has ended', async () => {
+test('#347: the cancel begins between the page\'s check and the POST: the record page shows Cancelling… and why, until the schedule list says that cancel has ended', async () => {
     const h = await harness(CANCELLING);
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    h.p.openRecord('nxt', { pick: true });
     h.save().click();
     await h.settle();
     assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 1, 'the POST was sent and refused');
     assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Cancelling…', true]);
-    assert.match(h.body(), /class="rerr" role="alert">A recording of this is being cancelled\./);
+    assert.match(h.body(), /class="popup-error" role="alert">A recording of this is being cancelled\./);
     // Codex (409 sign-off, medium): a front answer alone never clears it: the schedule list still has #9 cancelling (a
     // schedule of another game at that channel and start, which no card names)
     h.state.rows = [{ id: 9, status: 'cancelling', gameId: 'espn:soccer/eng.1:99', source_id: 1, channel_item_id: '102', program_start: 0, program_end: 1 }];
@@ -70,8 +70,8 @@ test('#347: API.request carries a refusal\'s code and schedule id', async () => 
     assert.deepEqual([err.status, err.code, err.scheduleId, err.message], [409, 'cancelling', 9, 'That recording is still being cancelled. Try again in a moment.']);
 });
 
-// #357 finding 3: the 409 answers after the person has chosen another airing: Cancelling… stays on the airing submitted.
-test('#357: a delayed cancelling refusal marks the airing that was submitted, not the one chosen meanwhile', async () => {
+// #357 finding 3: another airing pressed while the POST is out is not taken (what is sent is what is shown); the 409 marks the one submitted.
+test('#357: a delayed cancelling refusal marks the airing that was submitted, and none can be chosen meanwhile', async () => {
     let answerPost;
     const calls = [], f = answer();
     const nxt = f.games.find(g => g.id === 'nxt');
@@ -89,15 +89,17 @@ test('#357: a delayed cancelling refusal marks the airing that was submitted, no
     const save = () => b.document.body.querySelector('dialog [data-act="r-save"]');
     const choose = (i) => { const n = b.document.createElement('button'); n.setAttribute('data-act', 'r-on'); n.setAttribute('data-index', String(i));
         b.document.body.querySelector('dialog .ui-dialog-body').appendChild(n); n.click(); };
-    p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    p.openRecord('nxt', { pick: true });
     assert.equal(p.window.st.index, 0);
     save().click();
     await settle();
     assert.deepEqual(calls.filter(c => c[0] === 'schedule').map(c => c[1].channelItemId), ['102'], 'airing A submitted');
     choose(1); // the person picks B while the POST is pending
+    assert.equal(p.window.st.index, 0);
     answerPost();
     await settle();
-    assert.equal(p.window.st.index, 1);
+    assert.equal(p.window.st.index, 0);
+    choose(1);
     assert.deepEqual([save().textContent, !!save().disabled], ['Record game', false], 'B is not being cancelled');
     choose(0);
     assert.deepEqual([save().textContent, !!save().disabled], ['Cancelling…', true], 'A, the airing refused, waits');
@@ -106,7 +108,7 @@ test('#357: a delayed cancelling refusal marks the airing that was submitted, no
 // #357 finding 4: the refusal is rechecked against the schedule list even when the front page cannot be read.
 async function refused() {
     const h = await harness(CANCELLING);
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    h.p.openRecord('nxt', { pick: true });
     h.save().click();
     await h.settle();
     assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Cancelling…', true]);
@@ -128,5 +130,5 @@ test('#357: Sport cannot refresh and the schedule list cannot be read either: Ca
     await h.p.refresh(); await h.settle();
     assert.ok(h.calls.some(c => c[1] === '/recordings/scheduled' && c[0] === 'GET'), 'the list was asked');
     assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Cancelling…', true]);
-    assert.match(h.body(), /class="rerr" role="alert">A recording of this is being cancelled\./);
+    assert.match(h.body(), /class="popup-error" role="alert">A recording of this is being cancelled\./);
 });

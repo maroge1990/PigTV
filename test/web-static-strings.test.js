@@ -19,19 +19,17 @@ const ROWS = [
 
     // public/css/main.css
     { file: 'css/main.css', text: 'epg-channel-info {', why: '0017: guide cell + transcode + uncategorized: whole-cell cursor' },
-    { file: 'css/main.css', text: 'btn-go-live', why: '0019: category order preserved client-side: live button styles' },
+    { file: 'css/player.css', text: '.pl-live.at-live', why: '0019: category order preserved client-side: live button styles' },
     { file: 'css/main.css', text: 'EF7AAE', why: '0021: PigTV rebrand + recording fix: accent retuned (the 3 Oct brand refresh)' },
     { file: 'css/main.css', text: 'pig-canvas: var(--color-bg-primary)', why: '0021: PigTV rebrand + recording fix: --pig-* aliases bridge the vendored CSS' },
     { file: 'css/main.css', bre: 'data-theme=.light', why: '0022: HE-AAC, categories, themes, compression: light tokens' },
-    { file: 'css/main.css', text: 'skip-ad-btn', why: '0032: ad detection: skip button styles' },
-    { file: 'css/main.css', bre: '.transcode-status.error', why: '0065: Web player media-error reporting: the error badge has a style' },
+    { file: 'css/player.css', text: 'skip-ad-btn', why: '0032: ad detection: skip button styles' },
     { file: 'css/main.css', bre: '.movie-card', absent: true, why: '0122: the fork\'s leftovers removed (W2.1): no movie/series CSS' },
 
     // public/index.html
     { file: 'index.html', text: 'recording-conflict-banner', why: '0007: Recording banner: banner markup' },
     { file: 'index.html', text: 'data-tab="recording"', why: '0017: settings reorganisation: Recording tab' },
     { file: 'index.html', text: 'id="tab-ui"', why: '0017: settings reorganisation: UI panel (under System)' },
-    { file: 'index.html', text: 'setting-vaapi-hw-decode', why: '0018: transcode strategy: hw decode toggle' },
     { file: 'index.html', text: 'btn-stop', why: '0019: category order preserved client-side: stop button markup' },
     { file: 'index.html', text: 'btn-go-live', why: '0019: category order preserved client-side: go-live button markup' },
     { file: 'index.html', text: 'pig-canvas-bloom', why: '0021: PigTV rebrand + recording fix: corner bloom on the app canvas' },
@@ -63,7 +61,6 @@ const ROWS = [
     { file: 'index.html', text: 'id="sports-preview-list"', why: '0149: web Settings -> Sports (C-I): with the preview table' },
     { file: 'index.html', bre: '<script src="/js/pages/SportSettings.js', why: '0149: web Settings -> Sports (C-I): Settings › Your sport is loaded' },
     { file: 'index.html', text: 'Recognised in the next 72 hours', why: '0153: the sport horizon is a whole weekend (C-I): the web preview says so' },
-    { file: 'index.html', text: 'dvr-setting-prompt-timeout', why: '0158: an unanswered recording prompt no longer blocks a recording forever: and a web Settings field' },
     { file: 'index.html', text: 'id="tab-providers"', why: '0172: the provider admin pages (multi-provider P4): the Providers tab has its section' },
     { file: 'index.html', text: 'id="tab-backuplinks"', why: '0172: the provider admin pages (multi-provider P4): and so does Backup links' },
     { file: 'index.html', bre: 'pages/BackupLinksSettings.js', why: '0172: the provider admin pages (multi-provider P4): its script is loaded (before Settings.js builds it)' },
@@ -73,7 +70,6 @@ const ROWS = [
     { file: 'index.html', text: 'id="tab-debug"', absent: true, why: '0182-0187: one Providers section, six tabs, sport lists, the build number: the Debug tab is gone' },
     { file: 'index.html', text: 'id="setting-relay-enabled"', why: '0188-0189: interruptions, in-stream recovery and the standby (off by default): Settings has the In-stream recovery switch' },
     { file: 'index.html', text: 'id="setting-standby-enabled"', why: '0188-0189: interruptions, in-stream recovery and the standby (off by default): Settings has the Hot standby switch' },
-    { file: 'index.html', text: 'id="setting-warm-next-channel"', why: 'R11: the warming switch is in Settings: Settings has a Warm the next channel switch' },
     { file: 'index.html', text: 'id="setting-max-resolution"', absent: true, why: '#322: re-encodes are fixed at 1080p, medium quality, audio mix auto: no Max resolution control' },
     { file: 'index.html', text: 'id="setting-quality"', absent: true, why: '#322: re-encodes are fixed at 1080p, medium quality, audio mix auto: no Quality preset control' },
     { file: 'index.html', text: 'id="setting-audio-mix"', absent: true, why: '#322: re-encodes are fixed at 1080p, medium quality, audio mix auto: no Audio mix preset control' },
@@ -101,16 +97,14 @@ const ROWS = [
     // public/js/components/ChannelList.js
     { file: 'js/components/ChannelList.js', bre: 'categoryNames.get(`${row.sourceId}:${row.category}`) || row.category', why: '0017: guide cell + transcode + uncategorized: group name fallback (0121: from /api/library/categories, else the category id)' },
     { file: 'js/components/ChannelList.js', bre: 'a.localeCompare(b)', absent: true, why: '0019: category order preserved client-side: ChannelList group sort removed' },
-    { file: 'js/components/ChannelList.js', text: 'Choose what to show under Settings', why: '0022: HE-AAC, categories, themes, compression: empty state wording (0121: points at Manage Content when a source exists)' },
-    { file: 'js/components/ChannelList.js', bre: 'API.library.allChannels()', why: '0121: the web reads /api/library (W2.1): the live sidebar pages /api/library/channels' },
+    { file: 'js/components/ChannelList.js', bre: 'API.library.allChannels()', why: '0121: the web reads /api/library (W2.1): the channels page /api/library/channels' },
     { file: 'js/components/ChannelList.js', bre: 'API.library.favourites()', why: '0121: the web reads /api/library (W2.1): and reads /api/library/favourites' },
-    { file: 'js/components/ChannelList.js', bre: 'window.app.player.play(channel, null)', why: '0121: the web reads /api/library (W2.1): and plays by channel identity, never a stream URL' },
+    { file: 'js/components/ChannelList.js', text: 'window.app?.player?.play(channel, null)', why: '0121: the web reads /api/library (W2.1): and plays by channel identity, never a stream URL' },
     { file: 'js/components/ChannelList.js', bre: '/proxy/xtream\\|/proxy/epg\\|API\\.proxy', absent: true, why: '0121: the web reads /api/library (W2.1): public/js/components/ChannelList.js no longer calls the Xtream-emulation or whole-EPG routes' },
 
     // public/js/components/EpgGuide.js
     { file: 'js/components/EpgGuide.js', text: 'navigateTo', why: '0010: Guide → Live TV: navigation call' },
     { file: 'js/components/EpgGuide.js', bre: 'channelId.*sourceId', why: '0010: Guide → Live TV: ID-based lookup' },
-    { file: 'js/components/EpgGuide.js', text: 'resize-handle', why: '0017: guide cell + transcode + uncategorized: whole-cell click guard' },
     { file: 'js/components/EpgGuide.js', bre: 'API.library.guide({ start, end, limit: 500, cursor })', why: '0121: the web reads /api/library (W2.1): the guide pages /api/library/guide with a cursor' },
     { file: 'js/components/EpgGuide.js', bre: '/proxy/xtream\\|/proxy/epg\\|API\\.proxy', absent: true, why: '0121: the web reads /api/library (W2.1): public/js/components/EpgGuide.js no longer calls the Xtream-emulation or whole-EPG routes' },
 
@@ -185,11 +179,11 @@ const ROWS = [
 
     // public/js/pages/RecordingsPage.js
     { file: 'js/pages/RecordingsPage.js', text: 'startBreaksWatch', why: '0023: light theme fix + manual compress: compression polling' },
-    { file: 'js/pages/RecordingsPage.js', bre: 'this.recordings = items', why: '0023: light theme fix + manual compress: recordings list stored' },
+    { file: 'js/pages/RecordingsPage.js', text: 'this.data.recordings = items', why: '0023: light theme fix + manual compress: recordings list stored' },
     { file: 'js/pages/RecordingsPage.js', text: 'resumeBreaksWatchIfNeeded', why: '0025: CQP fallback + status: resumes watching' },
-    { file: 'js/pages/RecordingsPage.js', bre: 'recordingsList.offsetParent', why: '0025: CQP fallback + status: pauses when off screen' },
+    { file: 'js/pages/RecordingsPage.js', text: 'this.lists.recorded.offsetParent', why: '0025: CQP fallback + status: pauses when off screen' },
     { file: 'js/pages/RecordingsPage.js', text: 'attachAdSkipping', why: '0032: ad detection: player skip support' },
-    { file: 'js/pages/RecordingsPage.js', text: 'waiting: \'Waiting for viewer\'', why: '0082: a recording waiting for a viewer is listed, cancellable and not duplicated: the web page labels it instead of showing the raw status' },
+    { file: 'js/pages/RecordingsPage.js', text: 'Waiting for a provider someone is watching', why: '0082: a recording waiting for a viewer is listed, cancellable and not duplicated: the web page labels it instead of showing the raw status' },
     { file: 'js/pages/RecordingsPage.js', text: 'renderRecentProblems(items)', why: '0156: schedule observability and recent problems: the web Recordings page has a Recent problems section' },
 
     // public/js/pages/Settings.js
@@ -208,8 +202,7 @@ const ROWS = [
     { file: 'js/pages/settings/SportPreview.js', text: 'guide title', why: '0151: web Settings -> Sports preview grouped by kind: the merged guide titles are listed' },
     { file: 'js/pages/Settings.js', bre: 'this.providers = new ProvidersSettings();', why: '0172: the provider admin pages (multi-provider P4): Settings builds the Providers panel' },
     { file: 'js/pages/Settings.js', bre: 'this.backupLinks = new BackupLinksSettings();', why: '0172: the provider admin pages (multi-provider P4): and the Backup links panel' },
-    { file: 'js/pages/settings/Hardware.js', text: 'bind(\'setting-warm-next-channel\', \'warmNextChannel\');', why: 'R11: the warming switch is in Settings: and saves it' },
-    { file: 'js/pages/settings/Hardware.js', bre: 'standby.checked = s.standbyEnabled === true && s.relayEnabled === true;', why: '0203: TS captures; audio re-encoded and decode-checked: Hot standby never shows ticked while recovery is off' },
+    { file: 'js/pages/settings/Playback.js', bre: 'standby.checked = s.standbyEnabled === true && s.relayEnabled === true;', why: '0203: TS captures; audio re-encoded and decode-checked: Hot standby never shows ticked while recovery is off' },
 
     // public/js/pages/StatusPage.js
     { file: 'js/pages/StatusPage.js', text: 'data-kill-all', why: '0008+0014: M3U sort order + ID fix: stop-all button (Status page)' },
@@ -413,14 +406,14 @@ const offences = (rows, test) => rows.filter(test).map((r) => `${r.where}  ${r.t
 
 test('#276 corpus: the pages and scripts yielded the text a person reads (a dead extractor would pass every rule)', () => {
     assert.ok(CORPUS.length > 800, `only ${CORPUS.length} pieces of text`);
-    for (const must of ['Live TV', 'Recording rules', 'Loading…', 'Sign in']) assert.ok(CORPUS.some((r) => r.text.includes(must)), must);
+    for (const must of ['TV Guide', 'Recording rule', 'Loading…', 'Sign in']) assert.ok(CORPUS.some((r) => r.text.includes(must)), must);
 });
 
 // The glossary: the word to use, and the words that mean the same thing.
 const GLOSSARY = [
     { use: 'provider', banned: /\b[Ss]ources?\b/, why: 'a provider is never a "source"' },
     { use: 'provider / M3U address', banned: /\b[Pp]laylists?\b(?!\.m3u)/, why: 'a provider is never a "playlist"' },
-    { use: 'Sport', banned: /\bSports\b/, why: '"Sport" is the page and the tab' },
+    { use: 'Sport', banned: /\bSports\b(?! teams\b)/, why: '"Sport" is the page and the tab; "Sports teams" is a heading of Recordings (the approved design)' },
     { use: 'Sign in / Sign out', banned: /\b(?:Logout|Log out|Log in|Sign In|Sign Out)\b/, why: 'Sign in and Sign out' },
     { use: 'favourite', banned: /\b[Ff]avorites?\b/, why: 'favourite(s), in words' },
     { use: 'Hide scores / Scores hidden', banned: /spoiler/i, why: 'the setting is "Hide scores" on every platform (code identifiers such as avoidSpoilers are not words a person reads)' },
@@ -513,12 +506,13 @@ test('#276 one rose button (btn-primary) per screen; a per-row action is never r
     assert.ok(Object.values(counts).filter((n) => n === 1).length >= 6, 'the extractor found the primaries');
     // Scripts that draw buttons: at most this many btn-primary in the file, and why (each is its own screen or exclusive with the others).
     const SCRIPT_PRIMARIES = {
-        'pages/RecordingsPage.js': [2, 'Play on the page (one recording at a time); Resume in the player dialog'],
-        'pages/SportsPage.js': [1, 'the record dialog\'s Record this game or Save recording (a screen of its own); the empty page\'s button is a state block\'s primary: true'],
+        'pages/RecordingsPage.js': [0, 'the empty page\'s and the load error\'s button is a state block\'s primary: true'],
+        'pages/SportsPage.js': [2, 'the record pop-up\'s Record game, or its Save changes (one or the other); the empty page\'s button is a state block\'s primary: true'],
         'pages/SportView.js': [0, 'the Sport pages\' rose button is the hero\'s Watch or Remind me (.pill.primary)'],
         'pages/ProvidersSettings.js': [1, 'Add provider on the one new card; a saved card\'s Save is secondary'],
         'pages/SportSettings.js': [1, 'Follow this sport'],
-        'components/EpgGuide.js': [1, 'Record in the programme dialog'],
+        'components/EpgGuide.js': [1, 'Watch now or Record in a programme\'s pop-up'],
+        'components/PopUp.js': [1, 'a pop-up\'s one main action'],
         'components/SourceManager.js': [0, 'Show on a new group is a per-row action'],
         'components/ChannelList.js': [0, ''], 'pages/Settings.js': [0, ''], ...Object.fromEntries(SETTINGS_FILES.map((f) => [f, [0, '']])), 'pages/StatusPage.js': [0, ''], 'pages/BackupLinksSettings.js': [0, ''], 'ui.js': [1, 'a state block\'s action may ask for primary: true']
     };

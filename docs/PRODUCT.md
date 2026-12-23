@@ -23,19 +23,19 @@ exists, not built).
 |---|---|---|---|---|---|
 | Live TV | One playback path: the server probes a channel and starts an HLS session that copies what the client can decode and re-encodes only what it cannot; HDR and frame rate declared so an Apple TV switches mode | ✓ | ✓ | ✓ | shipped |
 | Guide | XMLTV guide in the provider's channel order, with channel numbers as labels, logos, channel health and EPG matching; categories each person shows, hides and orders, synced across devices (tvOS since 1.2.0) | ✓ | ✓ (UIKit grid) | ✓ (grid on iPad, On now list on iPhone) | shipped |
-| Home | Continue watching, favourites on now, starting soon, sport now and next | — (the web has no Home: it opens on Live TV, favourites first in the channel list; the Guide's group menu has Favourites) | ✓ (opens first) | ✓ | shipped |
+| Home | Continue watching, favourites on now, starting soon, sport now and next | — (the web has no Home and no Live TV page: it opens on Sport, and the Guide's category list has Favourites; D-94) | ✓ (opens first) | ✓ | shipped |
 | Providers and failover | A primary provider with ordered backups, cross-provider channel links, failover at start; a new provider's details are tested before it is saved and synced ("Save anyway" after a failed test); disabling the primary hides its channels until it is enabled, what is booked still records (D-88); before a provider is deleted, what only it has is named, and one that records is not deleted | admin | — | — | shipped |
-| Shared provider connection | One connection per stream, shared by viewers, recordings, the probe, relay legs and standbys | — | — | — | shipped (on by default) |
+| Shared provider connection | One connection per stream, shared by viewers, recordings, the probe, relay legs and standbys | — | — | — | shipped (always on, D-92) |
 | In-stream recovery and hot standby | A relay that splices a new leg or a ready standby into a play when the feed stops | — | ✓ | ✓ | gated (Settings → Playback) |
-| Relay timeline renewal | A fresh leg after a shared-connection reconnect | — | — | — | on by default since 0924 when in-stream recovery is on (D-81) |
-| Recordings | Scheduled from the guide, made on the server, ad-break detection (Comskip), playback with break skipping; on the web, picture cards with Coming up, rules and recent problems on one page, and delete or cancel with a 10-second Undo | ✓ | ✓ | ✓ | shipped |
+| Relay timeline renewal | A fresh leg after a shared-connection reconnect | — | — | — | on whenever in-stream recovery is (D-92) |
+| Recordings | Scheduled from the guide, made on the server, ad-break detection (Comskip), playback with break skipping; on the web, Recorded (Continue watching, the Library with a filter), Scheduled and Recurring, watched marks, choosing several, and delete or cancel with a 10-second Undo | ✓ | ✓ | ✓ | shipped |
 | Segmented recordings | Watch a recording from the start while it records; survives restarts and failover | — | ✓ | ✓ | always on (D-48) |
 | Offline downloads | A finished recording downloaded to the iPad or iPhone over Wi-Fi, in the background (resumes after an interruption), to play with no connection, also from the Offline screen; Sign out deletes them (#374) | — | — | ✓ | implemented |
 | Recording rules | Sport follow and series rules, de-duplicated | ✓ | ✓ | ✓ | shipped |
 | Sport events (C-I) | Sport recognised per programme across every channel, with a follow list, replays and a 72-hour horizon, checked against ESPN's free fixtures | ✓ | ✓ | ✓ | shipped |
 | Live now dashboard (C-O) | Live and upcoming games with scores, Hide scores and delay settings | — (the web reads C-R since Web 3) | older builds | older builds | retired (server 4.0.0) |
-| Sport pages | The front page, a page per sport and league, F1, cricket and events, with the record menu (see Sport below) | ✓ (Web 3, the Apple look) | ✓ | ✓ | shipped |
-| Search | One search from the top bar of every page (D-66): teams (Follow), games and programmes on now or later (LIVE / NEW, episode; Watch, Record), channels (Watch) and recordings (Play); recent searches kept per browser (C-Y, #57) | ✓ (side by side, stacked when narrow) | ✓ (its own tab since 1.1.0, filter pills) | (D-66) | shipped |
+| Sport pages | The front page, a page per sport and league, F1, cricket and events, with the record menu (see Sport below) | the front page only: Catch up, Live now, Coming up, Upcoming | ✓ | ✓ | shipped |
+| Search | One search from the top bar of every page (D-66): games and programmes on now or later, teams, recordings and channels in one ranked list with filter pills; a press plays or opens, ⋯ is the menu; recent searches kept per browser (C-Y, #57) | ✓ (a page; grouped by kind on a phone) | ✓ (its own tab since 1.1.0, filter pills) | (D-66) | shipped |
 | Status (web Settings › Status) | What is playing and recording, providers, the last 7 days, "Needs attention", details on demand | admin | — | — | shipped |
 | Top Shelf | Favourites as rendered cards with play links | — | ✓ | — | shipped |
 | Device pairing | Pair an Apple device by approving a code in the web app | admin | ✓ | ✓ | shipped |
@@ -78,8 +78,7 @@ lists, which the guide covers.
   (scheduled on the device from the known start time, refreshed when the schedule changes), with Watch opening the app
   on the coverage. On Apple TV, which has no notification banners for apps, it is an in-app banner over whatever is on
   screen, playback included. Recording is a separate action.
-- **Recording from sport pages:** record a session or game, and rules such as "every race session" or "every game for
-  team X".
+- **Recording from Sport:** record a session or game; every game of a followed team is its switch in Settings › Sport.
 - **Preferred channels per sport:** a sport (F1 alone is on 15–20 channels) has an ordered channel preference, set from
   the record sheet or a channel's options ("use this channel for Formula 1"). Default order: UHD before FHD before HD,
   then favourites. Watch and recording both use it; a recording falls back to the next channel if the first is

@@ -5,6 +5,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { browser, answer, page, stepTo, pressIn } = require('./helpers/sportWeb');
+const { FakeEvent } = require('./helpers/fakeDom');
 
 const row = (o) => ({ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, endsWith: 'event', source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2', ...o });
 async function harness({ schedule } = {}) {
@@ -29,16 +30,16 @@ test('started recording while the page was open: no 409, Start early locked with
     const h = await harness();
     h.p.openRecord('nxt'); // C-R: nxt is set to record (scheduleId 4)
     await h.settle();
-    h.choose('sp-rec-pre', '5');
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-pre', '5');
+    h.choose('extra-post', '30');
     h.state.scheduled = [row({ status: 'recording' })];
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'PUT').length, 0, 'nothing the server would refuse');
-    assert.match(h.body(), /<p class="rerr" role="alert">It has started recording, so only Finish late can change now\. Nothing was changed\.<\/p>/);
-    assert.match(h.body(), /Recording now<\/p>/);
-    assert.match(h.body(), /<b>2 min early, 30 min late<\/b>/, 'Start early back to its own value');
+    assert.match(h.body(), /<p class="popup-error" role="alert">It has started recording, so only Finish late can change now\. Nothing was changed\.<\/p>/);
+    assert.match(h.b.document.body.querySelector('dialog .popup-meta').innerHTML, /Recording now<\/p>/);
+    assert.match(h.body(), />2 min early, 30 min late</, 'Start early back to its own value');
     h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
-    assert.match(h.body(), /id="sp-rec-pre" aria-live="polite">Started</, 'locked: Started');
+    assert.match(h.body(), /id="extra-pre" aria-live="polite">Started</, 'locked: Started');
     h.press({ 'data-act': 'r-screen', 'data-to': 'main' });
     await h.save();
 
@@ -49,7 +50,7 @@ test('gone by Save: nothing is sent, the page says so', async () => {
     const h = await harness();
     h.p.openRecord('nxt');
     await h.settle();
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-post', '30');
     h.state.scheduled = [];
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'PUT').length, 0);
@@ -70,4 +71,38 @@ test('a failure after the page was closed is still told', async () => {
     const last = h.b.context.toasts.at(-1);
     assert.equal(last[0], 'The recording could not be scheduled.');
     assert.equal(last[1].kind, 'error');
+});
+
+test('while it saves nothing in it can change, and a second press sends nothing', async () => {
+    const answers = [], h = await harness({ schedule: (d) => new Promise((resolve) => answers.push([d, resolve])) });
+    delete h.f.games.find(g => g.id === 'nxt').recording;
+    h.state.scheduled = [];
+    h.p.openRecord('nxt', { pick: true });
+    await h.settle();
+    await h.save();
+    assert.equal(answers.length, 1);
+    const st = h.p.window.st, was = JSON.stringify([st.post, st.index, st.screen]);
+    h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
+    h.press({ 'data-act': 'r-step', 'data-field': 'post', 'data-delta': '1' });
+    h.press({ 'data-act': 'r-save' });
+    await h.settle();
+    assert.equal(JSON.stringify([st.post, st.index, st.screen]), was);
+    assert.equal(answers.length, 1);
+    assert.equal(h.b.document.body.querySelector('dialog .ui-dialog-body').getAttribute('aria-busy'), 'true');
+    answers[0][1]({});
+    await h.settle();
+    assert.equal(h.p.window, null, 'saved: closed');
+});
+
+test('a booked game\'s window takes no press left over from the one that opened it: its recording is not cancelled', async () => {
+    const h = await harness();
+    h.b.context.performance = { now: () => 1000 };
+    h.p.openRecord('nxt');
+    await h.settle();
+    const cancel = () => h.b.document.body.querySelector('dialog [data-act="r-cancel"]');
+    cancel().dispatchEvent(new FakeEvent('click', { timeStamp: 1200 }));
+    assert.ok(h.p.window, 'still open');
+    assert.equal(h.p.cancels.size, 0);
+    cancel().dispatchEvent(new FakeEvent('click', { timeStamp: 1500 }));
+    assert.equal(h.p.cancels.size, 1);
 });

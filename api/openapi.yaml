@@ -536,7 +536,8 @@ paths:
       tags:
         - Admin
       x-pigtv-clients:
-        - web
+        - ops
+      x-pigtv-caller: An admin's own script; Settings › Channels hides through /api/channels/hide/bulk
       x-pigtv-admin: true
       requestBody:
         content:
@@ -2612,6 +2613,7 @@ paths:
         - Recordings
       x-pigtv-clients:
         - apple
+        - web
       parameters:
         - name: id
           in: path
@@ -2649,6 +2651,7 @@ paths:
         - Recordings
       x-pigtv-clients:
         - apple
+        - web
       parameters:
         - name: id
           in: path
@@ -3099,6 +3102,39 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notStarted:
+                  type: boolean
+                  description: "Only if it has not started: a recording one answers 409 `started` and nothing changes"
+                expect:
+                  type:
+                    - object
+                    - "null"
+                  description: "The channel and airing the viewer saw: a schedule moved since answers 409 `moved` and nothing changes"
+                  properties:
+                    sourceId:
+                      type:
+                        - integer
+                        - string
+                      description: Source id (a number; some clients send it as a string)
+                    channelItemId:
+                      type: string
+                    stableId:
+                      type:
+                        - string
+                        - "null"
+                    programStart:
+                      type: integer
+                  required:
+                    - sourceId
+                    - channelItemId
+                    - programStart
       responses:
         "200":
           description: OK
@@ -3106,6 +3142,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScheduledRecording"
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/EitherUnauthorized"
         "409":
@@ -3348,21 +3386,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
-  /api/settings/sync-status:
-    get:
-      operationId: getSettingsSyncStatus
-      tags:
-        - Admin
-      x-pigtv-clients:
-        - web
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: {}
-        "401":
-          $ref: "#/components/responses/Unauthorized"
   /api/sources:
     get:
       operationId: getSources
@@ -3657,68 +3680,6 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "500":
-          $ref: "#/components/responses/Error"
-  /api/sources/{id}/import-exclusions:
-    get:
-      operationId: getSourcesImportExclusions
-      tags:
-        - Admin
-      x-pigtv-clients:
-        - web
-      x-pigtv-admin: true
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: {}
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-    put:
-      operationId: putSourcesImportExclusions
-      tags:
-        - Admin
-      x-pigtv-clients:
-        - web
-      x-pigtv-admin: true
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                categoryIds: {}
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: {}
-        "400":
-          $ref: "#/components/responses/Error"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-        "409":
           $ref: "#/components/responses/Error"
   /api/sources/{id}/delete-preview:
     get:
@@ -4277,7 +4238,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       responses:
         "200":
           description: OK
@@ -4294,7 +4254,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       parameters:
         - name: league
           in: query
@@ -4324,7 +4283,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       parameters:
         - name: period
           in: query
@@ -4347,7 +4305,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       parameters:
         - name: league
           in: path
@@ -4377,7 +4334,6 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
-        - web
       parameters:
         - name: period
           in: query
@@ -4578,6 +4534,7 @@ paths:
         - Sport
       x-pigtv-clients:
         - apple
+        - web
       parameters:
         - name: scope
           in: query

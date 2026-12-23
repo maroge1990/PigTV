@@ -21,7 +21,7 @@ function browser(scheduledRows) {
     loadUi(context);
     vm.runInContext(webSource('js/components/EpgGuide.js'), context);
     const guide = Object.create(context.EpgGuide.prototype);
-    Object.assign(guide, { schedules: [], pixelsPerMinute: 1 });
+    Object.assign(guide, { schedules: [], cancelled: new Set(), pixelsPerMinute: 1 });
     return { context, document, guide };
 }
 const HOUR = 3600000;
@@ -142,7 +142,7 @@ test('D-85 (Q5 C): the programme on now carries how much of it has gone (--elaps
     assert.doesNotMatch(next, /--elapsed/, 'a later programme has none');
     const css = webSource('css/main.css');
     const rule = (css.match(/\n\.epg-program\.current \{([^}]*)\}/) || [])[1] || '';
-    assert.match(rule, /background: linear-gradient\(to right, var\(--color-epg-elapsed\) var\(--elapsed, 0%\), var\(--color-bg-tertiary\) var\(--elapsed, 0%\)\);/, 'darker up to --elapsed, the usual cell after');
+    assert.match(rule, /background-image: linear-gradient\(to right, var\(--color-epg-elapsed\) var\(--elapsed, 0%\), var\(--color-epg-now\) var\(--elapsed, 0%\)\);/, 'darker up to --elapsed, a step lighter than the other cells after');
     assert.doesNotMatch(rule, /--color-accent/);
 });
 
@@ -184,7 +184,7 @@ test('Codex 1: the gone part darkens in both appearances', () => {
     assert.equal(tok(light, 'color-epg-elapsed'), 'color-mix(in srgb, var(--color-bg-tertiary) 88%, #000000)', 'light: mixed toward black, darker, not paler');
 });
 
-test('Live TV records the programme of the listing being watched, with its guide id, after its two listings swap places', async () => {
+test('The player records the programme of the listing being watched, with its guide id, after its two listings swap places', async () => {
     const { guide, context } = browser([]);
     const now = Date.now(), on = (title) => [prog(title, now - 600000)];
     const listing = (id, tvgId, title) => ({ id, sourceId: 1, stableId: 's1', name: 'One', tvgId, programmes: on(title) });
@@ -194,7 +194,7 @@ test('Live TV records the programme of the listing being watched, with its guide
     context.app = { epgGuide: guide };
     context.API.recordings.schedule = async (body) => { sent.push(body); return {}; };
     vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
-    const record = async (channel) => { await context.VideoPlayer.prototype.recordThis.call(Object.assign(Object.create(context.VideoPlayer.prototype), { currentChannel: channel, playerNotice() {} }));
+    const record = async (channel) => { await context.VideoPlayer.prototype.recordThis.call(Object.assign(Object.create(context.VideoPlayer.prototype), { currentChannel: channel, video: { seekable: { length: 0 } }, playerNotice() {} }));
         return [sent.at(-1).title, sent.at(-1).guideId]; };
     const tuned = { id: 'pos_4', sourceId: 1, stableId: 's1', name: 'One', tvgId: 'one.sport' };
     assert.deepEqual(await record(tuned), ['Football', 'one.sport']);

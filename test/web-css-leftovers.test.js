@@ -72,8 +72,9 @@ test('#295: the off switch has the control border, not the hairline', () => {
 test('#295: on touch, <summary> toggles, guide cells and bare Settings fields are 44 px', () => {
     const summary = ALL.find(r => coarse.test(r.media) && r.selectors.includes('summary'));
     assert.ok(summary && /min-height:\s*44px/.test(summary.body), 'summary');
-    const cell = ALL.find(r => coarse.test(r.media) && r.selectors.includes('.epg-program'));
-    assert.ok(cell && /min-height:\s*44px/.test(cell.body), 'guide cell');
+    // The TV Guide's cells fill their rows, which are at least 46 px on every screen.
+    const rows = ALL.filter(r => r.selectors.includes('.epg-channel-row')).map(r => Number((r.body.match(/(?:^|[\s;])height:\s*(\d+)px/) || [])[1]));
+    assert.deepEqual(rows, [70, 46, 88]);
     const bare = ALL.find(r => coarse.test(r.media) && r.selectors.includes('.settings-section select:not([class])'));
     assert.ok(bare && /min-height:\s*44px/.test(bare.body), 'bare field');
 });
@@ -92,11 +93,10 @@ test('#295: the Sport bar link has an icon of its own like the others (the old g
     assert.ok(!sport.includes('◉'), 'no text glyph');
 });
 
-test('#295: in the phone guide the channel name is not squeezed to a letter', () => {
-    const logo = ALL.find(r => phone.test(r.media) && r.selectors.includes('.epg-channel-info .epg-channel-logo'));
-    assert.ok(logo && /display:\s*none/.test(logo.body), 'the logo goes');
-    const name = ALL.filter(r => phone.test(r.media) && r.selectors.includes('.epg-channel-name')).pop();
-    assert.ok(name && /white-space:\s*normal/.test(name.body) && /-webkit-line-clamp:\s*2/.test(name.body), 'the name may take two lines');
+test('#295: in the phone guide the channel name has the row\'s own line, beside its logo', () => {
+    const tile = ALL.find(r => /max-width: 767px/.test(r.media) && r.selectors.includes('.epg-channel-info'));
+    assert.match(tile.body, /width:\s*66px/);
+    assert.ok(ALL.some(r => /max-width: 767px/.test(r.media) && r.selectors.includes('.epg-list-channel')));
 });
 
 // #295 point 2 (PigBrand 1.9.1): status words and tags use the text shades; icons, dots and fills keep the bright colours.
@@ -111,8 +111,8 @@ test('#295: the status text tokens carry the brand 1.9.1 values, light and dark'
 
 test('#295: status tags and words are coloured with the text shades, never the bright colour', () => {
     const textOf = (sel) => find(sel).map(r => (r.body.match(/(?<![-\w])color:\s*[^;]+/g) || []).join(';')).join(';');
-    const want = { '.rec-tag.is-ok': 'success', '.rec-tag.is-warn': 'warning', '.rec-tag.is-bad': 'error', '.rec-tag.is-recording': 'accent',
-        '.rec-err': 'error', '.provider-soon': 'warning', '.provider-busy': 'warning', '.link-badge.warn': 'warning', '.link-badge.bad': 'error',
+    const want = { '.rec-clash.is-warn': 'warning', '.rec-now': 'error', '.rec-title .star': 'accent',
+        '.provider-soon': 'warning', '.provider-busy': 'warning', '.link-badge.warn': 'warning', '.link-badge.bad': 'error',
         '.status-failure': 'error', '.lineup-status.error': 'error', '.field-error': 'error' };
     for (const [sel, kind] of Object.entries(want)) {
         const c = textOf(sel);
@@ -122,17 +122,12 @@ test('#295: status tags and words are coloured with the text shades, never the b
     assert.doesNotMatch(css, /(?<![-\w])color:\s*var\(--color-(success|warning|error)\b(?!-)/);
 });
 
-test('#295: Providers > Groups never imported keeps the tick box beside the name on a phone', () => {
-    const row = ALL.find(r => phone.test(r.media) && r.selectors.includes('.setting-item.import-exclusion'));
-    assert.ok(row && /display:\s*grid/.test(row.body) && /grid-template-columns:\s*auto 1fr/.test(row.body));
-});
-
 // Rig T3 of the web leftovers batch (15 Nov 2026): three things the static checks above missed.
-test('rig: Recordings\' Delete selected is a neutral button with red text, never red on red', () => {
-    const all = rules().filter(r => r.media === '' && r.selectors.some(s => s.replace(/\s+/g, ' ') === '.rec-tools .btn-danger'));
-    const body = all.map(r => r.body).join(';');
-    assert.match(body, /background:\s*var\(--color-bg-tertiary\)/, 'neutral background');
-    assert.match(body, /color:\s*var\(--color-error-text\)/, 'status text red');
+test('rig: Recordings\' Delete for several is a neutral button with red text, never red on red', () => {
+    const of = (sel) => rules().filter(r => r.media === '' && r.selectors.some(s => s.trim() === sel)).map(r => r.body).join(';');
+    assert.match(of('.rec-pill'), /background:\s*var\(--color-fill-secondary\)/, 'neutral background');
+    assert.match(of('.rec-pill.is-danger'), /color:\s*var\(--color-error-text\)/, 'status text red');
+    assert.doesNotMatch(of('.rec-pill.is-danger'), /background/);
 });
 test('rig: bare Settings fields are 44 px on touch, after the 36 px base rule', () => {
     const idxBase = css.indexOf('min-height: 36px');

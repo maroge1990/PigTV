@@ -7,11 +7,11 @@
 Object.assign(SportsPage.prototype, {
     /** Record this game: its best channel's airing, padded as usual, stopping when the game ends (gameId). */
     async record(id) {
-        this.closeMenu();
         const g = this.game(id), ev = g && SportView.event(g);
         if (!ev || SportView.terminal(g)) return;
         if (SportsPage.cancellingFor(g, ev)) { UI.toast(SportsPage.CANCELLING); return; } // #353 (D-72)
         await this.settleCancels(g);
+        await this.keepBooking(g, ev.channel, ev);
         // #353 (D-72): a cancel of this airing begun since the card was read waits too (the list read at the press, as
         // More options does); a list that cannot be read records nothing
         let listed;
@@ -20,10 +20,10 @@ Object.assign(SportsPage.prototype, {
         try {
             const c = ev.channel;
             const made = await API.recordings.schedule({ sourceId: Number(c.sourceId), channelItemId: c.id, ...(c.stableId ? { stableId: c.stableId } : {}), channelName: c.name,
-                title: g.title, programStart: ev.start, programEnd: ev.end, ...(SportsPage.gameIdOf(g) ? { gameId: SportsPage.gameIdOf(g) } : {}) });
+                title: g.title, programStart: ev.start, programEnd: ev.end, gameId: g.id });
             const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
             UI.toast(SportsPage.already(made) || (clash ? `Set to record. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : `Set to record: ${g.title}.`));
-            this.refresh();
+            await this.refresh(); // then the game says so itself
         } catch (err) {
             // #347 (C-M): refused as still being cancelled: said so, and the card's next answer shows Cancelling…
             if (err && err.status === 409 && err.code === 'cancelling') { UI.toast(SportsPage.CANCELLING); this.refresh(); return; }
@@ -31,45 +31,22 @@ Object.assign(SportsPage.prototype, {
         }
     },
 
-    /** The followed team "Record every <team> game" is for: the follow the game is for, else its followed side. */
-    teamFor(g) {
-        if (!g || g.synthetic || !this.front || !Array.isArray(g.competitors) || g.competitors.length !== 2) return null;
-        // #323 review: only the game's own sport's follows (an NFL "Giants" is not the AFL's GWS Giants), and the rule's
-        // sport is the game's
-        const sport = SportView.sportOf(g.league, null, this.front);
-        const follows = (this.front.follows || []).filter(f => (f.sport || SportView.sportOf(f.league, null, this.front)) === sport);
-        const same = (a, b) => { const x = String(a || '').toLowerCase(), y = String(b || '').toLowerCase(); return x === y || x.endsWith(` ${y}`) || y.endsWith(` ${x}`); };
-        const own = follows.find(f => f.gameId === g.id && g.competitors.some(c => same(c.name, f.name)));
-        // the server's followedSides are its own match within the game's sport; a name decides only within it
-        const side = own ? null : SportView.followedSide(g, follows.map(f => f.name));
-        const f = own || (side != null ? follows.find(x => same(x.name, g.competitors[side].name)) : null);
-        if (!f) return null;
-        return { name: f.name, sport };
+    /** A cancel of this airing still waiting for its Undo on another page is undone: recording it again says as much. */
+    keepBooking(g, c, { start, end }) {
+        return UI.keepBooking({ sourceId: c.sourceId, channelItemId: c.id, stableId: c.stableId, programStart: start, programEnd: end, gameId: g.id });
     },
 
     // ---------- what the menu's items do ----------
 
-    /** Record every <team> game: a household rule (C-M `team`), the team's games from the fixture, never a replay. */
-    async recordEvery(id) {
-        this.closeMenu(true);
-        const g = this.game(id), team = this.teamFor(g);
-        if (!team) return;
-        try {
-            await API.recordings.addRule({ kind: 'team', match: team.name, sport: team.sport });
-            UI.toast(`Recording every ${team.name} game.`);
-            this.refresh();
-        } catch (err) { UI.toast(UI.errorText(err, `Every ${team.name} game could not be set to record.`), { kind: 'error' }); }
-    },
-
     /** #234: record a game once the TV Guide lists it (C-M `game`), or stop waiting for it. */
     async recordListed(id, cancel = false) {
-        this.closeMenu(true);
         const g = this.game(id);
         if (!g) return;
         try {
             if (cancel) { await API.recordings.deleteRule(g.recordWhenListed.ruleId); UI.toast(`${g.title} won’t be recorded.`); }
             else { await API.recordings.addRule({ kind: 'game', gameId: g.id }); UI.toast(`${g.title} records when the TV Guide lists it.`); }
             this.refresh();
+            this.loadWaiting();
         } catch (err) { UI.toast(UI.errorText(err, 'The recording could not be changed.'), { kind: 'error' }); }
     },
 
@@ -77,24 +54,7 @@ Object.assign(SportsPage.prototype, {
     airing(g, c) {
         const ev = SportView.event(g);
         return { start: Number.isFinite(c.start) ? c.start : ev.start, end: Number.isFinite(c.end) ? c.end : ev.end };
-    },
-
-    /**
-     * A league's catalogue sport, whether or not anyone follows it (Codex #327: a league page's fixture): the catalogue
-     * (/api/sports/catalog), else the front page's `sports[]`, else the Sport page the league is shown on.
-     */
-    sportOfLeague(league) {
-        if (!league) return null;
-        const own = this.leagueSports && Object.hasOwn(this.leagueSports, league) ? this.leagueSports[league] : null;
-        if (own) return own;
-        const followed = ((this.front && this.front.sports) || []).find(s => s.league === league)?.sport;
-        if (followed) return followed;
-        const { sport } = this.route;
-        return sport && (this.route.league === league || this.shownLeague() === league) ? sport : null;
-    },
-
-    /** A team choice's sport: the follow's, else its league's; null when it cannot be told (the choice is then off). */
-    teamSport(w, g) { return w.sport || this.sportOfLeague(g.league); }
+    }
 });
 
 Object.assign(SportsPage, {
@@ -104,7 +64,7 @@ Object.assign(SportsPage, {
      * else a partial completed one (the longest, then the earliest start).
      */
     recordingFor(rows, g) {
-        const id = SportsPage.gameIdOf(g);
+        const id = g && g.id;
         if (!id || !Array.isArray(rows)) return null;
         const mine = rows.filter(r => r && r.gameId === id);
         const best = (list) => list.slice().sort((a, b) => (b.duration_sec || 0) - (a.duration_sec || 0) || (a.started_at || 0) - (b.started_at || 0))[0] || null;
@@ -124,24 +84,6 @@ Object.assign(SportsPage, {
         if (r.channel_stable_id) return !!c.stableId && String(c.stableId) === String(r.channel_stable_id);
         return String(c.id) === String(r.channel_item_id);
     },
-
-    /** "Today", "Tomorrow", "Yesterday", else "Saturday 21 November" (DetailText.day). */
-    day(ms, now) {
-        const at = new Date(ms).toDateString(), d = (n) => { const x = new Date(now); x.setDate(x.getDate() + n); return x.toDateString(); };
-        if (at === d(0)) return 'Today';
-        if (at === d(1)) return 'Tomorrow';
-        if (at === d(-1)) return 'Yesterday';
-        return SportView.headerDate(ms);
-    },
-
-    /** "12 min", "1 h 5 min", "2 h", rounded up (SportRows.span). */
-    span(ms) {
-        const minutes = Math.max(1, Math.ceil(ms / 60000));
-        if (minutes < 60) return `${minutes} min`;
-        return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`;
-    },
-
-    range(a) { return `${UI.clock(a.start)} – ${UI.clock(a.end)}`; },
 
     /** The status word of a schedule's status (ScheduledRecording.statusWord). */
     statusWord(status) { return status === 'recording' ? 'Recording now' : status === 'waiting' ? 'Waiting to record' : 'Recording scheduled'; },

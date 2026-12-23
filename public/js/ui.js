@@ -28,6 +28,15 @@ const UI = {
     /** Hours and minutes as dateTime writes them ("10:15 pm"). */
     clock(date, options) { return DateFormat.clock(date, options); },
 
+    /** The weekday in full ("Saturday"), for a button that names one of the next few days. */
+    weekday(date) { return new Date(date).toLocaleDateString([], { weekday: 'long' }); },
+
+    /** A list's day: "Today", "Tomorrow", else "Saturday 6 March". */
+    dayHeading(date, options) { return DateFormat.near(date, options) || DateFormat.longDay(date, options); },
+
+    /** A day and time read soon: "Today 3:00 pm", "Tomorrow 3:00 pm", else "Mon 14 Dec 3:00 pm". */
+    dayTime(date, options) { return `${DateFormat.near(date, options) || DateFormat.date(date, options)} ${DateFormat.clock(date, options)}`; },
+
     /** The day alone, as dateTime writes it ("Sat 7 Nov"; the year when it is not this year); '' for a missing or bad date. */
     date(date, options) { return DateFormat.date(date, options); },
 
@@ -137,8 +146,9 @@ const UI = {
      * handles its own failure. Focus never falls to the page: an action made with the keyboard puts it on Undo; after
      * Undo it goes to `focus.undo()`, after the notice ends to `focus.end()` (else the page's heading), but only when it
      * was in the notice or had fallen, never away from where a pointer user has moved on. Returns the notice.
+     * `booking`: what a cancel waiting here would cancel, a schedule's row (or a function giving it), for keepBooking.
      */
-    undoable(message, { undo, commit, failText, focus = {} } = {}) {
+    undoable(message, { undo, commit, failText, focus = {}, booking = null } = {}) {
         const send = (ctl) => {
             if (!commit) return Promise.resolve();
             let result;
@@ -167,13 +177,32 @@ const UI = {
                 return sent;
             }
         });
-        Pending.setNotice(id, notice);
+        Pending.describe(id, { notice, booking, takeBack: () => {
+            if (!Pending.drop(id)) return undefined;
+            const done = undo && undo();
+            if (notice) notice.close(); // dropped above, so its end sends nothing
+            return done;
+        } });
         if (notice) {
             if (byKeyboard) notice.focusAction();
             else if (Focus.fell()) Focus.move(focus.end, { quiet: true });
         }
         return notice;
     },
+
+    /**
+     * Before an airing is set to record, on whichever page: a cancel of its booking still waiting for its Undo is undone
+     * (Record counts as Undo), and one already on its way is waited for, or not sent if it still can be. Else the server would answer with the booking it
+     * has, which the cancel then removes. `airing`: { sourceId, channelItemId, stableId, programStart, programEnd, gameId }. Resolves
+     * to the booking put back, or null.
+     */
+    keepBooking(airing) { return Pending.keep(airing); },
+
+    /** The booking of `airing` whose cancel waits for its Undo, or null. */
+    waitingCancel(airing) { return Pending.waitingFor(airing); },
+
+    /** A cancel of `airing` that waits is sent now and its answer waited for: before a rule, which then books it or not by itself. */
+    settleBooking(airing) { return Pending.settle(airing); },
 
     /**
      * #276: send every change still waiting for its Undo notice now, with keepalive, and close its notice (its Undo is
@@ -267,7 +296,19 @@ const DateFormat = (() => {
     }
     function dateOnly(date, o = {}) { return valid(date) ? day(new Date(date), o) : ''; }
     function parts(date, o = {}) { return valid(date) ? { day: day(new Date(date), o), clock: clock(date, o) } : null; }
-    return { dateTime, dateRange, clock, parts, date: dateOnly };
+    /** "Today" or "Tomorrow", else ''. */
+    function near(date, o = {}) {
+        if (!valid(date)) return '';
+        const now = new Date(o.now ?? Date.now()), next = new Date(now);
+        next.setDate(next.getDate() + 1);
+        const d = day(new Date(date), o);
+        return d === day(now, o) ? 'Today' : d === day(next, o) ? 'Tomorrow' : '';
+    }
+    function longDay(date, o = {}) {
+        const p = named(format(o, { weekday: 'long', day: 'numeric', month: 'long' }), new Date(date));
+        return `${p.weekday} ${p.day} ${p.month}`;
+    }
+    return { dateTime, dateRange, clock, parts, date: dateOnly, near, longDay };
 })();
 
 const StateBlock = (() => {
@@ -473,7 +514,8 @@ const Toast = (() => {
  *   leaving     (getter) true once the page is going or sign-out has begun, even if that happened after it started
  *   left        a promise that resolves at that moment: a commit waiting on something (a fresh read) stops waiting
  *   hold()      the commit will dispatch its request later (after an await): it then calls dispatched()
- *   dispatched() the request has been handed to the browser, or the commit decided not to send one
+ *   dispatched(request) the request (its promise) has been handed to the browser, or the commit decided not to send one
+ *   withdrawn   (getter) true once the person has asked for the opposite (UI.keepBooking) while it held its request: not to be sent
  * Mutations are sent with keepalive always, so a page left mid-request does not drop them.
  */
 const Pending = (() => {
@@ -482,7 +524,50 @@ const Pending = (() => {
     let seq = 0;
 
     function add(send) { const id = ++seq; waiting.set(id, { send, notice: null }); return id; }
-    function setNotice(id, notice) { const entry = waiting.get(id); if (entry) entry.notice = notice; }
+    function describe(id, facts) { const entry = waiting.get(id); if (entry) Object.assign(entry, facts); }
+    const rowOf = ({ booking }) => (typeof booking === 'function' ? booking() : booking) || null;
+
+    /** Whether `row` books `airing`, as the server matches them: the game's airing, else the channel (its stable id first) and start. */
+    function books(row, airing) {
+        if (!row) return false;
+        if (row.gameId && row.gameId === airing.gameId && Number(row.program_start) < airing.programEnd && Number(row.program_end) > airing.programStart) return true;
+        if (String(row.source_id) !== String(airing.sourceId) || Number(row.program_start) !== Number(airing.programStart)) return false;
+        return row.channel_stable_id && airing.stableId ? String(row.channel_stable_id) === String(airing.stableId)
+            : String(row.channel_item_id) === String(airing.channelItemId);
+    }
+
+    async function keep(airing) {
+        let kept = null;
+        for (const entry of [...waiting.values()]) {
+            const row = rowOf(entry);
+            if (!books(row, airing)) continue;
+            kept = row;
+            // put back at once; the page's own refresh after it is not waited for
+            Promise.resolve().then(entry.takeBack).catch((err) => console.error('An Undo did not finish:', err));
+        }
+        for (const flight of inFlight.values()) {
+            const row = rowOf(flight);
+            if (flight.sent || !books(row, airing)) continue;
+            flight.withdrawn = true;
+            kept = row;
+        }
+        await answers(airing);
+        return kept;
+    }
+
+    /** The answers of the cancels of `airing` already sent (not what their pages do with them). */
+    const answers = (airing) => Promise.all([...inFlight.values()].filter(f => f.sent && books(rowOf(f), airing)).map(f => f.answer || f.settled));
+
+    function waitingFor(airing) { return [...waiting.values()].map(rowOf).find(row => books(row, airing)) || null; }
+
+    async function settle(airing) {
+        for (const [id, entry] of [...waiting]) {
+            if (!books(rowOf(entry), airing)) continue;
+            run(id, { keepalive: true }); // at once: the server refuses it by itself if it has started or moved
+            if (entry.notice) entry.notice.close();
+        }
+        await answers(airing);
+    }
     /** Undo: it will never be sent. False when it has been run already (in flight or done). */
     function drop(id) { return waiting.delete(id); }
 
@@ -500,13 +585,18 @@ const Pending = (() => {
             get leaving() { return leaving; },
             left,
             hold() { held = true; },
-            dispatched() { markDispatched(); }
+            get withdrawn() { return flight.withdrawn; },
+            dispatched(request) {
+                flight.sent = true;
+                if (request) flight.answer = Promise.resolve(request).catch(() => {});
+                markDispatched();
+            }
         };
-        const flight = { leave() { if (!leaving) { leaving = true; signal(); } }, dispatched: dispatchedP, settled: null };
+        const flight = { booking: entry.booking, sent: false, withdrawn: false, answer: null, leave() { if (!leaving) { leaving = true; signal(); } }, dispatched: dispatchedP, settled: null };
         inFlight.set(id, flight);
         let result;
         try { result = entry.send(ctl); } catch (err) { result = Promise.reject(err); }
-        if (!held) markDispatched();
+        if (!held) ctl.dispatched();
         flight.settled = Promise.resolve(result).catch(() => {}).finally(() => { markDispatched(); inFlight.delete(id); });
         return flight.settled;
     }
@@ -551,7 +641,7 @@ const Pending = (() => {
         win.addEventListener('pagehide', () => { leave(); });
         win.addEventListener('visibilitychange', () => { if (typeof document !== 'undefined' && document.hidden) leave(); });
     }
-    return { add, setNotice, drop, run, flush, flushFor, size };
+    return { add, describe, keep, waitingFor, settle, drop, run, flush, flushFor, size };
 })();
 
 /** #276: where focus goes around a notice, and whether the last thing the person did was with the keyboard. */
@@ -640,7 +730,7 @@ const Dialogs = (() => {
         el.addEventListener('mousedown', (e) => { downOn = e.target; });
         el.addEventListener('click', (e) => {
             const hit = e.target;
-            if (hit && hit.closest && hit.closest('.ui-dialog-close, [data-dialog-close]')) { ctl.close(); return; }
+            if (hit && hit.closest && hit.closest('.ui-dialog-close')) { ctl.close(); return; }
             if (hit !== el || downOn !== el) return;
             downOn = null;
             const r = el.getBoundingClientRect();
@@ -710,16 +800,17 @@ const Menu = (() => {
     }
 
     function place() {
-        const { button, menu } = current;
+        const { button, menu, under } = current;
         if (!menu.style || !button.getBoundingClientRect) return;
         const w = win() || {};
         const vw = (typeof document !== 'undefined' && document.documentElement && document.documentElement.clientWidth) || w.innerWidth || 1024;
         const vh = w.innerHeight || 768;
         const b = button.getBoundingClientRect();
+        if (under) menu.style.minWidth = `${Math.round(b.right - b.left)}px`; // a list that belongs to a wide button takes its width
         const m = menu.getBoundingClientRect ? menu.getBoundingClientRect() : { width: 0, height: 0 };
         const width = m.width || (m.right - m.left) || 0, height = m.height || (m.bottom - m.top) || 0;
         const gap = 4, edge = 8;
-        const left = Math.max(edge, Math.min(b.right - width, vw - width - edge));
+        const left = Math.max(edge, Math.min(under ? b.left : b.right - width, vw - width - edge));
         let top = b.bottom + gap;
         if (top + height > vh - edge && b.top - height - gap >= edge) top = b.top - height - gap;
         menu.style.left = `${Math.round(left)}px`;
@@ -735,6 +826,12 @@ const Menu = (() => {
         else if (k === 'End') { e.preventDefault(); focusItem(current.rows.length - 1); }
         else if (k === 'Escape') { e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); close(); }
         else if (k === 'Tab') close();
+        else if (k.length === 1 && k !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            // A letter goes to the next row that begins with it, as in a browser's own list.
+            const { rows, index } = current;
+            const next = rows.map((_, i) => (index + 1 + i) % rows.length).find((i) => rows[i].textContent.trim().toLowerCase().startsWith(k.toLowerCase()));
+            if (next !== undefined) { e.preventDefault(); focusItem(next); }
+        }
     }
     function onOutside(e) {
         if (!current) return;
@@ -766,14 +863,17 @@ const Menu = (() => {
         if (typeof onClose === 'function') onClose();
     }
 
+    /** Nothing to choose: nothing opens. */
     function open(button, items, options = {}) {
         close(false);
+        items = (items || []).filter(Boolean);
+        if (!items.length) return;
         const menu = document.createElement('div');
         menu.className = 'ui-menu';
         menu.id = `ui-menu-${++seq}`;
         menu.setAttribute('role', 'menu');
         if (options.label) menu.setAttribute('aria-label', options.label);
-        const rows = (items || []).filter(Boolean).map((item) => {
+        const rows = items.map((item) => {
             const row = document.createElement(item.href ? 'a' : 'button');
             if (item.href) {
                 row.href = item.href;
@@ -782,7 +882,10 @@ const Menu = (() => {
                 row.type = 'button';
             }
             row.className = `ui-menu-item${item.danger ? ' is-danger' : ''}`;
-            row.setAttribute('role', 'menuitem');
+            // A list to choose from: the chosen row has a ✓ and takes the focus first.
+            const choice = item.checked !== undefined;
+            row.setAttribute('role', choice ? 'menuitemradio' : 'menuitem');
+            if (choice) row.setAttribute('aria-checked', String(!!item.checked));
             row.setAttribute('tabindex', '-1');
             row.textContent = String(item.label);
             row.addEventListener('click', () => {
@@ -794,16 +897,18 @@ const Menu = (() => {
             return row;
         });
         menu.addEventListener('keydown', onKey);
-        document.body.appendChild(menu);
+        // over an open pop-up it belongs in it: everything outside a modal is inert
+        ((button.closest && button.closest('dialog[open]')) || document.body).appendChild(menu);
         button.setAttribute('aria-expanded', 'true');
         button.setAttribute('aria-controls', menu.id);
-        current = { button, menu, rows, index: 0, onClose: options.onClose };
+        current = { button, menu, rows, index: 0, under: !!options.under, onClose: options.onClose };
         place();
         document.addEventListener('pointerdown', onOutside, true);
         document.addEventListener('scroll', onMove, true);
         const w = win();
         if (w && w.addEventListener) w.addEventListener('resize', onMove);
-        focusItem(options.last ? rows.length - 1 : 0);
+        const chosen = rows.findIndex((row) => row.getAttribute('aria-checked') === 'true');
+        focusItem(chosen >= 0 ? chosen : options.last ? rows.length - 1 : 0);
     }
 
     function attach(button, items, options = {}) {
@@ -821,7 +926,7 @@ const Menu = (() => {
         return button;
     }
 
-    return { attach, close: () => close(), isOpen: () => !!current };
+    return { attach, open, close: () => close(), isOpen: () => !!current };
 })();
 
 UI.menu = Menu;

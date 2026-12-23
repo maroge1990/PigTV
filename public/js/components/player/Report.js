@@ -1,5 +1,5 @@
 /**
- * What a play tells the server and the badges: start-up time, how it ended, the delivery and quality.
+ * What a play tells the server: start-up time and how it ended.
  * One part of VideoPlayer (components/VideoPlayer.js), added to its prototype; index.html loads it after that file.
  */
 'use strict';
@@ -86,64 +86,5 @@ Object.assign(VideoPlayer.prototype, {
                 body: JSON.stringify(payload)
             }).catch(() => { /* diagnostics only */ });
         } catch (e) { /* diagnostics only */ }
-    },
-
-    async updateTranscodeStatus(mode, text) {
-        const el = document.getElementById('player-transcode-status');
-        if (!el) return;
-
-        el.className = 'transcode-status'; // Reset classes
-
-        if (mode === 'hidden') {
-            el.classList.add('hidden');
-            return;
-        }
-
-        el.textContent = text || mode;
-        el.classList.add(mode);
-
-        // Ensure it's visible
-        el.classList.remove('hidden');
-    },
-
-    /**
-     * Get quality label from video height
-     */
-    getQualityLabel(height) {
-        if (height >= 2160) return '4K';
-        if (height >= 1440) return '1440p';
-        if (height >= 1080) return '1080p';
-        if (height >= 720) return '720p';
-        if (height >= 480) return '480p';
-        if (height > 0) return `${height}p`;
-        return null;
-    },
-
-    /**
-     * Update quality badge display
-     */
-    updateQualityBadge() {
-        const badge = document.getElementById('player-quality-badge');
-        if (!badge) return;
-
-        // D-67: the D-65 badge, the channel's measured quality and frame rate ("4K 50") when the server measured it
-        // (C-X `measured`), else the decoded picture's height as before.
-        const text = VideoPlayer.measuredBadgeText(this.currentChannel?.measured)
-            || (this.currentStreamInfo?.height > 0 ? this.getQualityLabel(this.currentStreamInfo.height) : null);
-        badge.classList.toggle('top', !!text && this.currentChannel?.measured?.label === '4K');
-        if (text) {
-            badge.textContent = text;
-            badge.classList.remove('hidden');
-        } else {
-            badge.classList.add('hidden');
-        }
-    }
-});
-
-Object.assign(VideoPlayer, {
-    /** "4K 50", "1080 25", "SD": a channel's measured { label, fps } as the badge says it, or null. */
-    measuredBadgeText(measured) {
-        if (!measured || typeof measured.label !== 'string' || !measured.label) return null;
-        return Number.isFinite(measured.fps) ? `${measured.label} ${measured.fps}` : measured.label;
     }
 });

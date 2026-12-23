@@ -1454,22 +1454,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/settings/sync-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getSettingsSyncStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sources": {
         parameters: {
             query?: never;
@@ -1559,22 +1543,6 @@ export interface paths {
         };
         get: operations["getSourcesCatalogue"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{id}/import-exclusions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getSourcesImportExclusions"];
-        put: operations["putSourcesImportExclusions"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6393,7 +6361,22 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Only if it has not started: a recording one answers 409 `started` and nothing changes */
+                    notStarted?: boolean;
+                    /** @description The channel and airing the viewer saw: a schedule moved since answers 409 `moved` and nothing changes */
+                    expect?: {
+                        /** @description Source id (a number; some clients send it as a string) */
+                        sourceId: number | string;
+                        channelItemId: string;
+                        stableId?: string | null;
+                        programStart: number;
+                    } | null;
+                };
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -6404,6 +6387,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduledRecording"];
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["EitherUnauthorized"];
             409: components["responses"]["Error"];
             410: components["responses"]["Error"];
@@ -6626,27 +6610,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Error"];
-        };
-    };
-    getSettingsSyncStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            401: components["responses"]["Unauthorized"];
         };
     };
     getSources: {
@@ -6918,64 +6881,6 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             500: components["responses"]["Error"];
-        };
-    };
-    getSourcesImportExclusions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Error"];
-            404: components["responses"]["Error"];
-        };
-    };
-    putSourcesImportExclusions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": {
-                    categoryIds?: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            400: components["responses"]["Error"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Error"];
-            404: components["responses"]["Error"];
-            409: components["responses"]["Error"];
         };
     };
     getSourcesDeletePreview: {
