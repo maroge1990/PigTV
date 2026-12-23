@@ -69,20 +69,24 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 
 ## Web patterns
 
-- Navigation, in this order: Live TV · TV Guide · Sport · Recordings · Settings, for everyone, in one glass pill between the pig
-  and the round Search button; below 768 px (the iPhone design) the same five are a tab bar at the foot. Settings is one menu:
+- Navigation, in this order: Sport · TV Guide · Recordings · Settings, for everyone, in one glass pill between the pig
+  and the round Search button; below 768 px (the iPhone design) the same four are a tab bar at the foot. Settings is one menu:
   Yours (Sport, TV Guide, Appearance, Account, About) and, for admins, Server (Status, Providers, Channels, Recording, Playback,
   Devices, Users), each row with one short state line; on a phone the menu is its own screen and a row opens its page.
-  There is no Home page (#276, option C): the app opens on Live TV, an old `#home` link lands there, and the favourites
-  are the first group of the channel list. With none, one hint above the groups says how to add one.
+  There is no Home and no Live TV page (D-93): the app opens on Sport, and old `#home` and `#live` links land there.
+- The player (Dec 2026 web design; the iPad's) fills the window over the page it was opened from, always dark. Top: Close (stops, back
+  to that page), Picture in picture (that page with the picture floating; "Keep playing" with a bar at the foot where the browser
+  can't float it), Volume, Full screen. Middle: ±10 seconds and pause. One card at the foot: what is on, 48 px round buttons with
+  their names under them, and the progress line with Live or Go to live. Lists open above their button; the button is rose while its
+  list is open, the row playing has a rose ring. A game shows its score there, and Live games and Quality (S17: quality first)
+  in place of Favourite and Channels. ↑ ↓ and Page Up/Down change channel. Phones: the same card, full width.
 - TV Guide (Dec 2026 web design): one band (the category list; Now, Tonight, Tomorrow and the next weekday in full), logo tiles
   132 × 70, about 3 hours across, now 20 minutes in. A click on what is on now watches it, on a later programme opens its
   window, on a logo lists that channel's programmes; ⋯ (pointing), a right-click, the menu key or a held finger opens the
   window at any time, and Favourite on a logo. The wheel, a trackpad or a drag moves it. Below 768 px: one row per channel, on now and next.
 - Text: body, labels, form fields, buttons and list rows are 16 px; secondary text (captions, tags, counts, times) 14 or
   12 px, never under 12. Two recorded exceptions, denser but never under 12 px: the TV Guide grid (Mark, 10 Nov;
-  recorded 11 Nov 2026), and the Live TV channel list and admin tables at 14 px, the channel list's programme line
-  12 px, so names fit (Mark, 11 Nov 2026).
+  recorded 11 Nov 2026), and admin tables at 14 px so names fit (Mark, 11 Nov 2026).
 - Every viewing action is a real button or link with keyboard semantics (the 15 Oct review's F4); native browser buttons
   and dialogs keep focus.
 - A setting saves only its own key and says "Saved" or shows the server's error (#9 is the open defect).
@@ -104,7 +108,7 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 - One rose button (`btn-primary`) per screen or Settings tab, at rest (web and touch; Apple TV buttons are white until focused, D-85); a per-row action is always secondary, a translucent white fill with no outline; a dialog is its own screen.
 - Secondary buttons are a translucent white fill (`--color-fill-secondary`: 10% white on dark, 6% black on light), never
   outlined; the keyboard ring is drawn on `:focus-visible` only and hover never draws one (D-85).
-- No selected rows (D-85, rule 26): the channel playing in Live TV is marked by a rose play glyph, a favourite channel by
+- No selected rows (D-85, rule 26): the channel playing has a rose ring in the player's Channels, a favourite channel by
   the follow tint and a star after its name; the TV Guide marks now with the time in a rose pill and shades the part of an
   on-now programme already gone. Selection is a tint on pills and chips only.
 - A failed action says what could not be done, in plain words, and adds the server's sentence only when the server worded

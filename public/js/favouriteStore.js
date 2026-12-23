@@ -1,5 +1,5 @@
 /**
- * Codex r6: the favourites, one store for Live TV, the Guide and the player heart.
+ * Codex r6: the favourites, one store for the player, the Guide and its Channels list.
  *
  * - Keyed by source + stableId (the bare id only for a channel without one). The bare id the server is sent is the
  *   channel's current one, looked up when the write is made (a playlist reorder changes it, the stableId stays).

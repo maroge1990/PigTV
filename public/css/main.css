@@ -90,6 +90,14 @@
   --media-fill-secondary-hover: rgba(255, 255, 255, 0.16);
   --media-raised: #251E2E;
   --media-boundary: #7E7589;
+  /* the player's card, pills and lists: at least 80 % black, so white words read over a bright pitch */
+  --media-plate: rgba(16, 13, 21, 0.86);
+  --media-plate-solid: rgba(20, 16, 26, 0.95);
+  --media-hairline: rgba(255, 255, 255, 0.12);
+  --media-control: rgba(255, 255, 255, 0.18);
+  --media-control-hover: rgba(255, 255, 255, 0.28);
+  --media-track: rgba(255, 255, 255, 0.3);
+  --media-on-accent: #1C1620;
   --media-panel: rgba(30, 25, 37, 0.88);
   --media-panel-strong: rgba(30, 25, 37, 0.96);
 
@@ -113,6 +121,7 @@
   --text-lg: 1.25rem;
   --text-xl: 1.5rem;
   --text-2xl: 2rem;
+  --text-3xl: 2.5rem; /* the score on the player's card */
 
   /* Border Radius */
   --radius-sm: 6px;
@@ -251,8 +260,6 @@ body {
   .navbar,
   .settings-row,
   .subtab,
-  .channel-item,
-  .group-header,
   .epg-program,
   .epg-channel-info {
     -webkit-user-select: none;

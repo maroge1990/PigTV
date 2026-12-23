@@ -184,7 +184,7 @@ test('Codex 1: the gone part darkens in both appearances', () => {
     assert.equal(tok(light, 'color-epg-elapsed'), 'color-mix(in srgb, var(--color-bg-tertiary) 88%, #000000)', 'light: mixed toward black, darker, not paler');
 });
 
-test('Live TV records the programme of the listing being watched, with its guide id, after its two listings swap places', async () => {
+test('The player records the programme of the listing being watched, with its guide id, after its two listings swap places', async () => {
     const { guide, context } = browser([]);
     const now = Date.now(), on = (title) => [prog(title, now - 600000)];
     const listing = (id, tvgId, title) => ({ id, sourceId: 1, stableId: 's1', name: 'One', tvgId, programmes: on(title) });
@@ -194,7 +194,7 @@ test('Live TV records the programme of the listing being watched, with its guide
     context.app = { epgGuide: guide };
     context.API.recordings.schedule = async (body) => { sent.push(body); return {}; };
     vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
-    const record = async (channel) => { await context.VideoPlayer.prototype.recordThis.call(Object.assign(Object.create(context.VideoPlayer.prototype), { currentChannel: channel, playerNotice() {} }));
+    const record = async (channel) => { await context.VideoPlayer.prototype.recordThis.call(Object.assign(Object.create(context.VideoPlayer.prototype), { currentChannel: channel, video: { seekable: { length: 0 } }, playerNotice() {} }));
         return [sent.at(-1).title, sent.at(-1).guideId]; };
     const tuned = { id: 'pos_4', sourceId: 1, stableId: 's1', name: 'One', tvgId: 'one.sport' };
     assert.deepEqual(await record(tuned), ['Football', 'one.sport']);

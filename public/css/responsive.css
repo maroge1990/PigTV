@@ -22,99 +22,15 @@
     --space-xl: 24px;
   }
 
-  /* Home Layout - Full screen video with drawer */
-  .home-layout {
-    flex-direction: row;
-  }
-
-  /* Show floating channel toggle button */
-  .channel-toggle-btn {
-    display: flex;
-  }
-
-  /* Channel sidebar becomes a slide-out drawer */
-  .channel-sidebar {
-    position: fixed;
-    top: var(--navbar-height);
-    left: 0;
-    bottom: 0;
-    width: var(--sidebar-width);
-    height: auto;
-    border-right: 1px solid var(--color-border);
-    border-bottom: none;
-    transform: translateX(-100%);
-    transition: transform var(--transition-move), visibility 0s linear var(--duration-move);
-    z-index: 90;
-    box-shadow: var(--shadow-lg);
-    visibility: hidden;
-  }
-
-  .channel-sidebar.active {
-    transform: translateX(0);
-    visibility: visible;
-    transition: transform var(--transition-move), visibility 0s;
-  }
-
-  /* Overlay behind drawer */
-  .channel-sidebar-overlay {
-    display: block;
-    position: fixed;
-    top: var(--navbar-height);
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.5);
-    z-index: 80;
-    opacity: 0;
-    visibility: hidden;
-    transition: opacity var(--transition-move), visibility 0s linear var(--duration-move);
-  }
-
-  .channel-sidebar-overlay.active {
-    opacity: 1;
-    visibility: visible;
-    transition: opacity var(--transition-move), visibility 0s;
-  }
-
   /* Video player takes full width */
   .player-section {
     width: 100%;
-  }
-
-  .sidebar-header {
-    padding: var(--space-sm) var(--space-md);
-  }
-
-  .sidebar-controls {
-    flex-wrap: wrap;
   }
 
   /* Video Player */
   .player-section {
     flex: 1;
     min-height: 0;
-  }
-
-  /* Now Playing Overlay - Stack vertically */
-  .now-playing-overlay {
-    flex-direction: column;
-    bottom: 40px;
-    left: var(--space-md);
-    right: var(--space-md);
-    padding: var(--space-md);
-    gap: var(--space-md);
-  }
-
-  .now-playing-info .channel-name {
-    font-size: var(--text-lg);
-  }
-
-  .program-title {
-    font-size: var(--text-md);
-  }
-
-  .up-next {
-    width: 100%;
   }
 
 }
@@ -129,66 +45,6 @@
 
   body {
     font-size: var(--text-md);
-  }
-
-  /* Channel Sidebar - Drawer on mobile */
-  .channel-sidebar {
-    width: 90%;
-    max-width: 300px;
-  }
-
-  .channel-toggle-btn {
-    top: var(--space-sm);
-    left: var(--space-sm);
-    padding: var(--space-xs) var(--space-sm);
-  }
-
-  .channel-toggle-btn .icon {
-    width: 1.1em;
-    height: 1.1em;
-  }
-
-  .sidebar-header {
-    padding: var(--space-sm);
-  }
-
-  .channel-item {
-    padding: var(--space-xs) var(--space-sm);
-  }
-
-  .channel-logo {
-    width: 32px;
-    height: 32px;
-  }
-
-  .group-header {
-    padding: var(--space-xs) var(--space-sm);
-  }
-
-  /* Now Playing Overlay - Compact */
-  .now-playing-overlay {
-    padding: var(--space-xs);
-    bottom: 20px;
-    left: var(--space-sm);
-    right: var(--space-sm);
-  }
-
-  .now-playing-info .channel-name {
-    font-size: var(--text-md);
-    margin-bottom: var(--space-xs);
-  }
-
-  .program-title {
-    font-size: var(--text-sm);
-  }
-
-  .program-time {
-    font-size: var(--text-xs);
-  }
-
-  .up-next {
-    display: none;
-    /* Hide "Up Next" on very small screens */
   }
 
   /* Favorite button - always visible on mobile */
@@ -290,11 +146,6 @@
   .links-table td.link-channel {
     min-width: 140px;
   }
-
-  /* The idle "Select a channel" line does not peek out beside the open channel drawer. */
-  .channel-sidebar.active ~ .player-section .overlay-content {
-    visibility: hidden;
-  }
 }
 
 /* The phone's bars (up to 767 px: the iPhone design): the pig and Search on top, the tabs at the foot. */
@@ -365,52 +216,15 @@
   }
 }
 
-/* Landscape orientation adjustments for phones */
-@media (max-height: 480px) and (orientation: landscape) { /* phones, landscape (was max-width 896) */
-  .channel-sidebar {
-    width: 280px;
-  }
-
-  .now-playing-overlay {
-    bottom: 10px;
-    padding: var(--space-xs) var(--space-sm);
-  }
-
-  .now-playing-info .channel-name {
-    font-size: var(--text-md);
-    margin-bottom: var(--space-2xs);
-  }
-
-  .program-title {
-    font-size: var(--text-xs);
-  }
-
-}
-
 /* Touch-friendly improvements */
 @media (hover: none) and (pointer: coarse) {
 
   /* Increase touch target sizes */
   .btn,
 .nav-link,
-.channel-item,
 .settings-row {
     min-height: 44px;
     /* iOS recommended touch target */
-  }
-
-  .channel-item {
-    padding: var(--space-sm);
-  }
-
-  /* Always show favorite buttons on touch devices */
-  .favorite-btn {
-    opacity: 1 !important;
-  }
-
-  /* Remove hover effects */
-  .channel-item:hover {
-    transform: none;
   }
 
 }
@@ -421,8 +235,6 @@
   .btn,
   .subtab,
   .btn-close,
-  .sidebar-collapse-btn,
-  .sidebar-expand-btn,
   .recording-player-close,
   .ui-toast-action,
   .ui-toast-close {
@@ -431,16 +243,25 @@
   }
 
   .btn-close,
-  .sidebar-expand-btn,
   .recording-player-close {
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
 
-  .group-header,
-  .context-item,
-  .overflow-menu-item,
+  /* The volume: a 44 px tall input whose visible track stays thin, and a larger thumb. */
+  .watch-volume {
+    height: 44px;
+    background: linear-gradient(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.3)) center / 100% 4px no-repeat;
+  }
+
+  .watch-volume::-webkit-slider-thumb {
+    width: 24px;
+    height: 24px;
+  }
+
+  .pl-pill button,
+  .pl-live,
   .captions-option,
   .ui-menu-item,
   .checkbox-label,
@@ -466,12 +287,10 @@
   }
 
   /* Hit area only: the heart, the search clear and the switch keep their drawn size. */
-  .favorite-btn,
   .setting-toggle {
     position: relative;
   }
 
-  .favorite-btn::after,
   .search-clear::after,
   .setting-toggle::after {
     content: '';

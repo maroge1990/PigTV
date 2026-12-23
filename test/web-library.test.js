@@ -82,7 +82,7 @@ function channelList(routes = libraryRoutes, extra = {}) {
 
 const proxied = (requests) => requests.filter(r => r.url.includes('/proxy/')).map(r => r.url);
 
-test('the live sidebar loads categories, every page of channels and the favourites from /api/library', async () => {
+test('the player\'s channels are loaded: categories, every page of channels and the favourites from /api/library', async () => {
     const { list, requests } = channelList();
     await list.loadChannels();
 
@@ -110,8 +110,7 @@ test('favourites come from /api/library/favourites, one per channel identity', a
     assert.ok(list.favoriteKeys.has('1:s3'), 'keyed on the channel identity');
     assert.equal(list.isFavorite(1, 'pos_3'), true);
     assert.equal(list.isFavorite(1, 'pos_4'), false);
-    const favs = list.getFavoriteChannels();
-    assert.deepEqual(plain(favs.map(c => c.id)), ['pos_3']);
+    assert.equal(list.channels.filter(c => list.isFavouriteKey(list.favKey(c))).map(c => c.id).join(), 'pos_3');
 });
 
 test('a star is saved with the bare id (and, Codex r7, the channel identity) through POST and DELETE /api/favorites', async () => {

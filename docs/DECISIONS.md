@@ -1119,3 +1119,11 @@ reviews.
 - **Consequence:** `streamCoordinator.recordingSlots()`; `recordingClash.mts` puts each connection on a provider that has its channel, so two
   channels only the main provider has now clash with a hold (amends 0411), and two that fit no longer warn (amends #136). A recording starts
   where it leaves room for the others, and is never put on a connection another recording holds. `maxConcurrentRecordings` is retired.
+
+### D-93. The web has no Live TV page; the player fills the window (22 Dec 2026, built 23 Dec; Mark)
+
+- **Context:** the web's Live TV page (channel list beside a small player) had no counterpart on the iPad, whose layout the wide web follows.
+- **Choice:** Mark: no Live TV page; the web opens on Sport. Claude's rules: Close stops and returns to the page before; Picture in
+  picture returns with the picture floating; a browser without it (Firefox) keeps playing behind a bar. Supersedes #276's start page.
+- **Consequence:** `#page-live` stays as the player's own page. Gone with the channel list: its search and provider filter (Search and
+  the Guide do that), hiding a channel from it (Settings › Channels) and Copy stream URL. The setup steps are on Settings › Status.

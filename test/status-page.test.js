@@ -184,8 +184,8 @@ test('R16: every nav link has a name, aria-current moves with the active page', 
     const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
     const links = [...html.matchAll(/<a [^>]*class="nav-link[^"]*"[^>]*>/g)].map(m => m[0]);
     assert.deepEqual(links.map(l => /data-page="([^"]+)"/.exec(l)[1]),
-        ['live', 'guide', 'sports', 'recordings', 'settings']);
-    for (const name of ['Live TV', 'TV Guide', 'Sport', 'Recordings', 'Settings']) assert.ok(html.includes(`<span>${name}</span>\n        </a>`), name);
+        ['sports', 'guide', 'recordings', 'settings']);
+    for (const name of ['Sport', 'TV Guide', 'Recordings', 'Settings']) assert.ok(html.includes(`<span>${name}</span>\n        </a>`), name);
     assert.equal(links.filter(l => l.includes('aria-current="page"')).length, 1);
     const app = js('app.js');
     assert.match(app, /setAttribute\('aria-current', 'page'\)/);

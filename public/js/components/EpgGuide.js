@@ -227,7 +227,7 @@ class EpgGuide {
     /**
      * Keep the loaded guide current while somebody is looking at it (review F7). Every five
      * minutes, only when the browser tab is visible and the page on screen shows guide data
-     * (Guide, or Live TV's now/next): ask /api/library/guide/version first, and download the
+     * (Guide, or the player's now/next): ask /api/library/guide/version first, and download the
      * guide again only when that changed or the hour (the window) moved. Elsewhere nothing
      * runs; coming back to the tab catches up at once if a check is due, and opening the page always asks.
      */
@@ -297,7 +297,7 @@ class EpgGuide {
             const published = await this.refreshIfChanged({ force: true });
             await this.loadSchedules();
             if (published || this.loaded) this.render();
-            else this.drawWhenLoaded(); // overtaken by a newer load, which may be Live TV's: that one never draws
+            else this.drawWhenLoaded(); // overtaken by a newer load, which may be the player's: that one never draws
 
             // The channel list's "now" line can use the loaded window from here on
             if (window.app?.channelList) {
@@ -329,7 +329,7 @@ class EpgGuide {
     }
 
     /**
-     * The data without the grid (Live TV's now/next): loaded once, then kept current by the
+     * The data without the grid (the player's now/next): loaded once, then kept current by the
      * background refresh while a page that shows it is on screen.
      */
     async ensureLoaded() {
@@ -345,7 +345,10 @@ class EpgGuide {
             start: new Date(p.startTime).toISOString(),
             stop: new Date(p.endTime).toISOString(),
             startMs: p.startTime,
-            stopMs: p.endTime
+            stopMs: p.endTime,
+            // where the guide says them: the player's card
+            ...(p.episode ? { episode: p.episode } : {}),
+            ...(p.subtitle ? { subtitle: p.subtitle } : {})
         };
     }
 
@@ -780,12 +783,12 @@ class EpgGuide {
 
     /**
      * Toggle favorite (bare id; stored and matched on the channel's identity). Codex r6: through the shared favourites,
-     * the one write path with Live TV and the player heart.
+     * the one write path with the player's Favourite.
      */
     async toggleFavorite(sourceId, channelId) {
         const store = this.favStore();
         if (!store) return false;
-        const channel = this.findRow(sourceId, channelId) || window.app?.channelList?.findLibraryChannel?.(sourceId, channelId) || { sourceId, id: channelId };
+        const channel = this.findRow(sourceId, channelId) || window.app?.channelList?.findChannel?.(sourceId, channelId) || { sourceId, id: channelId };
         let ok = true;
         try {
             await store.toggle(channel);
@@ -1005,13 +1008,13 @@ class EpgGuide {
 
         const cl = window.app.channelList;
 
-        // Navigate to the Live TV page FIRST so the player element is in
+        // Navigate to the player FIRST so the player element is in
         // the DOM when selectChannel tries to play.
         // #276 (C2): wait for the page itself (navigateTo hands back what show() is doing, which loads the channels
         // when they are not loaded yet), not for a fixed 100 ms.
         await window.app.navigateTo('live');
 
-        // Ensure channels are loaded (they may not be if the user hasn't visited Live TV yet this session).
+        // Ensure channels are loaded (they may not be if nothing was watched yet this session).
         if (cl.channels.length === 0) {
             await cl.loadChannels();
         }
@@ -1026,7 +1029,8 @@ class EpgGuide {
         if (channel) {
             await cl.selectChannel({ channelId: channel.id, sourceId: channel.sourceId });
         } else {
-            console.warn('[EpgGuide] Could not find channel:', channelName, channelId);
+            UI.toast('That channel isn’t in your channel list.', { kind: 'error' });
+            window.app.leavePlayer();
         }
     }
 }

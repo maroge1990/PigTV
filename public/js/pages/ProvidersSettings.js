@@ -722,7 +722,7 @@ class ProvidersSettings {
                 if (info && p) info.innerHTML = this.infoHtml(p);
                 if (!ProviderFormat.keepPolling(mine, n)) {
                     this.polls.delete(id);
-                    if (mine.all) { this.cardStatus(id, ''); this.refreshChannels(); } // the new channels reach Live TV
+                    if (mine.all) { this.cardStatus(id, ''); this.refreshChannels(); } // the new channels reach the player
                     return;
                 }
             } catch { /* the server did not answer: try again, a little later each time */ }

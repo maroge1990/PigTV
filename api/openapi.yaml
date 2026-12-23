@@ -296,7 +296,8 @@ paths:
       tags:
         - Admin
       x-pigtv-clients:
-        - web
+        - ops
+      x-pigtv-caller: An admin's own script; Settings › Channels hides through /api/channels/hide/bulk
       x-pigtv-admin: true
       requestBody:
         content:

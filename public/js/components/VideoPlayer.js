@@ -5,11 +5,12 @@
  * Its other parts are in components/player/, each added to VideoPlayer and loaded after this file by index.html:
  *   Session     what the server is asked: how to play, the clash with another viewer, ending a session
  *   Recovery    reconnects, the stall watch, and why a play failed
- *   Report      what a play tells the server and the badges: start-up time, how it ended, the delivery and quality
+ *   Report      what a play tells the server: start-up time and how it ended
  *   Controls    the controls over the picture, full screen, picture in picture and the keys
- *   Tracks      the subtitles and audio menus
+ *   Tracks      the audio tracks and subtitles
  *   Actions     Favourite, Record, Last channel, and a question asked inside the player
- *   NowPlaying  what is on: the information panel, the bar on the other pages, the tab title, the system's media controls, and the offer to resume
+ *   NowPlaying  what is on: the bar on the other pages, the tab title, the system's media controls, and the offer to resume
+ *   Card        the card at the foot: what is on, its progress, the lists above it; leaving the player
  */
 
 class VideoPlayer {
@@ -24,11 +25,8 @@ class VideoPlayer {
 
         this.container = document.querySelector('.video-container');
         this.overlay = document.getElementById('player-overlay');
-        this.nowPlaying = document.getElementById('now-playing');
         this.hls = null;
         this.currentChannel = null;
-        this.overlayTimer = null;
-        this.overlayDuration = 5000; // 5 seconds
         this.currentUrl = null;
         this.settingsLoaded = false;
 
@@ -138,7 +136,6 @@ class VideoPlayer {
                     width: this.video.videoWidth,
                     height: this.video.videoHeight
                 };
-                this.updateQualityBadge();
             }
         });
 
@@ -148,9 +145,6 @@ class VideoPlayer {
         this.initMediaSessionHandlers();
         this.initPageLifecycle();
         this.initNowPlayingBar();
-
-        // Click on video shows overlay
-        this.video.addEventListener('click', () => this.showNowPlayingOverlay());
     }
 
     /**
@@ -184,10 +178,9 @@ class VideoPlayer {
             if (options.reconnect) this.showReconnecting();
             this._resolveAbort = typeof AbortController === 'function' ? new AbortController() : null;
             const signal = this._resolveAbort ? this._resolveAbort.signal : null;
-            this.updateTranscodeStatus('hidden');
             this.beginPlayMeasurement();
 
-            // Hide "select a channel" overlay
+            // The idle overlay goes
             this.overlay.classList.add('hidden');
 
             // Show custom controls overlay
@@ -312,6 +305,7 @@ class VideoPlayer {
         this.loadingSpinner?.classList.remove('show');
         this.controlsOverlay?.classList.add('hidden');
         this.overlay?.classList.remove('hidden');
+        if (window.app?.currentPage === 'live') window.app.leavePlayer?.(); // nothing plays: back to the page before
     }
 
     /**
@@ -348,17 +342,14 @@ class VideoPlayer {
         this.cancelPrompt();
         this.updateTabTitle();
         this.updateMediaSession(null);
-        this.renderIdleOverlay(); // "Select a channel", or the one-click Resume
+        this.closeList();
+        this.renderIdleOverlay(); // on its way, or the one-click Resume
         this.overlay.classList.remove('hidden');
         this.controlsOverlay?.classList.add('hidden'); // Hide controls
         this.loadingSpinner?.classList.remove('show');
-        this.nowPlaying.classList.add('hidden');
 
-        // Hide quality badge
         this.currentStreamInfo = null;
         this.currentStrategy = null;
-        const badge = document.getElementById('player-quality-badge');
-        if (badge) badge.classList.add('hidden');
     }
 
     /**
@@ -380,13 +371,11 @@ class VideoPlayer {
         const channel = this.currentChannel;
         this.stopTranscodeSession({ keepalive: true });
         this.stop();
-        if (channel) this.offerResumeFor(channel);
+        if (channel) { this.offerResumeFor(channel); this.rememberForReload(channel); }
     }
 
     handlePageRestored() {
-        if (this._playing) return;
-        if (this._resumeChannel) this.renderIdleOverlay();
-        else this.offerResume();
+        if (!this._playing) this.renderIdleOverlay();
     }
 }
 

@@ -108,10 +108,19 @@ class StatusPage {
 
     show() {
         this.shown = true;
+        this.showSetup();
         this.syncEpgPanel();
         if (this.showDetails) this.loadExtras();
         if (document.hidden) return; // refreshed when the tab is next visible
         this.start();
+    }
+
+    /** #63: an admin's setup steps still open, at the top. */
+    showSetup() {
+        const box = document.getElementById('status-setup');
+        if (!box || typeof FirstRun === 'undefined' || !FirstRun.isAdmin()) return;
+        this.setup ||= new FirstRun({ onSynced: () => this.app.channelList.reload() });
+        this.setup.show(box);
     }
 
     start() {
@@ -127,6 +136,7 @@ class StatusPage {
 
     hide() {
         this.shown = false;
+        this.setup?.stop();
         this.stopTimer();
     }
 

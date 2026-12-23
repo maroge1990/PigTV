@@ -21,15 +21,15 @@ function load(file, cls) {
 
 const channel = { id: '7', sourceId: 's1', name: 'Seven News', number: '107', tvgLogo: '' };
 
-test('a Live TV row has no station number, and keeps its logo, name and favourite button', () => {
+test('a row of the player\'s Channels has no station number, and keeps its logo and name', () => {
     const ChannelList = load('js/components/ChannelList.js', 'ChannelList');
     const list = Object.create(ChannelList.prototype);
     list.favoriteKeys = new Set();
     list.getProgramInfo = () => '';
-    const html = list.channelItemHtml(channel);
+    const html = list.channelRowHtml(channel, 0);
     assert.ok(!/channel-number/.test(html), 'no number element');
     assert.ok(!html.includes('107'), 'the number is not shown');
-    assert.ok(html.includes('channel-logo') && html.includes('Seven News') && html.includes('favorite-btn'));
+    assert.ok(html.includes('class="pl-tile') && html.includes('Seven News'));
 });
 
 test('a TV Guide row has no station number, and keeps its logo and name', () => {

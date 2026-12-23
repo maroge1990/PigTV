@@ -241,16 +241,17 @@ test('a reload and Back/Forward return to the same Settings tab', () => {
     assert.equal(calls.at(-1)[2], '#guide');
     app.navigateTo('settings', 'push');
     assert.equal(calls.at(-1)[2], '#settings/channels/epg');
-    // The retired #home and a hash with nothing behind it are Live TV.
-    assert.equal(app.parseHash('home').page, 'live');
+    // The retired #home and #live, and a hash with nothing behind it, are Sport.
+    assert.equal(app.parseHash('home').page, 'sports');
+    assert.equal(app.parseHash('live').page, 'sports');
     assert.deepEqual(plain(app.parseHash('settings/')), { page: 'settings' });
     assert.equal(c.window.location.hash, '#settings/channels/epg');
 });
 
-test('document.title names the page: "Live TV · PigTV", "TV Guide · PigTV", "Sport · PigTV"', () => {
+test('document.title names the page: "TV Guide · PigTV", "Sport · PigTV"', () => {
     const { app, doc } = appWithSettings();
     const titles = {};
-    for (const [page, title] of [['guide', 'TV Guide · PigTV'], ['sports', 'Sport · PigTV'], ['recordings', 'Recordings · PigTV'], ['status', 'Settings · Status · PigTV'], ['live', 'Live TV · PigTV']]) {
+    for (const [page, title] of [['guide', 'TV Guide · PigTV'], ['sports', 'Sport · PigTV'], ['recordings', 'Recordings · PigTV'], ['status', 'Settings · Status · PigTV']]) {
         app.navigateTo(page, 'push');
         titles[page] = doc.title;
         assert.equal(doc.title, title);
@@ -259,10 +260,10 @@ test('document.title names the page: "Live TV · PigTV", "TV Guide · PigTV", "S
     assert.equal(doc.title, 'Settings · Status · PigTV', 'the page left last');
 });
 
-test('Live TV has a page heading for assistive technology that the layout does not draw', () => {
+test('The player has a page heading for assistive technology that the layout does not draw', () => {
     const html = read('public/index.html');
     const live = html.slice(html.indexOf('id="page-live"'), html.indexOf('id="page-guide"'));
-    assert.match(live, /<h2 class="visually-hidden">Live TV<\/h2>/);
+    assert.match(live, /<h2 class="visually-hidden">Player<\/h2>/);
     assert.match(webSource('css/main.css'), /\.visually-hidden\s*\{[^}]*position:\s*absolute[^}]*clip:/);
     // The Sport page's "Choose your sport" goes by the address.
     assert.match(webSource('js/pages/SportsPage.js'), /navigateTo\('settings', 'push', 'sport'\)/);
@@ -270,11 +271,7 @@ test('Live TV has a page heading for assistive technology that the layout does n
 
 // ---- no waits on the input path --------------------------------------------------------------------------------------
 
-test('C2: the drawer closes in the tap, the guide does not sleep, the details open before the settings arrive, local filters do not debounce', () => {
-    const app = read('public/js/app.js');
-    const drawer = app.slice(app.indexOf("channelSidebar.addEventListener('click'"), app.indexOf('// Desktop sidebar collapse'));
-    assert.match(drawer, /classList\.remove\('active'\)/);
-    assert.doesNotMatch(drawer, /setTimeout/);
+test('C2: the guide does not sleep, the details open before the settings arrive, local filters do not debounce', () => {
     const guide = webSource('js/components/EpgGuide.js');
     assert.doesNotMatch(guide, /setTimeout\(\s*r\s*,\s*100\s*\)/);
     assert.match(guide, /await window\.app\.navigateTo\('live'\)/, 'it waits for the page, not for a number of milliseconds');
@@ -282,7 +279,6 @@ test('C2: the drawer closes in the tap, the guide does not sleep, the details op
     assert.ok(details.indexOf('dialog.open(opener)') > 0 && details.indexOf('dialog.open(opener)') < details.indexOf('API.settings.get()'), 'the dialog opens first');
     assert.doesNotMatch(details, /await API\.settings\.get\(\)/);
     assert.doesNotMatch(guide.slice(guide.indexOf('this.searchInput.addEventListener')), /^[^;]*debounce/, 'guide search');
-    assert.doesNotMatch(webSource('js/components/ChannelList.js'), /searchInput\.addEventListener\('input', UI\.debounce/);
     const settings = settingsSource();
     assert.doesNotMatch(settings, /lineup-search'\);\s*search\?\.addEventListener\('input', UI\.debounce/);
     assert.doesNotMatch(settings, /filter\?\.addEventListener\('input', UI\.debounce/);

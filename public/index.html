@@ -16,23 +16,23 @@
   <link rel="apple-touch-icon" href="/img/brand/web-light-180.png">
   <link rel="manifest" href="/site.webmanifest">
   <script src="/js/theme.js?v=1"></script>
-  <link rel="stylesheet" href="css/main.css?v=9">
-  <link rel="stylesheet" href="css/live.css?v=2">
+  <link rel="stylesheet" href="css/main.css?v=10">
+  <link rel="stylesheet" href="css/live.css?v=3">
   <link rel="stylesheet" href="css/guide.css?v=3">
   <link rel="stylesheet" href="css/settings.css?v=3">
   <link rel="stylesheet" href="css/controls.css?v=3">
-  <link rel="stylesheet" href="css/content.css?v=2">
-  <link rel="stylesheet" href="css/states.css?v=1">
-  <link rel="stylesheet" href="css/responsive.css?v=5">
-  <link rel="stylesheet" href="css/admin.css?v=4">
-  <link rel="stylesheet" href="css/live-controls.css?v=2">
-  <link rel="stylesheet" href="css/recordings.css?v=4">
+  <link rel="stylesheet" href="css/content.css?v=3">
+  <link rel="stylesheet" href="css/states.css?v=2">
+  <link rel="stylesheet" href="css/responsive.css?v=6">
+  <link rel="stylesheet" href="css/admin.css?v=5">
+  <link rel="stylesheet" href="css/live-controls.css?v=3">
+  <link rel="stylesheet" href="css/recordings.css?v=5">
   <link rel="stylesheet" href="css/providers.css?v=2">
-  <link rel="stylesheet" href="css/last.css?v=6">
+  <link rel="stylesheet" href="css/last.css?v=7">
   <link rel="stylesheet" href="css/pig-radiance.css?v=1">
   <link rel="stylesheet" href="css/pig-glass.css?v=1">
-  <link rel="stylesheet" href="css/sport.css?v=8">
-  <link rel="stylesheet" href="css/player.css?v=2">
+  <link rel="stylesheet" href="css/sport.css?v=9">
+  <link rel="stylesheet" href="css/player.css?v=3">
   <!-- HLS.js 1.5.7 for video playback, bundled so the app needs no internet -->
   <script src="/js/vendor/hls-1.5.7.min.js"></script>
 </head>
@@ -43,17 +43,13 @@
     <nav class="navbar" aria-label="Main">
       <span class="nav-pig" role="img" aria-label="PigTV"></span>
       <div class="navbar-menu pig-glass" id="navbar-menu">
-        <a href="#live" class="nav-link active" aria-current="page" data-page="live">
-          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M21 6h-7.59l3.29-3.29L16 2l-4 4-4-4-.71.71L10.59 6H3a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8a2 2 0 0 0-2-2zm0 14H3V8h18v12zM9 10v8l7-4z" /></svg></span>
-          <span>Live TV</span>
+        <a href="#sports" class="nav-link active" aria-current="page" data-page="sports">
+          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2c1.2 0 2.3.3 3.3.8L12 7.2 8.7 4.8A8 8 0 0 1 12 4zM5.3 8.1 8 10.1l-1 3.2-2.6.1A8 8 0 0 1 5.3 8.1zm13.4 0a8 8 0 0 1 .9 5.3l-2.6-.1-1-3.2 2.7-2zM9.4 14.4h5.2l1.6 2.8A8 8 0 0 1 12 20a8 8 0 0 1-4.2-2.8l1.6-2.8z" /></svg></span>
+          <span>Sport</span>
         </a>
         <a href="#guide" class="nav-link" data-page="guide">
           <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" /></svg></span>
           <span>TV Guide</span>
-        </a>
-        <a href="#sports" class="nav-link" data-page="sports">
-          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2c1.2 0 2.3.3 3.3.8L12 7.2 8.7 4.8A8 8 0 0 1 12 4zM5.3 8.1 8 10.1l-1 3.2-2.6.1A8 8 0 0 1 5.3 8.1zm13.4 0a8 8 0 0 1 .9 5.3l-2.6-.1-1-3.2 2.7-2zM9.4 14.4h5.2l1.6 2.8A8 8 0 0 1 12 20a8 8 0 0 1-4.2-2.8l1.6-2.8z" /></svg></span>
-          <span>Sport</span>
         </a>
         <a href="#recordings" class="nav-link" data-page="recordings">
           <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z" /></svg></span>
@@ -96,237 +92,99 @@
         <div class="splash-text">Loading PigTV…</div>
       </div>
 
-      <!-- Live TV Page: the app opens here -->
+      <!-- The player: it fills the window (no top bar), over whichever page it was opened from -->
       <div id="page-live" class="page">
-        <h2 class="visually-hidden">Live TV</h2>
-        <div class="home-layout">
-          <!-- Channel Toggle Button (Mobile) -->
-          <button class="channel-toggle-btn" id="channel-toggle-btn" aria-label="Channels">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-              <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
-            </svg>
-            <span>Channels</span>
-          </button>
-
-          <!-- Overlay for drawer -->
-          <div class="channel-sidebar-overlay" id="channel-sidebar-overlay"></div>
-
-          <!-- Expand button (visible when sidebar collapsed on desktop) -->
-          <button class="sidebar-expand-btn" id="sidebar-expand-btn" title="Expand sidebar" aria-label="Expand sidebar">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-              <path d="M8.59 16.59L10 18l6-6-6-6-1.41 1.41L13.17 12z" />
-            </svg>
-          </button>
-
-          <!-- Channel Sidebar -->
-          <aside class="channel-sidebar" id="channel-sidebar">
-            <div class="sidebar-header">
-              <div class="sidebar-header-row">
-                <div class="search-wrapper">
-                  <input type="text" id="channel-search" placeholder="Search channels…" class="search-input">
-                  <button type="button" class="search-clear" title="Clear search" aria-label="Clear search">&times;</button>
-                </div>
-                <button id="sidebar-collapse-btn" class="btn btn-sm btn-ghost sidebar-collapse-btn"
-                  title="Collapse sidebar" aria-label="Collapse sidebar">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                    <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
-                  </svg>
-                </button>
-              </div>
-              <div class="sidebar-controls">
-                <select id="source-select" class="source-select">
-                  <option value="">All providers</option>
-                </select>
-                <button id="toggle-groups" class="btn btn-sm btn-ghost" title="Expand or collapse all groups" aria-label="Expand or collapse all groups">
-                  <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                      <path
-                        d="M12 5.83L15.17 9l1.41-1.41L12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15l-1.41 1.41L12 21l4.59-4.59L15.17 15 12 18.17z" />
-                    </svg></span>
-                </button>
-
-              </div>
-            </div>
-            <div id="channel-mode-switch" class="live-games gr-switch" hidden></div>
-            <div id="channel-list" class="channel-list">
-              <div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading channels…</p></div>
-            </div>
-          </aside>
-
-          <!-- Video Player Area -->
+        <h2 class="visually-hidden">Player</h2>
           <section class="player-section">
             <div class="video-container" id="video-container">
               <video id="video-player" playsinline></video>
 
-              <!-- Custom Controls Overlay -->
-              <div class="watch-overlay hidden" id="player-controls-overlay">
-                <!-- Top Bar -->
-                <div class="watch-top-bar live-header">
-                  <h2 class="watch-title-overlay" id="player-channel-name"></h2>
-                  <div class="player-badges">
-                    <div class="transcode-status hidden" id="player-transcode-status">Direct</div>
-                    <div class="quality-badge pig-amount hidden" id="player-quality-badge"></div>
+              <!-- The controls: shown by the pointer, a touch or a key, gone after a few seconds (player/Controls.js) -->
+              <div class="watch-overlay pl-controls hidden" id="player-controls-overlay">
+                <div class="pl-top">
+                  <button type="button" class="pl-pill" id="btn-stop">Close</button>
+                  <button type="button" class="pl-pill" id="btn-pip">Picture in picture</button>
+                  <span class="pl-gap"></span>
+                  <div class="pl-pill pl-volume">
+                    <button type="button" id="btn-mute" aria-label="Mute" title="Mute (M)">Volume</button>
+                    <input type="range" class="watch-volume" id="player-volume" min="0" max="100" value="80" aria-label="Volume">
                   </div>
+                  <button type="button" class="pl-pill" id="btn-fullscreen" title="Full screen (F)">Full screen</button>
                 </div>
 
-
-                <!-- Center: Large Play Button -->
-                <button class="watch-center-play" id="player-center-play" aria-label="Play">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                </button>
-
-                <!-- Loading Spinner -->
+                <div class="pl-mid">
+                  <button type="button" class="pl-round" id="btn-skip-back" aria-label="Back 10 seconds">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z" /></svg><span aria-hidden="true">10</span>
+                  </button>
+                  <button type="button" class="pl-round pl-round-lg" id="btn-play" aria-label="Pause">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon icon-play hidden" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon icon-pause" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" /></svg>
+                  </button>
+                  <button type="button" class="pl-round pl-forward" id="btn-skip-forward" aria-label="Forward 10 seconds">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z" /></svg><span aria-hidden="true">10</span>
+                  </button>
+                </div>
                 <div class="watch-loading" id="player-loading">
                   <div class="loading-spinner"></div>
                 </div>
 
-                <!-- Bottom Bar: Controls -->
-                <div class="watch-bottom-bar">
-                  <div class="watch-controls">
-                    <button class="watch-btn watch-btn-lg" id="btn-play" title="Play/Pause" aria-label="Play/Pause">
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-                        class="icon icon-play">
-                        <path d="M8 5v14l11-7z" />
-                      </svg>
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-                        class="icon icon-pause hidden">
-                        <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
-                      </svg>
-                    </button>
-
-                    <button class="watch-btn" id="btn-stop" title="Stop (ends the stream)" aria-label="Stop (ends the stream)">
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                        <path d="M6 6h12v12H6z" />
-                      </svg>
-                    </button>
-
-                    <!-- #321: the Apple player's actions, in its order: Favourite, Record, Audio, Go to live, Last channel -->
-                    <button class="watch-btn" id="btn-favourite" title="Favourite" aria-label="Favourite" aria-pressed="false">
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon icon-fav-off" aria-hidden="true">
-                        <path d="M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z" />
-                      </svg>
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon icon-fav-on hidden" aria-hidden="true">
-                        <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
-                      </svg>
-                    </button>
-
-                    <button class="watch-btn" id="btn-record" title="Record this programme" aria-label="Record this programme">
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true">
-                        <path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zm0-5C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z" />
-                      </svg>
-                    </button>
-
-                    <!-- Audio tracks: shown only when the stream has more than one -->
-                    <div class="watch-captions-wrapper hidden" id="player-audio-wrapper">
-                      <button class="watch-btn" id="btn-audio" title="Audio" aria-label="Audio" aria-haspopup="true" aria-expanded="false">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true">
-                          <path d="M12 3v9.28c-.47-.17-.97-.28-1.5-.28C8.01 12 6 14.01 6 16.5S8.01 21 10.5 21c2.31 0 4.2-1.75 4.45-4H15V6h4V3h-7z" />
-                        </svg>
-                      </button>
-                      <div class="watch-captions-menu player-audio-menu hidden" id="player-audio-menu">
-                        <div class="captions-menu-title">Audio</div>
-                        <div class="captions-menu-list" id="player-audio-list"></div>
-                      </div>
-                    </div>
-
-                    <button class="watch-btn" id="btn-go-live" title="Go to live" aria-label="Go to live">
+                <!-- The card (player/Card.js): what is on, the buttons with their lists above them, the programme's progress -->
+                <div class="pl-card" id="player-card">
+                  <div class="pl-what" id="player-what"></div>
+                  <div class="pl-cells">
+                  <button type="button" class="pl-cell" id="btn-audio" aria-haspopup="true" aria-expanded="false" data-list="audio">
+                    <span class="pl-disc"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM6 12h3v2H6v-2zm8 5H6v-2h8v2zm4 0h-2v-2h2v2zm0-3h-7v-2h7v2z" /></svg></span><span class="pl-label">Audio &amp; subtitles</span>
+                  </button>
+                  <button type="button" class="pl-cell" id="btn-favourite" aria-pressed="false">
+                    <span class="pl-disc"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon icon-fav-off" aria-hidden="true"><path d="M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z" /></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon icon-fav-on hidden" aria-hidden="true"><path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" /></svg></span><span class="pl-label">Favourite</span>
+                  </button>
+                  <button type="button" class="pl-cell" id="btn-record">
+                    <span class="pl-disc"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z" /></svg></span><span class="pl-label">Record</span>
+                  </button>
+                  <button type="button" class="pl-cell hidden" id="btn-last-channel" title="Last channel (L)">
+                    <span class="pl-disc"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M12.5 7H7.8l2.6-2.6L9 3 4 8l5 5 1.4-1.4L7.8 9h4.7a4.5 4.5 0 0 1 0 9H7v2h5.5a6.5 6.5 0 0 0 0-13z" /></svg></span><span class="pl-label">Last channel</span>
+                  </button>
+                  <button type="button" class="pl-cell hidden" id="btn-games" aria-haspopup="true" aria-expanded="false" data-list="games">
+                    <span class="pl-disc"><b class="pig-amount" id="player-games-count"></b></span><span class="pl-label">Live games</span>
+                  </button>
+                  <button type="button" class="pl-cell hidden" id="btn-quality" aria-haspopup="true" aria-expanded="false" data-list="quality">
+                    <span class="pl-disc"><b class="pig-amount" id="player-quality-now"></b></span><span class="pl-label">Quality</span>
+                  </button>
+                  <button type="button" class="pl-cell" id="btn-channels" aria-haspopup="true" aria-expanded="false" data-list="channels">
+                    <span class="pl-disc"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z" /></svg></span><span class="pl-label">Channels</span>
+                  </button>
+                  </div>
+                  <div class="pl-line">
+                    <span class="pl-time pig-amount" id="player-start"></span>
+                    <span class="pl-track" id="player-track" role="progressbar" aria-label="Programme" aria-valuemin="0" aria-valuemax="100"><i></i></span>
+                    <button type="button" class="pl-live" id="btn-go-live" title="Go to live" aria-label="Go to live">
                       <span class="live-dot" aria-hidden="true"></span>
                       <span class="live-label">Live</span>
                       <span class="go-live-label">Go to live</span>
                     </button>
-
-                    <button class="watch-btn hidden" id="btn-last-channel" title="Last channel (L)" aria-label="Last channel">
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true">
-                        <path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z" />
-                      </svg>
-                    </button>
-
-                    <div class="watch-spacer"></div>
-
-                    <button class="watch-btn" id="btn-mute" title="Mute" aria-label="Mute">
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-                        class="icon icon-vol">
-                        <path
-                          d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
-                      </svg>
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-                        class="icon icon-muted hidden">
-                        <path
-                          d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
-                      </svg>
-                    </button>
-                    <input type="range" class="watch-volume" id="player-volume" min="0" max="100" value="80">
-
-                    <!-- Captions Button -->
-                    <div class="watch-captions-wrapper">
-                      <button class="watch-btn" id="player-captions-btn" title="Captions" aria-label="Captions">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                          <path
-                            d="M19 4H5c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z" />
-                        </svg>
-                      </button>
-                      <div class="watch-captions-menu hidden" id="player-captions-menu">
-                        <div class="captions-menu-title">Subtitles</div>
-                        <div class="captions-menu-list" id="player-captions-list">
-                          <button class="captions-option active" data-index="-1">Off</button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <button class="watch-btn" id="btn-pip" title="Picture-in-Picture" aria-label="Picture-in-Picture">
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                        <path
-                          d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14z" />
-                      </svg>
-                    </button>
-                    <button class="watch-btn" id="btn-fullscreen" title="Fullscreen" aria-label="Fullscreen">
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                        <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" />
-                      </svg>
-                    </button>
-                    <!-- Overflow Menu -->
-                    <div class="player-overflow-wrapper">
-                      <button class="watch-btn" id="btn-overflow" title="More options" aria-label="More options">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                          <path
-                            d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
-                        </svg>
-                      </button>
-                      <div class="player-overflow-menu hidden" id="player-overflow-menu">
-                        <button class="overflow-menu-item" id="btn-copy-url">
-                          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                            <path
-                              d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z" />
-                          </svg>
-                          Copy stream URL
-                        </button>
-                      </div>
-                    </div>
+                    <span class="pl-time pig-amount" id="player-end"></span>
                   </div>
+                  <!-- One list at a time, above its button -->
+                  <div class="pl-list hidden" id="player-list-audio" role="group" aria-label="Audio &amp; subtitles">
+                    <div id="player-audio-wrapper" class="hidden">
+                      <h3 class="captions-menu-title">Audio</h3>
+                      <div id="player-audio-list"></div>
+                    </div>
+                    <h3 class="captions-menu-title">Subtitles</h3>
+                    <div id="player-captions-list"></div>
+                  </div>
+                  <!-- Channels, or the live games beside a game played from Sport (ChannelList.js, channels/LiveGames.js) -->
+                  <div class="pl-list channel-list hidden" id="channel-list" role="group" aria-label="Channels"></div>
+                  <div class="pl-list hidden" id="player-list-quality" role="group" aria-label="Quality"></div>
                 </div>
               </div>
 
+              <!-- Nothing playing: loading, a failure with Try again, or the offer to resume -->
               <div class="player-overlay" id="player-overlay">
-                <div class="overlay-content">
-                  <p>Select a channel to start watching</p>
-                </div>
-              </div>
-              <!-- Now Playing Overlay -->
-              <div class="now-playing-overlay hidden" id="now-playing">
-                <div class="now-playing-info">
-                  <h3 class="channel-name">No channel selected</h3>
-                  <p class="program-title"></p>
-                  <p class="program-time"></p>
-                </div>
-                <div class="up-next">
-                  <h4>Up next</h4>
-                  <ul id="up-next-list"></ul>
-                </div>
+                <button type="button" class="pl-pill pl-overlay-close" id="player-overlay-close">Close</button>
+                <div class="overlay-content"></div>
               </div>
             </div>
           </section>
-        </div>
       </div>
 
       <!-- Guide Page -->
@@ -433,7 +291,7 @@
                 <div class="shortcut"><kbd>Space</kbd> / <kbd>K</kbd> Play/Pause</div>
                 <div class="shortcut"><kbd>F</kbd> Fullscreen</div>
                 <div class="shortcut"><kbd>M</kbd> Mute/Unmute</div>
-                <div class="shortcut"><kbd>I</kbd> Toggle info overlay</div>
+                <div class="shortcut"><kbd>I</kbd> Show or hide the controls</div>
                 <div class="shortcut"><kbd>PgUp</kbd> / <kbd>PgDn</kbd> Channel up/down</div>
               </div>
             </div>
@@ -441,6 +299,7 @@
 
           <!-- Status (admin; 0124): StatusPage.js draws it. The parts below it are details: read when they are opened, not every 5 s. -->
           <div id="tab-status" class="tab-content">
+            <div id="status-setup" hidden></div>
             <div id="status-content"><div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div></div>
             <p id="status-updated" class="setting-hint"></p>
             <div class="settings-section status-section" id="status-notifications" data-settings-values>
@@ -908,22 +767,9 @@
         <span class="now-playing-bar-channel" id="now-playing-bar-channel"></span>
         <span class="now-playing-bar-programme" id="now-playing-bar-programme"></span>
       </div>
-      <button type="button" class="btn btn-secondary" id="now-playing-bar-live">Back to Live TV</button>
+      <button type="button" class="btn btn-secondary" id="now-playing-bar-live">Watch</button>
       <button type="button" class="btn btn-secondary" id="now-playing-bar-stop" title="Stop (ends the stream)" aria-label="Stop (ends the stream)">Stop</button>
     </div>
-  </div>
-
-  <!-- Context Menu Template -->
-  <div id="context-menu" class="context-menu">
-    <button class="context-item" data-action="play"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
-        fill="currentColor" class="icon">
-        <path d="M8 5v14l11-7z" />
-      </svg> Play</button>
-    <button class="context-item" data-action="hide"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
-        fill="currentColor" class="icon">
-        <path
-          d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-4.01.7l2.16 2.16C10.85 7.18 11.4 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z" />
-      </svg> Hide</button>
   </div>
 
   <!-- Edit User dialog (UI.dialog.attach in Settings.js) -->
@@ -966,30 +812,30 @@
 
   <!-- JavaScript -->
   <script src="/js/icons.js?v=1"></script>
-  <script src="/js/api.js?v=32"></script>
+  <script src="/js/api.js?v=33"></script>
   <script src="/js/ui.js?v=4"></script>
-  <script src="/js/favouriteStore.js?v=1"></script>
-  <script src="/js/components/VideoPlayer.js?v=22"></script>
-  <script src="/js/components/player/Session.js?v=1"></script>
-  <script src="/js/components/player/Recovery.js?v=1"></script>
-  <script src="/js/components/player/Report.js?v=1"></script>
-  <script src="/js/components/player/Controls.js?v=2"></script>
-  <script src="/js/components/player/Tracks.js?v=1"></script>
-  <script src="/js/components/player/Actions.js?v=1"></script>
-  <script src="/js/components/player/NowPlaying.js?v=1"></script>
-  <script src="/js/components/FirstRun.js?v=4"></script>
-  <script src="/js/components/ChannelList.js?v=18"></script>
-  <script src="/js/components/channels/Favourites.js?v=1"></script>
-  <script src="/js/components/channels/ContextMenu.js?v=1"></script>
-  <script src="/js/components/channels/LiveGames.js?v=2"></script>
+  <script src="/js/favouriteStore.js?v=2"></script>
+  <script src="/js/components/VideoPlayer.js?v=23"></script>
+  <script src="/js/components/player/Session.js?v=2"></script>
+  <script src="/js/components/player/Recovery.js?v=2"></script>
+  <script src="/js/components/player/Report.js?v=2"></script>
+  <script src="/js/components/player/Controls.js?v=3"></script>
+  <script src="/js/components/player/Tracks.js?v=2"></script>
+  <script src="/js/components/player/Actions.js?v=2"></script>
+  <script src="/js/components/player/NowPlaying.js?v=2"></script>
+  <script src="/js/components/player/Card.js?v=1"></script>
+  <script src="/js/components/FirstRun.js?v=5"></script>
+  <script src="/js/components/ChannelList.js?v=19"></script>
+  <script src="/js/components/channels/Favourites.js?v=2"></script>
+  <script src="/js/components/channels/LiveGames.js?v=3"></script>
   <script src="/js/components/SourceManager.js?v=10"></script>
-  <script src="/js/components/EpgGuide.js?v=20"></script>
+  <script src="/js/components/EpgGuide.js?v=21"></script>
   <script src="/js/components/guide/Band.js?v=1"></script>
   <script src="/js/components/guide/ChannelDay.js?v=1"></script>
   <script src="/js/components/guide/Recording.js?v=2"></script>
   <script src="/js/components/guide/ProgrammeMenu.js?v=2"></script>
   <script src="/js/components/SearchPanel.js?v=3"></script>
-  <script src="/js/pages/LivePage.js?v=6"></script>
+  <script src="/js/pages/LivePage.js?v=7"></script>
   <script src="/js/pages/Guide.js?v=5"></script>
   <script src="/js/pages/SportView.js?v=4"></script>
   <script src="/js/pages/sport/ChannelView.js?v=1"></script>
@@ -1004,7 +850,7 @@
   <script src="/js/pages/sport/LeaguePageView.js?v=1"></script>
   <script src="/js/pages/SportsPage.js?v=13"></script>
   <script src="/js/pages/sport/LeaguePages.js?v=2"></script>
-  <script src="/js/pages/sport/Watch.js?v=2"></script>
+  <script src="/js/pages/sport/Watch.js?v=3"></script>
   <script src="/js/pages/sport/GameMenu.js?v=1"></script>
   <script src="/js/pages/sport/RecordState.js?v=2"></script>
   <script src="/js/pages/sport/RecordWindow.js?v=2"></script>
@@ -1014,7 +860,7 @@
   <script src="/js/pages/recordings/Rules.js?v=1"></script>
   <script src="/js/pages/recordings/Undo.js?v=2"></script>
   <script src="/js/pages/recordings/Player.js?v=1"></script>
-  <script src="/js/pages/ProvidersSettings.js?v=9"></script>
+  <script src="/js/pages/ProvidersSettings.js?v=10"></script>
   <script src="/js/pages/BackupLinksSettings.js?v=5"></script>
   <script src="/js/pages/SportSettings.js?v=10"></script>
   <script src="/js/pages/Settings.js?v=23"></script>
@@ -1031,10 +877,10 @@
   <script src="/js/pages/settings/Devices.js?v=3"></script>
   <script src="/js/pages/settings/Users.js?v=3"></script>
   <script src="/js/pages/settings/Notifications.js?v=1"></script>
-  <script src="/js/pages/StatusPage.js?v=12"></script>
+  <script src="/js/pages/StatusPage.js?v=13"></script>
   <script src="/js/providerReminders.js?v=3"></script>
   <script src="/js/recordingsFeed.js?v=1"></script>
-  <script src="/js/app.js?v=27" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
+  <script src="/js/app.js?v=28" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
 </body>
 
 </html>

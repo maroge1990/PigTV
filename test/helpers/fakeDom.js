@@ -10,6 +10,7 @@ class FakeEvent {
         Object.assign(this, { type, bubbles: true, cancelable: true, defaultPrevented: false, target: null }, init);
     }
     preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    stopPropagation() { this.stopped = true; }
 }
 
 function parseSimple(sel) {
@@ -121,6 +122,7 @@ class FakeElement {
             (n.listeners?.[ev.type] || []).slice().forEach(fn => fn.call(n, ev));
             if (ev.type === 'click' && typeof n.onclick === 'function' && n === ev.target) n.onclick(ev);
             if (!ev.bubbles) break;
+            if (ev.stopped) return !ev.defaultPrevented;
         }
         if (!ev.target.parentNode && ev.target.ownerDocument.listeners?.[ev.type] && ev.target !== ev.target.ownerDocument) {
             // detached targets do not reach the document
