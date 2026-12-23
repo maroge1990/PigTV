@@ -305,9 +305,9 @@ class App {
      * entry), 'none' (Back/Forward: the browser has already moved, so writing an
      * entry here would cut off the forward history it is traversing).
      */
-    /** The browser's Back and Forward leave no pop-up of the page before over the one shown (#576). */
+    /** The browser's Back and Forward leave no pop-up of the page before over the one shown (#576; Search's team window, #574). */
     closePopUps() {
-        document.querySelectorAll('dialog.popup[open]').forEach((d) => d.close());
+        document.querySelectorAll('dialog.popup[open], dialog.sport-sheet[open]').forEach((d) => d.close());
     }
 
     navigateTo(pageName, historyMode = 'push', sub) {

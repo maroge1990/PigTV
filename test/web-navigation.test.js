@@ -525,6 +525,6 @@ test('#576 Back or Forward closes the pop-ups that were open over the page left'
     const c = load(['app.js'], { document: { addEventListener() {}, getElementById: () => null, querySelectorAll: (q) => { asked.push(q); return [{ close: () => closed.push(q) }]; } } });
     const app = vm.runInContext('Object.create(App.prototype)', c);
     app.closePopUps();
-    assert.deepEqual([asked, closed.length], [['dialog.popup[open]'], 1]);
+    assert.deepEqual([asked, closed.length], [['dialog.popup[open], dialog.sport-sheet[open]'], 1], '#574: a team\'s window too');
     assert.match(webSource('js/app.js'), /addEventListener\('popstate', \(e\) => \{\s*this\.closePopUps\(\);/);
 });
