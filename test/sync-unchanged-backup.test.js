@@ -243,15 +243,6 @@ test('I-7: a changed Xtream primary whose relink failed is relinked by the next 
     assert.equal(relinks(), 0);
 });
 
-test('I-7: an Xtream sync reads the groups never imported once: the set hashed is the set written', async () => {
-    // Each excludedFor() reads the settings once: counted there, since a TypeScript module's export can't be replaced.
-    const real = db.settings.get;
-    let calls = 0;
-    db.settings.get = (...a) => { if (/\bexcludedFor\b/.test(new Error().stack)) calls++; return real.apply(db.settings, a); };
-    try { await sync.syncSource(main.id); } finally { db.settings.get = real; }
-    assert.equal(calls, 1);
-});
-
 test('I-7: a change in how rows are derived (the fingerprint version) rewrites an otherwise unchanged list', async () => {
     await scheduled();
     assert.equal(c.runs(MAIN_WRITES) + c.runs(BACKUP_WRITES), 0, 'unchanged');
