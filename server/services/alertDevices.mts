@@ -39,8 +39,8 @@ function register(r: Registration, now = Date.now()): 'ok' | 'newId' | 'stale' {
         if (held && held.user_id !== user && held.token !== r.token) return 'newId';
         if (r.seq !== undefined) {
             const gone = db.prepare<[string, string], { seq: number }>('SELECT seq FROM push_retired WHERE install_id = ? AND user_id = ?').get(r.installId, user);
-            const later = db.prepare<[string, number], { n: number }>('SELECT COUNT(*) AS n FROM push_devices WHERE install_id = ? AND seq > ?').get(r.installId, r.seq)!.n;
-            db.prepare('DELETE FROM push_seen WHERE at < ?').run(now - RETIRED_MS);
+            const later = db.prepare<[string, string, number], { n: number }>('SELECT COUNT(*) AS n FROM push_devices WHERE (install_id = ? OR token = ?) AND seq > ?').get(r.installId, r.token, r.seq)!.n;
+            db.prepare('DELETE FROM push_seen WHERE at < ? AND token NOT IN (SELECT token FROM push_devices)').run(now - RETIRED_MS);
             // the address's highest number outlives its rows: the next account may have come and gone
             const seen = db.prepare<[string], { seq: number }>('SELECT seq FROM push_seen WHERE token = ?').get(r.token);
             if ((gone && gone.seq >= r.seq) || later || (seen && seen.seq > r.seq)) return 'stale';

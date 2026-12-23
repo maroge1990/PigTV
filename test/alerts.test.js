@@ -196,6 +196,11 @@ test('a registration that arrives late cannot take the address back', async () =
     assert.equal((await call(anna, 'DELETE', `/devices/${install(2)}?seq=60`)).status, 200);
     const later = await put(mark, 4, 45);
     assert.deepEqual([later.status, later.body.code], [409, 'stale']);
+    // and the row itself counts, whether or not the history has it
+    assert.equal((await put(anna, 6, 70)).status, 200);
+    sqlite.getDb().exec('DELETE FROM push_seen');
+    const older = await put(mark, 7, 65);
+    assert.deepEqual([older.status, older.body.code], [409, 'stale']);
     assert.equal((await call(mark, 'PUT', `/devices/${install(5)}`, { token: phone(1), platform: 'iPhone' })).status, 400); // no number, no entry
 });
 
