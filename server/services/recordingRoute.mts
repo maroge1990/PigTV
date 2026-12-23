@@ -216,12 +216,14 @@ async function isChannelMissing(row: ScheduledRow): Promise<boolean> {
 /** #582: a list half written by a sync lacks a channel too: a booking not yet due keeps its place until it has been gone this long. */
 const GONE_MS = 5 * 60 * 1000;
 const goneSince: Map<number, number> = new Map();
+let lookedAt = 0; // channels are looked at only while something is due: after a break, "gone since" is not known
 /** #582: those the last look found with no channel. Nobody waits for one; nothing is written on it, as it may not be due yet. */
 const unlisted: Set<number> = new Set();
 const noChannel = (row: ScheduledRow): boolean => unlisted.has(row.id) || waitsForChannel(row);
 /** #582: before any booking is weighed against another: which have no channel now. Returns those that waited for one and have it again. */
 async function lookForChannels(rows: ScheduledRow[]): Promise<ScheduledRow[]> {
     const gone: number[] = [], back: ScheduledRow[] = [], now = Date.now();
+    if (rows.length) { if (now - lookedAt > 60000) goneSince.clear(); lookedAt = now; } // ticks are 15 s apart
     for (const row of rows) {
         if (row.status !== 'scheduled' && row.status !== 'waiting') continue;
         let missing: boolean;

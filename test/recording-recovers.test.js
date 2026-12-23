@@ -667,8 +667,7 @@ test('#582: a booking not yet due keeps its place while its channel is only just
             await waited();
             assert.equal(scheduled.getById(other.id).status, 'waiting', 'a list half written by a sync lacks it too');
             if (later) {
-                Date.now = () => real() + later;
-                await waited();
+                for (let t = 50000; t <= later; t += 50000) { Date.now = () => real() + t; await waited(1); } // looked at all along
                 assert.equal(scheduled.getById(other.id).status, 'recording', 'gone for minutes: it holds nobody');
             } else {
                 relist(); back = true;
@@ -681,6 +680,27 @@ test('#582: a booking not yet due keeps its place while its channel is only just
             await waited(1);
         } finally { Date.now = real; if (!back) relist(); await done(); }
     }
+});
+
+test('#582: a channel once missing hours ago is not counted as gone all the while since', async () => {
+    const real = Date.now;
+    const { book, done } = await oneConnection();
+    let relist = unlist(), now = 0;
+    Date.now = () => real() + now;
+    try {
+        const first = book(1, 3 * 3600000, 4 * 3600000);  // made first, hours away
+        const early = book(3, -500, 1000);                // due, so channels are looked at
+        await waited();
+        relist(); relist = null;
+        scheduled.setStatus(early.id, 'cancelled');
+        await engine.stopAllActive(3000);
+        await waited();                                   // nothing is due: nothing is looked at
+        now = 3 * 3600000 - 2000;
+        relist = unlist();                                // missing again, just before it starts
+        const other = book(3, now - 500, 3 * 3600000 + 1800000);
+        await waited();
+        assert.deepEqual([scheduled.getById(other.id).status, scheduled.getById(first.id).status], ['waiting', 'scheduled']);
+    } finally { Date.now = real; relist?.(); await done(); }
 });
 
 test('#582: a fault in the look at one booking costs the others nothing', async () => {
@@ -705,8 +725,7 @@ test('#582: a booking that lost to another still remembers it when both channels
         relist = unlist();
         d().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_2'").run();
         await waited();
-        Date.now = () => real() + 6 * 60000; // both gone for minutes: neither is waited for
-        await waited();
+        for (let t = 50000; t <= 6 * 60000; t += 50000) { Date.now = () => real() + t; await waited(1); } // both gone for minutes: neither is waited for
         assert.equal(scheduled.getById(second.id).clash_winner, first.id);
     } finally { Date.now = real; relist?.(); await done(); }
 });
