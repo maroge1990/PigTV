@@ -112,7 +112,14 @@ Object.assign(EpgGuide.prototype, {
                 }
                 // Moved to another channel or airing since this menu opened (it keeps its id): not this programme's to cancel.
                 // Not known (the read failed): nothing is sent, and the menu stays to try again. Gone from the list: the server says it ended.
-                if (!await this.loadSchedules()) { if (dialog.isOpen()) UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
+                // a slow server is waited for in words, not in silence (#564)
+                const button = dialog.el.querySelector('#modal-cancel-recording'), was = button?.innerHTML;
+                if (button) button.innerHTML = '<span class="popup-label">Cancelling…</span>';
+                if (!await this.loadSchedules()) {
+                    if (button) button.innerHTML = was;
+                    if (dialog.isOpen()) UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' });
+                    return;
+                }
                 // Closed meanwhile: nothing is cancelled. Opened again and cancelled there, that one has the Undo.
                 if (!dialog.isOpen()) return;
                 const row = this.schedules.find((r) => r.id === scheduled.id);

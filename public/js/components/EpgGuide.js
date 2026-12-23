@@ -573,7 +573,9 @@ class EpgGuide {
         this.drawBand();
         if (!this.rows.length) {
             UI.setState(this.container, 'empty', { title: 'No channels to show',
-                detail: 'Choose what to show under Settings → Channels → Manage content, or add a provider in Settings.' });
+                // #564: a viewer has neither of those settings
+                detail: window.app?.currentUser?.role === 'viewer' ? 'An administrator of this PigTV chooses the channels.'
+                    : 'Choose what to show under Settings → Channels → Manage content, or add a provider in Settings.' });
             return;
         }
         this.updateFilteredChannels();

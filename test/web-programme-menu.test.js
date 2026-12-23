@@ -608,3 +608,17 @@ test('#576 a programme that could not be saved keeps its window and the minutes 
         assert.equal(shown(document, 'modal-extra-value'), '1 min early, 6 min late');
     }
 });
+
+test('#564 Cancel says it is cancelling while the server is slow to answer', async () => {
+    const { document, guide, context } = browser();
+    const p = programme(SOON), row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
+    guide.schedules = [row];
+    let answer;
+    context.API.recordings.getScheduledWithRecent = () => new Promise((r) => { answer = r; });
+    context.UI.undoable = () => {};
+    await guide.showProgramDetails(p);
+    const pressed = button(document, 'modal-cancel-recording').onclick({});
+    assert.match(button(document, 'modal-cancel-recording').innerHTML, /Cancelling…/);
+    answer([row]);
+    await pressed;
+});

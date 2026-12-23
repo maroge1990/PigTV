@@ -233,3 +233,16 @@ test('#574 a change to the bookings redraws Search too, whose rows have the ring
     guide.syncRecordingMarks();
     assert.equal(redrawn, 1);
 });
+
+test('#564 a viewer with no channels is not told to add a provider', () => {
+    const { guide, context } = browser([]);
+    const said = [];
+    context.UI.setState = (el, kind, text) => said.push(text.detail);
+    Object.assign(guide, { rows: [], container: {}, visibleRows: new Map(), syncClip() {}, focusIdentity() {}, settleGroup() {}, drawBand() {} });
+    context.window.app = { currentUser: { role: 'viewer' } };
+    guide.render();
+    context.window.app = { currentUser: { role: 'admin' } };
+    guide.render();
+    assert.doesNotMatch(said[0], /provider|Settings/);
+    assert.match(said[1], /add a provider/);
+});
