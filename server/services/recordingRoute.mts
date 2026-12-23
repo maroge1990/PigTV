@@ -209,14 +209,33 @@ async function routeOf(schedule: ScheduledRow): Promise<Route> {
     };
 }
 
-/** The first candidate after `from` with a free connection (canRecordFreely), or -1. */
-function freeCandidate(route: Route, settings: Settings, from = 0): number {
-    for (let i = from; i < route.candidates.length; i++) {
-        // Wave 5: a stream already being read by a shared ingest costs no connection to join.
-        if (ingest.enabled(settings) && liveIngestFor(route.candidates[i]!)) return i;
-        if (coordinator.canRecordFreely(route.candidates[i]!.providerId, settings)) return i;
-    }
-    return -1;
+/**
+ * #549: streams whose Dolby sound came with a clock of its own, and until when that counts. Such a stream also sends its sound far from
+ * its picture (32 s early, measured), which nothing can put right, so a recording uses it only when no other way is free (Mark, 23 Dec).
+ */
+const wrongSound: Map<string, number> = new Map();
+const WRONG_SOUND_MS = 6 * 60 * 60 * 1000;
+const streamKey = (c: Candidate): string => `${c.providerId}|${c.channelKey ?? c.url}`;
+function noteWrongSound(c: Candidate, now = Date.now()): void {
+    for (const [k, until] of wrongSound) if (until <= now) wrongSound.delete(k);
+    wrongSound.set(streamKey(c), now + WRONG_SOUND_MS);
+}
+function hasWrongSound(c: Candidate, now = Date.now()): boolean { return (wrongSound.get(streamKey(c)) ?? 0) > now; }
+
+/** Wave 5: a stream already being read by a shared ingest costs no connection to join. */
+function isFree(c: Candidate, settings: Settings): boolean {
+    return (ingest.enabled(settings) && !!liveIngestFor(c)) || coordinator.canRecordFreely(c.providerId, settings);
+}
+
+/** The first candidate with a free connection, or -1; one with wrong sound (#549) only when no other is free. */
+function freeCandidate(route: Route, settings: Settings): number {
+    const right = route.candidates.findIndex(c => !hasWrongSound(c) && isFree(c, settings));
+    return right >= 0 ? right : route.candidates.findIndex(c => isFree(c, settings));
+}
+
+/** #549: can a recording on a stream with wrong sound go to another that is free, up and not known to have it too? */
+function betterSound(route: Route, settings: Settings, now = Date.now()): boolean {
+    return route.multi && route.candidates.some(c => !hasWrongSound(c, now) && !providerRouting.lastFailedAt(c, now) && isFree(c, settings));
 }
 
 function ingestKeyOf(candidate: Candidate): string | null {
@@ -284,7 +303,9 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     if (ingest.enabled(settings)) {
         // #137: a recording that may only join a running recording's ingest gets that candidate, not the first live one.
         const promised = joinKey ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1;
-        const joinAt = promised >= 0 ? promised : route.candidates.findIndex(c => liveIngestFor(c));
+        // #549: one with wrong sound is joined only when freeCandidate finds nothing better
+        const live = route.candidates.findIndex(c => liveIngestFor(c) && !hasWrongSound(c)), best = live >= 0 ? live : freeCandidate(route, settings);
+        const joinAt = promised >= 0 ? promised : best >= 0 && liveIngestFor(route.candidates[best]!) ? best : -1;
         if (joinAt >= 0) return { route, index: joinAt, joinId: ingest.openId(ingestKeyOf(route.candidates[joinAt]!)!),
             verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } };
     }
@@ -308,7 +329,7 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     if (!verdict.allowed) coordinator.clearPrompt(schedule.id);
     if (index > 0) {
         console.log(`[Recordings] Schedule #${schedule.id} records on ${route.candidates[index]!.providerName}: ` +
-            `${route.candidates[0]!.providerName} has no free connection`);
+            `${route.candidates[0]!.providerName} ${hasWrongSound(route.candidates[0]!) ? 'has wrong sound' : 'has no free connection'}`);
     }
     return { route, index, verdict: { allowed: true, reason: verdict.allowed ? verdict.reason : 'A provider connection is free', lease } };
 }
@@ -322,6 +343,6 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
-    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    chooseProvider, announceProviderFor, finiteAnswers
+    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, freeCandidate, noteWrongSound, betterSound, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
+    chooseProvider, announceProviderFor, finiteAnswers, wrongSound as _wrongSound
 };

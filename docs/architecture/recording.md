@@ -183,6 +183,10 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   minutes). Both signs are needed: the picture alone (stopped, late, uneven) made a good feed lose sound. Any other feed passes byte for byte,
   and no packet is ever left out. Not covered: a capture on its own connection (also one whose first shared connection failed), AAC, live play
   and its probe (#550), and a wrong clock while it is within a minute.
+  **That gives the speed, not lip sync:** the provider sent the sound 32 s ahead of its picture, on two connections an hour apart (what is said
+  against what is shown), and none of its clocks says so. So a recording leaves such a stream for another copy of the channel that is free, up
+  and not known to have it too (`recordingSound.mts`, D-91): at once, else on the tick one comes free, at most every 5 minutes. It continues the same
+  row in a new epoch, held against nobody. `recordingRoute.mts` remembers the stream for 6 hours (in memory) and offers it last.
 - **A finished recording's file is never written in place** (D-83, #374): every writer makes a new file and renames it
   into place. `/stream` and `media.mp4` make a finished file read-only when they serve it, and only a finished one gets a
   strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one. An MP4 moved from

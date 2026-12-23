@@ -25,6 +25,8 @@ const sqlite = load('db/sqlite.mts');
 const engine = load('services/recordingEngine.mts');
 engine._setPrepareQueue(false);
 const ingest = load('services/ingest.mts');
+const routing = load('services/providerRouting.mts');
+const route = load('services/recordingRoute.mts');
 const coordinator = load('services/streamCoordinator.mts');
 const segments = load('services/recordingSegments.mts');
 const { scheduled, recordings } = load('db/recordingsDb.mts');
@@ -107,8 +109,8 @@ before(async () => {
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
         const first = connections[p] === 1;
         if (first) sent[p] = [];
-        if (p.startsWith('/clock')) { // #549: sound stamped by a clock of its own, 0.4 s of it every 40 ms
-            const feed = handmade(60, k => 94249 + k * 0.063, () => packet(0, 0)), step = Math.ceil(feed.length / 150 / 188) * 188;
+        if (p.startsWith('/clock') || p.startsWith('/right')) { // #549: sound stamped by a clock of its own (or right), 0.4 s of it every 40 ms
+            const feed = handmade(60, k => (p.startsWith('/clock') ? 94249 + k * 0.063 : 10 + k * 0.096), () => packet(0, 0)), step = Math.ceil(feed.length / 150 / 188) * 188;
             let at = 0;
             const timer = setInterval(() => { const chunk = feed.subarray(at, at += step); if (chunk.length) { sent[p].push(chunk); res.write(chunk); } }, 40);
             return res.on('close', () => clearInterval(timer));
@@ -218,6 +220,109 @@ test('#549: Dolby sound stamped by a clock of its own reaches ffmpeg timed by th
         assert.ok(sound.length > 20 && picture.length > 50);
         for (const [i, t] of sound.entries()) assert.ok(Math.abs(t - picture[0] - i * 0.096) < 0.3, `sound packet ${i} at ${t}, the picture from ${picture[0]}`);
     });
+});
+
+/** #549: the Clock channel on a second provider too, only for the tests that ask for it. */
+let B = null;
+async function withCopy(path) {
+    const d = sqlite.getDb();
+    if (!B) {
+        B = await db.sources.create({ type: 'm3u', name: 'Trex', url: 'http://copy.invalid/list.m3u', role: 'backup', priority: 1 });
+        d.prepare("INSERT INTO backup_channels (source_id, stream_id, name, url_data) VALUES (?, '9', 'Clock copy', '')").run(B.id);
+        d.prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
+                   VALUES (?, 'clock', ?, '9', 'exact', 'auto', 1, 100, ?)`).run(A.id, B.id, Date.now());
+    }
+    d.prepare('UPDATE backup_channels SET url_data = ? WHERE source_id = ?').run(`${base}${path}`, B.id);
+    await db.sources.update(B.id, { enabled: true });
+}
+afterEach(async () => { if (B) await db.sources.update(B.id, { enabled: false }); route._wrongSound.clear(); engine._failoverTuning.moveEveryMs = 5 * 60 * 1000; });
+const epochsOf = (s) => fs.readdirSync(rowOf(s).work_dir).filter(f => /^e\d+$/.test(f)).length;
+
+test('#549: a recording whose sound has a clock of its own goes on at once on another provider\'s copy, in the same recording; the next one starts there', async () => {
+    await withCopy('/right.ts');
+    const s = due('pos_17', 'clock');
+    await until(() => rowOf(s)?.provider_id === B.id && sizeOf(segmentOf(s, 2)) > 60000, 'recording on the copy');
+    assert.equal(recordings.listBySchedule(s.id).length, 1);
+    assert.equal(epochsOf(s), 2);
+    assert.match(rowOf(s).error, /its sound did not match its picture/);
+    const own = connections['/clock.ts'];
+    assert.equal(own, 1);
+    assert.equal(routing.lastFailedAt({ providerId: A.id, channelKey: 'clock' }, Date.now()), 0, 'not held against its provider');
+    await engine.cancelScheduled(s.id);
+    ingest.closeAll('next');
+    const next = due('pos_17', 'clock');
+    await until(() => sizeOf(segmentOf(next)) > 20000, 'the next one');
+    assert.equal(rowOf(next).provider_id, B.id);
+    assert.equal(connections['/clock.ts'], own, 'the wrong one is not opened');
+});
+
+test('#549: a stream known to have wrong sound that somebody is watching is not joined when another copy is free, and is when none is', async () => {
+    await withCopy('/right.ts');
+    const watching = async () => {
+        const feed = await ingest.subscribe({ pool: coordinator.poolOf(A.id), url: `${base}/clock.ts`, channelKey: 'clock', userAgent: 'x', providerId: A.id, purpose: 'play', channel: null, providerName: null, channelRef: null, schedule: null, joinOnly: null });
+        feed.resume();
+        return feed;
+    };
+    const viewer = await watching();
+    route.noteWrongSound({ providerId: A.id, channelKey: 'clock', url: '' });
+    const s = due('pos_17', 'clock');
+    await until(() => sizeOf(segmentOf(s)) > 20000, 'recording');
+    assert.equal(rowOf(s).provider_id, B.id);
+    await engine.cancelScheduled(s.id);
+    await db.sources.update(B.id, { enabled: false });
+    const t = due('pos_17', 'clock');
+    await until(() => sizeOf(segmentOf(t)) > 20000, 'recording');
+    assert.equal(rowOf(t).provider_id, A.id);
+    assert.equal(connections['/clock.ts'], 1, 'it joined');
+    viewer.leave();
+});
+
+test('#549: with no other copy free it stays where it is, and moves when one comes free', async () => {
+    await withCopy('/right.ts');
+    const free = coordinator.canRecordFreely;
+    let busy = true;
+    replaceExport(coordinator, 'canRecordFreely', (id, settings) => (id === B.id && busy ? false : free(id, settings)));
+    try {
+        const s = due('pos_17', 'clock');
+        await until(() => sizeOf(segmentOf(s)) > 60000, 'recording');
+        for (let i = 0; i < 4; i++) { await engine.tick(); await sleep(50); }
+        assert.equal(rowOf(s).provider_id, A.id);
+        assert.equal(epochsOf(s), 1);
+        busy = false;
+        await until(() => rowOf(s).provider_id === B.id && sizeOf(segmentOf(s, 2)) > 20000, 'moved');
+        assert.ok(sizeOf(segmentOf(s)) > 60000, 'what it had is kept');
+    } finally { replaceExport(coordinator, 'canRecordFreely', free); }
+});
+
+test('#549: a copy with the same fault, or one held back, is not swapped for: at most one move', async () => {
+    await withCopy('/clock-too.ts');
+    const s = due('pos_17', 'clock');
+    await until(() => rowOf(s)?.provider_id === B.id && sizeOf(segmentOf(s, 2)) > 60000, 'on the copy');
+    engine._failoverTuning.moveEveryMs = 0;
+    for (let i = 0; i < 6; i++) { await engine.tick(); await sleep(50); }
+    assert.equal(epochsOf(s), 2, 'both are known to have it: it stays');
+    await engine.cancelScheduled(s.id);
+    ingest.closeAll('next');
+    route._wrongSound.clear();
+    await withCopy('/right.ts');
+    routing.quarantine(B.id, '9');
+    const t = due('pos_17', 'clock');
+    await until(() => sizeOf(segmentOf(t)) > 60000, 'recording');
+    for (let i = 0; i < 4; i++) { await engine.tick(); await sleep(50); }
+    assert.equal(rowOf(t).provider_id, A.id, 'the held back copy is not gone to');
+    assert.equal(epochsOf(t), 1);
+    routing.reset();
+});
+
+test('#549: it moves for its sound at most once in five minutes', async () => {
+    await withCopy('/clock-too.ts');
+    const s = due('pos_17', 'clock');
+    await until(() => rowOf(s)?.provider_id === B.id && sizeOf(segmentOf(s, 2)) > 20000, 'on the copy');
+    route._wrongSound.delete(`${A.id}|clock`);
+    for (let i = 0; i < 4; i++) { await engine.tick(); await sleep(50); }
+    assert.equal(epochsOf(s), 2);
+    engine._failoverTuning.moveEveryMs = 0;
+    await until(() => epochsOf(s) === 3, 'then it may');
 });
 
 test('two recordings of one channel share one connection, even at a limit of 1; a different channel is another connection', async () => {

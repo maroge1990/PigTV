@@ -1098,3 +1098,11 @@ reviews.
 - **Choice:** it goes to an independent Opus reviewer, never the one who wrote the fix, until the highs are resolved. It is held for Mark
   only if Opus can't resolve it. Amends D-46 and D-51; the rest of both stands.
 - **Consequence:** AGENTS.md › Reviews.
+
+### D-91. A stream whose sound can't match its picture is recorded only when no other copy is free (23 Dec 2026; Mark)
+
+- **Context:** #549. One provider's 9 Gem sends its Dolby sound about 32 s before its picture, and stamps it with a wrong clock. PigTV can
+  see the wrong clock and correct the sound's speed; nothing in the stream says how far ahead the sound is.
+- **Choice:** a recording moves to another provider's copy as soon as the fault shows. With none free it stays, with sound
+  at the right speed but early. Not chosen: a fixed 32 s delay for that channel (wrong as soon as the provider changes its stream).
+- **Consequence:** `docs/architecture/recording.md`. Live play is unchanged (#550).

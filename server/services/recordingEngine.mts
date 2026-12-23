@@ -35,7 +35,7 @@ import { recordingWindow } from './recordingWindow.mts';
 import { recordingSlots } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import { withChannelLogo, withImage, withTeams } from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import * as folderHealth from './recordingFolderHealth.mts'; // 0157
-import { SoundClock } from './soundClock.mts';
+import { soundClockFor, moveForSound } from './recordingSound.mts'; // #549
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
@@ -481,11 +481,11 @@ function noteLateStart(schedule: ScheduledRow, recordingId: number): void {
  * R3: run ffmpeg for one epoch of a recording (its first run, or a run after a failover or restart) on its candidate. Its
  * exit decides what happens next (onCaptureExit).
  */
-function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, workDir, route, index, lease = null, resumes = 0, shortRun = null, feed = null, outageSince = null, folder }: EpochStart): void {
+function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, workDir, route, index, lease = null, resumes = 0, shortRun = null, feed = null, outageSince = null, movedAt = null, folder }: EpochStart): void {
     const stopsAt = currentStopTime(schedule.id); // read before anything runs: a failure here starts nothing
     const epoch = folder ?? segments.nextEpoch(workDir);
     const outputPath = epoch.dir;
-    const segmented: EpochState = { workDir, epoch: epoch.n, offsetSec: epoch.offsetSec, resumes, shortRun, outageSince };
+    const segmented: EpochState = { workDir, epoch: epoch.n, offsetSec: epoch.offsetSec, resumes, shortRun, outageSince, movedAt };
     const candidate = route.candidates[index]!;
     // Wave 5: with a shared feed the capture reads it on stdin (recordingSegments.captureInput).
     const args = segments.captureArgs({
@@ -524,7 +524,7 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
         // Why the feed ended; its queued bytes still drain, and pipe() then ends stdin.
         feed.on('ingest-end', (why: FeedLost) => { entry.feedLost = why; });
         // #549: Dolby sound stamped by a clock of its own is timed by the picture; any other feed passes as it is.
-        entry.input = new SoundClock(() => console.warn(`[Recordings] #${recordingId}: the provider stamps its Dolby sound with a clock of its own; it is timed by the picture`));
+        entry.input = soundClockFor(entry, candidate, currentStopTime);
         entry.input.pipe(proc.stdin);
         feed.pipe(entry.input);
         proc.on('close', () => { feed.leave(); entry.input?.destroy(); });
@@ -637,7 +637,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         const shortRun = failover && !ranLong
             ? { count: (prior?.count || 0) + 1, of: prior?.of || entry.route.candidates.length }
             : null;
-        const atOnce = ranLong || (shortRun && shortRun.count < shortRun.of);
+        const atOnce = ranLong || entry.moving || (shortRun && shortRun.count < shortRun.of);
         const candidate = entry.route.candidates[entry.index];
         // #304 (Mark, 14 Nov): only a failure on a channel with more than one provider is held against its provider here.
         // A stall on a channel's only provider stays out of its breaker (no "down" on Status, no providerDown notice),
@@ -685,7 +685,8 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
             newGap: grew,
             outageSince: grew ? lostAt : (entry.segmented.outageSince ?? lostAt), lastTryAt: entry.spawnedAt ?? now,
             resume: { recordingId: entry.recordingId, workDir: entry.segmented.workDir, resumes: entry.segmented.resumes + 1, shortRun, before: entry.route.candidates,
-                why: failover ? 'the provider dropped out' : `the capture ended (${why})` }
+                movedAt: entry.moving ? now : entry.segmented.movedAt,
+                why: entry.moving ? 'its sound did not match its picture' : failover ? 'the provider dropped out' : `the capture ended (${why})` }
         });
         if (!atOnce) return;
         return continuePart(schedule.id).catch((err: Error) =>
@@ -815,7 +816,7 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
         const gapMs = Date.now() - cont.lostAt;
         try {
             spawnEpoch(schedule, settings, { recordingId: rec.id, workDir: rec.work_dir!, route: route!, index, resumes: cont.resume.resumes, shortRun: cont.resume.shortRun, feed, folder,
-                outageSince: cont.outageSince ?? null });
+                outageSince: cont.outageSince ?? null, movedAt: cont.resume.movedAt ?? null });
         } catch (err) {
             if (active.has(scheduleId)) throw err;
             removeEmpty(folder.dir);
@@ -1068,6 +1069,7 @@ async function tick(): Promise<void> {
         for (const scheduleId of [...continuations.keys()]) {
             await continuePart(scheduleId, now).catch((err: Error) => console.error(`[Recordings] Could not continue schedule #${scheduleId}:`, err.message));
         }
+        for (const entry of [...active.values()]) await moveForSound(entry, currentStopTime); // #549
         followEvents(now); // #217
         keepWatchCopies(); // #17: beside the tick (0457)
 

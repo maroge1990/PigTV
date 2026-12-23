@@ -11,7 +11,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 | Clashes, and which one wins | `services/recordingClash.mts` |
 | "Record my team", "record this series" | `services/recordingRules.mts` (its parts: `ruleShared`, `ruleCandidates`, `rulePairing`), `services/gameRuleLife.mts` |
 | When it stops (guide end, game over) | `services/recordingGuideEnd.mts`, `services/recordingWindow.mts`, `services/sportOverrun.mts` |
-| The running capture and its provider | `services/recordingCapture.mts`, `services/recordingRoute.mts` |
+| The running capture and its provider | `services/recordingCapture.mts`, `services/recordingRoute.mts`; wrongly stamped Dolby sound: `services/soundClock.mts`, `services/recordingSound.mts` |
 | Pieces, joining, work folders | `services/recordingSegments.mts`, `recordingEpochs.mts`, `recordingPieces.mts` |
 | Playable file, sound, breaks, thumbnails | `services/recordingMedia.mts`, `recordingPost.mts`, `adDetect.mts`, `recordingThumbs.mts` |
 | Watching while it records | `services/recordingWatchCopy.mts` |
