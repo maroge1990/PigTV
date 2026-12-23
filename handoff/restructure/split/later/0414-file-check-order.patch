@@ -1,0 +1,63 @@
+From aafa2cb328f7aa2a9619344a4ffaba95f7adaa5a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 03:33:08 +0000
+Subject: [PATCH] tools: the full run's file check leaves no moment between its
+ two looks
+
+mac-gate.sh release and light set the mark for the change times before the first fingerprint, and read the change times after
+the last one, so an edit put back in the second between them is seen too.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
+---
+ Tools/mac-gate.sh | 14 ++++++++------
+ 1 file changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
+index 9131255b..5818ef2a 100644
+--- a/Tools/mac-gate.sh
++++ b/Tools/mac-gate.sh
+@@ -187,16 +187,17 @@ list_files() {
+ }
+ same_files() { [ "$(sh Tools/tree-id.sh < "$REPO_G/files.list")" = "$TREE" ]; }
+ if [ $STRICT = 1 ]; then
++    # An edit put back before the end, or a file added and removed, leaves the same fingerprint; the file's or folder's change
++    # time still tells. (Only the top folder itself is out: build/ is made in it.) The mark is made before the first fingerprint
++    # and read after the last, so no moment lies between them.
++    # Xcode makes these two empty folders in a fresh copy (seen on the Mac, 23 Dec): made first, they are no change during the run.
++    mkdir -p PigKit/.swiftpm/xcode PigTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration
++    touch "$REPO_G/tests-began" && sleep 1 || TREE=""
+     list_files > "$REPO_G/files.list" || TREE=""
+     if [ -z "$TREE" ] || ! same_files; then
+         echo "== $T: the files on the Mac are not the commit's: nothing tested"; echo "GATE-RESULT FAIL"; exit 1
+     fi
+     echo "== $T: the files on the Mac are the commit's ($TREE)"
+-    # An edit put back before the end, or a file added and removed, leaves the same fingerprint; the file's or folder's
+-    # change time still tells. (Only the top folder itself is out: build/ is made in it.)
+-    # Xcode makes these two empty folders in a fresh copy (seen on the Mac, 23 Dec): made first, they are no change during the run.
+-    mkdir -p PigKit/.swiftpm/xcode PigTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration
+-    sleep 1; touch "$REPO_G/tests-began"
+     xcode() { xcodebuild -version | tr ' \n' '__'; }
+     XCODE="$(xcode)"
+     # What light leaves out was last tested by the full run, so that must have been with this Xcode.
+@@ -230,13 +231,14 @@ else
+ fi
+ if [ $STRICT = 1 ] && [ $RC = 0 ]; then
+     # The second list is made afresh, so an added file changes the fingerprint as an edited one does.
++    SAME=0; list_files > "$REPO_G/files.list" && same_files && SAME=1
+     TOUCHED="$(find . \( -path ./build -o -path ./DerivedData \) -prune \
+         -o -newercm "$REPO_G/tests-began" ! -path . -print)" || TOUCHED="(the files could not be read)"
+     if [ -z "$XCODE" ] || [ "$(xcode)" != "$XCODE" ]; then
+         echo "== $T: Xcode changed during the run ($XCODE, now $(xcode)): no pass"; RC=1
+     elif [ -n "$TOUCHED" ]; then
+         echo "== $T: files were changed during the run: no pass"; echo "$TOUCHED" | head -20; RC=1
+-    elif list_files > "$REPO_G/files.list" && same_files; then
++    elif [ $SAME = 1 ]; then
+         echo "$PIGTV_COMMIT $TREE $XCODE $(date -u +%FT%TZ)" > "$RECORD.new" && mv "$RECORD.new" "$RECORD" || RC=1
+         if [ "$T" = release ] && [ $RC = 0 ]; then echo "$PIGTV_COMMIT $XCODE" > "$HOME/pigtv-build/last-full"; fi
+     else
+-- 
+2.43.0
+
