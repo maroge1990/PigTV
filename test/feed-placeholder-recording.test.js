@@ -129,7 +129,7 @@ before(async () => {
     item.run(`${A.id}:pos_4`, A.id, 'pos_4', 'Racing 400p', 4, 'low', `${base}/drops.ts`);
     replaceExport(routing, 'plan', async () => plan());
     await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5,
-        maxProviderStreams: 1, sharedIngestEnabled: true });
+        maxProviderStreams: 1 });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: 'ffprobe' });
     engine.shutdown();
     stubNativeTools(engine);

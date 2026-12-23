@@ -87,7 +87,7 @@ function schedule() {
 const epochsOf = (rec) => segments.epochs(rec.work_dir).map(e => ({ n: e.n, count: segments.epochSegmentCount(e.dir) }));
 
 async function placeholderThenLive({ shared, withBackups }) {
-    await db.settings.update({ sharedIngestEnabled: shared });
+    db.settings._fixedForTests({ sharedIngestEnabled: shared });
     backups = withBackups;
     await setMode('file');
     const logged = [];
@@ -199,7 +199,7 @@ test('Codex #333 high: programme then the placeholder file in one ffmpeg run kee
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     const setItemUrl = (u) => sqlite.getDb().prepare('UPDATE playlist_items SET stream_url = ? WHERE id = ?').run(u, `${A.id}:pos_1`);
     setItemUrl(`http://127.0.0.1:${server.address().port}/live.ts`);
-    await db.settings.update({ sharedIngestEnabled: false });
+    db.settings._fixedForTests({ sharedIngestEnabled: false });
     backups = true;
     try {
         const s = schedule();

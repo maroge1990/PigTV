@@ -94,8 +94,8 @@ before(async () => {
     item.run(`${A.id}:pos_2`, A.id, 'pos_2', 'Fox League', 2, 'fl', `${base}/fl.ts`);
     item.run(`${A.id}:pos_3`, A.id, 'pos_3', 'Odd', 3, 'odd', `${base}/html`);
     item.run(`${A.id}:pos_4`, A.id, 'pos_4', 'Shaky', 4, 'shaky', `${base}/dies.ts`);
-    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 1,
-        maxProviderStreams: 1, sharedIngestEnabled: true });
+    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 1,
+        maxProviderStreams: 1 });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: 'ffprobe' });
     engine.shutdown();
 });
@@ -107,7 +107,7 @@ afterEach(async () => {
     ingest.closeAll('test over');
     connections = {};
     try { fs.unlinkSync(argsLog); } catch { /* none */ }
-    await db.settings.update({ sharedIngestEnabled: true, maxConcurrentRecordings: 1, maxProviderStreams: 1 });
+    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ maxConcurrentRecordings: 1, maxProviderStreams: 1 });
 });
 
 after(() => {
@@ -308,7 +308,7 @@ test('#133: after the channel\'s URL changes, a second recording at the cap wait
 });
 
 test('#135: with shared ingest off, two overlapping recordings of one channel clash (each needs a connection)', async () => {
-    await db.settings.update({ sharedIngestEnabled: false });
+    db.settings._fixedForTests({ sharedIngestEnabled: false });
     const a = schedule('pos_1', 'ff', { startIn: 3600000, lengthMs: 3600000 });
     const b = schedule('pos_1', 'ff', { startIn: 5400000, lengthMs: 3600000 });
     const list = new Map(engine.listScheduled({ settings: await db.settings.get() }).map(r => [r.id, r]));
