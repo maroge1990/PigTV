@@ -291,7 +291,7 @@ async function deliverTs(rec: RecordingRow, stitched: Stitched): Promise<void> {
     // #554: parts in different formats: this file is the only whole copy, so it is its own kept original and preparation
     // never deletes it (recordingMedia.prepareRecording), whatever the MP4 made from it seems to hold.
     const original: SegmentFields = mixed ? { segment_original: target, segment_keep: `its parts differ in format (${mixed})`,
-        error: noteOn(rec, 'The recording went on in another format, so some of it may play without picture or sound.') } : {};
+        error: noteOn(rec, 'The recording went on in another format, so some of it may play without picture or sound, or playing may end where the format changes.') } : {};
     try {
         completed(rec, target, done.size, { duration_sec: Math.round(stitched.durationSec), segment_state: 'done', ...original });
         owners.committed(target);
