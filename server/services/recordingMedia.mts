@@ -15,6 +15,7 @@ import { jobs } from './recordingJobs.mts';
 import * as owners from './recordingOwners.mts';
 import * as shareFs from './shareFs.mts';
 import * as stallWatchdog from './stallWatchdog.mts';
+import { STEREO_DOWNMIX } from './ffmpegArgs.mts'; // the live player's 5.1 to stereo mix
 import * as recordingSegments from './recordingSegments.mts';
 import type { ChildProcess, ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { FileIo, ShareError } from './shareFs.mts';
@@ -262,8 +263,6 @@ async function readyNativePlaybackPath(rec: RecordingRow): Promise<string | null
  */
 const AUDIO_TIMELINE = 'setts=pts=max(PTS\\,PREV_OUTPTS+PREV_OUTDURATION):dts=max(DTS\\,PREV_OUTDTS+PREV_OUTDURATION)';
 
-/** The live player's 5.1 to stereo mix (transcodeSession, ITU-R BS.775), with the side channels Dolby decodes to; stereo and mono pass. */
-const STEREO_DOWNMIX = 'pan=stereo|FL=FL+0.707*FC+0.707*BL+0.707*SL+0.5*LFE|FR=FR+0.707*FC+0.707*BR+0.707*SR+0.5*LFE';
 const isDolby = (codec?: string | null): boolean => ['ac3', 'eac3'].includes((codec || '').toLowerCase());
 
 /** The arguments for the sound of an MP4 whose first sound track is already mapped from `from`. */
