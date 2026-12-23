@@ -286,26 +286,55 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     }
 }
 
-/** A listing that names both sides but no competition ("Football: Arsenal v Chelsea") is the one game it fits, if any. */
-async function unnamedListings<E extends GuideEvent>(games: JoinCandidate[], events: E[], joined: Map<string, E[]>, pause: () => Promise<void> | undefined): Promise<void> {
-    if (!events.length) return;
+/** The one game a listing that names both sides but no competition ("Football: Arsenal v Chelsea") is of; null when it fits none, or several. */
+function onlyGame(games: JoinCandidate[]): (event: GuideEvent) => JoinGame | null {
     const ready = new Map<string, Prepared>(), byHour = new Map<number, JoinGame[]>();
     for (const g of games as JoinGame[]) if (g.league && g.competitors.length === 2) {
         const hour = Math.floor(g.start / H);
         (byHour.get(hour) || byHour.set(hour, []).get(hour)!).push(g);
     }
-    for (const event of events) {
-        await pause();
+    return event => {
         const parsed = gameJoin.prepareEvent(event);
-        if (!parsed.pairs.length) continue;
+        if (!parsed.pairs.length) return null;
         const hour = Math.floor(event.start / H), near = [-2, -1, 0, 1, 2].flatMap(d => byHour.get(hour + d) || []);
         const fits = near.filter(g => {
             if (Math.abs(g.start - event.start) > NEAR_MS || notOf(g, event.start, event.end) || !sportFits(event.league, g.league)) return false;
             if (!ready.has(g.id)) ready.set(g.id, gameJoin.prepareGame(g));
             return gameJoin.sameGame(ready.get(g.id)!, { ...parsed, event: { ...event, league: g.league } });
         });
-        if (fits.length === 1) joined.get(fits[0]!.id)!.push(event);
+        return fits.length === 1 ? fits[0]! : null;
+    };
+}
+
+async function unnamedListings<E extends GuideEvent>(games: JoinCandidate[], events: E[], joined: Map<string, E[]>, pause: () => Promise<void> | undefined): Promise<void> {
+    if (!events.length) return;
+    const gameOf = onlyGame(games);
+    for (const event of events) {
+        await pause();
+        const game = gameOf(event);
+        if (game) joined.get(game.id)!.push(event);
     }
 }
 
-export { listingsOf, slicer, notOf, oneMatch };
+/**
+ * #590: the events that name no competition ("Hull City vs Liverpool", its league only the guide's category, "Sport"), each
+ * with the competition of the one game it is of, as a recording rule finds it: the pages join within a competition.
+ * `games`: every competition's, or a listing two games fit would look like one's.
+ */
+function competitionsOf<E extends GuideEvent>(events: Iterable<E>, games: JoinCandidate[]): Map<E, string> {
+    const out = new Map<E, string>();
+    let gameOf: ReturnType<typeof onlyGame> | null = null;
+    for (const e of events) {
+        if ((e.kind && e.kind !== 'event') || classify.canonicalLeague(e.league)) continue;
+        const game = (gameOf ??= onlyGame(games))(e);
+        if (game) out.set(e, game.league);
+    }
+    return out;
+}
+/** The same events, those with their competition. */
+function withCompetitions<E extends GuideEvent>(events: E[], games: JoinCandidate[]): E[] {
+    const known = competitionsOf(events, games);
+    return known.size ? events.map(e => (known.has(e) ? { ...e, league: known.get(e)! } : e)) : events;
+}
+
+export { listingsOf, slicer, notOf, oneMatch, competitionsOf, withCompetitions };
