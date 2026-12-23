@@ -25,8 +25,8 @@ async function harness() {
     p.openRecord('nxt');
     const body = () => b.document.body.querySelector('dialog .ui-dialog-body')?.innerHTML || '';
     const choose = (id, v) => stepTo(b, p, id, v);
-    // #358: the Channel page's rows (opened, read, then Back)
-    const channels = () => { pressIn(b, { 'data-act': 'r-screen', 'data-to': 'channel' }); const html = body(); pressIn(b, { 'data-act': 'r-screen', 'data-to': 'main' }); return html; };
+    // #358: the Quality page's rows (opened, read, then Back)
+    const channels = () => { pressIn(b, { 'data-act': 'r-screen', 'data-to': 'quality' }); const html = body(); pressIn(b, { 'data-act': 'r-screen', 'data-to': 'main' }); return html; };
     const pick = (index) => { const el = b.document.createElement('button'); el.setAttribute('data-act', 'r-on'); el.setAttribute('data-index', String(index)); b.document.body.querySelector('dialog .ui-dialog-body').appendChild(el); el.click(); };
     const save = async () => { b.document.body.querySelector('dialog [data-act="r-save"]').click(); await new Promise(setImmediate); await new Promise(setImmediate); };
     return { b, p, f, nxt, calls, state, body, channels, choose, pick, save };
@@ -38,7 +38,7 @@ test('set to record on its best channel while the page is open, another channel 
     const h = await harness();
     h.pick(1);
     assert.match(h.channels(), /aria-checked="true" data-act="r-on" data-index="1"/, 'Kayo 5 chosen');
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-post', '30');
     h.state.scheduled = [row({ program_start: h.nxt.start, program_end: h.nxt.start + 2 * H })];
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 0, 'no POST /recordings/schedule');
@@ -64,7 +64,7 @@ test('the list cannot be read: nothing is recorded, the page stays open and says
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 0, 'never a blind POST');
     assert.ok(h.b.document.body.querySelector('dialog'));
-    assert.match(h.body(), /<p class="rerr" role="alert">PigTV couldn’t check whether this game is already set to record, so nothing was recorded\. Try again\.<\/p>/);
+    assert.match(h.body(), /<p class="popup-error" role="alert">PigTV couldn’t check whether this game is already set to record, so nothing was recorded\. Try again\.<\/p>/);
 });
 
 test('another programme on the same channel, or a cancelled schedule, is not this game: it records', async () => {
@@ -96,7 +96,7 @@ test('a later airing chosen while an earlier one of the game is set to record (i
     const index = [...body.matchAll(/data-act="r-on" data-index="(\d+)"[^>]*>[\s\S]*?<\/button>/g)].find(m => m[0].includes('Kayo 6'));
     assert.ok(index, 'Kayo 6 is offered');
     h.pick(Number(index[1]));
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-post', '30');
     h.state.scheduled = [row({ program_start: h.nxt.start, program_end: h.nxt.start + 2 * H, gameId: 'nxt', rule_id: 3 })];
     h.state.made = { id: 7 };
     await h.save();
@@ -118,7 +118,7 @@ test('staggered channels: a schedule of another programme on a channel that carr
         k5.start = h.nxt.start + 3 * H; k5.end = h.nxt.start + 5 * H;
         h.p.closeWindow(); h.p.openRecord('nxt');
         assert.match(h.channels(), /aria-checked="true" data-act="r-on" data-index="0"/, 'Stan Sport 2 chosen');
-        h.choose('sp-rec-post', '30');
+        h.choose('extra-post', '30');
         h.state.scheduled = [row({ id: 8, program_start: h.nxt.start, program_end: h.nxt.start + 2 * H, ...other })];
         h.state.made = { id: 9 };
         await h.save();
@@ -132,7 +132,7 @@ test('staggered channels: an older row with no game, on the later channel during
     const k5 = h.nxt.channels.find(c => c.id === '505');
     k5.start = h.nxt.start + 1 * H; k5.end = h.nxt.start + 3 * H; // overlaps the Stan Sport 2 airing chosen
     h.p.closeWindow(); h.p.openRecord('nxt');
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-post', '30');
     h.state.scheduled = [row({ id: 8, source_id: 2, channel_stable_id: 'k5', channel_item_id: '505', channel_name: 'Kayo 5', program_start: k5.start, program_end: k5.end })];
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 0);
@@ -164,6 +164,6 @@ test('Record another day, with the card already set to record: the airings to ch
     h.p.closeWindow();
     press('Change recording');
     await new Promise(setImmediate);
-    assert.match(h.body(), /<p class="rset"><span class="rdot" aria-hidden="true"><\/span>Set to record<\/p>/, 'Change recording: the named schedule\'s own window');
+    assert.match(h.b.document.body.querySelector('.popup-meta').innerHTML, /<p class="pig-amount">Set to record<\/p>/, 'Change recording: the named schedule\'s own window');
 
 });

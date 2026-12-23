@@ -53,7 +53,7 @@ test('Change recording keeps the link: it sends only padding, with PUT', async (
     h.f.games.find(g => g.id === 'nxt').recording = { scheduleId: 4, status: 'scheduled' };
     h.p.openRecord('nxt');
     await h.settle();
-    stepTo(h.b, h.p, 'sp-rec-post', 30);
+    stepTo(h.b, h.p, 'extra-post', 30);
     h.save();
     await h.settle();
     assert.deepEqual(JSON.parse(JSON.stringify(h.calls.find(c => c[0] === 'PUT'))), ['PUT', '/recordings/scheduled/4', { postBufferMin: 30 }]);
@@ -70,7 +70,7 @@ test('#358: Usual is the schedule\'s own usual: Finish late 0 for one linked to 
         h.p.openRecord('nxt');
         await h.settle();
         const html = h.b.document.body.querySelector('dialog .ui-dialog-body').innerHTML;
-        assert.match(html, new RegExp(`<span class="rrn">Extra time</span><span class="rrv"><b>${words}</b>`), JSON.stringify(o));
+        assert.match(html, new RegExp(`<span class="popup-label">Extra time</span></span><span class="popup-value pig-amount">${words}</span>`), JSON.stringify(o));
         assert.doesNotMatch(html, /When it stops|When the game ends|When the guide says/);
     }
 });

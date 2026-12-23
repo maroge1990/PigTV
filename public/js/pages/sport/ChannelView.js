@@ -3,10 +3,6 @@
  * One part of SportView (pages/SportView.js), added to it; index.html loads it after that file.
  */
 Object.assign(SportView, (() => {
-    const {
-        e
-    } = SportView;
-
     // ---------- D-65: channel pickers, one row per channel name, one chip per quality ----------
 
     // best first: measured 4K, 1080, 720, SD; a name's HD (unmeasured, 720 or 1080) between 1080 and 720; unknown last
@@ -52,16 +48,15 @@ Object.assign(SportView, (() => {
         for (const row of rows.values()) row.chips.sort((a, b) => qualityRank(a.q) - qualityRank(b.q));
         return [...rows.values()];
     }
-    /** D-65's badge: "4K" accent, the others subtle, then the frame rate; an unmeasured quality dashed; null with no label. */
-    function qualityBadge(q, { tag = 'span', attrs = '', cls = '', note = '' } = {}) {
-        const text = q.label || '?';
-        const title = q.measured ? `Measured ${q.label}${q.fps ? ` at ${q.fps} fps` : ''}` : q.label ? `${q.label} from the channel’s name (not measured yet)` : 'Quality not measured yet';
-        return `<${tag} class="qb${q.measured && q.label === '4K' ? ' top' : ''}${q.measured ? '' : ' guess'}${cls ? ` ${cls}` : ''}"${attrs} title="${e(title)}">${e(text)}${q.fps ? `<i class="pig-amount">${e(q.fps)}</i>` : ''}${note ? `<small class="pig-amount">${e(note)}</small>` : ''}</${tag}>`;
+    /** A quality in words, as every list of feeds says it: "HD 1080 · 50 fps". */
+    function qualityWords(q) {
+        const name = { '1080': 'HD 1080', '720': 'HD 720' }[q && q.label] || (q && q.label);
+        return name ? `${name}${q.fps ? ` · ${q.fps} fps` : ''}` : 'Quality unknown';
     }
-    /** A single copy's badge, as the old `quality` tag: only when there is a label to show. */
-    const copyBadge = (c) => { const q = qualityOf(c); return q.label ? qualityBadge(q) : ''; };
+    /** Every feed among `channels`, best first within each channel name: [{ c, q }], the rows of a Quality list. */
+    const feeds = (channels) => channelGroups(channels).flatMap(r => r.chips.flatMap(chip => chip.channels.map(c => ({ c, q: chip.q }))));
 
     return {
-        qualityOf, baseName, channelGroups, qualityBadge, copyBadge
+        qualityOf, baseName, channelGroups, qualityWords, feeds
     };
 })());
