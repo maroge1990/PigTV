@@ -546,6 +546,16 @@ test('a reminder for a game that is over is forgotten; one for a game put off is
     game(203, now + DAY); assert.equal(alertGames.remind(mark.id, id(203), true), 'full');
 });
 
+test('#565: a reminder is still there for a game ESPN puts off hours after it was due', () => {
+    const now = Date.now();
+    game(1, now + HOUR);
+    assert.equal(alertGames.remind(mark.id, id(1), true), 'ok');
+    game(1, now - 4 * HOUR); // the start as ESPN still had it
+    assert.deepEqual(alertGames.reminders(mark.id), [], 'begun, as far as anyone knows');
+    game(1, now + 2 * HOUR, { at: now });
+    assert.deepEqual(alertGames.reminders(mark.id), [id(1)]);
+});
+
 // ---------------------------------------------------------------- the weekend
 test('Friday at 6 pm: the favourites’ games to the end of Sunday, once; nothing to an account with none', async () => {
     device(anna, 2); follow(anna, AFL(['Essendon']));

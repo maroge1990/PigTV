@@ -32,6 +32,8 @@ const DUE_MS = 48 * HOUR, MOVED_MS = 15 * MIN;
 const SETTLE_MS = 10 * MIN;
 /** A change is still news this long after the start it had. */
 const PAST_MS = 3 * HOUR;
+/** #565: how long after its start a reminder is kept: ESPN can put a game off hours after it was due. */
+const LATE_MS = 12 * HOUR;
 /** "Starting soon" is said again for a start at least this far from the one it was said for. */
 const AGAIN_MS = 30 * MIN;
 /** The weekend is told on Friday at 6 pm, or up to this long after (a server that was off). */
@@ -68,7 +70,7 @@ function reminders(userId: number | string, now = Date.now()): string[] {
     const db = dbNow(), user = String(userId);
     const games = db.prepare<[string], { game_id: string; created_at: number }>('SELECT game_id, created_at FROM game_reminders WHERE user_id = ?').all(user)
         .map(r => ({ id: r.game_id, at: r.created_at, game: officialGames.game(r.game_id) }));
-    const over = games.filter(r => (r.game ? r.game.start < now - (officialGames.isOff(r.game.state) ? KEEP_OFF_MS : PAST_MS) : r.at < now - 60 * DAY));
+    const over = games.filter(r => (r.game ? r.game.start < now - (officialGames.isOff(r.game.state) ? KEEP_OFF_MS : LATE_MS) : r.at < now - 60 * DAY));
     for (const r of over) db.prepare('DELETE FROM game_reminders WHERE user_id = ? AND game_id = ?').run(user, r.id);
     return games.filter(r => r.game && (r.game.start > now || officialGames.isOff(r.game.state)) && !over.includes(r)).sort((a, b) => a.game!.start - b.game!.start).map(r => r.id);
 }
