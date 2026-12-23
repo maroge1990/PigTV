@@ -127,10 +127,13 @@ const airingOf = (e: SportEvent, ch: EventChannel): { e: SportEvent; ch: EventCh
 /**
  * Mark, 24 Dec 2026: a broadcast already on air is recorded from now, before its game begins and until it ends (part of a game is
  * better than none). Found that late by a rule just made, a listing just in, or a server that was off. Never one
- * whose time is not settled: nobody knows whether it is on; nor a programme over within NEAR_MS of the start (it only leads up to the game).
+ * whose time is not settled: nobody knows whether it is on; nor a programme over within NEAR_MS of the start (it only leads up to the game);
+ * nor yet a channel's block (lengths) before BLOCK_LEAD_MS of the start: it would record for hours, and the game's own listing may still come.
  */
+const BLOCK_LEAD_MS = 30 * 60e3; // two passes of the rules
 const onAir = (g: officialGames.OfficialGame, a: { start: number; end: number }, now: number): boolean =>
-    a.start <= now && a.end > now && a.end > g.start + NEAR_MS && g.startKnown && g.state !== 'finished' && !officialGames.isOff(g.state);
+    a.start <= now && a.end > now && a.end > g.start + NEAR_MS && g.startKnown && g.state !== 'finished' && !officialGames.isOff(g.state)
+    && (now >= g.start - BLOCK_LEAD_MS || a.end - a.start <= lengths(g).block);
 /** The booking `s` was over this time: for more than half of the shorter, by the end it was made with (the guide may have moved it into the next session). */
 const SAME_TIME = 'MIN(COALESCE(s.program_end_original, s.program_end), @end) - MAX(s.program_start, @start) > MIN(COALESCE(s.program_end_original, s.program_end) - s.program_start, @end - @start) / 2';
 /** ... and linked to this game, or a Test's day of it. */
