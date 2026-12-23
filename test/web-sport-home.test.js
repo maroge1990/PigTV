@@ -316,3 +316,8 @@ test('#564 #573 with scores hidden, nothing past regular time is named: no extra
     assert.equal(V.cardClock(g('EPL', 2, "67'"), {}, true), "2nd half 67'", 'regular time still says where it is');
     assert.equal(V.liveWord(g('NBA', 4, '0:17'), true), 'Q4 · 0:17');
 });
+
+test('#573 three cards across by touch: the corner leaves room for the menu\'s dots, on two lines if it must', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/sport-home.css'), 'utf8');
+    assert.match(css, /\(max-width: 1024px\) and \(hover: none\) \{\s*\.sh-cards \.gcard:has\(\.gcard-more\) \.gcard-corner \{[^}]*flex-wrap: wrap;[^}]*margin-right: var\(--space-2xl\)/);
+});
