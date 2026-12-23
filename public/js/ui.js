@@ -735,6 +735,12 @@ const Menu = (() => {
         else if (k === 'End') { e.preventDefault(); focusItem(current.rows.length - 1); }
         else if (k === 'Escape') { e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); close(); }
         else if (k === 'Tab') close();
+        else if (k.length === 1 && k !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            // A letter goes to the next row that begins with it, as in a browser's own list.
+            const { rows, index } = current;
+            const next = rows.map((_, i) => (index + 1 + i) % rows.length).find((i) => rows[i].textContent.trim().toLowerCase().startsWith(k.toLowerCase()));
+            if (next !== undefined) { e.preventDefault(); focusItem(next); }
+        }
     }
     function onOutside(e) {
         if (!current) return;
@@ -782,7 +788,10 @@ const Menu = (() => {
                 row.type = 'button';
             }
             row.className = `ui-menu-item${item.danger ? ' is-danger' : ''}`;
-            row.setAttribute('role', 'menuitem');
+            // A list to choose from: the chosen row has a ✓ and takes the focus first.
+            const choice = item.checked !== undefined;
+            row.setAttribute('role', choice ? 'menuitemradio' : 'menuitem');
+            if (choice) row.setAttribute('aria-checked', String(!!item.checked));
             row.setAttribute('tabindex', '-1');
             row.textContent = String(item.label);
             row.addEventListener('click', () => {
@@ -803,7 +812,8 @@ const Menu = (() => {
         document.addEventListener('scroll', onMove, true);
         const w = win();
         if (w && w.addEventListener) w.addEventListener('resize', onMove);
-        focusItem(options.last ? rows.length - 1 : 0);
+        const chosen = rows.findIndex((row) => row.getAttribute('aria-checked') === 'true');
+        focusItem(chosen >= 0 ? chosen : options.last ? rows.length - 1 : 0);
     }
 
     function attach(button, items, options = {}) {
@@ -821,7 +831,7 @@ const Menu = (() => {
         return button;
     }
 
-    return { attach, close: () => close(), isOpen: () => !!current };
+    return { attach, open, close: () => close(), isOpen: () => !!current };
 })();
 
 UI.menu = Menu;
