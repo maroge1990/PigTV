@@ -97,7 +97,7 @@ async function onMain(kinds, shared, main = 'black') {
     sends.main = main;
     kinds.forEach((k, i) => { sends[`copy${i}`] = k; });
     for (const [i, c] of copies.entries()) await db.sources.update(c.id, { enabled: i < kinds.length });
-    await db.settings.update({ sharedIngestEnabled: shared });
+    db.settings._fixedForTests({ sharedIngestEnabled: shared });
     for (const [i, c] of [A, ...copies].entries()) routing.noteFailure({ providerId: c.id, channelKey: i ? '9' : 's1' }, 's1', Date.now() - 1000 + i);
     const now = Date.now();
     const s = scheduled.create({ title: `Match ${++n}`, description: null, source_id: A.id, channel_item_id: 'pos_1', channel_stable_id: 's1', channel_name: 'Sport',

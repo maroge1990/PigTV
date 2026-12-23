@@ -101,7 +101,7 @@ afterEach(async () => {
     Object.assign(fastReadTuning, FAST);
     Object.assign(move.tuning, MOVE);
     move.checks.lacks = onlyTheCopyIsGood;
-    await db.settings.update({ sharedIngestEnabled: true });
+    db.settings._fixedForTests({ sharedIngestEnabled: true });
     fake.reset();
     remuxed.length = 0;
     for (const src of [B, C]) await db.sources.update(src.id, { enabled: true });
@@ -783,7 +783,7 @@ test('#558: of two held back, the recording goes back to its own stream first, t
     await viewerOn(B.id);
     const s = due();
     routing.noteDropped(C.id, '7001', Date.now() - 60000); // failed before A did
-    await db.settings.update({ sharedIngestEnabled: false }); // these addresses answer only the fake ffmpeg
+    db.settings._fixedForTests({ sharedIngestEnabled: false }); // these addresses answer only the fake ffmpeg
     await engine.tick();
     await settle(() => captures().length === 1 && !activeFor(s.id) && heldBack(), 'it dropped out');
     for (const u of [url.A(101), url.C(7001)]) setBehaviour(u, 'refuses');
@@ -793,7 +793,7 @@ test('#558: of two held back, the recording goes back to its own stream first, t
     }
     assert.deepEqual(inputs(), [url.A(101), url.A(101), url.C(7001), url.A(101)]);
     await engine.cancelScheduled(s.id);
-    await db.settings.update({ sharedIngestEnabled: true });
+    db.settings._fixedForTests({ sharedIngestEnabled: true });
 });
 
 test('#558: a viewer\'s plan never names the ones held back; a recording\'s does, apart from the others', async () => {
@@ -869,7 +869,7 @@ test('#558: a recording that goes on takes a paused viewer\'s connection and hol
 /** A recording back on A, which had dropped out, while B is busy (a viewer: call the answer to end it). */
 async function backOnA({ windowMs = 300000 } = {}) {
     slowly();
-    await db.settings.update({ sharedIngestEnabled: false }); // made-up addresses: each capture has a connection of its own
+    db.settings._fixedForTests({ sharedIngestEnabled: false }); // made-up addresses: each capture has a connection of its own
     await db.sources.update(C.id, { enabled: false });
     tuning.endGraceMs = 0;
     setBehaviour(url.A(101), 'dies');
@@ -979,7 +979,7 @@ test('#558: the recording\'s stream is not left for a copy that is silent, refus
 
 test('#558: a copy that had failed shortly before the main one dropped is tried too, a minute later, and again some minutes after it was turned down', async () => {
     await db.sources.update(C.id, { enabled: false });
-    await db.settings.update({ sharedIngestEnabled: false });
+    db.settings._fixedForTests({ sharedIngestEnabled: false });
     routing.noteFailure({ providerId: A.id, channelKey: 's101' }, 's101', Date.now() - 60000);
     routing.noteFailure({ providerId: B.id, channelKey: '5001' }, 's101', Date.now() - 50000); // both held back: the longest ago comes first
     const s = due({ windowMs: 300000 });
@@ -1012,7 +1012,7 @@ test('#558: a copy that had failed shortly before the main one dropped is tried 
 
 test('#558: a copy still held back that is good is moved to, once', async () => {
     await db.sources.update(C.id, { enabled: false });
-    await db.settings.update({ sharedIngestEnabled: false });
+    db.settings._fixedForTests({ sharedIngestEnabled: false });
     routing.noteFailure({ providerId: A.id, channelKey: 's101' }, 's101', Date.now() - 200000);
     routing.noteFailure({ providerId: B.id, channelKey: '5001' }, 's101', Date.now() - 100000);
     const s = due({ windowMs: 300000 });
@@ -1032,7 +1032,7 @@ test('#558: a copy still held back that is good is moved to, once', async () => 
 async function startedOnA({ three = false } = {}) {
     slowly();
     await db.sources.update(C.id, { enabled: three });
-    await db.settings.update({ sharedIngestEnabled: false });
+    db.settings._fixedForTests({ sharedIngestEnabled: false });
     [{ providerId: A.id, channelKey: 's101' }, { providerId: B.id, channelKey: '5001' }, { providerId: C.id, channelKey: '7001' }].slice(0, three ? 3 : 2)
         .forEach((c, i) => routing.noteFailure(c, 's101', Date.now() - 200000 + i * 1000));
     const s = due({ windowMs: 1200000 });
@@ -1110,7 +1110,7 @@ test('#558: when the copy closes and then refuses, the recording goes back to it
 test('#558: a hand-over that finds the shared feed refused asks the copy once, then goes back to its own stream', async () => {
     const s = await startedOnA(), ingest = load('services/ingest.mts'), subscribe = ingest.subscribe;
     const asked = [];
-    await db.settings.update({ sharedIngestEnabled: true });
+    db.settings._fixedForTests({ sharedIngestEnabled: true });
     load('services/recordingRoute.mts').noteRead({ providerId: B.id, channelKey: '5001' }, false);
     replaceExport(ingest, 'subscribe', async (ask) => {
         asked.push([ask.providerId, ask.purpose]);
@@ -1223,7 +1223,7 @@ test('#558: a full disk is not held against the provider; a stream read without 
     assert.equal(heldAgainst(entry('Connection reset by peer'), { failover: true, ranLong: false }), 'provider');
     assert.equal(heldAgainst(entry('av_interleaved_write_frame(): No space left on device'), { failover: true, ranLong: false }), null);
     await db.sources.update(C.id, { enabled: false });
-    await db.settings.update({ sharedIngestEnabled: false });
+    db.settings._fixedForTests({ sharedIngestEnabled: false });
     load('services/recordingRoute.mts').noteRead({ providerId: A.id, channelKey: 's101' }, false); // nothing known of it
     tuning.endGraceMs = 0;
     setBehaviour(url.A(101), 'dies');
@@ -1235,7 +1235,7 @@ test('#558: a full disk is not held against the provider; a stream read without 
     const ingest = load('services/ingest.mts'), subscribe = ingest.subscribe;
     let asked = 0;
     replaceExport(ingest, 'subscribe', async () => { asked++; throw Object.assign(new Error('refused'), { providerReason: true }); });
-    await db.settings.update({ sharedIngestEnabled: true });
+    db.settings._fixedForTests({ sharedIngestEnabled: true });
     try { await engine.tick(); } finally { replaceExport(ingest, 'subscribe', subscribe); }
     await sleep(200);
     assert.deepEqual([asked, captures().length], [1, 1]);
