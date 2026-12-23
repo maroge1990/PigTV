@@ -340,6 +340,18 @@ class TranscodeSession extends EventEmitter {
                 windowsHide: true
             });
 
+            // Handle spawn errors, listened for before anything below can throw. #587: never emitted on as the session's own
+            // 'error': nothing listens, and an EventEmitter then throws, which ended the server. The start's wait for the
+            // first segment sees the status and fails this one play.
+            this.process.on('error', (err) => {
+                console.error(`[TranscodeSession ${this.id}] FFmpeg error: ${stripUrls(err.message, this.url)}`);
+                this.stopWatchdog();
+                this.status = 'error';
+                this.error = err.message;
+            });
+            // Out of file handles, Node gives a process with no pipes at all (its 'error' follows): the same failed start.
+            if (!this.process.stdin || !this.process.stdout || !this.process.stderr) { this.status = 'error'; return; }
+
             this.status = 'running';
             this.timings.spawned = Date.now();
             this.startWatchdog();
@@ -408,15 +420,6 @@ class TranscodeSession extends EventEmitter {
                     return;
                 }
                 this.handleExit(code, signal);
-            });
-
-            // Handle spawn errors
-            this.process.on('error', (err) => {
-                console.error(`[TranscodeSession ${this.id}] FFmpeg error: ${stripUrls(err.message, this.url)}`);
-                this.stopWatchdog();
-                this.status = 'error';
-                this.error = err.message;
-                this.emit('error', err);
             });
 
         } catch (err: any) {

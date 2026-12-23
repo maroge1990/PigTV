@@ -20,6 +20,12 @@ const sandbox = serverSandbox('ingest-play');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 process.chdir(sandbox);
 
+// #587: the server takes `spawn` as it loads: a test may put another in its place.
+const childProcess = require('node:child_process');
+const realSpawn = childProcess.spawn;
+let spawnNow = realSpawn;
+childProcess.spawn = (...args) => spawnNow(...args);
+
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db.mts');
 const sqlite = load('db/sqlite.mts');
@@ -182,6 +188,36 @@ test('a cold play: the probe and the session both read the ingest - one provider
     assert.ok(!ff.args.includes('-user_agent') && !ff.args.includes('-reconnect'), 'the ingest faces the provider');
     assert.ok(ff.args.includes('-dts_delta_threshold') && ff.args.includes('-probesize'), 'the classification flags are kept');
     assert.equal(connections['/1.ts'], 1, 'one connection for the probe and the session');
+});
+
+test('#587: an ffmpeg that cannot be launched fails that one play; the server and the play beside it go on', async () => {
+    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ relayEnabled: false });
+    assert.equal((await play('pos_1', 'tv')).status, 200);
+    const uncaught = [];
+    const onUncaught = (err) => { uncaught.push(err.message); };
+    process.on('uncaughtException', onUncaught);
+    try {
+        for (const [what, fake] of [
+            ['no such file', (cmd, ...rest) => realSpawn(cmd === FFMPEG ? path.join(sandbox, 'no-ffmpeg') : cmd, ...rest)],
+            // Node's own answer to EMFILE: a process with no pipes, whose 'error' comes in the next tick.
+            ['no file handles', (cmd, ...rest) => {
+                if (cmd !== FFMPEG) return realSpawn(cmd, ...rest);
+                const proc = new (require('node:events').EventEmitter)();
+                process.nextTick(() => proc.emit('error', new Error(`spawn ${cmd} EMFILE`)));
+                return proc;
+            }]
+        ]) {
+            spawnNow = fake;
+            const failed = await play('pos_1', 'ipad');
+            await sleep(50);
+            assert.deepEqual(uncaught, [], what);
+            assert.ok(failed.status >= 500, `${what}: ${failed.status}`);
+            assert.match(failed.body.error, /^This channel is not available right now/, what);
+            assert.equal(sessionsNow().length, 1, `${what}: only the TV's session is left`);
+        }
+    } finally { spawnNow = realSpawn; process.off('uncaughtException', onUncaught); }
+    assert.equal((await play('pos_1', 'ipad')).status, 200, 'and the next try plays');
+    assert.equal(connections['/1.ts'], 1, 'the TV\'s connection was never dropped');
 });
 
 test('two devices on one channel at a limit of 1: one connection, nobody asked; a different channel is a 409', async () => {
