@@ -224,3 +224,16 @@ test('Back with a recording covering the page closes it and puts the address bac
     assert.deepEqual(JSON.parse(JSON.stringify(pushed)), [[{ page: 'recordings' }, '', 'http://pig/#recordings']]);
     assert.match(webSource('js/app.js'), /if \(this\.pages\.recordings\?\.backClosesPlayer\?\.\(\)\) return;\s*\/\/ A state-less/);
 });
+
+test('Watched and Unwatched send the flag alone, so the place kept for Resume stays', async () => {
+    const sent = [];
+    const context = vm.createContext({ console, API: { request: async (method, path, body) => { sent.push([path, JSON.parse(JSON.stringify(body))]); } } });
+    context.window = context;
+    const api = webSource('js/api.js'), line = api.slice(api.indexOf('setPosition:'), api.indexOf('\n', api.indexOf('watched === undefined ?')));
+    vm.runInContext(`API.recordings = { ${line} }; class RecordingsPage { async refresh() {} }`, context);
+    vm.runInContext(webSource('js/pages/recordings/Recorded.js') + ';this.Page = RecordingsPage;', context);
+    const page = new context.Page();
+    await page.setWatched([{ id: 7 }], true);
+    await page.setWatched([{ id: 7 }], false);
+    assert.deepEqual(sent, [['/recordings/7/position', { watched: true }], ['/recordings/7/position', { watched: false }]]);
+});
