@@ -11,10 +11,10 @@ import * as sqlite from '../db/sqlite.mts';
 import * as recordingsDb from '../db/recordingsDb.mts';
 import type { RecordingRow, ScheduledRow } from '../db/recordingsDb.mts';
 import * as officialGames from './officialGames.mts';
-import * as sportPagePrefs from './sportPagePrefs.mts';
+import { hidesScores, safeTitle, several, stageOnly } from './alertWords.mts';
 import { holds } from './recordingSchedules.mts';
 import { recordingWindow } from './recordingWindow.mts';
-import type { Fact, Kind, Words } from './alerts.mts';
+import type { Fact, Kind, Listeners, Words } from './alerts.mts';
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 /** As far back as Recordings itself shows a failed or missed one. */
@@ -52,41 +52,31 @@ function rowsOf(id: number): Rows | null {
 }
 
 // ---- what a recording is called
-const KNOCKOUT = /\b(final|semi|quarter|round of \d+|play-?off|knockout|elimination|wild card|divisional|championship|super bowl)/i;
-/** Something like "3-1" or "102 – 98" (not "9-1-1", a year or a time). */
-const SCORE = /(?<![\d\-–:/.])\d{1,3}\s?[-–]\s?\d{1,3}(?![\d\-–:/.])/;
-
-function hidesScores(userId: string): boolean {
-    try { return sportPagePrefs.follows(Number(userId)).spoilerFree; } catch { return true; }
-}
+const gameIdOf = ({ schedule: s, parts }: Rows): string | null => s.sport_game_id ?? parts.find(r => r.sport_game_id)?.sport_game_id ?? null;
 /**
  * A game by its two sides, whatever the guide called it (a listing can carry a result). With scores hidden, a finals game
  * is only its stage: who is in it gives away another result. Anything else by its title.
  */
 function nameOf({ schedule: s, parts }: Rows, userId: string): string {
-    const gameId = s.sport_game_id ?? parts.find(r => r.sport_game_id)?.sport_game_id ?? null;
+    const gameId = gameIdOf({ schedule: s, parts });
     if (gameId) {
         let stage: string | null = null;
         try { stage = officialGames.game(gameId)?.stage ?? null; } catch { /* no fixtures */ }
-        if (stage && KNOCKOUT.test(stage) && hidesScores(userId)) return SCORE.test(stage) ? 'Your game' : stage;
+        const only = stage ? stageOnly(stage, hidesScores(userId)) : null;
+        if (only) return only;
         try {
             const row = sqlite.getDb().prepare<[string], { teams: string }>('SELECT teams FROM sport_game_teams WHERE game_id = ?').get(gameId);
             const teams = (row ? JSON.parse(row.teams) : []) as { name?: unknown }[];
             if (teams.length === 2 && teams.every(t => typeof t.name === 'string' && t.name)) return teams.map(t => t.name).join(' v ');
         } catch { /* its title, then */ }
     }
-    const title = String(s.title || '').replace(/\s+/g, ' ').trim();
-    if (!title || SCORE.test(title)) return gameId ? 'Your game' : 'Your recording';
-    return Array.from(title).length > 80 ? `${Array.from(title).slice(0, 79).join('').trimEnd()}…` : title;
+    return safeTitle(s.title, gameId ? 'Your game' : 'Your recording');
 }
 const quoted = (rows: Rows, userId: string): string => `“${nameOf(rows, userId)}”`;
-function several(names: string[]): string {
-    const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
-    return `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
-}
 
 // ---- the kinds
-interface Item { schedule: number; other?: number }
+/** `game`: its alert takes the place of that game's own ("starting soon") on the device. */
+interface Item { schedule: number; other?: number; game?: string }
 const about = (kind: string, rows: Rows[]): Words['about'] => {
     if (rows.length !== 1) return { kind, count: rows.length };
     const last = rows[0]!.parts.filter(r => r.status === 'completed')[0];
@@ -162,8 +152,8 @@ const clash: Kind<Item> = {
     }
 };
 
-/** Everything there is to tell now, told before or not (alerts.mts knows). `admins`: the accounts that are. */
-function facts(now: number, admins: string[]): Fact<Item>[] {
+/** Everything there is to tell now, told before or not (alerts.mts knows). */
+function facts(now: number, { admins }: Listeners): Fact<Item>[] {
     recordingsDb.initSchema();
     const maker = (s: ScheduledRow): string[] => (s.created_by === null || s.created_by === undefined ? admins : [String(s.created_by)]);
     const out: Fact<Item>[] = [];
@@ -177,7 +167,7 @@ function facts(now: number, admins: string[]): Fact<Item>[] {
         if (outcome === 'pending') continue;
         const at = Math.max(...rows.parts.map(r => r.ended_at ?? 0), s.status === 'missed' ? recordingWindow(s).floor : s.program_start);
         const tell = outcome !== 'silent' && now - at < NEWS_MS;
-        out.push({ key, kind: outcome === 'ready' ? ready.id : problem.id, item: { schedule: s.id }, expiresAt: now + NEWS_MS,
+        out.push({ key, kind: outcome === 'ready' ? ready.id : problem.id, item: { schedule: s.id, ...(gameIdOf(rows) ? { game: gameIdOf(rows)! } : {}) }, expiresAt: now + NEWS_MS,
             users: !tell ? [] : outcome === 'ready' ? maker(s) : [...new Set([...maker(s), ...admins])] });
     }
     for (const { loser, winner } of clashes(now)) {
@@ -189,5 +179,5 @@ function facts(now: number, admins: string[]): Fact<Item>[] {
     return out;
 }
 
-const kinds = [ready, problem, clash];
-export { kinds, facts, outcomeOf, nameOf };
+const id = 'recordings', kinds = [ready, problem, clash];
+export { id, kinds, facts, outcomeOf, nameOf };

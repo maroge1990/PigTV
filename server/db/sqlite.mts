@@ -719,6 +719,8 @@ export function initSchema(): void {
         );
         CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
         CREATE TABLE IF NOT EXISTS alert_prefs (user_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        -- "Remind me": a game an account asked to be told of, by its ESPN id
+        CREATE TABLE IF NOT EXISTS game_reminders (user_id TEXT NOT NULL, game_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, game_id));
         CREATE TABLE IF NOT EXISTS alert_facts (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS alerts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

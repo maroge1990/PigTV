@@ -1957,7 +1957,7 @@ PigTV's own alerts on the iPhone and iPad, sent through Apple. The account has a
 off) and quiet hours; each device has its own on and off. The Apple TV and the web register nothing.
 
 - `GET /api/alerts` → `{ available, kinds: [{ id, group, on }], quietHours: { on, from, to }, devices: [{ installId, name,
-  platform, on }] }`. `available` false: this server has no push key, so hide the page. `kinds` are the ones this account can
+  platform, on }], reminders: [gameId] }`. `available` false: this server has no push key, so hide the page. `kinds` are the ones this account can
   have, in order; a client shows those it has words for, and a new kind starts on. `quietHours` are `HH:MM` by the server's
   clock, 22:00 to 07:00 at first.
 - `PUT /api/alerts` `{ kinds?: { <id>: bool }, quietHours?: { on?, from?, to? } }`: only what is named changes; the answer is as GET.
@@ -1969,17 +1969,29 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 - `POST /api/alerts/devices/:installId/test` → `{ sent, reason? }`: a test now, whatever the switches. `reason`: `unavailable`,
   `notReached` (Apple could not be reached or refused the key), `registerAgain` (the address is dead), `refused`.
 
+- `PUT /api/alerts/reminders` `{ gameId, on }` → as GET: Remind me, for any game still to come (a C-R card's `id`), the account's on
+  every device. 404: not in the fixtures, or begun. 409 `{ code: "full" }` past 200.
+
 | `kinds[].id` | When | To | `category` |
 |---|---|---|---|
+| `gameStarting` | 10 minutes before a followed team's or person's game; a race and its qualifying, not practice; never a golf or tennis tournament | who follows it | below |
+| (`gameReminder`, no switch) | The same, for a game with Remind me; in quiet hours too, and always `time-sensitive` | who asked | below |
+| `gameChanged` | It moved by 15 minutes or more, was postponed or called off, when it was due within 48 hours | who follows it or asked | `GAME_CHANGED` |
+| `sportWeekend` | Friday 6 pm: the games of who is followed, to the end of Sunday | who has one | `WEEKEND` |
 | `recordingReady` | It can be played | who booked it | `RECORDING_READY` |
 | `recordingProblem` | It failed, was missed or was cut short | who booked it, and admins | `RECORDING_PROBLEM` |
 | `recordingClash` | Two do not both fit and nobody has chosen, while the later start is still to come | who booked either | `RECORDING_CLASH` |
 
 - The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
-  (`time-sensitive` only for a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` for one, `{ kind, count }`
+  (`time-sensitive` only for Remind me and a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` or `{ kind, gameId, badges? }` for one, `{ kind, count }`
   for several, `{ kind: "test" }`.
 - **Never a score or a result.** A game is its two sides, or with Hide scores on and in a finals game only its stage. No length of a
   recording, picture, channel, provider or error text either.
 - One alert a thing. Recordings of a kind within 30 minutes share one, which takes the first one's place on the device. In quiet
   hours it waits for their end, and says then what is still true: one already watched, deleted or dismissed is left out. One about
   a recording the account has on screen is not sent.
+- Games: `category` is `GAME_WATCH_RECORD` (a channel lists it), `GAME_WATCH` (and it is set to record, which the words say), `GAME`
+  (no channel lists it, which the words say, or the server could not tell), `GAMES` (several that start within 15 minutes).
+  `badges`: both sides' crests in the card's order, public ESPN addresses (`https://a.espncdn.com/…`), sent with
+  `mutable-content: 1` so the app can draw them; absent when a side has none or may not be named. A time ESPN has not settled
+  is never gone by. `recordingReady` about a game takes the place of that game's own alert.

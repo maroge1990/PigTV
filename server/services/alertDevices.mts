@@ -66,6 +66,7 @@ function forgetUser(userId: number | string, { account = false }: { account?: bo
     if (!account) return;
     db.prepare('DELETE FROM alert_prefs WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alerts WHERE user_id = ?').run(user);
+    db.prepare('DELETE FROM game_reminders WHERE user_id = ?').run(user);
 }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;

@@ -89,6 +89,55 @@ paths:
           $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/alerts/reminders:
+    put:
+      operationId: putAlertsReminder
+      summary: Remind me of a game, or no longer (C-AD)
+      tags:
+        - Alerts
+      x-pigtv-clients:
+        - apple-next
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                gameId:
+                  type: string
+                "on":
+                  type: boolean
+              required:
+                - gameId
+                - "on"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertSettings"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "Too many are set (`code: full`)"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                required:
+                  - error
+                  - code
   /api/alerts/devices/{installId}:
     put:
       operationId: putAlertsDevice
@@ -4818,11 +4867,17 @@ components:
               - name
               - platform
               - "on"
+        reminders:
+          type: array
+          description: The games Remind me is set for, by id, soonest first
+          items:
+            type: string
       required:
         - available
         - kinds
         - quietHours
         - devices
+        - reminders
     ProviderRemovalItems:
       type: object
       required:

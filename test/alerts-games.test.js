@@ -1,0 +1,302 @@
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http2 = require('node:http2');
+const path = require('node:path');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
+
+// App alerts about games (C-AD): the real services over a sandboxed database whose fixtures are written by the fixture
+// store's own writer (officialGames.take), a push key made here and a stand-in for Apple's push service. The Sport page
+// (what is on which channel) is stood in for, except in the test that asks the real one.
+process.env.TZ = 'Australia/Melbourne';
+process.env.PIGTV_DB_BACKUPS = '0';
+delete process.env.PIGTV_PUSH_KEY_FILE;
+delete process.env.PIGTV_PUSH_TOPIC;
+const sandbox = serverSandbox('alerts-games');
+process.chdir(sandbox);
+const load = p => require(path.join(sandbox, 'server', p));
+const express = require('express');
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
+const auth = load('auth.mts');
+const alerts = load('services/alerts.mts');
+const alertGames = load('services/alertGames.mts');
+const alertDevices = load('services/alertDevices.mts');
+const pushKey = load('services/pushKey.mts');
+const pushSend = load('services/pushSend.mts');
+const official = load('services/officialGames.mts');
+const prefs = load('services/sportPagePrefs.mts');
+const { scheduled, recordings, initSchema } = load('db/recordingsDb.mts');
+const realCards = alertGames.stubs.cardsFor, realScreen = alertGames.stubs.onScreen;
+
+const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const t = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime(); // December 2026, Melbourne: the 23rd is a Wednesday
+const NOW = t(23, 12);
+let apple, http, base, asked = [], mark, anna, cards, screen;
+const texts = () => asked.map(a => a.body.aps.alert);
+const pass = at => alerts.pass(() => at);
+const crest = n => `https://a.espncdn.com/i/teamlogos/afl/500/${n}.png`;
+
+before(async () => {
+    apple = http2.createServer();
+    apple.on('stream', (stream, headers) => {
+        let text = '';
+        stream.setEncoding('utf8'); stream.on('data', d => { text += d; });
+        stream.on('end', () => { asked.push({ headers, body: JSON.parse(text) }); stream.respond({ ':status': 200 }); stream.end(); });
+    });
+    await new Promise(r => apple.listen(0, '127.0.0.1', r));
+    pushSend.tuning.origin = `http://127.0.0.1:${apple.address().port}`;
+    fs.mkdirSync(path.join(sandbox, 'data/push'), { recursive: true });
+    fs.writeFileSync(path.join(sandbox, 'data/push/AuthKey_ABCDE12345.p8'), crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+    process.env.PIGTV_PUSH_TEAM_ID = 'TEAM123456';
+    mark = await db.users.create({ username: 'mark', passwordHash: 'x', role: 'admin' });
+    anna = await db.users.create({ username: 'anna', passwordHash: 'x', role: 'viewer' });
+    const app = express(); app.use(express.json()); app.use('/api/alerts', load('routes/alerts.mts').default);
+    http = app.listen(0, '127.0.0.1'); await new Promise(r => http.once('listening', r));
+    base = `http://127.0.0.1:${http.address().port}/api/alerts`;
+    initSchema(); official.getDb();
+});
+after(() => {
+    http.close(); apple.close();
+    load('services/sportsDashboard.mts').stop(); load('services/sportsEvents.mts').shutdown();
+    sqlite.getDb().close(); removeSandbox(sandbox);
+});
+const follow = (user, sports, hide = false) => { prefs.setFollows(user.id, { sports }); prefs.setFollows(user.id, { spoilerFree: hide }); };
+const AFL = teams => [{ sport: 'Australian football', leagues: ['AFL'], teams }];
+beforeEach(() => {
+    asked = []; cards = new Map(); screen = new Set();
+    alertGames.stubs.cardsFor = async () => [...cards].map(([id, c]) => ({ id, ...c }));
+    alertGames.stubs.onScreen = () => screen;
+    alerts._reset();
+    sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
+        DELETE FROM sport_games; DELETE FROM game_reminders; DELETE FROM recordings; DELETE FROM scheduled_recordings;`);
+    follow(mark, AFL(['Geelong Cats'])); follow(anna, []);
+});
+const device = (user, n = 1) => alertDevices.register({ installId: `i${n}`, userId: user.id, epoch: 0, deviceId: null, token: `${n}`.padStart(4, '0'), name: null, platform: 'iPhone', on: true });
+async function listen(at = NOW) { device(mark, 1); await pass(at); assert.deepEqual(asked, []); }
+const id = n => `espn:australian-football/afl:${n}`;
+/** A game as an answer from ESPN writes it. */
+function game(n, start, { a = 'Geelong Cats', b = 'Carlton', state = 'scheduled', settled = true, at = NOW, stage, league = 'AFL', gameId = id(n), title = `${a} v ${b}`, session, players, sides = [a, b] } = {}) {
+    official.take(official.getDb(), [{ id: gameId, league, asked: official.nextRead(official.getDb()), start, settled, state,
+        data: JSON.stringify({ title, end: null, stage, session, players, competitors: sides.map((name, i) => ({ id: `${name}`, name, aliases: [name], logo: crest(`${n}${i}`) })) }) }], at);
+    return gameId;
+}
+const on = (n, more = {}) => cards.set(id(n), { channels: [{ stableId: 's7', name: 'Secret Channel' }], ...more });
+
+// ---------------------------------------------------------------- starting soon
+test('a followed team’s game is told ten minutes before, once, with its badges and its buttons', async () => {
+    await listen();
+    game(1, t(23, 19, 50)); on(1);
+    await pass(t(23, 19, 39)); assert.deepEqual(asked, []);
+    await pass(t(23, 19, 40)); await pass(t(23, 19, 41)); await pass(t(23, 19, 50));
+    assert.deepEqual(texts(), [{ title: 'Geelong Cats v Carlton', body: 'Starts at 7:50 pm.' }]);
+    const { headers, body } = asked[0];
+    assert.equal(body.aps.category, 'GAME_WATCH_RECORD');
+    assert.equal(body.aps['mutable-content'], 1);
+    assert.equal(body.aps['interruption-level'], 'active');
+    assert.deepEqual(body.pigtv, { kind: 'gameStarting', gameId: id(1), badges: [crest('10'), crest('11')] });
+    assert.equal(Number(headers['apns-expiration']), t(23, 19, 50) / 1000); // Apple drops it once the game has begun
+    assert.ok(!JSON.stringify(body).includes('Secret'));
+});
+
+test('it says when it is set to record, or on none of the channels, and claims nothing it could not read', async () => {
+    await listen();
+    game(1, t(23, 13)); on(1, { recording: { scheduleId: 1, status: 'scheduled', ruleId: null } });
+    game(2, t(23, 14)); cards.set(id(2), { channels: [] });
+    game(3, t(23, 15)); on(3, { recording: { scheduleId: 2, status: 'waiting', ruleId: null, clashesWith: ['x'] } });
+    game(4, t(23, 16));
+    for (const h of [12, 13, 14, 15]) await pass(t(23, h, 50));
+    assert.deepEqual(asked.map(a => [a.body.aps.alert.body, a.body.aps.category]), [['Starts at 1:00 pm. Set to record.', 'GAME_WATCH'],
+        ['Starts at 2:00 pm. None of your channels lists it.', 'GAME'], ['Starts at 3:00 pm.', 'GAME_WATCH_RECORD'], ['Starts at 4:00 pm.', 'GAME']]);
+});
+
+test('a followed competition alone, another team, a time not settled, a game that is off and one already begun say nothing', async () => {
+    device(anna, 2); follow(anna, AFL([]));
+    await listen();
+    game(1, t(23, 13), { a: 'Collingwood' });
+    game(2, t(23, 13), { settled: false });
+    game(3, t(23, 13), { state: 'live' });
+    await pass(t(23, 12, 50));
+    assert.deepEqual(asked, []);
+});
+
+test('games within a quarter of an hour share one alert; the next is its own', async () => {
+    follow(mark, AFL(['Geelong Cats', 'Collingwood', 'Richmond']));
+    await listen();
+    game(1, t(23, 19)); game(2, t(23, 19, 15), { a: 'Collingwood', b: 'Essendon' }); game(3, t(23, 19, 20), { a: 'Richmond', b: 'Melbourne' });
+    for (let m = 48; m < 60; m++) await pass(t(23, 18, m));
+    for (let m = 0; m < 20; m++) await pass(t(23, 19, m));
+    assert.deepEqual(texts(), [{ title: '2 games starting soon', body: 'Geelong Cats v Carlton at 7:00 pm and Collingwood v Essendon at 7:15 pm.' },
+        { title: 'Richmond v Melbourne', body: 'Starts at 7:20 pm.' }]);
+    assert.deepEqual(asked[0].body.pigtv, { kind: 'gameStarting', count: 2 });
+});
+
+test('a game that moves is told at its new time, not its old one', async () => {
+    await listen();
+    game(1, t(23, 19)); game(1, t(23, 21));
+    await pass(t(23, 18, 50));
+    assert.deepEqual(texts(), [{ title: 'Geelong Cats v Carlton', body: 'Now Wed 23 Dec, 9:00 pm.' }]);
+    asked = []; await pass(t(23, 20, 50));
+    assert.deepEqual(texts().map(x => x.body), ['Starts at 9:00 pm.']);
+});
+
+test('nothing is told of a game already on screen', async () => {
+    await listen();
+    game(1, t(23, 13)); on(1); screen.add('s7');
+    await pass(t(23, 12, 50)); await pass(t(23, 12, 55));
+    assert.deepEqual(asked, []);
+});
+
+test('in quiet hours a game says nothing, then or in the morning', async () => {
+    await listen();
+    game(1, t(23, 23)); on(1);
+    await pass(t(23, 22, 50)); await pass(t(24, 7));
+    assert.deepEqual(asked, []);
+});
+
+test('Formula 1: a followed driver’s qualifying and race, not practice; a golf tournament never', async () => {
+    follow(mark, [{ sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] }]);
+    await listen();
+    const f1 = (n, start, session) => game(n, start, { league: 'F1', gameId: `espn:racing/f1:${n}`, title: 'Australian Grand Prix', session, sides: [], players: ['Oscar Piastri', 'Lando Norris'] });
+    f1(1, t(23, 13), 'Practice 3'); f1(2, t(23, 14), 'Qualifying'); f1(3, t(23, 15), 'Race');
+    follow(mark, [{ sport: 'Motorsport', leagues: ['F1'], teams: ['Oscar Piastri'] }, { sport: 'Golf', leagues: ['PGA Tour'], teams: ['Adam Scott'] }]);
+    game(4, t(23, 13), { league: 'PGA Tour', gameId: 'espn:golf/pga:4', title: 'The Open', sides: [], players: ['Adam Scott'] });
+    for (const h of [12, 13, 14]) await pass(t(23, h, 50));
+    assert.deepEqual(texts().map(x => x.title), ['Australian Grand Prix: Qualifying', 'Australian Grand Prix: Race']);
+    assert.equal(asked[0].body.pigtv.badges, undefined);
+});
+
+test('with scores hidden a finals game is its stage alone, without badges', async () => {
+    await listen();
+    game(1, t(23, 13), { stage: 'Preliminary Final' });
+    follow(mark, AFL(['Geelong Cats']), true);
+    await pass(t(23, 12, 50));
+    assert.deepEqual(texts(), [{ title: 'Preliminary Final', body: 'Starts at 1:00 pm.' }]);
+    assert.ok(!/Carlton|Geelong|espncdn/.test(JSON.stringify(asked[0].body)));
+});
+
+test('“recording ready” takes the place of “starting soon” for the same game', async () => {
+    await listen();
+    game(1, t(23, 13)); on(1);
+    await pass(t(23, 12, 50));
+    const s = scheduled.create({ title: 'AFL', description: null, source_id: 1, channel_item_id: 'c', channel_name: 'x', channel_logo: null, program_start: t(23, 13), program_end: t(23, 16),
+        pre_buffer_min: 0, post_buffer_min: 0, created_by: mark.id, created_at: NOW });
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ?').run(id(1), s.id);
+    const r = recordings.create({ scheduled_id: s.id, title: 'x', channel_name: 'x', channel_logo: null, source_id: 1, channel_item_id: 'c', file_path: '/x', started_at: t(23, 13) });
+    sqlite.getDb().prepare("UPDATE recordings SET status = 'completed', native_status = 'ready', ended_at = ? WHERE id = ?").run(t(23, 16), r.id);
+    scheduled.setStatus(s.id, 'completed');
+    await pass(t(23, 16, 1));
+    assert.deepEqual(texts().map(x => x.title), ['Geelong Cats v Carlton', 'Recording ready']);
+    assert.equal(asked[0].headers['apns-collapse-id'], asked[1].headers['apns-collapse-id']);
+});
+
+// ---------------------------------------------------------------- Remind me
+const call = async (user, method, where = '', body) => {
+    const res = await fetch(base + where, { method, headers: { Authorization: `Bearer ${auth.generateToken(await db.users.getById(user.id))}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: res.status, body: await res.json() };
+};
+test('Remind me: any game, in quiet hours too, marked urgent, once, and in place of the favourite’s own', async () => {
+    const start = Date.now() + 40 * DAY, late = new Date(start); late.setHours(23, 0, 0, 0);
+    const other = game(1, late.getTime(), { a: 'Richmond' }), own = game(2, late.getTime());
+    assert.deepEqual((await call(mark, 'PUT', '/reminders', { gameId: other, on: true })).body.reminders, [other]);
+    assert.equal((await call(mark, 'PUT', '/reminders', { gameId: own, on: true })).body.reminders.length, 2);
+    assert.deepEqual((await call(anna, 'GET')).body.reminders, []);
+    device(anna, 2); await listen();
+    await pass(late.getTime() - 10 * MIN); await pass(late.getTime() - 9 * MIN);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].body.aps.alert.title, '2 games starting soon');
+    assert.equal(asked[0].body.pigtv.kind, 'gameReminder');
+    assert.equal(asked[0].body.aps['interruption-level'], 'time-sensitive');
+});
+
+test('a reminder taken off again, or for a game that is unknown or over, does nothing', async () => {
+    const start = Date.now() + 40 * DAY, g = game(1, start, { a: 'Richmond' });
+    await call(mark, 'PUT', '/reminders', { gameId: g, on: true });
+    assert.deepEqual((await call(mark, 'PUT', '/reminders', { gameId: g, on: false })).body.reminders, []);
+    await listen(); await pass(start - 9 * MIN);
+    assert.deepEqual(asked, []);
+    assert.equal((await call(mark, 'PUT', '/reminders', { gameId: 'espn:x:1', on: true })).status, 404);
+    assert.equal((await call(mark, 'PUT', '/reminders', { gameId: game(2, Date.now() - HOUR), on: true })).status, 404);
+    for (const body of [{}, { gameId: g }, { gameId: 5, on: true }]) assert.equal((await call(mark, 'PUT', '/reminders', body)).status, 400);
+    assert.ok(!(await call(mark, 'GET')).body.kinds.some(k => k.id === 'gameReminder')); // it has no switch
+});
+
+test('a deleted account’s reminders go with it', async () => {
+    const u = await db.users.create({ username: 'gone', passwordHash: 'x', role: 'viewer' });
+    assert.equal(alertGames.remind(u.id, game(1, Date.now() + DAY), true), 'ok');
+    await db.users.delete(u.id);
+    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) n FROM game_reminders').get().n, 0);
+});
+
+// ---------------------------------------------------------------- moved or called off
+test('a change is told once if the game was due within two days, and never for one further off, even as it comes near', async () => {
+    await listen();
+    game(1, t(24, 19)); game(2, t(28, 19)); game(3, t(24, 15)); game(4, t(24, 16)); game(5, t(24, 17));
+    await pass(NOW + MIN);
+    game(1, t(26, 14)); game(2, t(29, 19)); game(3, t(24, 15), { state: 'postponed' }); game(4, t(24, 16), { state: 'cancelled' }); game(5, t(24, 17, 5));
+    await pass(NOW + 2 * MIN); await pass(NOW + 3 * MIN);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].body.aps.alert.title, '3 games changed');
+    assert.equal(asked[0].body.aps.category, 'GAME_CHANGED');
+    asked = []; await pass(t(28, 12));
+    assert.deepEqual(asked, []);
+});
+
+test('postponed, called off and moved have their words; a move with no settled time says so, and the time when there is one', async () => {
+    await listen();
+    const say = async (from, to, more, at) => { asked = []; const n = say.n = (say.n || 0) + 1; game(n, from); await pass(at); game(n, to, more); await pass(at + MIN); return [texts()[0]?.body, n]; };
+    assert.equal((await say(t(24, 19), t(24, 19), { state: 'postponed' }, NOW))[0], 'Postponed.');
+    assert.equal((await say(t(24, 19), t(24, 19), { state: 'cancelled' }, NOW + HOUR))[0], 'Called off.');
+    assert.equal((await say(t(24, 19), t(25, 14, 5), {}, NOW + 2 * HOUR))[0], 'Now Fri 25 Dec, 2:05 pm.');
+    const [text, n] = await say(t(24, 19), t(25, 11), { settled: false }, NOW + 3 * HOUR);
+    assert.equal(text, 'Moved, with no new time yet.');
+    asked = []; game(n, t(25, 16)); await pass(NOW + 4 * HOUR);
+    assert.equal(texts()[0].body, 'Now Fri 25 Dec, 4:00 pm.');
+});
+
+test('changes there were before anyone listened, or before this build, are not told', async () => {
+    game(1, t(24, 19)); game(1, t(24, 21));
+    device(mark);
+    sqlite.getDb().prepare("INSERT INTO alert_facts (key, at) VALUES ('baseline:recordings', 1)").run(); // part 1 ran here
+    await pass(NOW); await pass(NOW + MIN);
+    assert.deepEqual(asked, []);
+});
+
+// ---------------------------------------------------------------- the weekend
+test('Friday at 6 pm: the favourites’ games to the end of Sunday, once; nothing to an account with none', async () => {
+    device(anna, 2); follow(anna, AFL(['Essendon']));
+    game(1, t(26, 14)); game(2, t(27, 23, 30), { b: 'Sydney Swans' }); game(3, t(28, 1)); game(4, t(26, 19), { a: 'Richmond' });
+    await listen(t(25, 12));
+    await pass(t(25, 17, 59)); assert.deepEqual(asked, []);
+    await pass(t(25, 18)); await pass(t(25, 18, 1)); await pass(t(25, 21));
+    assert.deepEqual(texts(), [{ title: 'Your sports this weekend', body: 'Geelong Cats v Carlton, Sat 2:00 pm and Geelong Cats v Sydney Swans, Sun 11:30 pm.' }]);
+    assert.deepEqual(asked[0].body.pigtv, { kind: 'sportWeekend', count: 2 });
+});
+
+// ---------------------------------------------------------------- the real Sport page
+test('the real Sport page is asked for a due game’s channels, and the alert still goes when it cannot answer', async () => {
+    alertGames.stubs.cardsFor = realCards; alertGames.stubs.onScreen = realScreen;
+    const events = load('services/sportsEvents.mts');
+    events.stubs.eventsResponse = async () => { throw new Error('down'); };
+    await listen();
+    game(1, t(23, 13)); await pass(t(23, 12, 50));
+    assert.deepEqual(texts().map(x => x.body), ['Starts at 1:00 pm.']);
+    assert.equal(asked[0].body.aps.category, 'GAME');
+});
+
+test('the real Sport page: a channel that lists the game gives Watch and Record', async () => {
+    alertGames.stubs.cardsFor = realCards; alertGames.stubs.onScreen = realScreen;
+    const store = load('services/sportsDashboard.mts').store(), now = Date.now(), start = now + 9 * MIN, nfl = 'espn:football/nfl:406';
+    const team = (n, name) => ({ id: n, name, aliases: [name], logo: null });
+    load('services/sportsEvents.mts').stubs.eventsResponse = async () => ({ body: Buffer.from(JSON.stringify({ events: [{ id: 'ev', league: 'NFL', title: 'Chiefs v Bills', kind: 'event', start, end: start + 3 * HOUR, live: false,
+        channels: [{ sourceId: 1, id: 'pos_5', stableId: 's5', name: 'Secret HD', quality: 'HD', start: start - 5 * MIN, end: start + 3 * HOUR }] }] })) });
+    follow(mark, [{ sport: load('services/sportCatalog.mts').sportOf('NFL'), leagues: ['NFL'], teams: ['Bills'] }]);
+    alertDevices.setPrefs(mark.id, { quietHours: { on: false } });
+    device(mark); await pass(now - MIN);
+    store.ingest([{ id: nfl, league: 'NFL', title: 'Chiefs v Bills', start, end: null, session: null, circuit: null, competitors: [team('12', 'Chiefs'), team('2', 'Bills')], snapshot: { state: 'scheduled', progress: {}, scores: null, situation: null } }], now - 1000);
+    await pass(now);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].body.aps.category, 'GAME_WATCH_RECORD');
+    assert.match(asked[0].body.aps.alert.body, /^Starts at [\d:]+ [ap]m\.$/);
+});

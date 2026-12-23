@@ -1,11 +1,12 @@
 /**
  * The app's own alerts (C-AD): the account's switches and quiet hours, and the devices that get them.
  *
- * GET    /api/alerts                       { available, kinds, quietHours, devices }
+ * GET    /api/alerts                       { available, kinds, quietHours, devices, reminders }
  * PUT    /api/alerts                       { kinds?: { <id>: bool }, quietHours?: { on?, from?, to? } } -> as GET
  * PUT    /api/alerts/devices/:installId    { token, platform, name?, on? } -> as GET   (409 `unavailable`: no push key)
  * DELETE /api/alerts/devices/:installId    signing out -> { success }
  * POST   /api/alerts/devices/:installId/test -> { sent, reason? }
+ * PUT    /api/alerts/reminders             { gameId, on }: Remind me -> as GET
  *
  * No answer holds a device's address: an app knows its own, and nobody else needs it.
  */
@@ -13,6 +14,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { requireAuth } from '../auth.mts';
 import * as alertDevices from '../services/alertDevices.mts';
+import * as alertGames from '../services/alertGames.mts';
 import * as alerts from '../services/alerts.mts';
 import { cleanLabel } from '../services/deviceAuth.mts';
 import { createLimiter } from '../services/rateLimit.mts';
@@ -32,7 +34,8 @@ const view = (req: Request) => {
         available: alerts.available(),
         kinds: alerts.kindsFor(req.user!).map(k => ({ id: k.id, group: k.group, on: !prefs.off.includes(k.id) })),
         quietHours: prefs.quietHours,
-        devices: alertDevices.list(req.user!.id).map(d => ({ installId: d.install_id, name: d.name, platform: d.platform, on: d.enabled === 1 }))
+        devices: alertDevices.list(req.user!.id).map(d => ({ installId: d.install_id, name: d.name, platform: d.platform, on: d.enabled === 1 })),
+        reminders: alertGames.reminders(req.user!.id)
     };
 };
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -55,6 +58,15 @@ router.put('/', (req, res) => {
         return bad(res, 'quietHours takes on (true or false), from and to (HH:MM)');
     }
     alertDevices.setPrefs(req.user!.id, { ...(kinds ? { kinds: kinds as Record<string, boolean> } : {}), ...(quietHours ? { quietHours } : {}) });
+    res.json(view(req));
+});
+
+router.put('/reminders', (req, res) => {
+    const { gameId, on } = (isObject(req.body) ? req.body : {}) as { gameId?: unknown; on?: unknown };
+    if (typeof gameId !== 'string' || !gameId || gameId.length > 200 || typeof on !== 'boolean') return bad(res, 'gameId, and on (true or false), are required');
+    const done = alertGames.remind(req.user!.id, gameId, on);
+    if (done === 'unknown') return res.status(404).json({ error: 'That game is not in the fixtures, or is not still to come' });
+    if (done === 'full') return res.status(409).json({ error: 'Too many reminders are set', code: 'full' });
     res.json(view(req));
 });
 

@@ -14,28 +14,37 @@ import crypto from 'node:crypto';
 import * as db from '../db.mts';
 import * as sqlite from '../db/sqlite.mts';
 import type { User } from '../db.mts';
+import type { Db } from '../db/types.mts';
 import * as alertDevices from './alertDevices.mts';
 import type { PushDevice } from './alertDevices.mts';
+import * as alertGames from './alertGames.mts';
 import * as alertRecordings from './alertRecordings.mts';
 import * as deviceAuth from './deviceAuth.mts';
 import * as pushKey from './pushKey.mts';
 import * as pushSend from './pushSend.mts';
 import type { Outcome, Connection } from './pushSend.mts';
 
-/** `about`: what a tap opens; ids and a count only. */
-export interface Words { title: string; body: string; about: Record<string, string | number> }
+/** `about`: what a tap opens and the app shows beside the words: ids, a count, badges. `category`: other buttons than the kind's. */
+export interface Words { title: string; body: string; about: Record<string, string | number | string[]>; category?: string }
+/** Accounts, by id: the admins, and those with a device that wants alerts. */
+export interface Listeners { admins: string[]; users: string[] }
 export interface Kind<I = any> {
-    id: string; group: 'recordings'; adminOnly: boolean;
+    id: string; group: 'games' | 'recordings'; adminOnly: boolean;
+    /** sent in quiet hours too, and with no switch: each was asked for by itself */
+    asked?: true;
     /** a second one within this joins the first, which is then replaced on the device */
     mergeMs: number;
     /** the app's name for the buttons it shows */
     category: string;
     /** is it still true, and still news for this account? Asked as it is sent. */
     still(item: I, userId: string, now: number): boolean;
-    words(items: I[], userId: string, now: number): Words;
+    /** null: on a closer look there is nothing to say */
+    words(items: I[], userId: string, now: number): Words | null | Promise<Words | null>;
 }
 /** One thing to tell. `users` empty: seen, and nobody is told. `expiresAt`: of no use after. */
 export interface Fact<I = any> { key: string; kind: string; item: I; users: string[]; expiresAt: number; urgent?: boolean }
+/** Something alerts are about: its kinds, and everything there is to tell now, told before or not. */
+interface Source { id: string; kinds: Kind[]; facts(now: number, listeners: Listeners): Fact[] }
 interface AlertRow { id: number; uuid: string; user_id: string; kind: string; items: string; rev: number; urgent: number; created_at: number; not_before: number; expires_at: number }
 interface SendRow { alert_id: number; install_id: string; attempts: number }
 
@@ -43,9 +52,11 @@ const MIN = 60e3, DAY = 24 * 60 * MIN;
 const EVERY_MS = MIN, FIRST_MS = 45e3; // the first after the recorder has settled what the restart interrupted
 const KEEP_MS = 30 * DAY, FACT_KEEP_MS = 60 * DAY;
 const MAX_ATTEMPTS = 60;
-const BASELINE = 'baseline'; // in alert_facts: what was there before anyone listened has been noted
+/** In alert_facts: what a source had before anyone listened (or before this build had it) has been noted. */
+const baselineOf = (s: Source): string => `baseline:${s.id}`;
+const REPLACES_MS = 2 * DAY;
 
-const sources = [alertRecordings];
+const sources: Source[] = [alertGames, alertRecordings];
 const KINDS: Kind[] = sources.flatMap(s => s.kinds);
 const kindOf = new Map(KINDS.map(k => [k.id, k]));
 
@@ -58,7 +69,15 @@ let prunedAt = 0;
 const available = (): boolean => pushKey.read().state === 'ready';
 const isAdmin = (u: Pick<User, 'role'>): boolean => u.role === 'admin';
 /** The kinds an account can switch. */
-const kindsFor = (user: Pick<User, 'role'>): Kind[] => KINDS.filter(k => !k.adminOnly || isAdmin(user));
+const kindsFor = (user: Pick<User, 'role'>): Kind[] => KINDS.filter(k => !k.asked && (!k.adminOnly || isAdmin(user)));
+
+/** The id of this account's last alert about the same game alone: the new one takes its place on the device. */
+function shownFor(store: Db, userId: string, fact: Fact, now: number): string | null {
+    const game = (fact.item as { game?: unknown }).game;
+    if (typeof game !== 'string') return null;
+    return store.prepare<[string, number, string], { uuid: string }>(`SELECT uuid FROM alerts WHERE user_id = ? AND created_at > ? AND json_array_length(items) = 1
+        AND json_extract(items, '$[0].game') = ? ORDER BY id DESC LIMIT 1`).get(userId, now - REPLACES_MS, game)?.uuid ?? null;
+}
 
 /** Write a new fact down for everyone it is for. */
 function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<string, User>, now: number): void {
@@ -68,7 +87,7 @@ function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<strin
         for (const id of fact.users) {
             const user = users.get(id), devices = listening.get(id);
             if (!user || !devices || (kind.adminOnly && !isAdmin(user))) continue;
-            const prefs = alertDevices.prefs(id), notBefore = alertDevices.afterQuiet(prefs.quietHours, now);
+            const prefs = alertDevices.prefs(id), notBefore = kind.asked ? now : alertDevices.afterQuiet(prefs.quietHours, now);
             if (prefs.off.includes(kind.id) || notBefore >= fact.expiresAt) continue;
             // the latest of its kind, while it is fresh or still held back: this joins it
             const last = store.prepare<[string, string, number, number], AlertRow>(`SELECT * FROM alerts WHERE user_id = ? AND kind = ? AND (created_at > ? OR not_before > ?)
@@ -80,7 +99,7 @@ function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<strin
                     .run(JSON.stringify([...JSON.parse(last.items) as unknown[], fact.item]), fact.urgent ? 1 : 0, notBefore, fact.expiresAt, last.id);
             } else {
                 alertId = store.prepare('INSERT INTO alerts (uuid, user_id, kind, items, urgent, created_at, not_before, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-                    .run(crypto.randomUUID(), id, kind.id, JSON.stringify([fact.item]), fact.urgent ? 1 : 0, now, notBefore, fact.expiresAt).lastInsertRowid;
+                    .run(shownFor(store, id, fact, now) ?? crypto.randomUUID(), id, kind.id, JSON.stringify([fact.item]), fact.urgent ? 1 : 0, now, notBefore, fact.expiresAt).lastInsertRowid;
             }
             for (const d of devices) store.prepare("INSERT OR REPLACE INTO alert_sends (alert_id, install_id, state, next_at) VALUES (?, ?, 'pending', ?)").run(alertId, d.install_id, notBefore);
         }
@@ -89,7 +108,7 @@ function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<strin
 
 function payloadOf(kind: Kind, words: Words, urgent: boolean): object {
     return {
-        aps: { alert: { title: words.title, body: words.body }, sound: 'default', 'thread-id': kind.group, category: kind.category, 'interruption-level': urgent ? 'time-sensitive' : 'active' },
+        aps: { alert: { title: words.title, body: words.body }, sound: 'default', ...(words.about.badges ? { 'mutable-content': 1 } : {}), 'thread-id': kind.group, category: words.category ?? kind.category, 'interruption-level': urgent ? 'time-sensitive' : 'active' },
         pigtv: words.about
     };
 }
@@ -103,7 +122,9 @@ async function pushFor(alert: AlertRow, device: PushDevice | undefined, now: num
     if (alertDevices.prefs(alert.user_id).off.includes(kind.id)) return null;
     const items = (JSON.parse(alert.items) as unknown[]).filter(i => kind.still(i, alert.user_id, now));
     if (!items.length) return null;
-    return { deviceToken: device.token, collapseId: alert.uuid, expiresAt: alert.expires_at, payload: payloadOf(kind, kind.words(items, alert.user_id, now), alert.urgent === 1) };
+    const words = await kind.words(items, alert.user_id, now);
+    if (!words) return null;
+    return { deviceToken: device.token, collapseId: alert.uuid, expiresAt: alert.expires_at, payload: payloadOf(kind, words, alert.urgent === 1) };
 }
 
 function fault(outcome: Outcome): void {
@@ -145,21 +166,24 @@ async function drain(clock: () => number): Promise<void> {
 async function look(clock: () => number): Promise<void> {
     if (!available()) return;
     const store = sqlite.getDb(), now = clock(), listening = alertDevices.listening();
-    const noted = Boolean(store.prepare('SELECT 1 FROM alert_facts WHERE key = ?').get(BASELINE));
     if (!listening.size) {
         // nobody listens any more: whoever registers next hears only what is new then
-        if (noted) store.transaction(() => { store.exec('DELETE FROM alert_facts; DELETE FROM alert_sends; DELETE FROM alerts;'); })();
+        if (store.prepare('SELECT 1 FROM alert_facts LIMIT 1').get()) store.transaction(() => { store.exec('DELETE FROM alert_facts; DELETE FROM alert_sends; DELETE FROM alerts;'); })();
         return;
     }
-    const users = new Map((await db.users.getAll()).map(u => [String(u.id), u])), admins = [...users.values()].filter(isAdmin).map(u => String(u.id));
-    const facts = sources.flatMap(s => { try { return s.facts(now, admins); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); return []; } });
-    if (!noted) {
+    const users = new Map((await db.users.getAll()).map(u => [String(u.id), u]));
+    const listeners: Listeners = { admins: [...users.values()].filter(isAdmin).map(u => String(u.id)), users: [...listening.keys()].filter(id => users.has(id)) };
+    for (const source of sources) {
+        let facts: Fact[];
+        try { facts = source.facts(now, listeners); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); continue; }
+        const baseline = baselineOf(source);
+        if (store.prepare('SELECT 1 FROM alert_facts WHERE key = ?').get(baseline)) { for (const f of facts) tell(f, listening, users, now); continue; }
         const put = store.prepare('INSERT OR IGNORE INTO alert_facts (key, at) VALUES (?, ?)');
-        store.transaction(() => { for (const key of [BASELINE, ...facts.map(f => f.key)]) put.run(key, now); })();
-    } else for (const f of facts) tell(f, listening, users, now);
+        store.transaction(() => { for (const key of [baseline, ...facts.map(f => f.key)]) put.run(key, now); })();
+    }
     if (now - prunedAt > DAY) {
         prunedAt = now;
-        store.prepare('DELETE FROM alert_facts WHERE at < ? AND key <> ?').run(now - FACT_KEEP_MS, BASELINE);
+        store.prepare('DELETE FROM alert_facts WHERE at < ? AND key NOT LIKE ?').run(now - FACT_KEEP_MS, 'baseline:%');
         store.prepare('DELETE FROM alerts WHERE expires_at < ? AND created_at < ?').run(now - KEEP_MS, now - KEEP_MS);
         store.prepare('DELETE FROM alert_sends WHERE alert_id NOT IN (SELECT id FROM alerts)').run();
     }
