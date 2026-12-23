@@ -135,7 +135,7 @@ Object.assign(EpgGuide.prototype, {
                         const now = this.schedules.find((r) => r.id === scheduled.id) || booking;
                         const begins = Number(now.program_start) - (Number(now.pre_buffer_min) || 0) * 60000;
                         // a fresh answer says whether it records; without one, its start having passed does
-                        if (now.status === 'recording' || (!read && begins <= Date.now())) {
+                        if (now.status === 'recording' || (!read && now.status !== 'waiting' && begins <= Date.now())) {
                             ctl.dispatched?.();
                             this.syncRecordingMarks?.();
                             UI.toast(`${data.title} has started recording, so it was not cancelled.`);

@@ -125,7 +125,8 @@ Object.assign(RecordingsPage.prototype, {
         if (item && item.status === 'recording') return true;
         const feed = this.app && this.app.recordingsFeed && this.app.recordingsFeed.latest;
         if (Array.isArray(feed) && feed.some(r => String(r.id) === String(id))) return true;
-        if (!item) return false;
+        // Waiting for a connection, its start passed or not: not begun. The server refuses the cancel if it has since (notStarted).
+        if (!item || item.status === 'waiting') return false;
         const start = Number(item.program_start) - (Number(item.pre_buffer_min) || 0) * 60000;
         return Number.isFinite(start) && Date.now() >= start;
     },

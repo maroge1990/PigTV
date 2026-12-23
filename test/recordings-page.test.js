@@ -457,6 +457,19 @@ test('sign-out while a cancel is still reading the list: the cancel is sent at o
     assert.deepEqual(headers, ['Bearer tok'], 'with the sign-in, before it is revoked');
 });
 
+test('#564 a booking waiting for a connection past its start is cancelled when the page goes, not said to have started', async () => {
+    const elements = makeElements();
+    const start = Date.now() - 600e3;
+    const { context, calls, fire } = makeContext(elements, (url, method) => (method === 'GET' && url.includes('/scheduled')
+        ? jsonResponse([{ id: 5, title: 'Later', status: 'waiting', program_start: start, program_end: start + 3600e3 }]) : jsonResponse([])));
+    const page = new context.RecordingsPage({ recordingsFeed: { latest: [] } });
+    await page.loadScheduled();
+    page.cancelScheduled('5');
+    fire('window', 'pagehide');
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    assert.deepEqual(cancelCalls(calls), [['POST', '/api/recordings/scheduled/5/cancel', true]]);
+});
+
 test('pagehide while a cancel is reading the list: one keepalive cancel, or none when it has started recording', async () => {
     for (const started of [false, true]) {
         const elements = makeElements();

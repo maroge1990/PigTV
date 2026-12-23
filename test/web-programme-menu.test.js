@@ -315,6 +315,7 @@ test('a cancel after its Undo goes by a fresh answer; without one, by the start 
     };
     const MIN = 60000, now = Date.now();
     assert.equal(await run({ start: now - 5 * MIN, pre: 1, status: 'waiting' }), 1, 'still waiting for a connection past its start: cancelled');
+    assert.equal(await run({ start: now - 5 * MIN, pre: 1, status: 'waiting', ctl: { keepalive: true } }), 1, 'waiting, the page going: the server says if it has begun since');
     assert.equal(await run({ start: now + 2 * MIN, pre: 5, fail: true }), 0, 'no answer, and its lead-in has begun');
     assert.equal(await run({ start: now + 10 * MIN, pre: 5, fail: true }), 1, 'no answer, not begun');
     assert.equal(await run({ start: now + 2 * MIN, pre: 5, ctl: { keepalive: true } }), 0, 'the page going, its lead-in begun');

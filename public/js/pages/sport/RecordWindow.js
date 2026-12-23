@@ -384,6 +384,8 @@ Object.assign(SportsPage.prototype, {
             const rows = await Promise.race([API.recordings.getScheduled().catch(() => null), ...(ctl.left ? [ctl.left.then(() => null)] : [])]);
             if (Array.isArray(rows)) return rows.some(r => r && r.id === id && r.status === 'recording');
         }
+        // waiting for a connection: not begun, whenever it was to start; the server refuses the cancel if it has since
+        if (row().status === 'waiting') return false;
         const start = Number(row().program_start) - (Number(row().pre_buffer_min) || 0) * 60000;
         return Number.isFinite(start) ? start <= Date.now() : null;
     },
