@@ -328,6 +328,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
                 name = excluded.name,
                 stream_icon = excluded.stream_icon,
                 data = excluded.data
+            WHERE playlist_items.type = 'epg_channel' -- never a live channel whose number the guide uses as an id
         `);
 
         const insertChannels = db.transaction((chanList: any[]) => {
