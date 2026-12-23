@@ -12,8 +12,6 @@
  */
 
 import { isStreamUrl, NOT_A_STREAM_URL } from './streamUrl.mts';
-import childProcess from 'node:child_process';
-const { spawn } = childProcess;
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { stripUrls } from '../redact.mts';
@@ -22,6 +20,7 @@ import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import { createStallWatchdog, STALL_TIMEOUT_MS, STARTUP_GRACE_MS } from './stallWatchdog.mts';
 import { ffmpegArgs, paceArgs, readrateBurstSec, SEGMENT_DURATION, DTS_DELTA_THRESHOLD_SEC, HLS_LIST_SIZE, HLS_DELETE_THRESHOLD, ANALYZE_US } from './ffmpegArgs.mts';
+import { spawn } from './childSpawn.mts';
 import { classifyInputFailure, localDiskFull, providerFailureIn } from './ffmpegFailure.mts';
 import { buildMasterPlaylist } from './masterPlaylist.mts';
 import type { ChildProcess } from 'node:child_process';
@@ -340,17 +339,9 @@ class TranscodeSession extends EventEmitter {
                 windowsHide: true
             });
 
-            // Handle spawn errors, listened for before anything below can throw. #587: never emitted on as the session's own
-            // 'error': nothing listens, and an EventEmitter then throws, which ended the server. The start's wait for the
-            // first segment sees the status and fails this one play.
-            this.process.on('error', (err) => {
-                console.error(`[TranscodeSession ${this.id}] FFmpeg error: ${stripUrls(err.message, this.url)}`);
-                this.stopWatchdog();
-                this.status = 'error';
-                this.error = err.message;
-            });
-            // Out of file handles, Node gives a process with no pipes at all (its 'error' follows): the same failed start.
-            if (!this.process.stdin || !this.process.stdout || !this.process.stderr) { this.status = 'error'; return; }
+            // #587: never emitted on as the session's own 'error': nothing listens, and an EventEmitter then throws, which
+            // ended the server.
+            this.process.on('error', (err) => this.launchFailed(err));
 
             this.status = 'running';
             this.timings.spawned = Date.now();
@@ -423,10 +414,25 @@ class TranscodeSession extends EventEmitter {
             });
 
         } catch (err: any) {
-            this.status = 'error';
-            this.error = err.message;
-            throw err;
+            this.launchFailed(err);
         }
+    }
+
+    /**
+     * #587: ffmpeg could not be launched (or not be signalled). However that was reported, the feed is let go at once and
+     * the start's wait for the first segment sees the status, fails this one play and removes the session.
+     */
+    launchFailed(err: Error): void {
+        console.error(`[TranscodeSession ${this.id}] FFmpeg error: ${stripUrls(err.message, this.url)}`);
+        this.stopWatchdog();
+        this.leaveFeed();
+        this.status = 'error';
+        this.error = err.message;
+    }
+
+    leaveFeed(): void {
+        this.feed?.leave();
+        this.feed = null;
     }
 
     /** FR-22: only relay viewer legs opt in. Stop before any new-connection bytes arrive.
@@ -455,7 +461,7 @@ class TranscodeSession extends EventEmitter {
      */
     handleExit(code: number | null, signal: NodeJS.Signals | null): void {
         this.stopWatchdog();
-        if (this.feed) { this.feed.leave(); this.feed = null; } // Wave 5
+        this.leaveFeed(); // Wave 5
         // stop() marks the session 'stopped' before it signals ffmpeg, so
         // this tells "we ended it" apart from "it ended".
         const requested = this.status === 'stopped' || !!this.plannedRestart;
@@ -1159,6 +1165,7 @@ class TranscodeSession extends EventEmitter {
         // above), so by the time rm() runs below nothing is still writing
         // into this.dir.
         await this.stop();
+        this.leaveFeed(); // ffmpeg's exit does it, where there was one
 
         // 0189: a relay leg's segments are still listed in the relay's playlist after its
         // ffmpeg has gone; the relay (services/streamRelay.mts) removes the folder itself.
