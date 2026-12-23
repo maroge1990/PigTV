@@ -832,9 +832,11 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
             verifiedNativeFiles.delete(prepared);
             throw new Error(`Prepared file failed its check: ${check.reason}`);
         }
-        if (check.keepOriginal) {
-            console.warn(`[Recordings] #${rec.id} is ready, but its original is kept: ${check.reason}`);
-            recordingsDb.setNativeStatus(rec.id, 'ready', { error: `Original kept: ${check.reason}` });
+        // #554: a file that is its own kept original (parts in different formats) is never replaced by the MP4 made from it.
+        const kept = check.keepOriginal ? check.reason : rec.segment_original === original ? rec.segment_keep || 'it is the only whole copy' : null;
+        if (kept) {
+            console.warn(`[Recordings] #${rec.id} is ready, but its original is kept: ${kept}`);
+            recordingsDb.setNativeStatus(rec.id, 'ready', { error: `Original kept: ${kept}` });
             recordingsDb.setNativeVersion(rec.id, NATIVE_VERSION);
             return;
         }
