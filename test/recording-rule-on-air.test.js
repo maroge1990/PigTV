@@ -172,6 +172,29 @@ test('a race under way is joined on the channel that has it now, not one that jo
     assert.deepEqual(await booked(), ['two 35']); assert.deepEqual(await booked(), ['two 35']);
 });
 
+const engine = load('services/recordingEngine.mts');
+const byHand = (from, to, game = ID) => engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_one', channelName: 'one', title: 'Arsenal v Chelsea', programStart: NOW + from * M, programEnd: NOW + to * M, gameId: game });
+test('one the viewer booked by hand and cancelled is not started by a rule, whatever else cancelled it is', async () => {
+    espn(-30, { state: 'live' }); guide = [listing('one', -40, 90)]; rule('team', 'Arsenal', { sport: 'Football' });
+    for (const game of [ID, null]) { // from its card, or from the guide
+        again();
+        await engine.cancelScheduled((await byHand(-40, 90, game)).id, { byViewer: true });
+        assert.deepEqual(await booked(), [], String(game));
+    }
+    again();
+    await engine.cancelScheduled((await byHand(-40, 90)).id); // not a viewer: its provider was removed, its rule deleted
+    assert.deepEqual(await booked(), ['one -40']);
+});
+
+test('a cancel that lands while the rule is booking counts', async () => {
+    espn(-30, { state: 'live' }); guide = [listing('one', -40, 90)]; rule('team', 'Arsenal', { sport: 'Football' });
+    const { id } = await byHand(-40, 90), settings = db.settings.get;
+    let asked = 0;
+    db.settings.get = async (...a) => { if (!asked++) await engine.cancelScheduled(id, { byViewer: true }); return settings(...a); };
+    try { assert.deepEqual(await booked(), []); } finally { db.settings.get = settings; }
+    assert.ok(asked);
+});
+
 const TEST = { id: 'espn:cricket/1:7', league: 'Cricket', sides: ['Australia', 'India'], title: 'Australia v India', format: 'test' };
 const day = (channel, from, to) => listing(channel, from, to, 'Test Cricket: Australia v India', 'Cricket');
 test('a Test session on air never takes the booking of a later session the guide has dropped', async () => {

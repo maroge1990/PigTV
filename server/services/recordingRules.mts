@@ -702,6 +702,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 const live = db().prepare<[number], Pick<Rule, 'enabled' | 'created_by'>>('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
                 if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) return false;
                 if (c && notListed(c.sourceId)) return false; // disabled since this pass read the channels
+                if (c?.refused?.()) return false; // a viewer cancelled it since this pass read it
                 const its = c && gameIdOfAiring(c);
                 if (its && (calledOff(its) || notOfGame(its, c.start, c.end))) return false; // #377: called off, or given another time, since this pass read the game
                 return !(c && rule.kind === 'team' && c.league && !teamLeagues(rule).includes(c.league));
