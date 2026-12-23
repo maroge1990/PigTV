@@ -499,7 +499,9 @@ test('a recording goes on where nothing has just failed, though a later booking 
     const st = await db.settings.get(), R = scheduled.getById(book(11, { startIn: -1000, status: 'recording' }).id);
     book(1, { startIn: 10 * 60000 }); // made later, on Main alone
     const w = await route.routeFor(R), a = w.candidates.find(c => c.providerId === A.id), b = w.candidates.find(c => c.providerId === B.id);
+    engine._continuations.set(R.id, { schedule: R }); // between two parts, so it holds no connection
     routing.noteFailure(b, w.primaryKey);
     // both in one list, as when its channel has moved to another provider
     assert.equal(route.nextWay({ ...w, candidates: [b, a], held: [] }, st, null, R, null).index, 1);
+    engine._continuations.delete(R.id);
 });
