@@ -196,12 +196,15 @@ test('a failed day goes back to the one on screen, also when another was pressed
     assert.equal(guide.container.getAttribute('aria-busy'), null);
 });
 
-test('a programme that overlaps the one before is drawn from its end, so later ones keep their place', () => {
+test('a programme another begins in is cut short there, so none is hidden and later ones keep their place', () => {
     const { guide } = browser();
     guide.pixelsPerMinute = 1;
     const html = guide.renderProgrammes([prog('A', T0, T0 + 60 * MIN), prog('B', T0 + 30 * MIN, T0 + 90 * MIN), prog('In B', T0 + 40 * MIN, T0 + 80 * MIN), prog('C', T0 + 90 * MIN, T0 + 120 * MIN)],
         new Date(T0), new Date(T0 + 2 * HOUR), channel('7'));
-    assert.deepEqual([...html.matchAll(/width: (\d+)px; --w/g)].map((m) => Number(m[1])), [60, 30, 30]);
+    assert.deepEqual([...html.matchAll(/width: (\d+)px; --w/g)].map((m) => Number(m[1])), [30, 10, 40, 30]);
+    // the reviewed case: a bulletin wholly inside a film can still be opened and recorded
+    const inside = guide.renderProgrammes([prog('Film', T0, T0 + 120 * MIN), prog('Bulletin', T0 + 60 * MIN, T0 + 70 * MIN)], new Date(T0), new Date(T0 + 2 * HOUR), channel('7'));
+    assert.match(inside, /Bulletin/);
 });
 
 test('the day buttons: Tonight until it begins, always three after Now, the days in full', () => {

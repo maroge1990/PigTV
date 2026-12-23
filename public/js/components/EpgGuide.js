@@ -893,9 +893,10 @@ class EpgGuide {
         let html = '';
         let currentPos = startTime.getTime();
 
-        for (const prog of programmes) {
-            const progStart = Math.max(prog.startMs, currentPos); // one that overlaps the last is drawn from its end
-            const progEnd = Math.min(prog.stopMs, endTime.getTime());
+        for (const [i, prog] of programmes.entries()) {
+            const progStart = Math.max(prog.startMs, currentPos);
+            const next = programmes[i + 1]; // where two overlap the first is cut short, so neither is hidden
+            const progEnd = Math.min(prog.stopMs, endTime.getTime(), next && next.startMs > progStart ? next.startMs : Infinity);
             if (progEnd <= progStart) continue;
 
             // Fill gap if needed
