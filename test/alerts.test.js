@@ -394,7 +394,7 @@ test('an account keeps its twenty latest devices', async () => {
 // ---------------------------------------------------------------- switches and quiet hours
 test('every kind starts on; one switched off is not sent, and comes back without a backlog', async () => {
     const all = (await call(anna, 'GET')).body;
-    assert.deepEqual(all.kinds.filter(k => k.group === 'recordings'), ['recordingReady', 'recordingProblem', 'recordingClash'].map(id => ({ id, group: 'recordings', on: true })));
+    assert.deepEqual(all.kinds.filter(k => k.group === 'recordings'), ['recordingReady', 'recordingProblem', 'recordingClash', 'gameNoChannel'].map(id => ({ id, group: 'recordings', on: true })));
     assert.deepEqual(all.quietHours, { on: true, from: '22:00', to: '07:00' });
     await listen();
     assert.equal((await call(mark, 'PUT', '', { kinds: { recordingReady: false } })).body.kinds.find(k => k.id === 'recordingReady').on, false);

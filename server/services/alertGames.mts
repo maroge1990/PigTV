@@ -319,4 +319,4 @@ function facts(now: number, { users }: Listeners): Fact[] {
 }
 
 const id = 'games', kinds: Kind[] = [starting, reminder, changed, weekend];
-export { id, kinds, facts, fresh, playing, remind, reminders };
+export { id, kinds, facts, fresh, playing, remind, reminders, badgesOf, nameOf, played, timed };

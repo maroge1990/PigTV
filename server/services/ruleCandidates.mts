@@ -69,7 +69,13 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
 /** What every keyword rule of a pass reads: the guide, the games, and which listings are whose. */
 interface Guide { events: SportEvent[]; catalogue: officialGames.OfficialGame[]; listings: Joined }
 /** One evaluate(): worked out once, for the first rule that asks (`ahead`: the games a rule may book; `games`: one-game rules' listings, by league). */
-export interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGame[]; games?: Map<string, Promise<Joined>> }
+export interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGame[]; games?: Map<string, Promise<Joined>>;
+    /** By rule: the games it wants that start soon, listed or not (recordingRules.unlistedGames). */ soon?: Map<number, string[]> }
+const SOON_MS = 26 * 3600e3;
+/** Of a team's and a one-game rule: a whole competition has games no channel shows every week. */
+const note = (pass: Pass, rule: Rule, games: officialGames.OfficialGame[], now: number): void => {
+    (pass.soon ??= new Map()).set(rule.id, games.filter(g => g.start > now && g.start < now + SOON_MS && g.startKnown && !officialGames.isOff(g.state)).map(g => g.id));
+};
 type Joined = fixtureListings.Listings<SportEvent> & { events: SportEvent[] };
 async function guideOf(now: number, pass: Pass): Promise<Guide> {
     const { events } = await sportsEvents.eventsFor({ reach: true, now, unlisted: true, current: true });
@@ -150,6 +156,7 @@ export async function gameCandidates(rule: Rule, now: number, { games = null, ev
     const all = games || (pass.ahead ??= gamesAhead(now));
     const game = all.find(g => g.id === rule.game_id);
     if (!game || game.start <= now - 12 * 3600 * 1000) return [];
+    note(pass, rule, [game], now);
     // Codex round 1 on 1.4.3 (medium): a game the collector now says is postponed, cancelled or over is never scheduled,
     // whatever listing the guide still carries for its old time (over: once a second answer says so, sportsFixtures.seenOver)
     if (calledOff(game.id) || (game.state === 'finished' && sportsFixtures.seenOver(game.id))) return [];
@@ -210,6 +217,7 @@ export async function teamCandidates(rule: Rule, now: number, { games = null, ev
     const isTeam = teamMatcher(rule);
     const given = games || events ? null : await (pass.guide ??= guideOf(now, pass)), catalogue = games || given?.catalogue || (pass.ahead ??= gamesAhead(now));
     const mine = catalogue.filter(g => leagues.includes(g.league) && g.start > now - 12 * 3600 * 1000 && (g.competitors || []).some(c => isTeam(c, g)));
+    note(pass, rule, mine, now);
     if (!mine.length) return [];
     // Codex review of #296 (high): the join sees the whole catalogue's teams, not only this team's games
     return gameAirings(mine, given?.listings || await joinOf(catalogue, events || []), now);

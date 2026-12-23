@@ -18,6 +18,7 @@ import type { Db } from '../db/types.mts';
 import * as alertDevices from './alertDevices.mts';
 import type { PushDevice } from './alertDevices.mts';
 import * as alertGames from './alertGames.mts';
+import * as alertNoChannel from './alertNoChannel.mts';
 import * as alertRecordings from './alertRecordings.mts';
 import * as alertSystem from './alertSystem.mts';
 import * as deviceAuth from './deviceAuth.mts';
@@ -61,7 +62,7 @@ const baselineOf = (s: Source): string => `baseline:${s.id}`;
 const sinceOf = (s: Source): string => `since:${s.id}`;
 const REPLACES_MS = 2 * DAY;
 
-const sources: Source[] = [alertGames, alertRecordings, alertSystem];
+const sources: Source[] = [alertGames, alertRecordings, alertNoChannel, alertSystem];
 const KINDS: Kind[] = sources.flatMap(s => s.kinds);
 const kindOf = new Map(KINDS.map(k => [k.id, k]));
 
