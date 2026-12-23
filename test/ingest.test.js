@@ -123,8 +123,8 @@ test('#588: the waits before a reconnect start again once a feed has brought dat
     let ahead = 0;
     Date.now = () => real() + ahead;
     // `seconds` pass with a packet every `every` seconds, then the connection is lost.
-    const playsFor = async (seconds, every = 1) => {
-        for (let t = every; t <= seconds; t += every) { ahead += every * 1000; feed.onData(nextPackets(1)); }
+    const playsFor = async (seconds, every = 1, packets = 60) => {
+        for (let t = every; t <= seconds; t += every) { ahead += every * 1000; feed.onData(nextPackets(packets)); }
         ahead += (seconds % every) * 1000;
         const n = gaps.length;
         feed.dropRequest();
@@ -138,9 +138,24 @@ test('#588: the waits before a reconnect start again once a feed has brought dat
         assert.ok(gaps[3] >= 390 && gaps[4] >= 790, `dropped every 31 s: longer each time (${gaps})`);
         await playsFor(400, 20);
         assert.ok(gaps[5] >= 790, `mostly silent: not steady (${gaps})`);
+        await playsFor(400, 4.9, 1);
+        assert.ok(gaps[6] >= 790, `one packet every 4.9 s: not steady (${gaps})`);
+        // With a clock of its own, that counts as well: here it stands still.
+        let clock = 0;
+        const withClock = (step) => { const p = Buffer.alloc(188, 0xff); p[0] = 0x47; p[1] = 1; p[3] = 0x30; p[4] = 7; p[5] = 0x10;
+            clock += step * 90000; p.writeUInt32BE(Math.floor(clock / 2), 6); p[10] = (clock % 2) << 7; p[11] = 0; return p; };
+        const ticks = (step) => { const real = feed.onData; feed.onData = function (b) { real.call(this, Buffer.concat([withClock(step), b])); }; return () => { delete feed.onData; }; };
+        let off = ticks(0);
         await playsFor(310);
-        assert.ok(gaps[6] < 350, `steady again (${gaps})`);
-        assert.equal(ingest.list()[0].reconnects, 7, 'the count on Status is of its whole life');
+        off();
+        assert.ok(gaps[7] >= 790, `its clock stands still: not steady (${gaps})`);
+        off = ticks(1);
+        await playsFor(310);
+        off();
+        assert.ok(gaps[8] < 350, `it moves: steady (${gaps})`);
+        await playsFor(31); await playsFor(31); await playsFor(310);
+        assert.ok(gaps[11] < 350, `steady again (${gaps})`);
+        assert.equal(ingest.list()[0].reconnects, 12, 'the count on Status is of its whole life');
     } finally { Date.now = real; }
     sub.leave();
 });

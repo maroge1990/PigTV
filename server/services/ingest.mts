@@ -99,11 +99,12 @@ const tuning = {
     // rate, PLACEHOLDER_RUN times in a row, end the feed. 0 turns the check off.
     placeholderCheck: num('PIGTV_INGEST_PLACEHOLDER_CHECK', 1, 0) !== 0,
     placeholderShortMs: placeholderRule.SHORT_CONNECTION_MS,
-    // The waits before each try to reconnect; from the first again once a connection has brought data for steadyMs (#588),
-    // which a silence longer than quietMs adds nothing to. A feed that drops more often than that waits longer each time.
+    // The waits before each try to reconnect; from the first again once a connection has brought steadyMs of programme (#588),
+    // by its own clock where it has one, and by a real flow of bytes: a chunk counts for the time since the last one, at
+    // most what it would take at flowBytesPerMs (64 kbps). A feed that drops more often than that waits longer each time.
     backoffMs: [500, 1000, 2000, 4000],
     steadyMs: 5 * 60 * 1000,
-    quietMs: 5000
+    flowBytesPerMs: 8
 };
 
 const enabled = (settings: Partial<Settings> | null | undefined): boolean => !!settings && settings.sharedIngestEnabled === true;
@@ -333,7 +334,7 @@ class Ingest extends EventEmitter {
     declare reconnects: number;
     /** #588: the tries since the feed was last steady; `reconnects` counts its whole life. */
     declare backoffStep: number;
-    /** #588: how long this connection has been bringing data. */
+    /** #588: how long this connection has been bringing a real flow of bytes. */
     declare flowedMs: number;
     declare startedAt: number;
     declare liveAt?: number;
@@ -525,7 +526,7 @@ class Ingest extends EventEmitter {
         const now = Date.now();
         this.bytesIn += chunk.length;
         this.connBytes += chunk.length;
-        if (now - this.lastByteAt <= tuning.quietMs) this.flowedMs += now - this.lastByteAt;
+        this.flowedMs += Math.min(now - this.lastByteAt, chunk.length / tuning.flowBytesPerMs);
         this.lastByteAt = now;
         const wasMeasured = this.pace.measured;
         if (wasMeasured) this.learningWorst = Math.max(this.learningWorst, this.pace.observe(now));
@@ -694,7 +695,7 @@ class Ingest extends EventEmitter {
             this.learn(Date.now());
             lagLimit.flush(this.lagLimit);
             this.learningAt = null;
-            if (this.flowedMs >= tuning.steadyMs) this.backoffStep = 0;
+            if (Math.min(this.flowedMs, this.pace.measured ? this.pace.media * 1000 : Infinity) >= tuning.steadyMs) this.backoffStep = 0;
             this.state = 'reconnecting';
             this.reconnectingForLag = forLag;
             this.lostSince = Date.now();
