@@ -274,3 +274,15 @@ test('every server string is escaped, and only same-server logos are drawn', asy
     assert.doesNotMatch(h.html(), /<img src=x|<script>|<b>1<\/b>|provider\.example/);
     assert.match(h.html(), /&lt;img src=x onerror=alert\(1\)&gt;/);
 });
+
+test('#576 Record another day, with only the second day set to record: it opens on the first', async () => {
+    const f = answer(), g = f.games.find(x => x.id === 'nxt'), c = g.channels[0];
+    const slot = (n) => ({ ...c, start: g.start + n * DAY, end: g.start + n * DAY + 7 * H });
+    Object.assign(g, { recording: { scheduleId: 4, status: 'scheduled' }, channels: [slot(0)], slots: [slot(0), slot(1)] });
+    const h = await home({ front: f });
+    // the card names the booking; only the list says which day it is
+    h.b.context.API.recordings.getScheduled = async () => [{ id: 4, status: 'scheduled', gameId: 'nxt', source_id: c.sourceId, channel_stable_id: c.stableId, channel_item_id: c.id, program_start: slot(1).start, program_end: slot(1).end }];
+    h.p.gameMenu('nxt').find(r => r.label === 'Record another day').run();
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    assert.equal(h.p.window.st.airings[h.p.window.st.index].start, g.start);
+});

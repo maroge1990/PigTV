@@ -115,8 +115,26 @@ Object.assign(SportsPage.prototype, {
             return moved;
         });
         if (rec) this.loadSchedule(st, w);
+        else if (pick && SportsPage.recordingOf(g)) this.chooseUnbooked(st, w);
         this.loadRecordDefaults(w, st);
         return w;
+    },
+
+    /**
+     * Record another day: the airing opened on is one with no recording yet, by the schedules themselves (the card names
+     * only one of them, whichever day it is, #576). Left alone once the person has chosen, and when the list cannot be read.
+     */
+    async chooseUnbooked(st, w) {
+        const was = st.index;
+        let rows;
+        try { rows = await API.recordings.getScheduled(); } catch { return; }
+        if (this.window !== w || st.busy || st.index !== was || st.chosen || !Array.isArray(rows)) return;
+        const free = (a) => !this.scheduleForAiring(st.g, a, rows);
+        if (free(st.airings[was])) return;
+        const next = st.airings.findIndex(free);
+        if (next < 0) return;
+        st.index = next;
+        w.redraw();
     },
 
     /**
@@ -290,7 +308,7 @@ Object.assign(SportsPage.prototype, {
         const w = this.window;
         if (st.busy) return undefined; // what is being sent is what is shown: nothing changes until its answer
         switch (name) {
-            case 'r-on': st.index = Number(el.getAttribute('data-index')) || 0; st.error = null; st.screen = 'main'; return w?.redraw('r:row:quality');
+            case 'r-on': st.chosen = true; st.index = Number(el.getAttribute('data-index')) || 0; st.error = null; st.screen = 'main'; return w?.redraw('r:row:quality');
             case 'r-screen': {
                 const to = el.getAttribute('data-to'), from = st.screen;
                 st.screen = to === 'quality' || to === 'extra' ? to : 'main';
