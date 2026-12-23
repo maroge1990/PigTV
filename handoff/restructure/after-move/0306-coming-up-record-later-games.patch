@@ -1,0 +1,722 @@
+From c80751f7d9a08f58be7266937322de5575967c10 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 00:59:01 +0000
+Subject: [PATCH 2/2] fix: a game past the next 72 hours can be set to record
+ from Coming up
+
+A press on a later game did nothing. A followed team's season game now opens Record (or says what records it already) and
+carries its ring; a race weekend, tennis or golf event says it can be recorded closer to the day. The recording rules are read
+every 30 seconds while the list is open. Tests: SportPlannedRecordTests, and a screen test each on Apple TV and iPad (the
+Apple TV one fails on the old code).
+
+Refs maroge1990/PigTV#540
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTDBQ3nUwXhzxiKbyw
+---
+ .../SportCore/SportPlannedRecord.swift        |  82 +++++
+ .../SportCore/SportScheduleRules.swift        |   2 +-
+ .../SportCore/SportUpcomingPaging.swift       |  20 +-
+ .../Sources/SportUI/SportScheduleViews.swift  |  80 ++++-
+ PigTVTests/SportPlannedRecordTests.swift      | 321 ++++++++++++++++++
+ PigTVUITests/SportUpcomingPagedUITests.swift  |  52 +++
+ 6 files changed, 541 insertions(+), 16 deletions(-)
+ create mode 100644 PigKit/Sources/SportCore/SportPlannedRecord.swift
+ create mode 100644 PigTVTests/SportPlannedRecordTests.swift
+
+diff --git a/PigKit/Sources/SportCore/SportPlannedRecord.swift b/PigKit/Sources/SportCore/SportPlannedRecord.swift
+new file mode 100644
+index 00000000..b32fc1ef
+--- /dev/null
++++ b/PigKit/Sources/SportCore/SportPlannedRecord.swift
+@@ -0,0 +1,82 @@
++import Foundation
++import PigBase
++
++/// #540: what a planned Coming up row (a season game or event past the near window, `SportScheduleRules.Planned`) does when
++/// pressed or held, and its mark. Before, it did nothing and said nothing. A season card carries no recording state (C-AC), so
++/// what is set comes from the recording rules and schedules this app holds. Pure; tested (`SportPlannedRecordTests`).
++nonisolated package struct SportPlannedRecord: Sendable {
++    package enum Press: Equatable, Sendable {
++        /// The Record pop-up: Record when it's listed, or Don't record it once its own rule is set.
++        case ask(SportsGame, SportFutureRecord.Offer)
++        /// Something other than the game's own rule records it (a team rule, a schedule someone made), on this channel.
++        case booked(channel: String?)
++        /// Not recordable yet: why.
++        case notYet(String)
++    }
++
++    package static let notYetTitle = "Not yet"
++    package static let bookedTitle = "Already set to record"
++    /// A race weekend, a tournament (a `calendar` row): the server has no game to make a rule for until its sessions are listed.
++    package static let eventNotYetWords = "You can record this event closer to the day, once it's on the Sport page."
++
++    package static func bookedWords(channel: String?) -> String {
++        let change = "You can change it in Recordings."
++        guard let channel, !channel.isEmpty else { return change }
++        return "It records on \(channel). \(change)"
++    }
++
++    /// A game's own rule, by its game: on, and waiting for the listing or with something scheduled.
++    private let rules: [String: Int]
++    /// A game's active schedule, by its game.
++    private let schedules: [String: ScheduledRecording]
++    private let hidden: Set<String>
++
++    /// `hidden`: rules and schedules being removed here (`RecordingsHome.key`).
++    package init(rules: [RecordingRule], schedules: [ScheduledRecording], hidden: Set<String> = []) {
++        self.hidden = hidden
++        self.rules = Dictionary(rules.compactMap { rule in
++            guard let game = rule.recordsGame, !hidden.contains(RecordingsHome.key(rule)) else { return nil }
++            return (game, rule.id)
++        }, uniquingKeysWith: { first, _ in first })
++        self.schedules = Dictionary(schedules.compactMap { item in
++            guard let game = item.game, item.isActive, !hidden.contains(RecordingsHome.key(item)) else { return nil }
++            return (game, item)
++        }, uniquingKeysWith: { first, _ in first })
++    }
++
++    /// The season card with its rule on it, as the server puts it on a near-window card (`recordWhenListed`).
++    package func card(_ game: SportsGame) -> SportsGame {
++        var card = game
++        card.recordWhenListed = rules[game.id].map { .init(ruleId: $0) }
++        return card
++    }
++
++    /// The rose ring once anything will record it. `answered`: this device's answer the rules held here do not have yet.
++    package func mark(_ game: SportsGame, answered: SportFutureRecord.Answer?) -> PigRecordingState? {
++        let waiting = SportFutureRecord.waiting(card(game), answered: current(answered)) != nil
++        return waiting || other(game) != nil ? .willRecord : nil
++    }
++
++    package func press(_ game: SportsGame, planned: SportScheduleRules.Planned, answered: SportFutureRecord.Answer?, now: Date) -> Press {
++        guard planned == .schedule else { return .notYet(Self.eventNotYetWords) }
++        if let schedule = other(game) { return .booked(channel: schedule.channel_name) }
++        let card = self.card(game)
++        guard let offer = SportFutureRecord.offer(card, now: now, answered: current(answered)) else {
++            return .notYet(SportFrontBannerRules.notYetWords)
++        }
++        return .ask(card, offer)
++    }
++
++    /// An answer that added a rule now being removed here (its Undo open) no longer counts.
++    package func current(_ answered: SportFutureRecord.Answer?) -> SportFutureRecord.Answer? {
++        guard let rule = answered?.rule, hidden.contains(PendingRemoval.key(.rule, rule)) else { return answered }
++        return nil
++    }
++
++    /// The game's schedule when its own rule did not make it.
++    private func other(_ game: SportsGame) -> ScheduledRecording? {
++        guard let schedule = schedules[game.id] else { return nil }
++        if let rule = rules[game.id], schedule.rule_id == rule { return nil }
++        return schedule
++    }
++}
+diff --git a/PigKit/Sources/SportCore/SportScheduleRules.swift b/PigKit/Sources/SportCore/SportScheduleRules.swift
+index 7d1daf60..058d5225 100644
+--- a/PigKit/Sources/SportCore/SportScheduleRules.swift
++++ b/PigKit/Sources/SportCore/SportScheduleRules.swift
+@@ -71,7 +71,7 @@ nonisolated package enum SportScheduleRules {
+         package let game: SportsGame?
+         package let event: SportEvent?
+         /// #437 (1.20.0, C-AC): a season-schedule or calendar card past the near window (no listing yet): date and time
+-        /// only, no record or watch action, no hold menu. Nil for a card or event that can be acted on.
++        /// only; what a press and a hold do is `SportPlannedRecord` (#540). Nil for a card or event that can be acted on.
+         package var planned: Planned? = nil
+ 
+         package var multiSession: Bool { sessions.count > 1 }
+diff --git a/PigKit/Sources/SportCore/SportUpcomingPaging.swift b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+index 1be6fb83..2495888e 100644
+--- a/PigKit/Sources/SportCore/SportUpcomingPaging.swift
++++ b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+@@ -26,8 +26,8 @@ nonisolated package struct SportUpcomingItem: Decodable, Equatable, Identifiable
+ 
+     package var id: String { game.id }
+ 
+-    /// A season-schedule or calendar card: date and time only (date only when `timeValid` is false), no record or watch
+-    /// action, until listings exist.
++    /// A season-schedule or calendar card: date and time only (date only when `timeValid` is false). #540: a season game
++    /// can be set to record once it is listed; nothing plays.
+     package var planned: Bool { source != .scoreboard }
+ 
+     package init(game: SportsGame, source: Source = .scoreboard, listed: Bool? = nil, timeValid: Bool = true) {
+@@ -527,7 +527,8 @@ nonisolated extension SportScheduleRules {
+     /// copy when it has the card, which is kept fresh, never one now live or over; an F1 weekend one row),
+     /// then each season-schedule and calendar card as a planned row. Soonest first.
+     package static func rows(_ scope: Scope, upcoming items: [SportUpcomingItem], frontGames: [SportsGame],
+-                     context: Context, mark: (SportsGame) -> PigRecordingState?) -> [Row] {
++                     context: Context, mark: (SportsGame) -> PigRecordingState?,
++                     plannedMark: (SportsGame) -> PigRecordingState? = { _ in nil }) -> [Row] {
+         let byID = Dictionary(frontGames.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+         // Codex R2 (medium): every item is resolved against the front page's cards first (ids match by contract:
+         // `espn:<path>:<eventId>`): a season-schedule card that has since come into the near window, with its channels,
+@@ -548,14 +549,15 @@ nonisolated extension SportScheduleRules {
+             .filter { !$0.terminal && !SportFrontText.showsLive($0) && SportFrontBannerRules.inRow($0) }
+         var out = rows(scope, cards: near, context: context, mark: mark)
+         let shown = Set(out.map(\.id) + out.flatMap { $0.sessions.compactMap { $0.game?.id } })
+-        out += resolved.filter { $0.planned && !shown.contains($0.id) }.compactMap { plannedRow($0, context: context) }
++        out += resolved.filter { $0.planned && !shown.contains($0.id) }.compactMap { plannedRow($0, context: context, mark: plannedMark) }
+         return out.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+     }
+ 
+     /// A season-schedule card (the day and its time, the day alone when the time is to be decided) or a calendar card
+-    /// (the event's name, its first day, its dates under the title). No sessions, no mark: nothing to record until it is
+-    /// listed.
+-    package static func plannedRow(_ item: SportUpcomingItem, context: Context) -> Row? {
++    /// (the event's name, its first day, its dates under the title). No sessions. `mark` (#540): a game already set to
++    /// record once it is listed.
++    package static func plannedRow(_ item: SportUpcomingItem, context: Context,
++                                   mark: (SportsGame) -> PigRecordingState? = { _ in nil }) -> Row? {
+         guard item.planned, let base = row([item.game], context: context, mark: { _ in nil }) else { return nil }
+         let game = item.game
+         let when = SportHomeRules.when(game.start, calendar: context.calendar)
+@@ -571,8 +573,8 @@ nonisolated extension SportScheduleRules {
+         }
+         return Row(id: game.id, start: game.start, day: when.day, time: time, live: false, art: base.art,
+                    title: base.title, subtitle: subtitle?.isEmpty == false ? subtitle : nil, followed: base.followed,
+-                   competition: base.competition, league: base.league, sport: base.sport, teams: base.teams, mark: nil,
+-                   sessions: [], game: game, event: nil, planned: kind)
++                   competition: base.competition, league: base.league, sport: base.sport, teams: base.teams,
++                   mark: kind == .schedule ? mark(game) : nil, sessions: [], game: game, event: nil, planned: kind)
+     }
+ }
+ 
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index e312d056..4f8eff17 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -204,6 +204,8 @@ struct SportUpcomingCard: View {
+     @State private var rowPress = SportListPress()
+     /// #429 (Codex R1): the iPad has scrolled the arrival row into view (once per opening).
+     @State private var scrolledToArrival = false
++    /// #540: why a planned row cannot be recorded yet, or what records it already (shown over the list).
++    @State private var notice: PlannedNotice?
+     @FocusState private var focus: String?
+     /// #437 (1.20.0, C-AC): the scope's pages from `sports/upcoming` (to the end of each followed season), and a
+     /// followed team's when the team filter names one (`team=`). Without the server's `sportUpcoming` (or on a 404)
+@@ -252,6 +254,13 @@ struct SportUpcomingCard: View {
+         SportHomeRules.mark(game, waiting: SportFutureRecord.waiting(game, answered: presenter?.futureAnswer(game)) != nil)
+     }
+ 
++    /// #540: what the rules and schedules held here say of the season's games.
++    private var plannedRecord: SportPlannedRecord {
++        let store = browse.recordingStore
++        return SportPlannedRecord(rules: store.rules, schedules: store.schedules,
++                                  hidden: store.pendingRemovals.union(store.tombstones.keys))
++    }
++
+     /// The front page's cards to come (its near window): an older server's Upcoming, and the list until the first page
+     /// of `sports/upcoming` has come.
+     private var frontRows: [SportScheduleRules.Row] {
+@@ -260,8 +269,10 @@ struct SportUpcomingCard: View {
+ 
+     /// #437: a loader's pages as rows (the near window's cards, then the season's schedule and calendar cards).
+     private func pagedRows(_ loader: SportUpcomingLoader) -> [SportScheduleRules.Row] {
+-        SportScheduleRules.rows(scope, upcoming: loader.items, frontGames: front.games, context: context,
+-                                mark: { mark($0) })
++        let planned = plannedRecord
++        return SportScheduleRules.rows(scope, upcoming: loader.items, frontGames: front.games, context: context,
++                                       mark: { mark($0) },
++                                       plannedMark: { planned.mark($0, answered: presenter?.futureAnswer($0)) })
+     }
+ 
+     /// Every row of the scope (the menus and the header's range come from these): the server's pages once the first
+@@ -303,6 +314,14 @@ struct SportUpcomingCard: View {
+                 #endif
+                 if let panel, !new.contains(panel) { self.panel = nil }
+             }
++            .task { await SportPresenter.keepReadingRules(presenter, browse: browse) }
++            .background {
++                if let presenter { SportAnswersReader(presenter: presenter) { Task { await presenter.readRules(browse) } } }
++            }
++            .alert(notice?.title ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } }),
++                   presenting: notice) { _ in
++                Button("OK", role: .cancel) {}
++            } message: { Text($0.words) }
+             .accessibilityElement(children: .contain)
+             .accessibilityIdentifier("sport.upcoming")
+     }
+@@ -580,8 +599,16 @@ struct SportUpcomingCard: View {
+         .focused($focus, equals: row.id)
+         #endif
+         .contextMenu {
+-            // #437: a planned row (no listing yet) has no record or watch action, so no menu.
+-            if row.planned == nil { SportCardMenu(flow: flow, game: row.game, event: row.game == nil ? row.event : nil) }
++            if row.planned == nil {
++                SportCardMenu(flow: flow, game: row.game, event: row.game == nil ? row.event : nil)
++            } else if case .ask(_, let offer) = plannedPress(row) {
++                // #540: a planned row's menu is Record alone, and only when the press would record.
++                let item: SportHoldMenu.Row = offer == .record ? .record : .changeRecording
++                Button(item.title, systemImage: item.systemImage) {
++                    if let menuThen { menuThen(place) { pressPlanned(row) } } else { closeThen { pressPlanned(row) } }
++                }
++                .accessibilityIdentifier("menu.\(item.id)")
++            }
+         }
+         .environment(\.sportMenuGate) { action in
+             if let menuThen { menuThen(place, action) } else { closeThen(action) }
+@@ -612,8 +639,7 @@ struct SportUpcomingCard: View {
+     #endif
+ 
+     private func press(_ row: SportScheduleRules.Row) {
+-        // #437 (C-AC): a season-schedule or calendar row shows its date and time only; nothing to record or watch yet.
+-        guard row.planned == nil else { return }
++        guard row.planned == nil else { return pressPlanned(row) }
+         if row.multiSession {
+             withAnimation(PigMotion.standard) { panel = row.id }
+             return
+@@ -635,6 +661,31 @@ struct SportUpcomingCard: View {
+         }
+     }
+ 
++    private func plannedPress(_ row: SportScheduleRules.Row) -> SportPlannedRecord.Press? {
++        guard let planned = row.planned, let game = row.game else { return nil }
++        return plannedRecord.press(game, planned: planned, answered: presenter?.futureAnswer(game), now: Date())
++    }
++
++    /// #540: a planned row's press, over the list, which stays.
++    private func pressPlanned(_ row: SportScheduleRules.Row) {
++        switch plannedPress(row) {
++        case .ask(let card, _):
++            let presenter = presenter
++            // A schedule row with no time shown has its day alone (`timeValid`).
++            guard let request = browse.recordRequest(listing: card, answered: plannedRecord.current(presenter?.futureAnswer(card)), timeKnown: !row.time.isEmpty,
++                                                     timeZone: timeZone,
++                                                     note: { [weak presenter] rule in presenter?.noteFuture(card, rule: rule, planned: true) })
++            else { return }
++            app.presenter.present(.record(request))
++        case .booked(let channel):
++            notice = PlannedNotice(title: SportPlannedRecord.bookedTitle, words: SportPlannedRecord.bookedWords(channel: channel))
++        case .notYet(let words):
++            notice = PlannedNotice(title: SportPlannedRecord.notYetTitle, words: words)
++        case nil:
++            break
++        }
++    }
++
+     private func closePanel(_ id: String) {
+         withAnimation(PigMotion.standard) { panel = nil }
+         #if os(tvOS)
+@@ -720,6 +771,23 @@ struct SportUpcomingCard: View {
+     }
+ }
+ 
++/// #540: what a planned row's press says when there is nothing to open.
++private struct PlannedNotice {
++    let title: String
++    let words: String
++}
++
++/// #540: hears this device's Record when it's listed answers (`SportPresenter` is not observed by the list itself).
++private struct SportAnswersReader: View {
++    @ObservedObject var presenter: SportPresenter
++    let changed: () -> Void
++
++    var body: some View {
++        Color.clear.accessibilityHidden(true)
++            .onChange(of: presenter.futureAnswers) { _, _ in changed() }
++    }
++}
++
+ nonisolated enum SportUpcomingMetrics {
+     #if os(tvOS)
+     static let title: CGFloat = PigType.pageTitle
+diff --git a/PigTVTests/SportPlannedRecordTests.swift b/PigTVTests/SportPlannedRecordTests.swift
+new file mode 100644
+index 00000000..11315f7e
+--- /dev/null
++++ b/PigTVTests/SportPlannedRecordTests.swift
+@@ -0,0 +1,321 @@
++import XCTest
++@testable import PigBase
++@testable import PigState
++@testable import RecordingsCore
++@testable import SportCore
++
++/// PigTV#540: a Coming up row past the near window (a season game or event with no listing yet). Its press asks to record it once
++/// it is listed, says what records it already, or says why it can't be recorded yet; its mark comes from the recording rules and
++/// schedules, since a season card carries none. Before, a press returned without a word and no such row was ever marked.
++@MainActor
++final class SportPlannedRecordTests: XCTestCase {
++    private let now = Date(timeIntervalSince1970: 1_804_197_600)
++    private let id = "espn:football/nfl:9001"
++
++    private func decode<T: Decodable>(_ json: [String: Any]) throws -> T {
++        try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: json))
++    }
++
++    /// A C-AC card as the contract draws it, 14 days ahead.
++    private func item(_ source: String = "schedule", id: String? = nil, sides: [String] = ["Packers", "Bears"],
++                      timeValid: Bool = true, start: Date? = nil) throws -> SportUpcomingItem {
++        try decode(["source": source, "listed": false, "timeValid": timeValid, "id": id ?? self.id, "league": "NFL",
++                    "start": (start ?? now.addingTimeInterval(14 * 86_400)).timeIntervalSince1970 * 1000, "status": "scheduled", "freshness": "unavailable",
++                    "title": sides.joined(separator: " v "), "competitors": sides.map { ["name": $0] }, "followed": true,
++                    "channels": [Any]()])
++    }
++
++    private func rule(_ id: Int = 7, kind: String = "game", on: Bool = true, waiting: Bool? = true, upcoming: Int = 0) -> RecordingRule {
++        RecordingRule(id: id, kind: kind, match: "Packers v Bears", enabled: on, upcoming: upcoming, gameId: self.id, waiting: waiting)
++    }
++
++    private func schedule(rule: Int?, status: String = "scheduled") throws -> ScheduledRecording {
++        var json: [String: Any] = ["id": 31, "title": "Packers v Bears", "channel_name": "ESPN HD", "program_start": 1, "program_end": 2,
++                                   "status": status, "gameId": id]
++        json["rule_id"] = rule
++        return try decode(json)
++    }
++
++    private func press(_ record: SportPlannedRecord, _ item: SportUpcomingItem, _ planned: SportScheduleRules.Planned = .schedule,
++                       answered: SportFutureRecord.Answer? = nil) -> SportPlannedRecord.Press {
++        record.press(item.game, planned: planned, answered: answered, now: now)
++    }
++
++    func testASeasonGameAsksToRecordWhenItIsListed() throws {
++        let nothing = SportPlannedRecord(rules: [], schedules: [])
++        let game = try item()
++        XCTAssertEqual(press(nothing, game), .ask(nothing.card(game.game), .record))
++        XCTAssertNil(nothing.mark(game.game, answered: nil))
++    }
++
++    /// After a relaunch only the server's rules know: the ring is there and the press offers Don't record it.
++    func testAGameWithItsOwnRuleIsMarkedAndOffersToStop() throws {
++        let game = try item()
++        for set in [rule(), rule(waiting: false, upcoming: 1)] {
++            let record = SportPlannedRecord(rules: [set], schedules: [])
++            XCTAssertEqual(record.mark(game.game, answered: nil), .willRecord)
++            guard case .ask(let card, let offer) = press(record, game) else { return XCTFail("asks") }
++            XCTAssertEqual(offer, .cancel(ruleId: 7))
++            XCTAssertEqual(card.recordWhenListed?.ruleId, 7)
++        }
++        let booked = try SportPlannedRecord(rules: [rule(waiting: false, upcoming: 1)], schedules: [schedule(rule: 7)])
++        guard case .ask(_, .cancel(ruleId: 7)) = press(booked, game) else { return XCTFail("its own rule's booking stops with the rule") }
++    }
++
++    func testARuleThatWillNotRecordIsNotShownAsSet() throws {
++        let game = try item()
++        let cases: [(String, [RecordingRule], Set<String>)] = [
++            ("off", [rule(on: false)], []), ("cancelled by the viewer", [rule(waiting: false)], []),
++            ("being removed here", [rule()], ["rule:7"]), ("a team's", [rule(kind: "team")], []),
++        ]
++        for (why, rules, hidden) in cases {
++            let record = SportPlannedRecord(rules: rules, schedules: [], hidden: hidden)
++            XCTAssertNil(record.mark(game.game, answered: nil), why)
++            guard case .ask(_, .record) = press(record, game) else { return XCTFail(why) }
++        }
++    }
++
++    /// Record every game (or a schedule someone made) has it: the ring, and never a second rule for it.
++    func testAGameSomethingElseRecordsSaysSo() throws {
++        let game = try item()
++        for maker in [2, nil] {
++            let record = try SportPlannedRecord(rules: [], schedules: [schedule(rule: maker)])
++            XCTAssertEqual(record.mark(game.game, answered: nil), .willRecord)
++            XCTAssertEqual(press(record, game), .booked(channel: "ESPN HD"))
++        }
++        let cancelled = try SportPlannedRecord(rules: [], schedules: [schedule(rule: 2, status: "cancelled")])
++        XCTAssertNil(cancelled.mark(game.game, answered: nil))
++        let hidden = try SportPlannedRecord(rules: [], schedules: [schedule(rule: 2)], hidden: ["schedule:31"])
++        XCTAssertNil(hidden.mark(game.game, answered: nil))
++        XCTAssertEqual(SportPlannedRecord.bookedWords(channel: "ESPN HD"), "It records on ESPN HD. You can change it in Recordings.")
++        XCTAssertEqual(SportPlannedRecord.bookedWords(channel: ""), "You can change it in Recordings.")
++    }
++
++    /// This device's answer shows at once, before the rules are read again.
++    func testAnAnswerOnThisDeviceCountsUntilTheRulesAreRead() throws {
++        let game = try item()
++        let before = SportPlannedRecord(rules: [], schedules: []), after = SportPlannedRecord(rules: [rule()], schedules: [])
++        let set = SportFutureRecord.Answer(basis: nil, rule: 7), stopped = SportFutureRecord.Answer(basis: 7, rule: nil)
++        XCTAssertEqual(before.mark(game.game, answered: set), .willRecord)
++        XCTAssertNil(after.mark(game.game, answered: stopped))
++        guard case .ask(_, .record) = press(after, game, answered: stopped) else { return XCTFail("can be set again") }
++    }
++
++    func testARaceWeekendOrTournamentSaysWhyNot() throws {
++        let race = try item("calendar", id: "cal:F1:700", sides: [])
++        let record = SportPlannedRecord(rules: [], schedules: [])
++        XCTAssertEqual(press(record, race, .calendar), .notYet("You can record this event closer to the day, once it's on the Sport page."))
++        XCTAssertEqual(press(record, try item(sides: ["Packers"])), .notYet(SportFrontBannerRules.notYetWords), "no second side yet")
++    }
++
++    func testARowCarriesItsPlannedMark() throws {
++        let context = SportScheduleRules.Context(now: now), record = SportPlannedRecord(rules: [rule()], schedules: [])
++        let rows = SportScheduleRules.rows(.following, upcoming: [try item(), try item("calendar", id: "cal:F1:700", sides: [])],
++                                           frontGames: [], context: context, mark: { _ in nil },
++                                           plannedMark: { record.mark($0, answered: nil) })
++        XCTAssertEqual(rows.first { $0.id == id }?.mark, .willRecord)
++        XCTAssertEqual(rows.count, 2)
++        XCTAssertNil(rows.first { $0.planned == .calendar }?.mark)
++    }
++
++    /// A game whose time is to be decided: Record says its day, never the stand-in time.
++    func testRecordSaysTheDayAloneWhenTheTimeIsNotSet() throws {
++        let game = try item(timeValid: false).game
++        let header = { (known: Bool) in
++            RecordPlan.when(RecordRequest(title: game.title, airings: [], listing: .init(game: game, offer: .record, timeKnown: known)),
++                            airing: nil, now: self.now)
++        }
++        let day = try XCTUnwrap(header(false)), full = try XCTUnwrap(header(true))
++        XCTAssertFalse(day.contains("·"), day)
++        XCTAssertTrue(full.hasPrefix(day + " · "), full)
++    }
++
++    /// Codex R1: the header says the row's own day and time (the server's zone), whatever this device's zone is.
++    func testRecordSaysTheRowsDayInTheRowsTimeZone() throws {
++        let start = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-03-27T20:30:00Z"))
++        let west = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles")), east = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
++        let game = try item(start: start).game
++        func header(_ zone: TimeZone, known: Bool) throws -> String {
++            try XCTUnwrap(RecordPlan.when(RecordRequest(title: game.title, airings: [], listing: .init(
++                game: game, offer: .record, timeKnown: known, timeZone: zone)), airing: nil, now: now))
++        }
++        for known in [true, false] {
++            XCTAssertTrue(try header(west, known: known).contains("27"), "Saturday 27 in Los Angeles")
++            XCTAssertTrue(try header(east, known: known).contains("28"), "Sunday 28 in Tokyo")
++        }
++        XCTAssertNotEqual(try header(west, known: true).components(separatedBy: " · ").last,
++                          try header(east, known: true).components(separatedBy: " · ").last, "the time too")
++    }
++
++    // MARK: The rules read while Coming up is open (Codex R1, R2)
++
++    /// A server's rule for the game: its id (nil: none), so another device can delete or replace it; every call logged. The first
++    /// answer to a rules read can be slow, with what was set when asked.
++    private final class Rules: @unchecked Sendable {
++        let set: Locked<Int?>, reads = Locked(0), log = Locked<[String]>([])
++        init(_ id: Int?) { set = Locked(id) }
++    }
++
++    private func server(_ rules: Rules, slowFirst: TimeInterval = 0) throws -> LocalHTTPServer {
++        let game = id
++        @Sendable func json(_ id: Int) -> String {
++            #"{"id":\#(id),"kind":"game","match":"Packers v Bears","enabled":true,"gameId":"\#(game)","waiting":true}"#
++        }
++        return try LocalHTTPServer { request in
++            rules.log.value.append("\(request.method) \(request.path)")
++            switch (request.method, request.path) {
++            case ("GET", "/api/recordings/rules"):
++                rules.reads.value += 1
++                var answer = LocalHTTPServer.Response.json(rules.set.value.map { "[\(json($0))]" } ?? "[]")
++                if rules.reads.value == 1 { answer.delay = slowFirst }
++                return answer
++            case ("POST", "/api/recordings/rules"): // the server answers the game's rule when it has one
++                let now = rules.set.value ?? 8
++                rules.set.value = now
++                return .json(json(now))
++            case ("DELETE", "/api/recordings/rules/7"):
++                guard rules.set.value == 7 else { return .json(#"{"error":"Rule not found"}"#, status: 404) }
++                rules.set.value = nil
++                return .json(#"{"success":true,"cancelled":0}"#)
++            case ("GET", "/api/recordings"), ("GET", "/api/recordings/scheduled"): return .json("[]")
++            default: return .notFound
++            }
++        }
++    }
++
++    private func model(_ http: LocalHTTPServer) throws -> BrowseModel {
++        BrowseModel(client: APIClient(address: try ServerAddress(http.baseURL), token: "fixture", accountID: 1), accountID: 1)
++    }
++
++    private func waitUntil(_ done: () -> Bool) async {
++        for _ in 0..<500 where !done() { try? await Task.sleep(for: .milliseconds(20)) }
++    }
++
++    private func held(_ browse: BrowseModel) -> SportPlannedRecord {
++        let store = browse.recordingStore
++        return SportPlannedRecord(rules: store.rules, schedules: [], hidden: store.pendingRemovals.union(store.tombstones.keys))
++    }
++
++    /// Another device deletes the rule while Coming up stays open: the ring goes and Record is offered again, and the game's
++    /// near-window card (no listing, no rule on it) does not bring it back.
++    func testARuleDeletedOnAnotherDeviceStaysGoneAlsoOnceTheGameIsNear() async throws {
++        let rules = Rules(7)
++        let http = try server(rules)
++        defer { http.stop() }
++        let browse = try model(http), presenter = SportPresenter(app: AppModel()), game = try item().game
++        presenter.noteFuture(game, rule: 7, planned: true) // set on this device
++        func mark() -> PigRecordingState? { held(browse).mark(game, answered: presenter.futureAnswer(game)) }
++        XCTAssertEqual(mark(), .willRecord, "at once, before any read")
++        let open = Task { await SportPresenter.keepReadingRules(presenter, browse: browse, every: .milliseconds(50)) }
++        defer { open.cancel() }
++        await waitUntil { browse.recordingStore.rules.count == 1 }
++        XCTAssertEqual(mark(), .willRecord)
++        rules.set.value = nil
++        await waitUntil { mark() == nil }
++        XCTAssertNil(mark())
++        XCTAssertEqual(held(browse).press(game, planned: .schedule, answered: presenter.futureAnswer(game), now: now),
++                       .ask(game, .record), "can be set again")
++        XCTAssertNil(SportFutureRecord.waiting(game, answered: presenter.futureAnswer(game)), "nor on its near-window card")
++    }
++
++    /// A near card's answer stays until its card is drawn again (the front page is read less often), unless its rule has gone.
++    func testANearCardsAnswerStaysWhileItsRuleRecords() async throws {
++        let rules = Rules(7)
++        let http = try server(rules)
++        defer { http.stop() }
++        let browse = try model(http), presenter = SportPresenter(app: AppModel()), game = try item().game
++        presenter.noteFuture(game, rule: 7)
++        await presenter.readRules(browse)
++        XCTAssertEqual(presenter.futureAnswer(game)?.rule, 7)
++        rules.set.value = nil
++        await presenter.readRules(browse)
++        XCTAssertNil(presenter.futureAnswer(game))
++    }
++
++    /// A season game set here comes near on a card read before that: it stays set until its card has been read again; then the
++    /// answer goes, so a later deletion elsewhere cannot be hidden by it, even with Coming up closed.
++    func testASeasonGamesAnswerOutlivesAnOlderNearCardThenGoes() async throws {
++        let http = try server(Rules(7))
++        defer { http.stop() }
++        let browse = try model(http), presenter = SportPresenter(app: AppModel()), game = try item().game
++        presenter.plannedKept = .milliseconds(600)
++        presenter.noteFuture(game, rule: 7, planned: true)
++        await presenter.readRules(browse)
++        XCTAssertEqual(SportFutureRecord.waiting(game, answered: presenter.futureAnswer(game)), 7, "its older near card is still marked")
++        await waitUntil { presenter.futureAnswer(game) == nil }
++        XCTAssertNil(presenter.futureAnswer(game))
++        XCTAssertEqual(held(browse).mark(game, answered: nil), .willRecord, "Coming up has it from the rules")
++    }
++
++    /// The opening's slow read, overtaken by the one after an answer, says nothing of that answer.
++    func testAnOvertakenReadIsNotPublished() async throws {
++        let rules = Rules(nil)
++        let http = try server(rules, slowFirst: 1.5)
++        defer { http.stop() }
++        let browse = try model(http)
++        let opening = Task { await browse.readRules() }
++        await waitUntil { rules.reads.value == 1 }
++        rules.set.value = 7
++        let later = await browse.readRules(), first = await opening.value
++        XCTAssertEqual(later, .published)
++        XCTAssertEqual(first, .superseded)
++        XCTAssertEqual(browse.recordingStore.rules.map(\.id), [7])
++    }
++
++    /// Codex R2: Record pressed inside the Undo of this game's own rule: that removal is finished first, so its DELETE never
++    /// takes the rule Record sets.
++    func testRecordDuringTheRulesUndoOutlivesTheRemoval() async throws {
++        let suite = "planned-undo", rules = Rules(7)
++        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
++        defer { defaults.removePersistentDomain(forName: suite) }
++        let http = try server(rules)
++        defer { http.stop() }
++        let browse = try model(http), game = try item().game
++        browse.removalLog = PendingRemovalLog(defaults: defaults)
++        await browse.reloadRules()
++        let undo = AppPresenter()
++        undo.sleep = { _ in try await Task.sleep(for: .seconds(3600)) }
++        browse.removeRuleWithUndo(try XCTUnwrap(browse.recordingStore.rules.first), presenter: undo)
++        let added = SportFutureRecord.Answer(basis: nil, rule: 7) // this device set it, and still holds that answer
++        XCTAssertNil(held(browse).mark(game, answered: added), "being removed: not marked")
++        let request = browse.recordRequest(listing: held(browse).card(game), answered: held(browse).current(added), now: now)
++        XCTAssertEqual(request?.listing?.offer, .record, "Record opens on Record, not on stopping the rule being removed")
++        let made = await browse.addGameRule(game)
++        XCTAssertEqual(made, 8, "a new rule, after the old one went")
++        undo.commitPendingUndo()
++        try await Task.sleep(for: .milliseconds(300))
++        XCTAssertEqual(rules.set.value, 8, "still set: \(rules.log.value)")
++        XCTAssertEqual(rules.log.value.filter { $0.hasPrefix("DELETE") }.count, 1)
++    }
++
++    /// Don't record it for a rule already gone is done; when another device set the game again, that is said instead.
++    func testStoppingARuleAlreadyDeleted() async throws {
++        let rules = Rules(nil)
++        let http = try server(rules)
++        defer { http.stop() }
++        let browse = try model(http)
++        let gone = await browse.deleteRule(id: 7, game: id)
++        XCTAssertTrue(gone)
++        XCTAssertNil(browse.actionError)
++        rules.set.value = 9
++        let replaced = await browse.deleteRule(id: 7, game: id)
++        XCTAssertFalse(replaced)
++        XCTAssertEqual(browse.actionError, PageWords.recordSetAgain)
++        XCTAssertEqual(rules.set.value, 9, "left as it is")
++    }
++
++    /// Codex fix check: the read after the 404 overtaken by a newer one still finds the replacement.
++    func testAReplacementIsFoundWhenTheReadAfterIsOvertaken() async throws {
++        let rules = Rules(9)
++        let http = try server(rules, slowFirst: 1.5)
++        defer { http.stop() }
++        let browse = try model(http)
++        let stop = Task { await browse.deleteRule(id: 7, game: id) }
++        await waitUntil { rules.reads.value == 1 }
++        let poll = await browse.readRules()
++        XCTAssertEqual(poll, .published)
++        let stopped = await stop.value
++        XCTAssertFalse(stopped)
++        XCTAssertEqual(browse.actionError, PageWords.recordSetAgain)
++    }
++}
+diff --git a/PigTVUITests/SportUpcomingPagedUITests.swift b/PigTVUITests/SportUpcomingPagedUITests.swift
+index 24432f13..8a87d7d0 100644
+--- a/PigTVUITests/SportUpcomingPagedUITests.swift
++++ b/PigTVUITests/SportUpcomingPagedUITests.swift
+@@ -208,6 +208,36 @@ final class SportUpcomingPagedUITests: XCTestCase {
+         sleep(1)
+         attach(app, "sport-upcoming-paged-empty-window")
+     }
++
++    /// PigTV#540: a season game's press opens Record over the list (Record when it's listed), Menu goes back to its row, and a
++    /// later race weekend's press says why it can't be recorded yet. Before, both presses did nothing.
++    @MainActor
++    func testAPressOnALaterGameOpensRecordAndOnARaceWeekendSaysWhyNot() throws {
++        let app = try launch()
++        openUpcoming(app)
++        let any = app.descendants(matching: .any)
++        let game = row(app, UpcomingPagesFixture.twoWeeks), monaco = row(app, UpcomingPagesFixture.monaco)
++        for _ in 0..<8 where !game.hasFocus { XCUIRemote.shared.press(.down); usleep(400_000) }
++        XCTAssertTrue(game.hasFocus, "on the game two weeks ahead: \(focused(app).identifier)")
++        XCUIRemote.shared.press(.select)
++        XCTAssertTrue(any["record.page"].waitForExistence(timeout: 5), "the press opened Record")
++        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'when it'")).firstMatch.exists, "Record when it's listed")
++        sleep(1)
++        attach(app, "540-sport-upcoming-later-record")
++        XCUIRemote.shared.press(.menu)
++        XCTAssertTrue(any["record.page"].waitForNonExistence(timeout: 5), "Menu closes Record")
++        XCTAssertTrue(waitUntil(5) { game.hasFocus }, "back on the game: \(focused(app).identifier)")
++        for _ in 0..<8 where !monaco.hasFocus { XCUIRemote.shared.press(.down); usleep(600_000) }
++        XCTAssertTrue(monaco.hasFocus, "on the race weekend: \(focused(app).identifier)")
++        XCUIRemote.shared.press(.select)
++        let words = app.staticTexts["You can record this event closer to the day, once it's on the Sport page."]
++        XCTAssertTrue(words.waitForExistence(timeout: 5), "it says why not")
++        sleep(1)
++        attach(app, "540-sport-upcoming-not-yet")
++        XCUIRemote.shared.press(.select)
++        XCTAssertTrue(words.waitForNonExistence(timeout: 5), "OK closes it")
++        XCTAssertTrue(waitUntil(5) { monaco.hasFocus }, "back on the race weekend: \(focused(app).identifier)")
++    }
+ }
+ #endif
+ 
+@@ -297,5 +327,27 @@ final class IPadSportUpcomingPagedUITests: XCTestCase {
+         sleep(1)
+         attach(app, "sport-upcoming-paged-ipad-empty-window")
+     }
++
++    /// PigTV#540: as on the Apple TV: a season game's tap opens Record, a later race weekend's says why not.
++    @MainActor
++    func testATapOnALaterGameOpensRecordAndOnARaceWeekendSaysWhyNot() throws {
++        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout only") }
++        XCUIDevice.shared.orientation = .landscapeLeft
++        defer { XCUIDevice.shared.orientation = .portrait }
++        let app = try open()
++        let monaco = row(app, UpcomingPagesFixture.monaco)
++        scroll(app, to: monaco)
++        XCTAssertTrue(monaco.waitForExistence(timeout: 10), "the race weekend")
++        monaco.tap()
++        let words = app.staticTexts["You can record this event closer to the day, once it's on the Sport page."]
++        XCTAssertTrue(words.waitForExistence(timeout: 5), "it says why not")
++        attach(app, "540-sport-upcoming-ipad-not-yet")
++        app.alerts.buttons["OK"].firstMatch.tap()
++        XCTAssertTrue(words.waitForNonExistence(timeout: 5), "OK closes it")
++        row(app, UpcomingPagesFixture.twoWeeks).tap()
++        XCTAssertTrue(app.descendants(matching: .any)["record.page"].waitForExistence(timeout: 5), "the tap opened Record")
++        sleep(1)
++        attach(app, "540-sport-upcoming-ipad-later-record")
++    }
+ }
+ #endif
+-- 
+2.43.0
+

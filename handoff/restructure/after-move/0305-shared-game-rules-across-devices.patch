@@ -1,0 +1,335 @@
+From 23a58155f132250a771b15efec83b74f6411d45d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 00:59:01 +0000
+Subject: [PATCH 1/2] refactor: a game's rule and Record hold for a game weeks
+ ahead, and across devices
+
+What Coming up's later games need from the shared code: Record can say a game's day alone, in the time zone of the list it was
+opened from; a rules read says whether it was published, superseded or failed, and this device's answers go once the rules show
+their rule no longer records; Record inside the Undo of the game's own rule finishes that removal first; stopping a rule
+already deleted elsewhere is done, and one replaced elsewhere is said, never "It won't be recorded."
+
+Refs maroge1990/PigTV#540
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTDBQ3nUwXhzxiKbyw
+---
+ PigKit/Sources/PigBase/DVRModels.swift        |  9 +++
+ .../PigBase/DetailComponents+PigBase.swift    |  6 +-
+ PigKit/Sources/PigBase/PageState.swift        |  3 +-
+ .../Sources/PigBase/RecordPage+PigBase.swift  |  8 +++
+ PigKit/Sources/PigState/BrowseModel.swift     | 57 ++++++++++++++++---
+ .../PigState/RecordPage+PigState.swift        | 13 ++++-
+ .../PigState/SportPages+PigState.swift        | 46 ++++++++++++++-
+ PigKit/Sources/RecordingsUI/RecordPage.swift  |  2 +-
+ 8 files changed, 127 insertions(+), 17 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/DVRModels.swift b/PigKit/Sources/PigBase/DVRModels.swift
+index 2758eb63..1a538845 100644
+--- a/PigKit/Sources/PigBase/DVRModels.swift
++++ b/PigKit/Sources/PigBase/DVRModels.swift
+@@ -997,3 +997,12 @@ nonisolated package struct RecordingTimeline: Equatable, Sendable {
+             : String(format: "%d:%02d", total / 60, total % 60)
+     }
+ }
++
++nonisolated extension RecordingRule {
++    /// #540: the game a `game` rule will record: on, and waiting for its listing (an older server does not say) or with
++    /// something scheduled; nil for any other rule.
++    package var recordsGame: String? {
++        guard kind == "game", isOn, waiting != false || (upcoming ?? 0) > 0 else { return nil }
++        return gameId
++    }
++}
+diff --git a/PigKit/Sources/PigBase/DetailComponents+PigBase.swift b/PigKit/Sources/PigBase/DetailComponents+PigBase.swift
+index d49e1b04..0d43ba0c 100644
+--- a/PigKit/Sources/PigBase/DetailComponents+PigBase.swift
++++ b/PigKit/Sources/PigBase/DetailComponents+PigBase.swift
+@@ -48,7 +48,7 @@ nonisolated package enum DetailText {
+         return rest == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(rest) min"
+     }
+ 
+-    /// "Today", "Tomorrow", else "Saturday 27 September".
++    /// "Today", "Tomorrow", else "Saturday 27 September", all in the calendar's time zone.
+     package static func day(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+         if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
+@@ -57,6 +57,8 @@ nonisolated package enum DetailText {
+         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+             return "Yesterday"
+         }
+-        return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
++        var style = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)
++        style.timeZone = calendar.timeZone
++        return date.formatted(style)
+     }
+ }
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index 5f575ded..4dcd72f8 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -356,11 +356,12 @@ nonisolated package enum PageWords {
+     package static let ruleChangeFailed = "The rule couldn’t be changed. Try again."
+     package static let ruleDeleteFailed = "The rule couldn’t be deleted. Try again."
+     package static let recordWhenListedFailed = "It couldn’t be set to record. Try again."
++    package static let recordSetAgain = "It was set to record again on another device. Close this, then open it again to stop it."
+     package static let followChangeFailed = "That couldn’t be changed. Try again."
+     package static let actionFailed = "That couldn’t be done. Try again."
+     package static var actionTexts: [String] {
+         [scheduleUnconfirmed, cancelFailed, changeFailed, removeFailed, chooseFailed, deleteFailed, ruleAddFailed,
+-         ruleChangeFailed, ruleDeleteFailed, recordWhenListedFailed, followChangeFailed, actionFailed]
++         ruleChangeFailed, ruleDeleteFailed, recordWhenListedFailed, recordSetAgain, followChangeFailed, actionFailed]
+     }
+ }
+ 
+diff --git a/PigKit/Sources/PigBase/RecordPage+PigBase.swift b/PigKit/Sources/PigBase/RecordPage+PigBase.swift
+index b2f9ac61..bee11894 100644
+--- a/PigKit/Sources/PigBase/RecordPage+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordPage+PigBase.swift
+@@ -107,16 +107,24 @@ nonisolated package struct RecordRequest: Identifiable, Sendable {
+     package struct Listing: Sendable {
+         package let game: SportsGame
+         package let offer: SportFutureRecord.Offer
++        /// False when only the game's day is known (its time to be decided): the page says the day alone.
++        package let timeKnown: Bool
++        /// The time zone of the list it was opened from, so the page never says another day than the row did; nil: this device's.
++        package let timeZone: TimeZone?
+         /// This device's answer, so the cards say it at once: the rule added, or nil once removed (`SportPresenter`).
+         package var answered: @MainActor @Sendable (Int?) -> Void = { _ in }
+ 
+         package init(
+             game: SportsGame,
+             offer: SportFutureRecord.Offer,
++            timeKnown: Bool = true,
++            timeZone: TimeZone? = nil,
+             answered: @escaping @MainActor @Sendable (Int?) -> Void = { _ in }
+         ) {
+             self.game = game
+             self.offer = offer
++            self.timeKnown = timeKnown
++            self.timeZone = timeZone
+             self.answered = answered
+         }
+     }
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index 49c7ae74..a341161d 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -2184,14 +2184,20 @@ final package class BrowseModel: ObservableObject {
+     /// Apple 127 (Codex 5b round 2, medium): rule loads may overlap. Each takes a generation; an answer older than the
+     /// last one published is dropped (it could hold a rule removed since), and the tombstones are read when an answer
+     /// is accepted, not when its request went.
+-    package func reloadRules() async {
+-        guard !isFixture else { return }
++    package func reloadRules() async { _ = await readRules() }
++
++    /// What a rules read came to: published (the one now held), superseded (one begun later was published first, so the rules
++    /// held are newer), or failed.
++    nonisolated package enum RulesRead: Equatable, Sendable { case published, superseded, failed }
++
++    package func readRules() async -> RulesRead {
++        guard !isFixture else { return .failed }
+         rulesGeneration += 1
+         let generation = rulesGeneration
+         let began = Date()
+         do {
+             let fetched = try await loadRules()
+-            guard generation > rulesPublished else { return }
++            guard generation > rulesPublished else { return .superseded }
+             rulesPublished = generation
+             let stones = recordingStore.tombstones
+             let loaded = fetched.filter { stones[RecordingsHome.key($0)] == nil }
+@@ -2199,10 +2205,13 @@ final package class BrowseModel: ObservableObject {
+             settleTombstones(loadedSince: began) { $0.hasPrefix("rule:") }
+             recordingStore.change(\.rulesError, to: nil)
+             recordingStore.change(\.rulesLoaded, to: true)
++            return .published
+         } catch {
+-            guard generation > rulesPublished, !UserMessage.isCancellation(error) else { return }
++            guard generation > rulesPublished else { return .superseded }
++            guard !UserMessage.isCancellation(error) else { return .failed }
+             // #280: plain words, never the system's text.
+             recordingStore.change(\.rulesError, to: PageWords.rulesFailed)
++            return .failed
+         }
+     }
+     private var rulesGeneration = 0
+@@ -2296,6 +2305,10 @@ final package class BrowseModel: ObservableObject {
+ 
+     /// #234: "Record when it's listed": the game's `game` rule; its id, or nil (actionError says why).
+     package func addGameRule(_ game: SportsGame, before: Int? = nil, after: Int? = nil) async -> Int? {
++        guard await finishRuleRemoval(of: game.id) else {
++            actionError = PageWords.recordWhenListedFailed
++            return nil
++        }
+         guard !mutationBusy else { return nil }
+         mutationBusy = true
+         actionError = nil
+@@ -2314,17 +2327,45 @@ final package class BrowseModel: ObservableObject {
+         }
+     }
+ 
+-    /// #234: a rule known only by its id (a card's `recordWhenListed`).
++    /// #540 (Codex R2, medium): this game's rule being removed here (its Undo open, or the DELETE on its way) goes first, or
++    /// that DELETE would take the rule Record is about to set. False when no answer came to it: it may yet take effect.
++    private func finishRuleRemoval(of game: String) async -> Bool {
++        let store = recordingStore
++        for rule in store.rules where rule.kind == "game" && rule.gameId == game {
++            let key = PendingRemoval.key(.rule, rule.id)
++            if store.uncertainRemovals[key] != nil { return false }
++            guard store.pendingRemovals.contains(key), store.tombstones[key] == nil else { continue }
++            let outcome: RemovalOutcome? = await withCheckedContinuation { done in
++                removalWaiters[key, default: []].append(done)
++                undoHosts[key]?.commitPendingUndo(key: key) // else it is already on its way, and answers the waiter
++            }
++            if case .unknown = outcome { return false }
++        }
++        return true
++    }
++
++    /// #234: a rule known only by its id (a card's `recordWhenListed`). `game`: its game. One already deleted elsewhere (404)
++    /// is done, unless another rule records the game now (#540, Codex R2): that is said, never "It won't be recorded."
+     @discardableResult
+-    package func deleteRule(id: Int) async -> Bool {
++    package func deleteRule(id: Int, game: String? = nil) async -> Bool {
+         struct Deleted: Decodable { let cancelled: Int? }
+         guard !mutationBusy else { return false }
+         mutationBusy = true
+         actionError = nil
+         defer { mutationBusy = false }
+         do {
+-            let _: Deleted = try await client.request("recordings/rules/\(id)", method: "DELETE")
+-            actionMessage = "It won't be recorded."
++            var message = "It won't be recorded."
++            do {
++                let _: Deleted = try await client.request("recordings/rules/\(id)", method: "DELETE")
++            } catch PigTVError.http(404) {
++                if await readRules() == .failed {
++                    message = "That was already removed." // what is set now is not known
++                } else if let game, recordingStore.rules.contains(where: { $0.recordsGame == game }) {
++                    actionError = PageWords.recordSetAgain
++                    return false
++                }
++            }
++            actionMessage = message
+             await loadRecordings()
+             return true
+         } catch {
+diff --git a/PigKit/Sources/PigState/RecordPage+PigState.swift b/PigKit/Sources/PigState/RecordPage+PigState.swift
+index 73393231..ef942618 100644
+--- a/PigKit/Sources/PigState/RecordPage+PigState.swift
++++ b/PigKit/Sources/PigState/RecordPage+PigState.swift
+@@ -70,7 +70,13 @@ nonisolated package enum RecordPlan {
+         }
+         guard let listing = request.listing else { return nil }
+         let start = SportFrontText.date(listing.game.start)
+-        return "\(DetailText.day(start, now: now)) · \(start.formatted(date: .omitted, time: .shortened))"
++        var calendar = Calendar.current
++        if let zone = listing.timeZone { calendar.timeZone = zone }
++        let day = DetailText.day(start, now: now, calendar: calendar)
++        guard listing.timeKnown else { return day }
++        var time = Date.FormatStyle(date: .omitted, time: .shortened)
++        time.timeZone = calendar.timeZone
++        return "\(day) · \(start.formatted(time))"
+     }
+ 
+     /// The rule a What makes (nil for "this one").
+@@ -477,13 +483,14 @@ extension BrowseModel {
+     /// #345: a game to come that the guide does not list yet (#234): the page with no airings, "This game" its `game`
+     /// rule. Nil when there is nothing to offer (it has a listing, has started, or is not a two-sided game).
+     package func recordRequest(listing game: SportsGame, team: String? = nil, answered: SportFutureRecord.Answer? = nil,
+-                       now: Date = Date(), note: @escaping @MainActor @Sendable (Int?) -> Void = { _ in }) -> RecordRequest? {
++                       timeKnown: Bool = true, timeZone: TimeZone? = nil, now: Date = Date(),
++                       note: @escaping @MainActor @Sendable (Int?) -> Void = { _ in }) -> RecordRequest? {
+         guard let offer = SportFutureRecord.offer(game, now: now, answered: answered) else { return nil }
+         let sides = recordSides(title: game.title, league: game.league, game: game, team: team)
+         return RecordRequest(title: game.title, league: game.league, airings: [], gameId: game.id, teams: sides.teams,
+                              followedTeam: sides.followed, followedTeams: sides.followedTeams,
+                              sport: sportFront.front?.sports.first { $0.league == game.league }?.sport, isGame: true,
+-                             listing: .init(game: game, offer: offer, answered: note))
++                             listing: .init(game: game, offer: offer, timeKnown: timeKnown, timeZone: timeZone, answered: note))
+     }
+ 
+     /// A game's teams for the header and the team rules, and the team those rules follow (#49). Also the Choose a
+diff --git a/PigKit/Sources/PigState/SportPages+PigState.swift b/PigKit/Sources/PigState/SportPages+PigState.swift
+index 811ff53a..1b8dbfba 100644
+--- a/PigKit/Sources/PigState/SportPages+PigState.swift
++++ b/PigKit/Sources/PigState/SportPages+PigState.swift
+@@ -78,9 +78,51 @@ final package class SportPresenter: ObservableObject {
+     /// This device's answer for a card, if any.
+     package func futureAnswer(_ game: SportsGame) -> SportFutureRecord.Answer? { futureAnswers[game.id] }
+     /// #345: an answer given on the record page (the rule added, or nil once removed), so the card says it at once.
+-    package func noteFuture(_ game: SportsGame, rule: Int?) {
++    /// `planned` (#540): a season game's, whose card never says what is set: the rules do, once read (`readRules`).
++    package func noteFuture(_ game: SportsGame, rule: Int?, planned: Bool = false) {
++        plannedAnswers[game.id] = planned ? .given : nil
+         futureAnswers[game.id] = .init(basis: game.recordWhenListed?.ruleId, rule: rule)
+     }
++    /// A season game's answer: given here, then read back from the rules (`readRules`), which ends it `plannedKept` later.
++    private enum Planned { case given, confirmed }
++    private var plannedAnswers: [String: Planned] = [:]
++    /// Long enough for a card of the game drawn before the answer (it came near meanwhile) to be read again.
++    package var plannedKept: Duration = .seconds(120)
++
++    /// #540 (Codex R1, R2): one read of the recording rules, then the answers it has caught up with go: at once any
++    /// whose rule will not record any more (deleted or switched off on another device), and a season game's soon after (the
++    /// rules say it now, and its card once it is near). So no card says for good what is no longer set. Only answers held
++    /// when a published read began.
++    package func readRules(_ browse: BrowseModel) async {
++        let held = futureAnswers
++        guard await browse.readRules() == .published else { return }
++        let recording = Set(browse.recordingStore.rules.filter { $0.recordsGame != nil }.map(\.id))
++        for (game, answer) in held where futureAnswers[game] == answer {
++            if let rule = answer.rule, !recording.contains(rule) {
++                forget(game)
++            } else if plannedAnswers[game] == .given {
++                plannedAnswers[game] = .confirmed
++                Task { [weak self, kept = plannedKept] in
++                    try? await Task.sleep(for: kept)
++                    guard let self, self.futureAnswers[game] == answer, self.plannedAnswers[game] == .confirmed else { return }
++                    self.forget(game)
++                }
++            }
++        }
++    }
++
++    private func forget(_ game: String) {
++        futureAnswers[game] = nil
++        plannedAnswers[game] = nil
++    }
++
++    /// #540: the rules now and every `every`, until the task ends (while Coming up is open).
++    package static func keepReadingRules(_ presenter: SportPresenter?, browse: BrowseModel, every: Duration = .seconds(30)) async {
++        while !Task.isCancelled {
++            if let presenter { await presenter.readRules(browse) } else { _ = await browse.readRules() }
++            do { try await Task.sleep(for: every) } catch { return }
++        }
++    }
+     /// The answer: add or remove the game's `game` rule (C-M). The card says so at its next refresh.
+     package func answerFuture(_ game: SportsGame) {
+         guard let offer = futureOffer(game), let browse = app.browse else { return }
+@@ -96,7 +138,7 @@ final package class SportPresenter: ObservableObject {
+                 if let rule = await browse.addGameRule(game) { futureAnswers[game.id] = .init(basis: game.recordWhenListed?.ruleId, rule: rule) }
+                 else { futureError = browse.actionError ?? "It couldn't be set to record. Try again." }
+             case .cancel(let id):
+-                if await browse.deleteRule(id: id) { futureAnswers[game.id] = .init(basis: game.recordWhenListed?.ruleId, rule: nil) }
++                if await browse.deleteRule(id: id, game: game.id) { futureAnswers[game.id] = .init(basis: game.recordWhenListed?.ruleId, rule: nil) }
+                 else { futureError = browse.actionError ?? "It couldn't be changed. Try again." }
+             }
+         }
+diff --git a/PigKit/Sources/RecordingsUI/RecordPage.swift b/PigKit/Sources/RecordingsUI/RecordPage.swift
+index fdaacdc1..b52ed503 100644
+--- a/PigKit/Sources/RecordingsUI/RecordPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordPage.swift
+@@ -1000,7 +1000,7 @@ package struct RecordPage: View {
+                 }
+                 listing.answered(rule)
+             case .cancel(let id):
+-                guard await model.deleteRule(id: id) else { error = model.actionError ?? "It couldn't be changed. Try again."; return }
++                guard await model.deleteRule(id: id, game: listing.game.id) else { error = model.actionError ?? "It couldn't be changed. Try again."; return }
+                 listing.answered(nil)
+             }
+             closeAfterSave()
+-- 
+2.43.0
+
