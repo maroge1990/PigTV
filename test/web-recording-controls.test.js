@@ -185,3 +185,8 @@ test('nothing is left listening once the player has closed', () => {
     assert.equal(t.video.currentTime, 100);
     assert.ok(t.timers.every(x => x.done));
 });
+
+test('#564 at 320 px the player\'s top row wraps, so Full screen is not cut off', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/player.css'), 'utf8');
+    assert.match(css, /@media \(max-width: 359px\) \{\s*\.recording-player-box \.pl-top \{\s*flex-wrap: wrap;/);
+});
