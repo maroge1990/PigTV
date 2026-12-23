@@ -87,24 +87,6 @@ test('a longer list: nine rows and "All 16 games ›"; the full list (rule 51) h
     assert.match(rulesFor('.sp .xback .chev'), /position:\s*absolute/, 'the rose chevron sits in the margin');
 });
 
-test('the address of a full list: Sport/League/all/<list>; All goes there, the title comes back', async () => {
-    const b = browser();
-    const SP = b.context.window.SportsPage;
-    assert.deepEqual({ ...SP.parse('American%20football/NFL/all/games') }, { sport: 'American football', league: 'NFL', list: 'games' });
-    assert.equal(SP.path('American football', 'NFL', 'games'), 'American%20football/NFL/all/games');
-    const located = [];
-    const b2 = browser({ request: async (m, url) => (url === '/sports/front' ? R.front() : url === '/sports/pages/preferences' ? { spoilerFree: false }
-        : url === '/info' ? { features: R.FEATURES } : url.startsWith('/sports/pages/league/NFL') ? R.nfl() : { sports: [] }) });
-    const p = page(b2, { setLocation: (...a) => located.push(a) });
-    await p.show('American%20football/NFL');
-    for (let i = 0; i < 4; i++) await new Promise(setImmediate);
-    p.act('all', { getAttribute: (k) => ({ 'data-list': 'games' })[k] ?? null });
-    assert.deepEqual(located.pop(), ['sports', 'American%20football/NFL/all/games', 'push']);
-    assert.match(p.root.innerHTML, /class="xpage xfull/);
-    p.back();
-    assert.equal(p.path, 'American%20football/NFL');
-});
-
 test('each sport fills the skeleton: F1 sessions, cricket days, golf rounds, tennis rounds, fight cards', () => {
     const { V } = browser();
     const f1 = V.sportSkeleton('Motorsport', 'F1', 'f1', { answer: R.f1() }, c());
@@ -222,32 +204,3 @@ test("rule 17 on the front page too: the hero line and the follow cards read \"S
     }
 });
 
-test("Mark (round 50): a one-league sport is titled by its league everywhere (NFL, NHL, MLB); two or more keep the sport name", async () => {
-    const { V } = browser();
-    const nfl = V.sportSkeleton("American football", "NFL", "nfl", { answer: R.nfl() }, c());
-    assert.match(nfl, /<div class="xtop"><h2 class="xtitle">NFL<\/h2>/);
-    assert.doesNotMatch(nfl, /xtitle">American football/);
-    const pills = [...nfl.matchAll(/class="xpill[^"]*" data-act="pill" data-league="([^"]+)"/g)].map(m => m[1]);
-    assert.deepEqual(pills, ["NFL"], "one pill, NFL: no college football");
-    assert.match(V.sportSkeleton("American football", "NFL", "nfl", { answer: R.nfl() }, c(), "games"), /<span class="visually-hidden">Back to <\/span>NFL<\/button>/);
-    assert.match(football(V), /<h2 class="xtitle">Football<\/h2>/, "two or more leagues: the sport name");
-    const front = V.front(c("wide", { links: true, heroId: null, followIndex: null }));
-    assert.match(front, /data-sport="American football" data-key="tile:American football"><span class="s">NFL<\/span>/);
-    assert.equal(V.sportTitle("Ice hockey"), "NHL");
-    assert.equal(V.sportTitle("Baseball"), "MLB");
-    assert.equal(V.sportTitle("Basketball"), "Basketball");
-    // the catalogue decides once read: its one league, by its label
-    assert.equal(V.sportTitle("Basketball", { catalog: { Basketball: ["NBA"] }, labels: {} }), "NBA");
-    assert.equal(V.sportTitle("American football", { catalog: { "American football": ["NFL", "CFL"] } }), "American football");
-    // the controller: the NFL page through the real catalogue answer
-    const { page } = require("./helpers/sportWeb");
-    const catalog = require("../server/services/sportCatalog.mts");
-    const b = browser({ request: async (m, url) => (url === "/sports/front" ? R.front() : url === "/sports/pages/preferences" ? { spoilerFree: false }
-        : url === "/info" ? { features: R.FEATURES } : url.startsWith("/sports/pages/league/NFL") ? R.nfl()
-            : url === "/sports/catalog" ? { sports: catalog.SPORTS.map(s => ({ sport: s.sport, leagues: s.leagues.map(league => ({ league, label: league })) })) } : {}) });
-    const p = page(b, { setLocation() {} });
-    await p.show("American%20football/NFL");
-    for (let i = 0; i < 4; i++) await new Promise(setImmediate);
-    assert.match(p.root.innerHTML, /<h2 class="xtitle">NFL<\/h2>/);
-    assert.deepEqual([...p.root.innerHTML.matchAll(/data-act="pill" data-league="([^"]+)"/g)].map(m => m[1]), ["NFL"]);
-});

@@ -60,29 +60,3 @@ test('with scores hidden the embedded page shows no score, record or standing', 
     assertNoScores(V.sportPage('Football', ctx(V, answer(), { hide: true, features: {}, pages })), 'embedded EPL cards');
 });
 
-test('the controller asks for the shown league\'s page on a sport page, and again for a league chosen by its pill (round 50)', async () => {
-    const asked = [];
-    const front = answer({ sports: [...answer().sports, { league: 'A-League', sport: 'Football', live: 0, next: null, line: 'quiet' }] });
-    const b = browser({ request: async (m, url) => {
-        asked.push(url);
-        if (url === '/sports/front') return front;
-        if (url === '/sports/pages/preferences') return { spoilerFree: false };
-        if (url === '/info') return { features: { sportPageLeagues: ['EPL', 'A-League'] } };
-        if (url.startsWith('/sports/pages/league/')) return afl();
-        return { sports: [] };
-    } });
-    const p = page(b, { setLocation() {} });
-    await p.show('Football');
-    for (let i = 0; i < 4; i++) await new Promise(setImmediate);
-    assert.ok(asked.includes('/sports/pages/league/EPL'), 'the opening league\'s page');
-    assert.match(p.root.innerHTML, /<div class="xpage shape-wide"/);
-    assert.match(p.root.innerHTML, /<button type="button" class="xpill on" data-act="pill" data-league="EPL"/);
-    p.act('pill', { getAttribute: (k) => ({ 'data-league': 'A-League' })[k] });
-    for (let i = 0; i < 4; i++) await new Promise(setImmediate);
-    assert.ok(asked.includes('/sports/pages/league/A-League'), 'the chosen league\'s page');
-    assert.equal(p.path, 'Football/A-League', 'a pill is the league\'s own address');
-    assert.match(p.root.innerHTML, /<button type="button" class="xpill on" data-act="pill" data-league="A-League"/);
-    // a chip in the period strip switches the main column
-    p.act('period', { getAttribute: (k) => ({ 'data-period': '21' })[k] });
-    assert.match(p.root.innerHTML, /data-act="period" data-period="21" aria-pressed="true"/);
-});

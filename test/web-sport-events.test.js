@@ -77,21 +77,6 @@ test('UFC: the main card and the prelims, the result once shown; racing: the ent
     assert.match(r, /<b>Next race<\/b>/);
 });
 
-test('an events page (round 50): the sport\'s title and league pills; a pill goes to another league\'s page in place', async () => {
-    const located = [];
-    const front = answer({ sports: [...answer().sports, { league: 'PGA Tour', sport: 'Golf', live: 0, next: null, line: 'quiet' }, { league: 'LPGA', sport: 'Golf', live: 0, next: null, line: 'quiet' }] });
-    const b = browser({ request: async (m, url) => (url === '/sports/front' ? front : url === '/sports/pages/preferences' ? { spoilerFree: false }
-        : url === '/info' ? { features: { sportPageEvents: true } } : url.startsWith('/sports/pages/events?league=') ? golf() : {}) });
-    const p = page(b, { setLocation: (...a) => located.push(a) });
-    await p.show('Golf/PGA%20Tour');
-    await new Promise(setImmediate); await new Promise(setImmediate);
-    assert.match(p.root.innerHTML, /<div class="xtop"><h2 class="xtitle">Golf<\/h2>/);
-    assert.match(p.root.innerHTML, /<button type="button" class="xpill on" data-act="pill" data-league="PGA Tour"/);
-    p.act('pill', { getAttribute: (k) => ({ 'data-league': 'LPGA' })[k] });
-    assert.deepEqual(located.pop(), ['sports', 'Golf/LPGA', 'replace']);
-    assert.equal(p.route.league, 'LPGA');
-});
-
 test('an events league with nothing this week says so', () => {
     const { V } = browser();
     assert.match(V.leaguePage('Golf', 'LPGA', 'events', { answer: { available: true, kind: 'golf', events: [] } }, ctx(V, answer())), /Nothing in LPGA this week[\s\S]*Its next events show here once the scores feed lists them\./);

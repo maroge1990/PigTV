@@ -141,15 +141,14 @@ test('staggered channels: an older row with no game, on the later channel during
 
 // #347 (Codex sign-off 2, medium): More options opened Change recording when the card already named a schedule, so a
 // second airing could not be picked from it.
-test('More options with the card already set to record: the airings to choose; a later airing chosen records it', async () => {
+test('Record another day, with the card already set to record: the airings to choose; a later airing chosen records it', async () => {
     const h = await harness();
     const later = h.nxt.start + 26 * H;
     h.nxt.channels.push({ sourceId: 2, stableId: 'k6', id: '506', name: 'Kayo 6', start: later, end: later + 2 * H });
     h.nxt.recording = { scheduleId: 4, status: 'scheduled' };
     h.p.closeWindow();
-    const el = h.b.document.createElement('button');
-    el.setAttribute('data-act', 'record-options'); el.setAttribute('data-id', 'nxt');
-    h.p.root.appendChild(el); el.click();
+    const press = (label) => h.p.gameMenu('nxt').find(r => r.label === label).run();
+    press('Record another day');
     await new Promise(setImmediate);
     assert.doesNotMatch(h.body(), /class="rset"/, 'not the Change recording window');
     const body = h.channels();
@@ -163,9 +162,7 @@ test('More options with the card already set to record: the airings to choose; a
     assert.deepEqual(h.calls.filter(c => c[0] === 'schedule').map(c => [c[1].channelItemId, c[1].programStart]), [['506', later]]);
     // Change recording still edits the named schedule
     h.p.closeWindow();
-    const ch = h.b.document.createElement('button');
-    ch.setAttribute('data-act', 'change-recording'); ch.setAttribute('data-id', 'nxt');
-    h.p.root.appendChild(ch); ch.click();
+    press('Change recording');
     await new Promise(setImmediate);
     assert.match(h.body(), /<p class="rset"><span class="rdot" aria-hidden="true"><\/span>Set to record<\/p>/, 'Change recording: the named schedule\'s own window');
 

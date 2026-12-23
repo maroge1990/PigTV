@@ -14,12 +14,12 @@ function browser(api = {}) {
     const document = createDocument();
     // The page's refresh timers must not keep the test process alive.
     const later = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; };
-    const context = vm.createContext({ console: { ...console, log() {}, warn() {}, error() {} }, document, setTimeout: later, clearTimeout, Date,
+    const context = vm.createContext({ console: { ...console, log() {}, warn() {}, error() {} }, document, setTimeout: later, clearTimeout, Date, URLSearchParams,
         localStorage: { getItem: () => 'tok' }, API: api });
     context.window = context;
     nameCalls(context);
     loadUi(context);
-    vm.runInContext(webSource('js/pages/SportView.js'), context);
+    for (const f of ['js/components/GameCard.js', 'js/components/PopUp.js', 'js/pages/SportView.js']) vm.runInContext(webSource(f), context);
     vm.runInContext(webSource('js/pages/SportsPage.js'), context);
     const V = context.window.SportView, page = context.window.SportsPage || vm.runInContext('SportsPage', context);
     const front = V.front, apply = page.prototype.apply;

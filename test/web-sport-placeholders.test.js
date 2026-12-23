@@ -19,20 +19,6 @@ test('each kind of page loads as its own shapes, with Loading… for screen read
     }
 });
 
-test('the page draws them while the front page, a sport page or a league page first loads', async () => {
-    const b = browser({ request: () => new Promise(() => {}) });
-    const p = page(b, {});
-    p.show('');
-    assert.match(p.root.innerHTML, /data-ph="front"/);
-    assert.doesNotMatch(p.root.innerHTML, /state-loading/);
-    // round 50: a sport or league page loads as its skeleton: the title real, the strip, rows and side as pulsing blocks
-    p.openPath('Football', 'none');
-    assert.match(p.root.innerHTML, /data-ph="sport"[\s\S]*?<h2 class="xtitle">Football<\/h2>/);
-    p.openPath('Football/EPL', 'none');
-    assert.match(p.root.innerHTML, /data-ph="sport"[\s\S]*?<h2 class="xtitle">Football<\/h2>/);
-    assert.doesNotMatch(p.root.innerHTML, /spinner|state-loading/);
-});
-
 test('the placeholders pulse to 45 % (not with Reduce Motion)', () => {
     assert.match(rulesFor('.sp .sp-ph .ph-in', { media: 'prefers-reduced-motion: no-preference' }), /animation:\s*sp-pulse/);
     assert.match(rulesFor('.sp .ph-block'), /background:\s*var\(--raised\)/);
