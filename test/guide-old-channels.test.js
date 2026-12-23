@@ -10,7 +10,7 @@ process.env.PIGTV_DB_BACKUPS = '0';
 process.chdir(sandbox);
 const load = p => require(path.join(sandbox, 'server', p));
 const db = load('db.mts'), sqlite = load('db/sqlite.mts');
-const { loadEpgFile, dropOldGuideChannels } = load('services/guideWrite.mts');
+const { loadEpgFile, oldGuideChannels, dropGuideChannels } = load('services/guideWrite.mts');
 const { fillMissingLogos, _reset } = load('services/epgLogoFallback.mts');
 after(() => { sqlite.getDb().close(); removeSandbox(sandbox); });
 
@@ -58,10 +58,23 @@ test('#597: guide channels the new guide no longer lists go, but for those a cha
 test('#597: one chosen for a channel while the old ones are going stays', async () => {
     const source = (await db.sources.getAll()).find(s => s.name === 'Main'), d = sqlite.getDb();
     d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name) VALUES ('g:late', ?, 'late', 'epg_channel', 'Late')`).run(source.id);
-    const going = dropOldGuideChannels(source.id, new Set(['a']));
+    const going = dropGuideChannels(oldGuideChannels(source.id, new Set(['a'])));
     d.prepare(`INSERT INTO epg_mappings (source_id, channel_key, tvg_id, updated_at) VALUES (?, 'pos_3', 'late', 1)`).run(source.id);
     await going;
     assert.ok(held(source.id).includes('late'));
+});
+
+test('#597: a guide channel without a name is saved under its id, and a failed save takes none away', async () => {
+    const source = (await db.sources.getAll()).find(s => s.name === 'Main'), d = sqlite.getDb();
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name) VALUES ('g:quiet', ?, 'quiet', 'epg_channel', 'Quiet')`).run(source.id);
+    const guide = channel => loadEpgFile(source.id, 'http://guide.invalid/x.xml', {}, gen(), async function* () {
+        yield { channels: [channel], programmes: [{ channelId: 'a', title: 'News', start: new Date(), stop: new Date(Date.now() + 36e5) }] };
+    });
+    await assert.rejects(guide({ id: 'broken', name: {} }));
+    assert.ok(held(source.id).includes('quiet'));
+    await guide({ id: 'nameless', name: null });
+    assert.equal(d.prepare(`SELECT name FROM playlist_items WHERE item_id = 'nameless'`).pluck().get(), 'nameless');
+    assert.ok(!held(source.id).includes('quiet'));
 });
 
 test('#597: a guide that lists no channels takes none away', async () => {
