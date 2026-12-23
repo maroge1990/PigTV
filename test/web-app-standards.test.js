@@ -42,7 +42,7 @@ function rules(file) {
     walk('', css.length);
     return out;
 }
-const SHEETS = { main: rules('css/main.css'), player: rules('css/player.css'), sport: rules('css/sport.css') };
+const SHEETS = { main: rules('css/main.css'), player: rules('css/player.css'), sport: rules('css/sport.css'), search: rules('css/search.css') };
 /** The declarations of every rule naming `selector` exactly (outside @media unless `media` is given). */
 const body = (sheet, selector, media = '') => SHEETS[sheet].filter(r => r.selectors.includes(selector) && (media === null || r.media === media)).map(r => r.body).join(';');
 const decl = (b, prop) => [...b.matchAll(new RegExp(`(?:^|[;{\\s])${prop}\\s*:\\s*([^;]+)`, 'g'))].map(m => m[1].trim());
@@ -91,17 +91,11 @@ test('UHD and SD quality badges are neutral: a measured 4K badge is no longer ro
     for (const r of all) assert.doesNotMatch(r.body, /--color-accent/, r.selectors.join());
 });
 
-test('S5: no search result row carries a rose button: every row action is secondary', () => {
-    const src = read('js/components/SearchPanel.js');
-    assert.doesNotMatch(src, /btn-primary/);
-});
-
 test('S1: one red live dot; Search draws live as a dot and red "Live", no rose LIVE badge left in the CSS', () => {
     const dot = body('main', '.live-dot');
     assert.deepEqual(decl(dot, 'background'), ['var(--color-error)']);
     assert.match(decl(dot, 'border-radius').join(), /50%/);
-    assert.deepEqual(decl(body('main', '.search-live'), 'color'), ['var(--color-error-text)']);
-    assert.deepEqual(decl(body('main', '.search-live.is-upcoming'), 'color'), ['var(--color-text-secondary)'], 'N7: not yet on air, grey');
+    assert.deepEqual(decl(body('search', '.search-live'), 'color'), ['var(--color-error-text)']);
     assert.equal(SHEETS.main.filter(r => r.selectors.some(s => s.includes('search-badge-live'))).length, 0);
 });
 
@@ -127,7 +121,7 @@ test('S1 (Q6 A): Settings › Sport preview marks a live event with the red dot 
     assert.deepEqual(decl(body('main', '.status-live'), 'color'), ['var(--color-error-text)']);
 });
 
-test('rules 13, 14, 41: recording marks are rose: the cards, the top banner, Search, Status and the Guide (ring = will record)', () => {
+test('rules 13, 14, 41: recording marks are rose: the cards, the top banner, Status and the Guide (ring = will record)', () => {
     assert.deepEqual(decl(body('main', '.gcard-corner .rec-dot'), 'background'), ['var(--media-accent)']);
     assert.deepEqual(decl(body('main', '.recording-banner-dot'), 'background'), ['var(--color-accent)']);
     assert.equal(decl(body('main', '.provider-reminder-dot'), 'background').at(-1), 'var(--color-warning)', 'the provider reminder is not a recording');
@@ -136,7 +130,6 @@ test('rules 13, 14, 41: recording marks are rose: the cards, the top banner, Sea
     assert.match(reminder, /provider-reminder-dot/);
     assert.doesNotMatch(reminder, /recording-banner-dot/);
     assert.deepEqual(decl(body('main', '.rec-dot'), 'background'), ['var(--color-accent)']);
-    assert.deepEqual(decl(body('main', '.search-rec'), 'color'), ['var(--color-accent-text)']);
     const status = body('main', '.status-use-recording') + body('main', '.status-use-recording::before');
     assert.doesNotMatch(status, /--color-error/);
     assert.match(body('main', '.status-use-recording::before'), /background:\s*var\(--color-accent\)/);

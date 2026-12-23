@@ -13,14 +13,13 @@ class App {
         this.channelList = new ChannelList();
         this.sourceManager = new SourceManager();
         this.epgGuide = new EpgGuide();
-        // #57 (D-66): Search, from the magnifier in the top bar of every page.
-        this.search = new SearchPanel(this);
 
         // Initialize page controllers
         this.pages.live = new LivePage(this);
         this.pages.guide = new GuidePage(this);
         this.pages.sports = new SportsPage(this);
         this.pages.recordings = new RecordingsPage(this);
+        this.pages.search = new SearchPage(this); // #57 (D-66): from the magnifier in the top bar of every page
         this.status = new StatusPage(this); // a page of Settings
         this.pages.settings = App.panelsNotLoaded().length ? App.settingsNotLoaded() : new SettingsPage(this);
 
@@ -45,13 +44,13 @@ class App {
 
         // #57 (D-66): the magnifier opens Search on any page; so does "/" when nothing is being typed into.
         const searchBtn = document.getElementById('nav-search');
-        if (searchBtn) searchBtn.addEventListener('click', () => this.search.open(searchBtn));
+        if (searchBtn) searchBtn.addEventListener('click', () => this.pages.search.open());
         document.addEventListener('keydown', (e) => {
-            if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+            if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || this.currentPage === 'live') return;
             const t = e.target;
             if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || (t.closest && t.closest('dialog')))) return;
             e.preventDefault();
-            this.search.open(searchBtn);
+            this.pages.search.open();
         });
 
         // Search clear buttons (global handler for all)
@@ -121,7 +120,7 @@ class App {
 
     /** "Settings · Recording · PigTV": what the browser tab, history and bookmarks call this place. */
     titleFor(pageName, sub) {
-        const names = { live: 'Player', guide: 'TV Guide', sports: 'Sport', recordings: 'Recordings', settings: 'Settings' };
+        const names = { live: 'Player', guide: 'TV Guide', sports: 'Sport', recordings: 'Recordings', search: 'Search', settings: 'Settings' };
         const inner = (this.pages[pageName] && this.pages[pageName].titleParts && this.pages[pageName].titleParts(sub)) || [];
         return [names[pageName] || 'PigTV', ...inner, 'PigTV'].join(' \u00b7 ');
     }
@@ -348,6 +347,9 @@ class App {
             if (link.dataset.page === pageName) link.setAttribute('aria-current', 'page');
             else link.removeAttribute('aria-current');
         });
+        const magnifier = document.getElementById('nav-search');
+        if (pageName === 'search') magnifier?.setAttribute('aria-current', 'page');
+        else magnifier?.removeAttribute('aria-current');
 
         // Update pages
         document.querySelectorAll('.page').forEach(page => {
@@ -452,7 +454,6 @@ App.FILES = {
     'components/guide/ChannelDay.js': () => EpgGuide.prototype.showChannelDay,
     'components/guide/Recording.js': () => EpgGuide.prototype.syncRecordingMarks,
     'components/guide/ProgrammeMenu.js': () => EpgGuide.prototype.showProgramDetails,
-    'components/SearchPanel.js': () => SearchPanel,
     'pages/LivePage.js': () => LivePage,
     'pages/Guide.js': () => GuidePage,
     'pages/SportView.js': () => SportView,
@@ -472,6 +473,7 @@ App.FILES = {
     'pages/recordings/Undo.js': () => RecordingsPage.prototype.defer,
     'pages/recordings/Player.js': () => RecordingsPage.prototype.startPlayback,
     'pages/recordings/Controls.js': () => RecordingControls,
+    'pages/SearchPage.js': () => SearchPage,
     'pages/ProvidersSettings.js': () => ProvidersSettings,
     'pages/BackupLinksSettings.js': () => BackupLinksSettings,
     'pages/SportSettings.js': () => SportFollowSettings,
