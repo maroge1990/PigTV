@@ -703,6 +703,23 @@ test('#582: a channel once missing hours ago is not counted as gone all the whil
     } finally { Date.now = real; relist?.(); await done(); }
 });
 
+test('#582: how long a channel has been gone is not carried to the channel a booking is moved to', async () => {
+    const { book, done } = await oneConnection();
+    const relist = unlist(), real = Date.now;
+    try {
+        const first = book(1, 3 * 3600000, 4 * 3600000), other = book(2, -500, 3 * 3600000 + 1800000);
+        for (let t = 0; t <= 6 * 60000; t += 50000) { Date.now = () => real() + t; await waited(1); }
+        assert.equal(scheduled.getById(other.id).status, 'recording', 'gone for minutes');
+        await engine.cancelScheduled(other.id);
+        scheduled.setStatus(other.id, 'cancelled');
+        assert.ok(!engine.moveScheduled(first.id, { sourceId: A.id, channelItemId: 'pos_3', stableId: 's103', programStart: first.program_start, programEnd: first.program_end, channelName: 'Fox Footy' }).error);
+        d().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_3'").run(); // and the new channel is missing at the next look
+        const third = book(2, -500, 3 * 3600000 + 1800000);
+        await waited(1);
+        assert.equal(scheduled.getById(third.id).status, 'waiting');
+    } finally { Date.now = real; relist(); await done(); }
+});
+
 test('#582: a fault in the look at one booking costs the others nothing', async () => {
     const promotion = load('services/providerPromotion.mts'), realWaits = promotion.bookingWaits;
     const { book, done } = await oneConnection();
