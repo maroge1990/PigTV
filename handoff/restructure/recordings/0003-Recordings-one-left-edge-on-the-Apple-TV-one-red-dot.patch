@@ -1,4 +1,4 @@
-From b23a5431551a860061176a9c0a68572575009fd3 Mon Sep 17 00:00:00 2001
+From 5c4a33adebd8c21a1dc7b7936737fd4bac4faebc Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 18:32:14 +0000
 Subject: [PATCH 3/8] Recordings: one left edge on the Apple TV, one red dot,
@@ -20,7 +20,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
  .../Sources/RecordingsUI/ScheduledPage.swift  |  8 +--
  .../RecordingsUI/ScheduledSection.swift       |  8 +--
  PigKit/Sources/SportCore/RecordedRules.swift  |  6 +--
- PigTVTests/RecordPageJourneyRulesTests.swift  | 12 ++---
+ PigTVTests/RecordPageJourneyRulesTests.swift  | 15 +++---
  PigTVTests/RecordSheetTests.swift             |  7 +++
  PigTVTests/RecordedDeleteTests.swift          |  2 +-
  PigTVTests/RecordedRulesTests.swift           |  8 +--
@@ -29,7 +29,7 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
  PigTVTests/RecordingsHomeTests.swift          |  2 +-
  PigTVTests/RecordingsLookTests.swift          | 36 +++++++++++++
  PigTVTests/WatchedMenuLookTests.swift         | 11 ++++
- 22 files changed, 182 insertions(+), 75 deletions(-)
+ 22 files changed, 184 insertions(+), 76 deletions(-)
  create mode 100644 PigTVTests/RecordingsLookTests.swift
  create mode 100644 PigTVTests/WatchedMenuLookTests.swift
 
@@ -624,10 +624,20 @@ index 2680575..a6ff166 100644
              case .selectSeveral: "Select several"
              }
 diff --git a/PigTVTests/RecordPageJourneyRulesTests.swift b/PigTVTests/RecordPageJourneyRulesTests.swift
-index fbf553b..ce1107e 100644
+index fbf553b..8473759 100644
 --- a/PigTVTests/RecordPageJourneyRulesTests.swift
 +++ b/PigTVTests/RecordPageJourneyRulesTests.swift
-@@ -125,18 +125,17 @@ final class RecordPageJourneyRulesTests: XCTestCase {
+@@ -47,7 +47,8 @@ final class RecordPageJourneyRulesTests: XCTestCase {
+             .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) })
+         self.screen = screen
+         app.presenter.present(.record(request))
+-        try await screen.find("record.schedule", "no record page")
++        // Something already set to record has no main button until something changes.
++        try await screen.find(kind == .scheduled ? "record.cancelRecording" : "record.schedule", "no record page")
+         return (screen, browse)
+     }
+ 
+@@ -125,18 +126,17 @@ final class RecordPageJourneyRulesTests: XCTestCase {
          XCTAssertFalse(screen.exists("record.schedule"), "the page replaces the main one")
      }
  
@@ -651,7 +661,7 @@ index fbf553b..ce1107e 100644
          try await screen.find("undo.toast", "no Undo")
      }
  
-@@ -175,6 +174,7 @@ final class RecordPageJourneyRulesTests: XCTestCase {
+@@ -175,6 +175,7 @@ final class RecordPageJourneyRulesTests: XCTestCase {
              screen.element("record.cancelRecording")?.isEnabled == false
          }
          XCTAssertNotEqual(screen.element("record.row.extra")?.isButton, true, "no change to a schedule that is gone")

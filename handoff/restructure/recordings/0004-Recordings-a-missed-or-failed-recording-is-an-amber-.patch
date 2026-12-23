@@ -1,4 +1,4 @@
-From 51187b4d62e0452fee00057dceafdb1493dd42d4 Mon Sep 17 00:00:00 2001
+From aa30269f0cb267f9cde43fcaaff8dfd92ae34cf6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 18:32:14 +0000
 Subject: [PATCH 4/8] Recordings: a missed or failed recording is an amber card
@@ -9,7 +9,7 @@ Mark's option C. Refs maroge1990/PigTV#416
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
 ---
- .../RecordingsCore/RecordingsData.swift       |  62 +++++-
+ .../RecordingsCore/RecordingsData.swift       |  64 +++++-
  .../Sources/RecordingsUI/AttentionCards.swift | 138 ++++++++++++
  .../Sources/RecordingsUI/RecordedPage.swift   | 198 ++++++++++++------
  .../Sources/RecordingsUI/RecordingsView.swift |   9 +-
@@ -17,12 +17,13 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
  .../RecordingsUI/ScheduledSection.swift       |  62 +++---
  PigKit/Sources/SportCore/RecordedRules.swift  |  13 ++
  PigTVTests/RecordedDeleteTests.swift          |  85 ++++++++
+ PigTVTests/RecordingsJourneyRulesTests.swift  |  11 +-
  PigTVTests/RecordingsLookTests.swift          |  30 +++
- 9 files changed, 499 insertions(+), 100 deletions(-)
+ 10 files changed, 507 insertions(+), 105 deletions(-)
  create mode 100644 PigKit/Sources/RecordingsUI/AttentionCards.swift
 
 diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
-index 3da0608..a484e8c 100644
+index 3da0608..38530a8 100644
 --- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
 +++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
 @@ -722,11 +722,15 @@ final package class RecordingsData {
@@ -158,6 +159,16 @@ index 3da0608..a484e8c 100644
      package func removeRuleWithUndo(_ rule: RecordingRule, presenter: AppPresenter) {
          removeWithUndo(.rule, id: rule.id, message: "Rule removed: \(rule.summary)", presenter: presenter)
      }
+@@ -1707,7 +1753,9 @@ final package class RecordingsData {
+             recordingStore.rules = []
+         case "no-recordings":
+             // #311: nothing recorded, but the fixture's schedules stay (the Coming up strip has something to show)
++            // but for a missed or failed one, which has a card of its own (#416)
+             recordings = []
++            schedules.removeAll { ["missed", "failed"].contains($0.status) }
+         case "failed":
+             recordings = []
+             schedules = []
 diff --git a/PigKit/Sources/RecordingsUI/AttentionCards.swift b/PigKit/Sources/RecordingsUI/AttentionCards.swift
 new file mode 100644
 index 0000000..4feaec2
@@ -864,6 +875,42 @@ index 9df8859..0a6a6e3 100644
      func testOneRecordingGoesTheSingleDeletesWay() throws {
          let log = Locked<[String]>([])
          let http = try server(log)
+diff --git a/PigTVTests/RecordingsJourneyRulesTests.swift b/PigTVTests/RecordingsJourneyRulesTests.swift
+index 23c59ee..b115a52 100644
+--- a/PigTVTests/RecordingsJourneyRulesTests.swift
++++ b/PigTVTests/RecordingsJourneyRulesTests.swift
+@@ -148,9 +148,9 @@ final class RecordingsJourneyRulesTests: XCTestCase {
+         let now = Date().timeIntervalSince1970 * 1000, hour = 3_600_000.0, key = "uitest:f1:1"
+         let (screen, _) = try await open(Fixture(rows: [
+             ["id": 960, "title": "F1: Test Grand Prix · Qualifying", "channel_name": "Sky Sports F1", "status": "completed",
+-             "started_at": now - 50 * hour, "duration_sec": 5400, "gameId": key],
++             "started_at": now - 3 * hour, "duration_sec": 5400, "gameId": key],
+             ["id": 961, "title": "F1: Test Grand Prix · Race", "channel_name": "Sky Sports F1", "status": "completed",
+-             "started_at": now - 48 * hour, "duration_sec": 7200, "gameId": key]]))
++             "started_at": now - 1 * hour, "duration_sec": 7200, "gameId": key]]))
+         let group = try await screen.find("recorded.card.l:e:g:\(key)", "the two parts are not one card")
+         XCTAssertTrue(group.label.contains("2 parts"), group.label)
+         XCTAssertFalse(screen.exists("recorded.card.l:r:960") || screen.exists("recorded.card.l:r:961"), "a part has a card of its own")
+@@ -175,15 +175,16 @@ final class RecordingsJourneyRulesTests: XCTestCase {
+         try await screen.find("recorded.filter.row.watch", "back to the rows")
+         XCTAssertTrue(label(screen, "recorded.filter.row.watch").hasSuffix("Unwatched"), label(screen, "recorded.filter.row.watch"))
+         XCTAssertTrue(browse.recordingsNavigation.recordedFilter.isActive)
+-        try await gone(screen, "recorded.card.l:r:28", "a watched card stays while filtered")
+-        XCTAssertFalse(screen.exists("recorded.card.l:r:30"), "a partly watched card stays")
++        try await gone(screen, "recorded.card.l:r:30", "a partly watched card stays while filtered")
++        XCTAssertFalse(screen.exists("recorded.card.l:r:28"), "a watched card stays")
++        XCTAssertFalse(screen.identifiers(startingWith: "recorded.card.l:").contains { $0.hasPrefix("recorded.card.l:a:") }, "a failed one stays")
+         XCTAssertTrue(screen.exists("recorded.card.l:r:24"), "an unwatched card goes")
+         XCTAssertFalse(screen.exists("recorded.continue"), "Continue watching while filtered")
+         XCTAssertEqual(label(screen, "recorded.filter"), "Unwatched · Filter")
+         XCTAssertTrue(label(screen, "recorded.counts").contains("match"), label(screen, "recorded.counts"))
+ 
+         try await press(screen, "recorded.filter.reset")
+-        try await screen.find("recorded.card.l:r:28", "the watched card is back")
++        try await screen.find("recorded.card.l:r:30", "the partly watched card is back")
+         XCTAssertEqual(label(screen, "recorded.filter"), "All · Filter")
+         XCTAssertTrue(label(screen, "recorded.counts").contains("titles"), label(screen, "recorded.counts"))
+     }
 diff --git a/PigTVTests/RecordingsLookTests.swift b/PigTVTests/RecordingsLookTests.swift
 index 5f89a08..f16a97b 100644
 --- a/PigTVTests/RecordingsLookTests.swift

@@ -1,4 +1,4 @@
-From 3421f110512b3b3050fb7276b5f7ddd9a2412dab Mon Sep 17 00:00:00 2001
+From b477d4fa5694820a63e8d7e1a5603e4f6b74e382 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 18:32:14 +0000
 Subject: [PATCH 5/8] Recordings: "Record this one instead" asks in the page's

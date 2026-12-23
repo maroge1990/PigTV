@@ -1,4 +1,4 @@
-From 9c015e8b94c08a1dd54bedf340205c36fe645a7f Mon Sep 17 00:00:00 2001
+From 33dcbfbe86ea6629798658e8726e0a605d6c1a85 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 08:55:48 +0000
 Subject: [PATCH 2/8] shared: a logged delete can be for a failed or missed

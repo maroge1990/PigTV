@@ -20,7 +20,7 @@ Base: 1.26.0's code (main ea1d260f + queued 0001-0018 + look-fixes/sport-125). A
 - Scheduled with a clash: "Record this one instead" opens the app's pop-up.
 
 ## What ran
-GitHub run 51428284203 (compile/look-recordings-2, this exact mix): RUNNING. No screen tests or pictures: those are the MacBook's.
+GitHub run 51428284203: compiles for tvOS and iOS; iPad 2,241 unit tests passed (33 skipped); Apple TV 2,288 passed, 7 failed. The 7 expected the old page (four waited for the main button that is gone until something changes; three expected no amber card). Since then: those tests corrected, and the test data's "no-recordings" state no longer holds a failed booking (0003, 0004). Re-run of those two classes on the Apple TV with the final files (run 51445905679): all 23 tests passed. No screen tests or pictures: those are the MacBook's.
 
 ## Reviews
 - 0002-0005: Codex, one full round; findings fixed; its remaining high was settled by an independent Opus reviewer.

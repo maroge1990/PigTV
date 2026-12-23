@@ -1,4 +1,4 @@
-From ab538c2043c6a039554c3265ab2c83e28be97047 Mon Sep 17 00:00:00 2001
+From 49e6467c562c9a973a1352342ff85002277da4b6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 18:43:56 +0000
 Subject: [PATCH 6/8] refactor: a delete can say whether it was asked about

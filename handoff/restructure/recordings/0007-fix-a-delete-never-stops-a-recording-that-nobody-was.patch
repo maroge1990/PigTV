@@ -1,4 +1,4 @@
-From 776c9c922553677280c5b5e697116cf50fb6515d Mon Sep 17 00:00:00 2001
+From f67030842f1a4463bdad68b463cc53ae1ecb62d2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 18:43:56 +0000
 Subject: [PATCH 7/8] fix: a delete never stops a recording that nobody was
@@ -37,7 +37,7 @@ index 742956a..a99d338 100644
      package static var keptForReplay: (@MainActor () -> Void)? { get { RecordingsData.keptForReplay } set { RecordingsData.keptForReplay = newValue } }
      package func cancelWithUndo(_ item: ScheduledRecording, presenter: AppPresenter) { recordingsData.cancelWithUndo(item, presenter: presenter) }
 diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
-index a484e8c..881e815 100644
+index 38530a8..b4d2219 100644
 --- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
 +++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
 @@ -723,9 +723,10 @@ final package class RecordingsData {

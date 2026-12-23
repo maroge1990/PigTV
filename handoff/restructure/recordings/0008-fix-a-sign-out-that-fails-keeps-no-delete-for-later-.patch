@@ -1,4 +1,4 @@
-From 2858a764fea3699658ee8e527e1814ac8b98ea67 Mon Sep 17 00:00:00 2001
+From 450e1e0784836152c4d006bdfa8e0ee48cab83a1 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 18:52:24 +0000
 Subject: [PATCH 8/8] fix: a sign-out that fails keeps no delete for later
@@ -47,7 +47,7 @@ index a99d338..02a58f0 100644
      package func cancelWithUndo(_ item: ScheduledRecording, presenter: AppPresenter) { recordingsData.cancelWithUndo(item, presenter: presenter) }
      @discardableResult package func cancelWithUndo(_ item: ScheduledRecording, message: String, presenter: AppPresenter) -> Bool { recordingsData.cancelWithUndo(item, message: message, presenter: presenter) }
 diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
-index 881e815..88e5b4d 100644
+index b4d2219..6dfa5e3 100644
 --- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
 +++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
 @@ -1326,7 +1326,8 @@ final package class RecordingsData {
