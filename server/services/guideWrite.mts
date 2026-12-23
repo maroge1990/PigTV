@@ -165,13 +165,8 @@ export async function dropOldGuideChannels(sourceId: number, listed: Set<string>
     const old = db.prepare<[number], { id: string; item_id: string; name: string | null }>(`SELECT id, item_id, name FROM playlist_items WHERE source_id = ? AND type = 'epg_channel'`)
         .all(sourceId).filter(r => !listed.has(r.item_id));
     if (!old.length) return 0;
-    const ids = new Set<string>(), names = new Set<string>();
-    for (const r of db.prepare<[], { tvg_id: string | null; name: string | null; data: string | null }>(`SELECT tvg_id, name, data FROM playlist_items WHERE type = 'live'`).iterate()) {
-        const id = epgMapping.playlistTvgId(r);
-        if (id) ids.add(id);
-        names.add(normaliseName(r.name));
-    }
-    for (const r of db.prepare<[], { tvg_id: string }>('SELECT tvg_id FROM epg_mappings UNION SELECT tvg_id FROM epg_inherited').all()) ids.add(r.tvg_id);
+    const ids = epgMapping.guideIdsInUse();
+    const names = new Set(db.prepare<[], { name: string | null }>(`SELECT name FROM playlist_items WHERE type = 'live'`).all().map(r => normaliseName(r.name)));
     const airs = db.prepare('SELECT 1 FROM epg_programs WHERE channel_id = ? LIMIT 1');
     const unused = old.filter(r => !ids.has(r.item_id) && !names.has(normaliseName(r.name)) && !airs.get(r.item_id));
     const drop = db.prepare('DELETE FROM playlist_items WHERE id = ?');
