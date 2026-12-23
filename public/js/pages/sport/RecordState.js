@@ -12,6 +12,7 @@ Object.assign(SportsPage.prototype, {
         if (!ev || SportView.terminal(g)) return;
         if (SportsPage.cancellingFor(g, ev)) { UI.toast(SportsPage.CANCELLING); return; } // #353 (D-72)
         await this.settleCancels(g);
+        await this.keepBooking(g, ev.channel, ev);
         // #353 (D-72): a cancel of this airing begun since the card was read waits too (the list read at the press, as
         // More options does); a list that cannot be read records nothing
         let listed;
@@ -29,6 +30,11 @@ Object.assign(SportsPage.prototype, {
             if (err && err.status === 409 && err.code === 'cancelling') { UI.toast(SportsPage.CANCELLING); this.refresh(); return; }
             UI.toast(UI.errorText(err, 'The recording could not be scheduled.'), { kind: 'error' });
         }
+    },
+
+    /** A cancel of this airing still waiting for its Undo on another page is undone: recording it again says as much. */
+    keepBooking(g, c, { start, end }) {
+        return UI.keepBooking({ sourceId: c.sourceId, channelItemId: c.id, stableId: c.stableId, programStart: start, programEnd: end, gameId: SportsPage.gameIdOf(g) });
     },
 
     /** The followed team "Record every <team> game" is for: the follow the game is for, else its followed side. */

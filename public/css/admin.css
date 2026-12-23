@@ -5,48 +5,6 @@
 
 /* Favorites Button */
 /* Favorites Button Base */
-.favorite-btn {
-  background: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-lg);
-  opacity: 0;
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: opacity var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
-  z-index: 5;
-  padding: 0;
-}
-
-/* Channel List Favorites */
-.channel-item .favorite-btn {
-  position: relative;
-  width: 24px;
-  height: 24px;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-lg);
-  opacity: 0;
-  /* Hide by default in list until hover or active */
-  margin-left: var(--space-xs);
-}
-
-.channel-item:hover .favorite-btn,
-.channel-item .favorite-btn.active {
-  opacity: 1;
-}
-
-.favorite-btn:hover {
-  transform: scale(1.1);
-}
-
-.favorite-btn.active {
-  /* Review F8: a favourite is the accent role, as on the Apple client; red (danger) is for errors.
-     The text accent: readable on the light theme's surfaces as well as the dark. */
-  color: var(--color-accent-text);
-}
 
 /* Filter Button Active State */
 .btn-ghost.active {
@@ -57,14 +15,6 @@
 /* =====================================================
    Controls and icons
    ===================================================== */
-/* Unified Control Sizing */
-.guide-controls .source-select {
-  min-width: 150px;
-}
-
-.guide-controls .search-wrapper {
-  width: 220px;
-}
 
 /* Icons */
 .icon {

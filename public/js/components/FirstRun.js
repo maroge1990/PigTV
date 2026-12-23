@@ -1,9 +1,8 @@
 /**
- * #63: first run. Live TV shows this checklist where the empty channel list was, for an admin, until the first
- * provider's first sync has worked: add a provider, test it, the first sync, guide matching, pairing an Apple TV. Each
- * step ticks off from what the server already says (no setup state of its own, apart from a passed connection test,
- * which this browser remembers). Once channels are listed, ChannelList draws them instead and this is gone; the steps
- * still open after the first sync (guide matching, pairing) stay as a slim banner above the list until both are done
+ * #63: first run. The top of Settings › Status shows an admin this checklist until the first provider's first sync has
+ * worked: add a provider, test it, the first sync, guide matching, pairing an Apple TV. Each step ticks off from what the
+ * server already says (no setup state of its own, apart from a passed connection test, which this browser remembers).
+ * The steps still open after the first sync (guide matching, pairing) stay as a slim banner there until both are done
  * or the admin closes it (Mark, 15 Nov 2026). The closing is kept per account in this browser's localStorage: the
  * server has no per-account preference store that fits (/api/settings is global, the sport preferences are sport's).
  *
@@ -13,7 +12,7 @@
  */
 
 class FirstRun {
-    /** `onSynced` runs when the first sync finishes while the checklist is on screen (ChannelList reloads its list). */
+    /** `onSynced` runs when the first sync finishes while the checklist is on screen (the channel list is read again). */
     constructor({ onSynced } = {}) {
         this.onSynced = onSynced || (() => {});
         this.gen = 0;
@@ -83,7 +82,7 @@ class FirstRun {
     }
 
     /**
-     * After the first sync: the steps still open of guide matching and pairing, for the banner above the channel list
+     * After the first sync: the steps still open of guide matching and pairing, for the banner
      * ([] when there is nothing to show: not synced yet, both done, or the banner was closed).
      */
     static bannerSteps(facts, { closed = false } = {}) {
@@ -100,32 +99,13 @@ class FirstRun {
         </div>`;
     }
 
-    /**
-     * Put the banner at the top of `container` (ChannelList, after drawing its channels), when it is due. Reads at most
-     * once a minute however often the list redraws (a search redraws on every key).
-     */
-    async banner(container, { now = Date.now() } = {}) {
-        if (!FirstRun.isAdmin() || FirstRun.bannerClosed()) return;
-        const mine = (this.bannerGen = (this.bannerGen || 0) + 1);
-        if (!this.bannerFacts || now - this.bannerReadAt > 60000) {
-            try {
-                this.bannerFacts = await FirstRun.read();
-                this.bannerReadAt = now;
-            } catch (err) {
-                console.error('First run: the setup steps could not be read:', err);
-                return;
-            }
-        }
-        if (mine !== this.bannerGen) return; // the list was drawn again meanwhile; that draw puts its own
-        const steps = FirstRun.bannerSteps(this.bannerFacts, { closed: FirstRun.bannerClosed() });
-        if (!steps.length) return;
-        container.querySelector?.('.first-run-banner')?.remove?.();
-        const el = document.createElement('div');
-        el.innerHTML = FirstRun.bannerHtml(steps);
-        const box = el.firstElementChild || el;
-        box.querySelectorAll?.('[data-first-run]').forEach(b => b.addEventListener('click', () => this.act(b.dataset.firstRun, container, b)));
-        box.querySelector?.('[data-first-run-close]')?.addEventListener('click', () => { FirstRun.closeBanner(); box.remove?.(); });
-        container.insertBefore(box, container.firstChild);
+    /** The slim banner, or nothing when no step is due. */
+    drawBanner(container) {
+        const steps = FirstRun.bannerSteps(this.facts, { closed: FirstRun.bannerClosed() });
+        container.hidden = !steps.length;
+        container.innerHTML = steps.length ? FirstRun.bannerHtml(steps) : '';
+        container.querySelectorAll?.('[data-first-run]').forEach(b => b.addEventListener('click', () => this.act(b.dataset.firstRun, container, b)));
+        container.querySelector?.('[data-first-run-close]')?.addEventListener('click', () => { FirstRun.closeBanner(); this.drawBanner(container); });
     }
 
     /** The five steps, in order: { key, title, detail, done, action: { label, run } | null, busy }. */
@@ -191,12 +171,12 @@ class FirstRun {
         }).join('');
         return `<section class="first-run" aria-labelledby="first-run-title">
             <h2 class="first-run-title" id="first-run-title">Set up PigTV</h2>
-            <p class="first-run-lead">A few steps, and your channels show here.</p>
+            <p class="first-run-lead">A few steps, and your channels are in the TV Guide.</p>
             <ol class="first-run-steps">${items}</ol>
         </section>`;
     }
 
-    /** Stop drawing into the list (it has channels now, or is drawing something else). */
+    /** Status is no longer the page shown: nothing is read or drawn. */
     stop() {
         this.gen++;
         if (this.timer) clearTimeout(this.timer);
@@ -204,32 +184,28 @@ class FirstRun {
     }
 
     /**
-     * Draw into `container`: the checklist when it is due, else the empty state `fallback` ChannelList would have shown.
-     * Re-reads while it is on screen: as ProviderFormat paces a running sync, and every 15 s otherwise, so a step done
-     * in Settings ticks off here.
+     * Draw into `container` (hidden when nothing is due): the checklist, else the banner. The checklist re-reads while it
+     * is on screen: as ProviderFormat paces a running sync, and every 15 s otherwise, so a step done elsewhere ticks off.
      */
-    async show(container, fallback) {
+    async show(container) {
         this.stop();
         const mine = this.gen;
         this.container = container;
-        this.fallback = fallback;
-        if (!container.querySelector?.('.first-run')) UI.setState(container, 'loading');
         let facts;
         try {
             facts = await FirstRun.read();
         } catch (err) {
-            console.error('First run: the providers could not be read:', err);
-            if (mine === this.gen) UI.setState(container, 'empty', fallback);
+            console.error('First run: the setup steps could not be read:', err);
             return;
         }
         if (mine !== this.gen) return;
+        const before = this.facts;
+        this.facts = facts;
         if (!FirstRun.shouldShow(facts)) {
-            if (this.facts && FirstRun.shouldShow(this.facts)) { this.facts = facts; this.onSynced(); return; }
-            this.facts = facts;
-            UI.setState(container, 'empty', fallback);
+            if (before && FirstRun.shouldShow(before)) this.onSynced();
+            this.drawBanner(container);
             return;
         }
-        this.facts = facts;
         this.draw(container);
         const syncing = Boolean(facts.row && facts.row.status === 'syncing') || (facts.primary && !facts.row);
         this.polls = syncing ? this.polls + 1 : 0;
@@ -237,17 +213,18 @@ class FirstRun {
         this.timer = setTimeout(() => this.again(mine), wait);
     }
 
-    /** The next read, unless the list moved on; while the tab is in the background it waits instead of reading. */
+    /** The next read, unless the page moved on; while the tab is in the background it waits instead of reading. */
     again(mine) {
         if (mine !== this.gen) return;
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
             this.timer = setTimeout(() => this.again(mine), 15000);
             return;
         }
-        this.show(this.container, this.fallback);
+        this.show(this.container);
     }
 
     draw(container) {
+        container.hidden = false;
         container.innerHTML = FirstRun.html(FirstRun.steps(this.facts, { testing: this.testing, testResult: this.testResult }));
         container.querySelectorAll?.('[data-first-run]').forEach(button => {
             button.addEventListener('click', () => this.act(button.dataset.firstRun, container, button));
@@ -274,7 +251,7 @@ class FirstRun {
                 UI.toast(UI.errorText(err, 'The sync could not be started.'), { kind: 'error' });
             }
             this.polls = 0;
-            return this.show(container, this.fallback);
+            return this.show(container);
         }
     }
 

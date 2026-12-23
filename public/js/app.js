@@ -4,7 +4,7 @@
 
 class App {
     constructor() {
-        this.currentPage = 'live';
+        this.currentPage = null;
         this.pages = {};
         this.currentUser = null;
 
@@ -35,54 +35,6 @@ class App {
             this.showProviderReminders();
         }
 
-        // Channel drawer toggle (mobile)
-        const channelToggleBtn = document.getElementById('channel-toggle-btn');
-        const channelSidebar = document.getElementById('channel-sidebar');
-        const channelOverlay = document.getElementById('channel-sidebar-overlay');
-
-        if (channelToggleBtn && channelSidebar && channelOverlay) {
-            const toggleChannelDrawer = () => {
-                channelSidebar.classList.toggle('active');
-                channelOverlay.classList.toggle('active');
-            };
-
-            channelToggleBtn.addEventListener('click', toggleChannelDrawer);
-            channelOverlay.addEventListener('click', toggleChannelDrawer);
-
-            // Close drawer when a channel is selected
-            channelSidebar.addEventListener('click', (e) => {
-                // #276 (C2): shut in the tap itself. The channel's own handler is on the item, below this one, so it
-                // has already run by the time the click reaches the sidebar; nothing waits on a timer.
-                if (e.target.closest('.channel-item')) {
-                    channelSidebar.classList.remove('active');
-                    channelOverlay.classList.remove('active');
-                }
-            });
-        }
-
-        // Desktop sidebar collapse toggle
-        const sidebarCollapseBtn = document.getElementById('sidebar-collapse-btn');
-        const sidebarExpandBtn = document.getElementById('sidebar-expand-btn');
-        const homeLayout = document.querySelector('.home-layout');
-
-        const toggleSidebarCollapse = () => {
-            channelSidebar?.classList.toggle('collapsed');
-            homeLayout?.classList.toggle('sidebar-collapsed');
-
-            // Persist preference
-            const isCollapsed = channelSidebar?.classList.contains('collapsed');
-            localStorage.setItem('sidebarCollapsed', isCollapsed ? 'true' : 'false');
-        };
-
-        sidebarCollapseBtn?.addEventListener('click', toggleSidebarCollapse);
-        sidebarExpandBtn?.addEventListener('click', toggleSidebarCollapse);
-
-        // Restore sidebar state from localStorage
-        if (localStorage.getItem('sidebarCollapsed') === 'true') {
-            channelSidebar?.classList.add('collapsed');
-            homeLayout?.classList.add('sidebar-collapsed');
-        }
-
         // Navigation handling
         document.querySelectorAll('.nav-link').forEach(link => {
             link.addEventListener('click', (e) => {
@@ -100,11 +52,6 @@ class App {
             if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || (t.closest && t.closest('dialog')))) return;
             e.preventDefault();
             this.search.open(searchBtn);
-        });
-
-        // Toggle groups button
-        document.getElementById('toggle-groups').addEventListener('click', () => {
-            this.channelList.toggleAllGroups();
         });
 
         // Search clear buttons (global handler for all)
@@ -129,19 +76,21 @@ class App {
         // Handle browser back/forward buttons
         window.addEventListener('popstate', (e) => {
             // A state-less entry (the first one, or a hand-typed hash) is read from the hash like a start-up.
-            // An entry naming a page that no longer exists ({page:'home'}, written before 0535) goes to Live TV (navigateTo).
+            // An entry naming a page that no longer exists ({page:'home'}, written before 0535) goes to Sport (navigateTo).
             const route = e.state?.page ? { page: e.state.page, sub: e.state.sub } : this.parseHash(window.location.hash.slice(1));
             this.navigateTo(route.page, 'none', route.sub); // the browser already moved through history
         });
 
-        // The guide is loaded when Live TV or the Guide first needs it (review F7), not here:
+        // The guide is loaded when the player or the Guide first needs it (review F7), not here:
         // Recordings and Settings show no guide data.
 
-        // Navigate to the page from the URL hash, or Live TV (also for an old #home link); the entry is
+        // Navigate to the page from the URL hash, or Sport (also for an old #live or #home link); the entry is
         // replaced, so Back does not return to the old hash. The splash goes as soon as that page is shown.
         const route = this.parseHash(window.location.hash.slice(1)); // Remove #
         this.navigateTo(route.page, 'replace', route.sub);
         this.hideSplash();
+        this.player.offerAfterReload();
+        if (!window.location.hash || window.location.hash === '#sports') this.openSetup();
 
         // Keep an eye on in-progress recordings so the user knows why live
         // playback might misbehave while one is running.
@@ -154,25 +103,25 @@ class App {
         console.log('PigTV initialized');
     }
 
-    /** The page a start-up hash names; Live TV for none, an unknown one or the retired #home. */
+    /** The page a start-up hash names; Sport for none, an unknown one, or the retired #live and #home. */
     initialPage(hash) {
         return this.parseHash(hash).page;
     }
 
     /**
      * #276 (C14): "settings/channels/lineup" is the page "settings" and, for a page that has places inside it, the
-     * place "channels/lineup" ("sub"). Unknown pages, and #home, are Live TV; #status is a page of Settings.
+     * place "channels/lineup" ("sub"). Unknown pages, #home and #live (the player, which opens on a channel) are Sport; #status is a page of Settings.
      */
     parseHash(hash) {
         const [first, ...rest] = String(hash || '').split('/');
         if (first === 'status') return { page: 'settings', sub: 'status' };
-        if (!first || !Object.prototype.hasOwnProperty.call(this.pages, first)) return { page: 'live', sub: undefined };
+        if (!first || first === 'live' || !Object.prototype.hasOwnProperty.call(this.pages, first)) return { page: 'sports', sub: undefined };
         return { page: first, sub: rest.join('/') || undefined };
     }
 
     /** "Settings · Recording · PigTV": what the browser tab, history and bookmarks call this place. */
     titleFor(pageName, sub) {
-        const names = { live: 'Live TV', guide: 'TV Guide', sports: 'Sport', recordings: 'Recordings', settings: 'Settings' };
+        const names = { live: 'Player', guide: 'TV Guide', sports: 'Sport', recordings: 'Recordings', settings: 'Settings' };
         const inner = (this.pages[pageName] && this.pages[pageName].titleParts && this.pages[pageName].titleParts(sub)) || [];
         return [names[pageName] || 'PigTV', ...inner, 'PigTV'].join(' \u00b7 ');
     }
@@ -332,6 +281,7 @@ class App {
             }
         }
         localStorage.removeItem('authToken');
+        try { sessionStorage.removeItem('pigtv_was_watching'); } catch { /* nothing kept */ }
         window.location.replace('/login.html');
     }
 
@@ -353,9 +303,11 @@ class App {
      */
     navigateTo(pageName, historyMode = 'push', sub) {
         if (pageName === 'status') { pageName = 'settings'; sub = 'status'; } // an old history entry
-        // #276 review: a page that does not exist (an old {page:'home'} history entry, a typo) is Live TV, in place.
-        if (!Object.prototype.hasOwnProperty.call(this.pages, pageName)) {
-            pageName = 'live';
+        // #276 review: a page that does not exist (an old {page:'home'} history entry, a typo) is Sport, in place;
+        // so is the player with nothing to play (Forward onto a channel that was closed).
+        if (!Object.prototype.hasOwnProperty.call(this.pages, pageName)
+            || (pageName === 'live' && historyMode !== 'push' && !this.player?._playing && !this.player?._reconnecting)) {
+            pageName = 'sports';
             historyMode = 'replace';
             sub = undefined;
         }
@@ -383,7 +335,12 @@ class App {
         } else if (historyMode === 'push') {
             history.pushState({ page: pageName, sub }, '', `#${hash}`);
         }
-        document.title = this.titleFor(pageName, sub);
+        // The player fills the window; closing it goes back to the entry it was opened over
+        if (pageName === 'live') this.playerOpenedOver = historyMode !== 'replace';
+        document.body?.classList?.toggle('is-player', pageName === 'live');
+
+        const back = pageName !== 'live' && this.currentPage === 'live' ? this._playerFocus : null;
+        this._playerFocus = pageName === 'live' && this.currentPage !== 'live' ? this.focusedPlace() : null;
 
         // Update nav
         document.querySelectorAll('.nav-link').forEach(link => {
@@ -398,15 +355,68 @@ class App {
         });
 
         // Notify page controllers
+        this.pages.recordings?.leavePlay?.(); // Sport and Search play recordings too
         if (this.pages[this.currentPage]?.hide) {
             this.pages[this.currentPage].hide();
         }
 
         this.currentPage = pageName;
+        document.title = this.titleFor(pageName, sub); // after the old page: a channel that stops names its own
 
         // The page's own show() (it may load things): handed back, so a caller that needs the page ready can wait for it.
-        if (this.pages[pageName]?.show) {
-            return this.pages[pageName].show(sub);
+        const shown = this.pages[pageName]?.show?.(sub);
+        back?.(); // what opened the player has the focus again
+        return shown;
+    }
+
+    /** Where the focus is on the page shown, as a function that puts it back: pages draw themselves again on coming back. */
+    focusedPlace() {
+        const el = document.activeElement;
+        if (!el || el === document.body) return null;
+        const cell = this.currentPage === 'guide' && this.epgGuide?.focusIdentity?.(el), key = el.getAttribute?.('data-key');
+        return () => {
+            if (cell) this.epgGuide.restoreFocus(cell);
+            else if (el.isConnected !== false) el.focus?.({ preventScroll: true });
+            else if (key) [...document.querySelectorAll('[data-key]')].find(n => n.getAttribute('data-key') === key)?.focus?.({ preventScroll: true });
+        };
+    }
+
+    /**
+     * Open the player for a channel about to be chosen, with the channels loaded. False when it was closed, or opened for
+     * another, on the way: nothing may start then, with nothing on the screen to stop it. `load`: another way to load them.
+     * When they can't be loaded it throws, back on the page before.
+     */
+    async openPlayer(load = () => this.channelList.channels.length || this.channelList.loadChannels()) {
+        const ask = this._playerAsk = (this._playerAsk || 0) + 1;
+        const wanted = () => ask === this._playerAsk && this.currentPage === 'live';
+        await this.navigateTo('live');
+        try {
+            await load();
+            if (this.channelList.loadFailed && !this.channelList.channels.length) throw new Error('The channels could not be loaded');
+        } catch (err) {
+            if (!wanted()) return false;
+            this.leavePlayer();
+            throw err;
+        }
+        return wanted();
+    }
+
+    /** The player was closed, or its picture floats: back to the page it was opened over. */
+    leavePlayer() {
+        if (this.currentPage !== 'live') return;
+        this._playerAsk = (this._playerAsk || 0) + 1; // Back comes a moment later
+        if (this.playerOpenedOver) history.back();
+        else this.navigateTo('sports', 'replace');
+    }
+
+    /** A new server: an admin with no provider yet starts on the setup steps, at the top of Settings › Status. */
+    async openSetup() {
+        if (!FirstRun.isAdmin()) return;
+        try {
+            const providers = await API.sources.getAll();
+            if (Array.isArray(providers) && !providers.length && this.currentPage === 'sports') this.navigateTo('settings', 'replace', 'status');
+        } catch (err) {
+            console.warn('The providers could not be read:', err.message);
         }
     }
 }
@@ -420,6 +430,8 @@ App.FILES = {
     'icons.js': () => Icons,
     'api.js': () => API,
     'ui.js': () => UI,
+    'components/PopUp.js': () => PopUp,
+    'components/GameCard.js': () => GameCard,
     'favouriteStore.js': () => FavouriteStore,
     'components/VideoPlayer.js': () => VideoPlayer,
     'components/player/Session.js': () => VideoPlayer.prototype.resolvePlayback,
@@ -429,14 +441,15 @@ App.FILES = {
     'components/player/Tracks.js': () => VideoPlayer.prototype.updateCaptionsTracks,
     'components/player/Actions.js': () => VideoPlayer.prototype.initPlayerActions,
     'components/player/NowPlaying.js': () => VideoPlayer.prototype.initNowPlayingBar,
+    'components/player/Card.js': () => VideoPlayer.prototype.initCard,
     'components/FirstRun.js': () => FirstRun,
     'components/ChannelList.js': () => ChannelList,
     'components/channels/Favourites.js': () => ChannelList.prototype.loadFavorites,
-    'components/channels/ContextMenu.js': () => ChannelList.prototype.showContextMenu,
     'components/channels/LiveGames.js': () => ChannelList.prototype.startGames,
     'components/SourceManager.js': () => SourceManager,
     'components/EpgGuide.js': () => EpgGuide,
-    'components/guide/Search.js': () => EpgGuide.prototype.searchProgrammes,
+    'components/guide/Band.js': () => EpgGuide.prototype.drawBand,
+    'components/guide/ChannelDay.js': () => EpgGuide.prototype.showChannelDay,
     'components/guide/Recording.js': () => EpgGuide.prototype.syncRecordingMarks,
     'components/guide/ProgrammeMenu.js': () => EpgGuide.prototype.showProgramDetails,
     'components/SearchPanel.js': () => SearchPanel,
@@ -460,11 +473,13 @@ App.FILES = {
     'pages/sport/RecordState.js': () => SportsPage.prototype.record,
     'pages/sport/RecordWindow.js': () => SportsPage.prototype.makeWindow,
     'pages/RecordingsPage.js': () => RecordingsPage,
+    'pages/recordings/Groups.js': () => RecordingsPage.prototype.entries,
     'pages/recordings/Recorded.js': () => RecordingsPage.prototype.drawRecorded,
     'pages/recordings/ComingUp.js': () => RecordingsPage.prototype.drawComingUp,
     'pages/recordings/Rules.js': () => RecordingsPage.prototype.drawRules,
     'pages/recordings/Undo.js': () => RecordingsPage.prototype.defer,
     'pages/recordings/Player.js': () => RecordingsPage.prototype.startPlayback,
+    'pages/recordings/Controls.js': () => RecordingControls,
     'pages/ProvidersSettings.js': () => ProvidersSettings,
     'pages/BackupLinksSettings.js': () => BackupLinksSettings,
     'pages/SportSettings.js': () => SportFollowSettings,

@@ -570,6 +570,11 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   unchanged (a failed or missed one is deleted with its failed recordings, 0207: Needs attention's Delete). The Apple
   app from 1.18.0 sends every Cancel / Skip / Stop here (also after its Undo, and replayed later). It is its own route
   so that an older or rolled-back server answers 404 and changes nothing (the app then says the server needs updating).
+  Optional body (additive, no flag; an older server ignores it): `{ "notStarted": true, "expect": { sourceId,
+  channelItemId, stableId?, programStart } }`. With `notStarted` a schedule that is `recording` answers **409** `code:
+  "started"`; with `expect` one that has since moved to another channel or airing (its id stays) answers **409** `code:
+  "moved"`; both carry `status`, the schedule's own, and nothing changes. Channels are compared by stable id when both
+  have one, else by item id. A malformed body is 400. Send both for a Cancel held behind an Undo, neither for Stop.
 - **Checked choice (1.18.0, additive, flag `recordingChooseChecked`).** `POST /api/recordings/scheduled/:id/choose/checked`
   `{ "beatenBy": [ids] }` (required, 400 without) is "Record this one instead" over exactly the winners the viewer was
   asked about: if the current winners differ, nothing is chosen and it answers **409**
@@ -1890,7 +1895,7 @@ anything a sync writes.
   otherwise, changing nothing. `order` is the account's order (shown and hidden); `hidden` the ones it hides; categories
   the admin does not offer and repeats are dropped. A category the lists do not name (away for now, or back since the
   client read the list) keeps its stored choice and place (1026, 1027). Answers the `?all=1` list. The web reads `?all=1`
-  for its group names (it does not hide categories yet).
+  and its Guide filters All and the category list itself from `hidden`, as the Apple app does (Favourites ignore hiding).
 - The Guide's All, on request: `library/guide` and `library/channels` with `hidden=omit` and no `category` (and, for
   `/channels`, no `search`) leave out the rows in the account's hidden categories; a channel also listed in a shown
   category keeps that row; `total` and cursors follow. Without `hidden=omit` both answer every row as before (1026):

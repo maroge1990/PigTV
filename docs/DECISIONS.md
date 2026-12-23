@@ -1108,6 +1108,14 @@ reviews.
   soon as the provider changes its stream). Dropped after review: moving later in a recording, since two formats in one file lost the picture or the MP4.
 - **Consequence:** `docs/architecture/recording.md`. Live play is unchanged (#550).
 
+### D-94. The web has no Live TV page; the player fills the window (22 Dec 2026, built 23 Dec; Mark)
+
+- **Context:** the web's Live TV page (channel list beside a small player) had no counterpart on the iPad, whose layout the wide web follows.
+- **Choice:** Mark: no Live TV page; the web opens on Sport. Claude's rules: Close stops and returns to the page before; Picture in
+  picture returns with the picture floating; a browser without it (Firefox) keeps playing behind a bar. Supersedes #276's start page.
+- **Consequence:** `#page-live` stays as the player's own page. Gone with the channel list: its search and provider filter (Search and
+  the Guide do that), hiding a channel from it (Settings › Channels) and Copy stream URL. The setup steps are on Settings › Status.
+
 ### D-95. The app's own alerts are looked for once a minute, beside what they report on (23 Dec 2026; Claude, scope Mark's)
 
 - **Context:** Mark wants alerts on the iPhone and iPad, every kind on with a switch each. They must not hold up a recording,

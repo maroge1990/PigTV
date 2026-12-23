@@ -6393,7 +6393,22 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Only if it has not started: a recording one answers 409 `started` and nothing changes */
+                    notStarted?: boolean;
+                    /** @description The channel and airing the viewer saw: a schedule moved since answers 409 `moved` and nothing changes */
+                    expect?: {
+                        /** @description Source id (a number; some clients send it as a string) */
+                        sourceId: number | string;
+                        channelItemId: string;
+                        stableId?: string | null;
+                        programStart: number;
+                    } | null;
+                };
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -6404,6 +6419,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduledRecording"];
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["EitherUnauthorized"];
             409: components["responses"]["Error"];
             410: components["responses"]["Error"];

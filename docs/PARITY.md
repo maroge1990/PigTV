@@ -49,7 +49,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 |---|---|---|---|---|---|---|
 | F1 | Header: pig 66 + Sport-style header on tab roots. **Superseded in 1.1.0 by D2/D3: no header row, pig in the corner.** | superseded | unchanged | unchanged | unchanged | tv-pages-review/round53/ |
 | F2 | Guide: display-only details panel above the grid (x 1270–1840) | 1.2.0 restyles (C8/C10) | N/A (not mocked) | not started (details panel is tvOS only) | not mocked | round53/R53F2* |
-| F3 | Guide time: day strip chips (Now, Tonight, Tomorrow…), rec dots (REMOVED 1.4.2: labels only) | 1.2.0 (C8: one-line chips 206x62) | not mocked | not started (day strip is tvOS only) | not mocked | GC7Symmetry.png |
+| F3 | Guide time: day strip chips (Now, Tonight, Tomorrow…), rec dots (REMOVED 1.4.2: labels only) | 1.2.0 (C8: one-line chips 206x62) | not mocked | not started (day strip is tvOS only) | built, unreleased (Dec 2026 web design): Now, Tonight, Tomorrow, the next weekday | GC7Symmetry.png |
 | F4 | Recordings: 116 pt two-line rows, 2 columns, status column, rec mark top-right, "All N ›", banner hero | shipped 1.1.0 (hero at y 140) | not mocked | shipped 1.11.0, without the banner (a full-width Continue row instead; T7) | not mocked | round53/R53F4* |
 | F5 | Settings: summary on focus, Select opens | shipped | N/A | N/A | N/A | round53/R53F5* |
 | F6 | Record page: centred card, rose-tint chosen option, no Cancel on TV | shipped | N/A (Cancel stays on touch) | N/A | N/A | round53/R53F6* |
@@ -85,7 +85,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | C1 | Hide = hide from my Guide (Search/Sport/favourites/recordings ignore it) | shipped | menu picker reads hidden set: not started | shipped (1.9.0 G3: the iPad leaves hidden categories out, as the TV) | not started | round1/GC1Remove.png |
 | C2 | Per-account, synced to all devices (server table + `PUT /api/me/guide-categories`) | shipped (server + TV) | server serves it; client not started | not started (server ready) | same | GC2Whose.png |
 | C3 | TV only shows/hides; adding stays web admin Sources | shipped | same | same | admin unchanged | GC3Add.png |
-| C4 | Category button + list card replaces the pill line | shipped | keeps Menu picker (+ "Edit categories…" at bottom): not mocked | shipped (1.9.0 G3: category button in the band, 420-wide list card under it) | not mocked | GC4Look.png |
+| C4 | Category button + list card replaces the pill line | shipped | keeps Menu picker (+ "Edit categories…" at bottom): not mocked | shipped (1.9.0 G3: category button in the band, 420-wide list card under it) | built, unreleased (Dec 2026 web design) | GC4Look.png |
 | C5 | Settings › TV Guide › Categories page; "Edit categories…" jumps to it | shipped | not mocked | shipped (1.9.0 touch page; 1.11.0: two columns, a switch and ≡ per category, edited in place inside Settings) | built, unreleased (Dec 2026 web design): Settings › TV Guide | GC5Where.png |
 | C6 | Full reorder (hold Select); All and Favourites stay first | shipped | not mocked (touch drag) | shipped (1.9.0: drag handles on the Settings page; All and Favourites stay first) | built, unreleased: ≡ handle, drag or arrow keys | GC6Order.png |
 | C8 | Top band: two equal halves, rows 62 high, grid from 374 | shipped | N/A | 1.9.0 G1 instead: one 44-pt band (category + four day chips) at 80, times at 140, grid from 168 | N/A | round2/GC7Symmetry.png |
@@ -99,16 +99,16 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| P-D1 | Switcher: short stack bottom-left, ring + lift cursor, one peek each side (scores on game peeks if Scores on) | shipped | not mocked | shipped 1.10.0 (iPad touch translation): Live games, Quality and Channels lists open above their card button (cap 8, scroll bar); no side panel | not mocked | round1/PQ1bSwitch.png |
-| P-D2 | Sport player: only "Live games" + "This game"; Live TV: channel stack; Recordings: none | shipped; 1.12.0 (Q9 C): Live games only, "This game" became the card's Quality list | not mocked | partly: Sport plays already have Live games and Other channels (#334, #348) | not mocked | round2/PAgreed2.png |
+| P-D1 | Switcher: short stack bottom-left, ring + lift cursor, one peek each side (scores on game peeks if Scores on) | shipped | not mocked | shipped 1.10.0 (iPad touch translation): Live games, Quality and Channels lists open above their card button (cap 8, scroll bar); no side panel | built 23 Dec 2026: Live games, Quality and Channels lists open above their card button | round1/PQ1bSwitch.png |
+| P-D2 | Sport player: only "Live games" + "This game"; Live TV: channel stack; Recordings: none | shipped; 1.12.0 (Q9 C): Live games only, "This game" became the card's Quality list | not mocked | partly: Sport plays already have Live games and Other channels (#334, #348) | built 23 Dec 2026: Live games and Quality for a game, Channels otherwise | round2/PAgreed2.png |
 | P-D3 | 3 rows (open question: 5 when many live) — Mark: always 3 | shipped | — | — | — | — |
-| P-D4 | Liquid Glass surfaces (regular/clear), no black fades | shipped (tvOS 26 `glassEffect`) | iOS 17 target: materials fallback via PigBackDeploy; not mocked | shipped 1.10.0: iOS 26 glass (regular card, clear pills/transport); materials before iOS 26 | web: not mocked | round1/PQ2Glass.png |
-| P-D5 | Info card sport/general/recordings versions, 290 high, shared grid | shipped | not mocked | shipped 1.10.0: card at the foot (sport, general, recordings), 192 high landscape / 280 portrait two-tier, 80 pt cells at 96 pt pitch | not mocked | round2/PFinal.png, FinalInfo*.png |
-| P-D6 | Apple-style FF/RW + scrub thumbnails; extras: auto-skip, Go to live | shipped | iOS drags its own bar; gets thumbnails later: not started | shipped 1.10.0: drag bar kept; ±10 s glass circles mid-picture; scrub thumbnails on recordings | not started | round1/PQ3Scrub.png |
+| P-D4 | Liquid Glass surfaces (regular/clear), no black fades | shipped (tvOS 26 `glassEffect`) | iOS 17 target: materials fallback via PigBackDeploy; not mocked | shipped 1.10.0: iOS 26 glass (regular card, clear pills/transport); materials before iOS 26 | built 23 Dec 2026: dark translucent plates (no glass effect in a browser) | round1/PQ2Glass.png |
+| P-D5 | Info card sport/general/recordings versions, 290 high, shared grid | shipped | not mocked | shipped 1.10.0: card at the foot (sport, general, recordings), 192 high landscape / 280 portrait two-tier, 80 pt cells at 96 pt pitch | built 23 Dec 2026: the card at the foot (sport, general), and on recordings (no score there, both sides with "v") | round2/PFinal.png, FinalInfo*.png |
+| P-D6 | Apple-style FF/RW + scrub thumbnails; extras: auto-skip, Go to live | shipped | iOS drags its own bar; gets thumbnails later: not started | shipped 1.10.0: drag bar kept; ±10 s glass circles mid-picture; scrub thumbnails on recordings | built 23 Dec 2026: ±10 s and Go to live; scrub thumbnails and Auto-skip on recordings | round1/PQ3Scrub.png |
 | P-D7 | Switcher motion: rises from bottom; sections push sideways | shipped (one section since 1.12.0, so no push) | N/A | N/A | N/A | round2/PQ4Motion.png |
 | Rem | Remote map: Down = info card (Mark's pick), Up = switcher | shipped | N/A | N/A | N/A | — |
 | Thumb | Server recording thumbnail strips (made on finish; old ones on first play) + CLIENT-CONTRACT | shipped (server 1029) | consumes later | shipped 1.10.0: iPad requests strips (iPhone still does not) | consumes later | — |
-| Rec | Recordings buttons/layout and spoiler "v" slot | shipped | not mocked | shipped 1.10.0: Auto-skip + Audio & subtitles; fixed slots for Skip break and Go to live; spoiler card shared | not mocked | PFinal.png |
+| Rec | Recordings buttons/layout and spoiler "v" slot | shipped | not mocked | shipped 1.10.0: Auto-skip + Audio & subtitles; fixed slots for Skip break and Go to live; spoiler card shared | built 23 Dec 2026: Auto-skip + Audio & subtitles; Skip break and Go to live keep a place on the line | PFinal.png |
 
 ## F. 1.3.1 fixes — testflight-110/FIXES-1.3.1.md (shipped 13 Dec, app 551, server 1034; Apple TV unless noted)
 
@@ -140,7 +140,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
 | R1 | One Watch button; asks Resume / Start again (centred card) only when partly watched | shipped | not started | not started: Play/Resume and Watch from start, with icons | not started | RQ1Ask.png |
-| R2 | Watched / Unwatched on Recordings, the recording page and the Sport banner (flag only, server 1046) | shipped | not started | not started: lists show a "Watched" label only, no toggle | not started | RFinal.png |
+| R2 | Watched / Unwatched on Recordings, the recording page and the Sport banner (flag only, server 1046) | shipped | not started | not started: lists show a "Watched" label only, no toggle | built 23 Dec 2026, on Recordings (the card's menu) | RFinal.png |
 | R3 | Delete on the Sport banner; Find breaks removed | shipped | not started | not started | not started | RFinal.png |
 | R4 | Record pop-up = today's card restyled as a centred pop-up | shipped | N/A (sheet) | partly: Record is already a centred card over the page (with Cancel); the card keeps a fixed tall height with an empty lower half | not started | RQ2Record.png |
 | R5 | Programme details buttons: Watch live · Record only (favourite stays on the channel page) | shipped | not started | not started | not started | RQ3Details.png |
@@ -199,12 +199,12 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| G1 | One screen: band (category + Now / Tonight-or-Tomorrow / two days) at 80, times at 140, grid from 168; cells 96 per half hour, rows 62; 2 h across in landscape, 90 min in portrait; channel column 102 | N/A (own layout) | N/A | shipped; 1.11.1 R1: band at 100, times at 160, grid from 188 | N/A | 190 board |
-| G1 | Programme card (520 wide): art 200×112, status line, story, Watch live / Record / Channel, "Next on …"; tap a live cell plays, tap a later one or hold opens the card | shipped 1.12.0 (T2, Q1 B: a 1120 card in the Record family, art 384×216) | not mocked | shipped | not mocked | 190 board |
-| G2 | Channel card (560 wide, ~70 % of the screen high): logo, Watch live, Favourite, on now with progress, then Later today / Tomorrow / days, scrolling inside | shipped 1.12.0 (T3: 900 high, rows 64) | not mocked | shipped | not mocked | 190 board |
-| G3 | Category list card (420 wide, rows 44, ✓ on the chosen one, "Edit categories…" pinned at the foot) and Settings › TV Guide › Categories on touch | shipped (C4/C5) | not mocked | shipped | not mocked | 190 board |
+| G1 | One screen: band (category + Now / Tonight-or-Tomorrow / two days) at 80, times at 140, grid from 168; cells 96 per half hour, rows 62; 2 h across in landscape, 90 min in portrait; channel column 102 | N/A (own layout) | N/A | shipped; 1.11.1 R1: band at 100, times at 160, grid from 188 | built, unreleased (Dec 2026 web design): 3 h across, tiles 132 × 70 | 190 board |
+| G1 | Programme card (520 wide): art 200×112, status line, story, Watch live / Record / Channel, "Next on …"; tap a live cell plays, tap a later one or hold opens the card | shipped 1.12.0 (T2, Q1 B: a 1120 card in the Record family, art 384×216) | not mocked | shipped | built, unreleased: the clicks; the window keeps its old look until the pop-ups are rebuilt | 190 board |
+| G2 | Channel card (560 wide, ~70 % of the screen high): logo, Watch live, Favourite, on now with progress, then Later today / Tomorrow / days, scrolling inside | shipped 1.12.0 (T3: 900 high, rows 64) | not mocked | shipped | built, unreleased: Watch, Favourite and the programmes loaded | 190 board |
+| G3 | Category list card (420 wide, rows 44, ✓ on the chosen one, "Edit categories…" pinned at the foot) and Settings › TV Guide › Categories on touch | shipped (C4/C5) | not mocked | shipped | built, unreleased (Dec 2026 web design) | 190 board |
 | G4 | Search tab on the iPad (results open the cards; no Jump to); the header magnifier switches to it | shipped (D5) | N/A | shipped | N/A | 190 board |
-| Now | Rose "now" pill on the time strip, the now line above the cells | shipped | — | shipped; 1.11.1 (item 12): the line moved from behind the cells to above them, as on the TV | — | — |
+| Now | Rose "now" pill on the time strip, the now line above the cells | shipped | — | shipped; 1.11.1 (item 12): the line moved from behind the cells to above them, as on the TV | built, unreleased (Dec 2026 web design) | — |
 | Pig | The pig in the corner (1.8.0 A4) on the Guide and Search | N/A | N/A | shipped | N/A | — |
 
 ---
@@ -337,7 +337,7 @@ line in a later build. Each entry names the decision, where it was made, and wha
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
 2. iPad/iPhone/web player redesign (E).
-3. iPhone/web Recordings (round 53 F4).
+3. iPhone Recordings (round 53 F4); the web's is built, 23 Dec 2026.
 4. Web Guide copying the TV (S13) and rose recording dots.
 5. S1/S4/S7 audits on iPhone/iPad/web (search for "LIVE" strings, pink outlines).
 6. iPhone/iPad/web recording actions (H) and the Sport open tile (I) on touch.
@@ -554,6 +554,7 @@ The mock PNGs were not on the build machine: built and checked against the coord
 | 1.21.0 | 21 Dec | Recordings cards (#460, Board H, H1) | the Sport hub's card at hub size, three across; Continue watching sideways with a fourth peeking; Library three columns, rows peeking below; Watched full colour, full bar | as decided. The card's top right is the length (the hub's), so the Library no longer shows the recording's day; a recording now shows the red "Recording" with the rose dot; a group "N parts" / "N episodes" with the parts' average watched; a programme the hub's plain card (title, channel, its art in the logo's slot) | Apple TV, iPad |
 | 1.21.0 | 21 Dec | My sports tiles (#461) | no switch on the tiles; an unfollowed sport faded | as decided; VoiceOver still reads "On" / "Off" (the switch's words, which the UI tests read) | Apple TV, iPad |
 | 1.21.0 | 21 Dec | Lifted sport tile (#462) | the focus ring is the lifted tile's only ring; the lift adds shadow and raise | Apple TV as decided; the iPad has no focus ring, so its lifted tile keeps the rose ring as its lift cue | Apple TV |
+| web | 23 Dec | Web Recordings (web-design/SPEC-web.md) | the iPad's Recorded, Scheduled and Recurring; the iPhone's below 768 px | as decided. Not on a board, chosen in the build: "⋯" shows on hover and focus, always on touch, and with a right click; the reason a recording failed or is partial is in its pop-up; a game waiting for a channel is listed under Scheduled as "Waiting for a channel"; the series pop-up keeps "New episodes only"; an event is one card a session (rows name an event only with a game id). Gone: the page's own title search (Search finds recordings), file sizes, the search-for-breaks tags (a notice says how it ended) | web |
 | 1.21.0 | 21 Dec | Favourite with no team logo (#463) | the competition's logo (F1), then line art | the server's follows carry `competitionLogo` (server 3.16.0, C-R); a group (Internationals, cricket) lends only the follow's own game's logo | Apple TV, iPad |
 | 1.21.0 | 21 Dec | iPad player Live games rows (#464) | as the TV switcher's rows (live-switcher-rows B): both badges, short names and score, league only | one line as the TV's game peek: home badge, "short name score short name", away badge, the league under it; "v" while a score is withheld. No follow star or possession dot (the TV's open row has them) | iPad |
 | 1.21.0 | 21 Dec | Sport hub Catch up card still recording (#465, Mark 20 Dec) | the Recordings page's in-progress look and its Watch from start / Watch from live choice | as the Recordings page: the red "Recording" with the rose dot; the press asks on the Apple TV and the iPad (the Watch card with the two rows); the iPhone still plays from the start | Apple TV, iPad |

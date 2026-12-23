@@ -1,287 +1,328 @@
 /**
- * The finished recordings: search, sort, select, their cards and menu.
+ * The recorded programmes: Continue watching, the Library, a card's press and menu, choosing several, and the filter.
  * One part of RecordingsPage (pages/RecordingsPage.js), added to its prototype; index.html loads it after that file.
  */
 'use strict';
 
 Object.assign(RecordingsPage.prototype, {
+    /** Every card of the Library, before the filter. */
+    allEntries() {
+        const known = (list) => this.failed.scheduled ? [] : list;
+        return this.entries(this.visible(this.data.recordings, 'recording'), known(this.visible(this.data.recent, 'schedule')));
+    },
+    entryOf(key) { return this.allEntries().find(x => x.key === key) || null; },
+
     drawRecorded() {
-        const el = this.recordingsList;
+        const el = this.lists.recorded;
         if (!el) return;
-        const put = (node, html) => { if (node) node.innerHTML = html; };
-        if (this.recordedFoot) this.recordedFoot.hidden = true;
-        this.recordedSection?.classList?.toggle('is-empty', false);
+        const inLibrary = this.view.section === 'recorded';
+        const top = (html) => { if (this.actions && inLibrary) this.actions.innerHTML = html; };
+        if (this.actions && !inLibrary) this.actions.innerHTML = '';
         if (this.failed.recordings) {
-            put(this.recordedCount, '');
+            top('');
             UI.setState(el, 'error', { title: 'The recorded programmes could not be loaded.', detail: 'Anything scheduled still records.' },
                 { run: () => this.loadRecordings() });
             return;
         }
-        if (this.data.recordings === null) {
-            put(this.recordedCount, '<span class="rec-loading-text" role="status">Loading recordings…</span>');
-            el.innerHTML = this.skeleton('tiles');
+        if (this.data.recordings === null) { top(''); el.innerHTML = this.skeleton('cards'); return; }
+        const all = this.allEntries();
+        if (!all.length) {
+            top('');
+            UI.setState(el, 'empty', 'No recordings yet', { label: 'Open the TV Guide', run: () => this.openGuide(), primary: true }, { className: 'rec-empty' });
             return;
         }
-        const items = this.visible(this.data.recordings, 'recording');
-        if (!items.length) {
-            put(this.recordedCount, '');
-            this.recordedSection?.classList?.toggle('is-empty', true);
-            UI.setState(el, 'empty', { title: 'No recordings yet', detail: 'Programmes you record appear here, ready to play. Find one in the TV Guide and choose Record.' },
-                { label: 'Open the TV Guide', run: () => this.openGuide(), primary: true }, { className: 'rec-empty' });
-            return;
-        }
-        const shown = this.arrange(items);
-        const filtering = this.view.query.trim() !== '';
-        put(this.recordedCount, filtering
-            ? `<span class="pig-amount">${shown.length}</span> of <span class="pig-amount">${items.length}</span>`
-            : `<span class="pig-amount">${items.length}</span> ${items.length === 1 ? 'programme' : 'programmes'}`);
-        const primary = this.primaryId(items);
-        const body = shown.length
-            ? `<div class="rec-grid">${shown.map(item => this.tileHtml(item, primary)).join('')}</div>`
-            : `<p class="rec-none" role="status">No recording matches “${UI.escape(this.view.query.trim())}”. <button type="button" class="btn btn-secondary" data-action="clear-search" data-id="q">Clear search</button></p>`;
-        el.innerHTML = this.toolsHtml() + body;
-        const search = el.querySelectorAll('[data-action="search"]')[0];
-        if (search) search.addEventListener('input', () => {
-            this.view.query = search.value;
-            this.drawRecorded();
-            const again = el.querySelectorAll('[data-action="search"]')[0];
-            if (again && again.focus) { again.focus({ preventScroll: true }); if (again.setSelectionRange) again.setSelectionRange(again.value.length, again.value.length); }
-        });
-        el.querySelectorAll('[data-action="clear-search"]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                this.view.query = '';
-                this.drawRecorded();
-                const again = el.querySelectorAll('[data-action="search"]')[0];
-                if (again && again.focus) again.focus({ preventScroll: true });
-            });
-        });
-        const sort = el.querySelectorAll('[data-action="sort"]')[0];
-        if (sort) sort.addEventListener('change', () => {
-            this.view.sort = sort.value;
-            this.drawRecorded();
-            const again = el.querySelectorAll('[data-action="sort"]')[0];
-            if (again && again.focus) again.focus({ preventScroll: true });
-        });
-        const back = (action, id) => {
-            const again = [...el.querySelectorAll(`[data-action="${action}"]`)].find(x => x.dataset.id === id);
-            if (again && again.focus) again.focus({ preventScroll: true });
-        };
-        el.querySelectorAll('[data-action="select-mode"]').forEach(btn => btn.addEventListener('click', () => {
-            this.view.selecting = !this.view.selecting;
-            this.view.selected = new Set();
-            this.drawRecorded();
-            back('select-mode', 'select');
-        }));
-        el.querySelectorAll('[data-action="select-all"]').forEach(btn => btn.addEventListener('click', () => {
-            const ids = this.selectableIds();
-            const every = ids.length > 0 && this.selectedIds().length === ids.length;
-            this.view.selected = new Set(every ? [] : ids);
-            this.drawRecorded();
-            back('select-all', 'all');
-        }));
-        el.querySelectorAll('[data-action="pick"]').forEach(box => box.addEventListener('change', () => {
-            if (box.checked) this.view.selected.add(String(box.dataset.id)); else this.view.selected.delete(String(box.dataset.id));
-            this.drawRecorded();
-            back('pick', box.dataset.id);
-        }));
-        el.querySelectorAll('[data-action="delete-selected"]').forEach(btn => btn.addEventListener('click', () => this.deleteSelected()));
-        el.querySelectorAll('[data-action="play"]').forEach(btn => {
-            btn.addEventListener('click', () => this.play(btn.dataset.id));
-        });
-        el.querySelectorAll('[data-action="watch"]').forEach(btn => {
-            btn.addEventListener('click', () => this.play(btn.dataset.id, { watch: true }));
-        });
-        el.querySelectorAll('[data-action="delete"]').forEach(btn => {
-            btn.addEventListener('click', () => this.deleteRecording(btn.dataset.id));
-        });
+        const shown = this.arrange(all), { selecting } = this.view;
+        if (selecting) this.view.selected = new Map([...this.view.selected].filter(([key]) => shown.some(x => x.key === key && this.pickable(x))));
+        const n = this.view.selected.size, filtered = this.isFiltered();
+        const filter = `<button type="button" class="rec-pill" data-action="filter" data-id="filter" aria-haspopup="dialog">${UI.escape(this.filterWords())}</button>`;
+        const choosing = `<button type="button" class="rec-pill" data-action="stop-selecting" data-id="cancel">Cancel</button>`
+            + `<button type="button" class="rec-pill is-danger" data-action="delete-selected" data-id="delete"${n ? '' : ' disabled'}>Delete${n ? ` ${n}` : ''}</button>`;
+        const tools = selecting ? choosing : filter;
+        top(tools);
+
+        const recordings = all.reduce((sum, x) => sum + x.items.filter(i => i.status !== 'failed').length, 0);
+        const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+        const order = Object.fromEntries(RecordingsPage.SORTS)[this.view.filter.sort];
+        const heading = selecting ? `${n} selected` : filtered ? 'Results' : 'Library';
+        const note = filtered || selecting ? `${order} · ${plural(shown.length, filtered ? 'match' : 'title').replace('matchs', 'matches')}`
+            : `${order} · ${plural(all.length, 'title')} · ${plural(recordings, 'recording')}`;
+        el.innerHTML = (filtered || selecting ? '' : this.continuingHtml(all))
+            + `<div class="rec-heading"><h3 id="library-heading" tabindex="-1"${selecting ? ' role="status"' : ''}>${heading}</h3><p class="rec-note pig-amount">${note}</p><span class="rec-heading-tools">${tools}</span></div>`
+            + (shown.length ? `<div class="rec-grid">${shown.map(x => this.cardHtml(x)).join('')}</div>` : '<p class="rec-none" role="status">No matches</p>');
+        this.attachMenus(el);
+    },
+
+    /** Part-watched recordings, newest first, in one row that moves sideways (on a phone: two, then the rest when asked). */
+    continuingHtml(all) {
+        const part = all.flatMap(x => x.items).filter(i => this.isPartWatched(i)).sort((a, b) => this.startOf(b) - this.startOf(a));
+        if (!part.length) return '';
+        const cards = part.map(i => this.cardHtml({ key: `continue:${i.id}`, kind: 'single', items: [i], title: i.title, at: this.startOf(i), schedule: null }, { continuing: true })).join('');
+        return `<div class="rec-heading"><h3>Continue watching</h3><p class="rec-note rec-phone pig-amount">${part.length}</p></div>`
+            + `<div class="rec-continue${this.view.allContinuing ? ' is-all' : ''}">${cards}</div>`
+            + (part.length > 2 && !this.view.allContinuing ? `<button type="button" class="rec-pill rec-see-all rec-phone" data-action="all-continuing" data-id="all">See all ${part.length}</button>` : '');
+    },
+
+    attachMenus(el) {
         el.querySelectorAll('[data-action="more"]').forEach(btn => {
             UI.menu.attach(btn, () => this.menuItems(btn.dataset.id), {
                 label: btn.getAttribute('aria-label'),
                 onClose: () => { if (this._drawWanted) this.draw(); }
             });
         });
-        // Nothing coming up: no empty Coming up box, one quiet line here instead.
-        const upcoming = this.failed.scheduled || this.data.upcoming === null ? null : this.visible(this.data.upcoming, 'schedule');
-        if (upcoming && !upcoming.length && this.recordedFoot) {
-            this.recordedFoot.hidden = false;
-            this.recordedFoot.innerHTML = 'Nothing is scheduled to record. Choose Record on a programme in the TV Guide.';
+    },
+
+    /** The Continue watching row moves with a mouse wheel and by dragging it, beside the browser's own ways. */
+    watchContinuing() {
+        const el = this.lists.recorded;
+        if (!el || !el.addEventListener) return;
+        const rowOf = (e) => e.target && e.target.closest ? e.target.closest('.rec-continue') : null;
+        el.addEventListener('wheel', (e) => {
+            const row = rowOf(e);
+            // a wheel moves in steps; a trackpad's small moves go to the page, which also takes over at the row's ends
+            if (!row || e.deltaX || e.shiftKey || !(e.deltaMode === 1 || Math.abs(e.deltaY) >= 100)) return;
+            const end = row.scrollWidth - row.clientWidth;
+            if (e.deltaY < 0 ? row.scrollLeft <= 0 : row.scrollLeft >= end - 1) return;
+            e.preventDefault();
+            row.scrollLeft += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+        }, { passive: false });
+        let drag = null;
+        el.addEventListener('pointerdown', (e) => {
+            const row = e.pointerType === 'mouse' && e.button === 0 && rowOf(e);
+            drag = row ? { row, x: e.clientX, from: row.scrollLeft, moved: false } : null;
+        });
+        document.addEventListener('pointermove', (e) => {
+            if (!drag || !e.buttons) return;
+            const by = e.clientX - drag.x;
+            if (Math.abs(by) > 6) drag.moved = true;
+            if (drag.moved) drag.row.scrollLeft = drag.from - by;
+        });
+        // The click that ends a drag is not a press on the card under it.
+        el.addEventListener('click', (e) => { if (drag && drag.moved) { e.stopPropagation(); e.preventDefault(); } drag = null; }, true);
+    },
+
+    // ---- cards ----------------------------------------------------------------
+
+    /** What a card shows of a row (a recording or a booking), for the card and its pop-up's heading. */
+    look(row) {
+        const teams = Array.isArray(row.teams) && row.teams.length === 2 ? row.teams : null;
+        return { teams, followed: teams ? this.followedSides(row) : [], league: row.league, sport: row.sport, title: row.title,
+            from: row.league ? this.leagueName(row.league) : row.channel_name || '', image: teams ? null : row.image || row.channel_logo || null };
+    },
+
+    cardHtml(entry, { continuing = false } = {}) {
+        this.drawn.set(entry.key, entry.items.map(i => i.id));
+        const face = this.faceOf(entry), look = this.look(face), { kind } = entry;
+        const when = UI.dateTime(entry.at);
+        const corner = this.cornerOf(entry);
+        const percent = kind === 'problem' ? null : this.percentOfEntry(entry);
+        const label = [entry.title, look.from, corner.text, when, kind === 'single' ? this.missingText(face) : '', percent === 100 ? 'watched' : percent ? `${percent}% watched` : ''].filter(Boolean).join(', ');
+        const { selecting, selected } = this.view;
+        const pick = selecting && this.pickable(entry);
+        return GameCard.html({ ...look, key: entry.key, label, corner, percent, sub: kind === 'single' ? [this.missingShort(face), when].filter(Boolean).join(' · ') : kind === 'problem' ? when : '',
+            action: pick ? 'pick' : selecting ? 'none' : 'open', picked: pick ? selected.has(entry.key) : undefined,
+            more: selecting || kind === 'problem' ? null : `More for ${entry.title}${continuing ? ', continue watching' : ''}` });
+    },
+
+    /** The words at a card's top right. */
+    cornerOf(entry) {
+        const face = this.faceOf(entry);
+        if (entry.kind === 'problem') return { text: this.statusLabel(face.status), tone: 'warn' };
+        if (this.isRecording(entry)) return { text: 'Recording', tone: 'recording' };
+        if (entry.kind === 'parts') return { text: `${entry.items.length} parts` };
+        if (entry.kind === 'series') return { text: `${new Set(entry.items.map(i => this.episodeOf(i))).size} episodes` };
+        return { text: face.status === 'completed' ? this.lengthOf(face) : this.statusLabel(face.status) };
+    },
+
+    /** "2 h 40 min" */
+    minutesText(seconds) {
+        const minutes = Math.max(1, Math.round((Number(seconds) || 0) / 60)), h = Math.floor(minutes / 60), m = minutes % 60;
+        return [h ? `${h} h` : '', m ? `${m} min` : ''].filter(Boolean).join(' ');
+    },
+    lengthOf(item) { return Number(item.duration_sec) > 0 ? this.minutesText(item.duration_sec) : ''; },
+
+    /** #554: what a recording that changed format lacks, here or everywhere (docs/CLIENT-CONTRACT.md). Gaps, before it, are not shown. */
+    formatText(item) {
+        const said = item.status === 'completed' && /The recording (went|may have gone) on in another format.*/.exec(item.error || '');
+        return said ? said[0] : '';
+    },
+
+    /** What is missing from a recording, in words; '' for a whole one. */
+    missingText(item) {
+        if (!item.is_partial) return this.formatText(item);
+        const minutes = Math.round((Number(item.missed_start_ms) || 0) / 60000);
+        return item.missed_start_ms > 30000 ? `Missing the first ${minutes || 1} ${minutes > 1 ? 'minutes' : 'minute'}` : 'Stopped before the programme ended';
+    },
+
+    /** The same for a card: "12 min missing", "Cut short". */
+    missingShort(item) {
+        if (!item.is_partial) return this.formatText(item) ? 'Changed format' : '';
+        return item.missed_start_ms > 30000 ? `${Math.round(item.missed_start_ms / 60000) || 1} min missing` : 'Cut short';
+    },
+
+    /** The heading of a pop-up about a row. */
+    popUpHead(row, meta) {
+        const look = this.look(row), badge = (t) => SportView.badge(t.name, t.logo, 32, row.league);
+        return { title: row.title, meta, background: GameCard.background(look),
+            badges: look.teams ? look.teams.map(badge).join('') : look.image ? `<img class="popup-image" src="${UI.escape(look.image)}" alt="">` : '' };
+    },
+
+    // ---- a card's press --------------------------------------------------------
+
+    openEntry(key) {
+        const [kind, id] = String(key).split(':');
+        if (kind === 'continue') {
+            const item = (this.data.recordings || []).find(r => String(r.id) === id);
+            if (item) this.openRecording(item);
+            return;
         }
+        const entry = this.entryOf(key);
+        if (!entry) return;
+        if (entry.kind === 'problem') this.openProblem(entry);
+        else if (entry.items.length > 1) this.openGroup(entry);
+        else this.openRecording(entry.items[0]);
     },
 
-    /** #62: the search box and the sort choice above the cards. */
-    toolsHtml() {
-        const e = UI.escape;
-        const options = RecordingsPage.SORTS.map(([value, label]) =>
-            `<option value="${value}"${this.view.sort === value ? ' selected' : ''}>${label}</option>`).join('');
-        return `<div class="rec-tools">
-            <input type="search" class="rec-input rec-search" data-action="search" data-id="q" value="${e(this.view.query)}" maxlength="120"
-                placeholder="Search recordings" aria-label="Search recordings by title" autocomplete="off">
-            <select class="rec-input rec-sort" data-action="sort" data-id="sort" aria-label="Sort recordings">${options}</select>
-            ${this.view.selecting ? this.selectingHtml() : '<button type="button" class="btn btn-secondary" data-action="select-mode" data-id="select">Select</button>'}
-        </div>`;
-    },
-
-    /** #62: the controls of select mode; the count is of the recordings shown and ticked. */
-    selectingHtml() {
-        const n = this.selectedIds().length;
-        const all = this.selectableIds().length;
-        return `<span class="rec-count" role="status" aria-live="polite">${n === 0 ? 'None selected' : `<span class="pig-amount">${n}</span> selected`}</span>
-            <button type="button" class="btn btn-secondary" data-action="select-all" data-id="all">${n && n === all ? 'Select none' : 'Select all'}</button>
-            <button type="button" class="btn btn-secondary btn-danger" data-action="delete-selected" data-id="delete"${n ? '' : ' disabled'}>Delete${n ? ` ${n}` : ''}</button>
-            <button type="button" class="btn btn-secondary" data-action="select-mode" data-id="select">Done</button>`;
-    },
-
-    /** A recording can be picked unless it is still being recorded (Stop is how that ends). */
-    pickable(item) { return item.status === 'completed' || item.status === 'failed'; },
-
-    /** Ids of the pickable recordings shown now (after the search). */
-    selectableIds() {
-        return this.arrange(this.visible(this.data.recordings, 'recording')).filter(r => this.pickable(r)).map(r => String(r.id));
-    },
-
-    /** Ids ticked and still shown, never one in progress. */
-    selectedIds() {
-        const shown = new Set(this.selectableIds());
-        return [...this.view.selected].filter(id => shown.has(id));
-    },
-
-    /**
-     * #62: the recordings that match the search (a title containing the words, any case) in the chosen order. Newest
-     * first puts a recording in progress first, as the Apple Recordings tab does; the other orders are plain.
-     */
-    arrange(items) {
-        const words = this.view.query.trim().toLowerCase();
-        const rows = words ? items.filter(r => String(r.title || '').toLowerCase().includes(words)) : [...items];
-        const started = (r) => Number(r.started_at) || 0;
-        const newest = (a, b) => (started(b) - started(a)) || (Number(b.id) - Number(a.id));
-        const sorts = {
-            newest: (a, b) => ((b.status === 'recording') - (a.status === 'recording')) || newest(a, b),
-            oldest: (a, b) => (started(a) - started(b)) || (Number(a.id) - Number(b.id)),
-            title: (a, b) => String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base', numeric: true }) || newest(a, b)
-        };
-        return rows.sort(sorts[this.view.sort] || sorts.newest);
-    },
-
-    /** The one rose Play: the newest completed recording not yet watched. */
-    primaryId(items) {
-        let best = null;
-        for (const item of items) {
-            if (item.status !== 'completed' || item.watched) continue;
-            if (!best || (Number(item.started_at) || 0) > (Number(best.started_at) || 0)) best = item;
+    /** Play it: from the start, or asking where first when it was part watched or is still recording. */
+    openRecording(item) {
+        if (item.status === 'recording') {
+            const watch = (live) => this.play(item.id, { watch: true, live });
+            this.popUp({ ...this.popUpHead(item, [`${this.look(item).from} · Recording now`, this.missingText(item)]), rows: [
+                item.watch_live && { label: 'Watch from start', run: () => watch(false) },
+                item.watch_live && { label: 'Watch from live', run: () => watch(true) },
+                !item.watch_live && { label: 'Delete', danger: true, run: () => this.deleteEntry(this.entries([item])[0]) }
+            ] });
+            return undefined;
         }
-        return best ? String(best.id) : null;
+        if (item.status !== 'completed') return undefined;
+        return this.play(item.id);
     },
 
-    tileHtml(item, primaryId) {
-        const e = UI.escape;
-        const id = e(item.id);
-        const tag = (text, tone) => `<span class="rec-tag${tone ? ` is-${tone}` : ''}">${e(text)}</span>`;
-        const sep = '\u00a0<span class="rec-sep" aria-hidden="true">·</span> '; // a line may break after the dot
+    /** The parts of a game or the episodes of a series, at the right. */
+    openGroup(entry) {
+        const names = this.partNames(entry), face = this.faceOf(entry);
+        this.popUp({ side: true, ...this.popUpHead(face, `${this.look(face).from} · ${entry.kind === 'series' ? this.cornerCount(entry) : `${entry.items.length} parts`}`),
+            rows: entry.items.map((item, i) => {
+                const percent = this.percentOf(item), part = this.isPartWatched(item);
+                const live = item.status === 'recording';
+                return { label: names[i], dim: percent === 100, percent: part ? percent : 0,
+                    sub: [UI.date(item.started_at), part ? `${this.minutesText(item.position_sec)} of ${this.lengthOf(item)}` : live ? '' : this.lengthOf(item), this.missingText(item)].filter(Boolean).join(' · '),
+                    value: live ? 'Recording' : percent ? '' : 'Unwatched', fresh: true, run: () => this.openRecording(item) };
+            }) });
+    },
+    cornerCount(entry) { return `${new Set(entry.items.map(i => this.episodeOf(i))).size} episodes`; },
 
-        // A programme image fills the picture; a channel logo (or the placeholder) sits whole on a plain surface.
-        const logo = !item.image;
-        const art = `<div class="rec-art${logo ? ' is-logo' : ''}"><img src="${e(this.proxiedLogo(item.image || item.channel_logo))}" alt="" loading="lazy"
-            onerror="this.onerror=null;this.src='/img/placeholder.png';this.parentNode.classList.add('is-logo')"></div>`;
+    openProblem(entry) {
+        const row = entry.row, start = entry.schedule ? row.program_start : row.started_at;
+        this.popUp({ ...this.popUpHead(row, [[row.channel_name, UI.dateTime(start)].filter(Boolean).join(' · '), row.error]),
+            rows: [{ label: 'Delete', danger: true, run: () => entry.schedule ? this.deleteProblem(row.id) : this.deleteRecording(row.id) }] });
+    },
 
-        const progress = this.progressOf(item);
-        const bar = progress ? `<div class="rec-tile-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.percent}" aria-label="Watched"><span style="width:${progress.percent}%"></span></div>` : '';
-
-        const size = this.formatSize(item.file_size_bytes);
-        const meta = [
-            item.channel_name ? `<span class="rec-nw">${e(item.channel_name)}</span>` : '',
-            item.part > 1 ? `Part <span class="pig-amount">${Number(item.part)}</span>${item.provider_name ? ` (${e(item.provider_name)})` : ''}` : '',
-            item.started_at ? `<span class="pig-amount">${e(UI.dateTime(item.started_at))}</span>` : '',
-            size ? `<span class="pig-amount">${size}</span>` : ''
-        ].filter(Boolean).join(sep);
-
-        const tags = [];
-        if (item.status === 'completed') tags.push(tag('Completed', 'ok'));
-        else if (item.status === 'failed') tags.push(tag('Failed', 'bad'));
-        else if (item.status === 'recording') tags.push(tag('Recording', 'recording'));
-        else tags.push(tag(this.statusLabel(item.status)));
-        if (item.is_partial) tags.push(tag('Partial', 'warn'));
-        if (item.status === 'completed' && item.watched) tags.push(tag('Watched'));
-        if (item.ad_detect_status === 'pending') tags.push(tag('Waiting to find breaks'));
-        if (item.ad_detect_status === 'running') tags.push(tag('Finding breaks…'));
-        if (item.ad_detect_status === 'unavailable') tags.push(tag('Break detection unavailable'));
-        if (item.ad_detect_status === 'done') tags.push(tag('Breaks marked'));
-        if (item.ad_detect_status === 'failed') tags.push(tag('Break detection failed', 'bad'));
-        if (item.compress_status === 'done') tags.push(tag('Compressed'));
-
-        // The reasons are written in the card, never only in a hover title.
-        const notes = [];
-        if (item.is_partial) {
-            const minutes = Math.round((Number(item.missed_start_ms) || 0) / 60000);
-            const why = item.missed_start_ms > 30000
-                ? `missing the first ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`
-                : 'stopped before the programme ended';
-            notes.push(`<p class="rec-note"><b>Partial:</b> ${why}</p>`);
+    /** What a card's ⋯ menu offers. */
+    menuItems(key) {
+        const [kind, id] = String(key).split(':');
+        const one = kind === 'continue' ? (this.data.recordings || []).find(r => String(r.id) === id) : null;
+        const entry = one ? this.entries([one])[0] : this.entryOf(key);
+        if (!entry || entry.kind === 'problem') return [];
+        const seen = this.drawn.get(entry.key), item = entry.items.length === 1 ? entry.items[0] : null;
+        const done = entry.items.filter(i => i.status === 'completed');
+        const rows = [];
+        if (item && this.isPartWatched(item)) rows.push({ label: 'Start again', run: () => this.play(item.id, { from: 0 }) });
+        if (done.length) {
+            const watched = done.every(i => i.watched);
+            rows.push({ label: watched ? 'Unwatched' : 'Watched', run: () => this.setWatched(done, !watched) });
         }
-        if (item.status === 'failed' && item.error) notes.push(`<p class="rec-err">${e(item.error)}</p>`);
-        // #554: what a recording that changed format lacks, here or everywhere (docs/CLIENT-CONTRACT.md). Gaps, before it, are not shown.
-        const format = item.status === 'completed' && /The recording (went|may have gone) on in another format.*/.exec(item.error || '');
-        if (format) notes.push(`<p class="rec-note">${e(format[0])}</p>`);
-        if (item.ad_detect_status === 'unavailable' && item.ad_detect_error) notes.push(`<p class="rec-note"><b>Break detection unavailable:</b> ${e(item.ad_detect_error)}</p>`);
-        if (item.ad_detect_status === 'failed' && item.ad_detect_error) notes.push(`<p class="rec-err"><b>Break detection failed:</b> ${e(item.ad_detect_error)}</p>`);
-        if (progress) notes.push(`<p class="rec-progress"><span class="pig-amount">${e(progress.left)}</span></p>`);
-
-        const actions = item.status === 'failed'
-            ? `<button type="button" class="btn btn-secondary" data-action="delete" data-id="${id}">Delete</button>`
-            : (item.status === 'completed'
-                ? `<button type="button" class="btn ${String(item.id) === primaryId ? 'btn-primary' : 'btn-secondary'} btn-play" data-action="play" data-id="${id}">${REC_PLAY_ICON}Play</button>`
-                : (item.status === 'recording' && item.watch_live === true
-                    ? `<button type="button" class="btn btn-secondary btn-play" data-action="watch" data-id="${id}">${REC_PLAY_ICON}Watch from start</button>`
-                    : ''))
-              + `<button type="button" class="btn btn-secondary btn-more" data-action="more" data-id="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="More for ${e(item.title)}">⋯</button>`;
-
-        const pick = !this.view.selecting ? '' : (this.pickable(item)
-            ? `<label class="rec-pick"><input type="checkbox" data-action="pick" data-id="${id}" aria-label="Select ${e(item.title)}"${this.view.selected.has(String(item.id)) ? ' checked' : ''}></label>`
-            : '<span class="rec-pick is-off" title="Still recording: use Stop in Coming up">Recording</span>');
-        const picked = this.view.selecting && this.view.selected.has(String(item.id)) ? ' is-picked' : '';
-        return `<article class="rec-tile${picked}" data-id="${id}">${pick}${art}${bar}<div class="rec-tile-body">
-            <h4 class="rec-title" title="${e(item.title)}">${e(item.title)}</h4>
-            <div class="rec-meta">${meta}</div>
-            <div class="rec-tags">${tags.join('')}</div>
-            ${notes.join('')}
-            <div class="rec-actions">${actions}</div>
-        </div></article>`;
-    },
-
-    /** What the "⋯" menu of a recording offers. */
-    menuItems(id) {
-        const item = (this.data.recordings || []).find(r => String(r.id) === String(id));
-        if (!item) return [];
-        const items = [];
-        if (item.status === 'completed') {
+        if (item && item.status === 'completed') {
+            const changed = this.formatText(item);
+            if (changed) rows.push({ label: 'What is missing', run: () => this.popUp({ ...this.popUpHead(item, [changed]), rows: [{ label: 'Play', run: () => this.play(item.id) }] }) });
             // #554: a player shows only one format of a .ts, so its parts are downloaded one by one.
             const parts = item.segment_original ? JSON.parse(item.segment_parts || '[]') : [];
-            if (!parts.length || item.segment_original !== item.file_path) items.push({ label: 'Download', href: API.recordings.downloadUrl(item.id), download: true });
-            parts.forEach((part, i) => items.push({ label: `Download part ${i + 1}, from ${this.formatClock(part.startSec)}`, href: API.recordings.partUrl(item.id, i + 1), download: true }));
+            if (!parts.length || item.segment_original !== item.file_path) rows.push({ label: 'Download', href: API.recordings.downloadUrl(item.id), download: true });
+            parts.forEach((part, i) => rows.push({ label: `Download part ${i + 1}, from ${this.formatClock(part.startSec)}`, href: API.recordings.partUrl(item.id, i + 1), download: true }));
             // #62: as the Apple app's Find breaks; not while a search runs, and not where this image has no detector.
             if (!['running', 'pending', 'unavailable'].includes(item.ad_detect_status)) {
                 const label = item.ad_detect_status === 'failed' ? 'Retry finding breaks' : (item.ad_detect_status === 'done' ? 'Find breaks again' : 'Find breaks');
-                items.push({ label, run: () => this.findBreaks(item.id) });
+                rows.push({ label, run: () => this.findBreaks(item.id) });
             }
         }
-        items.push({ label: 'Delete', run: () => this.deleteRecording(item.id), danger: true });
-        return items;
+        rows.push({ label: 'Delete', run: () => this.deleteEntry(one ? entry : this.only(entry, seen)), danger: true });
+        rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key) });
+        return rows;
     },
 
-    // 0207: this login's progress through a completed recording: a bar part-way through (with the time left); the
-    // "Watched" tag once watched; nothing for one not started.
-    progressOf(item) {
-        if (item.status !== 'completed' || item.watched) return null;
-        const position = Number(item.position_sec) || 0;
-        const duration = Number(item.duration_sec) || 0;
-        if (position <= 0 || duration <= 0) return null;
-        const percent = Math.min(100, Math.max(1, Math.round((position / duration) * 100)));
-        const minutes = Math.max(1, Math.round((duration - position) / 60));
-        const left = minutes < 60 ? `${minutes} min left`
-            : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''} left`;
-        return { percent, left };
+    async setWatched(items, watched) {
+        try {
+            await Promise.all(items.map(i => API.recordings.setPosition(i.id, 0, watched)));
+        } catch (err) {
+            UI.toast(UI.errorText(err, 'Could not change it.'), { kind: 'error' });
+        }
+        await this.refresh();
     },
 
-    // H:MM:SS
+    // ---- choosing several ------------------------------------------------------
+
+    // A card is a game or a title, so a refresh can add a recording to it: only those the person saw on it are deleted.
+    only(entry, ids = []) { return { ...entry, items: entry.items.filter(i => ids.includes(i.id)) }; },
+
+    /** Not one with a part still recording: stopping that asks first. */
+    pickable(entry) { return !this.isRecording(entry); },
+
+    startSelecting(key) {
+        this.view.selecting = true;
+        this.view.selected = new Map();
+        const entry = key && this.entryOf(key);
+        if (entry && this.pickable(entry)) this.view.selected.set(key, this.drawn.get(key) || []);
+        this.draw();
+        const at = this.buttonOf('pick', key) || this.buttonOf('stop-selecting', 'cancel');
+        if (at && at.focus) at.focus({ preventScroll: true });
+    },
+    stopSelecting() { this.view.selecting = false; this.view.selected = new Map(); },
+    togglePicked(key) {
+        const { selected } = this.view;
+        if (selected.has(key)) selected.delete(key); else selected.set(key, this.drawn.get(key) || []);
+        this.draw();
+    },
+
+    // ---- the filter ------------------------------------------------------------
+
+    /** The filter button's words: "All · Filter", or what is chosen. */
+    filterWords() {
+        const f = this.view.filter;
+        const names = { type: { sport: 'Sport', tv: 'TV' }[f.type], status: { new: 'Unwatched', progress: 'In progress', watched: 'Watched' }[f.status],
+            sport: f.sport, league: this.leagueName(f.league), team: f.team };
+        const chosen = Object.keys(names).filter(k => f[k] !== 'all').map(k => names[k]);
+        return `${chosen.length ? (chosen.length > 2 ? `${chosen.length} chosen` : chosen.join(' · ')) : 'All'} · Filter`;
+    },
+
+    /** The filter's panel: a row for each thing to choose by, its choices in its place; the page behind follows at once. */
+    openFilter() {
+        const f = this.view.filter;
+        let panel = null;
+        const apply = (patch) => {
+            Object.assign(f, patch);
+            if ('sport' in patch) Object.assign(f, { league: 'all', team: 'all' });
+            if ('league' in patch) f.team = 'all';
+            this.drawRecorded();
+        };
+        const main = (focus = 0) => {
+            const rows = this.filterRows(this.allEntries()), n = this.arrange(this.allEntries()).length;
+            const valueOf = (r) => (r.options.find(([v]) => v === f[r.id]) || ['', ''])[1];
+            const spec = { title: 'Filter recordings', meta: `${n} ${n === 1 ? 'match' : 'matches'}`, side: true, rows: [
+                ...rows.map((r, i) => ({ label: r.label, value: `${valueOf(r)} ›`, stay: true, run: () => choices(r, i) })),
+                { label: 'Reset filters', stay: true, run: () => { apply({ ...RecordingsPage.NO_FILTER }); main(0); } }
+            ] };
+            if (panel) panel.update(spec, { focus }); else panel = this.popUp(spec);
+        };
+        const choices = (row, at) => panel.update({ title: row.label, meta: '', rows: row.options.map(([value, words]) => (
+            { label: words, checked: f[row.id] === value, stay: true, run: () => { apply({ [row.id]: value }); main(at); } })) },
+        { focus: Math.max(0, row.options.findIndex(([v]) => v === f[row.id])) });
+        main();
+        // The page was drawn while the panel was open, so its button is a new one.
+        this._popUp.el.addEventListener('close', () => { const b = this.buttonOf('filter', 'filter'); if (b && b.focus) b.focus({ preventScroll: true }); });
+    },
+
+    // ---- commercial breaks -----------------------------------------------------
+
+    /** H:MM:SS */
     formatClock(sec) {
         const total = Math.max(0, Math.floor(Number(sec) || 0));
         const h = Math.floor(total / 3600);
@@ -290,10 +331,11 @@ Object.assign(RecordingsPage.prototype, {
         return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     },
 
-    /** #62: look for commercial breaks now (or again); the card's tag follows it from waiting to marked or failed. */
+    /** #62: look for commercial breaks now (or again); a notice says how it ended. */
     async findBreaks(id) {
         try {
             await API.recordings.detectAds(id);
+            (this._breaksAsked ||= new Set()).add(String(id));
             UI.toast('Looking for commercial breaks. This can take a few minutes.');
             await this.refresh();
             this.startBreaksWatch();
@@ -302,15 +344,26 @@ Object.assign(RecordingsPage.prototype, {
         }
     },
 
+    /** The searches this page asked for that have ended since: said once each. */
+    tellBreaksDone() {
+        for (const id of [...(this._breaksAsked || [])]) {
+            const item = (this.data.recordings || []).find(r => String(r.id) === id);
+            if (item && ['running', 'pending'].includes(item.ad_detect_status)) continue;
+            this._breaksAsked.delete(id);
+            if (!item) continue;
+            if (item.ad_detect_status === 'done') UI.toast(`Breaks found in ${item.title}.`);
+            else UI.toast(`Could not find the breaks in ${item.title}.${item.ad_detect_error ? ` ${item.ad_detect_error}` : ''}`, { kind: 'error' });
+        }
+    },
+
     startBreaksWatch() {
         if (this._breaksTimer) clearInterval(this._breaksTimer);
         this._breaksTimer = setInterval(async () => {
             // Only refresh while this page is actually on screen, in a visible tab (#239).
-            if (document.hidden || (this.recordingsList && this.recordingsList.offsetParent === null)) return;
+            if (document.hidden || (this.lists.recorded && this.lists.recorded.offsetParent === null)) return;
             await this.refresh();
-            const stillGoing = (this.recordings || []).some(
-                r => ['running', 'pending'].includes(r.ad_detect_status)
-            );
+            this.tellBreaksDone();
+            const stillGoing = (this.data.recordings || []).some(r => ['running', 'pending'].includes(r.ad_detect_status));
             if (!stillGoing) {
                 clearInterval(this._breaksTimer);
                 this._breaksTimer = null;
@@ -318,43 +371,14 @@ Object.assign(RecordingsPage.prototype, {
         }, 4000);
     },
 
-    /**
-     * Resume watching after a page load if the server is finding breaks, so
-     * the status is live whether or not this browser started the job.
-     */
+    /** Resume watching after a page load if the server is still looking for breaks in something. */
     resumeBreaksWatchIfNeeded() {
-        const active = (this.recordings || []).some(
-            r => ['running', 'pending'].includes(r.ad_detect_status)
-        );
-        if (active) this.startBreaksWatch();
-    },
-
-    // A recording scheduled since 0121 (or by the Apple client) stores the library's
-    // /api/logo/ path; an older one may hold the provider's own logo URL, used as is
-    // (the server's image passthrough went in 0122).
-    proxiedLogo(url) {
-        return url || '/img/placeholder.png';
-    },
-
-    formatSize(bytes) {
-        if (!bytes) return '';
-        const gb = bytes / (1024 * 1024 * 1024);
-        if (gb >= 1) return `${gb.toFixed(1)} GB`;
-        const mb = bytes / (1024 * 1024);
-        return `${mb.toFixed(0)} MB`;
+        if ((this.data.recordings || []).some(r => ['running', 'pending'].includes(r.ad_detect_status))) this.startBreaksWatch();
     },
 
     statusLabel(status) {
-        const labels = {
-            scheduled: 'Scheduled',
-            waiting: 'Waiting for viewer',
-            recording: 'Recording',
-            completed: 'Completed',
-            failed: 'Failed',
-            cancelled: 'Cancelled',
-            cancelling: 'Cancelling…',
-            missed: 'Missed'
-        };
+        const labels = { scheduled: 'Scheduled', waiting: 'Waiting', recording: 'Recording', completed: 'Recorded', failed: 'Failed',
+            cancelled: 'Cancelled', cancelling: 'Cancelling…', missed: 'Missed' };
         return labels[status] || status;
     }
 });

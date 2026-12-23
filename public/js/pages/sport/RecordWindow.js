@@ -454,10 +454,12 @@ Object.assign(SportsPage.prototype, {
         if (this.window === w) w.redraw();
     },
 
-    /** Cancel recording (Stop recording): at once, with the 10 s Undo; the window closes first. */
+    /** Cancel recording: at once, with the 10 s Undo; the window closes first. Stopping one in progress asks first. */
     cancelRecording(st) {
-        if (!st.rec || st.gone) return;
-        const g = st.g, id = st.rec.id, recording = { scheduleId: id, status: st.rec.status };
+        if (!st.rec || st.gone) return undefined;
+        const status = (st.schedule || st.rec).status; // the window's own reading is the newer one
+        if (status === 'recording') return this.stopRecording(st);
+        const g = st.g, id = st.rec.id, recording = { scheduleId: id, status };
         this.closeWindow();
         // Opus review of #327: the card loses its recording at once and keeps it lost through refreshes until the cancel
         // is sent and a new answer has come; Undo puts it back. The cancel is sent once: when the notice ends, or first
@@ -469,25 +471,73 @@ Object.assign(SportsPage.prototype, {
             this.render();
         };
         const entry = { id, gameId: SportsPage.cancelKey(g), notice: null, sending: null };
-        entry.send = (keepalive = false) => {
+        const booking = () => st.schedule || null; // read meanwhile, perhaps
+        entry.send = (ctl = {}) => {
             if (!entry.sending) {
                 // #417: the cancel-only route, never the DELETE (which would remove a booking that failed or was missed
                 // during the Undo, with its failed recordings and files). Nothing left to cancel (409 `ended`, 410) is
                 // not an error: the page shows what the server holds now.
                 const done = () => { Promise.resolve(this.refresh()).finally(() => this.cancels.delete(id)); };
                 const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
-                entry.sending = API.recordings.cancelScheduled(id, { keepalive }).then(done,
-                    (err) => { if (ended(err)) return done(); restore(); throw err; });
+                entry.sending = this.hasStarted(id, st, ctl).then((started) => {
+                    if (started !== false) {
+                        if (started) recording.status = 'recording';
+                        restore();
+                        UI.toast(started ? `${g.title} has started recording, so it was not cancelled.` : `The recording of ${g.title} could not be checked, so it was not cancelled.`);
+                        return this.refresh();
+                    }
+                    const sent = API.recordings.cancelScheduled(id, { keepalive: true, booking: booking() });
+                    ctl.dispatched?.();
+                    return sent.then(done, (err) => {
+                        if (ended(err)) return done();
+                        restore();
+                        const kept = API.recordings.notCancelled(err, g.title);
+                        if (!kept) throw err;
+                        UI.toast(kept);
+                        return this.refresh();
+                    });
+                }).finally(() => ctl.dispatched?.());
             }
             return entry.sending;
         };
         this.cancels.set(id, entry);
         this.hideCancelled();
         this.render();
-        entry.notice = UI.undoable(`Recording of ${g.title} ${recording.status === 'recording' ? 'stopped' : 'cancelled'}.`, {
+        entry.notice = UI.undoable(`Recording of ${g.title} cancelled.`, {
             undo: () => { if (!entry.sending) restore(); },
-            failText: 'The recording could not be cancelled.',
-            commit: ({ keepalive } = {}) => entry.send(keepalive) });
+            failText: 'The recording could not be cancelled.', booking,
+            commit: (ctl) => entry.send(ctl) });
+        return undefined;
+    },
+
+    /**
+     * Whether a booking whose cancel is about to be sent has begun in its 10 s Undo: then only Stop, which asks, ends it.
+     * Asked again of the server; with the page going (`ctl`, UI.undoable's), or no answer, its start less its
+     * lead-in having passed says so. Null: not known (its booking was never read either), so nothing is sent.
+     */
+    async hasStarted(id, st, ctl = {}) {
+        ctl.hold?.();
+        if (!(ctl.leaving ?? ctl.keepalive)) {
+            const rows = await Promise.race([API.recordings.getScheduled().catch(() => null), ...(ctl.left ? [ctl.left.then(() => null)] : [])]);
+            if (Array.isArray(rows)) return rows.some(r => r && r.id === id && r.status === 'recording');
+        }
+        const { schedule } = st; // read meanwhile, perhaps
+        const start = schedule ? Number(schedule.program_start) - (Number(schedule.pre_buffer_min) || 0) * 60000 : NaN;
+        return Number.isFinite(start) ? start <= Date.now() : null;
+    },
+
+    async stopRecording(st) {
+        const { g, rec } = st;
+        this.closeWindow();
+        if (!await PopUp.askStop(g.title)) return;
+        try {
+            await API.recordings.cancelScheduled(rec.id);
+            UI.toast(`Recording of ${g.title} stopped.`);
+        } catch (err) {
+            if (API.recordings.nothingToCancel(err)) UI.toast(`${g.title} had already ended, so there was nothing to stop.`);
+            else UI.toast(UI.errorText(err, 'The recording could not be stopped.'), { kind: 'error' });
+        }
+        await this.refresh();
     },
 
     /**
@@ -589,6 +639,7 @@ Object.assign(SportsPage.prototype, {
         const a = st.airings[st.index];
         if (!a) throw plain('Choose a channel to record on.');
         if (SportsPage.cancellingFor(this.game(g.id) || g, a)) throw plain(SportsPage.CANCELLING);
+        await this.keepBooking(g, a.c, a);
         // Codex #327 (high): set to record meanwhile (another tab, person or rule)? Then the person's padding goes to that
         // recording (0662: never a second schedule); a list that cannot be read records nothing.
         const listed = await rows(SportsPage.UNCHECKED);

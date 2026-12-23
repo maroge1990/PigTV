@@ -108,7 +108,6 @@ Object.assign(VideoPlayer.prototype, {
                 // is about a play that no longer exists, so nothing is taken over.
                 if (stale()) return VideoPlayer.SUPERSEDED;
                 if (!proceed) {
-                    this.updateTranscodeStatus('idle', otherViewer ? 'Another device is watching' : 'Recording in progress');
                     // Not null: null means "the server could not start it", which play()
                     // answers by asking again - and answering "no" to the prompt and then
                     // taking the other viewer's stream anyway is the one outcome the prompt
@@ -195,10 +194,11 @@ Object.assign(VideoPlayer.prototype, {
             this._promptAbandoned = false;
 
             if (stopNow) {
-                await this.stop();
+                if (window.app?.currentPage === 'live') this.close(); // back to the page before, as Close does
+                else this.userStop();
             } else if (abandoned || generation !== this._playGeneration) {
                 // The question went away because playback changed (another channel, or stopped) or the person left
-                // Live TV, or because another question took its place, not because it was declined: ask again at a later
+                // the player, or because another question took its place, not because it was declined: ask again at a later
                 // check (never the question that replaced it, which is on screen now).
                 if (this._promptedFor === prompt.scheduleId) this._promptedFor = null;
             } else {
@@ -220,7 +220,6 @@ Object.assign(VideoPlayer.prototype, {
         this.currentStrategy = decision.strategy || null;
         this.currentSessionId = decision.sessionId || null;
         this.currentStreamInfo = decision.info || null;
-        this.updateQualityBadge();
 
         // What the measurement events (play-start / play-end) will say about this play.
         this._playMeta = {
@@ -230,12 +229,6 @@ Object.assign(VideoPlayer.prototype, {
             hlsDelivery: true
         };
         this._resolveMs = this.elapsedSincePlayStart();
-
-        const label = {
-            direct: ['direct', 'Direct'],
-            transcode: ['transcoding', `HLS (video ${decision.videoMode === 'copy' ? 'copied' : 'encoded'})`]
-        }[decision.strategy] || ['direct', 'Direct'];
-        this.updateTranscodeStatus(label[0], label[1]);
 
         if (decision.container === 'hls') {
             this.currentUrl = API.withStreamToken(decision.url);
@@ -256,7 +249,6 @@ Object.assign(VideoPlayer.prototype, {
         this.rememberChannel(channel);
         this.updateTabTitle();
         this.updateNowPlaying(channel);
-        this.showNowPlayingOverlay();
         this.fetchEpgData(channel);
         this.startConflictWatch();
         this.startStallWatch();

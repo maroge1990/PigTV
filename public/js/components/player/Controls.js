@@ -43,16 +43,10 @@ Object.assign(VideoPlayer.prototype, {
             this.container.style.height = 'calc(var(--vh) * 100)';
         }
 
-        // Apply safe area + iOS toolbar padding to controls overlay
-        if (this.controlsOverlay) {
-            this.controlsOverlay.style.paddingBottom = 'calc(env(safe-area-inset-bottom, 0px) + var(--ios-ui-bottom, 0px) + 12px)';
-        }
-
         const btnPlay = document.getElementById('btn-play');
         const btnMute = document.getElementById('btn-mute');
         const btnFullscreen = document.getElementById('btn-fullscreen');
         const volumeSlider = document.getElementById('player-volume');
-        const channelNameEl = document.getElementById('player-channel-name');
 
         if (!this.controlsOverlay) return;
 
@@ -77,25 +71,10 @@ Object.assign(VideoPlayer.prototype, {
             togglePlay();
         });
 
-        // Center play button (large button shown when paused)
-        const centerPlayBtn = document.getElementById('player-center-play');
-        centerPlayBtn?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            togglePlay();
-        });
-
-        // Click on video to toggle play/pause
-        this.video?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            togglePlay();
-        });
-
         // Update play/pause UI
         const updatePlayUI = () => {
             const isPaused = this.video.paused;
-            const hasVideo = this.video.src && this.video.src !== '' && this.video.readyState > 0;
 
-            // Bottom bar button
             const iconPlay = btnPlay?.querySelector('.icon-play');
             const iconPause = btnPlay?.querySelector('.icon-pause');
 
@@ -104,10 +83,7 @@ Object.assign(VideoPlayer.prototype, {
                 iconPause.classList.toggle('hidden', isPaused);
             }
 
-            // Center play button - show only when paused AND video is loaded
-            if (centerPlayBtn) {
-                centerPlayBtn.classList.toggle('show', isPaused && hasVideo);
-            }
+            btnPlay?.setAttribute('aria-label', isPaused ? 'Play' : 'Pause');
         };
 
         this.video.addEventListener('play', updatePlayUI);
@@ -184,37 +160,15 @@ Object.assign(VideoPlayer.prototype, {
 
         this.video.addEventListener('volumechange', updateVolumeUI);
 
-        // Captions
-        this.captionsBtn = document.getElementById('player-captions-btn');
-        this.captionsMenu = document.getElementById('player-captions-menu');
-        this.captionsList = document.getElementById('player-captions-list');
-        this.captionsMenuOpen = false;
-
-        this.captionsBtn?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this.toggleCaptionsMenu();
-        });
-
-        // Close captions menu when clicking outside
-        document.addEventListener('click', (e) => {
-            if (this.captionsMenuOpen &&
-                !this.captionsMenu.contains(e.target) &&
-                !this.captionsBtn.contains(e.target)) {
-                this.closeCaptionsMenu();
-            }
-        });
-
         // Fullscreen
         btnFullscreen?.addEventListener('click', (e) => {
             e.stopPropagation();
             this.toggleFullscreen();
         });
 
-        // Picture-in-Picture
-        const btnStop = document.getElementById('btn-stop');
-        btnStop?.addEventListener('click', (e) => {
+        for (const id of ['btn-stop', 'player-overlay-close']) document.getElementById(id)?.addEventListener('click', (e) => {
             e.stopPropagation();
-            this.userStop();
+            this.close();
         });
 
         const btnGoLive = document.getElementById('btn-go-live');
@@ -226,60 +180,35 @@ Object.assign(VideoPlayer.prototype, {
         const btnPip = document.getElementById('btn-pip');
         btnPip?.addEventListener('click', (e) => {
             e.stopPropagation();
-            this.togglePictureInPicture();
-        });
-
-        // Overflow Menu
-        const btnOverflow = document.getElementById('btn-overflow');
-        const overflowMenu = document.getElementById('player-overflow-menu');
-
-        btnOverflow?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            overflowMenu?.classList.toggle('hidden');
-        });
-
-        // Copy Stream URL
-        const btnCopyUrl = document.getElementById('btn-copy-url');
-        btnCopyUrl?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this.copyStreamUrl();
-            overflowMenu?.classList.add('hidden');
-        });
-
-        // Close overflow menu when clicking outside
-        document.addEventListener('click', (e) => {
-            if (overflowMenu && !overflowMenu.classList.contains('hidden') &&
-                !overflowMenu.contains(e.target) && e.target !== btnOverflow) {
-                overflowMenu.classList.add('hidden');
-            }
+            this.leavePlaying();
         });
 
         this.initPlayerActions();
+        this.initCard();
+        this.initFloating();
 
-        this.container.addEventListener('dblclick', () => this.toggleFullscreen());
+        // on the picture only: two quick presses on a button are two presses
+        this.container.addEventListener('dblclick', (e) => { if (!e.target.closest('button, input, .pl-pill, .pl-card, .player-prompt')) this.toggleFullscreen(); });
 
         // Overlay Auto-hide Logic
         let overlayTimeout;
-        const sidebarExpandBtn = document.getElementById('sidebar-expand-btn');
 
         const showOverlay = () => {
-            // Idle player (#320): the "Select a channel" / Resume overlay is showing. The controls overlay would sit on
+            // Idle player (#320): the loading, failure or Resume overlay is showing. The controls overlay would sit on
             // top of its Resume button and take the click, and there is nothing for the controls to control.
             if (this.overlay && !this.overlay.classList.contains('hidden')) return;
             // #321: the favourite can have changed from the channel list's star meanwhile; read it as the controls appear.
-            if (this.controlsOverlay.classList.contains('hidden')) this.updatePlayerActions();
+            if (this.controlsOverlay.classList.contains('hidden')) { this.updatePlayerActions(); this.drawCard(); }
             this.controlsOverlay.classList.remove('hidden');
             this.container.style.cursor = 'default';
-            sidebarExpandBtn?.classList.add('visible');
             resetOverlayTimer();
         };
 
         const hideOverlay = () => {
-            if (!this.video.paused) {
-                this.controlsOverlay.classList.add('hidden');
-                this.container.style.cursor = 'none';
-                sidebarExpandBtn?.classList.remove('visible');
-            }
+            // Not under the keyboard: a control that fades loses the focus (Escape puts them away)
+            if (this.video.paused || this._list || this.controlsOverlay.querySelector(':focus-visible')) return;
+            this.controlsOverlay.classList.add('hidden');
+            this.container.style.cursor = 'none';
         };
 
         const resetOverlayTimer = () => {
@@ -289,25 +218,34 @@ Object.assign(VideoPlayer.prototype, {
             }
         };
 
+        this.showControls = showOverlay;
+        this.hideControls = hideOverlay;
+        this.toggleControls = () => (this.controlsOverlay.classList.contains('hidden') ? showOverlay() : hideOverlay());
         this.container.addEventListener('mousemove', showOverlay);
+        this.container.addEventListener('focusin', showOverlay); // the keyboard reached a control
+        this.container.addEventListener('focusout', () => resetOverlayTimer());
         this.container.addEventListener('click', (e) => {
+            const onPicture = e.target === this.video || e.target === this.container || e.target.classList.contains('watch-overlay') || e.target.classList.contains('pl-mid');
+            // An open list closes, and that is all the click does
+            if (this._list) { if (!e.target.closest?.('.pl-list')) this.closeList(); return; }
+            // By touch the first tap shows the controls and the next hides them; a mouse has them already, and pauses
+            // (as they were when the finger came down: the browser sends a mouse move of its own before the click)
+            if (onPicture && this._touched) { if (this._tapShows) showOverlay(); else hideOverlay(); return; }
             showOverlay();
-            // Only toggle play if clicking directly on video or container (not controls)
-            if (e.target === this.video || e.target === this.container || e.target.classList.contains('watch-overlay')) {
-                togglePlay();
-            }
+            if (onPicture) togglePlay();
         });
-        this.container.addEventListener('touchstart', showOverlay);
+        this.container.addEventListener('pointerdown', (e) => {
+            this._touched = e.pointerType === 'touch';
+            this._tapShows = this.controlsOverlay.classList.contains('hidden');
+        });
 
         this.video.addEventListener('play', resetOverlayTimer);
         this.video.addEventListener('pause', showOverlay);
 
-        // Update Title when channel changes
-        window.addEventListener('channelChanged', (e) => {
-            if (channelNameEl && e.detail) {
-                channelNameEl.textContent = e.detail.name || e.detail.tvgName || 'Live TV';
-            }
+        // The card says the new channel
+        window.addEventListener('channelChanged', () => {
             this.updatePlayerActions();
+            this.drawCard();
             showOverlay();
         });
 
@@ -365,48 +303,6 @@ Object.assign(VideoPlayer.prototype, {
     },
 
     /**
-     * Copy current stream URL to clipboard
-     */
-    copyStreamUrl() {
-        if (!this.currentUrl) {
-            console.warn('[Player] No stream URL to copy');
-            return;
-        }
-
-        let streamUrl = this.currentUrl;
-
-        // If it's a relative URL, make it absolute
-        if (streamUrl.startsWith('/')) {
-            streamUrl = window.location.origin + streamUrl;
-        }
-
-        const showPromptFallback = () => {
-            prompt('Copy this URL:', streamUrl);
-        };
-
-        // navigator.clipboard is only available in secure contexts (HTTPS/localhost)
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(streamUrl).then(() => {
-                // Show brief feedback
-                const btn = document.getElementById('btn-copy-url');
-                if (btn) {
-                    const originalText = btn.textContent;
-                    btn.textContent = 'Copied';
-                    setTimeout(() => {
-                        btn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg> Copy stream URL`;
-                    }, 1500);
-                }
-                console.log('[Player] Stream URL copied:', streamUrl);
-            }).catch(() => {
-                showPromptFallback();
-            });
-        } else {
-            // Fallback for insecure contexts (HTTP)
-            showPromptFallback();
-        }
-    },
-
-    /**
      * Jump back to the live edge. On an HLS stream that means seeking to the
      * end of the seekable range.
      */
@@ -450,6 +346,12 @@ Object.assign(VideoPlayer.prototype, {
         return edge ? Math.max(0, end - this.video.currentTime) : null;
     },
 
+    /** How far behind the edge hls.js keeps an ordinary live picture (3 segments, about 12 s): that is live, not behind. */
+    liveTarget() {
+        const target = this.hls && this.hls.targetLatency;
+        return typeof target === 'number' && Number.isFinite(target) && target > 0 ? target : 0;
+    },
+
     /** The Go to live button back to unknown (a stream switch), until the new stream shows its live edge. */
     /** Codex r5: the Go to live control, through the player's document (none in a bare harness: null). */
     liveButton() {
@@ -472,7 +374,7 @@ Object.assign(VideoPlayer.prototype, {
         const btn = this.liveButton();
         if (!btn) return;
         const latency = this.getLiveLatency();
-        const state = VideoPlayer.liveEdgeState(latency);
+        const state = VideoPlayer.liveEdgeState(latency, this.liveTarget());
         const name = state === 'live' ? 'Live' : 'Go to live';
         btn.classList.toggle('at-live', state === 'live');
         btn.setAttribute('data-live-state', state);
@@ -484,10 +386,11 @@ Object.assign(VideoPlayer.prototype, {
      * Handle keyboard shortcuts
      */
     handleKeyboard(e) {
-        // #320: the keys belong to Live TV. On the Guide, Recordings, Settings or Sport the player is hidden, and
+        // #320: the keys belong to the player. On the Guide, Recordings, Settings or Sport the player is hidden, and
         // its volume and play state are not changed from there.
         if (window.app && window.app.currentPage !== 'live') return;
         if (document.activeElement.tagName === 'INPUT') return;
+        if (e.key !== 'Escape' && e.key !== 'i') this.showControls?.(); // the way back to them without a mouse
         // Space on a focused control is that control's (F4), not play/pause.
         if (e.key === ' ' && e.target?.closest?.('button, [data-key-activate], select, textarea')) return;
 
@@ -510,14 +413,19 @@ Object.assign(VideoPlayer.prototype, {
                     e.preventDefault();
                     this.video.volume = Math.min(1, this.video.volume + 0.1);
                 }
-                // If arrowKeysChangeChannel is true, let HomePage handle it
+                // If arrowKeysChangeChannel is true, LivePage handles it
                 break;
             case 'ArrowDown':
                 if (!this.settings.arrowKeysChangeChannel) {
                     e.preventDefault();
                     this.video.volume = Math.max(0, this.video.volume - 0.1);
                 }
-                // If arrowKeysChangeChannel is true, let HomePage handle it
+                // If arrowKeysChangeChannel is true, LivePage handles it
+                break;
+            case 'Escape':
+                if (this._list) { this.closeList({ focus: true }); break; }
+                if (this.controlsOverlay?.contains(document.activeElement)) document.activeElement.blur();
+                this.hideControls?.();
                 break;
             case 'ArrowLeft':
                 e.preventDefault();
@@ -535,77 +443,50 @@ Object.assign(VideoPlayer.prototype, {
                 break;
             case 'PageUp':
             case 'ChannelUp':
+                if (this._list || this._prompt) break; // it scrolls the list, or a question waits
                 e.preventDefault();
                 this.channelUp();
                 break;
             case 'PageDown':
             case 'ChannelDown':
+                if (this._list || this._prompt) break;
                 e.preventDefault();
                 this.channelDown();
                 break;
             case 'l':
             case 'Backspace':
-                // #321: Last channel (only on Live TV, as every key here); Ctrl/Cmd/Alt+L stay the browser's (address bar)
+                // #321: Last channel (only on the player, as every key here); Ctrl/Cmd/Alt+L stay the browser's (address bar)
                 if (e.ctrlKey || e.metaKey || e.altKey || !this.previousChannel()) break;
                 e.preventDefault();
                 this.lastChannel();
                 break;
             case 'i':
-                // Show/hide info overlay
                 e.preventDefault();
-                if (this.nowPlaying.classList.contains('hidden')) {
-                    this.showNowPlayingOverlay();
-                } else {
-                    this.hideNowPlayingOverlay();
-                }
+                this.toggleControls();
                 break;
         }
     },
 
-    /**
-     * Go to previous channel
-     */
+    /** The channel before this one in the Channels list (the game before, for a game played from Sport). */
     channelUp() {
-        if (!window.app?.channelList) return;
-        // #334: a game played from Sport steps through the live games, as the sidebar lists them (Codex r4: only while
-        // the games are the view shown, as the arrow keys)
-        if (window.app.channelList.gamesShown?.()) { window.app.channelList.stepGame(-1); return; }
-        const channels = window.app.channelList.getVisibleChannels();
-        if (channels.length === 0) return;
-
-        const currentIdx = this.currentChannel
-            ? channels.findIndex(c => c.id === this.currentChannel.id && String(c.sourceId) === String(this.currentChannel.sourceId))
-            : -1;
-
-        const prevIdx = currentIdx <= 0 ? channels.length - 1 : currentIdx - 1;
-        window.app.channelList.selectChannel({ channelId: channels[prevIdx].id, sourceId: channels[prevIdx].sourceId });
+        window.app?.channelList?.step(-1);
     },
 
-    /**
-     * Go to next channel
-     */
+    /** The next one. */
     channelDown() {
-        if (!window.app?.channelList) return;
-        if (window.app.channelList.gamesShown?.()) { window.app.channelList.stepGame(1); return; }
-        const channels = window.app.channelList.getVisibleChannels();
-        if (channels.length === 0) return;
-
-        const currentIdx = this.currentChannel
-            ? channels.findIndex(c => c.id === this.currentChannel.id && String(c.sourceId) === String(this.currentChannel.sourceId))
-            : -1;
-
-        const nextIdx = currentIdx >= channels.length - 1 ? 0 : currentIdx + 1;
-        window.app.channelList.selectChannel({ channelId: channels[nextIdx].id, sourceId: channels[nextIdx].sourceId });
+        window.app?.channelList?.step(1);
     }
 });
 
 Object.assign(VideoPlayer, {
+    /** Up to this many seconds behind where the stream normally plays is still live: more than a 4 s segment, less than one press of Back 10. */
+    LIVE_WITHIN_S: 8,
     /**
-     * D-85 (S1): where playback is against the live edge: 'live' (within ~10s; HLS segments are 4s, so a tighter
-     * threshold would flicker on every segment boundary), 'behind', or 'unknown' when the latency is not known yet.
+     * D-85 (S1): where playback is against the live edge: 'live', 'behind', or 'unknown' when the latency is not known
+     * yet. `target`: how far behind the edge the stream plays when it is live (liveTarget).
      */
-    liveEdgeState(latency) {
+    liveEdgeState(latency, target = 0) {
         if (typeof latency !== 'number' || !Number.isFinite(latency)) return 'unknown';
-        return latency < 10 ? 'live' : 'behind';
+        return latency < target + VideoPlayer.LIVE_WITHIN_S ? 'live' : 'behind';
     }
 });

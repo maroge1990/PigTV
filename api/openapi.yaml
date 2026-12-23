@@ -536,7 +536,8 @@ paths:
       tags:
         - Admin
       x-pigtv-clients:
-        - web
+        - ops
+      x-pigtv-caller: An admin's own script; Settings › Channels hides through /api/channels/hide/bulk
       x-pigtv-admin: true
       requestBody:
         content:
@@ -2612,6 +2613,7 @@ paths:
         - Recordings
       x-pigtv-clients:
         - apple
+        - web
       parameters:
         - name: id
           in: path
@@ -2649,6 +2651,7 @@ paths:
         - Recordings
       x-pigtv-clients:
         - apple
+        - web
       parameters:
         - name: id
           in: path
@@ -3099,6 +3102,39 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notStarted:
+                  type: boolean
+                  description: "Only if it has not started: a recording one answers 409 `started` and nothing changes"
+                expect:
+                  type:
+                    - object
+                    - "null"
+                  description: "The channel and airing the viewer saw: a schedule moved since answers 409 `moved` and nothing changes"
+                  properties:
+                    sourceId:
+                      type:
+                        - integer
+                        - string
+                      description: Source id (a number; some clients send it as a string)
+                    channelItemId:
+                      type: string
+                    stableId:
+                      type:
+                        - string
+                        - "null"
+                    programStart:
+                      type: integer
+                  required:
+                    - sourceId
+                    - channelItemId
+                    - programStart
       responses:
         "200":
           description: OK
@@ -3106,6 +3142,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScheduledRecording"
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/EitherUnauthorized"
         "409":

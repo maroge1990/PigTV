@@ -11,7 +11,7 @@ const { webSource } = require('./helpers/webSource');
 const PUBLIC = path.join(__dirname, '../public');
 const read = (f) => webSource(f);
 const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
-const CSS = noComments(webSource('css/main.css'));
+const CSS = noComments(`${webSource('css/main.css')}\n${webSource('css/player.css')}`);
 const LOGIN = read('login.html');
 const LOGIN_CSS = noComments((LOGIN.match(/<style>([\s\S]*?)<\/style>/) || [, ''])[1]);
 
@@ -38,7 +38,7 @@ function rules(css, media = []) {
 const ALL = rules(CSS);
 const decls = (body, prop) => [...body.matchAll(new RegExp(`(?:^|[;{\\s])${prop}\\s*:\\s*([^;]+)`, 'g'))].map((m) => m[1].trim());
 const inMedia = (r, re) => r.media.some((m) => re.test(m));
-const TOKEN_PX = { xs: 12, sm: 14, md: 16, lg: 20, xl: 24, '2xl': 32 };
+const TOKEN_PX = { xs: 12, sm: 14, md: 16, lg: 20, xl: 24, '2xl': 32, '3xl': 40 };
 
 test('B9: text starts at 16 px (the rem root) in both places, and nothing is set under 12 px', () => {
     const base = ALL.find((r) => r.sel === 'html, body' && !r.media.length);
@@ -79,14 +79,11 @@ test('B9/C11: the TV Guide density is a named exception; headings are tight and 
     assert.match(CSS, /font-family:\s*'Inter',/);
 });
 
-test('B9: only the named exceptions are denser than 16 px: the Guide grid, the Live TV channel list, the admin tables', () => {
+test('B9: only the named exceptions are denser than 16 px: the Guide grid, the player\'s lists, the admin tables', () => {
     const raw = webSource('css/main.css');
-    assert.match(raw, /Text-size exception \(Mark, 11 Nov 2026; docs\/DESIGN\.md\): the Live TV channel list/);
     assert.match(raw, /Text-size exception \(Mark, 11 Nov 2026; docs\/DESIGN\.md\): the admin tables/);
-    assert.match(fs.readFileSync(path.join(__dirname, '../docs/DESIGN.md'), 'utf8'), /Live TV channel list and admin tables at 14 px[\s\S]{0,80}Mark, 11 Nov 2026/);
+    assert.match(fs.readFileSync(path.join(__dirname, '../docs/DESIGN.md'), 'utf8'), /admin tables at 14 px[\s\S]{0,80}Mark, 11 Nov 2026/);
     const EXCEPTIONS = {
-        '.channel-list .group-name, .channel-list .channel-name': 'var(--text-sm)',
-        '.channel-list .channel-program': 'var(--text-xs)',
         '.user-table th': 'var(--text-sm)',
         '.settings-section .user-table th': 'var(--text-sm)',
         '.user-table td': 'var(--text-sm)',
@@ -99,13 +96,13 @@ test('B9: only the named exceptions are denser than 16 px: the Guide grid, the L
         assert.ok(r, `${sel} exists`);
         assert.deepEqual(decls(r.body, 'font-size'), [size], sel);
     }
-    // Nothing else in the channel list or a table cell is set under 16 px (the Guide grid's .epg-* rules are its own).
-    const scoped = /(^|[\s,])(td|th)\b|\.channel-list\b|\.group-name\b|\.channel-name\b|\.channel-program\b/;
+    // Nothing else in the channel tree or a table cell is set under 16 px (the Guide grid's .epg-* rules are its own).
+    const scoped = /(^|[\s,])(td|th)\b|\.group-name\b|\.channel-name\b/;
     const extra = ALL.filter((r) => scoped.test(r.sel) && !(r.sel in EXCEPTIONS) && !/\.epg-|now-playing|checkbox-label/.test(r.sel))
         .flatMap((r) => decls(r.body, 'font-size').filter((v) => /--text-(xs|sm)\)/.test(v)).map((v) => `${r.sel}: ${v}`));
     assert.deepEqual(extra, []);
     // Body-like controls and rows stay at 16 px.
-    for (const sel of ['.btn', '.nav-link', '.settings-row-name', '.subtab', '.form-input', '.search-input', '.source-select', '.context-item', '.overflow-menu-item', '.captions-option', '.checkbox-label.channel-item']) {
+    for (const sel of ['.btn', '.nav-link', '.settings-row-name', '.subtab', '.form-input', '.search-input', '.source-select', '.captions-option', '.checkbox-label.channel-item']) {
         const r = ALL.find((x) => x.sel === sel && !x.media.length && decls(x.body, 'font-size').length);
         assert.deepEqual(decls(r.body, 'font-size'), ['var(--text-md)'], sel);
     }
@@ -124,7 +121,7 @@ test('B7: one focus ring (the kit\'s 3 px / 4 px), one inset variant for clippin
     assert.equal(outlines.length, 3, 'the global ring, the inset variant and the toggle switch slider');
     const insets = ALL.filter((r) => decls(r.body, 'outline-offset').includes('var(--focus-offset-inset)'));
     assert.equal(insets.length, 1);
-    for (const s of ['.nav-link:focus-visible', '.captions-option:focus-visible', '.overflow-menu-item:focus-visible', '.ui-menu-item:focus-visible', '.context-item:focus-visible']) {
+    for (const s of ['.nav-link:focus-visible', '.captions-option:focus-visible', '.pl-row:focus-visible', '.ui-menu-item:focus-visible']) {
         assert.ok(insets[0].sel.includes(s), `${s} uses the inset variant`);
     }
     const global = ALL.find((r) => r.sel.startsWith(':where(') && r.sel.endsWith(':focus-visible') && !r.media.length);
@@ -132,7 +129,6 @@ test('B7: one focus ring (the kit\'s 3 px / 4 px), one inset variant for clippin
         assert.ok(global.sel.includes(el), `the global ring covers ${el}`);
     }
     assert.ok(ALL.some((r) => r.sel === '.setting-toggle input:focus-visible+.toggle-slider' && decls(r.body, 'outline')[0] === 'var(--focus-ring)'), 'the 14 switches show the ring');
-    assert.ok(ALL.some((r) => r.sel.includes('.favorite-btn:focus-visible') && decls(r.body, 'opacity')[0] === '1'), 'a focused heart is visible');
     assert.doesNotMatch(CSS, /outline:\s*(none|0)\b/);
     assert.ok(!ALL.some((r) => /:focus/.test(r.sel) && decls(r.body, 'box-shadow').length), 'no box-shadow ring');
     assert.doesNotMatch(LOGIN_CSS, /outline:/, 'the sign-in page uses main.css\'s ring');
@@ -164,12 +160,12 @@ test('B10: on a coarse pointer every control in the audit is at least 44 x 44 px
     const sized = (sel) => coarse.some((r) => r.sel.split(',').map((s) => s.trim()).includes(sel)
         && /(min-height|height):\s*44px/.test(r.body));
     const hit = (sel) => coarse.some((r) => r.sel.split(',').map((s) => s.trim()).includes(`${sel}::after`) && /width:\s*44px/.test(r.body) && /height:\s*44px/.test(r.body));
-    const MIN44 = ['.btn', '.nav-link', '.settings-row', '.subtab', '.btn-close', '.sidebar-collapse-btn', '.sidebar-expand-btn', '.recording-player-close',
-        '.ui-toast-action', '.ui-toast-close', '.group-header', '.context-item', '.overflow-menu-item',
+    const MIN44 = ['.btn', '.nav-link', '.settings-row', '.subtab', '.btn-close', '.pl-pill button', '.pl-live',
+        '.ui-toast-action', '.ui-toast-close',
         '.captions-option', '.ui-menu-item', '.checkbox-label', '.search-input', '.form-input', '.source-select',
         '.settings-section select', '.watch-volume'];
     assert.deepEqual(MIN44.filter((s) => !sized(s)), []);
-    assert.deepEqual(['.favorite-btn', '.search-clear', '.setting-toggle'].filter((s) => !hit(s)), []);
+    assert.deepEqual(['.search-clear', '.setting-toggle'].filter((s) => !hit(s)), []);
     const widths = coarse.find((r) => r.sel.split(',').map((s) => s.trim()).includes('.btn') && /min-width:\s*44px/.test(r.body));
     assert.ok(widths, 'width too, not only height');
 });
@@ -188,13 +184,12 @@ test('B2: colours come from the roles: no hex outside the token blocks, no retir
     assert.match(read('index.html'), /<span class="settings-value" id="version-badge">/, 'B4: the build number is text, not a rose pill');
 });
 
-test('B8: no hand-made glass; a recording is the opaque Surface card', () => {
-    assert.deepEqual(ALL.filter((r) => /backdrop-filter/.test(r.body)).map((r) => r.sel), [], 'glass is only pig-glass.css\'s .pig-glass');
-    const card = ALL.find((r) => r.sel === '.rec-card');
-    assert.ok(card, 'one Surface card rule');
-    assert.deepEqual(decls(card.body, 'background'), ['var(--color-surface)']);
-    const media = ALL.find((r) => r.sel.includes('.now-playing-overlay') && /--color-text-primary:\s*var\(--media-text\)/.test(r.body));
-    assert.ok(media && media.sel.includes('.watch-captions-menu') && media.sel.includes('.player-overflow-menu'), 'player panels keep the protected dark palette');
+test('B8: no hand-made glass; only the page behind a pop-up is blurred, by 6 px under a 15 % scrim (Mark, 14 Dec 2026)', () => {
+    const blurred = ALL.filter((r) => /backdrop-filter/.test(r.body));
+    assert.deepEqual(blurred.map((r) => r.sel), ['.popup::backdrop'], 'glass is only pig-glass.css\'s .pig-glass');
+    assert.match(blurred[0].body, /background:\s*rgba\(0, 0, 0, \.15\)[\s\S]*(?<!-)backdrop-filter:\s*blur\(6px\)/);
+    const media = ALL.find((r) => r.sel === '.video-container' && /--color-text-primary:\s*var\(--media-text\)/.test(r.body));
+    assert.ok(media, 'everything over the picture keeps the protected dark palette');
     assert.match(CSS, /--media-panel:\s*rgba\(30, 25, 37, 0\.(8[2-9]|9\d)\)/, 'player panels are at least 82 % opaque');
 });
 
@@ -203,9 +198,9 @@ test('B11: Reduce Motion, Reduce Transparency, Increase Contrast and forced colo
     const motion = block(/prefers-reduced-motion: reduce/);
     assert.ok(motion.some((r) => r.sel === '*, *::before, *::after' && /animation-iteration-count:\s*1 !important/.test(r.body) && /transition-property:\s*opacity !important/.test(r.body)));
     assert.ok(motion.some((r) => r.sel === 'html' && /scroll-behavior:\s*auto/.test(r.body)));
-    assert.ok(motion.some((r) => r.sel.includes('.favorite-btn:hover') && /transform:\s*none/.test(r.body)), 'hover scaling off');
+    assert.ok(motion.some((r) => r.sel.includes('.pl-list') && /transform:\s*none/.test(r.body)), 'the lists do not scale');
     const transparency = block(/prefers-reduced-transparency: reduce/);
-    for (const s of ['.ui-dialog::backdrop', '.channel-sidebar-overlay', '.recording-player-overlay', '.player-overlay']) {
+    for (const s of ['.ui-dialog::backdrop', '.player-overlay']) {
         assert.ok(transparency.some((r) => r.sel.includes(s)), `${s} is solid with Reduce Transparency`);
     }
     assert.ok(transparency.some((r) => /--media-panel:\s*var\(--media-raised\)/.test(r.body)));
@@ -235,10 +230,10 @@ test('C1/C4/C5/C6/C8: motion tokens, named transitions, pressed states, two-way 
     }
     assert.ok(!ALL.some((r) => /transition:[^;]*\b(width|min-width|max-height)\b/.test(r.body)), 'no width or max-height animation');
     assert.ok(ALL.some((r) => r.sel.includes('.btn:active') && inMedia(r, /no-preference/) && /scale\(0\.97\)/.test(r.body)));
-    assert.ok(ALL.some((r) => r.sel.includes('.channel-item:active')));
+    assert.ok(ALL.some((r) => r.sel.includes('.pl-row:active')));
     assert.ok(ALL.some((r) => r.sel.includes('.nav-link:active')));
-    assert.ok(ALL.some((r) => inMedia(r, /@starting-style/) && r.sel.includes('.watch-captions-menu')));
-    assert.ok(ALL.some((r) => r.sel.includes('.context-menu') && /allow-discrete/.test(r.body)));
+    assert.ok(ALL.some((r) => inMedia(r, /@starting-style/) && r.sel.includes('.pl-list')));
+    assert.ok(ALL.some((r) => r.sel.includes('.pl-list') && /allow-discrete/.test(r.body)));
     const bar = ALL.find((r) => r.sel === '#app .navbar-menu.pig-glass' && inMedia(r, /max-width: 767px/));
     assert.deepEqual(decls(bar.body, 'border-width'), ['0'], 'the phone tab bar has no line above it');
 });
@@ -264,10 +259,8 @@ test('review: a locked switch is grey and dashed, a locked field dashed; never t
     assert.equal(decls(field.body, 'border-style')[0], 'dashed');
 });
 
-test('review: provider facts use the card width with one label column; the player menu keeps a label on one line', () => {
+test('review: provider facts use the card width with one label column', () => {
     assert.ok(ALL.some((r) => r.sel === '.provider-body:not(:has(.provider-form))' && /minmax\(0, 1fr\)/.test(r.body)));
     const dt = ALL.find((r) => r.sel === '.provider-facts dt');
     assert.ok(decls(dt.body, 'min-width').length, 'every card the same label column');
-    const item = ALL.find((r) => r.sel === '.overflow-menu-item');
-    assert.equal(decls(item.body, 'white-space')[0], 'nowrap');
 });

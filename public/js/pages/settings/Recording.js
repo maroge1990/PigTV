@@ -61,7 +61,6 @@ class RecordingSettings {
             document.getElementById('dvr-setting-prompt-timeout').value = s.recordingPromptTimeoutMin ?? 3;
             document.getElementById('dvr-setting-minfree').value = s.minFreeSpaceGB ?? 10;
             document.getElementById('dvr-setting-addetect').checked = s.adDetectionEnabled === true;
-            document.getElementById('dvr-setting-adautoskip').checked = s.adAutoSkip === true;
             const notifyUrl = document.getElementById('notify-url');
             if (notifyUrl) notifyUrl.value = s.notifyWebhookUrl || '';
             const notifyFormat = document.getElementById('notify-format');
@@ -89,8 +88,7 @@ class RecordingSettings {
             await API.settings.update({
                 recordingsPath: document.getElementById('dvr-setting-path').value.trim() || '/app/recordings',
                 ...numbers,
-                adDetectionEnabled: document.getElementById('dvr-setting-addetect').checked,
-                adAutoSkip: document.getElementById('dvr-setting-adautoskip').checked
+                adDetectionEnabled: document.getElementById('dvr-setting-addetect').checked
             });
             if (status) {
                 status.textContent = 'Saved';

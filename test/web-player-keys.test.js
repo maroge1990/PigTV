@@ -58,3 +58,10 @@ test('a text field still keeps its own keys on Live TV', () => {
     assert.deepEqual(calls, []);
 });
 
+
+test('Page Up and Down change no channel under a question', () => {
+    const { player, calls } = harness();
+    player._prompt = {};
+    for (const k of ['PageUp', 'PageDown', 'ChannelUp', 'ChannelDown']) player.handleKeyboard(key(k));
+    assert.deepEqual(calls, []);
+});

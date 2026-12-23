@@ -16,16 +16,11 @@ Object.assign(VideoPlayer.prototype, {
         on('btn-favourite', () => this.toggleFavourite());
         on('btn-record', () => this.recordThis());
         on('btn-last-channel', () => this.lastChannel());
-        on('btn-audio', () => this.toggleAudioMenu());
         // Safari plays HLS itself: its audio tracks are the element's.
         const native = this.video && this.video.audioTracks;
         if (native && typeof native.addEventListener === 'function') {
             for (const type of ['addtrack', 'removetrack', 'change']) native.addEventListener(type, () => this.updateAudioTracks());
         }
-        document.addEventListener('click', (e) => {
-            const wrapper = document.getElementById('player-audio-wrapper');
-            if (this._audioMenuOpen && wrapper && !wrapper.contains(e.target)) this.closeAudioMenu();
-        });
         this.updatePlayerActions();
     },
 
@@ -35,7 +30,7 @@ Object.assign(VideoPlayer.prototype, {
         const store = FavouriteStore.shared();
         if (this._favStore !== store) {
             this._favStore = store;
-            store.subscribe(() => this.updatePlayerActions());
+            store.subscribe(() => { this.updatePlayerActions(); this.drawCard(); });
         }
         return store;
     },
@@ -52,7 +47,6 @@ Object.assign(VideoPlayer.prototype, {
             const label = isFavourite ? 'Unfavourite' : 'Favourite';
             fav.setAttribute('aria-pressed', String(isFavourite));
             fav.setAttribute('aria-label', label);
-            fav.title = label;
             fav.classList.toggle('active', isFavourite);
             fav.querySelector('.icon-fav-on')?.classList.toggle('hidden', !isFavourite);
             fav.querySelector('.icon-fav-off')?.classList.toggle('hidden', isFavourite);
@@ -70,8 +64,9 @@ Object.assign(VideoPlayer.prototype, {
 
     /** A short notice inside the player (seen in fullscreen too, as the Apple player's): what an action did. */
     playerNotice(message, { kind = 'info' } = {}) {
+        if (!this.container) return;
         const doc = this._document || document;
-        if (!this.container || !doc || typeof doc.createElement !== 'function') return;
+        if (!doc || typeof doc.createElement !== 'function') return;
         if (!this._noticeEl) {
             const el = doc.createElement('div');
             el.className = 'player-notice';
@@ -109,17 +104,26 @@ Object.assign(VideoPlayer.prototype, {
         else this.playerNotice(now ? 'Added to favourites' : 'Removed from favourites');
     },
 
-    /** What is on the playing channel now: the guide's loaded window, else the channel row's own now. Null when unknown. */
-    currentProgramme() {
+    /**
+     * What is on the playing channel at a moment of its broadcast: the guide's loaded window, else the channel row's own
+     * now and next. Null when unknown. `detail`: "Series 2 · Episode 5 · The Long Way Home", what the guide says of the episode.
+     */
+    programmeAt(at) {
         const channel = this.currentChannel;
         if (!channel) return null;
-        const now = Date.now();
         const guide = window.app && window.app.epgGuide;
-        const p = guide && typeof guide.getCurrentProgramFor === 'function' ? guide.getCurrentProgramFor(channel) : null;
-        if (p && p.startMs <= now && p.stopMs > now) return { title: p.title, description: p.description || '', start: p.startMs, stop: p.stopMs, guideId: guide.guideIdFor ? guide.guideIdFor(channel) : null };
-        const n = channel.now;
-        if (n && n.title && n.startTime <= now && n.endTime > now) return { title: n.title, description: n.description || '', start: n.startTime, stop: n.endTime, guideId: channel.tvgId || null };
-        return null;
+        const p = (guide?.getProgrammesFor?.(channel) || []).find(x => x.startMs <= at && x.stopMs > at);
+        if (p) {
+            return { title: p.title, description: p.description || '', detail: [VideoPlayer.episodeWords(p.episode), p.subtitle].filter(Boolean).join(' · '),
+                start: p.startMs, stop: p.stopMs, guideId: guide.guideIdFor ? guide.guideIdFor(channel) : null };
+        }
+        const n = [channel.now, channel.next].find(x => x && x.title && x.startTime <= at && x.endTime > at);
+        return n ? { title: n.title, description: n.description || '', detail: '', start: n.startTime, stop: n.endTime, guideId: channel.tvgId || null } : null;
+    },
+
+    /** What is on the playing channel now. */
+    currentProgramme() {
+        return this.programmeAt(Date.now());
     },
 
     /**
@@ -130,10 +134,13 @@ Object.assign(VideoPlayer.prototype, {
     async recordThis() {
         const channel = this.currentChannel;
         if (!channel || this._recordBusy) return;
+        if (this.inEarlierProgramme()) return; // the button is off (drawProgress)
         const programme = this.currentProgramme();
         if (!programme) { this.playerNotice('No programme information to record.'); return; }
         this._recordBusy = true;
         try {
+            // A cancel of it still waiting for its Undo (made in the Guide or Recordings a moment ago) is undone.
+            await UI.keepBooking({ sourceId: channel.sourceId, channelItemId: channel.id, stableId: channel.stableId, programStart: programme.start });
             const made = await API.recordings.schedule({
                 sourceId: Number(channel.sourceId),
                 channelItemId: channel.id,
@@ -235,7 +242,7 @@ Object.assign(VideoPlayer.prototype, {
     },
 
     /**
-     * The person left Live TV (the banner would be left behind in a hidden player), or another question replaces it. A clash question is simply
+     * The person left the player (the banner would be left behind in a hidden player), or another question replaces it. A clash question is simply
      * cancelled. The recording-due question is cancelled without counting as a decline, and asked again at the next
      * check (which uses confirm() while the player is hidden): a recording must never be silently declined.
      */

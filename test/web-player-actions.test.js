@@ -6,30 +6,34 @@ const { makeLivePlayer } = require('./helpers/livePlayer');
 const { FakeEvent } = require('./helpers/fakeDom');
 const { webSource } = require('./helpers/webSource');
 
-// #321 (2): the web player gains the Apple player's actions (CustomPlayer.swift: Favourite, Record, Audio & subtitles,
-// Go to live, Last channel, in that order): Favourite toggles through the channel list, Record schedules the programme
+// #321 (2): the web player's actions, since 23 Dec 2026 the buttons of its card (docs/DESIGN.md, the player): Favourite toggles through the channel list, Record schedules the programme
 // on air now through the Guide's schedule call, Last channel jumps back (button and the L / Backspace key, Live TV
-// only), and an Audio button appears only when the stream has more than one audio track.
+// only), and audio tracks are offered only when the stream has more than one.
 // The real VideoPlayer script, built by its constructor over the fake DOM (helpers/livePlayer).
 
 const SEVEN = { id: '7', sourceId: 1, stableId: 's7', name: 'Seven News', tvgLogo: 'https://logos.example/7.png' };
 const NINE = { id: '9', sourceId: 1, name: 'Nine' };
 
-function actionsDom(document, { container, controls, el }) {
-    const button = (id, cls = 'watch-btn') => el('button', { id, className: cls, parent: controls });
+function actionsDom(document, { controls, el }) {
+    const card = el('div', { id: 'player-card', className: 'pl-card', parent: controls });
+    el('div', { id: 'player-what', parent: card });
+    const button = (id, cls = 'pl-cell') => el('button', { id, className: cls, parent: card });
     const fav = button('btn-favourite');
     el('svg', { className: 'icon icon-fav-off', parent: fav });
     el('svg', { className: 'icon icon-fav-on hidden', parent: fav });
     button('btn-record');
-    const wrapper = el('div', { id: 'player-audio-wrapper', className: 'watch-captions-wrapper hidden', parent: controls });
-    el('button', { id: 'btn-audio', className: 'watch-btn', parent: wrapper });
-    const menu = el('div', { id: 'player-audio-menu', className: 'watch-captions-menu hidden', parent: wrapper });
-    el('div', { id: 'player-audio-list', parent: menu });
-    button('btn-last-channel', 'watch-btn hidden');
+    button('btn-audio');
+    button('btn-last-channel', 'pl-cell hidden');
+    const panel = el('div', { id: 'player-list-audio', className: 'pl-list hidden', parent: card });
+    panel.style.setProperty = () => {}; // where it opens needs real layout
+    const wrapper = el('div', { id: 'player-audio-wrapper', className: 'hidden', parent: panel });
+    el('div', { id: 'player-audio-list', parent: wrapper });
+    el('div', { id: 'player-captions-list', parent: panel });
 }
 
 async function harness({ page = 'live', favourites = [], programme, schedule, resolve } = {}) {
     const h = makeLivePlayer({ page, extraDom: actionsDom, resolve });
+    require('node:vm').runInContext(webSource('js/components/ChannelList.js'), h.context); // the card draws a channel's tile
     const favs = new Set(favourites);
     const flags = { failFavourite: false };
     const toggles = [];
@@ -41,7 +45,7 @@ async function harness({ page = 'live', favourites = [], programme, schedule, re
         findChannel: (sourceId, id) => [SEVEN, NINE].find(c => c.id === String(id)),
         selectChannel: (d) => { selected.push(d); h.player.play([SEVEN, NINE].find(c => c.id === d.channelId), null); }
     };
-    h.context.app.epgGuide = { getCurrentProgramFor: () => (programme === undefined ? null : programme) };
+    h.context.app.epgGuide = { getProgrammesFor: () => (programme === undefined ? [] : [].concat(programme)) };
     h.context.API.recordings = { schedule: async (body) => { scheduled.push(body); if (schedule) return schedule(body); return { id: 1 }; } };
     await h.ready();
     const $ = (id) => h.document.getElementById(id);
@@ -50,17 +54,13 @@ async function harness({ page = 'live', favourites = [], programme, schedule, re
     return { ...h, flags, favs, toggles, selected, scheduled, $, notice, key };
 }
 
-test('the controls carry the actions in the Apple order, each a labelled button', () => {
+test('the card carries its buttons in the approved order, each with its name under it', () => {
     const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
-    const bar = html.slice(html.indexOf('id="btn-stop"'), html.indexOf('<div class="watch-spacer">'));
-    const order = ['btn-favourite', 'btn-record', 'btn-audio', 'btn-go-live', 'btn-last-channel'].map(id => bar.indexOf(`id="${id}"`));
-    assert.ok(order.every(i => i > 0), 'all five sit between Stop and the spacer');
-    assert.deepEqual([...order].sort((a, b) => a - b), order, 'Favourite, Record, Audio, Go to live, Last channel');
-    for (const [id, label] of [['btn-favourite', 'Favourite'], ['btn-record', 'Record this programme'], ['btn-audio', 'Audio'], ['btn-last-channel', 'Last channel']]) {
-        assert.match(html, new RegExp(`id="${id}" title="[^"]+" aria-label="${label}"`), id);
-    }
-    assert.match(html, /id="player-audio-wrapper"[^>]*|class="watch-captions-wrapper hidden" id="player-audio-wrapper"/, 'Audio starts hidden');
-    assert.match(html, /class="watch-btn hidden" id="btn-last-channel"/, 'Last channel starts hidden');
+    const cells = html.slice(html.indexOf('<div class="pl-cells">'), html.indexOf('<div class="pl-line">'));
+    const found = [...cells.matchAll(/<button type="button" class="pl-cell[^"]*" id="([^"]+)"[\s\S]*?<span class="pl-label">([^<]+)<\/span>/g)].map(m => [m[1], m[2]]);
+    assert.deepEqual(found, [['btn-audio', 'Audio &amp; subtitles'], ['btn-favourite', 'Favourite'], ['btn-record', 'Record'], ['btn-last-channel', 'Last channel'],
+        ['btn-games', 'Live games'], ['btn-quality', 'Quality'], ['btn-channels', 'Channels']]);
+    assert.match(cells, /class="pl-cell hidden" id="btn-last-channel"/, 'Last channel starts hidden');
 });
 
 test('Favourite toggles the playing channel through the channel list, and says so', async () => {
@@ -189,7 +189,7 @@ test('on another page the L key does nothing', async () => {
     assert.equal(h.player.currentChannel, NINE);
 });
 
-test('Audio: hidden with one track; with two, a menu that marks the playing one and switches', async () => {
+test('Audio & subtitles: no audio choice with one track; with two, the list marks the playing one and switches', async () => {
     const h = await harness();
     await h.player.play(SEVEN, null);
     const hls = h.FakeHls.instances.at(-1);
@@ -197,19 +197,20 @@ test('Audio: hidden with one track; with two, a menu that marks the playing one 
     hls.audioTracks = [{ name: 'English' }];
     hls.audioTrack = 0;
     hls.emit('audioTracks');
-    assert.equal(wrapper.classList.contains('hidden'), true, 'one track: no choice, no button');
+    assert.equal(wrapper.classList.contains('hidden'), true, 'one track: no choice');
     hls.audioTracks = [{ name: 'English' }, { name: '', lang: 'fr' }];
     hls.emit('audioTracks');
     assert.equal(wrapper.classList.contains('hidden'), false);
     h.$('btn-audio').click();
-    assert.equal(h.$('player-audio-menu').classList.contains('hidden'), false);
+    assert.equal(h.$('player-list-audio').classList.contains('hidden'), false);
     assert.equal(h.$('btn-audio').getAttribute('aria-expanded'), 'true');
     const options = h.$('player-audio-list').querySelectorAll('button');
     assert.deepEqual(options.map(o => o.textContent), ['English', 'fr']);
     assert.deepEqual(options.map(o => o.getAttribute('aria-pressed')), ['true', 'false']);
     options[1].click();
     assert.equal(hls.audioTrack, 1);
-    assert.equal(h.$('player-audio-menu').classList.contains('hidden'), true, 'the menu closes');
+    assert.equal(h.$('player-list-audio').classList.contains('hidden'), true, 'the list closes');
+    h.$('btn-audio').click();
     assert.deepEqual(h.$('player-audio-list').querySelectorAll('button').map(o => o.getAttribute('aria-pressed')), ['false', 'true']);
 });
 
@@ -332,4 +333,26 @@ test('Codex r8 fix: duplicate rows of the identity with another tvg-id (an older
     assert.equal(h.scheduled.length, 1, h.notice() && h.notice().textContent);
     assert.equal(h.scheduled[0].title, 'Football');
     assert.equal(h.scheduled[0].channelItemId, '8');
+});
+
+test('rewound into the programme before, Record is off and says why (Mark, 22 Dec 2026)', async () => {
+    const now = Date.now();
+    const h = await harness({ programme: [{ title: 'News', startMs: now - 3600000, stopMs: now - 20000 }, { title: 'Footy', startMs: now - 20000, stopMs: now + 3000000 }] });
+    await h.player.play(SEVEN, null);
+    let behind = 12; // where hls.js keeps an ordinary live picture
+    h.player.hls.targetLatency = 12;
+    h.player.getLiveLatency = () => behind;
+    h.player.drawCard();
+    assert.match(h.$('player-what').innerHTML, /class="pl-title">Footy</);
+    assert.equal(h.$('btn-record').getAttribute('aria-disabled'), null);
+    behind = 45;
+    h.player.drawCard();
+    assert.match(h.$('player-what').innerHTML, /class="pl-title">News</, 'the card says what is on the screen');
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.scheduled.length, 0);
+    behind = 12;
+    h.$('btn-record').click();
+    await h.clock.flush();
+    assert.equal(h.scheduled[0].title, 'Footy');
 });

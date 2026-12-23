@@ -108,3 +108,18 @@ test('only one menu is open at a time', () => {
     UI.menu.close();
     assert.equal(UI.menu.isOpen(), false);
 });
+
+test('a list to choose from: the chosen row says so and takes the focus; a letter goes to the next row that begins with it', () => {
+    const { UI, document, button } = browser();
+    const ran = [];
+    UI.menu.open(button, ['All channels', 'News', 'Sport', 'Series'].map((label) => ({ label, checked: label === 'News', run: () => ran.push(label) })), { label: 'Channels to show' });
+    const rows = document.body.querySelectorAll('[role=menuitemradio]');
+    assert.deepEqual(rows.map((r) => r.getAttribute('aria-checked')), ['false', 'true', 'false', 'false']);
+    assert.equal(document.activeElement, rows[1]);
+    const press = (k) => document.activeElement.dispatchEvent(new FakeEvent('keydown', { key: k }));
+    press('s'); assert.equal(document.activeElement, rows[2]);
+    press('S'); assert.equal(document.activeElement, rows[3]);
+    press('x'); assert.equal(document.activeElement, rows[3], 'no such row: it stays');
+    rows[3].click();
+    assert.deepEqual(ran, ['Series']);
+});

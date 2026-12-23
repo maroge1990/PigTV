@@ -270,7 +270,7 @@ class SearchPanel {
         if (action === 'follow') return this.follow(item);
         if (action === 'play') {
             this.close();
-            return this.app?.pages?.recordings?.play(item.id, { watch: item.status === 'recording' && !!item.watch_live });
+            return this.app?.pages?.recordings?.play(item.id, { watch: item.status === 'recording' && !!item.watch_live, row: item });
         }
     }
 

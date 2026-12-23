@@ -1,5 +1,6 @@
 /**
- * Home Page Controller
+ * The player's page: it fills the window (css: body.is-player), over whichever page it was opened from. There is no Live TV
+ * page: channels are chosen in the TV Guide, in Search, or from Channels in the player.
  */
 
 class LivePage {
@@ -8,100 +9,58 @@ class LivePage {
         this.handleKeydown = this.handleKeydown.bind(this);
     }
 
-    /**
-     * Update "Now Playing" info in existing channel elements without blocking UI
-     */
-    updateProgramInfo() {
-        const channelItems = Array.from(document.querySelectorAll('.channel-item'));
-        if (channelItems.length === 0) return;
-
-        // Build a map for O(1) channel lookups (ids are per source)
-        const channelMap = new Map();
-        this.app.channelList.channels.forEach(c => channelMap.set(`${c.sourceId}:${c.id}`, c));
-
-        // Process in small batches to avoid blocking UI
-        const BATCH_SIZE = 50;
-        let index = 0;
-
-        const processBatch = () => {
-            const end = Math.min(index + BATCH_SIZE, channelItems.length);
-
-            for (let i = index; i < end; i++) {
-                const item = channelItems[i];
-                const channel = channelMap.get(`${item.dataset.sourceId}:${item.dataset.channelId}`);
-
-                if (channel) {
-                    const programDiv = item.querySelector('.channel-program');
-                    if (programDiv) {
-                        const programTitle = this.app.channelList.getProgramInfo(channel);
-                        programDiv.textContent = programTitle || '';
-                    }
-                }
-            }
-
-            index = end;
-            if (index < channelItems.length) {
-                // Yield to browser before next batch
-                requestAnimationFrame(processBatch);
-            }
-        };
-
-        // Start processing
-        requestAnimationFrame(processBatch);
-    }
-
     handleKeydown(e) {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-
-        switch (e.key) {
-            case 'ArrowUp':
-                // Check if player handles arrows for volume
-                if (this.app.player && !this.app.player.settings.arrowKeysChangeChannel) return;
-
-                e.preventDefault();
-                this.app.channelList.selectPrevChannel();
-                break;
-            case 'ArrowDown':
-                // Check if player handles arrows for volume
-                if (this.app.player && !this.app.player.settings.arrowKeysChangeChannel) return;
-
-                e.preventDefault();
-                this.app.channelList.selectNextChannel();
-                break;
-        }
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.defaultPrevented) return;
+        const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+        if (!step) return;
+        const { player } = this.app;
+        if (player && (player._list || player._prompt)) return; // the open list's, or a question is waiting
+        if (player && !player.settings.arrowKeysChangeChannel) return; // they are the volume (Settings › Player)
+        e.preventDefault();
+        this.app.channelList.step(step);
     }
 
     async show() {
         document.addEventListener('keydown', this.handleKeydown);
-        // #321: the player is in sight again; the Now playing bar goes.
-        if (this.app.player && this.app.player.setAway) this.app.player.setAway(false);
-        if (this.app.player && this.app.player.updateTabTitle) this.app.player.updateTabTitle();
-        this.app.channelList.setEpgRefreshActive(true);
+        const { player, channelList, epgGuide } = this.app;
+        player.setAway(false);
+        player.updateTabTitle();
+        channelList.setEpgRefreshActive(true);
 
-        // Only reload if channels aren't already loaded
-        if (this.app.channelList.channels.length === 0) {
-            await this.app.channelList.loadSources();
-            await this.app.channelList.loadChannels();
+        // Only load if the channels aren't here already
+        if (channelList.channels.length === 0) {
+            await channelList.loadSources();
+            await channelList.loadChannels();
         }
-        // The channel last watched, selected and one click from playing (never played unasked).
-        if (this.app.player && this.app.player.offerResume) this.app.player.offerResume();
-        // Now/next in the list (F7: loaded here, not at start-up), then the version check.
+        // What is on (F7: loaded here, not at start-up), then the version check. The picture does not wait for it.
+        this.loadGuide(epgGuide);
+    }
+
+    async loadGuide(guide) {
         try {
-            const first = !this.app.epgGuide.loaded;
-            await this.app.epgGuide.ensureLoaded();
-            if (first) { this.app.channelList.clearProgramInfoCache(); this.updateProgramInfo(); }
-            else this.app.epgGuide.refreshTick({ arriving: true });
+            const first = !guide.loaded;
+            await guide.ensureLoaded();
+            if (!first) await guide.refreshTick({ arriving: true });
+            this.app.channelList.updateVisibleEpgInfo();
+            if (this.app.player.currentChannel) await this.app.player.fetchEpgData(this.app.player.currentChannel);
         } catch (err) {
             console.warn('EPG load failed:', err);
         }
     }
 
+    /** Leaving stops the channel, unless it floats in picture in picture (or was asked to keep playing where a browser has none). */
     hide() {
         document.removeEventListener('keydown', this.handleKeydown);
-        this.app.channelList.setEpgRefreshActive(false);
-        if (this.app.player && this.app.player.abandonPrompt) this.app.player.abandonPrompt();
-        // #321: the stream keeps playing out of sight; the Now playing bar says what, with Stop and Back to Live TV.
-        if (this.app.player && this.app.player.setAway) this.app.player.setAway(true);
+        const { player, channelList } = this.app;
+        channelList.setEpgRefreshActive(false);
+        player.closeList();
+        if (document.fullscreenElement || document.webkitFullscreenElement) player.toggleFullscreen();
+        if (player.floating() || player._keepPlaying) {
+            player.abandonPrompt();
+            player.setAway(true);
+            return;
+        }
+        player.userStop();
     }
 }
 

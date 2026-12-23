@@ -5,10 +5,11 @@ Plain scripts in `public/`, no build step. `index.html` lists them in load order
 | Looking for | File in `public/` |
 |---|---|
 | Start, navigation, server calls | `js/app.js`, `js/api.js`, `js/ui.js` (dialogs, toasts, shared pieces) |
-| Live TV list | `js/pages/LivePage.js`, `js/components/ChannelList.js`, `js/components/channels/` |
-| Player | `js/components/VideoPlayer.js`, `js/components/player/` (session, controls, recovery, tracks) |
-| Guide | `js/pages/Guide.js`, `js/components/EpgGuide.js`, `js/components/guide/` |
-| Recordings | `js/pages/RecordingsPage.js`, `js/pages/recordings/`, `js/recordingsFeed.js` |
+| Player (its page, `#live`, fills the window) | `js/components/VideoPlayer.js`, `js/components/player/` (Card: the card and its lists; session, controls, recovery, tracks), `js/pages/LivePage.js`, `css/player.css` |
+| Channels, the player's Channels and Live games lists | `js/components/ChannelList.js`, `js/components/channels/` |
+| Guide | `js/pages/Guide.js`, `js/components/EpgGuide.js`, `js/components/guide/` (Band: categories and days; ChannelDay; ProgrammeMenu; Recording) |
+| Recordings | `js/pages/RecordingsPage.js`, `js/pages/recordings/` (Groups: what is one card, the filter; Recorded; ComingUp; Rules; Undo; Player: what plays; Controls: the card over it, styled in `player.css`), `js/recordingsFeed.js` |
+| The picture card, the pop-up of rows | `js/components/GameCard.js`, `js/components/PopUp.js`, `css/cards.css` |
 | Sport | `js/pages/SportsPage.js`, `js/pages/SportView.js`, `js/pages/sport/` |
 | Settings (menu, Status, every panel) | `js/pages/Settings.js`, `js/pages/settings/`, `SportSettings.js`, `ProvidersSettings.js`, `BackupLinksSettings.js` |
 | Search, sources, status, first run | `js/components/SearchPanel.js`, `SourceManager.js`, `js/pages/StatusPage.js`, `js/components/FirstRun.js` |
@@ -18,7 +19,7 @@ Plain scripts in `public/`, no build step. `index.html` lists them in load order
 › Web player · [`PARITY.md`](../PARITY.md): the row for the screen, not the file.
 
 **Tests** (`node --test test/<name>`): `web-*` for the page you changed, plus always `web-static-strings*`, `web-parts*`, `web-css-*`,
-`web-app-standards*`. Player: `player-*`, `web-player-*`. Recordings: `recordings-page*`, `recordings-player*`. In a real browser:
+`web-app-standards*`. Player: `player-*`, `web-player-*`. Recordings: `recordings-page*`, `recordings-groups*`, `recordings-player*`, `web-recording-controls*`, `web-popup*`. In a real browser:
 `browser*`. `node scripts/web-compare.js` compares two versions page by page.
 
 **Watch for:** sizes and spacing come from tokens (`verify-build.sh` checks); never name a file like a tracker, or ad blockers drop

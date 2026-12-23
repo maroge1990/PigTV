@@ -44,3 +44,14 @@ test('a result plays nothing on a chosen channel, as on its own Watch', async ()
     assert.deepEqual(h.played, []);
     assert.equal(h.b.context.toasts.at(-1)[0], 'This game isn’t on your channels right now.');
 });
+
+test('the player left while the channels were still loading: the game does not start', async () => {
+    const h = await harness();
+    h.p.received = Date.now();
+    h.p.front.now = NOW;
+    let loaded = false;
+    h.p.app.openPlayer = async (load) => { await load(); loaded = true; return false; };
+    await h.p.watch('ars', '1:nt');
+    assert.ok(loaded);
+    assert.deepEqual(h.played, []);
+});

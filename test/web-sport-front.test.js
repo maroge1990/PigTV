@@ -153,7 +153,7 @@ test('the hero: kept while its game is under way, a follow gone live takes it, a
     assert.equal(V.holdsHero({ status: 'break', breakLabel: 'Stumps', format: 't20' }), true, 'only a multi-day match');
 });
 
-test('states: loading, the error with Try again, nothing followed (Choose your sport for an admin only)', async () => {
+test('states: loading, the error with Try again, nothing followed (everyone chooses their own sports)', async () => {
     let front = () => { throw new Error('down'); };
     const b = browser({ request: async (m, url) => (url === '/sports/front' ? front() : url === '/sports/pages/preferences' ? { spoilerFree: false } : { sports: [] }) });
     const page = new b.context.window.SportsPage({ currentUser: { role: 'admin' }, navigateTo: (...a) => { page.went = a; } });
@@ -170,7 +170,7 @@ test('states: loading, the error with Try again, nothing followed (Choose your s
     page.root.querySelector('.sp-state').querySelector('[data-state-action]');
     page.app.currentUser.role = 'viewer';
     page.render();
-    assert.doesNotMatch(page.root.querySelector('.sp-state').innerHTML, /Choose your sport</, 'a viewer has no Settings to open');
+    assert.match(page.root.querySelector('.sp-state').innerHTML, /data-state-action>Choose your sport/, 'not only an admin');
 });
 
 test('a failed refresh keeps the page under the slim notice; no scores feed is said once', async () => {
@@ -194,7 +194,8 @@ test('pressing a card: Watch while its channel airs it; the hero\'s Watch plays 
     const played = [];
     const app = { currentUser: { role: 'admin' }, navigateTo: (p) => played.push(['nav', p]),
         channelList: { channels: [{ sourceId: 1, stableId: 's1', id: 'pos_9', name: 'Stan Sport 1' }], loadSources: async () => {}, loadChannels: async () => {},
-            selectChannel: async (d) => played.push(['play', d.sourceId, d.channelId]) } };
+            selectChannel: async (d) => played.push(['play', d.sourceId, d.channelId]) },
+        openPlayer: async (load) => { played.push(['nav', 'live']); await load(); return true; } };
     const page = new b.context.window.SportsPage(app);
     page.root = b.document.createElement('div'); b.document.body.appendChild(page.root); page.wire(page.root);
     await page.show();

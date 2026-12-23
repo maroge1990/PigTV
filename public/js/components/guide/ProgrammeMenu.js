@@ -68,27 +68,30 @@ Object.assign(EpgGuide.prototype, {
             // plainly and the Guide shows what the server holds.
             const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
             const endedText = `${data.title} had already ended, so there was nothing to cancel.`;
+            let asked = false; // a second press while the first is being checked would cancel it twice, and lose its Undo
             footer.querySelector('#modal-cancel-recording').onclick = async () => {
+                if (asked) return;
+                asked = true;
                 if (scheduled.status === 'recording') {
-                    // Stopping ends a recording for good: it happens at once with a 10 s Undo (the stop waits for it).
-                    const before = this.schedules;
-                    this.schedules = before.filter((r) => r !== scheduled);
-                    this.syncRecordingMarks?.();
+                    // Stopping ends a recording for good, so it asks first; then it happens at once.
                     close();
-                    UI.undoable(`Recording stopped: ${data.title}`, {
-                        failText: 'Could not stop the recording.',
-                        undo: () => { this.schedules = [...this.schedules, scheduled]; this.syncRecordingMarks?.(); },
-                        commit: async () => {
-                            try { await API.recordings.cancelScheduled(scheduled.id, { keepalive: true }); }
-                            catch (err) { if (!ended(err)) throw err; UI.toast(endedText); }
-                            finally { await this.loadSchedules(); this.syncRecordingMarks?.(); }
-                        }
-                    });
+                    if (!await PopUp.askStop(data.title)) return;
+                    try {
+                        await API.recordings.cancelScheduled(scheduled.id);
+                        UI.toast(`Recording stopped: ${data.title}`);
+                    } catch (err) {
+                        if (ended(err)) UI.toast(endedText);
+                        else UI.toast(UI.errorText(err, 'Could not stop the recording.'), { kind: 'error' });
+                    }
+                    await this.loadSchedules();
+                    this.syncRecordingMarks?.();
                     return;
                 }
                 // Moved to another channel or airing since this menu opened (it keeps its id): not this programme's to cancel.
                 // Not known (the read failed): nothing is sent, and the menu stays to try again. Gone from the list: the server says it ended.
-                if (!await this.loadSchedules()) { UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
+                if (!await this.loadSchedules()) { asked = false; if (dialog.isOpen()) UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
+                // Closed meanwhile: nothing is cancelled. Opened again and cancelled there, that one has the Undo.
+                if (!dialog.isOpen()) return;
                 const row = this.schedules.find((r) => r.id === scheduled.id);
                 if (row && !this.isBooking(row, data.sourceId, data.channelId, start.getTime(), data.stableId, data.title, data.guideId)) {
                     this.syncRecordingMarks?.();
@@ -96,16 +99,42 @@ Object.assign(EpgGuide.prototype, {
                     UI.toast(`${data.title} is no longer set to record here, so nothing was cancelled.`);
                     return;
                 }
-                try {
-                    await API.recordings.cancelScheduled(scheduled.id);
-                    UI.toast(`Recording cancelled: ${data.title}`);
-                } catch (err) {
-                    if (ended(err)) UI.toast(endedText);
-                    else UI.toast(UI.errorText(err, 'Could not cancel the recording.'), { kind: 'error' });
-                }
-                await this.loadSchedules();
+                // Cancelled at once with a 10 s Undo; the request waits for it. Recording it again meanwhile is that Undo.
+                const booking = row || scheduled;
+                this.cancelled.add(scheduled.id);
+                this.schedules = this.schedules.filter((r) => r.id !== scheduled.id);
                 this.syncRecordingMarks?.();
                 close();
+                UI.undoable(`Recording cancelled: ${data.title}`, {
+                    failText: 'Could not cancel the recording.',
+                    booking,
+                    undo: async () => { this.cancelled.delete(scheduled.id); await this.loadSchedules(); this.syncRecordingMarks?.(); },
+                    commit: async (ctl = {}) => {
+                        // It may have started in those 10 s: then only Stop, which asks, ends it.
+                        ctl.hold?.();
+                        this.cancelled.delete(scheduled.id);
+                        const leaving = () => !!(ctl.leaving ?? ctl.keepalive);
+                        const read = !leaving() && await Promise.race([this.loadSchedules(), ...(ctl.left ? [ctl.left.then(() => false)] : [])]);
+                        const now = this.schedules.find((r) => r.id === scheduled.id) || booking;
+                        const begins = Number(now.program_start) - (Number(now.pre_buffer_min) || 0) * 60000;
+                        // a fresh answer says whether it records; without one, its start having passed does
+                        if (now.status === 'recording' || (!read && begins <= Date.now())) {
+                            ctl.dispatched?.();
+                            this.syncRecordingMarks?.();
+                            UI.toast(`${data.title} has started recording, so it was not cancelled.`);
+                            return;
+                        }
+                        const sent = API.recordings.cancelScheduled(scheduled.id, { keepalive: true, booking });
+                        ctl.dispatched?.();
+                        try { await sent; }
+                        catch (err) {
+                            const kept = API.recordings.notCancelled(err, data.title);
+                            if (!kept && !ended(err)) throw err;
+                            UI.toast(kept || endedText);
+                        }
+                        finally { if (!leaving()) { await this.loadSchedules(); this.syncRecordingMarks?.(); } }
+                    }
+                });
             };
         }
         if (canRecord) {
@@ -125,11 +154,14 @@ Object.assign(EpgGuide.prototype, {
                 if (preBufferMin === null || postBufferMin === null) { body.querySelector('#record-options').open = true; return null; }
                 return { preBufferMin, postBufferMin };
             };
+            /** The minutes typed over the usual ones. */
+            const typed = () => ({ ...(preInput?.dataset?.typed ? { preBufferMin: UI.readWholeNumber(preInput) } : {}),
+                ...(postInput?.dataset?.typed ? { postBufferMin: UI.readWholeNumber(postInput) } : {}) });
             const recordButton = footer.querySelector('#modal-record');
             if (recordButton) recordButton.onclick = async () => {
                 const chosen = buffers();
                 if (!chosen) return;
-                await this.scheduleRecording({ ...data, ...chosen });
+                await this.scheduleRecording({ ...data, ...chosen, typed: typed() });
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();
                 close();
@@ -139,10 +171,12 @@ Object.assign(EpgGuide.prototype, {
                 const chosen = buffers();
                 if (!chosen) return;
                 const { preBufferMin, postBufferMin } = chosen;
+                const kept = await this.keepBooking(data);
                 try {
                     const rule = await API.recordings.addRule({ kind: 'series', match: data.title, sourceId: parseInt(data.sourceId, 10),
                         channelId: data.channelId, ...(data.stableId ? { stableId: data.stableId } : {}), channelName: data.channelName, preBufferMin, postBufferMin, newOnly });
                     UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''} (${rule.scheduled || 0} scheduled)`);
+                    await this.changeKept(kept, typed());
                 } catch (err) {
                     UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
                 }

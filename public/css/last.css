@@ -7,12 +7,12 @@
 }
 /* R16, #276: inside a box that clips (the navbar, the menus, the TV Guide grid) the same ring is drawn inside the control. */
 .nav-link:focus-visible, .nav-search-btn:focus-visible,
-.captions-option:focus-visible, .overflow-menu-item:focus-visible, .context-item:focus-visible, .ui-menu-item:focus-visible,
-.epg-program:focus-visible, .epg-channel-name:focus-visible {
+.captions-option:focus-visible, .ui-menu-item:focus-visible,
+.epg-program:focus-visible, .epg-channel-info:focus-visible, .pl-row:focus-visible,
+.popup-row:focus-visible {
   outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); border-radius: var(--radius-sm);
 }
-/* A favourite heart hidden until hover shows when it has keyboard focus. */
-.favorite-btn:focus-visible, .channel-item:focus-within .favorite-btn { opacity: 1; }
+.gcard-hit:focus-visible, .gcard-more:focus-visible { outline-offset: -3px; } /* the card clips; it keeps its corners */
 .captions-option {
   display: block;
   width: 100%;
@@ -52,18 +52,6 @@
 }
 .page-splash .splash-text p { margin: var(--space-md) 0 0; } /* app.js: Reload, when a file did not load */
 
-/* Playback menus and the now-playing panel stay on a protected dark surface in either page appearance. */
-.watch-captions-menu,
-.player-overflow-menu,
-.now-playing-overlay {
-  --color-text-primary: var(--media-text);
-  --color-text-muted: var(--media-text-secondary);
-  --color-accent: var(--media-accent);
-  --color-accent-dim: var(--media-accent-dim);
-  --color-bg-tertiary: var(--media-raised);
-  background: var(--media-panel-strong);
-  border-color: var(--media-boundary);
-}
 
 /* Secondary settings fields share the same palette as the main forms. */
 .settings-section input:is([type="text"], [type="number"], [type="password"], [type="email"], [type="url"]),
@@ -85,6 +73,10 @@
   border-width: 1px;
   font-size: var(--text-md);
   font-family: inherit;
+}
+@media (pointer: coarse) {
+  .settings-section input:is([type="text"], [type="number"], [type="password"], [type="email"], [type="url"]):not([class]),
+  .settings-section select:not([class]) { min-height: 44px; }
 }
 .record-options input[type="number"] {
   background: var(--color-bg-tertiary);
@@ -216,18 +208,16 @@ input[aria-invalid] { border-color: var(--color-error); }
    opacity (100 ms). */
 @media (prefers-reduced-motion: no-preference) {
   .btn:active:not(:disabled, [aria-disabled="true"]),
-  .watch-btn:active,
-  .channel-toggle-btn:active,
+  .pl-pill:active,
+  .pl-round:active:not(:disabled),
+  .pl-cell:active .pl-disc,
   .ui-toast button:active {
     transform: scale(0.97);
   }
 }
 
-.channel-item:active,
-.group-header:active,
-.context-item:active,
-.overflow-menu-item:active,
 .captions-option:active,
+.pl-row:active,
 .ui-menu-item:active,
 .links-pick-row:active {
   background: var(--color-hover-raised);
@@ -239,35 +229,24 @@ input[aria-invalid] { border-color: var(--color-error); }
   opacity: 0.75;
 }
 
-.watch-btn,
 .ui-toast button {
   transition: transform var(--transition-press), background-color var(--transition-fast);
 }
 
-/* The captions, overflow and context menus fade and scale from the corner nearest their button, opening and closing
-   (display is animated discretely, so .hidden / not .active still removes them at the end). */
-.watch-captions-menu,
-.player-overflow-menu,
-.context-menu {
+/* The player's lists fade and scale from the button they belong to, opening and closing (display is animated discretely,
+   so .hidden still removes them at the end). */
+.pl-list {
+  transform-origin: bottom right;
   transition: opacity var(--transition-menu), transform var(--transition-menu), display var(--transition-menu) allow-discrete;
 }
 
-.watch-captions-menu,
-.player-overflow-menu {
-  transform-origin: bottom right;
-}
-
-.watch-captions-menu.hidden,
-.player-overflow-menu.hidden,
-.context-menu:not(.active) {
+.pl-list.hidden {
   opacity: 0;
   transform: scale(0.96);
 }
 
 @starting-style {
-  .watch-captions-menu:not(.hidden),
-  .player-overflow-menu:not(.hidden),
-  .context-menu.active {
+  .pl-list:not(.hidden) {
     opacity: 0;
     transform: scale(0.96);
   }
@@ -294,17 +273,8 @@ input[aria-invalid] { border-color: var(--color-error); }
   }
 
   .ui-toast,
-  .watch-captions-menu,
-  .player-overflow-menu,
-  .context-menu,
-  .favorite-btn:hover,
-  .favorite-btn.active,
-  .skip-ad-btn:hover {
+  .pl-list {
     transform: none;
-  }
-
-  .watch-center-play:hover {
-    transform: translate(-50%, -50%);
   }
 }
 
@@ -314,25 +284,23 @@ input[aria-invalid] { border-color: var(--color-error); }
   :root {
     --media-panel: var(--media-raised);
     --media-panel-strong: var(--media-raised);
+    --media-plate: var(--media-raised);
+    --media-plate-solid: var(--media-raised);
     --color-accent-dim: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg-secondary));
     --color-fill-secondary: color-mix(in srgb, var(--color-text-primary) 10%, var(--color-bg-secondary));
     --color-fill-secondary-hover: color-mix(in srgb, var(--color-text-primary) 16%, var(--color-bg-secondary));
   }
 
-  .ui-dialog::backdrop,
-  .channel-sidebar-overlay,
-  .recording-player-overlay,
-  .player-overlay {
+  .ui-dialog::backdrop {
     background: var(--color-bg-primary);
+  }
+
+  .player-overlay {
+    background: var(--media-raised);
   }
 
   .watch-overlay {
     background: none;
-  }
-
-  .watch-top-bar,
-  .watch-bottom-bar {
-    background: var(--media-raised);
   }
 }
 
@@ -353,8 +321,7 @@ input[aria-invalid] { border-color: var(--color-error); }
   }
 
   .settings-row.active,
-  .subtab.active,
-  .channel-item.active {
+  .subtab.active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -377,18 +344,6 @@ input[aria-invalid] { border-color: var(--color-error); }
   }
 }
 
-/* TV Guide: programmes found by the search (#321), and the record mark on a scheduled programme (#62) */
-.epg-hits { margin-bottom: var(--space-md); }
-.epg-hits-title { font-size: var(--text-sm); color: var(--color-text-muted); margin: 0 0 var(--space-xs); }
-.epg-hits ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-xs); max-height: 40vh; overflow: auto; }
-.epg-hit {
-  display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 44px;
-  padding: var(--space-sm) var(--space-md); text-align: left; cursor: pointer;
-  background: var(--color-bg-tertiary); color: var(--color-text-primary);
-  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
-}
-.epg-hit:hover { background: var(--color-accent-dim); }
-.epg-hit-where, .epg-hits-more { font-size: var(--text-xs); color: var(--color-text-muted); }
 /* D-85 (rule 14): a ring will record, a filled dot is recording now (with its halo). */
 .epg-rec-mark {
   display: inline-block; box-sizing: border-box; width: 0.6em; height: 0.6em; margin-right: var(--space-xs); border-radius: 50%;
@@ -396,52 +351,6 @@ input[aria-invalid] { border-color: var(--color-error); }
 }
 .epg-rec-mark.recording-now { background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-accent-dim); }
 .programme-menu-status { font-weight: 600; }
-
-/* #62: the recordings player's own status: Preparing…, or the reason it did not play, with Try again. */
-.recording-player-status {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-lg);
-}
-.recording-player-status[hidden] { display: none; }
-.recording-player-status .state-block {
-  background: var(--color-bg-secondary);
-  border-radius: var(--radius-md);
-  padding: var(--space-xl) var(--space-lg);
-}
-
-/* #514: this browser can play none of the recording's sound tracks */
-.recording-sound-note { margin: var(--space-sm) 0 0; color: var(--media-white); }
-.recording-sound-note[hidden] { display: none; }
-
-/* #335 (D-67): Go to live on a recording still recording: the player's last control, set apart, red, its own icon;
-   never shown by itself. After the jump, "Jumped to live" with Back for 8 s. */
-.recording-player-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-md);
-  margin-top: var(--space-sm);
-}
-.go-live-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-  margin-left: var(--space-lg);
-  min-height: 44px;
-  border-radius: 99px;
-  font-weight: 700;
-}
-.go-live-btn[hidden], .go-live-note[hidden] { display: none; }
-.go-live-note {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  color: var(--media-white);
-}
 
 /* =====================================================
    Search (#57, D-66): the magnifier in the top bar of every page, and its window: the query on the left and the

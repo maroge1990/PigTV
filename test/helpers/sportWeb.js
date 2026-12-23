@@ -96,6 +96,9 @@ const ctx = (V, front, o = {}) => ({ front, hide: false, now: NOW, labels: { EPL
 
 /** A page controller on a fresh root, wired as the app wires it. */
 function page(b, app = {}) {
+    // App.openPlayer (test/web-app-player.test.js has the real one's rules): the player opens, then the channels load
+    app.openPlayer ||= async (load) => { app.navigateTo('live'); await load(); return true; };
+    app.leavePlayer ||= () => {};
     const p = new b.context.window.SportsPage(app);
     p.root = b.document.createElement('div'); b.document.body.appendChild(p.root); p.wire(p.root);
     return p;

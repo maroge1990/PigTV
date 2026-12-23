@@ -4,8 +4,9 @@ const vm = require('node:vm');
 const { makeLivePlayer } = require('./helpers/livePlayer');
 const { webSource } = require('./helpers/webSource');
 
-// #321 (3): leaving Live TV keeps the stream playing out of sight (LivePage.hide()). A Now playing bar now says so on
-// every other page: the channel and programme, Back to Live TV, and Stop (which gives the session back). It is a row of
+// #321 (3): a stream that plays on while another page shows says so there: the channel and programme, Watch, and Stop
+// (which gives the session back). Since 23 Dec 2026 leaving the player stops it, unless its picture floats (picture in
+// picture, no bar) or a browser without that was asked to keep playing (Firefox: this bar). It is a row of
 // #app's column under <main>, so the page shrinks to make room rather than being covered.
 // The real VideoPlayer and LivePage scripts over the fake DOM (helpers/livePlayer).
 
@@ -23,12 +24,13 @@ function barDom(document, { app, el }) {
 
 async function harness() {
     const h = makeLivePlayer({ extraDom: barDom });
-    const navigations = [];
+    const navigations = [], left = [];
     Object.assign(h.context.app, {
         player: h.player,
         navigateTo: (page) => { navigations.push(page); },
-        channelList: { channels: [SEVEN], setEpgRefreshActive() {}, findChannel: () => SEVEN, selectChannel() {} },
-        epgGuide: { loaded: true, ensureLoaded: async () => {}, refreshTick() {} }
+        channelList: { channels: [SEVEN], setEpgRefreshActive() {}, updateVisibleEpgInfo() {}, findChannel: () => SEVEN, selectChannel() {} },
+        epgGuide: { loaded: true, ensureLoaded: async () => {}, refreshTick() {} },
+        leavePlayer: () => { left.push(h.player._playing); }
     });
     vm.runInContext(read('js/pages/LivePage.js'), h.context);
     const live = new (vm.runInContext('LivePage', h.context))(h.context.app);
@@ -36,19 +38,19 @@ async function harness() {
     const $ = (id) => h.document.getElementById(id);
     const barShowing = () => !$('now-playing-bar').classList.contains('hidden');
     // What navigateTo does around a page change: the old page's hide(), then the new page's show().
-    const leaveLive = (to = 'guide') => { live.hide(); h.context.app.currentPage = to; };
+    const leaveLive = (to = 'guide', { keep = true } = {}) => { h.player._keepPlaying = keep && h.player._playing === true; live.hide(); h.context.app.currentPage = to; };
     const backToLive = async () => { h.context.app.currentPage = 'live'; await live.show(); };
-    return { ...h, live, navigations, $, barShowing, leaveLive, backToLive };
+    return { ...h, live, navigations, left, $, barShowing, leaveLive, backToLive };
 }
 
-test('the bar is a row of the app\'s column under <main> (it pushes the page up), with Back to Live TV and Stop', () => {
+test('the bar is a row of the app\'s column under <main> (it pushes the page up), with Watch and Stop', () => {
     const html = read('index.html');
     const main = html.indexOf('</main>');
     const bar = html.indexOf('id="now-playing-bar"');
-    const appEnd = html.indexOf('<!-- Context Menu Template -->');
+    const appEnd = html.indexOf('<script', main);
     assert.ok(main > 0 && bar > main && bar < appEnd, 'after </main>, inside #app');
     assert.match(html, /class="now-playing-bar hidden" id="now-playing-bar" role="region" aria-label="Now playing"/);
-    assert.match(html, /id="now-playing-bar-live">Back to Live TV</);
+    assert.match(html, /id="now-playing-bar-live">Watch</);
     assert.match(html, /id="now-playing-bar-stop"[^>]*aria-label="Stop \(ends the stream\)">Stop</);
     const css = read('css/player.css');
     assert.match(css, /\.now-playing-bar \{[^}]*flex: none;/, 'a flex row, not position: fixed over the page');
@@ -56,12 +58,12 @@ test('the bar is a row of the app\'s column under <main> (it pushes the page up)
     assert.match(css.match(/\.now-playing-bar \{[^}]*\}/)[0], /safe-area-inset-bottom/, 'clear of the home indicator');
 });
 
-test('leaving Live TV while a channel plays shows the bar with the channel and programme; coming back hides it', async () => {
+test('leaving the player with the channel kept playing shows the bar with the channel and programme; coming back hides it', async () => {
     const h = await harness();
     await h.player.play(SEVEN, null);
     await h.plays(1);
     h.player.updateNowPlaying(SEVEN, { current: { title: 'Evening News', start: new Date(), stop: new Date() }, upcoming: [] });
-    assert.equal(h.barShowing(), false, 'not on Live TV itself');
+    assert.equal(h.barShowing(), false, 'not on the player itself');
     h.leaveLive();
     assert.equal(h.barShowing(), true);
     assert.equal(h.$('now-playing-bar-channel').textContent, 'Seven News');
@@ -73,7 +75,7 @@ test('leaving Live TV while a channel plays shows the bar with the channel and p
     assert.equal(h.document.body.classList.contains('has-now-playing-bar'), false);
 });
 
-test('Back to Live TV goes to Live TV; Stop gives the session back and the bar goes', async () => {
+test('Watch goes to the player; Stop gives the session back and the bar goes', async () => {
     const h = await harness();
     await h.player.play(SEVEN, null);
     await h.plays(1);
@@ -97,7 +99,7 @@ test('nothing playing: no bar on other pages', async () => {
     assert.equal(h.barShowing(), false, 'stopped before leaving');
 });
 
-test('away from Live TV: a reconnect says so in the bar; a play that ends for good is said where the person is', async () => {
+test('away from the player: a reconnect says so in the bar; a play that ends for good is said where the person is', async () => {
     const h = await harness();
     await h.player.play(SEVEN, null);
     await h.plays(1);
@@ -124,4 +126,60 @@ test('pagehide or sign-out (both stop the player) take the bar away', async () =
     h.leaveLive();
     h.windowListeners.pagehide.forEach(fn => fn({ type: 'pagehide' }));
     assert.equal(h.barShowing(), false);
+});
+
+test('leaving the player any other way stops the stream and gives its session back: no bar', async () => {
+    const h = await harness();
+    await h.player.play(SEVEN, null);
+    await h.plays(1);
+    h.leaveLive('guide', { keep: false });
+    assert.equal(h.player._playing, false);
+    assert.deepEqual(h.deletes(), ['/api/transcode/s1']);
+    assert.equal(h.barShowing(), false);
+});
+
+test('picture in picture: the page before is back and the stream plays on with no bar; its window closed, it stops', async () => {
+    const h = await harness();
+    h.document.pictureInPictureEnabled = true;
+    h.video.readyState = 4;
+    h.video.requestPictureInPicture = async () => { h.document.pictureInPictureElement = h.video; };
+    await h.player.play(SEVEN, null);
+    await h.plays(1);
+    await h.player.leavePlaying();
+    assert.deepEqual(h.left, [true], 'the player is left while it plays');
+    h.leaveLive('guide', { keep: false });
+    assert.equal(h.player._playing, true);
+    assert.equal(h.barShowing(), false, 'the picture itself is on screen');
+    // the small window's own ×: the browser pauses the video, then says it left
+    h.document.pictureInPictureElement = null;
+    h.video.paused = true;
+    h.fire('leavepictureinpicture');
+    await h.clock.advance(1);
+    assert.equal(h.player._playing, false);
+    assert.deepEqual(h.navigations, []);
+});
+
+test('picture in picture sent back to the tab: the player is back, still playing', async () => {
+    const h = await harness();
+    h.document.pictureInPictureEnabled = true;
+    h.video.readyState = 4;
+    h.video.requestPictureInPicture = async () => { h.document.pictureInPictureElement = h.video; };
+    await h.player.play(SEVEN, null);
+    await h.plays(1);
+    await h.player.leavePlaying();
+    h.leaveLive('guide', { keep: false });
+    h.document.pictureInPictureElement = null;
+    h.fire('leavepictureinpicture');
+    await h.clock.advance(1);
+    assert.deepEqual(h.navigations, ['live']);
+    assert.equal(h.player._playing, true);
+});
+
+test('a browser that cannot float the picture (Firefox) keeps it playing behind the bar', async () => {
+    const h = await harness();
+    await h.player.play(SEVEN, null);
+    await h.plays(1);
+    await h.player.leavePlaying();
+    assert.equal(h.player._keepPlaying, true);
+    assert.deepEqual(h.left, [true]);
 });

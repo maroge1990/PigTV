@@ -18,14 +18,9 @@ function page(id) {
     return html.slice(start, next > 0 ? next : undefined);
 }
 
-test('Guide and Recordings open with the one page header and an h2 title', () => {
-    for (const [id, title] of [['guide', 'TV Guide'], ['recordings', 'Recordings']]) {
-        const markup = page(id);
-        const header = markup.match(/<div class="page-header[^"]*">\s*<h2>([^<]+)<\/h2>/);
-        assert.ok(header, `#page-${id} has a .page-header with an h2`);
-        assert.equal(header[1], title);
-        assert.ok(markup.indexOf('page-header') < markup.indexOf('<h3') || !markup.includes('<h3'), `${id}: the header comes first`);
-    }
+test('The Guide and Recordings: the h2 is for assistive technology (their tab names them)', () => {
+    assert.match(page('guide'), /<h2 class="visually-hidden">TV Guide<\/h2>/);
+    assert.match(page('recordings'), /<h2 class="visually-hidden">Recordings<\/h2>/);
 });
 
 test('Settings: the menu and the page each have an h2 title', () => {
