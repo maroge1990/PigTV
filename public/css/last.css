@@ -457,3 +457,8 @@ input[aria-invalid] { border-color: var(--color-error); }
   .nav-search-btn { width: 44px; height: 44px; }
   .ui-dialog.search-window { width: 100vw; }
 }
+
+/* Settings -> Providers -> All providers: each control takes half its row */
+#provider-options .setting-item > select,
+#provider-options .setting-item > input { flex: 0 0 50%; width: 50%; min-width: 0; }
+#status-notifications { margin-top: var(--space-lg); }

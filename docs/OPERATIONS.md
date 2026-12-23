@@ -139,7 +139,7 @@ compose example has `restart: unless-stopped`; the image has no restart policy o
 
 ## Diagnose without SSH
 
-**Download newest backup** (#45; Status → **Show details** → Database backups; admin only: the normal sign-in, a viewer
+**Download newest backup** (#45; Settings → Status → Database backups; admin only: the normal sign-in, a viewer
 gets 403, no sign-in 401; `GET /api/status/backup/latest`): the newest file in `data/backups` (normally a `.db.gz`), after
 a warning that it contains the providers' logins. One download at a time (429 meanwhile). The log gets `[Audit] Backup
 downloaded by <account> at <time>: <file name>, <bytes> bytes`. Restore it as in "Restore" below. The server log itself
@@ -187,11 +187,11 @@ says when a failed attempt left a file behind.
 **Not during plays:** a nightly copy falls due a day after the newest backup. It does not start while a play or a
 recording is active; it runs at the first check (every 5 minutes) after they end, and 6 hours after it fell due it runs
 anyway (on a worker thread). The 6 hours count from the newest backup's time, so a restart does not reset them. A copy
-that fails is tried again after 5 minutes, then 10, 20... up to an hour. Status → Show details → Database backups says
+that fails is tried again after 5 minutes, then 10, 20... up to an hour. Settings → Status → Database backups says
 when one is waiting, ran late or failed.
 
 The copies sit on the appdata disk: copy `backups/` off the box now and then (a same-disk copy does not survive the
-disk). Status → Show details → Database backups → **Download newest backup** is one way (see "Diagnose without SSH").
+disk). Settings → Status → Database backups → **Download newest backup** is one way (see "Diagnose without SSH").
 
 **Segmented recordings (0218, R3; always on since 0494, D-48):** recordings in progress live in
 `/app/data/recordings-work/` (on Unraid `/mnt/user/appdata/pigtv/data/recordings-work/`) until their MP4 is on the
