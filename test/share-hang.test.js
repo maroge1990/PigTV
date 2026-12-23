@@ -86,7 +86,7 @@ test('#142: helpers stuck after a kill are bounded; calls then fail at once unti
 });
 
 test('#144: a recording starts and its capture ends without a synchronous call on the share', async () => {
-    db.settings._fixedForTests({ sharedIngestEnabled: false }); await db.settings.update({ recordingsPath: slowRecordings, maxConcurrentRecordings: 2 });
+    db.settings._fixedForTests({ sharedIngestEnabled: false }); await db.settings.update({ recordingsPath: slowRecordings, maxProviderStreams: 3 });
     const { s, scheduled, recordings } = await recordingSetup('Show');
     // The capture alone: the MP4 (made right after) is the next tests'.
     const realQueue = segments.processQueue;
@@ -116,7 +116,7 @@ test('#144: a recording starts and its capture ends without a synchronous call o
 });
 
 test('#144, #287: the MP4 is published to a share that answers its checks without a synchronous call on the share', async () => {
-    db.settings._fixedForTests({ sharedIngestEnabled: false }); await db.settings.update({ recordingsPath: slowRecordings, maxConcurrentRecordings: 2 });
+    db.settings._fixedForTests({ sharedIngestEnabled: false }); await db.settings.update({ recordingsPath: slowRecordings, maxProviderStreams: 3 });
     const { s, recordings } = await recordingSetup('Published');
     state.hangMs = 1000; // each synchronous call still freezes the loop far past the 300 ms allowed, but the test ends sooner
     blocked.length = 0;
@@ -146,7 +146,7 @@ test('#144, #287: the MP4 is published to a share that answers its checks withou
 
 test('#144: a share that does not answer when the MP4 is due: it waits in appdata, playable; the loop and another recording go on; it moves once the share answers', async () => {
     const hungRecordings = path.join(share, 'Recordings');
-    db.settings._fixedForTests({ sharedIngestEnabled: false }); await db.settings.update({ recordingsPath: hungRecordings, maxConcurrentRecordings: 3, maxProviderStreams: 3 });
+    db.settings._fixedForTests({ sharedIngestEnabled: false }); await db.settings.update({ recordingsPath: hungRecordings, maxProviderStreams: 4 });
     shareFs.reset();
     const { s, scheduled, recordings } = await recordingSetup('Hung at the end');
     blocked.length = 0;

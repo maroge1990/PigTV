@@ -102,9 +102,8 @@ first subscriber) and binds it to the ingest id. Subscribers hold no connection 
 - A *different* channel still needs a connection and still meets the limit: the tests prove both halves.
 - **Phase 5a** keeps the leases where they are (a recording's lease binds to its recording, as today) and has the pool
   count recordings on one ingest **once** (`streamCoordinator.recordingsInPool` dedupes by `ingestKey`); a recording
-  whose stream already has a live ingest is a free candidate. Without a backup provider the coordinator does not count
-  recordings against each other at all (today's rule; `maxConcurrentRecordings` does), so 5a's sharing shows with
-  backups configured and in the connection count. Phase 5b moves the lease to the ingest when sessions join it.
+  whose stream already has a live ingest is a free candidate. Since D-93 a recording also
+  counts against another that asks for a connection of its pool, backups or not (`leftByRecordings`). Phase 5b moves the lease to the ingest when sessions join it.
 
 ## Consumers
 
