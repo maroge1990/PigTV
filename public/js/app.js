@@ -77,6 +77,7 @@ class App {
         // Handle browser back/forward buttons
         window.addEventListener('popstate', (e) => {
             this.closePopUps();
+            if (this.pages.recordings?.backClosesPlayer?.()) return;
             // A state-less entry (the first one, or a hand-typed hash) is read from the hash like a start-up.
             // An entry naming a page that no longer exists ({page:'home'}, written before 0535) goes to Sport (navigateTo).
             const route = e.state?.page ? { page: e.state.page, sub: e.state.sub } : this.parseHash(window.location.hash.slice(1));
