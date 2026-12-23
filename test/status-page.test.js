@@ -11,7 +11,7 @@ const js = (file) => webSource(`js/${file}`);
 
 test('the Status page renders /api/status and refreshes every 5 seconds only while shown', async () => {
     const handlers = [];
-    const elements = { 'status-content': { innerHTML: '', querySelector: () => null, addEventListener: (type, fn) => handlers.push(fn) }, 'status-updated': { textContent: '' } };
+    const elements = { 'status-content': { innerHTML: '', querySelector: () => null, addEventListener: (type, fn) => handlers.push(fn) }, 'status-more': { innerHTML: '', querySelector: () => null, addEventListener() {} }, 'status-updated': { textContent: '' } };
     const intervals = [];
     const cleared = [];
     const requests = [];
@@ -46,7 +46,7 @@ test('the Status page renders /api/status and refreshes every 5 seconds only whi
     await new Promise(r => setImmediate(r));
     assert.ok(requests.includes('/api/status'));
     assert.deepEqual(intervals, [5000]);
-    const html = elements['status-content'].innerHTML;
+    const html = elements['status-content'].innerHTML + elements['status-more'].innerHTML;
     assert.ok(html.includes('Fox &lt;Sports&gt;'), 'escaped');
     assert.ok(html.includes('8.1s') && html.includes('cold'), 'first-picture time and start kind');
     // #19 (0364): the device or login by name, not its key.
@@ -79,14 +79,17 @@ test('Status is a page of Settings, in the Server group that only admins see', (
 // ---- R16 ----
 function pageHarness(opts = {}) {
     const state = { hidden: !!opts.hidden, listeners: [], intervals: [], cleared: [], fetches: 0 };
-    const sections = new Map();
-    const content = {
+    // The page's two drawn parts: above the notifications form, and from "Show details" down.
+    const drawn = () => { const sections = new Map(); return {
+        sections,
         _html: '', writes: 0, querySelector: (sel) => { const m = /data-status-section="([^"]+)"/.exec(sel); return m ? sections.get(m[1]) || null : null; },
         addEventListener() {}, querySelectorAll: () => [],
         set innerHTML(v) { this._html = v; this.writes++; sections.clear(); for (const m of v.matchAll(/data-status-section="([^"]+)">([\s\S]*?)<\/div>(?=<div class="status-part"|$)/g)) sections.set(m[1], { _h: m[2], writes: 0, set innerHTML(x) { this._h = x; this.writes++; }, get innerHTML() { return this._h; } }); },
         get innerHTML() { return this._html; }
-    };
-    const elements = { 'status-content': content, 'status-updated': { textContent: '' } };
+    }; };
+    const content = drawn(), more = drawn();
+    const sections = { get: (k) => content.sections.get(k) || more.sections.get(k) };
+    const elements = { 'status-content': content, 'status-more': more, 'status-updated': { textContent: '' } };
     const status = opts.status || { generatedAt: 1, build: { display: 'v' }, providers: [], sessions: [], recordings: { active: [], upcoming: [] } };
     const document = { get hidden() { return state.hidden; }, getElementById: (id) => elements[id] || null, addEventListener: (t, fn) => state.listeners.push([t, fn]) };
     const context = vm.createContext({
@@ -99,7 +102,7 @@ function pageHarness(opts = {}) {
     vm.runInContext(js('api.js'), context);
     loadUi(context);
     vm.runInContext(js('pages/StatusPage.js'), context);
-    return { page: new context.StatusPage({}), state, content, sections, status };
+    return { page: new context.StatusPage({}), state, content, sections, status, html: () => content.innerHTML + more.innerHTML };
 }
 const tick = () => new Promise(r => setImmediate(r));
 
@@ -204,28 +207,32 @@ test('0288: Status opens on what an admin acts on; the troubleshooting sections 
         feedLag: { limitSec: 24, channels: [{ channel: 'Chicago <Sports>', provider: 'Strong8K', reads: 2, hours: 1.1, worstBehindSec: 24.1, limitSec: 26, reconnects: 1, lagReconnects: 1, lastAt: 1 }] },
         disk: { transcodeCache: { available: true, freeBytes: 2 * 1024 ** 3, totalBytes: 4 * 1024 ** 3 } }
     };
+    status.backups = [{ file: 'content-a-nightly.db.gz', reason: 'nightly', at: 2, bytes: 3 * 1024 ** 2 }, { file: 'content-b-nightly.db.gz', reason: 'nightly', at: 1, bytes: 1 }];
     const h = pageHarness({ status });
     // The harness's localStorage answers 'tok' for every key: details start hidden.
     await h.page.refresh();
-    let html = h.content.innerHTML;
+    let html = h.html();
     assert.ok(html.includes('Playing now') && html.includes('NBC Sports Boston') && html.includes('data-kill-session="s1"'));
     assert.ok(html.includes('Providers') && html.includes('Last 7 days') && html.includes('No stream was lost mid-play'));
     assert.ok(html.includes('Needs attention') && html.includes('timed out'), 'a failed sync is raised without opening the details');
     assert.ok(html.includes('build 0288'));
-    for (const hidden of ['Recent plays', 'Streams in detail', 'Feed lag', 'Database backups', 'Disk', '8.1s']) {
+    for (const hidden of ['Recent plays', 'Streams in detail', 'Feed lag', 'Disk', '8.1s']) {
         assert.ok(!html.includes(hidden), `${hidden}: a detail`);
     }
+    // Mark, 22 Dec: the backups are found without the details; the list of copies is one.
+    assert.ok(html.includes('Database backups') && html.includes('3 MB') && html.includes('data-backup-download') && !html.includes('content-b-nightly'));
+    assert.ok(!h.content.innerHTML.includes('data-status-details'), 'and what opens the details is below the notifications form');
     assert.ok(html.includes('data-status-details') && html.includes('Show details'));
 
     // The button shows them, and the choice is kept in this browser.
     h.page.toggleDetails();
-    html = h.content.innerHTML;
-    assert.ok(html.includes('Hide details'));
+    html = h.html();
+    assert.ok(html.includes('Hide details') && h.sections.get('backups').innerHTML.includes('content-b-nightly'));
     for (const shown of ['Recent plays', 'Streams in detail', 'Feed lag (30 days)', 'Chicago &lt;Sports&gt;', '24.1 s', '1 (1)', 'Default reconnect limit: 24 s', 'Current limit', '26 s', 'Disk', '8.1s']) {
         assert.ok(html.includes(shown), shown);
     }
     h.page.toggleDetails();
-    assert.ok(!h.content.innerHTML.includes('Recent plays'), 'and hides them again');
+    assert.ok(!h.html().includes('Recent plays'), 'and hides them again');
 });
 
 test('0288: the details choice is read from and written to localStorage, and a blocked storage just leaves them hidden', () => {
@@ -286,7 +293,7 @@ test('#61: Status shows the ffmpeg and ffprobe versions after the build, and a m
 // #129 (0370): the page asks for ?details=0 while "Show details" is closed, and asks again in full when it is opened.
 test('#129: Status asks for details only while they are shown', async () => {
     const urls = [];
-    const elements = { 'status-content': { innerHTML: '', querySelector: () => null, querySelectorAll: () => [], addEventListener() {} }, 'status-updated': { textContent: '' } };
+    const elements = { 'status-content': { innerHTML: '', querySelector: () => null, querySelectorAll: () => [], addEventListener() {} }, 'status-more': { innerHTML: '', querySelector: () => null, addEventListener() {} }, 'status-updated': { textContent: '' } };
     const context = vm.createContext({
         console, localStorage: { getItem: () => null, setItem() {} },
         document: { hidden: false, getElementById: (id) => elements[id] || null, addEventListener() {} },
@@ -359,7 +366,7 @@ test('#61: the page draws the warming line from the summary a details=0 response
 // #324 (Opus): a looping feed that plays on (no other provider) is shown on its shared-connection row, and the recent
 // plays word the `repeating` reason for a person.
 test('Status shows a feed repeating the same clip on its ingest row and in the recent plays', async () => {
-    const elements = { 'status-content': { innerHTML: '', querySelector: () => null, addEventListener: () => {} }, 'status-updated': { textContent: '' } };
+    const elements = { 'status-content': { innerHTML: '', querySelector: () => null, addEventListener: () => {} }, 'status-more': { innerHTML: '', querySelector: () => null, addEventListener() {} }, 'status-updated': { textContent: '' } };
     const note = 'Strong8K is repeating the same 36 s clip; no other provider for this channel';
     const status = {
         generatedAt: Date.now(), build: { display: 'build 0650' }, sessions: [], recordings: { active: [], upcoming: [] },
@@ -381,7 +388,7 @@ test('Status shows a feed repeating the same clip on its ingest row and in the r
     page.showDetails = true;
     page.show();
     await new Promise(r => setImmediate(r));
-    const html = elements['status-content'].innerHTML;
+    const html = elements['status-content'].innerHTML + elements['status-more'].innerHTML;
     assert.ok(html.includes(`Ingest 3`) && html.includes(note), 'the ingest row says it repeats, and why it plays on');
     assert.ok(html.includes(`Feed repeating the same clip: ${note}`), 'the recent play is worded');
     assert.ok(!html.includes('repeating: Strong8K'), 'not the raw code');
@@ -389,7 +396,7 @@ test('Status shows a feed repeating the same clip on its ingest row and in the r
 
 // #268: the player's "Sound out of step" mark is its own row in the recent plays, labelled, with what the player said.
 test('#268: Status shows an av-desync mark in the recent plays as "Sound out of step" with its detail', async () => {
-    const elements = { 'status-content': { innerHTML: '', querySelector: () => null, addEventListener: () => {} }, 'status-updated': { textContent: '' } };
+    const elements = { 'status-content': { innerHTML: '', querySelector: () => null, addEventListener: () => {} }, 'status-more': { innerHTML: '', querySelector: () => null, addEventListener() {} }, 'status-updated': { textContent: '' } };
     const status = {
         generatedAt: Date.now(), build: { display: 'build 0758' }, sessions: [], recordings: { active: [], upcoming: [] },
         events: [{ at: Date.now(), type: 'av-desync', channel: 'FOX Footy', provider: 'Strong8K', stalls: 2, watchedSec: 1831,
@@ -410,7 +417,7 @@ test('#268: Status shows an av-desync mark in the recent plays as "Sound out of 
     page.showDetails = true;
     page.show();
     await new Promise(r => setImmediate(r));
-    const html = elements['status-content'].innerHTML;
+    const html = elements['status-content'].innerHTML + elements['status-more'].innerHTML;
     assert.ok(html.includes('<span class="status-event status-av-desync">Sound out of step</span>'), 'the small label');
     assert.ok(html.includes('behind 5.8s, rate 0.97, catching up'), 'what the player said');
     assert.match(webSource('css/main.css'), /\.status-av-desync \{\s*color: var\(--color-warning-text\);/);

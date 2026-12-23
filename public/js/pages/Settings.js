@@ -21,8 +21,8 @@ class SettingsPage {
     makePanels() {
         this.menu = new SettingsMenu(this);
         this.guideCategories = new GuideCategorySettings(this);
-        this.player = new PlayerSettings(this);
-        this.transcoding = new TranscodingSettings(this);
+        this.providerOptions = new ProviderOptionSettings(this);
+        this.playback = new PlaybackSettings(this);
         this.hardware = new HardwareSettings(this);
         this.lineup = new LineupSettings(this);
         this.epgMatching = new EpgMatchingSettings(this);
@@ -31,7 +31,7 @@ class SettingsPage {
         this.appearance = new AppearanceSettings(this);
         this.devices = new DeviceSettings(this);
         this.users = new UserSettings(this);
-        this.importExclusions = new ImportExclusionSettings(this);
+        this.notifications = new NotificationSettings(this);
     }
 
     init() {
@@ -66,19 +66,12 @@ class SettingsPage {
             });
         });
 
-        // Player settings
-        this.player.initPlayerSettings();
-
-        // Transcoding settings
-        this.transcoding.initTranscodingSettings();
-
-        // User management (admin only)
-        this.users.initUserManagement();
-
-        // Recording / UI tabs
-        this.hardware.initHwDecodeSettings();
+        this.providerOptions.initProviderOptions();
+        this.playback.initPlaybackSettings();
+        this.notifications.initNotifications();
+        this.users.initUserManagement(); // admin only
         // #276: these panels show their controls only once the server's values are in them.
-        SettingsPage.lockPanel(document.getElementById('tab-transcode'), 'loading');
+        SettingsPage.lockPanel(document.getElementById('tab-playback'), 'loading');
         SettingsPage.lockPanel(document.getElementById('tab-recording'), 'loading');
         this.devices.initDevices();
         this.recording.initRecordingSettings();
@@ -168,7 +161,6 @@ class SettingsPage {
     /**
      * Open a page of the menu. `name` is a page (SettingsPage.PAGES) or one of its panels:
      *   channels  one panel at a time, picked on the strip above them
-     *   playback  its panels one under the other
      *   backuplinks  belongs to Providers (opened from a backup's card)
      * An admin's page asked for by anyone else is Sport.
      */
@@ -245,25 +237,19 @@ class SettingsPage {
         return this.app.currentUser?.role === 'admin';
     }
 
-    /** #322: the Advanced block (encoder, GPU decode, CPU scale, User-Agent) is for admins only. */
-    showAdminOnly() {
-        const advanced = document.getElementById('transcode-advanced');
-        if (advanced) advanced.hidden = !this.isAdmin();
-    }
-
     /** What a panel needs fetched when it comes into view. */
     loadPanel(panel) {
-        if (panel === 'transcode') { this.transcoding.loadTranscodeSettings(); this.hardware.loadHardwareInfo(); }
+        if (panel === 'playback') this.playback.loadPlaybackSettings();
         if (panel === 'devices') this.devices.loadDevices();
         if (panel === 'recording') this.recording.loadRecordingSettings();
         if (panel === 'ui') this.appearance.loadUiSettings();
         if (panel === 'categories') this.guideCategories.loadGuideCategories();
         if (panel === 'account') this.showAccount();
-        if (panel === 'status') this.app.status.show();
+        if (panel === 'status') { this.app.status.show(); this.notifications.loadNotifications(); }
         if (panel === 'lineup' && !this.lineup.lineupEdits?.size) this.lineup.loadLineup(); // #128: typed numbers survive a tab switch
         if (panel === 'epg') this.epgMatching.loadEpgMatching();
         if (panel === 'sports') this.sportFollow.load();
-        if (panel === 'providers') { this.providers.load(); if (this.isAdmin()) this.importExclusions.loadImportExclusions(); }
+        if (panel === 'providers') { this.providers.load(); this.providerOptions.loadProviderOptions(); }
         if (panel === 'backuplinks') { if (this.backupLinks.stale) this.backupLinks.load(); else this.backupLinks.reload(); }
         if (panel === 'content') this.app.sourceManager.loadContentSources();
         if (panel === 'users') this.users.loadUsers();
@@ -281,22 +267,6 @@ class SettingsPage {
         // The page the address names, else the one left last (Sport the first time); on a phone, the menu.
         this.openPath(path);
         if (!this.isPhone() || path) this.menu.load(); // the phone's menu reads its own lines
-        this.showAdminOnly();
-
-        // Refresh ALL player settings from server
-        if (this.app.player?.settings) {
-            const s = this.app.player.settings;
-
-            // Player settings
-            const arrowKeysToggle = document.getElementById('setting-arrow-keys');
-            const epgRefreshSelect = document.getElementById('epg-refresh-interval');
-
-            if (arrowKeysToggle) arrowKeysToggle.checked = s.arrowKeysChangeChannel;
-            if (epgRefreshSelect) epgRefreshSelect.value = s.epgRefreshInterval || '24';
-        }
-
-        // Update EPG last refreshed display
-        this.player.updateEpgLastRefreshed();
     }
 
     hide() {
@@ -326,7 +296,7 @@ SettingsPage.PAGES = {
     providers: { label: 'Providers', panels: ['providers', 'backuplinks'], admin: true },
     channels: { label: 'Channels', panels: ['content', 'lineup', 'epg'], admin: true },
     recording: { label: 'Recording', panels: ['recording'], admin: true },
-    playback: { label: 'Playback', panels: ['player', 'transcode'], admin: true },
+    playback: { label: 'Playback', panels: ['playback'], admin: true },
     devices: { label: 'Devices', panels: ['devices'], admin: true },
     users: { label: 'Users', panels: ['users'], admin: true }
 };
