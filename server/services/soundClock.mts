@@ -6,27 +6,28 @@ import type { TransformCallback } from 'node:stream';
  * offset per input, so it pulls every sound packet back to the one before it: a recording's sound came out a third as long as
  * its picture, and no -dts_delta_threshold cures that. Only the frames' own length and their place in the stream can be trusted.
  *
- * So each sound packet (PES) starts where the frames before it end. That alone slips when frames are lost (0.5% of them in a
- * 4-minute recording, 1.3 s), so the sound is also held against the picture that arrives beside it: more than SLIP away, over a
- * few seconds, and it is moved: later when sound is missing, and packets are left out when there is too much of it. A jump
- * of the picture's clock, or a gap in the sound, moves it at once.
+ * It takes both signs to touch a sound: it is over a minute from its program's picture, while that moves, and its own stamps do not
+ * keep up with the length of its frames. A good feed never has the second, so an uneven, late or missing picture never changes it,
+ * and it passes byte for byte. A sound found out stays timed by the picture until the program's table changes: a wrong clock can
+ * come near the right one and pass it (this one does 38 minutes in).
  *
- * A feed whose clocks agree passes byte for byte. 188-byte packets; Dolby is private stream 1 whose payload starts with 0x0b77.
+ * From then on each sound packet (PES) starts where the frames before it end. That alone slips when frames are lost (0.5% of them in
+ * a 4-minute recording, 1.3 s), so the sound is also held against the picture that arrives beside it: more than SLIP away, over a few
+ * seconds, and it is moved. A jump of the picture's clock, or a gap in the sound, moves it at once. While the picture stands still it
+ * goes on by its frames alone. Only times are written: no packet is ever left out.
+ *
+ * 188-byte packets; Dolby is private stream 1 whose payload starts with 0x0b77.
  */
 
 const TS_PACKET = 188, SYNC = 0x47, HZ = 90000, WRAP = 2 ** 33;
-/**
- * Clocks this far apart are two clocks (a feed's sound and picture sit within a second or two of each other). So are two that part by DRIFT
- * within SPAN of picture without a jump: they run at different speeds. A wrong clock can come near the right one and pass it (this one does
- * 38 minutes in), so they are one again only when they stay as they are, this near each other, for a whole SPAN.
- */
-const APART = 60 * HZ, TOGETHER = 10 * HZ, SPAN = 20 * HZ, DRIFT = 2 * HZ, STEADY = 0.5 * HZ;
-/** A sound this far from the picture is not taken for how the feed sends it. */
-const USUAL_MOST = 3 * HZ;
-/** How long they must stay apart once both have run together: at a splice one of them jumps before the other. */
-const SETTLE = 3 * HZ;
+/** Clocks this far apart are two clocks: a feed's sound and picture sit within a few seconds of each other. */
+const APART = 60 * HZ;
+/** Its stamps are its own clock's when WRONG of the last STAMPS steps between them are over a tenth off the length of the frames between them. */
+const STAMPS = 8, WRONG = 6;
 /** The slip that is corrected, measured as the middle of the last WINDOW packets, and the one that is a jump. */
 const SLIP = 0.15 * HZ, WINDOW = 31, JUMP = 1.5 * HZ;
+/** How much of the feed may wait for the rest of a packet's header, or for a new sound's first STAMPS steps. */
+const WAIT_BYTES = 2 * 1024 * 1024;
 const AC3_KBPS = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640];
 const RATES = [48000, 44100, 32000];
 
@@ -43,7 +44,7 @@ function writeTime(b: Buffer, i: number, time: number): void {
 }
 
 /** The Dolby frame at `b[i]` (6 bytes of it at least): its size in bytes and how long it sounds (0 for a dependent one), or null. */
-function frameAt(b: Buffer, i: number): { size: number; ticks: number } | null {
+export function frameAt(b: Buffer, i: number): { size: number; ticks: number } | null {
     if (b[i] !== 0x0b || b[i + 1] !== 0x77) return null;
     const fscod = b[i + 4]! >> 6;
     if (b[i + 5]! >> 3 > 10) { // E-AC-3
@@ -76,109 +77,102 @@ class Frames {
     }
 }
 
-/** The latest decode time of the picture, and how much of it has gone by (jumps left out). */
-interface Picture { time: number | null; gone: number }
+/** The latest decode time of a program's picture, and how many times it has moved. */
+interface Picture { time: number | null; moves: number }
 
 /** One Dolby stream (a packet id): a feed can carry two, and can change ids. */
 class Sound {
-    declare picture: Picture; declare found: () => void;
-    /** Since when (`gone`) its clock has been apart from the picture's; how far from the picture it was while they agreed. */
-    declare apartSince: number | null; declare agreed: number | null;
-    /** Its distance from the picture at the start of a SPAN, when that was, and the latest. */
-    declare mark: { said: number; gone: number } | null; declare last: number;
-    declare near: boolean; declare timing: boolean; declare next: number; declare frames: Frames; declare slips: number[]; declare usual: number | null;
-    /** Packets are being left out until the picture has caught up, from no further than `most` ahead of it. */
-    declare dropping: boolean; declare most: number; declare dropped: number;
-    constructor(picture: Picture, found: () => void) {
-        this.picture = picture; this.found = found; this.apartSince = null; this.agreed = null; this.mark = null; this.last = 0;
-        this.near = false; this.timing = false; this.next = 0; this.frames = new Frames(); this.slips = []; this.usual = null;
-        this.dropping = false; this.most = JUMP; this.dropped = 0;
+    declare found: () => void;
+    declare frames: Frames;
+    /** Its latest stamp, the length of the frames since, and which of the last steps between stamps were wrong. */
+    declare stamp: number | null; declare length: number; declare wrong: boolean[];
+    /** The picture's `moves` when it was last held against it, and how far from the picture it was while its clock was right. */
+    declare judged: number; declare agreed: number | null;
+    /** Timed by the picture: when the next packet plays, when the last one did, and how far from the picture the latest were and should be. */
+    declare timing: boolean; declare next: number; declare written: number; declare slips: number[]; declare usual: number | null;
+    constructor(found: () => void) {
+        this.found = found; this.frames = new Frames(); this.stamp = null; this.length = 0; this.wrong = [];
+        this.judged = -1; this.agreed = null; this.timing = false; this.next = 0; this.written = 0; this.slips = []; this.usual = null;
     }
 
-    /** One of its packets, its payload from `data`; false when it is to be left out. */
-    packet(b: Buffer, i: number, data: number, end: number): boolean {
-        if (this.timing && this.dropping) { this.dropped++; return false; }
-        if (this.timing) this.next += this.frames.add(b.subarray(Math.min(data, end), end));
-        if (this.dropped) b[i + 3] = (b[i + 3]! & 0xf0) | ((b[i + 3]! - this.dropped) & 0x0f); // the count of packets goes on without a hole
-        return true;
+    add(bytes: Buffer): void {
+        const ticks = this.frames.add(bytes);
+        this.length += ticks; this.next += ticks;
     }
 
-    /** A packet with a time starts at `at`: is its clock the picture's, and if not, when does it really play? */
-    start(b: Buffer, at: number): void {
-        const picture = this.picture.time;
-        if (picture === null) return;
-        const said = apart(readTime(b, at + 9), picture), off = Math.abs(said);
-        const speed = this.compare(said);
-        if (this.timing ? off < TOGETHER && speed === 'same' : off < APART && speed !== 'other') {
-            if (speed === 'same') this.agreed = Math.abs(said) < USUAL_MOST ? said : null; // proven over a whole SPAN
-            this.near = true; this.apartSince = null; this.timing = false; this.dropping = false;
-            return;
+    /** `head` is the header of a packet with a time: is its clock its own, and if so, when does it really play? */
+    start(head: Buffer, picture: Picture | undefined): void {
+        const stamp = readTime(head, 9);
+        if (this.stamp !== null && this.length > 0) {
+            this.wrong.push(Math.abs(apart(stamp, this.stamp) - this.length) > this.length / 10);
+            if (this.wrong.length > STAMPS) this.wrong.shift();
         }
-        if (!this.timing) {
-            this.apartSince ??= this.picture.gone;
-            if (this.near && speed !== 'other' && this.picture.gone - this.apartSince < SETTLE) return;
+        this.stamp = stamp; this.length = 0;
+        if (picture && picture.time !== null && picture.moves !== this.judged) { // a picture that stands still says nothing
+            this.judged = picture.moves;
+            if (!this.timing) this.judge(apart(stamp, picture.time), picture.time);
+            if (this.timing) this.follow(picture.time);
+        }
+        if (!this.timing) return;
+        this.written = this.next;
+        writeTime(head, 9, this.next);
+        if (head[7]! & 0x40) writeTime(head, 14, this.next);
+    }
+
+    /** The picture is at `picture`, and beside it this sound says it plays `said` from it. */
+    judge(said: number, picture: number): void {
+        const wrong = this.wrong.filter(Boolean).length;
+        if (Math.abs(said) > APART && wrong >= WRONG) {
             this.timing = true;
             this.usual = this.agreed; // it stays as far from the picture as it was
-            this.next = picture + (this.usual ?? 0); this.frames = new Frames(); this.slips = [];
-            // ffmpeg takes sound that steps back a little for a jump of the whole feed, and the picture moves with it: wait for the picture instead
-            if (this.near && off < APART && said > (this.usual ?? 0)) { this.next = picture + said; this.dropping = true; this.most = said + JUMP; }
+            this.next = this.written = picture + (this.usual ?? 0);
             this.found();
-        }
-        const slip = apart(this.next, picture);
-        this.dropping = this.dropping && slip > this.usual! && slip - this.usual! <= this.most; // until the picture has caught up
-        if (this.dropping) return;
-        if (Math.abs(slip - (this.usual ?? 0)) > JUMP) this.move(this.usual ?? 0);
-        else {
-            this.slips.push(slip);
-            if (this.slips.length === WINDOW) {
-                const middle = [...this.slips].sort((x, y) => x - y)[WINDOW >> 1]!;
-                this.slips.shift();
-                this.usual ??= middle; // how far ahead of the sound this feed sends its picture
-                if (this.usual - middle > SLIP) this.move(slip + this.usual - middle);
-                else if (middle - this.usual > SLIP) { this.dropping = true; this.most = JUMP; this.slips = []; return; }
-            }
-        }
-        writeTime(b, at + 9, this.next);
-        if (b[at + 7]! & 0x40) writeTime(b, at + 14, this.next);
+        } else if (Math.abs(said) < APART && wrong === 0 && this.wrong.length === STAMPS) this.agreed = said;
     }
 
-    /** Does its clock run at the picture's speed? 'other' as soon as it is clear, 'same' at the end of each SPAN without a jump. */
-    compare(said: number): 'same' | 'other' | null {
-        const { gone } = this.picture, jumped = Math.abs(apart(said, this.last)) > STEADY;
-        this.last = said;
-        if (!this.mark || jumped) { this.mark = { said, gone }; return null; }
-        const parted = Math.abs(apart(said, this.mark.said));
-        if (parted > DRIFT) { this.mark = { said, gone }; return 'other'; }
-        if (gone - this.mark.gone < SPAN) return null;
-        this.mark = { said, gone };
-        return parted < STEADY ? 'same' : null;
-    }
-
-    /** It plays from here on `slip` from the picture beside it. */
-    move(slip: number): void {
-        this.next = this.picture.time! + slip;
-        this.slips = [];
+    /** Keeps it as far from the picture as this feed sends it. */
+    follow(picture: number): void {
+        const slip = apart(this.next, picture), usual = this.usual ?? 0;
+        if (Math.abs(slip - usual) > JUMP) { this.next = picture + usual; this.slips = []; return; }
+        this.slips.push(slip);
+        if (this.slips.length < WINDOW) return;
+        const middle = [...this.slips].sort((x, y) => x - y)[WINDOW >> 1]!;
+        this.slips.shift();
+        this.usual ??= middle;
+        if (Math.abs(this.usual - middle) <= SLIP) return;
+        // later at once; earlier only as far as the packet before: ffmpeg takes a step back for a jump of the whole feed
+        const by = Math.max(this.usual - middle, Math.min(0, apart(this.written, this.next)));
+        this.next += by;
+        this.slips = this.slips.map(s => s + by);
     }
 }
 
 export class SoundClock extends Transform {
-    declare carry: Buffer; declare broken: boolean; declare picture: Picture;
-    declare sounds: Map<number, Sound>; declare found: () => void;
+    declare carry: Buffer; declare synced: boolean; declare broken: boolean; declare sounds: Map<number, Sound>; declare found: () => void;
+    /** What the tables say of each packet id: its program and its kind (a feed can carry several programs, each with a clock of its own). */
+    declare streams: Map<number, { program: number; kind: number }>;
+    /** Each program's picture; 0 until a table says. */
+    declare pictures: Map<number, Picture>;
 
     /** `onFound` is called once, when sound is first timed by the picture. */
     constructor(onFound?: () => void) {
         super({ highWaterMark: 16 * 1024 }); // what ffmpeg has not read waits in the feed, which counts and bounds it
-        this.carry = Buffer.alloc(0); this.broken = false; this.picture = { time: null, gone: 0 }; this.sounds = new Map();
+        this.carry = Buffer.alloc(0); this.synced = false; this.broken = false; this.sounds = new Map(); this.streams = new Map(); this.pictures = new Map();
         let told = false;
         this.found = () => { if (!told) { told = true; onFound?.(); } };
     }
 
     override _transform(chunk: Buffer, _encoding: BufferEncoding, done: TransformCallback): void {
         if (this.broken) return done(null, chunk);
-        try { this.read188(chunk); } catch (err) { // never costs the recording
+        const data = Buffer.concat([this.carry, chunk]); // a copy: the feed's other readers share the chunk
+        try {
+            const ready = this.pass(data);
+            this.carry = Buffer.from(data.subarray(ready)); // what is not a whole packet waits
+            this.push(data.subarray(0, ready));
+        } catch (err) { // never costs the recording
             this.broken = true;
             console.warn(`[Recordings] The sound's clock could not be followed (${(err as Error).message}); the feed goes on as it is`);
-            this.push(this.carry); // the chunk is in it
+            this.push(data);
         }
         done();
     }
@@ -187,51 +181,123 @@ export class SoundClock extends Transform {
         done();
     }
 
-    read188(chunk: Buffer): void {
-        const data = this.carry.length ? Buffer.concat([this.carry, chunk]) : chunk;
-        let from = 0;
-        while (from + TS_PACKET < data.length && !(data[from] === SYNC && data[from + TS_PACKET] === SYNC)) from++;
-        const end = from + Math.floor((data.length - from) / TS_PACKET) * TS_PACKET;
-        this.carry = data; // all of it goes on as it is should pass() fail
-        const ready = this.pass(Buffer.from(data.subarray(0, end)), from); // a copy: the feed's other readers share these bytes
-        this.carry = Buffer.from(data.subarray(end)); // what is not a whole packet waits
-        this.push(ready);
-    }
-
-    /** `b` with its Dolby sound's times set right; the packets of sound that is too much are taken out. */
-    pass(b: Buffer, from: number): Buffer {
-        const keep: Buffer[] = [];
-        let kept = 0;
-        for (let i = from; i + TS_PACKET <= b.length;) {
-            if (b[i] !== SYNC) { i++; continue; }
-            if (!this.packet(b, i)) { keep.push(b.subarray(kept, i)); kept = i + TS_PACKET; }
-            i += TS_PACKET;
+    /** Sets the times of the Dolby sound in `b` right; how much of it is done with. */
+    pass(b: Buffer): number {
+        let i = 0;
+        while (i + TS_PACKET <= b.length) {
+            if (!this.synced) { // two in a row: a sync byte can be any byte of a packet
+                if (i + TS_PACKET >= b.length) break;
+                this.synced = b[i] === SYNC && b[i + TS_PACKET] === SYNC;
+            } else this.synced = b[i] === SYNC;
+            if (!this.synced) i++;
+            else if (this.packet(b, i)) i += TS_PACKET;
+            else break;
         }
-        return keep.length ? Buffer.concat([...keep, b.subarray(kept)]) : b;
+        return i;
     }
 
-    /** One packet; false when it is to be left out. */
+    /** One packet; false when it has to wait for what comes after it. */
     packet(b: Buffer, i: number): boolean {
-        const head = b[i + 3]!, pid = ((b[i + 1]! & 0x1f) << 8) | b[i + 2]!, end = i + TS_PACKET;
-        const at = head & 0x20 ? i + 5 + b[i + 4]! : i + 4;
-        if (!(head & 0x10) || (head & 0xc0) || at >= end) return true; // no payload, or a scrambled one
-        const starts = (b[i + 1]! & 0x40) !== 0 && at + 14 <= end && b[at] === 0 && b[at + 1] === 0 && b[at + 2] === 1;
-        if (starts && (b[at + 3]! & 0xf0) === 0xe0) this.seePicture(b, at, end);
-        let sound = this.sounds.get(pid), data = at;
-        if (starts && b[at + 3] === 0xbd) {
-            const flags = b[at + 7]! >> 6;
-            data = at + 9 + b[at + 8]!;
-            if (!sound && data + 2 <= end && b[data] === 0x0b && b[data + 1] === 0x77) this.sounds.set(pid, sound = new Sound(this.picture, this.found));
-            if (sound && (flags === 2 || (flags === 3 && at + 19 <= end))) sound.start(b, at);
+        const pid = ((b[i + 1]! & 0x1f) << 8) | b[i + 2]!, at = payloadAt(b, i), end = i + TS_PACKET;
+        if (at >= end) return true; // no payload, or a scrambled one
+        const starts = (b[i + 1]! & 0x40) !== 0;
+        if (starts && b[at] === 0 && b[at + 1] === 2) this.readProgram(b, at + 1, end);
+        let sound = this.sounds.get(pid);
+        if (!starts) {
+            sound?.add(b.subarray(at, end)); // the rest of a split header is skipped like any bytes between frames
+            return true;
         }
-        return sound ? sound.packet(b, i, data, end) : true;
+        if (end - at > 3 && (b[at] !== 0 || b[at + 1] !== 0 || b[at + 2] !== 1)) return true;
+        if (end - at > 3 && (b[at + 3]! & 0xf0) === 0xe0) { this.seePicture(b, at, end, pid); return true; }
+        if (end - at > 3 ? b[at + 3] !== 0xbd : !sound) return true;
+
+        // a packet of sound: its header, and the first two bytes after it, are nearly always whole in this packet
+        const whole = end - at >= 9 && at + 9 + b[at + 8]! + 2 <= end;
+        const where = whole ? null : this.gather(b, i, pid);
+        if (!whole && !where) return b.length - i > WAIT_BYTES;
+        const head = where ? Buffer.from(where.map(q => b[q]!)) : b.subarray(at, end), length = 9 + head[8]!;
+        const picture = this.pictures.get(this.streams.get(pid)?.program ?? 0), timed = hasTimes(head);
+        if (!sound) {
+            if (head[length] !== 0x0b || head[length + 1] !== 0x77) return true;
+            sound = new Sound(this.found);
+            if (timed && picture && picture.time !== null && Math.abs(apart(readTime(head, 9), picture.time)) > APART) { // told apart from its first packet
+                const steps = this.lookAhead(b, i, pid);
+                if (!steps && b.length - i <= WAIT_BYTES) return false;
+                sound.wrong = steps ?? [];
+            }
+            this.sounds.set(pid, sound);
+        }
+        if (timed) {
+            sound.start(head, picture);
+            where?.forEach((q, n) => { b[q] = head[n]!; });
+        }
+        sound.add(b.subarray(Math.min(at + length, end), end));
+        return true;
     }
 
-    seePicture(b: Buffer, at: number, end: number): void {
-        const flags = b[at + 7]! >> 6;
-        if (flags < 2 || (flags === 3 && at + 19 > end)) return;
-        const time = readTime(b, flags === 3 ? at + 14 : at + 9), step = this.picture.time === null ? 0 : apart(time, this.picture.time);
-        if (step > 0 && step < HZ) this.picture.gone += step;
-        this.picture.time = time;
+    /** Which of the next STAMPS steps between this stream's stamps are wrong; null when `b` does not hold them all. */
+    lookAhead(b: Buffer, i: number, pid: number): boolean[] | null {
+        const sound = new Sound(() => {});
+        for (let k = i; k + TS_PACKET <= b.length && b[k] === SYNC; k += TS_PACKET) {
+            if ((((b[k + 1]! & 0x1f) << 8) | b[k + 2]!) !== pid) continue;
+            const where = b[k + 1]! & 0x40 ? this.gather(b, k, pid) : [], head = where && Buffer.from(where.map(q => b[q]!));
+            if (!head) return null;
+            if (head.length && hasTimes(head)) sound.start(head, undefined);
+            if (sound.wrong.length === STAMPS) return sound.wrong;
+            sound.add(b.subarray(Math.min(payloadAt(b, k), k + TS_PACKET), k + TS_PACKET));
+        }
+        return null;
     }
+
+    /** Where in `b` each byte is of a header that goes on in the stream's next packets, with two bytes after it; null when it is not all there. */
+    gather(b: Buffer, i: number, pid: number): number[] | null {
+        const where: number[] = [];
+        let need = 9;
+        for (let k = i; k + TS_PACKET <= b.length && b[k] === SYNC; k += TS_PACKET) {
+            if ((((b[k + 1]! & 0x1f) << 8) | b[k + 2]!) !== pid) continue;
+            for (let q = payloadAt(b, k); q < k + TS_PACKET; q++) {
+                where.push(q);
+                if (where.length === 9) need = 9 + b[q]! + 2;
+                if (where.length === need) return where;
+            }
+        }
+        return null;
+    }
+
+    /** A program's table (PMT) at `t`: which packet ids are its own. What does not fit in its first packet stays unknown, and passes. */
+    readProgram(b: Buffer, t: number, end: number): void {
+        if (t + 12 > end || (b[t + 1]! & 0xc0) !== 0x80 || !(b[t + 5]! & 1)) return;
+        const program = (b[t + 3]! << 8) | b[t + 4]!, last = Math.min(end, t + 3 + (((b[t + 1]! & 0x0f) << 8) | b[t + 2]!) - 4);
+        const early = this.pictures.get(0);
+        if (early && !this.pictures.has(program)) { this.pictures.delete(0); this.pictures.set(program, early); } // seen before the first table
+        for (let q = t + 12 + (((b[t + 10]! & 0x0f) << 8) | b[t + 11]!); q + 5 <= last; q += 5 + (((b[q + 3]! & 0x0f) << 8) | b[q + 4]!)) {
+            const pid = ((b[q + 1]! & 0x1f) << 8) | b[q + 2]!, kind = b[q]!, was = this.streams.get(pid);
+            if (was && was.program === program && was.kind === kind) continue;
+            if (was) this.sounds.delete(pid); // another stream now: it starts afresh
+            this.streams.set(pid, { program, kind });
+        }
+    }
+
+    seePicture(b: Buffer, at: number, end: number, pid: number): void {
+        const flags = at + 14 <= end ? b[at + 7]! >> 6 : 0;
+        if (flags < 2 || (flags === 3 && at + 19 > end)) return;
+        const program = this.streams.get(pid)?.program ?? 0, time = readTime(b, flags === 3 ? at + 14 : at + 9);
+        const picture = this.pictures.get(program) ?? { time: null, moves: 0 };
+        if (time !== picture.time) picture.moves++;
+        picture.time = time;
+        this.pictures.set(program, picture);
+    }
+}
+
+/** Whether a PES header holds a time, and the decode time beside it when it says so. */
+function hasTimes(head: Buffer): boolean {
+    const times = head[7]! >> 6;
+    return (times === 2 && head[8]! >= 5) || (times === 3 && head[8]! >= 10);
+}
+
+/** Where a packet's payload starts; past its end when it has none or is scrambled. */
+function payloadAt(b: Buffer, i: number): number {
+    const flags = b[i + 3]!;
+    if (!(flags & 0x10) || (flags & 0xc0)) return i + TS_PACKET;
+    return flags & 0x20 ? i + 5 + b[i + 4]! : i + 4;
 }

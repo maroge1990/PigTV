@@ -205,7 +205,7 @@ test('switch on: the capture reads pipe:0 with the segmented output arguments, e
     await until(() => rowOf(s).status === 'completed', 'its MP4 made');
 });
 
-test('#549: Dolby sound stamped by a clock of its own reaches ffmpeg timed by the picture, and what is under way is written before a stop ends it', async () => {
+test('#549: Dolby sound stamped by a clock of its own reaches ffmpeg timed by the picture, and a stop ends it cleanly', async () => {
     const s = due('pos_17', 'clock');
     await holdingTheMp4(async () => {
         await engine.tick();

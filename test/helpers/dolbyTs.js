@@ -48,15 +48,19 @@ function timesOf(ts) {
     }
     return { sound, picture };
 }
-/** `seconds` of a small feed made by hand: a picture packet every 40 ms, and a sound packet of three 32 ms E-AC-3 frames every 96 ms, at sound(n) seconds. */
-function handmade(seconds, sound, pat) {
+/**
+ * `seconds` of a small feed made by hand: a picture packet every 40 ms, and a sound packet of three 32 ms E-AC-3 frames every 96 ms, at sound(n) seconds
+ * (null: left out). `pat` makes a packet to send every 400 ms. `shows(ms)` false leaves a picture out, `pictureAt(ms)` is its time; `ptsAhead`
+ * seconds more is its display time, with the decode time beside it, in the sound too; `ids` are the packet ids of picture and sound. */
+function handmade(seconds, sound, pat, { shows = () => true, pictureAt = ms => 10 + ms / 1000, ptsAhead = null, ids = [256, 257] } = {}) {
     const out = [], counts = {};
     const pes = (pid, id, time, body) => {
         const p = Buffer.alloc(188, 0xff);
         p[0] = 0x47; p.writeUInt16BE(0x4000 | pid, 1);
         counts[pid] = (counts[pid] ?? -1) + 1;
-        const head = Buffer.from([0, 0, 1, id, 0, 0, 0x80, 0x80, 5, 0x21, 0, 1, 0, 1]);
-        writeTime(head, 9, time * 90000);
+        const head = Buffer.from(ptsAhead === null ? [0, 0, 1, id, 0, 0, 0x80, 0x80, 5, 0x21, 0, 1, 0, 1] : [0, 0, 1, id, 0, 0, 0x80, 0xc0, 10, 0x31, 0, 1, 0, 1, 0x11, 0, 1, 0, 1]);
+        writeTime(head, 9, (time + (id === 0xe0 ? ptsAhead ?? 0 : 0)) * 90000);
+        if (ptsAhead !== null) writeTime(head, 14, time * 90000);
         const pad = 184 - head.length - body.length;
         p[3] = 0x30 | (counts[pid] & 15); p[4] = pad - 1; if (pad > 1) p[5] = 0;
         head.copy(p, 4 + pad); body.copy(p, 4 + pad + head.length);
@@ -66,8 +70,9 @@ function handmade(seconds, sound, pat) {
     frame.set([0x0b, 0x77, 0, 19, 0x34, 0x80]);
     for (let ms = 0, n = 0; ms < seconds * 1000; ms += 8) {
         if (pat && ms % 400 === 0) out.push(pat());
-        if (ms % 40 === 0) pes(256, 0xe0, 10 + ms / 1000, Buffer.alloc(100, 1));
-        if (ms % 96 === 0) pes(257, 0xbd, sound(n++), Buffer.concat([frame, frame, frame]));
+        if (ms % 40 === 0 && shows(ms)) pes(ids[0], 0xe0, pictureAt(ms), Buffer.alloc(100, 1));
+        const at = ms % 96 === 0 ? sound(n++) : null;
+        if (at !== null) pes(ids[1], 0xbd, at, Buffer.concat([frame, frame, frame]));
     }
     return Buffer.concat(out);
 }

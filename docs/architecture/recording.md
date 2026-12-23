@@ -178,9 +178,11 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   hour (4 s without it) and 88 MB. Preparation of an older capture adds none: that file is served before its check. The watch copy still has Dolby alone: hls.js cannot play it, and the web player says so.
 - **Dolby sound can be stamped by a clock of its own** (#549): one provider's is 26 hours from the picture's and runs at two thirds of its
   speed; ffmpeg pulls every packet back to the last, whatever `-dts_delta_threshold` says, and the sound is over in a third of the time.
-  `soundClock.mts` sits between the shared feed and the capture's ffmpeg: when the clocks are over a minute apart, or run at different speeds, it times the sound by its
-  frames' length and the picture beside it (lost frames alone slipped it 1.3 s in 4 minutes). Any other feed passes byte for byte. Not covered:
-  a capture on its own connection, AAC, live play and its probe (#550). The start offset is ffmpeg's: first sound with first picture.
+  `soundClock.mts` sits between the shared feed and the capture's ffmpeg. When the sound is over a minute from its program's picture and its
+  stamps don't keep up with its frames' length, it is timed by that length and the picture beside it (lost frames alone slipped it 1.3 s in 4
+  minutes). Both signs are needed: the picture alone (stopped, late, uneven) made a good feed lose sound. Any other feed passes byte for byte,
+  and no packet is ever left out. Not covered: a capture on its own connection (also one whose first shared connection failed), AAC, live play
+  and its probe (#550), and a wrong clock while it is within a minute.
 - **A finished recording's file is never written in place** (D-83, #374): every writer makes a new file and renames it
   into place. `/stream` and `media.mp4` make a finished file read-only when they serve it, and only a finished one gets a
   strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one. An MP4 moved from
