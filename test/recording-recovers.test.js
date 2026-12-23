@@ -375,6 +375,24 @@ test('#570: a new recording given the same number never gets another recording\'
     assert.notEqual(fs.readFileSync(path.join(row.work_dir, 'e1', 'a000000.ts'), 'utf8'), 'ANOTHER PROGRAMME');
 });
 
+test('#570: a folder that cannot be renamed is passed over, and never deleted', async () => {
+    const id = recordings.lastId() + 1;
+    strangersFolder(id);
+    const real = fs.renameSync;
+    let s;
+    fs.renameSync = (from, to) => { if (String(to).includes(`kept-rec-${id}-`)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return real(from, to); };
+    try {
+        s = due();
+        await until(() => captures().length === 1, 'a capture');
+        assert.equal(rowsOf(s.id)[0].id, id + 1);
+        assert.equal(rowsOf(s.id).length, 1);
+        await segments.removeOrphanWork(Date.now() + 3600e3);
+        assert.ok(fs.existsSync(path.join(workRoot, `rec-${id}`, 'e1', 'a000002.ts')));
+    } finally { fs.renameSync = real; }
+    await segments.removeOrphanWork(Date.now() + 3600e3);
+    assert.equal(keptOf(id).length, 1, 'renamed once it can be');
+});
+
 // ---- #577: faults the tests did not notice, each made on purpose in the December 2026 audit ------
 test('#577: the engine starts with a timer of 15 s, and that timer is what starts a due recording', async () => {
     const s = due();

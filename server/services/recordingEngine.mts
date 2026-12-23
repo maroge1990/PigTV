@@ -437,7 +437,7 @@ function resumeLater(schedule: ScheduledRow, resume: Continuation['resume'], los
 
 /** The recording's one row, with its folder in appdata named (not made yet). */
 function createRecording(schedule: ScheduledRow, candidate: Candidate): RecordingRow {
-    const recording = recordingsDb.create({
+    const { recording, workDir } = segments.newRecording({
         scheduled_id: schedule.id,
         title: schedule.title,
         channel_name: schedule.channel_name,
@@ -449,7 +449,6 @@ function createRecording(schedule: ScheduledRow, candidate: Candidate): Recordin
         provider_id: candidate.providerId ?? null,
         part: 1
     });
-    const workDir = segments.newWorkDir(recording.id);
     recordingsDb.setSegmentFields(recording.id, {
         image_url: schedule.image_url || null, // R6
         work_dir: workDir,

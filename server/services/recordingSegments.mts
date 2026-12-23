@@ -31,6 +31,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as media from './recordingMedia.mts';
+import { getDb } from '../db/sqlite.mts';
 import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
 import { workRoot, workDirFor, isWorkDir, epochs, archiveOf, sealAll, stitchArchive } from './recordingEpochs.mts';
 import { stopFollowers, videoInfo } from './recordingWatchCopy.mts';
@@ -731,13 +732,28 @@ function setAside(dir: string): void {
     console.warn(`[Recordings] ${path.basename(dir)} holds a recording this database does not know (was an older backup restored?): kept as ${kept}`);
 }
 const holdsFootage = (dir: string): boolean => epochs(dir).some(e => fs.readdirSync(e.dir).some(f => /^a\d+\.ts$/.test(f)));
-/** The work folder of a recording just made: never one that holds another's pieces. */
-function newWorkDir(recordingId: number): string {
-    const dir = workDirFor(recordingId);
-    try { if (holdsFootage(dir)) setAside(dir); } catch (err) { // never the reason a recording does not start
-        console.error(`[Recordings] ${path.basename(dir)} holds another recording's pieces and could not be renamed: ${(err as Error).message}`);
+// #570: folders with another recording's pieces that could not be renamed, by number: no recording gets that number, and it is tried again.
+const KEPT_KEY = 'recordings_kept_folders';
+function keptFolders(): number[] {
+    try { return JSON.parse(getDb().prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(KEPT_KEY)?.value ?? '[]') as number[]; } catch (e) { return []; }
+}
+function writeKept(ids: number[]): void {
+    getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(KEPT_KEY, JSON.stringify(ids));
+}
+/** A recording's new row and its work folder: a number whose folder holds another's pieces, and keeps its name, is passed over. */
+function newRecording(fields: Parameters<typeof recordingsDb.create>[0]): { recording: RecordingRow; workDir: string } {
+    for (;;) {
+        const recording = recordingsDb.create(fields);
+        const workDir = workDirFor(recording.id);
+        try {
+            if (holdsFootage(workDir)) setAside(workDir);
+            return { recording, workDir };
+        } catch (err) {
+            console.error(`[Recordings] ${path.basename(workDir)} holds another recording's pieces and could not be renamed (${(err as Error).message}); the next number is used`);
+            recordingsDb.delete(recording.id);
+            writeKept([...keptFolders(), recording.id]);
+        }
     }
-    return dir;
 }
 async function removeOrphanWork(now = Date.now()): Promise<number> {
     let names: string[] = [];
@@ -753,7 +769,12 @@ async function removeOrphanWork(now = Date.now()): Promise<number> {
             if (!st.isDirectory() || now - st.mtimeMs < ORPHAN_MIN_AGE_MS) continue;
             if (recordingsDb.getById(Number(m[1]))) continue; // looked at again: a row may have come since
             // A number never given out here was given out by a newer database than this one.
-            if (Number(m[1]) > recordingsDb.lastId() && holdsFootage(dir)) { setAside(dir); continue; }
+            const id = Number(m[1]), kept = keptFolders();
+            if ((id > recordingsDb.lastId() || kept.includes(id)) && holdsFootage(dir)) {
+                setAside(dir);
+                if (kept.includes(id)) writeKept(kept.filter(k => k !== id));
+                continue;
+            }
             await fsp.rm(dir, { recursive: true, force: true });
             removed++;
         } catch (err) {
@@ -828,7 +849,7 @@ function status() {
     };
 }
 
-export { ioFor, configure, processQueue, removeOrphanWork, newWorkDir, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
+export { ioFor, configure, processQueue, removeOrphanWork, newRecording, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
     publishNoReplace as _publishNoReplace, _resetFreeBytes };
 // The work folder and the watch copy, under the names their callers know.
 export {
