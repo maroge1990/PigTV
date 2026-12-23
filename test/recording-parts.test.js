@@ -140,6 +140,42 @@ test('a part whose format cannot be read counts as different', () => {
     assert.equal(parts.differ([p('')]), false, 'one part has nothing to differ from');
 });
 
+test('Dolby sound with other channels or another rate is a difference; AAC, which is encoded again, is not', { skip }, async () => {
+    const real = media.nativeTools.codecs;
+    const { id, workDir } = captured([source('h264+ac3'), source('h264+ac3')]);
+    try {
+        const like = async (audio, second) => {
+            const first = { video: 'h264', audio, audioChannels: 6, audioRate: 48000, picture: '320x180' };
+            media.nativeTools.codecs = async (file) => (file.includes(`${path.sep}e2${path.sep}`) ? { ...first, ...second } : first);
+            return parts.differ(await parts.partsOf(workDir));
+        };
+        for (const second of [{ audioChannels: 2 }, { audioRate: 44100 }]) {
+            for (const [audio, different] of [['ac3', true], ['eac3', true], ['aac', false]]) assert.equal(await like(audio, second), different, `${audio} ${JSON.stringify(second)}`);
+        }
+        assert.equal(await like('ac3', {}), false);
+    } finally { media.nativeTools.codecs = real; }
+    await engine.deleteRecording(id);
+});
+
+test('deleting the recording stops the sample that is running, and nothing of it is left', { skip: skip || (process.platform === 'win32' && 'a shell script') }, async () => {
+    const { id, workDir } = captured([source('h264+aac'), source('hevc+aac')]);
+    const real = media.tools.ffmpegPath, stuck = path.join(sandbox, 'stuck-sample'), begun = path.join(sandbox, 'begun');
+    fs.writeFileSync(stuck, `#!/bin/sh\ncase "$*" in *start_at_zero*) echo $$ >> '${begun}'; exec sleep 60;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    media.tools.ffmpegPath = stuck;
+    try {
+        const finishing = segments.finishOne(recordings.getById(id));
+        for (let i = 0; i < 400 && !fs.existsSync(begun); i++) await new Promise(r => setTimeout(r, 25));
+        assert.ok(fs.existsSync(begun), 'a sample is running');
+        const at = Date.now();
+        await engine.deleteRecording(id);
+        await finishing;
+        assert.ok(Date.now() - at < 5000, `the deletion took ${Date.now() - at} ms`);
+        for (const pid of fs.readFileSync(begun, 'utf8').trim().split('\n')) assert.throws(() => process.kill(Number(pid), 0), /ESRCH/, 'no sample outlives it');
+        assert.equal(fs.existsSync(workDir), false);
+        assert.deepEqual(fs.readdirSync(path.join(share, 'Nine')), []);
+    } finally { media.tools.ffmpegPath = real; }
+});
+
 /** Two parts, and an MP4 of both made with `args` (their sound and picture changed on the way). */
 async function against(args, second = {}) {
     const { id, workDir } = captured([source('h264+aac', { seconds: 16 }), source('h264+aac', { seconds: 16, ...second })]);
