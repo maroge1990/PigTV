@@ -435,6 +435,8 @@ default). Recordings made before, or with the old switch off, are unchanged.
 - Since 0310, watch audio is encoded to AAC-LC unless it is known AC-3/E-AC-3. This includes unknown probe results
   and AAC with a non-LC ADTS label; video and archives remain copied. Finished MP4s already encode known AAC; unknown
   audio now also uses that safe fallback. Shapes are unchanged.
+- #558 (additive): a recording whose provider was still away at its stop time is `is_partial`, and its `Gaps:` text says so:
+  "Gaps: 1, 340 s in all (the last: its last 340 s are missing, the provider dropped out)."
 - #554 (additive): a `completed` row's `error` can also hold a sentence on parts in different formats, after any `Gaps:` text: "The
   recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (or "The recording may have gone on in another format: …" for an old `.ts` kept beside its MP4, or "…, and no file that plays could be made of it. All of it is kept: its parts can be downloaded one by one.": a `.ts`).
   It is a note, not a failure: the recording plays through `/:id/playback` as any other but for that `.ts`, whose playback answers 500 with an `error` to
