@@ -225,7 +225,7 @@ test('Forward onto a channel that was closed is Sport, not an empty player', () 
 
 test('\u2191 and \u2193 change the channel, but not under an open list or a waiting question', () => {
     const c = load(['pages/LivePage.js']);
-    const steps = [], player = { settings: { arrowKeysChangeChannel: true } };
+    const steps = [], player = {};
     const page = new c.window.LivePage({ player, channelList: { step: (d) => steps.push(d) } });
     const press = () => page.handleKeydown({ key: 'ArrowDown', target: {}, preventDefault() {} });
     press();

@@ -64,8 +64,8 @@ function restoring(db: Db, sourceId: number): boolean {
 /** A live row and the key its record uses. */
 interface KeyedRow { id: string; category_id: string | null; is_hidden: Flag; identity: string; key: string }
 
-/** What a source had before a sync wrote its rows: its groups, and the channels on screen. */
-export interface BeforeSync { groups: Set<string>; shown: Set<string> }
+/** What a source had before a sync wrote its rows: its groups, the channels on screen, and the groups an older server never imported. */
+export interface BeforeSync { groups: Set<string>; shown: Set<string>; neverImported: Set<string> }
 
 /** A new group, as a sync lists it for review. */
 export interface ListedGroup { categoryId: string; name: string; channels: number }
@@ -132,6 +132,42 @@ export function captureAll(db: Db, sourceIds: Iterable<unknown>): void {
 }
 
 /**
+ * D-92: an older server could leave groups out of a playlist (`importExclusions`, { "<sourceId>": [category ids] }). They are
+ * imported again, so the first sync that has one hides it, as a group hidden by hand. The list stays in the settings until
+ * then, which also covers a restored backup. That server went on importing a listed group that held a favourite or the channel
+ * of a coming recording: one like that is on screen today and stays so.
+ */
+type NeverImported = Record<string, unknown>;
+
+function storedNeverImported(db: Db): NeverImported {
+    const row = db.prepare<[], { value: string }>(`SELECT value FROM app_settings WHERE key = 'importExclusions'`).get();
+    try {
+        const all = JSON.parse(row?.value || '{}');
+        return all && typeof all === 'object' ? all : {};
+    } catch { return {}; }
+}
+
+function neverImported(db: Db, sourceId: number): Set<string> {
+    const list = storedNeverImported(db)[String(sourceId)];
+    if (!Array.isArray(list)) return new Set();
+    const recordings = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_recordings'`).get(); // made on its first use
+    const inUse = db.prepare<[number, string], unknown>(`SELECT 1 FROM playlist_items p WHERE p.source_id = ? AND p.type = 'live' AND p.category_id = ? AND (
+        EXISTS (SELECT 1 FROM favorites f WHERE f.source_id = p.source_id AND f.item_type = 'channel'
+            AND ((f.stable_id IS NULL AND f.item_id = p.item_id) OR f.stable_id = p.stable_id))
+        ${recordings ? `OR EXISTS (SELECT 1 FROM scheduled_recordings s WHERE s.source_id = p.source_id AND s.status IN ('scheduled', 'waiting', 'recording')
+            AND ((s.channel_stable_id IS NULL AND s.channel_item_id = p.item_id) OR s.channel_stable_id = p.stable_id))` : ''}) LIMIT 1`);
+    return new Set(list.map(String).filter(id => !inUse.get(sourceId, id)));
+}
+
+/** The whole list was written: only groups it did not have wait for a later sync. */
+function settleNeverImported(db: Db, sourceId: number, waiting: string[]): void {
+    const all = storedNeverImported(db);
+    if (!(String(sourceId) in all)) return;
+    if (waiting.length) all[String(sourceId)] = waiting; else delete all[String(sourceId)];
+    db.prepare(`UPDATE app_settings SET value = ? WHERE key = 'importExclusions'`).run(JSON.stringify(all));
+}
+
+/**
  * Before a playlist sync writes rows: capture once if this source never was (the migration from positional flags),
  * and note the groups that exist and the channels that are shown, for `after`.
  */
@@ -143,14 +179,14 @@ export function before(db: Db, sourceId: number): BeforeSync {
     const shown = new Set(db.prepare<[number], { identity: string }>(`SELECT ${IDENTITY} AS identity FROM playlist_items p
         JOIN categories c ON c.source_id = p.source_id AND c.type = p.type AND c.category_id = p.category_id
         WHERE p.source_id = ? AND p.type = 'live' AND p.is_hidden = 0 AND c.is_hidden = 0`).all(sourceId).map(r => r.identity));
-    return { groups, shown };
+    return { groups, shown, neverImported: neverImported(db, sourceId) };
 }
 
 /**
  * After the rows and groups are written: every row's flag from the record, then new groups hidden and listed.
- * Returns the new groups listed for review.
+ * Returns the new groups listed for review. `complete` is false when only part of the list was written.
  */
-export function after(db: Db, sourceId: number, state?: BeforeSync | null): ListedGroup[] {
+export function after(db: Db, sourceId: number, state?: BeforeSync | null, complete = true): ListedGroup[] {
     ensure(db);
     const now = Date.now();
     const listed = db.transaction((): ListedGroup[] => {
@@ -171,25 +207,34 @@ export function after(db: Db, sourceId: number, state?: BeforeSync | null): List
             if (Number(hidden) !== r.is_hidden) setFlag.run(hidden ? 1 : 0, r.id);
         }
         const listed: ListedGroup[] = [];
+        const hideGroup = db.prepare(`UPDATE categories SET is_hidden = 1 WHERE source_id = ? AND type = 'live' AND category_id = ?`);
+        const hideRows = db.prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND type = 'live' AND category_id = ?`);
+        const excluded = [...(state?.neverImported || [])];
+        // Added to the record, never `capture`: this list can be a part of it, and a channel hidden by hand but missing from it
+        // would lose its record and come back on screen.
+        const keep = db.prepare('INSERT OR IGNORE INTO hidden_channels (source_id, category_id, identity) VALUES (?, ?, ?)');
+        const hide = (group: string) => {
+            hideGroup.run(sourceId, group);
+            hideRows.run(sourceId, group);
+            for (const r of rows) if (r.category_id === group) keep.run(sourceId, group, r.key);
+        };
+        for (const id of excluded.filter(g => occupied.has(g))) hide(id);
+        if (complete) settleNeverImported(db, sourceId, excluded.filter(g => !occupied.has(g)));
         // The first sync of a source shows everything, as before: there is nothing yet to keep tidy.
         if (!state || state.groups.size === 0 || restoring(db, sourceId)) return listed;
         const groups = db.prepare<[number], { category_id: string; name: string }>(`SELECT category_id, name FROM categories WHERE source_id = ? AND type = 'live'`).all(sourceId);
         const members = db.prepare<[number, string], { identity: string }>(`SELECT ${IDENTITY} AS identity FROM playlist_items p
             WHERE p.source_id = ? AND p.type = 'live' AND p.category_id = ?`);
-        const hideGroup = db.prepare(`UPDATE categories SET is_hidden = 1 WHERE source_id = ? AND type = 'live' AND category_id = ?`);
-        const hideRows = db.prepare(`UPDATE playlist_items SET is_hidden = 1 WHERE source_id = ? AND type = 'live' AND category_id = ?`);
         const list = db.prepare(`INSERT INTO new_channel_groups (source_id, category_id, name, channels, found_at)
             VALUES (?, ?, ?, ?, ?) ON CONFLICT(source_id, category_id) DO UPDATE SET name = excluded.name, channels = excluded.channels`);
         for (const g of groups) {
-            if (state.groups.has(g.category_id)) continue;
+            if (state.groups.has(g.category_id) || state.neverImported.has(g.category_id)) continue;
             const ids = members.all(sourceId, g.category_id).map(r => r.identity);
             if (ids.some(id => state.shown.has(id))) continue; // a renamed group: its channels stay on screen
-            hideGroup.run(sourceId, g.category_id);
-            hideRows.run(sourceId, g.category_id);
+            hide(g.category_id);
             list.run(sourceId, g.category_id, g.name, ids.length, now);
             listed.push({ categoryId: g.category_id, name: g.name, channels: ids.length });
         }
-        if (listed.length) capture(db, sourceId);
         return listed;
     })();
     libraryRev.bumpLineupRev(); // 0894: rows' flags changed mid-sync

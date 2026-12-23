@@ -122,11 +122,6 @@ test('#295: status tags and words are coloured with the text shades, never the b
     assert.doesNotMatch(css, /(?<![-\w])color:\s*var\(--color-(success|warning|error)\b(?!-)/);
 });
 
-test('#295: Providers > Groups never imported keeps the tick box beside the name on a phone', () => {
-    const row = ALL.find(r => phone.test(r.media) && r.selectors.includes('.setting-item.import-exclusion'));
-    assert.ok(row && /display:\s*grid/.test(row.body) && /grid-template-columns:\s*auto 1fr/.test(row.body));
-});
-
 // Rig T3 of the web leftovers batch (15 Nov 2026): three things the static checks above missed.
 test('rig: Recordings\' Delete for several is a neutral button with red text, never red on red', () => {
     const of = (sel) => rules().filter(r => r.media === '' && r.selectors.some(s => s.trim() === sel)).map(r => r.body).join(';');

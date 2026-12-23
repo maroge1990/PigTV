@@ -46,15 +46,12 @@ function shrinkCheck(previous: number, count: number, acceptSmaller: boolean) {
 
 /**
  * #169: an install upgraded from before 0348 has no stored count: the lineup it already holds is the baseline (its
- * rows, plus the lines the admin's import exclusions skipped at the last sync), so its first sync is guarded too.
+ * rows, plus the lines an older server's list of groups never to import left out, D-92), so its first sync is guarded too.
  */
 function storedLines(db: Db, sourceId: number) {
     const rows = (db.prepare(`SELECT COUNT(*) AS n FROM playlist_items WHERE source_id = ? AND type = 'live'`).get(sourceId) as any).n;
-    let skipped = 0;
-    try {
-        skipped = (db.prepare('SELECT COALESCE(SUM(skipped), 0) AS n FROM import_exclusion_stats WHERE source_id = ?').get(sourceId) as any).n;
-    } catch (e) { /* no exclusions table yet */ }
-    return rows + skipped;
+    if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'import_exclusion_stats'`).get()) return rows;
+    return rows + (db.prepare('SELECT COALESCE(SUM(skipped), 0) AS n FROM import_exclusion_stats WHERE source_id = ?').get(sourceId) as any).n;
 }
 
 export function rememberPlaylistSize(db: Db, sourceId: number, count: number) {
