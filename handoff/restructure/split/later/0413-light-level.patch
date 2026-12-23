@@ -1,4 +1,4 @@
-From 9e40ec7956532302c0b4b398bfa760edd396c140 Mon Sep 17 00:00:00 2001
+From 60d1eeb63f68ac1621ad6ddcc1a02bb0b8f2f22a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:42:23 +0000
 Subject: [PATCH] tools: a lighter level for a fix-only TestFlight
@@ -47,7 +47,7 @@ index 183df353..6425a7eb 100644
  2. A commit that changes app code runs `sh Tools/bump-build.sh` (`CURRENT_PROJECT_VERSION`, both app targets) and its
     subject starts with the build number (`63: what changed`); Settings → Version identifies the installed copy.
 diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
-index e7b258da..761f5c4d 100644
+index e70f52e9..9131255b 100644
 --- a/Tools/mac-gate.sh
 +++ b/Tools/mac-gate.sh
 @@ -1,7 +1,7 @@
@@ -151,7 +151,7 @@ index e7b258da..761f5c4d 100644
  KEEP_BUILD=0
  cleanup() {
      # the build folders and DerivedData this run made, the simulators, then the lock; build/ stays when it holds a perf
-@@ -139,25 +177,30 @@ cd "$REPO_G/src" || exit 1
+@@ -139,20 +177,21 @@ cd "$REPO_G/src" || exit 1
  if [ -n "$SHOTS_G" ]; then rm -rf "$SHOTS_G"; mkdir -p "$SHOTS_G"; export TEST_RUNNER_PIGTV_SCREENSHOT_DIR="$SHOTS_G"; fi
  [ -n "$DEST_G" ] && export PIGTV_TEST_DESTINATION="$DEST_G"
  RC=0
@@ -177,6 +177,8 @@ index e7b258da..761f5c4d 100644
 +    echo "== $T: the files on the Mac are the commit's ($TREE)"
      # An edit put back before the end, or a file added and removed, leaves the same fingerprint; the file's or folder's
      # change time still tells. (Only the top folder itself is out: build/ is made in it.)
+     # Xcode makes these two empty folders in a fresh copy (seen on the Mac, 23 Dec): made first, they are no change during the run.
+@@ -160,6 +199,10 @@ if [ "$T" = release ]; then
      sleep 1; touch "$REPO_G/tests-began"
      xcode() { xcodebuild -version | tr ' \n' '__'; }
      XCODE="$(xcode)"
@@ -187,17 +189,14 @@ index e7b258da..761f5c4d 100644
      export PYTHONDONTWRITEBYTECODE=1
  fi
  if [ -n "$ONLY" ]; then
-@@ -183,7 +226,7 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
+@@ -185,18 +228,19 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
  else
      sh Tools/test.sh "$T" || RC=1
  fi
 -if [ "$T" = release ] && [ $RC = 0 ]; then
 +if [ $STRICT = 1 ] && [ $RC = 0 ]; then
      # The second list is made afresh, so an added file changes the fingerprint as an edited one does.
-     # Xcode makes empty folders of its own in PigKit/.swiftpm and the project (seen on the Mac, 23 Dec): those folders don't count,
-     # a file in them does.
-@@ -191,13 +234,14 @@ if [ "$T" = release ] && [ $RC = 0 ]; then
-         -o -type d \( -path ./PigKit -o -path './PigKit/.swiftpm*' -o -path './PigTV.xcodeproj*' \) \
+     TOUCHED="$(find . \( -path ./build -o -path ./DerivedData \) -prune \
          -o -newercm "$REPO_G/tests-began" ! -path . -print)" || TOUCHED="(the files could not be read)"
      if [ -z "$XCODE" ] || [ "$(xcode)" != "$XCODE" ]; then
 -        echo "== release: Xcode changed during the run ($XCODE, now $(xcode)): no pass"; RC=1
@@ -214,7 +213,7 @@ index e7b258da..761f5c4d 100644
      fi
  fi
  [ $RC = 0 ] && echo "GATE-RESULT PASS" || echo "GATE-RESULT FAIL"
-@@ -273,14 +317,14 @@ fi
+@@ -272,14 +316,14 @@ fi
  # #444: a failed changed run's result bundles (the timed steps, the screenshots at the failure) outlive the cleanup, on the
  # Mac: ~/pigtv-build/failed-results/<log's name>/. The two newest runs are kept. Before, a random failure left no evidence.
  FAILED_NOTE=""
@@ -1803,7 +1802,7 @@ index 20ac268c..b3a512a1 100644
  if __name__ == "__main__":
      unittest.main()
 diff --git a/Tools/test_release_gate_test.sh b/Tools/test_release_gate_test.sh
-index 74e3eafb..f78987ce 100644
+index 36c5cfea..0c870247 100644
 --- a/Tools/test_release_gate_test.sh
 +++ b/Tools/test_release_gate_test.sh
 @@ -1,6 +1,6 @@
@@ -1837,7 +1836,7 @@ index 74e3eafb..f78987ce 100644
  case "$*" in *"/gate-run.sh"*) [ -f "$HOOK.nostage" ] && exit 1 ;; esac
  sh -c "$*"; RC=$?
  case "$*" in *"tar -x"*) [ -f "$HOOK.send" ] && echo changed >> "$HOME/pigtv-build/gate-apple/src/PigTV/App.swift" ;; esac
-@@ -83,11 +84,12 @@ if ios: only.remove("PigTVTests"); skip.discard("testServerContracts")
+@@ -84,11 +85,12 @@ if ios: only.remove("PigTVTests"); skip.discard("testServerContracts")
  listing = "-enumerate-tests" in a
  if not listing:
      with open(os.environ["CALLS"], "a") as f:
@@ -1853,7 +1852,7 @@ index 74e3eafb..f78987ce 100644
  part = "unit" if unit else "visual" if "BrandDepthUITests" in suites else device.replace(" ", "")
  case = lambda s, result, why="": {"nodeType": "Test Suite", "name": s, "children": [
      {"nodeType": "Test Case", "name": "testA()", "result": result, "children": [{"nodeType": "Skip Message", "name": why}] if why else []},
-@@ -96,9 +98,15 @@ if listing:
+@@ -97,9 +99,15 @@ if listing:
      if hook("nolist-" + part): sys.exit(1)
      if hook("nounits-" + part): suites.remove("RulesTests")
      json.dump({"errors": [], "values": [{"testPlan": "PigTV", "disabledTests": [], "enabledTests":
@@ -1870,7 +1869,7 @@ index 74e3eafb..f78987ce 100644
  for s in suites:
      if hook("lost-" + part) and s == suites[0]: continue
      if hook("needs-" + part) and s == suites[0]: nodes.append(case(s, "Skipped", "Test skipped - Generate local review media first."))
-@@ -139,11 +147,26 @@ for f in test-contracts.sh test_contracts_test.sh test_release_gate_test.sh; do
+@@ -140,11 +148,26 @@ for f in test-contracts.sh test_contracts_test.sh test_release_gate_test.sh; do
  echo 'pass' > Tools/test_impact_test.py
  cp "$SRC/.gitignore" "$SRC/PigTV.xctestplan" "$SRC/XcodeCloud.xctestplan" .
  echo '<plist/>' > Tools/ExportOptions-AppStore.plist
@@ -1899,7 +1898,7 @@ index 74e3eafb..f78987ce 100644
    printf '#if os(tvOS)\nclass RemoteUITests: XCTestCase {\nfunc testA() {}\n}\n#endif\n'; } > PigTVUITests/All.swift
  git init -q . && git add -A && git commit -qm one
  touch "$S/key.p8"; mkdir "$HOOK-media"
-@@ -242,4 +265,55 @@ gate release; hook rerun; accepted "a release run started while sending"
+@@ -244,4 +267,55 @@ gate release; hook rerun; accepted "a release run started while sending"
  mkdir "$HOME/pigtv-build/gate.lock"; refused "a gate run has the Mac" "a gate run has the Mac"; [ -d "$HOME/pigtv-build/gate.lock" ] && ok "its lock is left alone" || bad "its lock was taken"; rm -r "$HOME/pigtv-build/gate.lock"
  gate release && accepted "a clean run after all that" || bad "a clean run after all that"
  

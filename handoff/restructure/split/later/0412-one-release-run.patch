@@ -1,4 +1,4 @@
-From c29c797cb151c4b988fbb16db8e154686a3ea044 Mon Sep 17 00:00:00 2001
+From 9fd52f47df478f4448c24022b2e5c7a3d26ebf44 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 19:25:55 +0000
 Subject: [PATCH] Test-only: one full run before a TestFlight, tied to the
@@ -19,13 +19,13 @@ Claude-Session: https://claude.ai/code/session_01PPvgnTb2nxq4DdCfeStEmF
  AGENTS.md                                 |   7 +-
  PigTVUITests/SportPhoneFrontUITests.swift |   6 +
  TESTING.md                                |   6 +-
- Tools/mac-gate.sh                         |  69 +++++-
- Tools/release-evidence.py                 | 175 ++++++++++++++++
+ Tools/mac-gate.sh                         |  68 +++++-
+ Tools/release-evidence.py                 | 175 +++++++++++++++
  Tools/test.sh                             |  92 ++++++--
- Tools/test_release_gate_test.sh           | 245 ++++++++++++++++++++++
+ Tools/test_release_gate_test.sh           | 247 ++++++++++++++++++++++
  Tools/testflight.sh                       |  62 ++++--
  Tools/tree-id.sh                          |  20 ++
- 10 files changed, 638 insertions(+), 46 deletions(-)
+ 10 files changed, 639 insertions(+), 46 deletions(-)
  create mode 100644 Tools/release-evidence.py
  create mode 100644 Tools/test_release_gate_test.sh
  create mode 100644 Tools/tree-id.sh
@@ -103,7 +103,7 @@ index 420eeae1..c538dd6e 100644
  **Test plans and Xcode Cloud (#351).** The scheme has two test plans. `PigTV.xctestplan` skips nothing; `Tools/test.sh` names it (`-testPlan PigTV`), and in Xcode choose it with Product › Test Plan. `XcodeCloud.xctestplan` is the scheme's Only the cloud plan sets `PIGTV_SOURCES_MAY_BE_ABSENT=1`, so only there does a source scan skip for want of the source tree; under the full plan a missing checkout fails (Codex review of 1.18.1, #411).
  default because the release workflow's Test actions can only "Use scheme settings" (Xcode 27): Xcode Cloud builds on one
 diff --git a/Tools/mac-gate.sh b/Tools/mac-gate.sh
-index f305b91c..e7b258da 100644
+index f305b91c..e70f52e9 100644
 --- a/Tools/mac-gate.sh
 +++ b/Tools/mac-gate.sh
 @@ -1,12 +1,16 @@
@@ -160,7 +160,7 @@ index f305b91c..e7b258da 100644
  KEEP_BUILD=0
  cleanup() {
      # the build folders and DerivedData this run made, the simulators, then the lock; build/ stays when it holds a perf
-@@ -127,6 +139,27 @@ cd "$REPO_G/src" || exit 1
+@@ -127,6 +139,29 @@ cd "$REPO_G/src" || exit 1
  if [ -n "$SHOTS_G" ]; then rm -rf "$SHOTS_G"; mkdir -p "$SHOTS_G"; export TEST_RUNNER_PIGTV_SCREENSHOT_DIR="$SHOTS_G"; fi
  [ -n "$DEST_G" ] && export PIGTV_TEST_DESTINATION="$DEST_G"
  RC=0
@@ -180,6 +180,8 @@ index f305b91c..e7b258da 100644
 +    echo "== release: the files on the Mac are the commit's ($TREE)"
 +    # An edit put back before the end, or a file added and removed, leaves the same fingerprint; the file's or folder's
 +    # change time still tells. (Only the top folder itself is out: build/ is made in it.)
++    # Xcode makes these two empty folders in a fresh copy (seen on the Mac, 23 Dec): made first, they are no change during the run.
++    mkdir -p PigKit/.swiftpm/xcode PigTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration
 +    sleep 1; touch "$REPO_G/tests-began"
 +    xcode() { xcodebuild -version | tr ' \n' '__'; }
 +    XCODE="$(xcode)"
@@ -188,16 +190,13 @@ index f305b91c..e7b258da 100644
  if [ -n "$ONLY" ]; then
      # same destination and plan as Tools/test.sh, only the named tests
      ARGS=""; for t in $ONLY; do ARGS="$ARGS -only-testing:$t"; done
-@@ -150,11 +183,28 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
+@@ -150,11 +185,25 @@ for node in json.load(sys.stdin).get("testNodes", []): walk(node, None)
  else
      sh Tools/test.sh "$T" || RC=1
  fi
 +if [ "$T" = release ] && [ $RC = 0 ]; then
 +    # The second list is made afresh, so an added file changes the fingerprint as an edited one does.
-+    # Xcode makes empty folders of its own in PigKit/.swiftpm and the project (seen on the Mac, 23 Dec): those folders don't count,
-+    # a file in them does.
 +    TOUCHED="$(find . \( -path ./build -o -path ./DerivedData \) -prune \
-+        -o -type d \( -path ./PigKit -o -path './PigKit/.swiftpm*' -o -path './PigTV.xcodeproj*' \) \
 +        -o -newercm "$REPO_G/tests-began" ! -path . -print)" || TOUCHED="(the files could not be read)"
 +    if [ -z "$XCODE" ] || [ "$(xcode)" != "$XCODE" ]; then
 +        echo "== release: Xcode changed during the run ($XCODE, now $(xcode)): no pass"; RC=1
@@ -218,7 +217,7 @@ index f305b91c..e7b258da 100644
  } >"$LOG" 2>&1
  RC=$?
  SECS=$(( $(date +%s) - START ))
-@@ -223,9 +273,14 @@ fi
+@@ -223,9 +272,14 @@ fi
  # #444: a failed changed run's result bundles (the timed steps, the screenshots at the failure) outlive the cleanup, on the
  # Mac: ~/pigtv-build/failed-results/<log's name>/. The two newest runs are kept. Before, a random failure left no evidence.
  FAILED_NOTE=""
@@ -592,10 +591,10 @@ index 3626f895..b4acbd41 100755
  echo "== $TIER: passed"
 diff --git a/Tools/test_release_gate_test.sh b/Tools/test_release_gate_test.sh
 new file mode 100644
-index 00000000..74e3eafb
+index 00000000..36c5cfea
 --- /dev/null
 +++ b/Tools/test_release_gate_test.sh
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,247 @@
 +#!/bin/sh
 +# What must unlock a TestFlight upload, and what must not: the real Tools/mac-gate.sh, test.sh, testflight.sh, tree-id.sh and
 +# release-evidence.py, with stand-ins for the Mac, Xcode and App Store Connect: sh Tools/test_release_gate_test.sh.
@@ -659,6 +658,7 @@ index 00000000..74e3eafb
 +if "build-for-testing" in a:                                           # as Xcode does in a fresh copy
 +    for d in ("PigKit/.swiftpm/xcode", "PigTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/configuration"): os.makedirs(d, exist_ok=True)
 +    sys.exit(1 if hook("nobuild") else 0)
++if hook("manifest"): open("PigKit/Package@swift-6.swift", "w").close(); os.remove("PigKit/Package@swift-6.swift")
 +if hook("xcodefile"): os.makedirs("PigKit/.swiftpm/xcode", exist_ok=True); open("PigKit/.swiftpm/xcode/Added.swift", "w").close()
 +if hook("edit"): open("PigTV/App.swift", "a").write("changed\n")
 +if hook("newxcode"): open(os.environ["HOOK"] + ".xcode", "w").close()
@@ -819,6 +819,7 @@ index 00000000..74e3eafb
 +not_a_pass "a source file added and removed during the run" addback
 +not_a_pass "a source file added during the run" add
 +not_a_pass "a file added in a folder Xcode makes" xcodefile
++not_a_pass "a package manifest added and removed during the run" manifest
 +not_a_pass "a source file added where git would not see it" hidden
 +not_a_pass "iPad: too narrow for its landscape test" wide-iPad
 +not_a_pass "iPhone: a UI test standing in for a unit test of the same name" twin-iPhone
