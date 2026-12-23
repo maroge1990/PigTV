@@ -306,6 +306,22 @@ test('#276: the "⋯" menu holds Download, Find breaks and Delete; a failed reco
     assert.match(cardOf(html, 4), /btn-secondary" data-action="delete" data-id="4">Delete</);
 });
 
+test('#554: a recording that changed format says so on its card, and its original can be downloaded', () => {
+    const elements = makeElements();
+    const { context } = makeContext(elements, () => jsonResponse([]));
+    const page = new context.RecordingsPage({});
+    const row = LIBRARY.find(r => r.id === 2);
+    const said = 'The recording went on in another format: in a browser the picture stops at 0:20:00; it plays whole on Apple TV, iPad and iPhone. The original is kept.';
+    page.renderRecordings([{ ...row, file_path: '/r/a.mp4', segment_original: '/r/a.ts', error: `Gaps: 1, 9 s in all. ${said}` }]);
+    assert.ok(cardOf(elements['recordings-list'].innerHTML, 2).includes(`<p class="rec-note">${said}</p>`));
+    const links = [...page.menuItems(2)].filter(i => i.href).map(i => [i.label, i.href]);
+    assert.equal(links.map(l => l[0]).join(), 'Download,Download original');
+    assert.match(links[1][1], /^\/api\/recordings\/2\/download\?original=1/);
+    page.renderRecordings([{ ...row, file_path: '/r/a.ts', segment_original: '/r/a.ts', error: 'Gaps: 1, 9 s in all.' }]);
+    assert.doesNotMatch(cardOf(elements['recordings-list'].innerHTML, 2), /Gaps|another format/);
+    assert.equal(page.menuItems(2).filter(i => i.href).length, 1, 'the file is the original');
+});
+
 test('#276: Delete a recording: gone at once, nothing sent until the notice ends, the refresh does not bring it back', async () => {
     const elements = makeElements();
     const { context, calls } = makeContext(elements, (url) => jsonResponse(url.endsWith('/recordings') ? LIBRARY : []));

@@ -1,6 +1,6 @@
 {
   "generatedBy": "api/prep/web-inventory.js",
-  "count": 120,
+  "count": 121,
   "requests": [
     {
       "method": "GET",
@@ -76,7 +76,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:329"
+        "public/js/api.js:330"
       ]
     },
     {
@@ -87,7 +87,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:328"
+        "public/js/api.js:329"
       ]
     },
     {
@@ -98,7 +98,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:326"
+        "public/js/api.js:327"
       ]
     },
     {
@@ -109,7 +109,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:327"
+        "public/js/api.js:328"
       ]
     },
     {
@@ -624,6 +624,19 @@
       ],
       "sites": [
         "public/js/api.js:321"
+      ]
+    },
+    {
+      "method": "GET?",
+      "path": "/api/recordings/{p}/download",
+      "queries": [
+        "original=1"
+      ],
+      "kinds": [
+        "literal"
+      ],
+      "sites": [
+        "public/js/api.js:322"
       ]
     },
     {
