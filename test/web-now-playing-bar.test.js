@@ -153,6 +153,7 @@ test('picture in picture: the page before is back and the stream plays on with n
     // the small window's own ×: the browser pauses the video, then says it left
     h.document.pictureInPictureElement = null;
     h.video.paused = true;
+    h.fire('pause');
     h.fire('leavepictureinpicture');
     await h.clock.advance(1);
     assert.equal(h.player._playing, false);
@@ -173,6 +174,26 @@ test('picture in picture sent back to the tab: the player is back, still playing
     await h.clock.advance(1);
     assert.deepEqual(h.navigations, ['live']);
     assert.equal(h.player._playing, true);
+});
+
+test('picture in picture paused, then sent back to the tab: the player is back, still paused, the stream kept', async () => {
+    const h = await harness();
+    h.document.pictureInPictureEnabled = true;
+    h.video.readyState = 4;
+    h.video.requestPictureInPicture = async () => { h.document.pictureInPictureElement = h.video; };
+    await h.player.play(SEVEN, null);
+    await h.plays(1);
+    await h.player.leavePlaying();
+    h.leaveLive('guide', { keep: false });
+    h.video.paused = true;
+    h.fire('pause');
+    vm.runInContext('{ const real = Date.now; Date.now = () => real() + 60000; }', h.context); // a minute later
+    h.document.pictureInPictureElement = null;
+    h.fire('leavepictureinpicture');
+    await h.clock.advance(1);
+    assert.deepEqual(h.navigations, ['live']);
+    assert.equal(h.player._playing, true);
+    assert.deepEqual(h.deletes(), []);
 });
 
 test('a browser that cannot float the picture (Firefox) keeps it playing behind the bar', async () => {
