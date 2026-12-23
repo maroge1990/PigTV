@@ -165,6 +165,7 @@ class RecordingsPage {
         if ((UI.menu && UI.menu.isOpen()) || (this._popUp && this._popUp.el.open)) { this._drawWanted = true; return; }
         this._drawWanted = false;
         this.keepingFocus(() => this.drawLists());
+        this.app?.pages?.sports?.recordingsDrawn?.(); // Sport's Catch up is these recordings
     }
 
     /** #276 review: a redraw replaces the buttons; focus on one goes back to the same button drawn again, never to the page. */

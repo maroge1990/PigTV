@@ -75,7 +75,7 @@ test('Undo puts the recording back on the game and its card', async () => {
 test('a recording that began since the page was drawn asks before it is stopped', async () => {
     const h = await harness({ row: { status: 'recording' }, press: false });
     const asked = [];
-    h.b.context.PopUp = { askStop: async (title) => { asked.push(title); return false; } };
+    Object.assign(h.b.context.PopUp, { askStop: async (title) => { asked.push(title); return false; } });
     h.b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
     await h.settle();
     assert.equal(asked.length, 1);

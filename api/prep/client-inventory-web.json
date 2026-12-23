@@ -1,6 +1,6 @@
 {
   "generatedBy": "api/prep/web-inventory.js",
-  "count": 117,
+  "count": 118,
   "requests": [
     {
       "method": "GET",
@@ -76,7 +76,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:331"
+        "public/js/api.js:332"
       ]
     },
     {
@@ -87,22 +87,11 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:330"
+        "public/js/api.js:331"
       ]
     },
     {
       "method": "GET",
-      "path": "/api/auth/users",
-      "queries": [],
-      "kinds": [
-        "API.request"
-      ],
-      "sites": [
-        "public/js/api.js:328"
-      ]
-    },
-    {
-      "method": "POST",
       "path": "/api/auth/users",
       "queries": [],
       "kinds": [
@@ -114,13 +103,24 @@
     },
     {
       "method": "POST",
+      "path": "/api/auth/users",
+      "queries": [],
+      "kinds": [
+        "API.request"
+      ],
+      "sites": [
+        "public/js/api.js:330"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/channels/hide/bulk",
       "queries": [],
       "kinds": [
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:238"
+        "public/js/api.js:239"
       ]
     },
     {
@@ -131,7 +131,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:242"
+        "public/js/api.js:243"
       ]
     },
     {
@@ -144,7 +144,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:241"
+        "public/js/api.js:242"
       ]
     },
     {
@@ -155,7 +155,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:239"
+        "public/js/api.js:240"
       ]
     },
     {
@@ -166,7 +166,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:237"
+        "public/js/api.js:238"
       ]
     },
     {
@@ -177,7 +177,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:268"
+        "public/js/api.js:269"
       ]
     },
     {
@@ -188,7 +188,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:267"
+        "public/js/api.js:268"
       ]
     },
     {
@@ -201,7 +201,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:266"
+        "public/js/api.js:267"
       ]
     },
     {
@@ -212,7 +212,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:265"
+        "public/js/api.js:266"
       ]
     },
     {
@@ -223,7 +223,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:232"
+        "public/js/api.js:233"
       ]
     },
     {
@@ -234,7 +234,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:230"
+        "public/js/api.js:231"
       ]
     },
     {
@@ -245,7 +245,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:231"
+        "public/js/api.js:232"
       ]
     },
     {
@@ -258,7 +258,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:226"
+        "public/js/api.js:227"
       ]
     },
     {
@@ -269,7 +269,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:228"
+        "public/js/api.js:229"
       ]
     },
     {
@@ -280,7 +280,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:227"
+        "public/js/api.js:228"
       ]
     },
     {
@@ -293,8 +293,8 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:224",
-        "public/js/api.js:225"
+        "public/js/api.js:225",
+        "public/js/api.js:226"
       ]
     },
     {
@@ -305,7 +305,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:251"
+        "public/js/api.js:252"
       ]
     },
     {
@@ -316,7 +316,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:249"
+        "public/js/api.js:250"
       ]
     },
     {
@@ -423,7 +423,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:219"
+        "public/js/api.js:220"
       ]
     },
     {
@@ -434,7 +434,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:218"
+        "public/js/api.js:219"
       ]
     },
     {
@@ -601,7 +601,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:289"
+        "public/js/api.js:290"
       ]
     },
     {
@@ -612,7 +612,7 @@
         "media-url"
       ],
       "sites": [
-        "public/js/api.js:323"
+        "public/js/api.js:324"
       ]
     },
     {
@@ -623,7 +623,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:297"
+        "public/js/api.js:298"
       ]
     },
     {
@@ -636,22 +636,11 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:321"
+        "public/js/api.js:322"
       ]
     },
     {
       "method": "GET",
-      "path": "/api/recordings/{p}/position",
-      "queries": [],
-      "kinds": [
-        "API.request"
-      ],
-      "sites": [
-        "public/js/api.js:310"
-      ]
-    },
-    {
-      "method": "PUT",
       "path": "/api/recordings/{p}/position",
       "queries": [],
       "kinds": [
@@ -662,6 +651,17 @@
       ]
     },
     {
+      "method": "PUT",
+      "path": "/api/recordings/{p}/position",
+      "queries": [],
+      "kinds": [
+        "API.request"
+      ],
+      "sites": [
+        "public/js/api.js:312"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/recordings/{p}/thumbnails",
       "queries": [],
@@ -669,7 +669,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:291"
+        "public/js/api.js:292"
       ]
     },
     {
@@ -680,7 +680,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:322"
+        "public/js/api.js:323"
       ]
     },
     {
@@ -691,7 +691,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:319"
+        "public/js/api.js:320"
       ]
     },
     {
@@ -702,7 +702,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:288"
+        "public/js/api.js:289"
       ]
     },
     {
@@ -713,7 +713,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:318"
+        "public/js/api.js:319"
       ]
     },
     {
@@ -724,22 +724,11 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:317"
+        "public/js/api.js:318"
       ]
     },
     {
       "method": "GET",
-      "path": "/api/recordings/rules",
-      "queries": [],
-      "kinds": [
-        "API.request"
-      ],
-      "sites": [
-        "public/js/api.js:315"
-      ]
-    },
-    {
-      "method": "POST",
       "path": "/api/recordings/rules",
       "queries": [],
       "kinds": [
@@ -751,13 +740,24 @@
     },
     {
       "method": "POST",
+      "path": "/api/recordings/rules",
+      "queries": [],
+      "kinds": [
+        "API.request"
+      ],
+      "sites": [
+        "public/js/api.js:317"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/recordings/scheduled/{p}/cancel",
       "queries": [],
       "kinds": [
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:301"
+        "public/js/api.js:302"
       ]
     },
     {
@@ -768,7 +768,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:306"
+        "public/js/api.js:307"
       ]
     },
     {
@@ -779,7 +779,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:285"
+        "public/js/api.js:286"
       ]
     },
     {
@@ -790,7 +790,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:303"
+        "public/js/api.js:304"
       ]
     },
     {
@@ -801,7 +801,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:283"
+        "public/js/api.js:284"
       ]
     },
     {
@@ -814,8 +814,8 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:282",
-        "public/js/api.js:287"
+        "public/js/api.js:283",
+        "public/js/api.js:288"
       ]
     },
     {
@@ -826,7 +826,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:281"
+        "public/js/api.js:282"
       ]
     },
     {
@@ -837,7 +837,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:313"
+        "public/js/api.js:314"
       ]
     },
     {
@@ -848,7 +848,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:259"
+        "public/js/api.js:260"
       ]
     },
     {
@@ -859,7 +859,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:258"
+        "public/js/api.js:259"
       ]
     },
     {
@@ -870,7 +870,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:260"
+        "public/js/api.js:261"
       ]
     },
     {
@@ -881,7 +881,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:256"
+        "public/js/api.js:257"
       ]
     },
     {
@@ -892,7 +892,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:257"
+        "public/js/api.js:258"
       ]
     },
     {
@@ -1130,7 +1130,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:202"
+        "public/js/api.js:203"
       ]
     },
     {
@@ -1141,7 +1141,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:211"
+        "public/js/api.js:212"
       ]
     },
     {
@@ -1152,7 +1152,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:212"
+        "public/js/api.js:213"
       ]
     },
     {
@@ -1163,7 +1163,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:203"
+        "public/js/api.js:204"
       ]
     },
     {
@@ -1174,7 +1174,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:204"
+        "public/js/api.js:205"
       ]
     },
     {
@@ -1198,7 +1198,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:206"
+        "public/js/api.js:207"
       ]
     },
     {
@@ -1211,7 +1211,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:205"
+        "public/js/api.js:206"
       ]
     },
     {
@@ -1222,22 +1222,11 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:194"
+        "public/js/api.js:195"
       ]
     },
     {
       "method": "GET",
-      "path": "/api/sports/preferences",
-      "queries": [],
-      "kinds": [
-        "API.request"
-      ],
-      "sites": [
-        "public/js/api.js:209"
-      ]
-    },
-    {
-      "method": "PUT",
       "path": "/api/sports/preferences",
       "queries": [],
       "kinds": [
@@ -1248,6 +1237,17 @@
       ]
     },
     {
+      "method": "PUT",
+      "path": "/api/sports/preferences",
+      "queries": [],
+      "kinds": [
+        "API.request"
+      ],
+      "sites": [
+        "public/js/api.js:211"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/sports/preview",
       "queries": [],
@@ -1255,7 +1255,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:213"
+        "public/js/api.js:214"
       ]
     },
     {
@@ -1266,7 +1266,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:208"
+        "public/js/api.js:209"
       ]
     },
     {
@@ -1277,7 +1277,20 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:207"
+        "public/js/api.js:208"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sports/upcoming",
+      "queries": [
+        "{p}"
+      ],
+      "kinds": [
+        "API.request"
+      ],
+      "sites": [
+        "public/js/api.js:194"
       ]
     },
     {
@@ -1299,7 +1312,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/api.js:276",
+        "public/js/api.js:277",
         "public/js/components/player/Session.js:152",
         "public/js/components/player/Session.js:267"
       ]
@@ -1312,7 +1325,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/api.js:277"
+        "public/js/api.js:278"
       ]
     },
     {
@@ -1323,7 +1336,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:564"
+        "public/js/app.js:567"
       ]
     }
   ]

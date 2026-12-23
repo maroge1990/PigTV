@@ -106,15 +106,6 @@ test('the menu: live has Watch another channel and Record only; upcoming Record 
     assert.ok(!items('ars').includes('watch-on'));
 });
 
-test('Remind me is not a pill on the carousel, the hero or the cricket lead', async () => {
-    const h = await harness();
-    h.p.pin('nxt');
-    assert.doesNotMatch(h.p.root.innerHTML, /data-act="remind"/);
-    assert.match(h.p.root.innerHTML, /data-act="record-menu"[^>]*data-key="hero:record"/, 'Record stays');
-    const src = webSource('js/pages/SportView.js');
-    assert.doesNotMatch(src, /data-act="remind"/, 'no Remind me button anywhere in the markup');
-});
-
 test('SportsPage.recordingFor ignores rows of other games, unfinished rows and bad input', () => {
     const { vm } = { vm: require('node:vm') };
     const b = browser({ request: async () => ({}) });

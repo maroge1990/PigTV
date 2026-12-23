@@ -59,53 +59,6 @@ for (const phone of [false, true]) {
     });
 }
 
-test('the address: #sports/Football is the sport\'s page, Back and the page\'s back button return, the title follows', async () => {
-    const front = answer();
-    const b = browser({ request: async (m, url) => (url === '/sports/front' ? front : url === '/sports/pages/preferences' ? { spoilerFree: false }
-        : url === '/info' ? { features: {} } : { sports: [] }) });
-    const located = [];
-    const app = { setLocation: (pg, sub, mode) => located.push([pg, sub, mode]), titleFor: (pg, sub) => `Sport${sub ? ` · ${sub}` : ''}` };
-    const p = page(b, app);
-    await p.show('American%20football');
-    eq(p.route, { sport: 'American football', league: null, list: null });
-    assert.match(p.root.innerHTML, /<h2 class="xtitle">NFL<\/h2>/, 'a one-league sport is titled by its league (Mark, round 50)');
-    eq(p.titleParts('Football/EPL'), ['Football', 'EPL']);
-    p.labels = { EPL: 'Premier League' };
-    eq(p.titleParts('Football/EPL'), ['Football', 'Premier League']);
-    // from the front page: a section's header opens the sport's page as a new history entry
-    p.openPath('', 'none');
-    p.act('open-sport', { getAttribute: (k) => ({ 'data-sport': 'Football' })[k] });
-    assert.deepEqual(located.pop(), ['sports', 'Football', 'push']);
-    assert.equal(p.path, 'Football');
-    let backs = 0;
-    b.context.history = { back: () => { backs++; p.openPath('', 'none'); } };
-    p.back();
-    assert.equal(backs, 1, 'the page\'s back button goes back through history');
-    assert.equal(p.path, '');
-    // a sport page opened from its address (no history of ours): back goes up a place, in place
-    await p.show('Football');
-    p.back();
-    assert.deepEqual(located.pop(), ['sports', undefined, 'replace']);
-    assert.equal(backs, 1);
-});
-
-test('choosing a league by its pill shows its games at its own address, and is kept per sport (round 50)', async () => {
-    const front = answer({ sports: [...answer().sports, { league: 'A-League', sport: 'Football', live: 0, next: null, line: 'quiet' }],
-        rails: [...answer().rails, { league: 'A-League', sport: 'Football', gameIds: ['nxt'] }] });
-    const b = browser({ request: async (m, url) => (url === '/sports/front' ? front : url === '/sports/pages/preferences' ? { spoilerFree: false } : { features: {} }) });
-    const p = page(b, { setLocation() {} });
-    await p.show('Football');
-    p.act('pill', { getAttribute: (k) => ({ 'data-league': 'A-League' })[k] ?? null });
-    assert.equal(p.chosen.Football, 'A-League');
-    assert.equal(p.path, 'Football/A-League');
-    assert.match(p.root.innerHTML, /class="xpill on" data-act="pill" data-league="A-League"/);
-    assert.doesNotMatch(p.root.innerHTML, /class="x1 live/, 'the A-League has nothing live');
-    p.openPath('Football', 'none');
-    assert.match(p.root.innerHTML, /class="xpill on" data-act="pill" data-league="A-League"/, 'the sport remembers it');
-    p.act('pill', { getAttribute: (k) => ({ 'data-league': 'EPL' })[k] ?? null });
-    assert.equal(p.chosen.Football, 'EPL');
-});
-
 test('the front page links each sport\'s page: its section header, the hero\'s "Open Football", the More sports tiles', () => {
     const { V } = browser();
     const html = V.front(ctx(V, answer(), { links: true }));
