@@ -13,7 +13,7 @@ const { webSource } = require('./helpers/webSource');
 // a "⋯" menu, deleting and cancelling at once with a 10-second Undo (only Stop still confirms), page-shaped states.
 const js = (file) => webSource(`js/${file}`);
 const indexHtml = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
-const recordingsHtml = indexHtml.match(/<div id="page-recordings"[\s\S]*?<!-- Status Page/)[0];
+const recordingsHtml = indexHtml.match(/<div id="page-recordings"[\s\S]*?<!-- Settings Page/)[0];
 
 /** A DOM-free stand-in for document.createElement('div') that makes escape() work
  *  (RecordingsPage.escape() round-trips through .textContent -> .innerHTML). */
