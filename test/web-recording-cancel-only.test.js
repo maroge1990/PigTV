@@ -154,6 +154,14 @@ async function sportCancel(answerCancel, { status = 'scheduled', answer } = {}) 
     return { calls, writes: calls.filter(c => c[0] !== 'GET').map(c => c.join(' ')), toasts: b.context.toasts, asked };
 }
 
+test('Sport: stopping a recording in progress asks first, then stops at once by the cancel-only route', async () => {
+    for (const answer of [false, true]) {
+        const h = await sportCancel(() => ({}), { status: 'recording', answer });
+        assert.equal(h.asked.length, 1);
+        assert.deepEqual(h.writes, answer ? ['POST /recordings/scheduled/4/cancel'] : []);
+    }
+});
+
 test('Sport: Cancel recording after its Undo goes to the cancel-only route', async () => {
     const h = await sportCancel(() => ({}));
     assert.deepEqual(h.writes, ['POST /recordings/scheduled/4/cancel']);

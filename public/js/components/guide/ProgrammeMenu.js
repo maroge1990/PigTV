@@ -70,20 +70,18 @@ Object.assign(EpgGuide.prototype, {
             const endedText = `${data.title} had already ended, so there was nothing to cancel.`;
             footer.querySelector('#modal-cancel-recording').onclick = async () => {
                 if (scheduled.status === 'recording') {
-                    // Stopping ends a recording for good: it happens at once with a 10 s Undo (the stop waits for it).
-                    const before = this.schedules;
-                    this.schedules = before.filter((r) => r !== scheduled);
-                    this.syncRecordingMarks?.();
+                    // Stopping ends a recording for good, so it asks first; then it happens at once.
                     close();
-                    UI.undoable(`Recording stopped: ${data.title}`, {
-                        failText: 'Could not stop the recording.',
-                        undo: () => { this.schedules = [...this.schedules, scheduled]; this.syncRecordingMarks?.(); },
-                        commit: async () => {
-                            try { await API.recordings.cancelScheduled(scheduled.id, { keepalive: true }); }
-                            catch (err) { if (!ended(err)) throw err; UI.toast(endedText); }
-                            finally { await this.loadSchedules(); this.syncRecordingMarks?.(); }
-                        }
-                    });
+                    if (!await PopUp.askStop(data.title)) return;
+                    try {
+                        await API.recordings.cancelScheduled(scheduled.id);
+                        UI.toast(`Recording stopped: ${data.title}`);
+                    } catch (err) {
+                        if (ended(err)) UI.toast(endedText);
+                        else UI.toast(UI.errorText(err, 'Could not stop the recording.'), { kind: 'error' });
+                    }
+                    await this.loadSchedules();
+                    this.syncRecordingMarks?.();
                     return;
                 }
                 // Moved to another channel or airing since this menu opened (it keeps its id): not this programme's to cancel.
@@ -96,16 +94,33 @@ Object.assign(EpgGuide.prototype, {
                     UI.toast(`${data.title} is no longer set to record here, so nothing was cancelled.`);
                     return;
                 }
-                try {
-                    await API.recordings.cancelScheduled(scheduled.id);
-                    UI.toast(`Recording cancelled: ${data.title}`);
-                } catch (err) {
-                    if (ended(err)) UI.toast(endedText);
-                    else UI.toast(UI.errorText(err, 'Could not cancel the recording.'), { kind: 'error' });
-                }
-                await this.loadSchedules();
+                // Cancelled at once with a 10 s Undo; the request waits for it.
+                this.schedules = this.schedules.filter((r) => r.id !== scheduled.id);
                 this.syncRecordingMarks?.();
                 close();
+                UI.undoable(`Recording cancelled: ${data.title}`, {
+                    failText: 'Could not cancel the recording.',
+                    undo: async () => { await this.loadSchedules(); this.syncRecordingMarks?.(); },
+                    commit: async (ctl = {}) => {
+                        // It may have started in those 10 s: then only Stop, which asks, ends it.
+                        ctl.hold?.();
+                        const leaving = () => !!(ctl.leaving ?? ctl.keepalive);
+                        if (!leaving()) await Promise.race([this.loadSchedules(), ...(ctl.left ? [ctl.left] : [])]);
+                        const now = this.schedules.find((r) => r.id === scheduled.id) || row || scheduled;
+                        const begins = Number(now.program_start) - (Number(now.pre_buffer_min) || 0) * 60000;
+                        if (now.status === 'recording' || begins <= Date.now()) {
+                            ctl.dispatched?.();
+                            this.syncRecordingMarks?.();
+                            UI.toast(`${data.title} has started recording, so it was not cancelled.`);
+                            return;
+                        }
+                        const sent = API.recordings.cancelScheduled(scheduled.id, { keepalive: true });
+                        ctl.dispatched?.();
+                        try { await sent; }
+                        catch (err) { if (!ended(err)) throw err; UI.toast(endedText); }
+                        finally { if (!leaving()) { await this.loadSchedules(); this.syncRecordingMarks?.(); } }
+                    }
+                });
             };
         }
         if (canRecord) {
