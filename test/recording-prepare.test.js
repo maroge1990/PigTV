@@ -530,3 +530,20 @@ test('K: a withdrawal that cannot remove its file (I/O error) records it for the
     assert.equal(fs.existsSync(file), false);
     assert.equal(listed(), 0);
 });
+
+test('#555: an MP4 at the name it would take that is another recording\'s is neither removed nor taken', async () => {
+    for (const seconds of [10, 60]) { // one that fails this recording's check (it was deleted), one that passes it (it was adopted)
+        const other = makeRecording(), r = makeRecording();
+        fs.writeFileSync(r.mp4, 'the other recording');
+        getDb().prepare('UPDATE recordings SET file_path = ? WHERE id = ?').run(r.mp4, other.id);
+        behaviour.durations[r.mp4] = seconds;
+        await engine._prepareRecording(row(r.id));
+        assert.equal(fs.readFileSync(r.mp4, 'utf8'), 'the other recording');
+        assert.equal(row(other.id).file_path, r.mp4);
+        assert.equal(row(r.id).file_path, r.native, 'its own MP4, under another name');
+        assert.equal(row(r.id).native_status, 'ready');
+        assert.equal(fs.readFileSync(r.native, 'utf8'), 'encoded');
+        await engine.deleteRecording(r.id);
+        assert.ok(fs.existsSync(r.mp4), 'nor when this one is deleted');
+    }
+});

@@ -803,9 +803,10 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
     const io = ioFor(original);
     try {
         // A restart between the rename and the row update leaves "<name>.mp4" made
-        // already; anything else at that name is checked like any other result.
+        // already; anything else at that name is checked like any other result, unless it is another recording's (#555):
+        // that is neither used nor removed, and this one's MP4 keeps its .native.mp4 name (adoptPrepared).
         const leftover = preparedTargetPath(original);
-        let prepared = await io.exists(leftover) && await nativeFileIsComplete(leftover) ? leftover : null;
+        let prepared = !owners.anothers(leftover, rec.id) && await io.exists(leftover) && await nativeFileIsComplete(leftover) ? leftover : null;
         if (!prepared) {
             const free = await freeSpaceGBOn(path.dirname(original));
             const originalStat = await io.stat(original);
