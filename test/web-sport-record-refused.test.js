@@ -38,7 +38,7 @@ test('#347: the cancel begins between the page\'s check and the POST: the record
     await h.settle();
     assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 1, 'the POST was sent and refused');
     assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Cancelling…', true]);
-    assert.match(h.body(), /class="rerr" role="alert">A recording of this is being cancelled\./);
+    assert.match(h.body(), /class="popup-error" role="alert">A recording of this is being cancelled\./);
     // Codex (409 sign-off, medium): a front answer alone never clears it: the schedule list still has #9 cancelling (a
     // schedule of another game at that channel and start, which no card names)
     h.state.rows = [{ id: 9, status: 'cancelling', gameId: 'espn:soccer/eng.1:99', source_id: 1, channel_item_id: '102', program_start: 0, program_end: 1 }];
@@ -128,5 +128,5 @@ test('#357: Sport cannot refresh and the schedule list cannot be read either: Ca
     await h.p.refresh(); await h.settle();
     assert.ok(h.calls.some(c => c[1] === '/recordings/scheduled' && c[0] === 'GET'), 'the list was asked');
     assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Cancelling…', true]);
-    assert.match(h.body(), /class="rerr" role="alert">A recording of this is being cancelled\./);
+    assert.match(h.body(), /class="popup-error" role="alert">A recording of this is being cancelled\./);
 });

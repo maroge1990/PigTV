@@ -29,16 +29,16 @@ test('started recording while the page was open: no 409, Start early locked with
     const h = await harness();
     h.p.openRecord('nxt'); // C-R: nxt is set to record (scheduleId 4)
     await h.settle();
-    h.choose('sp-rec-pre', '5');
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-pre', '5');
+    h.choose('extra-post', '30');
     h.state.scheduled = [row({ status: 'recording' })];
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'PUT').length, 0, 'nothing the server would refuse');
-    assert.match(h.body(), /<p class="rerr" role="alert">It has started recording, so only Finish late can change now\. Nothing was changed\.<\/p>/);
-    assert.match(h.body(), /Recording now<\/p>/);
-    assert.match(h.body(), /<b>2 min early, 30 min late<\/b>/, 'Start early back to its own value');
+    assert.match(h.body(), /<p class="popup-error" role="alert">It has started recording, so only Finish late can change now\. Nothing was changed\.<\/p>/);
+    assert.match(h.b.document.body.querySelector('dialog .popup-meta').innerHTML, /Recording now<\/p>/);
+    assert.match(h.body(), />2 min early, 30 min late</, 'Start early back to its own value');
     h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
-    assert.match(h.body(), /id="sp-rec-pre" aria-live="polite">Started</, 'locked: Started');
+    assert.match(h.body(), /id="extra-pre" aria-live="polite">Started</, 'locked: Started');
     h.press({ 'data-act': 'r-screen', 'data-to': 'main' });
     await h.save();
 
@@ -49,7 +49,7 @@ test('gone by Save: nothing is sent, the page says so', async () => {
     const h = await harness();
     h.p.openRecord('nxt');
     await h.settle();
-    h.choose('sp-rec-post', '30');
+    h.choose('extra-post', '30');
     h.state.scheduled = [];
     await h.save();
     assert.equal(h.calls.filter(c => c[0] === 'PUT').length, 0);

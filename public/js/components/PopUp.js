@@ -1,7 +1,7 @@
 /**
  * The pop-up of rows (the Apple app's): a coloured heading with a title, what it is and its badges, then what can be
  * done with it, one row each. In the middle of the page, or as a panel at its right (`side`); Escape, or a click
- * outside, leaves it with nothing done.
+ * outside, leaves it with nothing done. `main` { label, run } is its one rose button, at the foot.
  *
  *   PopUp.open({ title: 'Arsenal v Chelsea', meta: 'Premier League', rows: [{ label: 'Resume', value: '38:00', run }] })
  *   await PopUp.ask({ title: 'Stop recording Arsenal v Chelsea?', yes: 'Stop recording', no: 'Keep recording' })
@@ -10,9 +10,10 @@
 
 const PopUp = (() => {
     /** A row: `label`, then `value` at its right; `sub` and `percent` under it; `dim` for one already watched; `checked` ticks it;
-     *  `mark` is GameCard's: 'set' to record, or 'recording'. */
+     *  `mark` is GameCard's: 'set' to record, or 'recording'. Or a `heading` between the rows. */
     function rowHtml(row, i) {
         const e = UI.escape;
+        if (row.heading) return `<h3 class="popup-day">${e(row.heading)}</h3>`;
         const role = row.on !== undefined ? ` role="switch" aria-checked="${row.on}"` : row.checked !== undefined ? ` aria-pressed="${row.checked}"` : '';
         const end = row.on !== undefined ? '<span class="popup-switch" aria-hidden="true"></span>'
             : row.checked ? '<span class="popup-tick" aria-hidden="true">✓</span>'
@@ -25,28 +26,44 @@ const PopUp = (() => {
         return `<button type="button" class="popup-row${row.danger ? ' is-danger' : ''}${row.dim ? ' is-dim' : ''}" data-row="${i}"${role}>${words}${end}${mark}</button>`;
     }
 
-    /**
-     * Opens it; answers { close, update(spec) }. `careful`: no press in its first moments; `single`: a double click is one press.
-     * A row's `run` happens once it has closed, or in it with `stay: true`.
-     */
-    function open(spec) {
-        const e = UI.escape;
-        let rows = [];
-        const dialog = UI.dialog.create({ title: spec.title, className: `popup${spec.side ? ' popup-side' : ''}`, onClose: () => { if (spec.onClose) spec.onClose(); } });
-        const head = dialog.titleEl.parentNode;
-        const meta = document.createElement('div');
+    /** Gives a dialog the coloured heading; answers the function that draws it: { title, meta, badges, background }. */
+    function heading(dialog) {
+        const head = dialog.titleEl.parentNode, meta = document.createElement('div');
         meta.className = 'popup-meta';
         head.appendChild(meta);
         const isBadge = (img) => img && img.matches && img.matches('img.badge');
         meta.addEventListener('load', (ev) => { if (isBadge(ev.target)) GameCard.checkInk(ev.target); }, true);
         meta.addEventListener('error', (ev) => { if (isBadge(ev.target)) ChannelList.badgeAsDisc(ev.target); else if (ev.target && ev.target.remove) ev.target.remove(); }, true);
+        return (next) => {
+            dialog.setTitle(next.title);
+            const html = [].concat(next.meta || []).filter(Boolean).map(line => `<p class="pig-amount">${UI.escape(line)}</p>`).join('')
+                + (next.badges ? `<span class="popup-badges">${next.badges}</span>` : '');
+            if (meta.innerHTML !== html) meta.innerHTML = html; // the badges are not fetched again
+            if (next.background) head.style.background = next.background;
+        };
+    }
+
+    /**
+     * Opens it; answers { close, update(spec) }. `careful`: no press in its first moments; `single`: a double click is one press.
+     * A row's `run` happens once it has closed, or in it with `stay: true`.
+     */
+    function open(spec) {
+        let rows = [];
+        const dialog = UI.dialog.create({ title: spec.title, className: `popup${spec.side ? ' popup-side' : ''}`, onClose: () => { if (spec.onClose) spec.onClose(); } });
+        const drawHeading = heading(dialog);
+        let main = null;
         const draw = (next, { focus = 0 } = {}) => {
             rows = next.rows.filter(Boolean);
-            dialog.setTitle(next.title);
-            const lines = [].concat(next.meta || []).filter(Boolean);
-            meta.innerHTML = lines.map(line => `<p class="pig-amount">${e(line)}</p>`).join('') + (next.badges ? `<span class="popup-badges">${next.badges}</span>` : '');
-            if (next.background) head.style.background = next.background;
+            drawHeading(next);
             dialog.body.innerHTML = rows.map(rowHtml).join('');
+            if (next.main && !main) {
+                const button = document.createElement('button');
+                button.type = 'button'; button.className = 'btn btn-primary';
+                button.addEventListener('click', () => { dialog.close(); main.run(); });
+                dialog.footer.appendChild(button);
+            }
+            main = next.main || null;
+            if (main) dialog.footer.querySelector('button').textContent = main.label;
             if (!dialog.isOpen()) return;
             const again = dialog.body.querySelector(`[data-row="${focus}"]`);
             if (again) again.focus();
@@ -82,7 +99,12 @@ const PopUp = (() => {
         return ask({ title: `Stop recording ${title}?`, meta: 'What it has recorded so far is kept.', yes: 'Stop recording', no: 'Keep recording' });
     }
 
-    return { open, ask, askStop };
+    /** The › of a row that opens a page of its pop-up, and that page's own heading: back, by the name of the page. */
+    const icon = (d) => `<svg class="popup-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="${d}"/></svg>`;
+    const CHEVRON = icon('M9 6l6 6-6 6');
+    const backHtml = (title) => `<button type="button" class="popup-back" data-act="r-screen" data-to="main" data-key="r:back" aria-label="${UI.escape(title)}, back">${icon('M15 6l-6 6 6 6')}<span>${UI.escape(title)}</span></button>`;
+
+    return { open, ask, askStop, heading, CHEVRON, backHtml };
 })();
 
 window.PopUp = PopUp;

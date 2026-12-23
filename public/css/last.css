@@ -78,14 +78,6 @@
   .settings-section input:is([type="text"], [type="number"], [type="password"], [type="email"], [type="url"]):not([class]),
   .settings-section select:not([class]) { min-height: 44px; }
 }
-.record-options input[type="number"] {
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-primary);
-  padding: var(--space-2xs) var(--space-sm);
- border-color: var(--color-control-border); 
-}
 
 /* R16: Status page - compact connection list, queue and loop-delay lines. */
 .status-uses { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
@@ -129,7 +121,7 @@ label.settings-line { cursor: pointer; }
 .score-delay button:disabled { color: var(--color-text-muted); cursor: default; }
 .sport-place { display: flex; gap: var(--space-xs); }
 .sport-place .btn { min-width: 88px; }
-.ui-dialog.sport-sheet { width: min(520px, calc(100vw - 32px)); }
+@media (min-width: 768px) { .ui-dialog.sport-sheet { width: 520px; } }
 .sport-sheet-heading { margin: 0 0 var(--space-xs); font-size: var(--text-md); font-weight: 500; color: var(--color-text-secondary); }
 .sport-search { width: 100%; margin-bottom: var(--space-md); }
 .sport-results { min-height: 240px; }
@@ -267,6 +259,11 @@ input[aria-invalid] { border-color: var(--color-error); }
     scroll-behavior: auto !important;
   }
 
+  /* a pop-up only fades */
+  .ui-dialog[open] {
+    animation: uiFade var(--transition-fast) !important;
+  }
+
   .ui-toast,
   .pl-list {
     transform: none;
@@ -345,7 +342,6 @@ input[aria-invalid] { border-color: var(--color-error); }
   background: transparent; border: 2px solid var(--color-accent); vertical-align: baseline;
 }
 .epg-rec-mark.recording-now { background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-accent-dim); }
-.programme-menu-status { font-weight: 600; }
 
 /* =====================================================
    The magnifier (#57, D-66) in the top bar of every page; its page is css/search.css.

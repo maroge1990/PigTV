@@ -78,8 +78,7 @@ lists, which the guide covers.
   (scheduled on the device from the known start time, refreshed when the schedule changes), with Watch opening the app
   on the coverage. On Apple TV, which has no notification banners for apps, it is an in-app banner over whatever is on
   screen, playback included. Recording is a separate action.
-- **Recording from sport pages:** record a session or game, and rules such as "every race session" or "every game for
-  team X".
+- **Recording from Sport:** record a session or game; every game of a followed team is its switch in Settings › Sport.
 - **Preferred channels per sport:** a sport (F1 alone is on 15–20 channels) has an ordered channel preference, set from
   the record sheet or a channel's options ("use this channel for Formula 1"). Default order: UHD before FHD before HD,
   then favourites. Watch and recording both use it; a recording falls back to the next channel if the first is

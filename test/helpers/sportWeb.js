@@ -19,7 +19,7 @@ function browser(api = {}) {
     context.window = context;
     nameCalls(context);
     loadUi(context);
-    for (const f of ['js/components/GameCard.js', 'js/components/PopUp.js', 'js/pages/SportView.js']) vm.runInContext(webSource(f), context);
+    for (const f of ['js/components/GameCard.js', 'js/components/PopUp.js', 'js/components/ExtraTime.js', 'js/pages/SportView.js']) vm.runInContext(webSource(f), context);
     vm.runInContext(webSource('js/pages/SportsPage.js'), context);
     return { context, document, V: context.window.SportView };
 }
@@ -99,11 +99,11 @@ function pressIn(b, attrs) {
     return el;
 }
 /**
- * #358: set Start early (`sp-rec-pre`) or Finish late (`sp-rec-post`) as a person does: Extra time, then − or + one minute
+ * #358: set Start early (`extra-pre`) or Finish late (`extra-post`) as a person does: Extra time, then − or + one minute
  * a press until the stepper shows `minutes`, then Back. Answers how many presses it took.
  */
 function stepTo(b, p, id, minutes) {
-    const field = id === 'sp-rec-pre' ? 'pre' : 'post', want = Number(minutes);
+    const field = id === 'extra-pre' ? 'pre' : 'post', want = Number(minutes);
     pressIn(b, { 'data-act': 'r-screen', 'data-to': 'extra' });
     const shown = () => Number(/^(\d+) min$/.exec(b.document.getElementById(id)?.textContent || '')?.[1] ?? p.recordPad(p.window.st)[field]);
     let n = 0;

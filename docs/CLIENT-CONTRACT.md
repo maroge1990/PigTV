@@ -898,8 +898,8 @@ C-I's per-minute `live` bit is not authoritative at a boundary. These airing bou
   as hidden. With scores hidden no score, result, standing, position or result word is put in the page or its
   accessibility tree; a refresh redraws the cached answer hidden as soon as its preference read says hidden, fails or is
   unknown, and shows scores only from a refresh whose own answers both arrived.
-- Recording from Sport uses the record window (game, team and listing rules through the existing routes); nothing new on
-  the server.
+- Recording from Sport uses the record window (one game, or its rule while it waits for a listing); team rules are made in
+  Settings › Sport. Nothing new on the server.
 
 #### Apple 60 mobile adaptation (local checks pass; device acceptance pending)
 

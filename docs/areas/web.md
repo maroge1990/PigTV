@@ -9,8 +9,8 @@ Plain scripts in `public/`, no build step. `index.html` lists them in load order
 | Channels, the player's Channels and Live games lists | `js/components/ChannelList.js`, `js/components/channels/` |
 | Guide | `js/pages/Guide.js`, `js/components/EpgGuide.js`, `js/components/guide/` (Band: categories and days; ChannelDay; ProgrammeMenu; Recording) |
 | Recordings | `js/pages/RecordingsPage.js`, `js/pages/recordings/` (Groups: what is one card, the filter; Recorded; ComingUp; Rules; Undo; Player: what plays; Controls: the card over it, styled in `player.css`), `js/recordingsFeed.js` |
-| The picture card, the pop-up of rows | `js/components/GameCard.js`, `js/components/PopUp.js`, `css/cards.css` |
-| Sport | `js/pages/SportsPage.js`, `js/pages/SportView.js`, `js/pages/sport/` (HomeLists: which games are where; HomePage: the three lists, a press, a menu, sessions; SportLists: All live games, Upcoming; Watch; RecordState; RecordWindow; ChannelView), `css/sport-home.css`, `css/sport.css` (the record window) |
+| The picture card, the pop-up of rows, its Extra time page | `js/components/GameCard.js`, `js/components/PopUp.js`, `js/components/ExtraTime.js`, `css/cards.css` (every dialog's frame: `css/controls.css`) |
+| Sport | `js/pages/SportsPage.js`, `js/pages/SportView.js`, `js/pages/sport/` (HomeLists: which games are where; HomePage: the three lists, a press, a menu, sessions; SportLists: All live games, Upcoming; Watch; RecordState; RecordWindow; ChannelView), `css/sport-home.css`, `css/sport.css` |
 | Settings (menu, Status, every panel) | `js/pages/Settings.js`, `js/pages/settings/`, `SportSettings.js`, `ProvidersSettings.js`, `BackupLinksSettings.js` |
 | Search | `js/pages/SearchPage.js` (draws a game with Sport's card and presses it as Sport does), `css/search.css`; `test/web-search.test.js` |
 | Sources, status, first run | `js/components/SourceManager.js`, `js/pages/StatusPage.js`, `js/components/FirstRun.js` |
