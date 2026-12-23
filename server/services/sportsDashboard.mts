@@ -407,9 +407,10 @@ function createCollector({store,fetchJson=espn.fetchJson,leagues=()=>fixtures.ne
                 while (index < batch.length && !stopped && clock() < deadline) {
                     const job = batch[index++]!;
                     const existing = cache.get(job.url);
-                    if (job.hot && existing?.data) existing.nextAt = Math.min(existing.nextAt, existing.data.observedAt + 30000);
-                    else if (job.warm && existing?.data) existing.nextAt = Math.min(existing.nextAt, existing.data.observedAt + BREAK_POLL);
-                    const data = await read(job.url, job.hot ? 30000 : job.warm ? BREAK_POLL : job.ttl || 900000, {cold:!job.hot,maxCold,maxBytes:individual.has(job.league) ? individual.MAX_BYTES : undefined});
+                    const ttl = job.hot ? 30000 : job.warm ? BREAK_POLL : job.ttl || 900000;
+                    // as old as this job allows, whatever the answer was read for (#592: a day the look-ahead read comes into the window)
+                    if (existing?.data) existing.nextAt = Math.min(existing.nextAt, existing.data.observedAt + ttl);
+                    const data = await read(job.url, ttl, {cold:!job.hot,maxCold,maxBytes:individual.has(job.league) ? individual.MAX_BYTES : undefined});
                     // #197: one answer can serve two leagues (ATP's feed: Grand Slams and ATP Tour)
                     const done = `${job.league}|${job.url}`;
                     if (stopped || !Array.isArray(data?.json.events) || processed.get(done) === data.observedAt) continue;
