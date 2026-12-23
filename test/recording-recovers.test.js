@@ -15,6 +15,13 @@ process.chdir(sandbox);
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
 
 const load = p => require(path.join(sandbox, 'server', p));
+let copies = 0;
+/** A module with fresh state, as at the server's start: a loaded .mts can't be forgotten, so its file is copied beside it. */
+function secondCopy(rel) {
+    const copy = rel.replace(/\.mts$/, `-${++copies}.mts`);
+    fs.copyFileSync(path.join(sandbox, 'server', rel), path.join(sandbox, 'server', copy));
+    return load(copy);
+}
 const db = load('db.mts');
 const sqlite = load('db/sqlite.mts');
 const auth = load('auth.mts');
@@ -206,4 +213,59 @@ test('#567: an Xtream channel no longer listed is tried first, then its linked c
         const route = await engine._routeFor({ id: 1, source_id: X.id, channel_item_id: '777', channel_stable_id: 's777' });
         assert.deepEqual([route.multi, ...route.candidates.map(c => new URL(c.url).hostname)], [true, 'main.invalid', 'trex.invalid']);
     } finally { await noBackup(); await db.sources.delete(X.id); }
+});
+
+// ---- #569: the share fails while the finished file is put there --------------------------------
+/** A recording whose capture is over, with its channel's folder on the share unusable. Returns { s, id, mend }. */
+async function finishedOnABadShare() {
+    const folder = path.join(share, 'Fox Sports 505');
+    engine._nativeTools.ffmpeg = async () => ({ code: 1, tail: ['av_interleaved_write_frame(): Input/output error'] });
+    const s = due({ windowMs: 1200 });
+    await until(() => rowsOf(s.id).length === 1 && captures().length === 1, 'a capture');
+    const id = rowsOf(s.id)[0].id;
+    fs.rmSync(folder, { recursive: true, force: true });
+    fs.writeFileSync(folder, 'not a folder');
+    await until(() => recordings.getById(id).segment_state === 'finishing', 'its capture is over');
+    return { s, id, mend: () => { fs.unlinkSync(folder); stubNativeTools(engine); } };
+}
+const LATER = 16 * 60 * 1000; // past the wait after a failed try
+
+test('#569: a share that fails for longer than the tries take: the recording waits, still plays, and is finished afterwards', async () => {
+    const { id, mend } = await finishedOnABadShare();
+    let mended = false;
+    try {
+        for (let i = 0; i < 6; i++) await segments.processQueue();
+        const row = recordings.getById(id);
+        assert.deepEqual([row.status, row.segment_state], ['recording', 'finishing']);
+        assert.equal((await get(`/api/recordings/${id}/watch`)).status, 200, 'it plays from its pieces');
+        mend(); mended = true;
+        const real = Date.now;
+        try {
+            Date.now = () => real() + LATER;
+            for (let i = 0; i < 6 && recordings.getById(id).status !== 'completed'; i++) await segments.processQueue();
+        } finally { Date.now = real; }
+        assert.equal(recordings.getById(id).status, 'completed');
+        assert.match(recordings.getById(id).file_path, /\.mp4$/, 'the MP4, not only its pieces joined');
+        assert.ok(fs.existsSync(recordings.getById(id).file_path));
+    } finally { if (!mended) mend(); }
+});
+
+test('#569: one an earlier version gave up on is taken up again at the next start; one that lacks a piece is not', async () => {
+    const { id, mend } = await finishedOnABadShare();
+    mend();
+    const said = 'The recording could not be finished (EIO: i/o error); its segments are kept in appdata.';
+    recordings.setSegmentFields(id, { status: 'failed', segment_state: 'failed', segment_attempts: 3, error: said });
+    const segmentsAfterRestart = secondCopy('services/recordingSegments.mts');
+    segmentsAfterRestart.configure({ recordingsRoot: async () => share, minFreeGB: async () => 0 });
+    const work = recordings.getById(id).work_dir;
+    const piece = path.join(work, 'e1', fs.readdirSync(path.join(work, 'e1')).find(f => f.endsWith('.ts')));
+    fs.renameSync(piece, `${piece}.away`);
+    await segmentsAfterRestart.processQueue();
+    assert.equal(recordings.getById(id).status, 'failed');
+    fs.renameSync(`${piece}.away`, piece);
+    const again = secondCopy('services/recordingSegments.mts');
+    again.configure({ recordingsRoot: async () => share, minFreeGB: async () => 0 });
+    await again.processQueue();
+    const row = recordings.getById(id);
+    assert.deepEqual([row.status, row.error], ['completed', null]);
 });

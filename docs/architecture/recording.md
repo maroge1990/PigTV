@@ -74,7 +74,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   move attempt first takes back what an earlier one journalled and never committed (while each name is still that
   file); EEXIST at a name that is the same file adopts it. A share that stops answering mid-publish leaves the recording
   in its state for the next try and does not count as a failed attempt (once the remux has failed its last attempt, only
-  the .ts is retried). The bytes themselves (the MP4 moved from appdata, the segments joined into a .ts or kept
+  the .ts is retried). When the .ts fails too though every piece can be read, the share is at fault (#569): the recording stays `finishing`, plays from
+  its pieces, and all of it is tried again after 15 min, then twice as long each time up to 6 h; it is `failed` only when a piece cannot be read. The bytes themselves (the MP4 moved from appdata, the segments joined into a .ts or kept
   original) are copied by a helper process of its own (`shareFs.copyInto`, #289), never by the server process: it reports
   after each 1 MiB chunk (flushed to the share every 32 MiB), and no progress for 30 s (`copyStallMs`) kills it and is a
   stall as above; a deletion kills it too, and either way its partial goes once it has exited. The byte-for-byte check
