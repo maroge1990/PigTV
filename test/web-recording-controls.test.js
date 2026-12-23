@@ -203,3 +203,24 @@ test('floating: its window closed closes the player; paused earlier and sent bac
         assert.equal(t.closed.length, stays ? 0 : 1);
     }
 });
+
+test('Back with a recording covering the page closes it and puts the address back; a floating one is left alone', () => {
+    const pushed = [], closed = [];
+    const context = vm.createContext({ console });
+    context.window = context;
+    context.history = { state: { page: 'recordings' }, pushState: (...a) => pushed.push(a) };
+    context.location = { href: 'http://pig/#recordings' };
+    context.RecordingsPage = class {};
+    vm.runInContext(webSource('js/pages/recordings/Player.js'), context);
+    context.RecordingsPage.prototype.closePlayer = function () { closed.push(true); this._playerOverlay = null; };
+    const page = new context.RecordingsPage();
+    assert.equal(page.backClosesPlayer(), false, 'no player');
+    page._playerOverlay = { hidden: true, _at: page.addressNow() };
+    assert.equal(page.backClosesPlayer(), false, 'floating');
+    page._playerOverlay.hidden = false;
+    context.history.state = { page: 'sports' }; // where Back has moved to
+    assert.equal(page.backClosesPlayer(), true);
+    assert.equal(closed.length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(pushed)), [[{ page: 'recordings' }, '', 'http://pig/#recordings']]);
+    assert.match(webSource('js/app.js'), /if \(this\.pages\.recordings\?\.backClosesPlayer\?\.\(\)\) return;\s*\/\/ A state-less/);
+});
