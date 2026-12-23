@@ -162,6 +162,11 @@ test('by touch a tap on the picture shows or hides the controls; with a mouse it
     const tap = () => { let stopped = false; box.fire('pointerdown', { pointerType: 'touch', target: button }); box.fire('click', { target: button, stopPropagation() { stopped = true; } }); return stopped; };
     t.fade();
     assert.deepEqual([tap(), t.shown(), tap()], [true, true, false]);
+    // #564: what a tap left says nothing about a key pressed after it (its click has detail 0)
+    t.fade(); box.fire('pointerdown', { pointerType: 'touch', target: button });
+    let swallowed = false;
+    box.fire('click', { target: button, detail: 0, stopPropagation() { swallowed = true; } });
+    assert.equal(swallowed, false);
 });
 
 test('the card: a game is both sides with "v" and never a score; names are escaped', () => {

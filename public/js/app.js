@@ -47,6 +47,8 @@ class App {
         if (searchBtn) searchBtn.addEventListener('click', () => this.pages.search.open());
         document.addEventListener('keydown', (e) => {
             if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || this.currentPage === 'live') return;
+            const recording = this.pages.recordings?._playerOverlay;
+            if (recording && !recording.hidden) return; // not over a recording being watched (#564); floating, it is hidden
             const t = e.target;
             if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || (t.closest && t.closest('dialog')))) return;
             e.preventDefault();
@@ -364,6 +366,7 @@ class App {
             page.classList.toggle('active', page.id === `page-${pageName}`);
         });
 
+        this._goingBack = false;
         // Notify page controllers
         this.pages.recordings?.leavePlay?.(); // Sport and Search play recordings too
         if (this.pages[this.currentPage]?.hide) {
@@ -413,9 +416,10 @@ class App {
 
     /** The player was closed, or its picture floats: back to the page it was opened over. */
     leavePlayer() {
-        if (this.currentPage !== 'live') return;
+        if (this.currentPage !== 'live' || this._goingBack) return;
         this._playerAsk = (this._playerAsk || 0) + 1; // Back comes a moment later
-        if (this.playerOpenedOver) history.back();
+        // Back is on its way until it arrives: a double click on Close goes back once (#564)
+        if (this.playerOpenedOver) { this._goingBack = true; history.back(); }
         else this.navigateTo('sports', 'replace');
     }
 

@@ -221,9 +221,7 @@ Object.assign(VideoPlayer.prototype, {
 
     /** Close: the stream ends, and the page before is back. */
     close() {
-        const floated = this.floating();
-        this.userStop();
-        if (floated) this.togglePictureInPicture(); // its window would stay, empty
+        this.userStop(); // and its floating window goes
         window.app?.leavePlayer?.();
     },
 

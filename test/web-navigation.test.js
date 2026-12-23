@@ -172,6 +172,26 @@ test('leaving the player goes back to the page it was opened over; opened by add
     assert.equal(app.currentPage, 'sports');
 });
 
+test('#564 a double click on Close goes back once; a floating window is closed with what played in it', () => {
+    let backs = 0, exits = 0;
+    const c = load(['app.js'], { history: { pushState() {}, replaceState() {}, back: () => backs++ } });
+    const app = vm.runInContext('Object.create(App.prototype)', c);
+    Object.assign(app, { currentPage: 'guide', currentUser: { role: 'viewer' }, pages: { live: {}, sports: {}, guide: {} } });
+    app.navigateTo('live');
+    app.leavePlayer(); app.leavePlayer(); // Back has not arrived yet
+    assert.equal(backs, 1);
+    app.navigateTo('guide', 'none');
+    app.navigateTo('live');
+    app.leavePlayer();
+    assert.equal(backs, 2);
+
+    const v = load(['components/VideoPlayer.js'], { document: { addEventListener() {}, getElementById: () => null, exitPictureInPicture: async () => { exits++; } } });
+    const player = Object.create(v.window.VideoPlayer.prototype);
+    Object.assign(player, { stop() {}, floating: () => true, video: {} });
+    player.userStop();
+    assert.equal(exits, 1);
+});
+
 test('the player closed while the channels were still loading: the channel asked for never starts; the latest one asked for does', async () => {
     const c = load(['app.js', 'components/EpgGuide.js'], { history: { pushState() {}, replaceState() {}, back() {} } });
     const app = vm.runInContext('Object.create(App.prototype)', c);
