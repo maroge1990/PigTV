@@ -556,6 +556,17 @@ test('#565: a reminder is still there for a game ESPN puts off hours after it wa
     assert.deepEqual(alertGames.reminders(mark.id), [id(1)]);
 });
 
+test('#561: quiet hours that begin while an alert is being written hold it', async () => {
+    await listen();
+    alertDevices.setPrefs(mark.id, { quietHours: { on: true, from: '22:00', to: '07:00' } });
+    game(1, t(23, 22, 5)); on(1);
+    let at = t(23, 21, 59);
+    alertGames.stubs.cardsFor = async () => { at = t(23, 22, 1); return [...cards].map(([cardId, c]) => ({ id: cardId, ...c })); };
+    await alerts.pass(() => at);
+    assert.equal(at, t(23, 22, 1), 'its words were being made as the hours began');
+    assert.deepEqual(asked, []);
+});
+
 // ---------------------------------------------------------------- the weekend
 test('Friday at 6 pm: the favourites’ games to the end of Sunday, once; nothing to an account with none', async () => {
     device(anna, 2); follow(anna, AFL(['Essendon']));
