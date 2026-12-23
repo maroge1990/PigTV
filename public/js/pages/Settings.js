@@ -84,7 +84,7 @@ class SettingsPage {
         this.backupLinks = new BackupLinksSettings();
         // #199 (D-41): what this account follows, a panel of its own (#64)
         this.sportFollow = new SportFollowSettings(document.getElementById('sport-follow-settings'), { currentUser: () => this.app.currentUser,
-            onState: (follows) => this.menu.set('sport', SettingsMenu.sport(follows)) });
+            onState: (follows) => { this.menu.set('sport', SettingsMenu.sport(follows)); this.app.pages.search?.followsRead(follows); } });
         document.getElementById('links-back')?.addEventListener('click', () => this.switchTab('providers'));
     }
 
