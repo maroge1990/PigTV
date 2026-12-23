@@ -1951,7 +1951,7 @@ client that gets 404 keeps building Upcoming from `/front` as before.
   `abbreviation`, `logo`, `homeAway`), `venue` or null, `followed`, `followedSides`, `competitionLogo`,
   `channels: []`, `listed: false`; no `scores`, `situation`, `recording` or `will`. `timeValid: false` when ESPN gives
   only the day (time to be decided): show the date only; absent when the time is known. Clients show date and time,
-  nothing else, until listings exist. Only games in a league the account follows in that sport (the near window holds
+  and whether it is set to record (below), until listings exist. Only games in a league the account follows in that sport (the near window holds
   only those).
 - With `scope=all` the International groups keep C-R's rule past `horizon`: with a followed nation, its games and the
   tournaments only. These games come from what the server stores about once a day, so they never make `complete` false. A
@@ -1965,7 +1965,10 @@ client that gets 404 keeps building Upcoming from `/front` as before.
   `listed: false`. Once inside the horizon the near window's own cards (sessions, rounds) replace it; a race weekend
   whose first session is inside the horizon has only those, so a race just past it appears as the horizon reaches it.
 - A postponed or cancelled game leaves at the next daily read; until then it can show at its old time.
-- Recording from a `schedule` or `calendar` card is not offered in 3.14.0: the client waits for listings (`listed`).
+- Recording a `schedule` card: `POST /api/recordings/rules` `{kind:"game", gameId}` with the card's `id` (accepted since
+  1.4.3). The rule waits and books at the real start once the game is near, never at the stand-in time of a
+  `timeValid: false` card. The card carries no `recording` or `recordWhenListed`, so the client marks it from the rules
+  and schedules. A `calendar` card's id is refused: the client waits for listings (`listed`) and says so (#540).
 
 ### C-AD. App alerts. Flag: `alerts`
 

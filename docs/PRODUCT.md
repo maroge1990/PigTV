@@ -34,7 +34,7 @@ exists, not built).
 | Recording rules | Sport follow and series rules, de-duplicated | ✓ | ✓ | ✓ | shipped |
 | Sport events (C-I) | Sport recognised per programme across every channel, with a follow list, replays and a 72-hour horizon, checked against ESPN's free fixtures | ✓ | ✓ | ✓ | shipped |
 | Live now dashboard (C-O) | Live and upcoming games with scores, Hide scores and delay settings | — (the web reads C-R since Web 3) | older builds | older builds | retired (server 4.0.0) |
-| Sport pages | The front page, a page per sport and league, F1, cricket and events, with the record menu (see Sport below) | the front page only: Catch up, Live now, Coming up, Upcoming | ✓ | ✓ | shipped |
+| Sport pages | The front page, a page per sport and league, F1, cricket and events, with the record menu (see Sport below) | the front page only: Catch up, Live now, Coming up, Upcoming | the front page only (app 1.26.0) | iPad: the front page only (app 1.26.0); iPhone: ✓ until its new Sport home | shipped |
 | Search | One search from the top bar of every page (D-66): games and programmes on now or later, teams, recordings and channels in one ranked list with filter pills; a press plays or opens, ⋯ is the menu; recent searches kept per browser (C-Y, #57) | ✓ (a page; grouped by kind on a phone) | ✓ (its own tab since 1.1.0, filter pills) | (D-66) | shipped |
 | Status (web Settings › Status) | What is playing and recording, providers, the last 7 days, "Needs attention", details on demand | admin | — | — | shipped |
 | Top Shelf | Favourites as rendered cards with play links | — | ✓ | — | shipped |
