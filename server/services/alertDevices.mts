@@ -24,7 +24,7 @@ export interface Prefs { /** the kinds switched off: a kind added later starts o
 const MAX_DEVICES = 20;
 /** How long a removed `installId` is remembered, to refuse a registration of it still on its way. */
 const RETIRED_MS = 30 * 24 * 60 * 60 * 1000;
-const QUIET: QuietHours = { on: true, from: '22:00', to: '07:00' };
+const QUIET: QuietHours = { on: false, from: '22:00', to: '07:00' };
 
 const getDb = (): Db => sqlite.getDb();
 

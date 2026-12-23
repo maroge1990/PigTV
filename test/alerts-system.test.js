@@ -61,6 +61,8 @@ beforeEach(() => {
     alerts._reset(); system._reset(); routing.reset();
     sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends; DELETE FROM alert_episodes; DELETE FROM alert_games;
         DELETE FROM devices; DELETE FROM provider_accounts; DELETE FROM scheduled_recordings; DELETE FROM sport_fixture_reads;`);
+    // quiet hours are off until asked for; most of what is here is about them on
+    for (const u of [mark, anna]) alertDevices.setPrefs(u.id, { quietHours: { on: true } });
 });
 const listen = async (at = NOW) => { device(mark, 1); await pass(at); assert.deepEqual(asked, []); };
 const fail = (id, at) => { for (const c of ['a', 'b', 'c', 'd', 'e']) routing.noteProviderFailure(id, c, at); assert.notEqual(routing.providerState(id, at), 'up'); };

@@ -74,6 +74,8 @@ beforeEach(() => {
     sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
         DELETE FROM alert_games; DELETE FROM sport_season_reads; DELETE FROM sport_games; DELETE FROM game_reminders; DELETE FROM recordings; DELETE FROM scheduled_recordings;`);
     follow(mark, AFL(['Geelong Cats'])); follow(anna, []);
+    // quiet hours are off until asked for; most of what is here is about them on
+    for (const u of [mark, anna]) alertDevices.setPrefs(u.id, { quietHours: { on: true } });
 });
 const device = (user, n = 1) => alertDevices.register({ installId: `i${n}`, userId: user.id, epoch: 0, deviceId: null, token: `${n}`.padStart(4, '0'), name: null, platform: 'iPhone', on: true });
 async function listen(at = NOW) { device(mark, 1); await pass(at); assert.deepEqual(asked, []); }
