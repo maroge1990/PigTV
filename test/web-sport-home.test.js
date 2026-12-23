@@ -339,3 +339,16 @@ test('#564 Record another day: Record waits for the schedules, so the day alread
         assert.ok(!record().disabled, fails ? 'the list not read: the day shown stays' : 'read');
     }
 });
+
+test('#564 Record another day: a list that never answers does not leave Record off', async () => {
+    const f = answer(), g = f.games.find(x => x.id === 'nxt'), c = g.channels[0];
+    const slot = (n) => ({ ...c, start: g.start + n * DAY, end: g.start + n * DAY + 7 * H });
+    Object.assign(g, { recording: { scheduleId: 4, status: 'scheduled' }, channels: [slot(0)], slots: [slot(0), slot(1)] });
+    const h = await home({ front: f });
+    h.b.context.API.recordings.getScheduled = () => new Promise(() => {});
+    h.b.context.SportsPage.CHECK_MS = 10;
+    h.p.gameMenu('nxt').find(r => r.label === 'Record another day').run();
+    await new Promise((r) => setTimeout(r, 40));
+    await settle();
+    assert.ok(!h.p.window.d.footer.children.find(b => b.getAttribute('data-act') === 'r-save').disabled);
+});

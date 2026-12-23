@@ -4,6 +4,9 @@
  */
 'use strict';
 
+/** How long Record another day waits to learn which day is free. */
+SportsPage.CHECK_MS = 5000;
+
 Object.assign(SportsPage.prototype, {
 
     /** One window at a time (iOS: one page at a time); the open one is closed first. */
@@ -133,7 +136,10 @@ Object.assign(SportsPage.prototype, {
     async chooseUnbooked(st, w) {
         const was = st.index;
         let rows;
-        try { rows = await API.recordings.getScheduled(); } catch { /* not read: the day shown stays */ }
+        let timer;
+        const late = new Promise((r) => { timer = setTimeout(r, SportsPage.CHECK_MS); }); // #564: Record never stays off
+        try { rows = await Promise.race([API.recordings.getScheduled(), late]); } catch { /* not read: the day shown stays */ }
+        clearTimeout(timer);
         st.checking = false;
         if (this.window !== w || st.busy) return;
         if (st.index === was && !st.chosen && Array.isArray(rows)) {
