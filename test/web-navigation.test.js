@@ -477,6 +477,15 @@ test('channels that cannot be loaded: back on the page before, and it is told; n
     await assert.rejects(app.openPlayer(async () => { throw new Error('offline'); }), /offline/);
     assert.deepEqual(went, ['back']);
     app.navigateTo('sports', 'none');
+    // the list says so itself: it keeps what it had, and only an empty one stops the player
+    app.channelList.loadChannels = async () => { app.channelList.loadFailed = true; };
+    await assert.rejects(app.openPlayer(), /could not be loaded/);
+    app.navigateTo('sports', 'none');
+    app.channelList.channels = [{}];
+    assert.equal(await app.openPlayer(app.channelList.loadChannels), true);
+    app.channelList.channels = [];
+    app.navigateTo('sports', 'none');
+    went.length = 1;
     const loading = deferred(), asked = app.openPlayer(() => loading.promise);
     app.navigateTo('settings');
     loading.reject(new Error('offline'));

@@ -15,13 +15,15 @@ Object.assign(RecordingsPage.prototype, {
      */
     async play(id, { watch = false, noLive = false, live = false, from, row = null } = {}) {
         this.closePlayer();
+        const ask = this._playAsk, left = () => ask !== this._playAsk; // closed, asked again, or its page left meanwhile
         const known = (this.data.recordings || []).find(r => String(r.id) === String(id)) || row;
         let resumeAt = from || 0;
         if (!watch && from === undefined) {
             const pos = await API.recordings.getPosition(id).catch(() => known); // the newest answer, else what the page holds
+            if (left()) return;
             if (pos && pos.position_sec > 10 && !pos.watched) resumeAt = await this.askResume(id, pos.position_sec);
         }
-        if (resumeAt === null) return; // left without choosing
+        if (resumeAt === null || left()) return; // left without choosing
 
         const overlay = document.createElement('div');
         overlay.className = 'recording-player-overlay';
@@ -89,7 +91,9 @@ Object.assign(RecordingsPage.prototype, {
 
     /** Resolve, then play; any failure is shown with Try again, which starts this again. */
     async startPlayback(overlay, id, { watch, resumeAt, noLive = false, live = false }) {
-        const retry = () => this.startPlayback(overlay, id, { watch, resumeAt, noLive, live });
+        // Where it is, once it is there: Try again goes on from it, and only then is a place saved (before, it reads 0)
+        const place = { at: resumeAt, reached: false };
+        const retry = () => this.startPlayback(overlay, id, { watch, resumeAt: place.at, noLive, live: live && !place.reached });
         const fail = (title) => this.playerStatus(overlay, 'error', { title, detail: 'Your place in it is kept.' }, { label: 'Try again', run: retry });
         this.teardownMedia(overlay);
         this.playerStatus(overlay, 'loading', { title: 'Preparing…', detail: watch ? 'Getting this recording ready to watch while it records.' : 'Getting this recording ready to play. A long one can take a minute.' });
@@ -110,7 +114,9 @@ Object.assign(RecordingsPage.prototype, {
         const url = API.withStreamToken(silent && target.stereoUrl || target.url);
         const hlsUrl = target.container === 'hls';
         this.soundNote(overlay, silent && !target.stereoUrl);
-        const onFatal = () => { if (this._playerOverlay === overlay) { this.teardownMedia(overlay); fail('This recording stopped playing.'); } };
+        const { signal } = overlay._media = new AbortController();
+        const note = () => { if (place.reached && video.currentTime > 0) place.at = video.currentTime; };
+        const onFatal = () => { note(); if (this._playerOverlay === overlay) { this.teardownMedia(overlay); fail('This recording stopped playing.'); } };
 
         if (hlsUrl && window.Hls && window.Hls.isSupported()) {
             // Follows a growing recording: hls.js reloads the EVENT playlist, and playback starts at its beginning.
@@ -145,17 +151,24 @@ Object.assign(RecordingsPage.prototype, {
         }
 
         this.playerStatus(overlay, null);
-        if (resumeAt > 0) video.addEventListener('loadedmetadata', () => { video.currentTime = resumeAt; }, { once: true });
-        else if (live && !overlay._hls && target.live) video.addEventListener('loadedmetadata', () => {
+        video.addEventListener('loadedmetadata', () => {
+            if (resumeAt > 0) {
+                video.addEventListener('seeked', () => { place.reached = true; }, { once: true, signal });
+                video.currentTime = resumeAt;
+                return;
+            }
+            place.reached = true;
+            if (!live || overlay._hls || !target.live) return;
             const s = video.seekable; // Safari's own HLS starts at the beginning
             if (s && s.length) video.currentTime = Math.max(0, s.end(s.length - 1) - RecordingsPage.LIVE_MARGIN_SEC);
-        }, { once: true });
-        video.addEventListener('error', onFatal, { once: true });
+        }, { once: true, signal });
+        video.addEventListener('timeupdate', note, { signal });
+        video.addEventListener('error', onFatal, { once: true, signal });
         video.autoplay = true;
         if (video.play) { const started = video.play(); if (started && started.catch) started.catch(() => {}); }
 
         if (!watch) {
-            this.trackPosition(overlay, video, id);
+            this.trackPosition(overlay, video, id, place);
             this.attachAdSkipping(overlay, id);
         }
         // #335 (D-67): a recording still being made can catch up to its newest point, never by itself
@@ -249,6 +262,7 @@ Object.assign(RecordingsPage.prototype, {
 
     /** Let go of what the player is playing (hls.js, the element's source) and its position saving. */
     teardownMedia(overlay) {
+        overlay._media?.abort(); // its listeners: an attempt that failed says nothing about the next one
         if (overlay._goLive) { clearTimeout(overlay._goLive.timer); clearTimeout(overlay._goLive.poll); overlay._goLive = null; }
         for (const sel of ['.go-live-btn', '.go-live-note']) { const n = overlay.querySelector(sel); if (n) n.hidden = true; }
         if (this._positionTracker) {
@@ -302,20 +316,20 @@ Object.assign(RecordingsPage.prototype, {
         return new Promise((resolve) => {
             let chosen = false;
             const choose = (value) => () => { chosen = true; resolve(value); };
-            this.popUp({ ...head, rows: [
+            this._resumeAsk = this.popUp({ ...head, rows: [
                 { label: 'Resume', value: this.formatClock(positionSec), run: choose(positionSec) },
                 { label: 'Start again', run: choose(0) }
             ], onClose: () => setTimeout(() => { if (!chosen) resolve(null); }, 0) });
         });
     },
 
-    /** Save the position every ~10 s while playing, on pause, and on close (failures ignored). */
-    trackPosition(overlay, video, id) {
+    /** Save the position every ~10 s while playing, on pause, and on close (failures ignored); never before `place` is reached. */
+    trackPosition(overlay, video, id, place) {
         // Closing pauses the video and clears its source; the pause event lands after that,
         // when currentTime reads 0, so once closed nothing more is saved.
         let closed = false;
         const save = () => {
-            if (closed || !Number.isFinite(video.currentTime)) return;
+            if (closed || !place.reached || !Number.isFinite(video.currentTime)) return;
             API.recordings.setPosition(id, Math.floor(video.currentTime)).catch(() => {});
         };
         const timer = setInterval(() => { if (!video.paused && !video.ended) save(); }, 10000);
@@ -384,7 +398,15 @@ Object.assign(RecordingsPage.prototype, {
         });
     },
 
+    /** Another page is shown (App.navigateTo): a recording still being looked up, or asking where to start, does not open over it. */
+    leavePlay() {
+        if (!this._playerOverlay) this.closePlayer();
+    },
+
     closePlayer() {
+        this._playAsk = (this._playAsk || 0) + 1;
+        this._resumeAsk?.close();
+        this._resumeAsk = null;
         if (this._playerOverlay) this.teardownMedia(this._playerOverlay); // saves the position before the video goes
         if (this._onPlayerKey) { document.removeEventListener('keydown', this._onPlayerKey); this._onPlayerKey = null; }
         if (this._playerOverlay) {

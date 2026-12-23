@@ -149,12 +149,19 @@ test('the controls fade after 3 seconds of playing, never while paused, with a l
 
 test('by touch a tap on the picture shows or hides the controls; with a mouse it pauses', () => {
     const t = make(), box = t.$('.recording-player-box');
-    const press = (pointerType) => { box.fire('pointerdown', { pointerType, target: t.video }); box.fire('mousemove'); box.fire('click', { target: t.video }); };
+    const press = (pointerType) => { box.fire('pointerdown', { pointerType, target: t.video }); box.fire('pointermove', { pointerType }); box.fire('mousemove'); box.fire('click', { target: t.video }); };
     t.fade();
     press('touch'); assert.equal(t.shown(), true);
     press('touch'); assert.equal(t.shown(), false);
     assert.equal(t.video.paused, false);
     press('mouse'); assert.equal(t.video.paused, true);
+    t.video.paused = false; t.fade(); box.fire('pointermove', { pointerType: 'mouse' }); assert.equal(t.shown(), true, 'a mouse that moves shows them');
+    // a tap on a control that is fading only brings them back
+    const button = {}, layer = t.$('.pl-controls'); layer.contains = (n) => n === button;
+    button.classList = { contains: () => false };
+    const tap = () => { let stopped = false; box.fire('pointerdown', { pointerType: 'touch', target: button }); box.fire('click', { target: button, stopPropagation() { stopped = true; } }); return stopped; };
+    t.fade();
+    assert.deepEqual([tap(), t.shown(), tap()], [true, true, false]);
 });
 
 test('the card: a game is both sides with "v" and never a score; names are escaped', () => {

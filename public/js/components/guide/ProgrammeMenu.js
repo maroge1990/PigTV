@@ -100,7 +100,9 @@ Object.assign(EpgGuide.prototype, {
                 }
                 // Moved to another channel or airing since this menu opened (it keeps its id): not this programme's to cancel.
                 // Not known (the read failed): nothing is sent, and the menu stays to try again. Gone from the list: the server says it ended.
-                if (!await this.loadSchedules()) { asked = false; UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
+                if (!await this.loadSchedules()) { asked = false; if (dialog.isOpen()) UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
+                // Closed meanwhile: nothing is cancelled. Opened again and cancelled there, that one has the Undo.
+                if (!dialog.isOpen()) return;
                 const row = this.schedules.find((r) => r.id === scheduled.id);
                 if (row && !this.isBooking(row, data.sourceId, data.channelId, start.getTime(), data.stableId, data.title, data.guideId)) {
                     this.syncRecordingMarks?.();
@@ -109,15 +111,17 @@ Object.assign(EpgGuide.prototype, {
                     return;
                 }
                 // Cancelled at once with a 10 s Undo; the request waits for it.
+                this.cancelled.add(scheduled.id);
                 this.schedules = this.schedules.filter((r) => r.id !== scheduled.id);
                 this.syncRecordingMarks?.();
                 close();
                 UI.undoable(`Recording cancelled: ${data.title}`, {
                     failText: 'Could not cancel the recording.',
-                    undo: async () => { await this.loadSchedules(); this.syncRecordingMarks?.(); },
+                    undo: async () => { this.cancelled.delete(scheduled.id); await this.loadSchedules(); this.syncRecordingMarks?.(); },
                     commit: async (ctl = {}) => {
                         // It may have started in those 10 s: then only Stop, which asks, ends it.
                         ctl.hold?.();
+                        this.cancelled.delete(scheduled.id);
                         const leaving = () => !!(ctl.leaving ?? ctl.keepalive);
                         const read = !leaving() && await Promise.race([this.loadSchedules(), ...(ctl.left ? [ctl.left.then(() => false)] : [])]);
                         const now = this.schedules.find((r) => r.id === scheduled.id) || row || scheduled;

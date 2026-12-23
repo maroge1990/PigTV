@@ -114,6 +114,59 @@ test('one the older server went on importing, for a favourite in it, stays on sc
     d.prepare('DELETE FROM favorites').run();
 });
 
+// The list of one sync can be a part: a channel hidden by hand and missing from it keeps its record.
+test('hiding a left-out or a new group keeps what was hidden by hand and is not in this list', async () => {
+    const d = sqlite.getDb();
+    const byHand = (on) => {
+        d.prepare(`UPDATE playlist_items SET is_hidden = ? WHERE source_id = ? AND name = 'Fox Cricket'`).run(on, source.id);
+        hidden.capture(d, source.id);
+    };
+    const without = FULL.split('\n').filter((l, i, all) => !/Fox Cricket/.test(l) && !/Fox Cricket/.test(all[i - 1] || '')).join('\n');
+    for (const [why, prepare, list] of [['a left-out group', () => leftOut('Adult'), without],
+        ['a new group', () => {}, `${without}\n#EXTINF:-1 group-title="Brand new",New 1\nhttp://p.invalid/live/u/p/960.ts`]]) {
+        M3U = `${FULL}\n# ${why}`;
+        await sync.syncM3u(source);
+        byHand(1);
+        prepare();
+        M3U = list;
+        await sync.syncM3u(source);
+        M3U = `${FULL}\n# ${why}, back`;
+        await sync.syncM3u(source);
+        assert.equal(rows().some(r => r.name === 'Fox Cricket'), true);
+        assert.equal(shown().includes('Fox Cricket'), false, why);
+        byHand(0);
+    }
+    // only part of a list written: the group is hidden, and waits on the stored list for a whole one
+    leftOut('Adult');
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id) VALUES ('part', ?, 'part', 'live', 'Adult 1', 'Adult')`).run(source.id);
+    hidden.after(d, source.id, hidden.before(d, source.id), false);
+    assert.equal(shown().includes('Adult 1'), false);
+    assert.deepEqual(never()[source.id], ['Adult']);
+    M3U = `${FULL}\n# whole`;
+    await sync.syncM3u(source);
+    M3U = FULL;
+    assert.equal(shown().includes('Adult 1'), false);
+    assert.equal(never()[source.id], undefined);
+});
+
+test('a left-out group with the channel of a coming recording stays shown; a favourite without a stable id counts by its item', async () => {
+    const d = sqlite.getDb();
+    const [plain] = d.prepare(`SELECT item_id FROM playlist_items WHERE source_id = ? AND name = 'Fox Cricket'`).all(source.id);
+    d.exec('CREATE TABLE IF NOT EXISTS scheduled_recordings (id INTEGER PRIMARY KEY, source_id INTEGER, channel_item_id TEXT, channel_stable_id TEXT, status TEXT)');
+    put('importExclusions', { [source.id]: ['Sport'] });
+    const left = () => [...hidden.before(d, source.id).neverImported];
+    assert.deepEqual(left(), ['Sport']);
+    const book = (status) => d.prepare(`INSERT INTO scheduled_recordings (id, source_id, channel_item_id, status) VALUES (991, ?, ?, ?)`).run(source.id, plain.item_id, status);
+    book('scheduled'); assert.deepEqual(left(), []);
+    d.exec('DELETE FROM scheduled_recordings WHERE id = 991');
+    book('completed'); assert.deepEqual(left(), ['Sport'], 'one that is over does not');
+    d.exec('DELETE FROM scheduled_recordings WHERE id = 991');
+    d.prepare(`INSERT INTO favorites (user_id, source_id, item_id, item_type) VALUES (1, ?, ?, 'channel')`).run(source.id, plain.item_id);
+    assert.deepEqual(left(), []);
+    d.prepare('DELETE FROM favorites').run();
+    put('importExclusions', {});
+});
+
 // The older server kept 20 of a list of 100: what it left out counts, or a bad answer of 10 would replace the list.
 test('a short answer is held against the whole list the older server read, not against what it kept', () => {
     const d = sqlite.getDb(), id = 4242;

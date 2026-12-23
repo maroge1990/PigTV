@@ -27,7 +27,7 @@ function el(extra = {}) {
 }
 
 function make(respond, { hls = null, nativeHls = false, holdClock = false } = {}) {
-    const requests = [];
+    const requests = [], bodies = [];
     const delays = [];
     let overlay;
     const document = {
@@ -54,7 +54,7 @@ function make(respond, { hls = null, nativeHls = false, holdClock = false } = {}
         // The fake clock: a wait is recorded and ends at once (nothing in the page is timed in real seconds).
         setTimeout: (fn, ms) => { delays.push(ms); if (!holdClock) Promise.resolve().then(fn); return 0; },
         setInterval: () => 0, clearInterval: () => {}, clearTimeout: () => {},
-        fetch: async (url, opts = {}) => { requests.push(String(url)); return respond(String(url), opts.method || 'GET'); }
+        fetch: async (url, opts = {}) => { requests.push(String(url)); bodies.push([opts.method || 'GET', String(url), opts.body]); return respond(String(url), opts.method || 'GET'); }
     });
     context.window = context;
     if (hls) context.Hls = hls;
@@ -63,7 +63,7 @@ function make(respond, { hls = null, nativeHls = false, holdClock = false } = {}
     document.createElement = document.makeOverlay;
     vm.runInContext(webSource('js/pages/RecordingsPage.js'), context);
     const page = new context.RecordingsPage({});
-    return { context, page, requests, delays, get overlay() { return overlay; }, status: () => overlay.parts['.recording-player-status'], video: () => overlay.parts.video };
+    return { context, page, requests, bodies, delays, get overlay() { return overlay; }, status: () => overlay.parts['.recording-player-status'], video: () => overlay.parts.video };
 }
 
 const json = (body, status = 200) => ({ ok: status < 400, status, headers: { get: () => 'application/json' }, json: async () => body });
@@ -314,4 +314,78 @@ test('#514: watching a recording in progress whose Dolby sound the browser canno
     handlers.error({}, { fatal: true, type: 'mediaError', details: 'bufferAddCodecError', mimeType: 'video/mp4;codecs=ec-3,avc1.64001E' }); // as Edge 159 reports it
     assert.match(t.status().innerHTML, /Dolby sound/);
     assert.doesNotMatch(t.status().innerHTML, /stopped playing/);
+});
+
+const at = (t, sec) => { t.video().currentTime = sec; };
+const saved = (t) => t.bodies.filter(b => b[0] === 'PUT').map(b => JSON.parse(b[2]).position_sec);
+
+test('a double click on a card opens one player, and only one asks where to start', async () => {
+    const waiting = [];
+    const t = make((url) => (url.includes('/position') ? new Promise(r => waiting.push(() => r(json({ position_sec: 300 })))) : json(playbackAnswer)));
+    let asked = 0, built = 0;
+    t.page.askResume = async () => { asked++; return 300; };
+    const create = t.context.document.createElement;
+    t.context.document.createElement = (...a) => { built++; return create(...a); };
+    const plays = [t.page.play(7), t.page.play(7)];
+    await settle();
+    waiting.forEach(answer => answer());
+    await Promise.all(plays);
+    assert.deepEqual([asked, built], [1, 1]);
+    t.page.closePlayer();
+    assert.equal(t.overlay.removed, true);
+    assert.equal(t.page._playerOverlay, null);
+});
+
+test('a page left while the recording is looked up, or while it asks where to start: nothing opens over the next', async () => {
+    let answer, built = 0;
+    const t = make(() => new Promise(r => { answer = () => r(json({ position_sec: 300 })); }));
+    t.context.document.createElement = () => { built++; return el(); };
+    let playing = t.page.play(7);
+    await settle();
+    t.page.leavePlay();
+    answer();
+    await playing;
+    let choose, closed = 0;
+    t.page.askResume = () => { t.page._resumeAsk = { close: () => { closed++; } }; return new Promise(r => { choose = r; }); };
+    playing = t.page.play(7);
+    await settle(); answer(); await settle();
+    t.page.leavePlay();
+    choose(300);
+    await playing;
+    assert.deepEqual([built, closed], [0, 1]);
+});
+
+test('the place is kept until the picture has reached it: closed or failed before then, nothing is saved', async () => {
+    const t = make((url) => (url.includes('/position') ? json({}) : json(playbackAnswer)));
+    await t.page.play(7, { from: 300 });
+    at(t, 0);
+    t.page.closePlayer();
+    assert.deepEqual(saved(t), [], 'closed before it loaded');
+    await t.page.play(7, { from: 300 });
+    t.video().fire('loadedmetadata');
+    assert.equal(t.video().currentTime, 300);
+    at(t, 0); t.video().fire('pause');
+    assert.deepEqual(saved(t), [], 'the seek has not landed');
+    at(t, 300); t.video().fire('seeked'); at(t, 320); t.video().fire('pause');
+    assert.deepEqual(saved(t), [320]);
+    at(t, 0); t.page.closePlayer(); t.video().fire('pause');
+    assert.deepEqual(saved(t), [320, 0], 'the person went back to the start; after closing nothing more');
+});
+
+test('Try again goes on from the last place, not from where it was opened', async () => {
+    const t = make((url) => (url.includes('/position') ? json({}) : json(playbackAnswer)));
+    await t.page.play(7, { from: 300 });
+    t.video().fire('error'); // never loaded
+    t.status().retry.fire('click');
+    await settle();
+    t.video().fire('loadedmetadata');
+    assert.equal(t.video().currentTime, 300);
+    t.video().fire('seeked');
+    at(t, 600); t.video().fire('timeupdate');
+    t.video().fire('error');
+    at(t, 0);
+    t.status().retry.fire('click');
+    await settle();
+    t.video().fire('loadedmetadata');
+    assert.equal(t.video().currentTime, 600);
 });

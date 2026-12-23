@@ -76,6 +76,9 @@ test('an encoder an older server stored still counts, also after a restore, but 
     }
     await save({ hwEncoder: 'software' }); // an old open page
     assert.equal((await db.settings.get()).hwEncoder, 'vaapi', 'the stored one stays');
+    await save({ hwEncoder: 'auto' });
+    assert.equal((await db.settings.get()).hwEncoder, 'auto', 'the way back');
+    assert.equal(storedKeys().includes('hwEncoder'), false);
     for (const none of ['auto', 'best', null, { a: 1 }]) {
         put.run('hwEncoder', JSON.stringify(none));
         await save({ epgRefreshInterval: '6' });

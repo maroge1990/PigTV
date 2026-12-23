@@ -357,6 +357,7 @@ class App {
         });
 
         // Notify page controllers
+        this.pages.recordings?.leavePlay?.(); // Sport and Search play recordings too
         if (this.pages[this.currentPage]?.hide) {
             this.pages[this.currentPage].hide();
         }
@@ -391,7 +392,10 @@ class App {
         const ask = this._playerAsk = (this._playerAsk || 0) + 1;
         const wanted = () => ask === this._playerAsk && this.currentPage === 'live';
         await this.navigateTo('live');
-        try { await load(); } catch (err) {
+        try {
+            await load();
+            if (this.channelList.loadFailed && !this.channelList.channels.length) throw new Error('The channels could not be loaded');
+        } catch (err) {
             if (!wanted()) return false;
             this.leavePlayer();
             throw err;

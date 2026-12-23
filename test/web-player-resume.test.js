@@ -177,3 +177,11 @@ test('the Media Session play key with nothing loaded resumes the remembered chan
     assert.equal(videoPlays, 1);
     assert.equal(selected.length, 1);
 });
+
+test('Resume when the channels cannot be loaded says that, not that the channel has gone', async () => {
+    const h = harness();
+    h.context.app.openPlayer = async () => { throw new Error('offline'); };
+    await h.player.watchAgain({ sourceId: 1, id: '7' });
+    assert.deepEqual(h.toasts.map(t => t[0]), ['The channels could not be loaded. Try again.']);
+    assert.deepEqual(h.navigations, []);
+});

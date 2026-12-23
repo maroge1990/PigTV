@@ -137,7 +137,7 @@ async function sportCancel(answerCancel, { status = 'scheduled', answer } = {}) 
     const b = sport.browser({ request: async (m, url, body) => {
         calls.push([m, url]);
         if (m !== 'GET' && url.startsWith('/recordings/scheduled/')) return answerCancel(m, url);
-        if (url === '/recordings/scheduled') return [{ id: 4, status, pre_buffer_min: 2, post_buffer_min: 15, source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2' }];
+        if (url === '/recordings/scheduled') return [{ id: 4, status, program_start: Date.now() + 7200000, program_end: Date.now() + 14400000, pre_buffer_min: 2, post_buffer_min: 15, source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2' }];
         if (url === '/sports/front') return JSON.parse(JSON.stringify(f));
         return url === '/sports/pages/preferences' ? { spoilerFree: false } : {};
     }, recordings: { schedule: async () => ({ id: 5 }) } });

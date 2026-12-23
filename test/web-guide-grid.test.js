@@ -213,6 +213,13 @@ test('a programme another begins in is cut short there, so none is hidden and la
     // the reviewed case: a bulletin wholly inside a film can still be opened and recorded
     const inside = guide.renderProgrammes([prog('Film', T0, T0 + 120 * MIN), prog('Bulletin', T0 + 60 * MIN, T0 + 70 * MIN)], new Date(T0), new Date(T0 + 2 * HOUR), channel('7'));
     assert.match(inside, /Bulletin/);
+    // both begun before the grid's edge: the bulletin on now, then the rest of the film; a listing with no length takes no room
+    const edge = guide.renderProgrammes([prog('Film', T0 - 120 * MIN, T0 + 100 * MIN), prog('Bulletin', T0 - 60 * MIN, T0 + 40 * MIN), prog('Nothing', T0 + 50 * MIN, T0 + 50 * MIN), prog('News', T0 + 90 * MIN, T0 + 120 * MIN)],
+        new Date(T0), new Date(T0 + 2 * HOUR), channel('7'));
+    assert.deepEqual([...edge.matchAll(/width: (\d+)px; --w[\s\S]*?epg-program-title">([^<]+)</g)].map((m) => [m[2], Number(m[1])]), [['Bulletin', 40], ['Film', 50], ['News', 30]]);
+    // both on at the edge, the second going on longer: it has the place from the edge
+    const later = guide.renderProgrammes([prog('A', T0 - 60 * MIN, T0 + 20 * MIN), prog('B', T0 - 30 * MIN, T0 + 120 * MIN)], new Date(T0), new Date(T0 + 2 * HOUR), channel('7'));
+    assert.deepEqual([...later.matchAll(/width: (\d+)px; --w/g)].map((m) => Number(m[1])), [120]);
 });
 
 test('the day buttons: Tonight until it begins, always three after Now, the days in full', () => {

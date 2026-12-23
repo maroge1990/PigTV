@@ -355,6 +355,8 @@ export const settings = {
         const upsert = db.prepare(`
           INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value
         `);
+        // D-92: the way back from an encoder an older server stored
+        if (newSettings?.hwEncoder === 'auto') db.prepare("DELETE FROM app_settings WHERE key = 'hwEncoder'").run();
         for (const [key, value] of Object.entries(newSettings || {})) {
           if (value !== undefined && !RETIRED_SETTINGS.includes(key) && !(key in FIXED_SETTINGS)) upsert.run(key, JSON.stringify(value));
         }

@@ -1118,7 +1118,8 @@ reviews.
 - **Consequence:** `server/fixedSettings.mts` holds the values; `settings.get()` lays them over what is stored and `settings.update()` never
   saves one, so a server that had one the other way changes at the upgrade. The code for the other values stays for now, reached only by
   tests (`settings._fixedForTests`): warming and the unshared connection can each be removed as a change of its own.
-  Two stored choices still count: an encoder other than Auto is used until Auto can fall back to software by itself, and a group on the
+  Two stored choices still count: an encoder other than Auto is used until Auto can fall back to software by itself
+  (Status › Detected hardware names it and can go back to Auto), and a group on the
   pilot's list never to import is imported hidden (`hiddenChannels.mts`), after an upgrade and after restoring an older backup.
 
 ### D-93. How many recordings run at once is worked out, not set (22 Dec 2026, built 23 Dec; Mark)

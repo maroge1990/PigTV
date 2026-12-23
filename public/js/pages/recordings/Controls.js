@@ -277,10 +277,19 @@ class RecordingControls {
     // ---------- shown and hidden ----------
 
     initVisibility() {
-        for (const type of ['mousemove', 'focusin']) this.on(this.box, type, () => this.show());
+        // Not mousemove: the browser makes one up before a tap's click, and the tap would press what it brought up
+        this.on(this.box, 'pointermove', (e) => { if (e.pointerType !== 'touch') this.show(); });
+        this.on(this.box, 'focusin', () => this.show());
         this.on(this.box, 'focusout', () => this.fadeLater());
-        // As they were when the finger came down: the browser sends a mouse move of its own before the click
+        // As they were when the finger came down
         this.on(this.box, 'pointerdown', (e) => { this.touched = e.pointerType === 'touch'; this.tapShows = this.layer.classList.contains('hidden'); });
+        // A tap that finds the controls fading, or gone, only brings them back
+        this.box.addEventListener('click', (e) => {
+            if (!this.touched || !this.tapShows || !this.layer.contains(e.target)) return;
+            e.stopPropagation();
+            e.preventDefault();
+            this.show();
+        }, { capture: true, signal: this.off.signal });
         this.on(this.box, 'click', (e) => {
             const onPicture = e.target === this.video || e.target === this.layer || e.target.classList.contains('pl-mid');
             if (this.listOpen()) { if (!this.list.contains(e.target)) this.closeList(); return; }
