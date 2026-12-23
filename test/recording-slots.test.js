@@ -465,3 +465,23 @@ test('a linked backup whose account has expired is no way out of a clash', async
     const list = await listed();
     assert.deepEqual(all.map(s => list.get(s.id).conflictsWith?.length), [1, 1]);
 });
+
+test('#288: a recording whose providers all dropped tries them in turn, whatever a booking needs later', async () => {
+    const st = await db.settings.get(), real = Date.now, t0 = real();
+    const R = scheduled.getById(book(11, { startIn: -1000, status: 'recording' }).id);
+    book(1, { startIn: 50 * 60000 }); // made later, on Main alone: Main costs it something, Second nothing
+    engine._continuations.set(R.id, { schedule: R });
+    let clock = t0;
+    Date.now = () => clock;
+    try {
+        const w = await route.routeFor(R), by = p => w.candidates.find(c => c.providerId === p.id), key = w.primaryKey, tried = [];
+        routing.noteFailure(by(A), key); clock += 1000; routing.noteFailure(by(B), key);
+        for (let i = 0; i < 4; i++) {
+            clock += 15000;
+            const at = route.nextWay(await route.routeFor(R), st, null, R, { ownFirst: false }), c = at.route.candidates[at.index];
+            tried.push(c?.providerName);
+            if (c) routing.noteFailure(c, key);
+        }
+        assert.deepEqual(tried, ['Main', 'Second', 'Main', 'Second']);
+    } finally { Date.now = real; engine._continuations.delete(R.id); }
+});
