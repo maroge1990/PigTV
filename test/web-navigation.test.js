@@ -468,3 +468,19 @@ test('F8: the visible copy says favourites and programme', () => {
     for (const us of ["'Add to Favorites'", "'Remove from Favorites'", 'Favorite Channels', 'Loading favorites', '>Favorites</option>', "'Program Details'", 'Click a program '])
         assert.ok(!shown.includes(us), `still shows ${us}`);
 });
+
+test('channels that cannot be loaded: back on the page before, and it is told; not when the player was left meanwhile', async () => {
+    const went = [];
+    const c = load(['app.js'], { history: { pushState() {}, replaceState() {}, back: () => went.push('back') } });
+    const app = vm.runInContext('Object.create(App.prototype)', c);
+    Object.assign(app, { currentPage: 'sports', currentUser: {}, pages: { live: {}, sports: {}, settings: {} }, channelList: { channels: [] } });
+    await assert.rejects(app.openPlayer(async () => { throw new Error('offline'); }), /offline/);
+    assert.deepEqual(went, ['back']);
+    app.navigateTo('sports', 'none');
+    const loading = deferred(), asked = app.openPlayer(() => loading.promise);
+    app.navigateTo('settings');
+    loading.reject(new Error('offline'));
+    assert.equal(await asked, false);
+    assert.equal(app.currentPage, 'settings');
+    assert.deepEqual(went, ['back']);
+});

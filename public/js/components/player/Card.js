@@ -155,6 +155,7 @@ Object.assign(VideoPlayer.prototype, {
         this.video.currentTime = Math.min(range.to, Math.max(range.from, this.video.currentTime + seconds));
         this.updateLiveButton();
         this.drawCard();
+        this.showControls?.();
     },
 
     // ---------- the lists above the card ----------
@@ -220,7 +221,9 @@ Object.assign(VideoPlayer.prototype, {
 
     /** Close: the stream ends, and the page before is back. */
     close() {
+        const floated = this.floating();
         this.userStop();
+        if (floated) this.togglePictureInPicture(); // its window would stay, empty
         window.app?.leavePlayer?.();
     },
 

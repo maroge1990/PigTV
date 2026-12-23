@@ -289,7 +289,7 @@ class RecordingControls {
             this.show();
             if (onPicture && !this.busy()) this.toggle();
         });
-        this.on(this.box, 'dblclick', (e) => { if (!e.target.closest('button, .pl-card')) this.fullScreen(); });
+        this.on(this.box, 'dblclick', (e) => { if (!e.target.closest('button, input, .pl-pill, .pl-card')) this.fullScreen(); });
         for (const type of ['play', 'pause']) this.on(this.video, type, () => this.show());
     }
 

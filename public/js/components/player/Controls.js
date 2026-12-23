@@ -187,7 +187,8 @@ Object.assign(VideoPlayer.prototype, {
         this.initCard();
         this.initFloating();
 
-        this.container.addEventListener('dblclick', () => this.toggleFullscreen());
+        // on the picture only: two quick presses on a button are two presses
+        this.container.addEventListener('dblclick', (e) => { if (!e.target.closest('button, input, .pl-pill, .pl-card, .player-prompt')) this.toggleFullscreen(); });
 
         // Overlay Auto-hide Logic
         let overlayTimeout;
@@ -442,13 +443,13 @@ Object.assign(VideoPlayer.prototype, {
                 break;
             case 'PageUp':
             case 'ChannelUp':
-                if (this._list) break; // it scrolls the list
+                if (this._list || this._prompt) break; // it scrolls the list, or a question waits
                 e.preventDefault();
                 this.channelUp();
                 break;
             case 'PageDown':
             case 'ChannelDown':
-                if (this._list) break;
+                if (this._list || this._prompt) break;
                 e.preventDefault();
                 this.channelDown();
                 break;

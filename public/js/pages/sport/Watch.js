@@ -50,10 +50,10 @@ Object.assign(SportsPage.prototype, {
         if (!chosen) { UI.toast('That channel isn’t showing the game now.'); return; }
         try {
             const cl = this.app.channelList;
-            await cl.loadSources(); await cl.loadChannels();
+            // the player opens at once; closed, or opened for something else, while the channels load: nothing starts
+            if (!await this.app.openPlayer(async () => { await cl.loadSources(); await cl.loadChannels(); })) return;
             const match = cl.channels.find(c => key(c) === key(chosen));
-            if (!match) { UI.toast('That channel isn’t in your channel list. Refresh the library and try again.'); return; }
-            this.app.navigateTo('live');
+            if (!match) { this.app.leavePlayer(); UI.toast('That channel isn’t in your channel list. Refresh the library and try again.'); return; }
             // #334 (D-67): played from Sport, the player's list is the live games, until a channel is
             // chosen elsewhere; scores as this page shows them (hidden unless the account's choice was read as shown)
             if (cl.startGames) cl.startGames({ gameId: g.id, front: this.front, prefs: { known: this.prefs.known && this.mayShow, spoilerFree: this.prefs.spoilerFree }, received: this.received });
