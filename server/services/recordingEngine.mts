@@ -52,7 +52,7 @@ import * as removal from './recordingRemoval.mts';
 import { cancelOffBooking } from './recordingRemoval.mts';
 // How a schedule is made, listed, changed and settled against its clashes.
 import * as schedules from './recordingSchedules.mts';
-import { setScheduleStatus, stillPending, stopTimeOf, clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, holds, holderOf } from './recordingSchedules.mts';
+import { setScheduleStatus, stillPending, stopTimeOf, clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, waitsToSpare, holds, holderOf } from './recordingSchedules.mts';
 import * as notify from './notify.mts';
 import * as recordingThumbs from './recordingThumbs.mts';
 import * as recordingRules from './recordingRules.mts';
@@ -1049,7 +1049,7 @@ async function tick(): Promise<void> {
                 }
                 if (!verdict.allowed) {
                     // D-93: no `clash_winner`, which would hold it for good: it starts once a provider that costs nobody is free.
-                    if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); continue; }
+                    if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); waitsToSpare(current.id, choice.beatenBy); continue; }
                     // the reason it waits now; one that would join was not weighed against a clash: what it lost to stays
                     waitForSlot(current, verdict.reason, outlasts && verdict.reason !== CHANNEL_GONE ? null : current.clash_winner);
                     continue;

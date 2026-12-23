@@ -99,6 +99,11 @@ test('#12: the clash is written on the winner and on the one that will not recor
     assert.equal(labels(1), 'Cancel recording');
     assert.equal(labels(2), 'Cancel recording, Record this one instead');
     assert.equal(labels(3), 'Stop recording');
+    // what the press may cost is said beside it; one recording now is never stopped by it
+    const said = (id) => { page.openBooking(String(id)); const last = popups[popups.length - 1]; last.close(); return JSON.stringify(last.spec); };
+    assert.match(said(2), /If you record this one instead, you may lose Derby \(Fox\)\./);
+    assert.match(said(4), /you may lose another recording\./);
+    assert.doesNotMatch(said(1), /you may lose/);
 });
 
 test('waiting: the reason is written out in the row', () => {

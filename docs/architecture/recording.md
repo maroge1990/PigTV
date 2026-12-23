@@ -36,7 +36,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   a choice made while another start is under way makes that start re-check (`choiceEpoch`, `startStillWanted()`).
   **Where it starts (D-93):** `placeFor()` takes, of a shared connection open for its channel and the free providers, the first that costs no
   other booking (`costsOf()`; one waiting for a winner it lost to counts only in choosing between providers, never to wait or ask), then the first that costs only later ones; at each of the two a copy with wrong sound (#549) comes last (D-98); else it asks a viewer where that costs no earlier one; else it waits with
-  `clashReason()` and no `clash_winner`, so it starts once such a provider is free. A recording going on after a break picks the same way but
+  `clashReason()` and no `clash_winner`, so it starts once such a provider is free; the list gives it `beatenBy` (`sparing`, from the engine's last look), so it can be chosen instead. A recording going on after a break picks the same way but
   never waits for a booking. A running recording's connection is joined unweighed only when it lasts as long; two pools for one channel are two connections. One whose providers are all held by recordings waits ("Waiting: another recording is using the provider's
   connection"), no viewer is asked, and the list gives it `beatenBy` (`shutOut()`).
 - **Start and stop are never stored** (0444, #49): every reader works them out from `program_start`/`program_end` and
