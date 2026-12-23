@@ -87,7 +87,7 @@ for (const [label, sound, least, except = () => false] of [
     ['one packet in 15 missing (2.7 s in all)', lossy(15), 35],
     ['8 s of it missing in the middle', (n, t) => (t > 12 && t < 20 ? null : strange(n)), 30],
     ['one packet in 40 sent twice (1 s too much)', null, 34],
-    ['a clock that is right for 12 s first', (n, t) => (t < 12 ? t : strange(n)), 34, at => at > 11 && at < 17],
+    ['a clock that is right for 12 s first', (n, t) => (t < 12 ? t : strange(n)), 33, at => at > 11 && at < 17.5],
     ['a clock that comes right after 10 s', (n, t) => (t < 10 ? strange(n) : t), 38],
     ['a clock that starts 70 s ahead and closes in', n => 63 + n * 0.0355, 39]
 ]) {
@@ -342,4 +342,105 @@ test('a wrong sign alone changes nothing: stamps that stand still or run slowly 
     await same(handmade(60, n => 5000 + n * 0.096), 'a minute and more away at the right speed');
     await same(handmade(60, n => 10 + n * 0.063), 'too slow, within a minute');
     await same(handmade(60, good, null, { pictureAt: ms => 16 + ms / 1000 }), 'the picture 6 s early');
+});
+
+/** One packet of a PMT: program 1, the picture on 256 (H.264) and what `more` lists ([kind, id]). */
+const pmt = (more = [], { program = 1, current = 1 } = {}) => {
+    const p = Buffer.alloc(188, 0xff), streams = [[0x1b, 256], ...more];
+    p.set([0x47, 0x40, program, 0x10, 0, 2, 0xb0, 13 + 5 * streams.length, 0, program, 0xc0 | current, 0, 0, 0xe1, 0, 0xf0, 0, ...streams.flatMap(([kind, id]) => [kind, 0xe0 | (id >> 8), id & 255, 0xf0, 0])]);
+    return p;
+};
+
+test('the wait for a far sound\'s first steps ends after 2 s, after 2 MB, at lost sync and when it can never tell; no byte is lost', async () => {
+    const far = handmade(0.09, strange), quiet = handmade(60, () => null);
+    const run = async (feed, tick, size = 1316) => {
+        const clock = new SoundClock();
+        let at = 0, longest = 0;
+        clock.now = () => at;
+        clock.resume();
+        for (let i = 0; i < feed.length; i += size, at += tick) {
+            clock.write(feed.subarray(i, i + size));
+            await new Promise(setImmediate);
+            longest = Math.max(longest, clock.carry.length);
+        }
+        return { longest, held: clock.carry.length };
+    };
+    const slow = await run(Buffer.concat([far, quiet]), 100); // 1,316 bytes every 100 ms
+    assert.ok(slow.longest > 1316 * 15 && slow.longest < 1316 * 23, `held ${slow.longest}`);
+    assert.ok(slow.held < 188);
+    const filler = Buffer.alloc(188 * 20000);
+    for (let i = 0; i < filler.length; i += 188) filler.set([0x47, 0x1f, 0xff, 0x10], i);
+    const big = await run(Buffer.concat([far, filler]), 0, 65000);
+    assert.ok(big.longest > 2 * 1024 * 1024 - 65000 && big.longest < 2 * 1024 * 1024 + 66000, `held ${big.longest}`);
+    assert.ok(big.held < 188);
+    assert.ok((await run(Buffer.concat([far, Buffer.alloc(188 * 40, 1), quiet]), 0)).longest < 1316 * 6, 'lost sync');
+    const dependent = handmade(20, strange);
+    for (let i = dependent.indexOf(Buffer.from([0x0b, 0x77, 0])); i >= 0; i = dependent.indexOf(Buffer.from([0x0b, 0x77, 0]), i + 3)) dependent[i + 2] = 0x40;
+    assert.ok((await run(dependent, 0)).longest < 188 * 200, 'dependent frames only');
+    for (const feed of [Buffer.concat([far, quiet]), Buffer.concat([far, filler]), dependent]) assert.equal((await clocked(feed)).length, feed.length);
+});
+
+test('a header whose rest is lost waits no longer than 2 MB, and never takes bytes of the next packet', async () => {
+    const feed = split(handmade(20, strange), 12), lost = [];
+    let n = 0;
+    for (let i = 0; i < feed.length; i += 188) { // the second half of one header is missing
+        const p = feed.subarray(i, i + 188);
+        if ((p.readUInt16BE(1) & 0x1fff) === 257 && n++ === 101) continue;
+        lost.push(p);
+    }
+    const before = Buffer.concat(lost), after = await clocked(before);
+    let seen = 0;
+    for (let i = 0; i < before.length; i += 188) if ((before.readUInt16BE(i + 1) & 0x1fff) === 257 && ++seen === 101) assert.ok(after.subarray(i, i + 188).equals(before.subarray(i, i + 188)), 'the cut header stays as it was');
+    for (let i = 0; i < before.length; i += 188) if (before.readUInt16BE(i + 1) === 0x4101) assert.equal(after.readUIntBE(i + 5 + after[i + 4], 3), 1, 'every packet of sound still starts as one');
+    const filler = Buffer.alloc(188 * 20000);
+    for (let i = 0; i < filler.length; i += 188) filler.set([0x47, 0x1f, 0xff, 0x10], i);
+    const cut = Buffer.concat([before.subarray(0, before.lastIndexOf(Buffer.from([0x47, 0x41, 0x01])) + 188), filler]), clock = new SoundClock();
+    clock.now = () => 0;
+    clock.resume();
+    let longest = 0;
+    for (let i = 0; i < cut.length; i += 65000) { clock.write(cut.subarray(i, i + 65000)); await new Promise(setImmediate); longest = Math.max(longest, clock.carry.length); }
+    assert.ok(longest > 1.9 * 1024 * 1024 && longest < 2.2 * 1024 * 1024, `held ${longest}`);
+    assert.ok(clock.carry.length < 188);
+});
+
+test('each wait has its own 2 s', async () => {
+    const feed = split(handmade(20, strange), 12), clock = new SoundClock(), out = [];
+    let at = 0;
+    clock.now = () => at;
+    clock.on('data', d => out.push(d));
+    for (let i = 0; i < feed.length; i += 188) { clock.write(feed.subarray(i, i + 188)); await new Promise(setImmediate); at += 20; }
+    clock.end();
+    await new Promise(r => clock.on('end', r));
+    const { sound } = timesOf(joined(Buffer.concat(out)));
+    for (const [n, t] of sound.entries()) assert.ok(Math.abs(t - good(n)) < 0.1, `packet ${n} at ${t}`);
+});
+
+test('a good feed far from its picture\'s clock stays as it is with packets lost, uneven stamps or a stamp sent several times', async () => {
+    const at = n => 5000 + n * 0.096;
+    await same(handmade(120, n => ((n * 7919) % 20 === 0 ? null : at(n))), 'one packet in 20 lost');
+    await same(handmade(120, n => ((n * 7919) % 5 === 0 ? null : at(n))), 'one packet in 5 lost');
+    await same(handmade(120, n => at(n) + ((n * 7919) % 61 - 30) / 1000), 'uneven by 30 ms');
+    await same(handmade(120, n => at(n) + ((n * 7919) % 101 - 50) / 1000), 'uneven by 50 ms');
+    await same(handmade(120, n => at(n - n % 4)), 'one stamp for four packets');
+    await same(handmade(120, n => at(n) + (n * 0.096 > 60 ? 300 : 0), null, { pictureAt: ms => 5005 + ms / 1000 + (ms > 65000 ? 300 : 0) }), 'both jump, the sound 5 s later');
+});
+
+test('how far the sound is from the picture is not learnt from one packet at a jump', async () => {
+    // right for 20 s; the picture jumps 45 s, a few good packets follow, then the wrong clock
+    const { sound } = timesOf(await clocked(handmade(60, n => (n < 213 ? good(n) : strange(n)), null, { pictureAt: ms => 10 + ms / 1000 + (ms >= 20000 ? 45 : 0) })));
+    for (const [n, t] of sound.entries()) if (n >= 230) assert.ok(Math.abs(t - good(n) - 45) < 0.2, `packet ${n} at ${t}`);
+    const started = timesOf(await clocked(handmade(60, n => (n < 9 ? good(n) : strange(n)), null, { pictureAt: ms => 55 + ms / 1000 }))).sound;
+    for (const [n, t] of started.entries()) if (n >= 20) assert.ok(Math.abs(t - good(n) - 45) < 0.2, `from the start: packet ${n} at ${t}`);
+});
+
+test('the tables: sound they did not reach has the only picture, a table not in force yet says nothing, a late first table changes nothing', async () => {
+    const right = (out, what) => { const { sound } = timesOf(out); assert.ok(sound.length > 200); for (const [n, t] of sound.entries()) assert.ok(Math.abs(t - good(n)) < 0.1, `${what}: packet ${n} at ${t}`); };
+    right(await clocked(handmade(30, strange, () => pmt())), 'sound not in the table');
+    right(await clocked(handmade(30, strange, () => Buffer.concat([pmt([[6, 257]]), pmt([[6, 257]], { program: 9, current: 0 })]))), 'a table to come');
+    let tables = 0;
+    right(await clocked(handmade(30, strange, () => (tables++ < 20 ? Buffer.alloc(0) : pmt([[6, 257]])))), 'the first table after 8 s');
+    // the picture stands still from before the first table on: what was seen of it still counts
+    let late = 0;
+    const { sound } = timesOf(await clocked(handmade(30, n => (n < 10 ? null : strange(n)), () => (late++ ? pmt([[6, 257]]) : Buffer.alloc(0)), { shows: ms => ms === 0 })));
+    for (const [n, t] of sound.entries()) assert.ok(Math.abs(t - good(n)) < 0.1, `the only picture before the table: packet ${n} at ${t}`);
 });

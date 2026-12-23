@@ -22,12 +22,15 @@ import type { TransformCallback } from 'node:stream';
 const TS_PACKET = 188, SYNC = 0x47, HZ = 90000, WRAP = 2 ** 33;
 /** Clocks this far apart are two clocks: a feed's sound and picture sit within a few seconds of each other. */
 const APART = 60 * HZ;
-/** Its stamps are its own clock's when WRONG of the last STAMPS steps between them are over a tenth off the length of the frames between them. */
+/**
+ * Its stamps are its own clock's when WRONG of the last STAMPS steps between them, and all of them together, are over a tenth shorter than the
+ * frames between them. Lost packets only make steps look longer.
+ */
 const STAMPS = 8, WRONG = 6;
 /** The slip that is corrected, measured as the middle of the last WINDOW packets, and the one that is a jump. */
 const SLIP = 0.15 * HZ, WINDOW = 31, JUMP = 1.5 * HZ;
-/** How much of the feed may wait for the rest of a packet's header, or for a new sound's first STAMPS steps. */
-const WAIT_BYTES = 2 * 1024 * 1024;
+/** How much of the feed, and how long, may wait for the rest of a packet's header, or for a new sound's first STAMPS steps. */
+const WAIT_BYTES = 2 * 1024 * 1024, WAIT_MS = 2000;
 const AC3_KBPS = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640];
 const RATES = [48000, 44100, 32000];
 
@@ -59,6 +62,8 @@ export function frameAt(b: Buffer, i: number): { size: number; ticks: number } |
     return { size: words * 2, ticks: 1536 * HZ / rate };
 }
 
+const middleOf = (list: number[]): number => [...list].sort((x, y) => x - y)[list.length >> 1]!;
+
 /** Counts how long the frames that start in a run of bytes sound; a frame may go on in the next packet. */
 class Frames {
     declare rest: Buffer;
@@ -84,15 +89,15 @@ interface Picture { time: number | null; moves: number }
 class Sound {
     declare found: () => void;
     declare frames: Frames;
-    /** Its latest stamp, the length of the frames since, and which of the last steps between stamps were wrong. */
-    declare stamp: number | null; declare length: number; declare wrong: boolean[];
-    /** The picture's `moves` when it was last held against it, and how far from the picture it was while its clock was right. */
-    declare judged: number; declare agreed: number | null;
+    /** Its latest stamp, the length of the frames since, and the last steps between stamps, each with the length of its frames. */
+    declare stamp: number | null; declare length: number; declare steps: { by: number; length: number }[];
+    /** The picture's `moves` when it was last held against it, how far from the picture it last was, and is while its clock is right. */
+    declare judged: number; declare near: number[]; declare agreed: number | null;
     /** Timed by the picture: when the next packet plays, when the last one did, and how far from the picture the latest were and should be. */
     declare timing: boolean; declare next: number; declare written: number; declare slips: number[]; declare usual: number | null;
     constructor(found: () => void) {
-        this.found = found; this.frames = new Frames(); this.stamp = null; this.length = 0; this.wrong = [];
-        this.judged = -1; this.agreed = null; this.timing = false; this.next = 0; this.written = 0; this.slips = []; this.usual = null;
+        this.found = found; this.frames = new Frames(); this.stamp = null; this.length = 0; this.steps = [];
+        this.judged = -1; this.near = []; this.agreed = null; this.timing = false; this.next = 0; this.written = 0; this.slips = []; this.usual = null;
     }
 
     add(bytes: Buffer): void {
@@ -103,10 +108,8 @@ class Sound {
     /** `head` is the header of a packet with a time: is its clock its own, and if so, when does it really play? */
     start(head: Buffer, picture: Picture | undefined): void {
         const stamp = readTime(head, 9);
-        if (this.stamp !== null && this.length > 0) {
-            this.wrong.push(Math.abs(apart(stamp, this.stamp) - this.length) > this.length / 10);
-            if (this.wrong.length > STAMPS) this.wrong.shift();
-        }
+        const by = this.stamp === null ? 0 : apart(stamp, this.stamp);
+        if (by !== 0 && this.length > 0) this.steps = [...this.steps, { by, length: this.length }].slice(-STAMPS);
         this.stamp = stamp; this.length = 0;
         if (picture && picture.time !== null && picture.moves !== this.judged) { // a picture that stands still says nothing
             this.judged = picture.moves;
@@ -121,13 +124,16 @@ class Sound {
 
     /** The picture is at `picture`, and beside it this sound says it plays `said` from it. */
     judge(said: number, picture: number): void {
-        const wrong = this.wrong.filter(Boolean).length;
-        if (Math.abs(said) > APART && wrong >= WRONG) {
+        const slow = this.steps.filter(s => s.by < s.length * 0.9).length, sum = (of: 'by' | 'length'): number => this.steps.reduce((n, s) => n + s[of], 0);
+        if (Math.abs(said) > APART && slow >= WRONG && sum('by') < sum('length') * 0.9) {
             this.timing = true;
             this.usual = this.agreed; // it stays as far from the picture as it was
             this.next = this.written = picture + (this.usual ?? 0);
             this.found();
-        } else if (Math.abs(said) < APART && wrong === 0 && this.wrong.length === STAMPS) this.agreed = said;
+            return;
+        }
+        this.near = Math.abs(said) < APART && slow < WRONG ? [...this.near, said].slice(-WINDOW) : [];
+        if (this.near.length === WINDOW) this.agreed = middleOf(this.near); // not from one packet at a jump
     }
 
     /** Keeps it as far from the picture as this feed sends it. */
@@ -136,7 +142,7 @@ class Sound {
         if (Math.abs(slip - usual) > JUMP) { this.next = picture + usual; this.slips = []; return; }
         this.slips.push(slip);
         if (this.slips.length < WINDOW) return;
-        const middle = [...this.slips].sort((x, y) => x - y)[WINDOW >> 1]!;
+        const middle = middleOf(this.slips);
         this.slips.shift();
         this.usual ??= middle;
         if (Math.abs(this.usual - middle) <= SLIP) return;
@@ -153,11 +159,14 @@ export class SoundClock extends Transform {
     declare streams: Map<number, { program: number; kind: number }>;
     /** Each program's picture; 0 until a table says. */
     declare pictures: Map<number, Picture>;
+    /** When the packet that waits for what comes after it began to. */
+    declare waitingSince: number | null; declare now: () => number;
 
     /** `onFound` is called once, when sound is first timed by the picture. */
     constructor(onFound?: () => void) {
         super({ highWaterMark: 16 * 1024 }); // what ffmpeg has not read waits in the feed, which counts and bounds it
         this.carry = Buffer.alloc(0); this.synced = false; this.broken = false; this.sounds = new Map(); this.streams = new Map(); this.pictures = new Map();
+        this.waitingSince = null; this.now = () => performance.now();
         let told = false;
         this.found = () => { if (!told) { told = true; onFound?.(); } };
     }
@@ -190,8 +199,7 @@ export class SoundClock extends Transform {
                 this.synced = b[i] === SYNC && b[i + TS_PACKET] === SYNC;
             } else this.synced = b[i] === SYNC;
             if (!this.synced) i++;
-            else if (this.packet(b, i)) i += TS_PACKET;
-            else break;
+            else if (this.packet(b, i)) { this.waitingSince = null; i += TS_PACKET; } else break;
         }
         return i;
     }
@@ -214,16 +222,17 @@ export class SoundClock extends Transform {
         // a packet of sound: its header, and the first two bytes after it, are nearly always whole in this packet
         const whole = end - at >= 9 && at + 9 + b[at + 8]! + 2 <= end;
         const where = whole ? null : this.gather(b, i, pid);
-        if (!whole && !where) return b.length - i > WAIT_BYTES;
+        if (!whole && !where && this.mayWait(b.length - i)) return false;
+        if (!whole && !where?.length) { sound?.add(b.subarray(at, end)); return true; } // its rest was lost
         const head = where ? Buffer.from(where.map(q => b[q]!)) : b.subarray(at, end), length = 9 + head[8]!;
-        const picture = this.pictures.get(this.streams.get(pid)?.program ?? 0), timed = hasTimes(head);
+        const picture = this.pictureOf(pid), timed = hasTimes(head);
         if (!sound) {
             if (head[length] !== 0x0b || head[length + 1] !== 0x77) return true;
             sound = new Sound(this.found);
             if (timed && picture && picture.time !== null && Math.abs(apart(readTime(head, 9), picture.time)) > APART) { // told apart from its first packet
                 const steps = this.lookAhead(b, i, pid);
-                if (!steps && b.length - i <= WAIT_BYTES) return false;
-                sound.wrong = steps ?? [];
+                if (!steps && this.mayWait(b.length - i)) return false;
+                sound.steps = steps ?? [];
             }
             this.sounds.set(pid, sound);
         }
@@ -235,26 +244,48 @@ export class SoundClock extends Transform {
         return true;
     }
 
-    /** Which of the next STAMPS steps between this stream's stamps are wrong; null when `b` does not hold them all. */
-    lookAhead(b: Buffer, i: number, pid: number): boolean[] | null {
+    mayWait(bytes: number): boolean {
+        this.waitingSince ??= this.now();
+        return bytes <= WAIT_BYTES && this.now() - this.waitingSince < WAIT_MS;
+    }
+
+    /** The picture a stream is held against. One the tables did not reach has the feed's only picture, or none. */
+    pictureOf(pid: number): Picture | undefined {
+        const stream = this.streams.get(pid);
+        if (stream) return this.pictures.get(stream.program);
+        return this.pictures.size === 1 ? [...this.pictures.values()][0] : undefined;
+    }
+
+    /** The next STAMPS steps between this stream's stamps; none when they cannot be told, null when `b` does not hold them all yet. */
+    lookAhead(b: Buffer, i: number, pid: number): Sound['steps'] | null {
         const sound = new Sound(() => {});
-        for (let k = i; k + TS_PACKET <= b.length && b[k] === SYNC; k += TS_PACKET) {
+        let starts = 0;
+        for (let k = i; k + TS_PACKET <= b.length; k += TS_PACKET) {
+            if (b[k] !== SYNC || starts > 4 * STAMPS) return [];
             if ((((b[k + 1]! & 0x1f) << 8) | b[k + 2]!) !== pid) continue;
-            const where = b[k + 1]! & 0x40 ? this.gather(b, k, pid) : [], head = where && Buffer.from(where.map(q => b[q]!));
-            if (!head) return null;
-            if (head.length && hasTimes(head)) sound.start(head, undefined);
-            if (sound.wrong.length === STAMPS) return sound.wrong;
+            if (b[k + 1]! & 0x40) {
+                const where = this.gather(b, k, pid);
+                if (!where) return null;
+                starts++;
+                const head = Buffer.from(where.map(q => b[q]!));
+                if (head.length && hasTimes(head)) sound.start(head, undefined);
+                if (sound.steps.length === STAMPS) return sound.steps;
+            }
             sound.add(b.subarray(Math.min(payloadAt(b, k), k + TS_PACKET), k + TS_PACKET));
         }
         return null;
     }
 
-    /** Where in `b` each byte is of a header that goes on in the stream's next packets, with two bytes after it; null when it is not all there. */
+    /**
+     * Where in `b` each byte is of a header that goes on in the stream's next packets, with two bytes after it; none when some of it
+     * was lost, null when it is not all there yet. */
     gather(b: Buffer, i: number, pid: number): number[] | null {
         const where: number[] = [];
         let need = 9;
-        for (let k = i; k + TS_PACKET <= b.length && b[k] === SYNC; k += TS_PACKET) {
+        for (let k = i; k + TS_PACKET <= b.length; k += TS_PACKET) {
+            if (b[k] !== SYNC) return [];
             if ((((b[k + 1]! & 0x1f) << 8) | b[k + 2]!) !== pid) continue;
+            if (k > i && b[k + 1]! & 0x40) return [];
             for (let q = payloadAt(b, k); q < k + TS_PACKET; q++) {
                 where.push(q);
                 if (where.length === 9) need = 9 + b[q]! + 2;
@@ -264,7 +295,7 @@ export class SoundClock extends Transform {
         return null;
     }
 
-    /** A program's table (PMT) at `t`: which packet ids are its own. What does not fit in its first packet stays unknown, and passes. */
+    /** A program's table (PMT) at `t`: which packet ids are its own. What does not fit in its first packet stays unknown. */
     readProgram(b: Buffer, t: number, end: number): void {
         if (t + 12 > end || (b[t + 1]! & 0xc0) !== 0x80 || !(b[t + 5]! & 1)) return;
         const program = (b[t + 3]! << 8) | b[t + 4]!, last = Math.min(end, t + 3 + (((b[t + 1]! & 0x0f) << 8) | b[t + 2]!) - 4);
