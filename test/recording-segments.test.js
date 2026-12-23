@@ -1859,6 +1859,14 @@ test('#558: a missing end is counted once, also when its end could not be saved,
     assert.ok(Math.abs(said[1] - 60) <= 1 && Math.abs(said[2] - 60) <= 1, said[0]);
 });
 
+test('#558: an end that was missing and could not be saved is still said after a restart', async () => {
+    const { rec, workDir } = leftByACrash({ windowMs: 20000 }), t = Date.now();
+    require(path.join(sandbox, 'server/services/recordingPieces.mts')).markEnded(workDir, null, { stopsAt: t, lostAt: t - 40000, newGap: true });
+    engine._reconcileOnStartup();
+    await until(() => recordings.getById(rec.id).status === 'completed', 'finished');
+    assert.equal(recordings.getById(rec.id).error, 'Gaps: 1, 40 s in all (the last: its last 40 s are missing, the provider dropped out).');
+});
+
 // 0490: on 7 Nov the weekly appdata backup stopped the container (SIGTERM) 6 minutes into a 3-hour F1
 // recording. The shutdown finished it as complete, so the restart 7 minutes later had nothing to resume.
 test('0490: a container stop before the end leaves the recording to resume at the next start, not finished', async () => {

@@ -43,7 +43,8 @@ import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, refusedRet
     announceProviderFor, finiteAnswers, noteStream } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
-    captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
+    captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
+import { moveToCopies } from './recordingMove.mts'; // #558
 import * as startup from './recordingStartup.mts';
 import { reconcileOnStartup, reconcileJobsOnStartup } from './recordingStartup.mts';
 // How a recording or its schedule is cancelled or deleted.
@@ -606,14 +607,13 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
                 `(${entry.fastRead.mediaSec} s of media in ${entry.fastRead.wallSec} s${entry.fastRead.finiteAnswer ? '; the provider answered with a length' : ''})`);
         }
     }
-    const providerReason = entry.stalled || providerFailureIn(entry.stderrTail) || entry.feedLost?.providerReason === true || !!entry.fastRead;
+    const providerReason = !localFault(entry) && !entry.moveTo && (entry.stalled || providerFailureIn(entry.stderrTail) || entry.feedLost?.providerReason === true || !!entry.fastRead);
     // #260 (0499): why this capture ended, always logged (the São Paulo GP's said nothing).
     const why = captureEndWhy(entry, exitCode);
     if (unrequested) {
-        // #260 (0499): any early end continues the same recording (a new epoch, the gap noted), not only a provider's
-        // failure with a backup configured: one provider is tried again. It starts again at once after a provider's failure
-        // on a multi-provider route (as before) or a capture that had run a minute; one that ended sooner waits for the
-        // next tick, so a capture that keeps ending cannot spin.
+        // #260 (0499): any early end continues the same recording (a new epoch, the gap noted). It starts again at once after
+        // a provider's failure on a multi-provider route or a capture that had run a minute; one that ended sooner waits for
+        // the next tick, so a capture that keeps ending cannot spin.
         const failover = entry.route.multi && providerReason;
         const ranLong = now - entry.spawnedAt >= failoverTuning.resumeAtOnceAfterMs;
         // #284: short captures that failed over in a row: one immediate try per provider of the route they began on, then the tick.
@@ -621,7 +621,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         const shortRun = failover && !ranLong
             ? { count: (prior?.count || 0) + 1, of: prior?.of || entry.route.candidates.length }
             : null;
-        const atOnce = ranLong || entry.beginAgain || (shortRun && shortRun.count < shortRun.of);
+        const atOnce = ranLong || entry.beginAgain || entry.moveTo || (shortRun && shortRun.count < shortRun.of);
         const candidate = entry.route.candidates[entry.index];
         // #304 (Mark, 14 Nov): only a failure on a channel with more than one provider is held against its provider here.
         // A stall on a channel's only provider stays out of its breaker (no "down" on Status, no providerDown notice),
@@ -648,9 +648,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         // that silent time is inside the part. A chain of parts that never grow then adds up to the whole silent span,
         // each gap ending where the next begins (at a part's spawn).
         // #302 (Opus L3): a part that wrote nothing is still the same outage, so its gap adds to the current one's total
-        // instead of counting another ("Gaps: 1, N s" for one outage, however many tries it took).
-        // #288 (Opus L4): the outage runs from the recording's last growth; a part that grew starts a new one (the pace
-        // goes back to normal), one that wrote nothing carries it on. continuePart backs off on a long one.
+        // instead of counting another. #288 (Opus L4): the outage runs from the last growth.
         // #332 (D-59): a part whose feed was nothing but the provider's placeholder recorded no programme. Its segments
         // (the slate) are removed, so the outage simply goes on: no gap closed, no slate in the recording. A part that
         // recorded the programme before the placeholder came keeps everything, the few seconds of slate at its end too.
@@ -667,10 +665,10 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         const lostAt = Math.min(now, slateOnly || fileOnly ? entry.spawnedAt ?? now : entry.lastGrowthAt ?? entry.spawnedAt ?? now);
         continuations.set(schedule.id, {
             schedule, lostAt, starting: false, waitingLogged: false,
-            newGap: grew,
+            newGap: grew, moveTo: entry.moveTo,
             outageSince: grew ? lostAt : (entry.segmented.outageSince ?? lostAt), lastTryAt: entry.spawnedAt ?? now,
             resume: { recordingId: entry.recordingId, workDir: entry.segmented.workDir, resumes: entry.segmented.resumes + 1, shortRun, before: entry.route.candidates,
-                why: failover ? 'the provider dropped out' : `the capture ended (${why})` }
+                why: entry.moveTo ? 'it moved to another copy' : failover ? 'the provider dropped out' : `the capture ended (${why})` }
         });
         if (!atOnce) return;
         return continuePart(schedule.id, Date.now(), { atOnce: true }).catch((err: Error) =>
@@ -691,7 +689,7 @@ function endSegmentCapture(scheduleId: number, recordingId: number, opts: Captur
         unended.delete(scheduleId);
     } catch (err) {
         unended.set(scheduleId, { recordingId, opts });
-        markEnded(segments.workDirFor(recordingId), opts.why ?? null); // for a restart before it is saved
+        markEnded(segments.workDirFor(recordingId), opts.why ?? null, opts.missing); // for a restart before it is saved
         console.error(`[Recordings] The end of recording #${recordingId} could not be saved (${(err as Error).message}); tried again next tick`);
     }
 }
@@ -750,16 +748,16 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
     // #288 (Mark, 14 Nov; Opus L4): past backoffAfterMs of an outage, at most one try per backoffEveryMs (an immediate
     // try per provider included), so a long outage is not a provider connection every 15 s for hours.
     if (cont.outageSince != null && cont.lastTryAt != null && now - cont.outageSince >= failoverTuning.backoffAfterMs &&
-        now - cont.lastTryAt < failoverTuning.backoffEveryMs) return;
+        Math.abs(now - cont.lastTryAt) < failoverTuning.backoffEveryMs) return;
     if (cont.notStarted && cont.lastTryAt! >= now) return; // failed in this very tick: the next one tries it again
     cont.starting = true;
-    let lease: Lease | null = null;
+    let lease: Lease | null = null, feed: Feed | null = null;
     try {
         const settings = await getSettings();
         const last = recordingsDb.getById(cont.resume.recordingId);
         let route: Route | null = null, index = -1; // (Backups removed meanwhile: the primary alone, tried the same way.)
         const retry = !atOnce && retryDue(cont, now) ? { ownFirst: cont.newGap !== false && !cont.refused } : null; // #558
-        try { ({ route, index } = nextWay(await routeFor(schedule, cont.resume.before), settings, last, retry)); } catch (e) { route = null; }
+        try { ({ route, index } = nextWay(await routeFor(schedule, cont.resume.before), settings, last, retry, cont.moveTo)); } catch (e) { route = null; }
         // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).
         const mustJoin = cont.notStarted && recordingConnections() >= recordingSlots(settings) ? await sharedRecordingKey(schedule, settings) : undefined;
         if (route && mustJoin !== undefined) index = mustJoin ? route.candidates.findIndex(c => ingestKeyOf(c) === mustJoin) : -1;
@@ -779,7 +777,7 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
         const rec = recordingsDb.getById(cont.resume.recordingId);
         if (!rec || rec.segment_state !== 'capturing') { finishSchedule(scheduleId); continuations.delete(scheduleId); return; }
         // Its folder before the feed: one that cannot be made (appdata full) opens no provider connection.
-        let folder: ReturnType<typeof segments.nextEpoch> | undefined, feed: Feed | null = null;
+        let folder: ReturnType<typeof segments.nextEpoch> | undefined;
         const notNow = (why: string): void => { // still queued: tried again
             leaveFeed(feed);
             cont.lastTryAt = Date.now();
@@ -822,6 +820,9 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
         if (candidate.providerId !== rec.provider_id) recordingsDb.setProvider(rec.id, candidate.providerId ?? null);
         console.log(`[Recordings] #${rec.id} continues after ${Math.round(gapMs / 1000)}s` +
             (route!.multi ? ` on ${candidate.providerName}` : ''));
+    } catch (err) { // after the feed opened, perhaps
+        if (active.get(scheduleId)?.feed !== feed) leaveFeed(feed);
+        throw err;
     } finally {
         if (lease && active.get(scheduleId)?.lease !== lease) coordinator.releaseLease(lease);
         cont.starting = false;
@@ -1066,8 +1067,7 @@ async function tick(): Promise<void> {
             }
         }
 
-        // 0177: a part whose provider died and that waits for a free one. (A capture that has stopped growing is
-        // its own watchdog's: watchForStall, #274.)
+        moveToCopies(currentStopTime); // #558. Then 0177: a part whose provider died and that waits for a free one.
         for (const scheduleId of [...continuations.keys()]) {
             await continuePart(scheduleId, now).catch((err: Error) => console.error(`[Recordings] Could not continue schedule #${scheduleId}:`, err.message));
         }

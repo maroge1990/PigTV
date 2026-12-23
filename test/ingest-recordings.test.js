@@ -577,6 +577,26 @@ test('#558: a provider still away is asked once per try, and one that answers af
     } finally { restore(); away.clear(); }
 });
 
+test('#558: an error right after the feed opened lets it go', async () => {
+    const s = due('pos_17', 'clock', LONG);
+    await until(() => sizeOf(segmentOf(s)) > 20000, 'recording');
+    const subscribe = ingest.subscribe, decided = coordinator.takeoverDecided;
+    let feed = null;
+    replaceExport(ingest, 'subscribe', async (ask) => (feed = await subscribe(ask)));
+    replaceExport(coordinator, 'takeoverDecided', async (l) => { if (feed) throw new Error('database is locked'); return decided(l); });
+    try {
+        ingest.closeAll('gone');
+        const end = Date.now() + 8000;
+        while (Date.now() < end && !feed) { await engine.tick(); await sleep(50); }
+        assert.ok(feed);
+        await sleep(100);
+        assert.ok(feed.destroyed, 'let go');
+        assert.equal(coordinator.listLeases().length, 0);
+        assert.ok(engine._continuations.has(s.id), 'it is tried again');
+    } finally { replaceExport(ingest, 'subscribe', subscribe); replaceExport(coordinator, 'takeoverDecided', decided); }
+    await until(() => active(s), 'it goes on');
+});
+
 test('#558: a feed that opens only after the end is let go, and the end is noted', async () => {
     await withCopy('/right.ts');
     const restore = whileBusy(() => true), subscribe = ingest.subscribe;

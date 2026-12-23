@@ -285,21 +285,29 @@ function withHeld(route: Route, rec: LastPart, ownFirst: boolean): Route {
     const first = ownFirst ? held.filter(wasOn) : [];
     return { ...route, candidates: [...route.candidates, ...first, ...held.filter(c => !first.includes(c))], held: [], fresh: route.candidates.length };
 }
-/** #558: streams the shared ingest refuses but ffmpeg reads: a retry goes on to a capture of its own there, and only there. */
-const readDirectly: Set<string> = new Set();
-function noteRead(c: Candidate | undefined, direct: boolean): void { if (c) readDirectly[direct ? 'add' : 'delete'](streamKey(c)); }
+/** #558: streams the shared ingest refused last, and those of them ffmpeg read all the same: a retry goes on to a capture of its own there, and only there. */
+const refusedShared: Set<string> = new Set(), readDirectly: Set<string> = new Set();
+function noteRead(c: Candidate | undefined, direct: boolean): void { if (c) readDirectly[direct && refusedShared.has(streamKey(c)) ? 'add' : 'delete'](streamKey(c)); }
 /** #558: a way added back that has just refused the shared ingest: asked once, not again by a capture of its own. */
 const refusedRetry = (route: Route | null, c: Candidate): boolean => isRetry(route, c) && !readDirectly.has(streamKey(c));
 
 /** Is this one of the ways added back? */
 const isRetry = (route: Route | null, c: Candidate): boolean => !!route && route.candidates.indexOf(c) >= (route.fresh ?? Infinity);
 
-/** Where a recording goes on after a break (index -1: nowhere now): as nextCandidate says, and with none of those free, `retry` given, a way held back. */
-function nextWay(route: Route, settings: Settings, rec: LastPart, retry: { ownFirst: boolean } | null): { route: Route; index: number } {
+/** Where a recording goes on after a break (index -1: nowhere now): as nextCandidate says, and with none of those free, `retry` given, a way held back. `to`: the copy it moves to, while that is free (recordingMove.mts). */
+function nextWay(route: Route, settings: Settings, rec: LastPart, retry: { ownFirst: boolean } | null, to: Candidate | null = null): { route: Route; index: number } {
+    const at = to ? route.candidates.findIndex(c => streamKey(c) === streamKey(to) && isFree(c, settings)) : -1;
+    if (at >= 0) return { route, index: at };
     const index = nextCandidate(route, settings, rec);
     if (index >= 0 || !retry) return { route, index };
     const all = withHeld(route, rec, retry.ownFirst);
     return { route: all, index: all.candidates.findIndex(c => isRetry(all, c) && isFree(c, settings)) };
+}
+
+/** The first copy that is free, did not just fail, has no wrong sound and passes `also`. */
+function freeCopy(route: Route, settings: Settings, also: (c: Candidate) => boolean): Candidate | undefined {
+    const now = Date.now();
+    return route.candidates.find(c => !providerRouting.lastFailedAt(c, now) && !hasWrongSound(c) && also(c) && isFree(c, settings));
 }
 
 function ingestKeyOf(candidate: Candidate): string | null {
@@ -330,6 +338,7 @@ function recordingWouldUse(route: Route | null, c: Candidate | null, settings: S
  */
 async function feedFor(settings: Settings, candidate: Candidate, route: Route | null, schedule: ScheduledRow, joinOnly: number | null = null,
     { noteTaken = () => {}, noteRefused = () => {} }: { noteTaken?: () => void; noteRefused?: () => void } = {}): Promise<Feed | null> {
+    if (candidate) refusedShared.delete(streamKey(candidate)); // what it answers now counts, not an earlier refusal
     if (!ingest.enabled(settings) || !candidate || !/^https?:/i.test(String(candidate.url || ''))) return null;
     try {
         const feed = await ingest.subscribe({ pool: coordinator.poolOf(candidate.providerId), url: candidate.url, channelKey: candidate.channelKey ?? null,
@@ -343,7 +352,7 @@ async function feedFor(settings: Settings, candidate: Candidate, route: Route | 
     } catch (err) {
         console.warn(`[Recordings] Shared ingest not used for this recording: ${stripUrls((err as Error).message, [candidate.url])}`);
         if ((err as { ingestCancelled?: boolean }).ingestCancelled === true) noteTaken();
-        if ((err as { providerReason?: boolean }).providerReason === true) noteRefused();
+        if ((err as { providerReason?: boolean }).providerReason === true) { refusedShared.add(streamKey(candidate)); noteRefused(); }
         if ((err as { finite?: boolean }).finite === true) finiteAnswers.add(candidate); // #333: the direct capture's answer is likely a file too
         return null;
     }
@@ -427,6 +436,6 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
-    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, noteRead, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
+    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, isRetry, freeCopy, streamKey, noteRead, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
     chooseProvider, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

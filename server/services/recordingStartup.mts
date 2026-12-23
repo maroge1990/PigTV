@@ -166,7 +166,7 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
     const ended = markedEnded(rec.work_dir);
     if (ended) { // it was stopped, or its time was over, and only the database did not know
         console.warn(`[Recordings] Schedule #${schedule.id} had ended when the server stopped; making the MP4 of what it recorded`);
-        endSegmentCapture(schedule.id, rec.id, ended.why ? { why: ended.why } : {});
+        endSegmentCapture(schedule.id, rec.id, { ...(ended.why ? { why: ended.why } : {}), missing: ended.missing as CaptureEnd['missing'] });
         return true;
     }
     const now = Date.now();

@@ -36,6 +36,7 @@ export interface CaptureEntry {
     stderrTail: string[]; hardStopTimer: NodeJS.Timeout | null; providerId: number | null; inputUrl: string; lease: Lease | null;
     ingestKey: string | null; feedLost: FeedLost | null; leaveForRestart?: boolean;
     /** #549: it ends to start afresh on another copy (recordingSound.mts). */ beginAgain?: boolean;
+    /** #558: it ends to go on from this copy (recordingMove.mts). */ moveTo?: Candidate;
 }
 /** Which epoch a part is, and what the next one inherits: short failed-over runs in a row (#284), the outage it began in (#288). */
 export interface EpochState { workDir: string; epoch: number; offsetSec: number; resumes: number; shortRun: ShortRun | null; outageSince: number | null }
@@ -52,6 +53,8 @@ export interface Continuation {
     notStarted?: boolean;
     /** #558: the provider that dropped out refused it again: its own stream no longer comes first. */
     refused?: boolean;
+    /** #558: the copy it moves to (recordingMove.mts). */
+    moveTo?: Candidate | undefined;
     /** `before`: the ways the part before had (#527). */
     resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null; before?: Candidate[] };
 }
@@ -296,13 +299,16 @@ function captureEndWhy(entry: CaptureEntry, exitCode: number | null | undefined)
     return parts.join('; ');
 }
 
+/** #558: did a capture end for want of room here? Never its provider's doing, whatever else ffmpeg said. */
+const localFault = (entry: CaptureEntry): boolean => (entry.stderrTail || []).some(l => /No space left on device|Disk quota exceeded|Read-only file system/i.test(l));
+
 /**
  * What a capture that ended early is held against (#304, #288, #324): 'channel' (quarantined on its provider only),
  * 'provider' (quarantined and counted toward the provider's breaker) or null. A stall on a channel's only provider and
  * a feed repeating the same clip (#324: one channel's feed, the provider is up) are the channel's alone.
  */
 function heldAgainst(entry: CaptureEntry, { failover, ranLong }: { failover: boolean; ranLong: boolean }): 'channel' | 'provider' | null {
-    if (entry.beginAgain) return null; // #549: it was ended here, whatever came of it
+    if (entry.beginAgain || entry.moveTo || localFault(entry)) return null; // #549, #558: it was ended here, whatever came of it
     // #332: the provider's placeholder is one channel's feed on a provider that is up, like a loop; so is its file (#333).
     const repeating = entry.feedLost?.reason === 'repeating' || entry.feedLost?.reason === 'placeholder' || !!entry.fastRead;
     if (failover && (repeating || (entry.route.oneProvider && entry.stalled))) return 'channel';
@@ -382,9 +388,9 @@ function endInOutage(entry: CaptureEntry, stopsAt: number, now: number): Missing
     return { stopsAt, lostAt: entry.spawnedAt, outageSince, newGap: false };
 }
 
-/** #558: may a waiting recording try a provider that dropped out now? Every tick for retryOftenMs of an outage, then once a minute. */
+/** #558: may a waiting recording try a provider that dropped out now? Every tick for retryOftenMs of an outage, then once a minute (a clock set back never makes it wait longer). */
 function retryDue(cont: Continuation, now: number): boolean {
-    return now - (cont.outageSince ?? cont.lostAt) < failoverTuning.retryOftenMs || now - (cont.lastTryAt ?? 0) >= failoverTuning.retryEveryMs;
+    return now - (cont.outageSince ?? cont.lostAt) < failoverTuning.retryOftenMs || now - (cont.lastTryAt ?? 0) >= failoverTuning.retryEveryMs || now < (cont.lastTryAt ?? 0);
 }
 
 /** How much of the recording was missed before it started (a viewer held it back). */
@@ -405,5 +411,5 @@ function movedFrom(now: ScheduledRow, schedule: ScheduledRow): boolean {
 
 export {
     failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
-    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom
+    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom
 };
