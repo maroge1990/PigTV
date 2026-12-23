@@ -5,11 +5,10 @@ const { webSource } = require('./helpers/webSource');
 
 // D-67 (#265): a game's channels are chosen by quality, not by channel (S17): the server's measurement first. The badges
 // over the picture (the quality, "HLS (video copied)") went on 23 Dec 2026 with the new player.
-test('quality in words for the Quality list, short for its button', () => {
+test('quality, short for the Quality button', () => {
     const { VideoPlayer } = makeLivePlayer();
     assert.deepEqual([{ label: '4K', fps: 50 }, { label: '1080', fps: 25 }, { label: '720', fps: null }, { label: 'SD', fps: null }, { label: null, fps: null }, undefined]
-        .map(q => [VideoPlayer.qualityWords(q), VideoPlayer.qualityShort(q)]).join('|'),
-    '4K · 50 fps,4K|HD 1080 · 25 fps,HD|HD 720,HD|SD,SD|Quality unknown,?|Quality unknown,?');
+        .map(q => VideoPlayer.qualityShort(q)), ['4K', 'HD', 'HD', 'SD', '?', '?']);
 });
 
 test('nothing over the picture names the delivery or the decoded size', () => {

@@ -313,29 +313,6 @@
 .epg-grid.is-dragging { cursor: grabbing; user-select: none; }
 .epg-grid.is-dragging * { cursor: inherit; }
 
-/* One channel's programmes (a click on its logo). */
-.channel-day-list { margin: 0; padding: 0; list-style: none; }
-.channel-day-date { padding: var(--space-md) var(--space-sm) var(--space-xs); color: var(--color-text-secondary); font-weight: 600; }
-
-.channel-day-row {
-  display: flex;
-  gap: var(--space-md);
-  width: 100%;
-  min-height: 44px;
-  padding: var(--space-sm);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--color-text-primary);
-  text-align: left;
-  cursor: pointer;
-}
-
-.channel-day-row:hover { background: var(--color-hover-raised); }
-.channel-day-row.is-on { font-weight: 600; }
-.channel-day-time { flex: 0 0 76px; color: var(--color-text-muted); }
-.channel-day-row.is-on .channel-day-time { color: var(--color-accent-text); }
-
 /* A window under 480 px high (a phone on its side): smaller tiles and rows, about six channels. */
 @media (max-height: 480px) and (min-width: 768px) {
   .guide-band { padding-inline: var(--space-md); }

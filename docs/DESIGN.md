@@ -124,7 +124,10 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
   a card: a press plays it or opens its pop-up; the rest is in "⋯" (shown on hover, focus and touch; right click opens it too).
 - The picture card (`components/GameCard.js`): the two sides' colours, kept dark enough for white text, in both themes. The pop-up
   (`components/PopUp.js`): a coloured heading and rows, in the middle, at the right for a list, a sheet on a phone; the page
-  behind has a 6 px blur and a 15 % scrim.
+  behind has a 6 px blur and a 15 % scrim. Every dialog fades and grows (Reduce Motion: a fade). One rose button at the foot, red
+  words for cancel or stop, no Cancel or Done: Escape or a click outside leaves it (× shows for the keyboard only).
+- Recording a game: Quality (quality first, its channel under it), Extra time (`components/ExtraTime.js`) and Record game. Every game
+  of a team is its switch in Settings › Sport.
 - The recordings player has the live player's card (`recordings/Controls.js`): a line that is dragged, with a preview picture; Auto-skip
   (kept in this browser) and Audio & subtitles; Skip break (amber) and Go to live (red) in their own place on the line. A game shows
   both sides with "v", never a score.

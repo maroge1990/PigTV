@@ -7,7 +7,7 @@ const { webSource } = require('./helpers/webSource');
 const { nameCalls } = require('./helpers/webApi');
 
 // #321 (4): the guide's programme menu follows Apple's: Watch now when the programme is on air, Record or Cancel
-// recording as it already is or not, Record every episode, and the buffers under an Options disclosure. One rose
+// recording as it already is or not, Record every episode, and Extra time on a page of its own. One rose
 // (primary) button. #321 (5) and #62 are in web-guide-search.test.js and web-guide-recording-marks.test.js.
 const js = (f) => webSource(`js/${f}`);
 
@@ -21,7 +21,7 @@ function browser() {
             cancelScheduled: async (id) => { calls.push(['cancel', id]); return {}; },
             getScheduledWithRecent: async () => []
         },
-        settings: { get: async () => ({}) }
+        settings: { get: async () => ({ defaultPreBufferMin: 1, defaultPostBufferMin: 5 }) }
     };
     const context = vm.createContext({
         console: { ...console, log() {}, warn() {}, error() {} },
@@ -30,10 +30,10 @@ function browser() {
     });
     context.window = context;
     loadUi(context);
-    vm.runInContext(webSource('js/components/EpgGuide.js'), context);
+    for (const f of ['js/components/PopUp.js', 'js/components/ExtraTime.js', 'js/components/EpgGuide.js']) vm.runInContext(webSource(f), context);
     // The one question before a recording in progress is stopped (the real one is in web-popup.test.js).
     const asked = [];
-    context.PopUp = { askStop: async (title) => { asked.push(title); return asked.answer !== false; } };
+    context.PopUp.askStop = async (title) => { asked.push(title); return asked.answer !== false; };
     const guide = Object.create(context.EpgGuide.prototype);
     Object.assign(guide, { schedules: [] });
     const played = [];
@@ -56,7 +56,7 @@ test('a programme on air offers Watch now as the one rose button, and plays it o
     assert.ok(watch, 'Watch now');
     assert.ok(watch.classList.contains('btn-primary'));
     assert.equal(dialogEl(document).querySelectorAll('.btn-primary').length, 1, 'only one rose button');
-    assert.ok(!button(document, 'modal-record').classList.contains('btn-primary'), 'Record steps back');
+    assert.ok(button(document, 'modal-record'), 'Record is a row');
     watch.onclick({});
     assert.deepEqual(played, [['ABC', 'pos_4', '1']]);
     assert.equal(dialogEl(document), undefined, 'the menu closes');
@@ -79,7 +79,8 @@ test('an already scheduled programme says so and offers Cancel recording, not Re
     context.UI.undoable = (message, opts) => { undoables.push({ message, ...opts }); };
     await guide.showProgramDetails(p);
     assert.equal(button(document, 'modal-record'), null);
-    assert.match(dialogEl(document).querySelector('.ui-dialog-body').innerHTML, /id="programme-menu-status"[^>]*>\s*Recording scheduled/);
+    assert.match(dialogEl(document).querySelector('.popup-meta').innerHTML, /<p class="pig-amount">Set to record<\/p>$/);
+    assert.equal(dialogEl(document).querySelectorAll('.btn-primary').length, 0, 'a cancel is never rose');
     button(document, 'modal-cancel-recording').onclick({});
     await new Promise((r) => setTimeout(r, 5));
     assert.equal(guide.schedules.length, 0, 'gone at once');
@@ -91,31 +92,62 @@ test('an already scheduled programme says so and offers Cancel recording, not Re
     assert.deepEqual(calls, [['cancel', 41]]);
 });
 
-test('Record every episode adds a series rule; the buffers sit under an Options disclosure that holds them', async () => {
+/** Presses a control of the pop-up as its markup has it (the fake document parses only what has an id). */
+function press(document, attrs) {
+    const b = document.createElement('button');
+    for (const [k, v] of Object.entries(attrs)) b.setAttribute(k, v);
+    dialogEl(document).querySelector('.ui-dialog-body').appendChild(b);
+    b.click();
+}
+/** What the control `id` shows (the fake document keeps no text inside markup). */
+const shown = (document, id) => new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(dialogEl(document).querySelector('.ui-dialog-body').innerHTML)?.[1];
+const step = (document, field, delta) => press(document, { 'data-act': 'r-step', 'data-field': field, 'data-delta': String(delta) });
+
+test('Extra time opens a page of steppers from the usual; only what was changed is sent, with Record and with every episode', async () => {
     const { document, guide, calls } = browser();
-    await guide.showProgramDetails(programme());
-    const options = button(document, 'record-options');
-    assert.equal(options.tagName.toLowerCase(), 'details');
-    assert.match(dialogEl(document).querySelector('.ui-dialog-body').innerHTML, /<summary>Options<\/summary>/);
-    assert.match(dialogEl(document).querySelector('.ui-dialog-body').innerHTML.replace(/\s+/g, ' '), /<summary>Options<\/summary>.*record-pre-buffer.*record-post-buffer/);
-    button(document, 'record-pre-buffer').value = '2'; button(document, 'record-post-buffer').value = '10';
-    button(document, 'modal-record-series').onclick({});
+    await guide.showProgramDetails(programme(SOON));
     await new Promise((r) => setImmediate(r));
-    assert.equal(calls[0][0], 'addRule');
-    assert.deepEqual({ kind: calls[0][1].kind, match: calls[0][1].match, sourceId: calls[0][1].sourceId, channelId: calls[0][1].channelId,
-        pre: calls[0][1].preBufferMin, post: calls[0][1].postBufferMin }, { kind: 'series', match: 'Evening News', sourceId: 1, channelId: 'pos_4', pre: 2, post: 10 });
-    assert.strictEqual(calls[0][1].newOnly, false, 'every episode sends newOnly false, as the Apple app does');
+    assert.equal(shown(document, 'modal-extra-value'), 'Usual');
+    press(document, { 'data-act': 'r-screen', 'data-to': 'extra' });
+    assert.equal(button(document, 'modal-record'), null, 'a page of its own');
+    assert.deepEqual([shown(document, 'extra-pre'), shown(document, 'extra-post')], ['1 min', '5 min']);
+    step(document, 'pre', 1); step(document, 'pre', -1); step(document, 'post', 1); step(document, 'post', 1);
+    assert.equal(shown(document, 'extra-post'), '7 min');
+    press(document, { 'data-act': 'r-screen', 'data-to': 'main' });
+    assert.equal(shown(document, 'modal-extra-value'), '1 min early, 7 min late');
+    await button(document, 'modal-record').onclick({});
+    assert.deepEqual([calls[0][0], calls[0][1].preBufferMin, calls[0][1].postBufferMin], ['schedule', undefined, 7], 'back on the usual: the server\'s to apply');
+
+    await guide.showProgramDetails(programme());
+    await new Promise((r) => setImmediate(r));
+    step(document, 'pre', 1);
+    await button(document, 'modal-record-series').onclick({});
+    assert.equal(calls[1][0], 'addRule');
+    const { kind, match, sourceId, channelId, preBufferMin, newOnly } = calls[1][1];
+    assert.deepEqual({ kind, match, sourceId, channelId, preBufferMin, newOnly }, { kind: 'series', match: 'Evening News', sourceId: 1, channelId: 'pos_4', preBufferMin: 2, newOnly: false });
+    assert.ok(!('postBufferMin' in calls[1][1]));
+});
+
+test('the usual not known (Settings unread): the steppers wait, and Record sends no padding', async () => {
+    const { document, guide, calls, context } = browser();
+    context.API.settings.get = async () => { throw new Error('offline'); };
+    await guide.showProgramDetails(programme(SOON));
+    await new Promise((r) => setImmediate(r));
+    press(document, { 'data-act': 'r-screen', 'data-to': 'extra' });
+    assert.equal(shown(document, 'extra-pre'), '—');
+    step(document, 'pre', 1);
+    press(document, { 'data-act': 'r-screen', 'data-to': 'main' });
+    await button(document, 'modal-record').onclick({});
+    assert.deepEqual([calls[0][1].preBufferMin, calls[0][1].postBufferMin], [undefined, undefined]);
 });
 
 test('#62: Record every new episode sends the same rule with newOnly true, and nothing else differs', async () => {
     const { document, guide, calls } = browser();
     await guide.showProgramDetails(programme());
-    assert.match(dialogEl(document).querySelector('.ui-dialog-footer').innerHTML, />Record every new episode<[\s\S]*>Record every episode</);
-    button(document, 'record-pre-buffer').value = '2'; button(document, 'record-post-buffer').value = '10';
+    assert.match(dialogEl(document).querySelector('.ui-dialog-body').innerHTML, />Record every new episode<[\s\S]*>Record every episode</);
     button(document, 'modal-record-series-new').onclick({});
     await new Promise((r) => setImmediate(r));
     await guide.showProgramDetails(programme());
-    button(document, 'record-pre-buffer').value = '2'; button(document, 'record-post-buffer').value = '10';
     button(document, 'modal-record-series').onclick({});
     await new Promise((r) => setImmediate(r));
     const [a, b] = calls.filter(c => c[0] === 'addRule').map(c => c[1]);
@@ -124,16 +156,15 @@ test('#62: Record every new episode sends the same rule with newOnly true, and n
     assert.deepEqual({ ...a, newOnly: 0 }, { ...b, newOnly: 0 });
 });
 
-test('a bad buffer opens Options and sends nothing; the description is escaped', async () => {
-    const { document, guide, calls } = browser();
-    await guide.showProgramDetails(programme({ start: new Date(Date.now() + 3600000).toISOString(), stop: new Date(Date.now() + 7200000).toISOString() }));
-    assert.doesNotMatch(dialogEl(document).querySelector('.ui-dialog-body').innerHTML, /<b>in<\/b>/);
-    button(document, 'record-post-buffer').value = '5';
-    button(document, 'record-pre-buffer').value = 'abc'; button(document, 'record-pre-buffer').insertAdjacentElement = () => {}; // the fake has no field-error host
-    button(document, 'modal-record').onclick({});
-    await new Promise((r) => setImmediate(r));
-    assert.equal(calls.length, 0);
-    assert.equal(button(document, 'record-options').open, true);
+test('the description is escaped, and none is no line at all; the button to close it is Escape', async () => {
+    const { document, guide } = browser();
+    await guide.showProgramDetails(programme());
+    const body = () => dialogEl(document).querySelector('.ui-dialog-body').innerHTML;
+    assert.doesNotMatch(body(), /<b>in<\/b>/);
+    assert.doesNotMatch(dialogEl(document).querySelector('.ui-dialog-footer').innerHTML, /Close|Cancel/);
+    dialogEl(document).escape();
+    await guide.showProgramDetails(programme({ description: '' }));
+    assert.doesNotMatch(body(), /popup-text|No description/);
 });
 
 test('a recording in progress says Stop recording and asks first; then it stops at once, by the cancel-only route', async () => {
@@ -147,7 +178,7 @@ test('a recording in progress says Stop recording and asks first; then it stops 
         const p = programme();
         guide.schedules = [{ id: 41, status: 'recording', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) }];
         await guide.showProgramDetails(p);
-        assert.match(dialogEl(document).querySelector('.ui-dialog-footer').innerHTML, />Stop recording</);
+        assert.match(dialogEl(document).querySelector('.ui-dialog-body').innerHTML, />Stop recording</);
         await button(document, 'modal-cancel-recording').onclick({});
         assert.deepEqual([...asked], ['Evening News']);
         assert.deepEqual(calls, []);
@@ -204,7 +235,6 @@ test('after a reorder the menu never cancels another channel\'s recording, and R
     const { document, guide, calls } = browser();
     const p = programme({ stableId: 's1' });
     const press = async (id) => {
-        button(document, 'record-pre-buffer').value = '2'; button(document, 'record-post-buffer').value = '10';
         await button(document, id).onclick({});
     };
     guide.schedules = [{ id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's7', program_start: Date.parse(p.start) }];
