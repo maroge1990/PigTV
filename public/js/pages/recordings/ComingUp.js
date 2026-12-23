@@ -110,9 +110,10 @@ Object.assign(RecordingsPage.prototype, {
         const word = item.status === 'recording' ? 'Stop recording' : !byRule ? 'Cancel recording'
             : !rule ? 'Skip this recording' : rule.kind === 'series' ? 'Skip this episode' : 'Skip this game';
         const instead = this.isBeaten(item) && item.status !== 'recording';
-        const atRisk = winners.filter(w => (this.data.upcoming || []).find(x => x.id === w)?.status !== 'recording'); // one recording now is never stopped
+        // one recording now is never stopped, and one that has finished (it still holds this one back) is not lost
+        const atRisk = winners.filter(w => ['scheduled', 'waiting'].includes((this.data.upcoming || []).find(x => x.id === w)?.status));
         this.popUp({ ...this.popUpHead(item, [[item.channel_name, when].filter(Boolean).join(' · '), this.clashText(item),
-            instead && atRisk.length > 0 && `If you record this one instead, you may lose ${this.bookingTitles(atRisk)}.`]), rows: [
+            instead && `${atRisk.length ? `If you record this one instead, you may lose ${this.bookingTitles(atRisk)}. ` : ''}Other recordings at the same time may have to wait.`]), rows: [
             { label: word, danger: item.status === 'recording', run: () => this.cancelScheduled(id, { skip: !!byRule, shown: item }) },
             instead && { label: 'Record this one instead', run: () => this.chooseScheduled(id, winners) }
         ] });

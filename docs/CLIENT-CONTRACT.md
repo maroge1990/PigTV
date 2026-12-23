@@ -523,9 +523,10 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   recording already running first (a choice never stops one), then a schedule someone chose, then the earliest made.
   A row that loses carries `beatenBy: [id]` (those that win, at most ten; for the recording limit, and since D-93 for providers too when no linked
   backup has room, or a running recording holds the only ones it can use; and for a due row that waits so that one made first keeps the only
-  provider free for both: it starts by itself once another is free, the choice works for it too, and offering it says the other may be lost) and, once due, waits whole (never a part, even after the winner
+  provider free for both: it starts by itself once another is free, the choice works for it too) and, once due, waits whole (never a part, even after the winner
   ends) with `error` "Clashes with “<title>”, which was scheduled first." (or "which is recording." / "which recorded
-  instead." / "which was chosen instead."); if its window passes it is `missed` with "Not recorded. " before that. `POST
+  instead." / "which was chosen instead."): `beatenBy` can so name one that has finished and is no longer listed. A client that offers the choice
+  names as at risk only those still `scheduled` or `waiting`, and says that others at the same time may have to wait: the server doesn't name those. If its window passes it is `missed` with "Not recorded. " before that. `POST
   /api/recordings/scheduled/:id/choose` ("Record this one instead") made a schedule that has not started win its
   clashes from then on; retired in 1161, use `/choose/checked` (Checked choice), whose choice has the same effect. Cancelling the winner lets it record.
 - **Since 0440 (#217, additive): a sport recording ends with its event.** Every `recordings/scheduled` row (and the
