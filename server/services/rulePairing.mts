@@ -157,7 +157,7 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
         && o.program_start > now && o.program_start < now + horizonMs);
     const options: PairOption[] = [];
     for (const c of candidates) {
-        if (pairs.has(c)) continue;
+        if (pairs.has(c) || c.start <= now) continue; // on air (ruleCandidates.onAir): a later one the guide has dropped is another
         const titles = titlesOf(c);
         for (const o of vanished) {
             const gap = Math.abs(o.program_start - c.start);

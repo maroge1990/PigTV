@@ -147,6 +147,14 @@ test('a booking that moves to the showing on air keeps its place among clashes',
 
 const TEST = { id: 'espn:cricket/1:7', league: 'Cricket', sides: ['Australia', 'India'], title: 'Australia v India', format: 'test' };
 const day = (channel, from, to) => listing(channel, from, to, 'Test Cricket: Australia v India', 'Cricket');
+test('a Test session on air never takes the booking of a later session the guide has dropped', async () => {
+    rule('sport', 'Cricket'); espn(-60, { ...TEST, state: 'live' });
+    guide = [day('two', 24 * 60, 30 * 60)];
+    assert.deepEqual(await booked(), ['two 1440']);
+    guide = [day('one', -10, 180)];
+    assert.deepEqual(await booked(), ['two 1440', 'one -10']);
+});
+
 test('a session the viewer said no to holds back only itself, by the time it had', async () => {
     rule('sport', 'Cricket'); espn(-300, { ...TEST, state: 'live' });
     const no = (from, to, original = null) => {
