@@ -166,6 +166,7 @@ class RecordingsPage {
         this._drawWanted = false;
         this.keepingFocus(() => this.drawLists());
         this.app?.pages?.sports?.recordingsDrawn?.(); // Sport's Catch up is these recordings
+        this.app?.pages?.search?.redraw?.(); // and so are Search's
     }
 
     /** #276 review: a redraw replaces the buttons; focus on one goes back to the same button drawn again, never to the page. */
