@@ -12,7 +12,6 @@ const FIXED = Object.freeze({
     segmentedRecordings: true,      // R3: record as segments in appdata (watch from the start), MP4 to the share at the end
     sharedIngestEnabled: true,      // Wave 5 (R2): one provider connection per stream, shared (docs/architecture/ingest.md)
     ingestReconnectRenewal: true,   // FR-22, D-81: only effective while in-stream recovery is on
-    warmNextChannel: false,         // R11: starting the channel a viewer will probably play next on a spare connection
     hwEncoder: 'auto',              // the best encoder found
     vaapiHwDecode: true,            // decode on the GPU (frames returned to system memory for the CPU scale)
     vaapiCpuScale: true,            // CPU scale and hwupload, instead of the full-GPU VAAPI pipeline

@@ -140,13 +140,13 @@ test('R16: the new status fields render, and an unknown connection purpose just 
     h.page.showDetails = true; // 0288: server load is a detail
     const html = h.page.render({
         providers: [{ name: 'Main', role: 'primary', state: 'up', connections: { used: 2, limit: 2 }, uses: [
-            { purpose: 'viewer', channel: 'BBC <One>' }, { purpose: 'warm', channel: null }] }],
+            { purpose: 'viewer', channel: 'BBC <One>' }, { purpose: 'spare', channel: null }] }],
         preparation: { enabled: true, counts: { pending: 3, preparing: 1, ready: 9, failed: 1 }, current: { id: 4, title: 'Match' },
             lastError: { title: 'Old show', error: 'remux failed' } },
         sportEvents: { builds: 5, lastBuildMs: 120.4, lastMaxLoopDelayMs: 33, staleSinceMs: 90000, building: false },
         loopDelay: { sinceStart: { p50: 1, p99: 12, max: 80 }, lastMinute: { p50: 0.5, p99: 4, max: 9 } }
     });
-    assert.ok(html.includes('status-use-warm') && html.includes('>warm<'), 'a new purpose appears as sent');
+    assert.ok(html.includes('status-use-spare') && html.includes('>spare<'), 'a new purpose appears as sent');
     assert.ok(html.includes('viewer · BBC &lt;One&gt;'));
     assert.ok(html.includes('Preparing now: Match') && html.includes('remux failed') && html.includes('<b class="pig-amount">3</b>'));
     assert.ok(html.includes('120.4 ms') && html.includes('33 ms') && html.includes('1m 30s'));
@@ -344,23 +344,6 @@ test('#129: the recordings banner does not poll while the tab is hidden, and cat
     assert.ok(timers.cleared >= 1, 'hidden again: the timer stops');
     context.App.prototype.startRecordingWatch.call(app);
     assert.equal(watches().length, 1, 'one listener however often it is started');
-});
-
-test('#61: Status shows "Warming: N channels ready" under Playing now only when warming is on and has channels', () => {
-    const h = pageHarness();
-    const base = { providers: [], sessions: [], recordings: { active: [], upcoming: [] } };
-    const warming = (w) => h.page.render({ ...base, warming: w });
-    assert.ok(warming({ enabled: true, active: 2 }).includes('Warming: 2 channels ready'));
-    assert.ok(warming({ enabled: true, active: 1 }).includes('Warming: 1 channel ready'), 'singular');
-    assert.ok(!warming({ enabled: true, active: 0 }).includes('Warming'), 'on but nothing ready: no line');
-    assert.ok(!warming({ enabled: false, active: 2 }).includes('Warming'), 'off: no line');
-    assert.ok(!h.page.render(base).includes('Warming'), 'no warming field: no line');
-});
-
-test('#61: the page draws the warming line from the summary a details=0 response carries', () => {
-    const h = pageHarness();
-    const html = h.page.render({ providers: [], sessions: [], recordings: { active: [], upcoming: [] }, warming: { enabled: true, active: 3 } });
-    assert.ok(html.includes('Warming: 3 channels ready'));
 });
 
 // #324 (Opus): a looping feed that plays on (no other provider) is shown on its shared-connection row, and the recent

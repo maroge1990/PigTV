@@ -285,6 +285,13 @@ function initSchema() {
             game_id TEXT NOT NULL
         );
     `);
+    // The bookings a viewer cancelled themselves, their own too (cancelScheduled's `byViewer`): a rule does not start one's
+    // broadcast again (ruleCandidates.saidNo). Older builds ignore the table.
+    db.exec('CREATE TABLE IF NOT EXISTS schedule_viewer_no (schedule_id INTEGER PRIMARY KEY)');
+    try {
+        db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_viewer_no_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_viewer_no WHERE schedule_id = OLD.id; END;`);
+    } catch (e) { /* a partial test db */ }
     // ... and whether a viewer has changed a rule's booking since (its start early or finish late): then no rule cancels it for its game's new date
     try {
         db.exec('ALTER TABLE schedule_rule_made ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
@@ -348,6 +355,11 @@ function initSchema() {
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN clash_winner INTEGER');
     } catch (e) { /* already present */ }
+
+    // D-97: what the guide listed around a booking's programme when it last had it at its time (recordingGuideStart). Its own
+    // table: a schedule's row is given out whole. Older builds ignore it.
+    db.exec(`CREATE TABLE IF NOT EXISTS schedule_airing (schedule_id INTEGER PRIMARY KEY, note TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS schedule_airing_gone AFTER DELETE ON scheduled_recordings BEGIN DELETE FROM schedule_airing WHERE schedule_id = OLD.id; END;`);
 
     // #217: the fixture game a schedule records (the score collector's id: a team rule's game, or a client's `gameId`),
     // and where it stops instead of program_end + post-buffer while that game runs past it (recordingGuideEnd.eventStop);
@@ -570,6 +582,11 @@ const scheduled = {
     setCancelling(id: number, on: boolean): boolean {
         initSchema();
         return getDb().prepare('UPDATE scheduled_recordings SET cancelling = ? WHERE id = ?').run(on ? 1 : null, id).changes > 0;
+    },
+
+    /** A viewer cancels it (`on`), or that failed. */
+    setViewerNo(id: number, on: boolean): void {
+        getDb().prepare(on ? 'INSERT OR IGNORE INTO schedule_viewer_no (schedule_id) VALUES (?)' : 'DELETE FROM schedule_viewer_no WHERE schedule_id = ?').run(id);
     },
 
     setStatus(id: number, status: ScheduleStatus, extra: StatusExtra = {}): ScheduledRow | null {

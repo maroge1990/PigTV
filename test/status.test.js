@@ -278,7 +278,6 @@ test('#129: ?details=0 leaves out (and does not read) what only the details draw
     for (const key of ['build', 'providers', 'sessions', 'recordings', 'recentProblems', 'recordingsFolder', 'leastReliable', 'interruptions', 'sync', 'segmentedRecordings', 'backups']) {
         assert.notEqual(body[key], undefined, `${key} is on the page without details`);
     }
-    assert.deepEqual(Object.keys(body.warming).sort(), ['active', 'enabled'], 'warming: only the summary the page draws');
     assert.equal(raw.stats.summaries - before, 0, 'the catch-up summary is not read');
     const full = await get('/api/status', adminToken);
     assert.ok(Array.isArray(full.body.catchup) && full.body.disk, 'without the parameter, everything (as before)');
@@ -298,20 +297,6 @@ test('#299: a session\'s provider is named from the source list, and no app_sour
     } finally {
         d.prepare = orig;
         delete session.options.providerId;
-    }
-});
-
-test('#61: ?details=0 still carries the warming summary (enabled, active) the page draws, and the full response its counters', async () => {
-    const warming = load('services/channelWarming.mts');
-    const real = warming.status;
-    replaceExport(warming, 'status', () => ({ enabled: true, active: 3, hits: 5, misses: 1, expired: 0, reclaimed: 0 }));
-    try {
-        const { body } = await get('/api/status?details=0', adminToken);
-        assert.deepEqual(body.warming, { enabled: true, active: 3 });
-        const full = await get('/api/status', adminToken);
-        assert.equal(full.body.warming.hits, 5);
-    } finally {
-        replaceExport(warming, 'status', real);
     }
 });
 

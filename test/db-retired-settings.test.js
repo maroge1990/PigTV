@@ -47,7 +47,7 @@ test('no retired setting is one the server still has a default for', () => {
 // since before sends no longer counts: GPU decoding, renewal and the rest are at the fixed values for everyone.
 test('a fixed setting is at its value whatever is stored or saved', async () => {
     const FIXED = require(path.join(sandbox, 'server', 'fixedSettings.mts')).default;
-    assert.deepEqual({ ...FIXED }, { segmentedRecordings: true, sharedIngestEnabled: true, ingestReconnectRenewal: true, warmNextChannel: false,
+    assert.deepEqual({ ...FIXED }, { segmentedRecordings: true, sharedIngestEnabled: true, ingestReconnectRenewal: true,
         hwEncoder: 'auto', vaapiHwDecode: true, vaapiCpuScale: true, recordingPromptTimeoutMin: 3 }, 'the values of the live server on 22 Dec');
     const other = Object.fromEntries(Object.entries(FIXED).map(([k, v]) => [k, typeof v === 'boolean' ? !v : typeof v === 'number' ? 45 : 'best']));
     const put = sqlite.getDb().prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)');

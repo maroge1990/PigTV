@@ -292,3 +292,18 @@ test('POST scheduled/:id/cancel on one that failed during the Undo keeps its fai
     assert.ok(!fs.existsSync(file), 'the DELETE removed the file');
     fs.rmSync(workDir, { recursive: true, force: true });
 });
+
+test('either way of cancelling is kept as the viewer\'s own no, for the rules; one that fails, or a server\'s cancel, is not', async () => {
+    const no = id => Boolean(sqlite.getDb().prepare('SELECT 1 FROM schedule_viewer_no WHERE schedule_id = ?').get(id));
+    const book = async h => (await call('POST', '/api/recordings/schedule', on('pos_3', 'Kayo 3', NOW + h * H))).body.id;
+    const [a, b, c, d] = [await book(60), await book(64), await book(68), await book(72)];
+    await call('DELETE', `/api/recordings/scheduled/${a}`); await call('POST', `/api/recordings/scheduled/${b}/cancel`);
+    await engine.cancelScheduled(c);
+    const run = capturing(d), stopping = call('DELETE', `/api/recordings/scheduled/${d}`);
+    for (let i = 0; i < 200 && !no(d); i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(no(d), 'from the moment it is asked');
+    run.fail(new Error('stuck'));
+    assert.equal((await stopping).status, 500);
+    engine._active.delete(d);
+    assert.deepEqual([a, b, c, d].map(no), [true, true, false, false]);
+});

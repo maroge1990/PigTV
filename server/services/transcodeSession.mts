@@ -38,7 +38,7 @@ export interface SessionOptions {
     videoCodec?: string | undefined; audioCodec?: string | undefined; audioChannels?: number | undefined; audioProfile?: string | null | undefined;
     isHeAac?: boolean | undefined; aacLabelBlocked?: boolean; heaacCopy?: boolean; analysisWindow?: string;
     // Whose it is, and which connection it holds.
-    owner?: string | null | undefined; providerId?: number | null | undefined; channelName?: any; standby?: boolean; warm?: boolean;
+    owner?: string | null | undefined; providerId?: number | null | undefined; channelName?: any; standby?: boolean;
     relay?: string; relayTimeline?: boolean; ingestSource?: IngestSource | null; startDeadlineAt?: number | null; refusedRetryDelaysMs?: number[];
     // The clocks (tests set them).
     stallMs?: number; startupMs?: number; watchdogIntervalMs?: number; pictureCheckMs?: number;
@@ -170,7 +170,7 @@ class TranscodeSession extends EventEmitter {
     declare feedLost: EndReason | null;
     /** #38: it was lost because the transcode folder was full. */
     declare diskFull?: boolean;
-    /** Never set either: the Status page asks for it, and falls back to warm, standby or viewer. */
+    /** Never set either: the Status page asks for it, and falls back to standby or viewer. */
     declare purpose?: string;
     declare plannedRestart?: ReconnectInfo;
     declare stopRequested?: boolean;
@@ -278,7 +278,7 @@ class TranscodeSession extends EventEmitter {
             let settled!: () => void;
             this._pendingSubscribe = new Promise<void>((resolve) => { settled = resolve; });
             try {
-                feed = await ingest.subscribe({ ...src, purpose: this.options.standby ? 'standby' : this.options.warm ? 'warm' : 'viewer', owner: this.options.owner || null,
+                feed = await ingest.subscribe({ ...src, purpose: this.options.standby ? 'standby' : 'viewer', owner: this.options.owner || null,
                     height: this.options.height || null, signal: abort.signal,
                     // Codex (#348): a resolve's start (a cached analysis or a profile: no probe went first) waits on the
                     // ingest no longer than the resolve's deadline; a later restart is not bound by it.
@@ -436,12 +436,12 @@ class TranscodeSession extends EventEmitter {
     }
 
     /** FR-22: only relay viewer legs opt in. Stop before any new-connection bytes arrive.
-     * This is a planned boundary, never `lost`; recordings, warm/standby and bare sessions carry on.
+     * This is a planned boundary, never `lost`; recordings, standby and bare sessions carry on.
      * A replacement can reconnect while resolve is waiting for its first segment: latch the reason
      * then too, so the relay can discard that attempt and wait for the same ingest to settle again.
      */
     handleIngestReconnect(info: ReconnectInfo): void {
-        if (!this.options.relayTimeline || this.options.standby || this.options.warm || this.plannedRestart || this.stopRequested) return;
+        if (!this.options.relayTimeline || this.options.standby || this.plannedRestart || this.stopRequested) return;
         this.plannedRestart = info;
         this.feed!.unpipe(this.process!.stdin!);
         if (!this.timings.playlistReady) {
@@ -1321,7 +1321,6 @@ function getAllSessions(): (Omit<ActiveStream, 'type' | 'url'> & { url: string; 
         // 0189: a relay's hot standby: nobody watches it, and anybody may take its connection.
         standby: s.options.standby === true,
         // R12: started ahead for the channel its owner may play next; reclaimed before a standby.
-        warm: s.options.warm === true,
         ...(s.ingestKey ? { ingestKey: s.ingestKey } : {})
     }));
 }

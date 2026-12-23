@@ -86,7 +86,7 @@
 /* D-85 (Q6 A): a recording connection carries the rose recording dot; its pill keeps the neutral border. */
 .status-use-recording { display: inline-flex; align-items: center; gap: var(--space-xs); }
 .status-use-recording::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); }
-.status-use-standby, .status-use-warm { border-style: dashed; }
+.status-use-standby { border-style: dashed; }
 .status-metrics { display: flex; flex-wrap: wrap; gap: var(--space-md); margin: 0 0 var(--space-sm); }
 .status-metric { color: var(--color-text-secondary); font-size: var(--text-sm); }
 .status-metric b { color: var(--color-text-primary); font-weight: 600; }

@@ -6,6 +6,7 @@ import type * as epgParser from './epgParser.mts';
 import * as feedCheck from './feedCheck.mts';
 import * as programmeSearch from './programmeSearch.mts';
 import * as epgMapping from './epgMapping.mts';
+import { normaliseName } from './epgLogoFallback.mts';
 import { SHRINK, heldError, debugSync, logMemory } from './syncChecks.mts';
 import { createRequire } from 'node:module';
 
@@ -152,6 +153,29 @@ export async function purgeEpgRows(sourceId: number, op: string, gen: number, wa
         }
     }
     return total;
+}
+
+/**
+ * #597: the guide channels an earlier guide of this source listed and the one just written (`listed`) does not. One stays
+ * while anything can use it: it has programmes, or a channel has its guide id, own or chosen, or its name (its logo stands in
+ * for a missing one, epgLogoFallback.mts).
+ */
+export async function dropOldGuideChannels(sourceId: number, listed: Set<string>): Promise<number> {
+    const db: Db = getDb();
+    const old = db.prepare<[number], { id: string; item_id: string; name: string | null }>(`SELECT id, item_id, name FROM playlist_items WHERE source_id = ? AND type = 'epg_channel'`)
+        .all(sourceId).filter(r => !listed.has(r.item_id));
+    if (!old.length) return 0;
+    const ids = epgMapping.guideIdsInUse();
+    const names = new Set(db.prepare<[], { name: string | null }>(`SELECT name FROM playlist_items WHERE type = 'live'`).all().map(r => normaliseName(r.name)));
+    const airs = db.prepare('SELECT 1 FROM epg_programs WHERE channel_id = ? LIMIT 1');
+    const unused = old.filter(r => !ids.has(r.item_id) && !names.has(normaliseName(r.name)) && !airs.get(r.item_id));
+    const drop = db.prepare('DELETE FROM playlist_items WHERE id = ?');
+    for (let i = 0; i < unused.length; i += 1000) {
+        await new Promise(resolve => setImmediate(resolve));
+        db.transaction(() => { for (const r of unused.slice(i, i + 1000)) drop.run(r.id); })();
+    }
+    if (unused.length) console.log(`[Sync] Removed ${unused.length} guide channels no longer in the guide`);
+    return unused.length;
 }
 
 /** The guide `feed` (downloaded by feedCheck) written as the next generation, then swapped in. */
@@ -317,6 +341,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
 
         insertChannels(allChannels);
         console.log(`[Sync] Saved ${allChannels.length} EPG channels`);
+        await dropOldGuideChannels(sourceId, new Set(allChannels.map(ch => String(ch.id))));
     }
 
     console.log(`[Sync] Saved ${totalProgrammes} programmes`);

@@ -325,8 +325,9 @@ function bestCandidate(route: Route, settings: Settings, ok: Test = ANY): number
     const good = route.candidates.findIndex(c => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now) && isFree(c, settings) && ok(c));
     return good >= 0 ? good : freeCandidate(route, settings, ok);
 }
-function hasGoodCopy(route: Route, settings: Settings): boolean {
-    const c = route.candidates[bestCandidate(route, settings)];
+/** Is another copy free that has good sound and costs no other booking (D-98)? */
+function hasGoodCopy(route: Route, settings: Settings, schedule: ScheduledRow): boolean {
+    const cost = costOn(schedule, settings), c = route.candidates[bestCandidate(route, settings, way => !cost(way).any)];
     return !!c && !hasWrongSound(c) && !providerRouting.lastFailedAt(c, Date.now());
 }
 
@@ -411,18 +412,20 @@ function costOn(schedule: ScheduledRow, settings: Settings): (c: Candidate) => C
     };
 }
 
-/** The order providers are taken in: those that cost no other booking, first of them those that leave room for one held back for now too, then those that cost only later ones; where one has wrong sound (#549), first of the good ones that did not just fail. */
+/** The order providers are taken in: those that cost no other booking, first of them those that leave room for one held back for now too, then those that cost only
+ * later ones; where one has wrong sound (#549), the good ones that did not just fail first, but never at the cost of another booking (D-98). */
 function inOrder(route: Route, cost: (c: Candidate) => Cost, soundFirst = true): Test[] {
     const now = Date.now(), wrong = wrongSounds(now), good: Test = (c) => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now);
-    const order: Test[] = [(c) => !cost(c).some, (c) => !cost(c).any, (c) => !cost(c).earlier];
-    return soundFirst && route.candidates.some(c => streamKey(c) in wrong) ? [...order.map((ok): Test => (c) => good(c) && ok(c)), ...order] : order;
+    const free: Test[] = [(c) => !cost(c).some, (c) => !cost(c).any], later: Test[] = [(c) => !cost(c).earlier];
+    if (!soundFirst || !route.candidates.some(c => streamKey(c) in wrong)) return [...free, ...later];
+    return [free, later].flatMap(tests => [...tests.map((ok): Test => (c) => good(c) && ok(c)), ...tests]);
 }
 
 interface Place { join?: number; free?: number; ask?: number; beatenBy?: ScheduledRow }
 /**
  * D-93: where a due recording goes. `join`: a shared connection already open for its channel (somebody watches it); `free`: a free
  * connection; `ask`: a provider whose viewer is asked. One that costs no other booking comes first, then one that costs only bookings
- * made later, one with wrong sound after both (inOrder). When every way costs one made first, that one is `beatenBy`: it would find its only provider taken when it is due.
+ * made later, among those that cost the same one with wrong sound last (inOrder). When every way costs one made first, that one is `beatenBy`: it would find its only provider taken when it is due.
  */
 function placeFor(route: Route, schedule: ScheduledRow, settings: Settings): Place {
     const cost = costOn(schedule, settings);

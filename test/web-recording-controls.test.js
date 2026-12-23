@@ -190,3 +190,50 @@ test('#564 at 320 px the player\'s top row wraps, so Full screen is not cut off'
     const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/player.css'), 'utf8');
     assert.match(css, /@media \(max-width: 359px\) \{\s*\.recording-player-box \.pl-top \{\s*flex-wrap: wrap;/);
 });
+
+test('floating: its window closed closes the player; paused earlier and sent back, it stays, paused', async () => {
+    for (const [pausedAgo, stays] of [[0, false], [60000, true]]) {
+        const t = make();
+        t.controls.floating = true;
+        t.video.paused = true;
+        t.video.fire('pause');
+        t.controls.pausedAt -= pausedAgo;
+        t.video.fire('leavepictureinpicture');
+        t.timers.filter(x => x.ms === 0).forEach(x => x.fn());
+        assert.equal(t.closed.length, stays ? 0 : 1);
+    }
+});
+
+test('Back with a recording covering the page closes it and puts the address back; a floating one is left alone', () => {
+    const pushed = [], closed = [];
+    const context = vm.createContext({ console });
+    context.window = context;
+    context.history = { state: { page: 'recordings' }, pushState: (...a) => pushed.push(a) };
+    context.location = { href: 'http://pig/#recordings' };
+    context.RecordingsPage = class {};
+    vm.runInContext(webSource('js/pages/recordings/Player.js'), context);
+    context.RecordingsPage.prototype.closePlayer = function () { closed.push(true); this._playerOverlay = null; };
+    const page = new context.RecordingsPage();
+    assert.equal(page.backClosesPlayer(), false, 'no player');
+    page._playerOverlay = { hidden: true, _at: page.addressNow() };
+    assert.equal(page.backClosesPlayer(), false, 'floating');
+    page._playerOverlay.hidden = false;
+    context.history.state = { page: 'sports' }; // where Back has moved to
+    assert.equal(page.backClosesPlayer(), true);
+    assert.equal(closed.length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(pushed)), [[{ page: 'recordings' }, '', 'http://pig/#recordings']]);
+    assert.match(webSource('js/app.js'), /if \(this\.pages\.recordings\?\.backClosesPlayer\?\.\(\)\) return;\s*\/\/ A state-less/);
+});
+
+test('Watched and Unwatched send the flag alone, so the place kept for Resume stays', async () => {
+    const sent = [];
+    const context = vm.createContext({ console, API: { request: async (method, path, body) => { sent.push([path, JSON.parse(JSON.stringify(body))]); } } });
+    context.window = context;
+    const api = webSource('js/api.js'), line = api.slice(api.indexOf('setPosition:'), api.indexOf('\n', api.indexOf('watched === undefined ?')));
+    vm.runInContext(`API.recordings = { ${line} }; class RecordingsPage { async refresh() {} }`, context);
+    vm.runInContext(webSource('js/pages/recordings/Recorded.js') + ';this.Page = RecordingsPage;', context);
+    const page = new context.Page();
+    await page.setWatched([{ id: 7 }], true);
+    await page.setWatched([{ id: 7 }], false);
+    assert.deepEqual(sent, [['/recordings/7/position', { watched: true }], ['/recordings/7/position', { watched: false }]]);
+});

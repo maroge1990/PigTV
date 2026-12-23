@@ -10,9 +10,9 @@ const jwt = require('jsonwebtoken');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
 // What the provider sees while connections change hands: never more
-// connections than its limit. A warm or standby start whose lease is taken stops its probe, and the lease counts until that
+// connections than its limit. A standby start whose lease is taken stops its probe, and the lease counts until that
 // has closed; a viewer let in to join a shared feed holds no lease, so it reads that feed or is asked about again.
-// The real route, relay, strategy, warming, coordinator, engine and ingest over a fake provider that counts what is open;
+// The real route, relay, strategy, coordinator, engine and ingest over a fake provider that counts what is open;
 // ffmpeg and ffprobe are scripts.
 const sandbox = serverSandbox('conn-count');
 process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
@@ -30,7 +30,6 @@ const relay = load('services/streamRelay.mts');
 const routing = load('services/providerRouting.mts');
 const interruptions = load('services/playbackInterruptions.mts');
 const strategy = load('services/playbackStrategy.mts');
-const warming = load('services/channelWarming.mts');
 const originalTuning = { ...ingest.tuning };
 const originalRelayTuning = { ...relay.tuning };
 const responses = new Map();
@@ -190,14 +189,6 @@ const viewerLeases = () => [...coordinator._leases.values()].filter(l => l.purpo
 
 // ---- A: a start whose connection is taken -----------------------------------------------------
 
-/** Warm the slow channel for the TV: its probe opens the provider's one connection and waits on it. */
-async function warmingStart() {
-    const settings = { ...await settingsNow(), warmNextChannel: true };
-    const warmed = warming.warm({ owner: 'device:tv', sourceId: A.id, channelId: 'pos_3', capabilities: { segmentedDelivery: true }, settings, ffprobePath: FFPROBE });
-    await until(() => open['/slow.ts'] === 1, 'the warm probe is connected');
-    return { warmed };
-}
-
 /** A standby's start as the relay makes it: its lease taken only when free, the shared feed read by the probe. */
 async function standbyStart(at = '/slow.ts') {
     const settings = await settingsNow();
@@ -225,15 +216,6 @@ async function recordNow(item, stable) {
 }
 
 for (const [who, take] of Object.entries(CONTENDERS)) {
-    test(`A: ${who} takes a warm start's connection mid-probe: the probe closes first, never two connections at a limit of 1`, async () => {
-        const { warmed } = await warmingStart();
-        await take();
-        await until(() => connections['/2.ts'] === 1, 'the newcomer is connected');
-        assert.equal(peak, 1, 'connections open at once');
-        assert.equal(open['/slow.ts'], 0);
-        assert.equal(await warmed, null, 'nothing was warmed');
-    });
-
     test(`A: ${who} takes a standby's connection while it waits on the shared feed: that feed closes first`, async () => {
         const { started } = await standbyStart();
         await take();
@@ -744,26 +726,19 @@ test('a recording already let in to that feed keeps it: the viewer taking it ove
     assert.equal(peak, 1);
 });
 
-for (const [who, streams] of Object.entries({ 'a recording': 'idle', 'a standby': 'warm' })) {
-    test(`${who} is not given the connection either while a recording let in just before keeps the feed`, async () => {
-        const settings = await settingsNow();
-        await takeoverOfChannel1((source) => ingest.subscribe({ ...source, purpose: 'recording', schedule: scheduleOn('pos_1', 's1') }), { take: async (id) => {
-            if (streams === 'warm') {
-                transcodeSession.getSession(id).options.warm = true;
-                assert.equal(await coordinator.reserveTakingWarm(A.id, 'standby', settings), null);
-            } else {
-                const all = transcodeSession.getAllSessions;
-                replaceExport(transcodeSession, 'getAllSessions', () => all().map(s => ({ ...s, idleMs: 3600e3 })));
-                try {
-                    const verdict = await coordinator.requestForRecording(scheduleOn('pos_2', 's2', 701), settings, A.id);
-                    assert.equal(verdict.allowed, false);
-                    assert.match(verdict.reason, /another recording/);
-                } finally { replaceExport(transcodeSession, 'getAllSessions', all); }
-            }
-            assert.equal(coordinator._leases.size - viewerLeases().length, 0, 'the place went back');
-        } });
-    });
-}
+test('a recording is not given the connection either while a recording let in just before keeps the feed', async () => {
+    const settings = await settingsNow();
+    await takeoverOfChannel1((source) => ingest.subscribe({ ...source, purpose: 'recording', schedule: scheduleOn('pos_1', 's1') }), { take: async () => {
+        const all = transcodeSession.getAllSessions;
+        replaceExport(transcodeSession, 'getAllSessions', () => all().map(s => ({ ...s, idleMs: 3600e3 })));
+        try {
+            const verdict = await coordinator.requestForRecording(scheduleOn('pos_2', 's2', 701), settings, A.id);
+            assert.equal(verdict.allowed, false);
+            assert.match(verdict.reason, /another recording/);
+        } finally { replaceExport(transcodeSession, 'getAllSessions', all); }
+        assert.equal(coordinator._leases.size - viewerLeases().length, 0, 'the place went back');
+    } });
+});
 
 test('a recording let in to join a feed that is closed before it asks for it opens no connection of its own: it waits', async () => {
     assert.equal((await play('pos_1', 'tv')).status, 200);
