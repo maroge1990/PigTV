@@ -205,7 +205,8 @@ disk). Settings → Status → Database backups → **Download newest backup** i
 **Segmented recordings (0218, R3; always on since 0494, D-48):** recordings in progress live in
 `/app/data/recordings-work/` (on Unraid `/mnt/user/appdata/pigtv/data/recordings-work/`) until their MP4 is on the
 share. Leave room in appdata for the longest recording (twice that while an HEVC one is watched from the start), and
-exclude `recordings-work/` from any appdata backup: it is large, short-lived, and remade by the next recording. Status →
+exclude `recordings-work/` from any appdata backup: it is large and short-lived. Never delete it by hand while Status lists
+something in it: a recording that waits for the share is only there. Status →
 "Segmented recordings (appdata)" says what is still there (recording, being finished, waiting for the share, failed).
 
 ## Restore
@@ -220,7 +221,8 @@ the previous image first):
 3. Copy the live database and whichever of its side files exist into it, and list what was saved:
    `for f in content.db content.db-wal content.db-shm; do [ -e "$f" ] && cp -p "$f" "$R/"; done; ls -l "$R"`.
    `content.db` must be in the list; if it is not, stop here.
-4. Check the chosen backup and only then put it in place. Paste this as one block, with the backup's file name in `B`
+4. Check the chosen backup and only then put it in place. First set `IMAGE=` to what the container's Edit page has as its
+   Repository. Then paste this as one block, with the backup's file name in `B`
    (a `.db.gz`, or a plain `.db` from before 0897 or a `pre-migration` copy). Each step must pass before the next runs:
    an empty or missing file, a damaged one, or one without PigTV's tables (`meta`, `app_sources`, `app_users`,
    `playlist_items`) stops it, and the live database is moved only after it prints `OK to restore`.
@@ -231,7 +233,7 @@ the previous image first):
      test -s "$B"
      case "$B" in *.gz) gunzip -t "$B"; gunzip -c "$B" > restore.db ;; *) cp "$B" restore.db ;; esac
      test -s restore.db
-     docker run --rm -v "$PWD":/app/data --entrypoint node ghcr.io/maroge1990/pigtv:latest -e "
+     docker run --rm -v "$PWD":/app/data --entrypoint node "$IMAGE" -e "
        const db = new (require('better-sqlite3'))('/app/data/restore.db', { readonly: true, fileMustExist: true });
        const names = new Set(db.prepare('SELECT name FROM sqlite_master WHERE type = ?').all('table').map(r => r.name));
        const ok = db.pragma('quick_check', { simple: true }) === 'ok'
@@ -248,9 +250,16 @@ the previous image first):
    an older backup.
 5. Start the container and check the log and the Status page. Write down the folder name (`echo "$R"`).
 
+**Recordings after a restore.** The list is as old as the backup; the files on the share are as they were. So:
+- A recording made after the backup keeps its file on the share, but is not in the list, and PigTV cannot add it back. Play it from the share.
+- One deleted after the backup is listed again without a file: delete it again.
+- One that was running when the backup was made shows as failed; if it finished later, its file is on the share.
+- Pieces in `recordings-work/` of a recording the backup does not know are kept there as `kept-rec-<number>-<time>` (#570; the log says
+  so). Each `e<n>` folder in it plays from its `archive.m3u8` in VLC. Delete the folder when it is not needed.
+
 **Rolling back that restore** (from the same folder, `before-restore-<date-time>`):
 
-1. Stop the container, then `cd /mnt/user/appdata/pigtv/data && R=before-restore-<date-time>` (the name from step 7).
+1. Stop the container, then `cd /mnt/user/appdata/pigtv/data && R=before-restore-<date-time>` (the name from step 5).
 2. Confirm the saved database is there: `ls -l "$R/content.db"`. If it is not, stop here and ask for help.
 3. Remove the live database and any side file the saved set does not have:
    `rm -f content.db; for f in content.db-wal content.db-shm; do [ -e "$R/$f" ] || rm -f "$f"; done`

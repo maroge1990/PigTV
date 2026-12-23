@@ -546,11 +546,20 @@ async function takeBack(id: number, ioFor: (p: string) => Removing = () => share
     return removed;
 }
 
+/**
+ * #569: finished copies of recording `id` that takeBack could not remove (or not tell): another beside one would be a second.
+ * One whose removal is under way (a slow start-up sweep) is on its way out.
+ */
+function copiesLeft(id: number): { path: string; identity: string | null }[] {
+    return (cleanupDb().prepare("SELECT path, identity FROM recording_cleanup WHERE recording_id = ? AND kind = 'published'").all(id) as { path: string; identity: string | null }[])
+        .filter(r => !removing.has(r.path) && !recorded(r.path));
+}
+
 const DELETED = 'Recording was deleted';
 
 export {
     anothers,
-    retire, owned, withdrawBounded, takeBack, publishByRename, stillRemoving, hold, release, forget, removalPending, write,
+    retire, owned, withdrawBounded, takeBack, copiesLeft, publishByRename, stillRemoving, hold, release, forget, removalPending, write,
     stopWriters, sweepCleanup, whenSwept, deferRemoval, retryDeleted, adoptable, partialFor, published, committed, DELETED,
     STOP_WAIT_MS, _setStopWaitMs, _setSweepWaitMs
 };

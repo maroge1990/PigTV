@@ -517,7 +517,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   /recordings/schedule` answers with the same field. A `waiting` row's `error` says why it waits (a viewer, "Waiting: another recording is using
   the provider's connection", or "Another recording is using the recording slot."; since 4.2.0 also "Appdata has less than N GB free.", "Appdata is full." or "Appdata cannot be
   written to.": it starts once that is put right, else it is `failed` with "Not recorded. " before that; it used to be
-  `failed` at once).
+  `failed` at once; and "The channel is missing from the provider's list.", which used to be `failed` at once and is now `missed` with
+  "Not recorded. " before it when the channel does not come back in time).
 - **Who wins a clash (0410, additive; #12, D-42).** The recording scheduled first wins and keeps the connection: a
   recording already running first (a choice never stops one), then a schedule someone chose, then the earliest made.
   A row that loses carries `beatenBy: [id]` (those that win, at most ten; for the recording limit, and since D-93 for providers too when no linked
