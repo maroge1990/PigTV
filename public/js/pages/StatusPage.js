@@ -68,7 +68,7 @@ class StatusPage {
         this.showDetails = !this.showDetails;
         try { localStorage.setItem(StatusPage.DETAILS_KEY, this.showDetails ? '1' : '0'); } catch (e) { /* not remembered */ }
         this.syncEpgPanel();
-        if (this.showDetails) this.loadEpgCategories();
+        if (this.showDetails) this.loadExtras();
         // #129 (0370): the last answer has no details when they were closed, so opening them asks again.
         if (this.showDetails && this.shown) { this.refresh(); return; }
         if (this.lastStatus) {
@@ -77,10 +77,18 @@ class StatusPage {
         }
     }
 
-    /** The guide categories panel sits outside the refreshed content: it is a detail too. */
+    /** The guide categories and the sport found in the guide sit outside the refreshed content: they are details too. */
     syncEpgPanel() {
         const panel = document.getElementById('status-epg-categories');
         if (panel && panel.style) panel.style.display = this.showDetails ? '' : 'none';
+        const sport = document.getElementById('status-sport');
+        if (sport) sport.hidden = !this.showDetails;
+    }
+
+    /** What those panels hold: read once per visit, not every 5 s. */
+    loadExtras() {
+        this.loadEpgCategories();
+        this.app?.pages?.settings?.sportPreview?.loadSports();
     }
 
     async kill(button) {
@@ -99,7 +107,7 @@ class StatusPage {
     show() {
         this.shown = true;
         this.syncEpgPanel();
-        if (this.showDetails) this.loadEpgCategories();
+        if (this.showDetails) this.loadExtras();
         if (document.hidden) return; // refreshed when the tab is next visible
         this.start();
     }
@@ -129,7 +137,7 @@ class StatusPage {
         const parts = this.parts(status);
         const keys = parts.map(p => p[0]).join('|');
         const sameShape = this.rendered.size === parts.length && [...this.rendered.keys()].join('|') === keys;
-        const scroller = content.closest?.('.page') || content.parentElement || null;
+        const scroller = content.closest?.('.settings-body') || content.parentElement || null;
         const top = scroller ? scroller.scrollTop : 0;
         const open = [...(content.querySelectorAll?.('details') || [])].map(d => !!d.open);
         let changed = 0;
@@ -161,6 +169,7 @@ class StatusPage {
         try {
             const status = await API.status.get({ details: this.showDetails });
             this.lastStatus = status;
+            this.app?.pages?.settings?.menu?.fromStatus(status);
             if (content) this.paint(content, status);
             if (updated) updated.textContent = `Updated ${UI.clock(status.generatedAt || Date.now())} · every 5 s`;
         } catch (err) {
@@ -398,9 +407,9 @@ class StatusPage {
             ['Name', 'State', 'Connections', 'In use for', 'Expires'],
             providers.map(p => [
                 `${e(p.name)}${p.role === 'backup' ? ' <span class="setting-hint">(backup)</span>' : ''}`,
-                `<span class="status-event ${stateClass(p.state)}">${e(p.state || 'up')}${p.downUntil ? ` until ${this.time(p.downUntil)}` : ''}</span>`
+                `<span class="status-event ${stateClass(p.state)}">${e(StatusPage.STATES[p.state || 'up'] || p.state)}${p.downUntil ? ` until ${this.time(p.downUntil)}` : ''}</span>`
                     + (p.accountOk === false ? ' <span class="status-event status-failure">Account error</span>' : ''),
-                this.amt(`${p.connections.used}/${p.connections.limit}`),
+                this.amt(`${p.connections.used} of ${p.connections.limit}`),
                 this.renderUses(p.uses),
                 expiryText(p)
             ]),
@@ -421,26 +430,32 @@ class StatusPage {
         add('folder', this.renderRecordingsFolderWarning(status.recordingsFolder));
         add('attention', this.renderAttention(status));
         add('restarts', this.renderRestarts(status.crashes));
-        add('providers', this.renderProviders(status.providers));
-
         const sessions = status.sessions || [];
+        const now = status.generatedAt || Date.now();
         add('sessions', this.section('Playing now', this.table(
-            ['Channel', 'Device', 'Playing for', ''],
+            ['Who', 'Watching', 'Quality', 'Since', ''],
             sessions.map(s => [
+                e(s.ownerName || s.owner || '–'),
                 `${e(s.channel)}${s.provider ? ` <span class="setting-hint">(${e(s.provider)})</span>` : ''}`
                     + (s.error ? `<div class="setting-hint">${e(s.error)}</div>` : ''),
-                e(s.ownerName || s.owner || '–'), this.duration(s.uptimeSec),
+                StatusPage.quality(s.height), Number.isFinite(s.uptimeSec) ? this.when(Math.round((now - s.uptimeSec * 1000) / 60000) * 60000) : '–',
                 `<button type="button" class="btn btn-sm btn-danger" data-kill-session="${e(s.id)}" title="Stop this stream and free its provider connection">Stop</button>`
             ]),
             'Nothing is playing')
             + (sessions.length > 1 ? '<p><button type="button" class="btn btn-sm btn-danger" data-kill-all>Stop all streams</button></p>' : '')
             + this.renderWarming(status.warming)));
 
+        add('providers', this.renderProviders(status.providers));
+
         const rec = status.recordings || { active: [], upcoming: [] };
-        const recRow = (r) => [e(r.title), `${e(r.channel || '–')}${r.provider ? ` <span class="setting-hint">(${e(r.provider)})</span>` : ''}`, e(r.status), `${this.when(r.programStart)} – ${this.timeShort(r.programEnd)}`];
+        const names = { recording: 'Recording now', scheduled: '' };
+        const recRow = (r) => [e(r.title) + (names[r.status] === '' ? '' : ` <span class="setting-hint">${e(names[r.status] || r.status)}</span>`),
+            `${this.when(r.programStart)} – ${this.timeShort(r.programEnd)}`, `${e(r.channel || '–')}${r.provider ? ` <span class="setting-hint">(${e(r.provider)})</span>` : ''}`];
+        const folder = status.recordingsFolder;
+        const space = Number.isFinite(folder?.freeBytes) ? `<p class="setting-hint">${SettingsMenu.size(folder.freeBytes)} free${folder.totalBytes ? ` of ${SettingsMenu.size(folder.totalBytes)}` : ''}</p>` : '';
         add('recordings', this.section('Recordings',
-            ((rec.active || []).length ? `<h4>Recording now</h4>${this.table(['Programme', 'Channel', 'Status', 'Time'], rec.active.map(recRow), '')}` : '')
-            + `<h4>Next scheduled</h4>${this.table(['Programme', 'Channel', 'Status', 'Time'], (rec.upcoming || []).map(recRow), 'Nothing scheduled')}`));
+            ((rec.active || []).length ? this.table(['Now', 'When', 'Channel'], rec.active.map(recRow), '') : '')
+            + this.table(['Next', 'When', 'Channel'], (rec.upcoming || []).map(recRow), 'Nothing scheduled') + space));
 
         add('week', this.renderWeek(status));
 
@@ -481,8 +496,8 @@ class StatusPage {
         return this.showDetails ? this.section('Restarts', `<p class="setting-hint">No crash in the last 24 hours; ${what}.</p>`) : '';
     }
 
-    /** 0288: things wrong right now that are not in a table above (a provider that failed to sync, recordings stuck in appdata). */
-    renderAttention(status) {
+    /** 0288: what is wrong right now, each as a line of html (its words already escaped). The Settings menu asks too. */
+    attentionLines(status) {
         const e = (v) => UI.escape(v);
         const lines = [];
         const now = Date.now();
@@ -508,6 +523,12 @@ class StatusPage {
         const seg = status.segmentedRecordings;
         if (seg && (seg.waitingToMove || []).length) lines.push(`${e(seg.waitingToMove.length)} finished recording(s) are waiting in appdata for the recordings folder.`);
         if (seg && (seg.failed || []).length) lines.push(`${e(seg.failed.length)} recording(s) could not be finished; their segments are kept in appdata.`);
+        return lines;
+    }
+
+    /** 0288: things wrong right now that are not in a table above (a provider that failed to sync, recordings stuck in appdata). */
+    renderAttention(status) {
+        const lines = this.attentionLines(status);
         if (!lines.length) return '';
         return `<div class="settings-section status-section status-warning"><h3>Needs attention</h3>${lines.map(l => `<p class="setting-hint">${l}</p>`).join('')}</div>`;
     }
@@ -666,9 +687,13 @@ class StatusPage {
     }
 }
 
+StatusPage.STATES = { up: 'Up', down: 'Down', 'half-open': 'Trying again' };
 StatusPage.DETAILS_KEY = 'pigtv.statusDetails';
 // #45: shown before a backup is downloaded; the confirm must be clicked.
 StatusPage.BACKUP_WARNING = 'This backup contains your providers\' logins (user names and passwords) and everything else PigTV stores. '
     + 'Anyone with the file can use your provider accounts: keep it private and delete it when you are done. Download it?';
+
+/** A stream's picture height in the words used wherever a quality is named (S17). */
+StatusPage.quality = (height) => (!height ? '–' : height >= 2000 ? '4K' : height >= 700 ? `HD ${height}` : 'SD');
 
 window.StatusPage = StatusPage;

@@ -38,7 +38,7 @@ test('every custom property a page reads is defined by a loaded stylesheet or se
 
 test('the phone breakpoint that sets the navbar height is one block, and spin is keyframed once', () => {
     const css = noComments(webSource('css/main.css'));
-    const phoneNavbar = css.split(/@media \(max-width: 480px\)/).slice(1).filter((b) => /--navbar-height\s*:/.test(b.split(/\n}\n/)[0]));
+    const phoneNavbar = css.split(/@media \(max-width: 767px\)/).slice(1).filter((b) => /--navbar-height\s*:/.test(b.split(/\n}\n/)[0]));
     assert.equal(phoneNavbar.length, 1);
     assert.equal((css.match(/@keyframes spin\b/g) || []).length, 1);
 });

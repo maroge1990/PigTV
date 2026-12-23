@@ -1,5 +1,5 @@
 /**
- * Settings › System › Appearance: the theme, kept per device.
+ * Settings › Appearance: the theme, kept per device.
  * A panel of its own, made by SettingsPage (pages/Settings.js) as `appearance`; `page` is that page (#64).
  */
 class AppearanceSettings {
@@ -15,7 +15,7 @@ class AppearanceSettings {
         // answer as a desktop in daylight.
         const themeSelect = document.getElementById('setting-theme');
         if (themeSelect) {
-            themeSelect.addEventListener('change', () => window.Theme?.set(themeSelect.value));
+            themeSelect.addEventListener('change', () => { window.Theme?.set(themeSelect.value); this.page.menu?.appearance(); });
         }
     }
 

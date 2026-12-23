@@ -40,14 +40,14 @@ test('#199: the model: a sport starts with its first league, keeps at least one,
     assert.deepEqual([r.state.sports[0].leagues, r.orphans], [['EPL', 'FA Cup'], ['Celtic']]);
     const one = { spoilerFree: false, sports: [{ sport: 'American football', leagues: ['NFL'], teams: [] }] };
     assert.match(M.removeLeague(one, 'American football', 'NFL').error, /at least one league/);
-    assert.deepEqual(M.offered(s.sports[0], namesOf), ['Arsenal', 'Celtic', 'Chelsea']);
     assert.equal(M.ruleFor([{ id: 3, kind: 'team', sport: 'Football', match: 'ARSENAL' }], 'Football', 'Arsenal').id, 3);
     assert.equal(M.ruleFor([{ id: 3, kind: 'sport', match: 'Arsenal' }], 'Football', 'Arsenal'), null);
 });
 
+const element = () => ({ innerHTML: '', listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; }, querySelector: () => null, querySelectorAll: () => [], focus() {} });
 function panel(responses, { answer = true } = {}) {
-    const calls = [], asked = [];
-    const root = { innerHTML: '', listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; }, querySelector: () => null };
+    const calls = [], asked = [], sheets = [];
+    const root = element();
     const ctx = vm.createContext({ confirm: (q) => { asked.push(q); return answer; }, CSS: { escape: (v) => v }, console,
         API: { request: async (method, url, body, opts) => {
             calls.push([method, url, body, opts]);
@@ -58,31 +58,42 @@ function panel(responses, { answer = true } = {}) {
         } } });
     nameCalls(ctx);
     loadUi(ctx);
+    ctx.fakeDialog = ({ title, onClose }) => { const s = { title, body: element(), open() {}, close: () => onClose() }; s.body.querySelector = () => (s.results ||= element()); sheets.push(s); return s; };
+    vm.runInContext('UI.dialog = { create: fakeDialog };', ctx);
     vm.runInContext(`${source}\nthis.SportFollowSettings = SportFollowSettings;`, ctx);
-    const settings = new ctx.SportFollowSettings(root, { currentUser: () => ({ username: 'mark' }) });
-    return { settings, root, calls, asked, ctx };
+    const settings = new ctx.SportFollowSettings(root, { currentUser: () => ctx.me || { username: 'mark' } });
+    return { settings, root, calls, asked, ctx, sheets };
 }
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
 
 test('#199: the panel shows the account\'s sports, leagues under headings, names, suggestions and Record every game', async () => {
     const follows = { spoilerFree: true, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal', '<b>x</b>'] },
         { sport: 'Tennis', leagues: ['ATP Tour'], teams: ['Jannik Sinner'] }] };
-    const { settings, root } = panel({
+    const { settings, root, sheets } = panel({
         'GET /sports/catalog': { sports: catalog }, 'GET /sports/follows': follows,
         'GET /recordings/rules': [{ id: 9, kind: 'team', sport: 'Football', match: 'Arsenal', enabled: true, createdByName: 'sam' }],
         'GET /sports/suggestions': { suggestions: [{ sport: 'Football', team: 'Arsenal', league: 'Champions League', label: 'Champions League', start: Date.parse('2026-11-04T20:00Z') }] },
         'GET /sports/names': (b, url) => ({ names: url.includes('EPL') ? ['Arsenal', 'Chelsea'] : ['Jannik Sinner'] }) });
     await settings.load();
     const html = root.innerHTML;
-    assert.match(html, /id="sport-follow-spoilers" checked/);
-    assert.match(html, /<optgroup label="Domestic cups"><option value="FA Cup">/, 'unchosen leagues under their headings');
+    assert.match(html, /id="sport-follow-spoilers" data-key="spoilers" checked/);
+    const tiles = [...html.matchAll(/<button type="button" class="(sport-tile[^"]*)" data-act="([^"]+)" data-sport="([^"]+)"/g)].map(m => m.slice(1));
+    assert.deepEqual(tiles, [['sport-tile', 'open-sport', 'Football'], ['sport-tile', 'open-sport', 'Tennis'], ['sport-tile is-off', 'sport-add', 'American football']], 'followed first, in order; the rest faded');
     assert.match(html, /Champions League has <b>Arsenal<\/b> games too/);
-    assert.match(html, /data-record-every="Arsenal" data-sport="Football" checked> Record every game \(set by sam\)/);
-    assert.ok(!/data-record-every="Jannik Sinner"/.test(html), 'people are followed, not recorded by "every game"');
     assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/, 'names are escaped');
     assert.ok(!html.includes('<b>x</b>'));
-    assert.match(html, /<option value="American football">/, 'a sport not followed can be added');
-    assert.match(html, /<option value="Chelsea">/, 'the leagues\' names to search');
+    assert.deepEqual([...html.matchAll(/data-act="open-team" data-sport="[^"]+" data-name="([^"]+)"/g)].map(m => m[1]), ['Arsenal', '&lt;b&gt;x&lt;/b&gt;', 'Jannik Sinner']);
+
+    await settings.act({ act: 'open-sport', sport: 'Football' });
+    assert.equal(sheets.at(-1).title, 'Football');
+    assert.match(sheets.at(-1).body.innerHTML, /<h3 class="sport-sheet-heading">Domestic cups<\/h3>[\s\S]*data-add-league="Football" value="FA Cup" data-key="league FA Cup" >/, 'a switch per competition, under its heading');
+    assert.match(sheets.at(-1).body.innerHTML, /data-remove-league="Football" value="EPL" data-key="league EPL" checked>/);
+    sheets.at(-1).close();
+    await settings.act({ act: 'open-team', sport: 'Football', name: 'Arsenal' });
+    assert.match(sheets.at(-1).body.innerHTML, /Record every game<span class="settings-note">Set by sam<\/span>[\s\S]*data-record-every="Arsenal" data-sport="Football"[^>]*checked>/);
+    sheets.at(-1).close();
+    await settings.act({ act: 'open-team', sport: 'Tennis', name: 'Jannik Sinner' });
+    assert.ok(!/data-record-every/.test(sheets.at(-1).body.innerHTML), 'people are followed, not recorded by "every game"');
 });
 
 test('#199 / #276: changes save the whole list; unfollowing a team is at once, its "Record every game" stops when the notice ends, Undo keeps both', async () => {
@@ -95,8 +106,6 @@ test('#199 / #276: changes save the whole list; unfollowing a team is at once, i
             'GET /sports/suggestions': { suggestions: [] }, 'GET /sports/names': { names: ['Arsenal'] } });
         await settings.load();
         const click = (data) => root.listeners.click({ target: { closest: () => ({ dataset: data }) } });
-        await click({ act: 'league-up', sport: 'Football', league: 'Champions League' });
-        assert.deepEqual(stored.sports[0].leagues, ['Champions League', 'EPL'], 'the whole list, in the new order');
         await click({ act: 'name-remove', sport: 'Football', name: 'Arsenal' });
         assert.deepEqual(stored.sports[0].teams, [], 'unfollowed at once');
         assert.deepEqual(asked, [], 'no question');
@@ -137,25 +146,26 @@ test('#276 (C12): stopping a sport and removing a league are at once with Undo, 
     await ctx.toasts.at(-1)[1].action.run(); await settle();
     assert.deepEqual(stored.sports.map(x => x.sport), ['Football', 'Tennis']);
     assert.deepEqual(asked, [], 'no confirm for any of them');
-    assert.match(root.innerHTML, />Stop following</, 'the button says what it does');
 });
 
 test('#276 (C12): switching "Record every game" off is at once on the page; the rule is deleted when the notice ends, Undo keeps it', async () => {
     const rules = [{ id: 9, kind: 'team', sport: 'Football', match: 'Arsenal', enabled: true }];
     const stored = { spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] };
-    const { settings, root, calls, asked, ctx } = panel({
+    const { settings, calls, asked, ctx, sheets } = panel({
         'GET /sports/catalog': { sports: catalog }, 'GET /sports/follows': stored, 'GET /recordings/rules': rules, 'DELETE /recordings/rules/9': { success: true },
         'GET /sports/suggestions': { suggestions: [] }, 'GET /sports/names': { names: ['Arsenal'] } });
     await settings.load();
+    await settings.act({ act: 'open-team', sport: 'Football', name: 'Arsenal' });
+    const shown = () => sheets[0].body.innerHTML;
     const off = () => settings.onChange({ target: { dataset: { recordEvery: 'Arsenal', sport: 'Football' }, checked: false } });
     await off();
     assert.deepEqual(asked, []);
-    assert.doesNotMatch(root.innerHTML, /data-record-every="Arsenal" data-sport="Football" checked/, 'shown off at once');
+    assert.doesNotMatch(shown(), /data-record-every="Arsenal"[^>]*checked/, 'shown off at once');
     assert.equal(calls.some(c => c[0] === 'DELETE'), false);
     const [message, options] = ctx.toasts.at(-1);
     assert.equal(message, 'Stopped recording every Arsenal game. Recordings already made stay.');
     options.action.run(); options.onEnd('action');
-    assert.match(root.innerHTML, /data-record-every="Arsenal" data-sport="Football" checked/, 'Undo: on again, nothing was deleted');
+    assert.match(shown(), /data-record-every="Arsenal"[^>]*checked/, 'Undo: on again, nothing was deleted');
     assert.equal(calls.some(c => c[0] === 'DELETE'), false);
     await off();
     ctx.toasts.at(-1)[1].onEnd('timeout'); await settle();
@@ -191,8 +201,9 @@ test('0420: a rule that could not be stopped is said, never "Unfollowed" alone (
         'GET /sports/suggestions': { suggestions: [] }, 'GET /sports/names': { names: ['Arsenal', 'Chelsea'] } }, { answer: false });
     let refuseOff = true;
     await settings.load();
-    assert.match(root.innerHTML, /data-record-every="Arsenal" data-sport="Football" checked>/);
-    assert.match(root.innerHTML, /data-record-every="Chelsea" data-sport="Football" > Record every game/, 'switched off in Recordings: shown off');
+    const rows = (name) => settings.teamSheet({ sport: 'Football', name });
+    assert.match(rows('Arsenal'), /data-record-every="Arsenal"[^>]*checked>/);
+    assert.doesNotMatch(rows('Chelsea'), /data-record-every="Chelsea"[^>]*checked>/, 'switched off in Recordings: shown off');
     await root.listeners.change({ target: { dataset: { recordEvery: 'Chelsea', sport: 'Football' }, checked: true } });
     assert.ok(calls.some(c => c[0] === 'PUT' && c[1] === '/recordings/rules/10' && c[2].enabled === true), 'switched back on, not a second rule');
     assert.ok(!calls.some(c => c[0] === 'POST' && c[1] === '/recordings/rules'));
@@ -267,11 +278,10 @@ test('#276 review: Undo puts back only what was removed, onto the list as it is 
 test('#276 review: a team followed again inside the 10 s keeps its rule when the notice ends', async () => {
     const { server, responses } = ruleServer({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
     const { settings, root, calls, ctx } = panel(responses);
-    root.querySelector = (sel) => (sel.startsWith('input[data-name-for') ? { value: 'Arsenal' } : null);
     await settings.load();
     await root.listeners.click({ target: { closest: () => ({ dataset: { act: 'name-remove', sport: 'Football', name: 'Arsenal' } }) } });
     const [, notice] = ctx.toasts.at(-1);
-    await root.listeners.click({ target: { closest: () => ({ dataset: { act: 'name-add', sport: 'Football' } }) } });
+    await root.listeners.click({ target: { closest: () => ({ dataset: { act: 'name-add', sport: 'Football', name: 'Arsenal' } }) } });
     assert.deepEqual(server.stored.sports[0].teams, ['Arsenal']);
     notice.onEnd('timeout'); await settle();
     assert.equal(calls.filter(c => c[0] === 'DELETE').length, 0, 'the rule is not deleted');
@@ -282,11 +292,10 @@ test('#276 review: a team followed again inside the 10 s keeps its rule when the
 test('#276 review: a team followed again whose rule cannot be switched back on stays followed, and a notice says so', async () => {
     const { server, responses } = ruleServer({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
     const { settings, root, ctx } = panel(responses);
-    root.querySelector = (sel) => (sel.startsWith('input[data-name-for') ? { value: 'Arsenal' } : null);
     await settings.load();
     await root.listeners.click({ target: { closest: () => ({ dataset: { act: 'name-remove', sport: 'Football', name: 'Arsenal' } }) } });
     const [, notice] = ctx.toasts.at(-1);
-    await root.listeners.click({ target: { closest: () => ({ dataset: { act: 'name-add', sport: 'Football' } }) } });
+    await root.listeners.click({ target: { closest: () => ({ dataset: { act: 'name-add', sport: 'Football', name: 'Arsenal' } }) } });
     const put = responses['PUT /recordings/rules/9'];
     responses['PUT /recordings/rules/9'] = (body, url) => (body.enabled ? new Error('Server unavailable') : put(body, url));
     notice.onEnd('timeout'); await settle();
@@ -439,42 +448,18 @@ test('sign-off: when the notice ends with the list unknown, the rule is neither 
     assert.match(root.innerHTML, /Could not confirm whether Arsenal is still followed/);
 });
 
-test('#323: Score delay sits under Hide scores; a bad number is said beside the field, never dropped; it saves with its revision', async () => {
-    // Moved here from the retired C-O Sport page's "Scores & delay" dialog (Apple: Settings › Sport › Score delay).
-    const sent = [];
-    let conflict = false;
-    const { settings, root, ctx } = panel({
-        'GET /sports/catalog': { sports: catalog }, 'GET /sports/follows': { spoilerFree: false, sports: [] },
-        'GET /recordings/rules': [], 'GET /sports/suggestions': { suggestions: [] },
-        'GET /sports/preferences': () => ({ avoidSpoilers: false, scoreDelaySeconds: conflict ? 30 : 90, revision: conflict ? 4 : 3 }),
-        'PUT /sports/preferences': (body) => { sent.push(body); if (conflict) return Object.assign(new Error('Conflict'), { status: 409 }); return { avoidSpoilers: false, scoreDelaySeconds: body.scoreDelaySeconds, revision: 4 }; } });
+test('Score delay: kept between 0 and 300; changed on another device meanwhile, it shows that value and says so', async () => {
+    let held = { scoreDelaySeconds: 295, revision: 7 };
+    const { settings, root, calls } = panel({
+        'GET /sports/catalog': { sports: catalog }, 'GET /sports/follows': { spoilerFree: false, sports: [] }, 'GET /recordings/rules': [], 'GET /sports/suggestions': { suggestions: [] },
+        'GET /sports/preferences': () => held, 'PUT /sports/preferences': () => { held = { scoreDelaySeconds: 40, revision: 9 }; return Object.assign(new Error('changed'), { status: 409 }); } });
     await settings.load();
-    const html = root.innerHTML;
-    assert.ok(html.indexOf('Hide scores') < html.indexOf('Score delay'), 'under Hide scores');
-    assert.match(html, /<label class="setting-label" for="sport-delay">Score delay<\/label>/);
-    assert.match(html, /<input type="number" id="sport-delay" min="0" max="300" step="1" inputmode="numeric" value="90"/);
-    assert.match(html, /<button class="btn btn-sm btn-secondary" data-act="delay-save">Save score delay<\/button>/);
-    const errors = [];
-    ctx.errors = errors;
-    vm.runInContext('UI.fieldError = (input, text) => { errors.push(text); };', ctx);
-    const input = { min: '0', max: '300', value: '', focus() { this.focused = true; } };
-    root.querySelector = (sel) => (sel === '#sport-delay' ? input : null);
-    const click = () => root.listeners.click({ target: { closest: () => ({ dataset: { act: 'delay-save' } }) } });
-    for (const bad of ['', '1.5', '-1', '301', 'abc']) {
-        input.value = bad; errors.length = 0; input.focused = false;
-        await click();
-        assert.match(errors[0] || '', /Enter a whole number from 0 to 300\./, `"${bad}" is said`);
-        assert.equal(input.focused, true);
-    }
-    assert.equal(sent.length, 0, 'nothing bad is sent');
-    input.value = '0';
-    await click(); await settle();
-    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ scoreDelaySeconds: 0, revision: 3 }], '0 is a delay, sent with the revision it was read at');
-    assert.match(root.innerHTML, /Score delay saved: 0 seconds\./);
-    conflict = true; input.value = '45';
-    await click(); await settle();
+    const saving = settings.act({ act: 'delay', step: '10' });
+    assert.match(root.innerHTML, />300 seconds<[\s\S]*aria-label="10 seconds more" disabled>/);
+    await saving;
+    assert.deepEqual(calls.filter(c => c[0] === 'PUT').map(c => c[2].scoreDelaySeconds), [300]);
+    assert.match(root.innerHTML, />40 seconds</);
     assert.match(root.innerHTML, /changed on another device/);
-    assert.match(root.innerHTML, /value="30"/, 'the newer value is shown');
 });
 
 test('#323: a server without the score delay shows no row', async () => {
@@ -482,4 +467,127 @@ test('#323: a server without the score delay shows no row', async () => {
         'GET /recordings/rules': [], 'GET /sports/suggestions': { suggestions: [] }, 'GET /sports/preferences': Object.assign(new Error('Not found'), { status: 404 }) });
     await settings.load();
     assert.doesNotMatch(root.innerHTML, /Score delay/);
+});
+
+// The tiles page (web design, Dec 2026).
+const plain = (v) => JSON.parse(JSON.stringify(v));
+function served(follows, extra = {}) {
+    const server = { stored: plain(follows) };
+    return { server, ...panel({ 'GET /sports/catalog': { sports: catalog }, 'GET /sports/follows': () => server.stored, 'PUT /sports/follows': (body) => (server.stored = plain(body)),
+        'GET /recordings/rules': [], 'GET /sports/suggestions': { suggestions: [] }, 'GET /sports/names': { names: [] }, ...extra }) };
+}
+
+test('a faded tile follows its sport at once, with Undo; the last competition switched off unfollows it, and on again brings back what it had', async () => {
+    const { server, settings, ctx } = served({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['FA Cup'], teams: [] }] });
+    await settings.load();
+    await settings.act({ act: 'sport-add', sport: 'Tennis' });
+    assert.deepEqual(server.stored.sports.map(s => s.sport), ['Football', 'Tennis']);
+    assert.equal(ctx.toasts.at(-1)[0], 'Following Tennis: Grand Slams.');
+    await ctx.toasts.at(-1)[1].action.run(); await settle();
+    assert.deepEqual(server.stored.sports.map(s => s.sport), ['Football']);
+    await settings.act({ act: 'open-sport', sport: 'Football' });
+    await settings.onChange({ target: { dataset: { removeLeague: 'Football' }, value: 'FA Cup' } });
+    assert.deepEqual(server.stored.sports, []);
+    await settings.onChange({ target: { dataset: { act: 'sport-add', sport: 'Football' } } });
+    assert.deepEqual(server.stored.sports, [{ sport: 'Football', leagues: ['FA Cup'], teams: [] }]);
+});
+
+test('a sport switched off and on again in its pop-up has its place, competitions, favourites and their ids back', async () => {
+    const before = [{ sport: 'Football', leagues: ['EPL', 'FA Cup'], teams: ['Arsenal'], teamIds: [{ name: 'Arsenal', espnId: '359', league: 'EPL' }] }, { sport: 'Tennis', leagues: ['ATP Tour'], teams: [] }];
+    const { server, settings } = served({ spoilerFree: false, sports: before });
+    await settings.load();
+    await settings.act({ act: 'open-sport', sport: 'Football' });
+    await settings.act({ act: 'sport-remove', sport: 'Football' });
+    assert.deepEqual(server.stored.sports.map(s => s.sport), ['Tennis']);
+    await settings.act({ act: 'sport-add', sport: 'Football' });
+    assert.deepEqual(server.stored.sports, before);
+});
+
+test('unfollowing a team leaves a "Record every game" another account made, and says so', async () => {
+    for (const [me, rule, stops] of [[{ id: 2, role: 'viewer' }, { createdBy: 1, createdByName: 'mark' }, false], [{ id: 2, role: 'viewer' }, { createdBy: 2 }, true],
+        [{ id: 1, role: 'admin' }, { createdBy: 2, createdByName: 'sam' }, false], [{ id: 2, role: 'viewer' }, { createdBy: null }, false], [{ id: 1, role: 'admin' }, { createdBy: null }, true]]) {
+        const { server, responses } = ruleServer({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'] }] });
+        Object.assign(server.rules[0], rule);
+        const { settings, calls, ctx } = panel(responses);
+        ctx.me = me;
+        await settings.load();
+        await settings.act({ act: 'name-remove', sport: 'Football', name: 'Arsenal' });
+        assert.deepEqual(server.stored.sports[0].teams, []);
+        const words = ctx.toasts.at(-1)[0];
+        ctx.toasts.at(-1)[1].onEnd('timeout'); await settle();
+        const what = JSON.stringify([me, rule]);
+        assert.equal(calls.some(c => /^(PUT|DELETE)$/.test(c[0]) && c[1].startsWith('/recordings/rules')), stops, what);
+        assert.equal(server.rules.length, stops ? 0 : 1, what);
+        if (!stops) assert.equal(words, `Unfollowed Arsenal. ${rule.createdByName || 'Someone else'} still records every Arsenal game.`);
+    }
+});
+
+test('a dragged tile, or Earlier and Later, moves a sport to another\'s place', async () => {
+    const { server, root, settings } = served({ spoilerFree: false, sports: ['Football', 'Tennis', 'American football'].map(sport => ({ sport, leagues: [catalog.find(c => c.sport === sport).leagues[0].league], teams: [] })) });
+    await settings.load();
+    const on = (sport) => ({ closest: () => ({ dataset: { sport }, classList: { add() {} } }) });
+    root.listeners.dragstart({ type: 'dragstart', target: on('American football'), dataTransfer: { setData() {} } });
+    root.listeners.drop({ type: 'drop', target: on('Football'), preventDefault() {} });
+    await settle(); await settle();
+    assert.deepEqual(server.stored.sports.map(s => s.sport), ['American football', 'Football', 'Tennis']);
+    await settings.act({ act: 'sport-move', sport: 'American football', target: 'Football' });
+    assert.deepEqual(server.stored.sports.map(s => s.sport), ['Football', 'American football', 'Tennis']);
+});
+
+test('team ids: kept by every save, gone with their team, back with Undo and with following again', async () => {
+    const id = { name: 'Arsenal', espnId: '359', league: 'EPL', logo: '/api/logo/a', shortName: 'Arsenal' };
+    const { server, settings, ctx } = served({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL'], teams: ['Arsenal'], teamIds: [id] }] });
+    await settings.load();
+    await settings.onChange({ target: { id: 'sport-follow-spoilers', checked: true, dataset: {} } });
+    assert.deepEqual(server.stored.sports[0].teamIds, [id]);
+    await settings.act({ act: 'open-team', sport: 'Football', name: 'Arsenal' });
+    await settings.act({ act: 'name-remove', sport: 'Football', name: 'Arsenal' });
+    assert.equal(server.stored.sports[0].teamIds, undefined);
+    await ctx.toasts.at(-1)[1].action.run(); await settle();
+    assert.deepEqual(server.stored.sports[0].teamIds, [id]);
+    await settings.act({ act: 'name-remove', sport: 'Football', name: 'Arsenal' });
+    await settings.act({ act: 'name-add', sport: 'Football', name: 'Arsenal' });
+    assert.deepEqual(server.stored.sports[0].teamIds, [id]);
+});
+
+test('Add favourite: one search across every sport; a result brings its id, and its competition only when none followed lists it', async () => {
+    const rows = [{ name: 'Celtic', espnId: '256', league: 'Champions League', sport: 'Football', logo: null, kind: 'team' }, { name: 'Celtic', espnId: '256', league: 'FA Cup', sport: 'Football', logo: null, kind: 'team' },
+        { name: 'Packers', espnId: '9', league: 'NFL', sport: 'American football', logo: null, kind: 'team' }];
+    const { server, settings, sheets } = served({ spoilerFree: false, sports: [{ sport: 'Football', leagues: ['EPL', 'FA Cup'], teams: [] }] }, { 'GET /sports/names/search': { results: rows } });
+    await settings.load();
+    await settings.act({ act: 'open-add' });
+    await settings.search('cel');
+    assert.equal((sheets[0].results.innerHTML.match(/>Follow</g) || []).length, 3);
+    await settings.act({ act: 'result-follow', index: '0' });
+    assert.deepEqual(server.stored.sports[0], { sport: 'Football', leagues: ['EPL', 'FA Cup'], teams: ['Celtic'], teamIds: [{ name: 'Celtic', espnId: '256', league: 'Champions League' }] });
+    assert.equal((sheets[0].results.innerHTML.match(/>Follow</g) || []).length, 1, 'both of its rows show it followed');
+    await settings.act({ act: 'result-follow', index: '2' });
+    assert.deepEqual(server.stored.sports[1], { sport: 'American football', leagues: ['NFL'], teams: ['Packers'], teamIds: [{ name: 'Packers', espnId: '9', league: 'NFL' }] });
+});
+
+test('Add favourite: an older answer arriving last is dropped', async () => {
+    const waiting = [];
+    const { settings, sheets } = served({ spoilerFree: false, sports: [] }, { 'GET /sports/names/search': () => new Promise(r => waiting.push(r)) });
+    await settings.load();
+    await settings.act({ act: 'open-add' });
+    const old = settings.search('ce'), now = settings.search('cel');
+    await settle();
+    const answer = (name) => ({ results: [{ name, espnId: null, league: 'EPL', sport: 'Football', logo: null, kind: 'team' }] });
+    waiting[1](answer('Celtic')); waiting[0](answer('Old')); await old; await now;
+    assert.match(sheets[0].results.innerHTML, /Celtic/);
+    assert.doesNotMatch(sheets[0].results.innerHTML, /Old/);
+});
+
+test('Score delay: each press shows at once; the presses made while one is saving go as one, with the newest revision', async () => {
+    const puts = [];
+    const { settings, root } = served({ spoilerFree: false, sports: [] }, { 'GET /sports/preferences': { scoreDelaySeconds: 30, revision: 4 }, 'PUT /sports/preferences': (body) => new Promise(r => puts.push([plain(body), r])) });
+    await settings.load();
+    const done = settings.act({ act: 'delay', step: '10' });
+    settings.act({ act: 'delay', step: '10' }); settings.act({ act: 'delay', step: '10' });
+    assert.match(root.innerHTML, />60 seconds</);
+    await settle();
+    puts[0][1]({ scoreDelaySeconds: 40, revision: 5 }); await settle();
+    assert.match(root.innerHTML, />60 seconds</, 'an older answer does not take it back');
+    puts[1][1]({ scoreDelaySeconds: 60, revision: 6 }); await done;
+    assert.deepEqual(puts.map(p => p[0]), [{ scoreDelaySeconds: 40, revision: 4 }, { scoreDelaySeconds: 60, revision: 5 }]);
 });

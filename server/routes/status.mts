@@ -172,6 +172,7 @@ function liveSessions() {
             video: options.videoMode === 'copy' ? 'copy' : 'encode',
             audio: options.audioMode === 'copy' ? 'copy' : (options.audioMode === 'encode' ? 'encode' : 'auto'),
             segmentType: options.segmentType || null,
+            height: options.height || null,
             uptimeSec: Math.round((now - summary.startTime) / 1000),
             idleSec: Math.round(summary.idleMs / 1000),
             status: summary.status,

@@ -23,9 +23,9 @@ function appContext(extra = {}) {
     return c;
 }
 
-test('navigation has six items, no Home, and Live TV is the one marked current', () => {
+test('navigation has five items, no Home, no Status, and Live TV is the one marked current', () => {
     const links = [...html.matchAll(/<a [^>]*class="nav-link[^"]*"[^>]*>/g)].map(m => m[0]);
-    assert.deepEqual(links.map(l => /data-page="([^"]+)"/.exec(l)[1]), ['live', 'guide', 'sports', 'recordings', 'status', 'settings']);
+    assert.deepEqual(links.map(l => /data-page="([^"]+)"/.exec(l)[1]), ['live', 'guide', 'sports', 'recordings', 'settings']);
     assert.match(links[0], /class="nav-link active"/);
     assert.match(links[0], /aria-current="page"/);
     assert.equal(links.filter(l => l.includes('aria-current="page"')).length, 1);
@@ -43,7 +43,7 @@ test('the Home page, its script and its styles are gone', () => {
 test('the default route, an unknown hash and an old #home all open Live TV', () => {
     const c = appContext();
     const app = vm.runInContext('Object.create(App.prototype)', c);
-    app.pages = { live: {}, guide: {}, sports: {}, recordings: {}, settings: {}, status: {} };
+    app.pages = { live: {}, guide: {}, sports: {}, recordings: {}, settings: {} };
     assert.equal(app.initialPage(''), 'live');
     assert.equal(app.initialPage('home'), 'live');
     assert.equal(app.initialPage('nonsense'), 'live');
@@ -141,36 +141,4 @@ test('Back onto an old {page:"home"} entry (or any unknown page) shows Live TV a
         assert.equal(app.currentPage, 'live');
         assert.equal(c.document.title, 'Live TV · PigTV');
     }
-});
-
-// #276 review (rig keyboard pass): the phone menu closed on a link or a click outside only; Escape and Tab did nothing.
-test('the phone menu: Escape closes it and puts focus back on the button; Tab out of it closes it', () => {
-    const { createDocument, FakeEvent } = require('./helpers/fakeDom');
-    const document = createDocument();
-    const c = appContext({ document });
-    const nav = document.createElement('nav'); nav.className = 'navbar';
-    const toggle = document.createElement('button');
-    const menu = document.createElement('div');
-    const link = document.createElement('a'); link.className = 'nav-link';
-    const outside = document.createElement('button');
-    menu.appendChild(link); nav.appendChild(toggle); nav.appendChild(menu);
-    document.body.appendChild(nav); document.body.appendChild(outside);
-    const app = vm.runInContext('Object.create(App.prototype)', c);
-    app.wireMobileMenu(toggle, menu);
-    const open = () => menu.classList.contains('active');
-
-    toggle.click();
-    assert.equal(open(), true);
-    link.focus();
-    link.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
-    assert.equal(open(), false, 'Escape closes it');
-    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(document.activeElement, toggle, 'focus back on the button');
-
-    toggle.click();
-    link.dispatchEvent(new FakeEvent('focusout', { relatedTarget: toggle }));
-    assert.equal(open(), true, 'moving inside (link to button) keeps it open');
-    link.dispatchEvent(new FakeEvent('focusout', { relatedTarget: outside }));
-    assert.equal(open(), false, 'Tab out of it closes it');
-    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
 });

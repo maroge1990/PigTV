@@ -163,7 +163,7 @@ test('rule 26: no selected rows: the channel playing is not tinted and a picked 
     assert.match(glyph, /clip-path:\s*polygon/);
 });
 
-test('S4 (Q1 A): a favourite channel has the follow tint and a star right after its name, in Live TV and the Guide; Your sport too', () => {
+test('S4 (Q1 A): a favourite channel has the follow tint and a star right after its name, in Live TV and the Guide; a followed search result too', () => {
     const dark = body('main', ':root');
     assert.match(decl(dark, '--color-follow-tint').join(), /color-mix\(in srgb, var\(--color-accent\) 10%/);
     assert.deepEqual(decl(body('main', '.channel-item:has(> .favorite-btn.active)'), 'background'), ['var(--color-follow-tint)']);
@@ -173,8 +173,8 @@ test('S4 (Q1 A): a favourite channel has the follow tint and a star right after 
     assert.match(star, /color:\s*var\(--color-accent-text\)/);
     assert.match(body('main', '.epg-channel-info:has(> .favorite-btn.active)::after'), /content:\s*"\\2605"/);
     assert.doesNotMatch(star + body('main', '.channel-item:has(> .favorite-btn.active)'), /border|outline/, 'no outline');
-    assert.deepEqual(decl(body('main', '.sport-follow-row:has([data-act="name-remove"])'), 'background'), ['var(--color-follow-tint)']);
-    assert.match(body('main', '.sport-follow-row:has([data-act="name-remove"]) > span:first-child::after'), /\\2605/);
+    assert.deepEqual(decl(body('main', '.sport-result-list .is-followed'), 'background'), ['var(--color-follow-tint)']);
+    assert.match(body('main', '.sport-star'), /color:\s*var\(--color-accent-text\)/);
 });
 
 test('rule 26: Live TV says which channel plays with aria-current (no tint); the name sits in its own span so the star stays visible', () => {
