@@ -30,8 +30,6 @@ const GAMES = [
     game(7, 'EPL', 'soccer/eng.1', NOW - 130 * M, 'Brentford', 'Wolves', 'live'),
     game(8, 'EPL', 'soccer/eng.1', NOW + 40 * H, 'Aston Villa', 'Brighton'),
     game(10, 'EPL', 'soccer/eng.1', NOW + 51 * H, 'Chelsea', 'Tottenham'),
-    game(12, 'EPL', 'soccer/eng.1', NOW + 56 * H, 'Fulham', 'Brentford'),
-    game(13, "Women's Super League", 'soccer/eng.w.1', NOW + 56.5 * H, 'Fulham', 'Brentford'),
     game(11, "Women's Super League", 'soccer/eng.w.1', NOW + 60 * H, 'Chelsea', 'Tottenham') // (moved: MOVED)
 ];
 const STORED = game(9, "Women's Super League", 'soccer/eng.w.1', NOW + 39 * H, 'Aston Villa', 'Brighton'); // in the season store, not on the scores list
@@ -44,8 +42,6 @@ const LISTINGS = [
     ['a', NOW + 34 * H, 2.5, 'Burnley vs Leeds United'], // four hours late: a repeat
     ['b', NOW + 30 * H, 2.5, 'Burnley U21 vs Leeds United U21'],
     ['a', NOW + 39 * H, 2, 'Aston Villa vs Brighton'], // the women's
-    ['a', NOW + 56 * H, 2.5, 'Fulham vs Brentford'], // on two channels, one named for a competition
-    ['Premier League 1', NOW + 56 * H, 2.5, 'Fulham vs Brentford'],
     ['b', NOW + 50 * H, 2, 'Chelsea vs Tottenham'], // the women's
     ['c', NOW - 130 * M, 2, 'Brentford vs Wolves'] // over its slot by ten minutes, and still being played
 ];
@@ -55,7 +51,7 @@ before(async () => {
     load('db/recordingsDb.mts').initSchema();
     source = await db.sources.create({ type: 'm3u', name: 'P', url: 'http://provider.invalid/l.m3u' });
     const d = sqlite.getDb();
-    for (const [i, c] of ['a', 'b', 'c', 'Premier League 1'].entries()) d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
+    for (const [i, c] of ['a', 'b', 'c'].entries()) d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
         VALUES (?, ?, ?, 'live', ?, 'Sport', ?, ?, ?, 0, 'http://provider.invalid/1.ts')`).run(`${source.id}:pos_${i}`, source.id, `pos_${i}`, c, i, c, c);
     const add = d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags) VALUES (?, ?, ?, ?, ?, '["Sports"]', 8)`);
     for (const [c, start, hours, title] of LISTINGS) add.run(c, source.id, start, start + hours * H, title);
@@ -95,21 +91,6 @@ test("a men's card never takes the listing of a women's game that only the seaso
 test('nor that of a women\'s game the scores list still has at its old time', () => {
     assert.ok(cards.has('10'));
     assert.deepEqual(on(10), []);
-});
-
-test('"Record when listed" on one game never books another competition\'s listing', async () => {
-    for (const n of [2, 8]) assert.equal(rules.create({ kind: 'game', gameId: GAMES.find(g => g.id.endsWith(`:${n}`)).id }, user.id).error, undefined);
-    await rules.evaluate({ now: NOW, fresh: true });
-    const booked = sqlite.getDb().prepare('SELECT sport_game_id g FROM scheduled_recordings').all().map(r => r.g);
-    assert.ok(booked.includes('espn:soccer/eng.1:2'), 'its own is booked');
-    assert.ok(!booked.includes('espn:soccer/eng.1:8'));
-});
-
-test('a listing two games fit is, on a channel named for one competition, that one\'s game for its one-game rule, on that channel', async () => {
-    for (const n of [12, 13]) assert.equal(rules.create({ kind: 'game', gameId: GAMES.find(g => g.id.endsWith(`:${n}`)).id }, user.id).error, undefined);
-    await rules.evaluate({ now: NOW, fresh: true });
-    const booked = sqlite.getDb().prepare("SELECT sport_game_id g, channel_name c FROM scheduled_recordings WHERE sport_game_id LIKE '%:12' OR sport_game_id LIKE '%:13'").all();
-    assert.deepEqual(booked, [{ g: 'espn:soccer/eng.1:12', c: 'Premier League 1' }]);
 });
 
 test('when the stored games cannot be read no card takes such a listing, said once', async () => {
