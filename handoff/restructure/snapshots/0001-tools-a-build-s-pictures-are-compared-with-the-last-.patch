@@ -1,0 +1,1772 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:00:54 +0000
+Subject: [PATCH] tools: a build's pictures are compared with the last
+ release's kept ones, and only of the screens it can reach
+
+Tools/snapshots.sh reference | check | accept. The app runs on a clock that stands still (a test-only library loaded at launch,
+never linked), so the old version's pictures can be kept instead of taken again. Which screens: Tools/snapshot-select.py.
+Not part of any gate.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSGdVKaUzg8VtEcfX8
+---
+ PigTVUITests/PopUpSportFixture.swift         |   2 +-
+ PigTVUITests/SnapshotBaselineUITests.swift   |  46 ++-
+ PigTVUITests/SportRedesignShotsUITests.swift |   2 +-
+ PigTVUITests/UIFixture.swift                 |   6 +
+ TESTING.md                                   |  12 +
+ Tools/snapshot-areas.json                    |  46 +++
+ Tools/snapshot-clock.c                       |  73 +++++
+ Tools/snapshot-diff.swift                    | 161 +++++++--
+ Tools/snapshot-select.py                     |  98 ++++++
+ Tools/snapshot-store.py                      | 241 ++++++++++++++
+ Tools/snapshot_diff_test.py                  | 109 +++++++
+ Tools/snapshot_select_test.py                |  75 +++++
+ Tools/snapshots.sh                           | 325 +++++++++++++++++--
+ Tools/snapshots_test.py                      | 275 ++++++++++++++++
+ 14 files changed, 1403 insertions(+), 68 deletions(-)
+ create mode 100644 Tools/snapshot-areas.json
+ create mode 100644 Tools/snapshot-clock.c
+ create mode 100644 Tools/snapshot-select.py
+ create mode 100644 Tools/snapshot-store.py
+ create mode 100644 Tools/snapshot_diff_test.py
+ create mode 100644 Tools/snapshot_select_test.py
+ create mode 100644 Tools/snapshots_test.py
+
+diff --git a/PigTVUITests/PopUpSportFixture.swift b/PigTVUITests/PopUpSportFixture.swift
+index 731ca4d4..35f1660b 100644
+--- a/PigTVUITests/PopUpSportFixture.swift
++++ b/PigTVUITests/PopUpSportFixture.swift
+@@ -28,7 +28,7 @@ enum PopUpSportFixture {
+         guard let json = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any] else {
+             throw NSError(domain: "PopUpSportFixture", code: 1, userInfo: [NSLocalizedDescriptionKey: "not an object"])
+         }
+-        let delta = Date().timeIntervalSince1970 * 1000 - (json["now"] as? Double ?? 0)
++        let delta = UIFixture.now.timeIntervalSince1970 * 1000 - (json["now"] as? Double ?? 0)
+         guard var pages = shifted(json, by: delta) as? [String: Any], var front = pages["front"] as? [String: Any],
+               var games = front["games"] as? [[String: Any]] else {
+             throw NSError(domain: "PopUpSportFixture", code: 2, userInfo: [NSLocalizedDescriptionKey: "no front games"])
+diff --git a/PigTVUITests/SnapshotBaselineUITests.swift b/PigTVUITests/SnapshotBaselineUITests.swift
+index 00a109bc..9e5fdfa2 100644
+--- a/PigTVUITests/SnapshotBaselineUITests.swift
++++ b/PigTVUITests/SnapshotBaselineUITests.swift
+@@ -5,6 +5,7 @@ import XCTest
+ // it is the baseline the move and each rebuilt area must match (Tools/snapshots.sh capture/compare); the comparison is
+ // Tools/snapshot-diff.swift. A screenshot suite (Tools/test.sh VISUAL): it asserts only that each screen launched.
+ // Attachments are named <device>-<screen>-[landscape-]<appearance>[-unsettled]; with PIGTV_SCREENSHOT_DIR also saved as PNGs there.
++// One that never settled (a spinner) also has <name without -unsettled>-moving-<n>: where it moves, for the comparison to leave out.
+ final class SnapshotBaselineUITests: XCTestCase {
+     /// Every fixture screen PigTVApp.root opens (keep in step with it and DesignTestScreen.screens).
+     static let screens = [
+@@ -16,6 +17,15 @@ final class SnapshotBaselineUITests: XCTestCase {
+         "recording-resume", "signin-server", "sport-picker-qualities", "sport-picker-qualities-later", "record-qualities",
+     ]
+ 
++    /// Tools/snapshots.sh check: only the screens a change can reach (PIGTV_SNAPSHOT_SCREENS, comma separated), only these
++    /// appearances (PIGTV_SNAPSHOT_APPEARANCES). Unset or empty: all. A name that is not one fails, never a quiet nothing.
++    private func chosen(_ variable: String, of all: [String]) -> [String] {
++        let names = (ProcessInfo.processInfo.environment[variable] ?? "").split(separator: ",").map(String.init)
++        XCTAssertTrue(Set(names).isSubset(of: all), "\(variable) names something unknown: \(names)")
++        return names.isEmpty ? all : all.filter(names.contains)
++    }
++    private var chosenScreens: [String] { chosen("PIGTV_SNAPSHOT_SCREENS", of: Self.screens) }
++
+     override func setUp() { continueAfterFailure = true }
+ 
+     private var device: String {
+@@ -28,17 +38,19 @@ final class SnapshotBaselineUITests: XCTestCase {
+         #endif
+     }
+ 
+-    /// A shot once two in a row are the same (up to `timeout`); `settled` false when the screen kept changing.
+-    private func settledShot(timeout: TimeInterval = 12) -> (XCUIScreenshot, Bool) {
+-        var last = XCUIScreen.main.screenshot()
++    /// A shot once two in a row are the same (up to `timeout`); `moving` holds the last few before it when the screen
++    /// kept changing: one other picture can show a spinner at the same moment of its turn, and so not that it turns.
++    private func settledShot(timeout: TimeInterval = 12) -> (XCUIScreenshot, moving: [XCUIScreenshot]) {
++        var last = XCUIScreen.main.screenshot(), earlier: [XCUIScreenshot] = []
+         let deadline = Date().addingTimeInterval(timeout)
+         while Date() < deadline {
+             Thread.sleep(forTimeInterval: 0.8)
+             let next = XCUIScreen.main.screenshot()
+-            if next.pngRepresentation == last.pngRepresentation { return (next, true) }
++            if next.pngRepresentation == last.pngRepresentation { return (next, []) }
++            earlier = (earlier + [last]).suffix(6)
+             last = next
+         }
+-        return (last, false)
++        return (last, earlier)
+     }
+ 
+     /// `landscape` (iPad): the screen's picture lies on its side but is whole; `app.screenshot()` cuts off a fifth of it there.
+@@ -50,12 +62,11 @@ final class SnapshotBaselineUITests: XCTestCase {
+         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "\(screen) did not launch")
+         Thread.sleep(forTimeInterval: 1.5)
+         if landscape { XCTAssertGreaterThan(app.frame.width, app.frame.height, "\(screen) is not in landscape") }
+-        let (shot, settled) = settledShot()
+-        let name = "\(device)-\(screen)-\(landscape ? "landscape-" : "")\(appearance)" + (settled ? "" : "-unsettled")
+-        let attachment = XCTAttachment(screenshot: shot)
+-        attachment.name = name
+-        attachment.lifetime = .keepAlways
+-        add(attachment)
++        let (shot, moving) = settledShot()
++        let plain = "\(device)-\(screen)-\(landscape ? "landscape-" : "")\(appearance)"
++        let name = plain + (moving.isEmpty ? "" : "-unsettled")
++        attach(shot, name)
++        for (n, picture) in moving.enumerated() { attach(picture, "\(plain)-moving-\(n + 1)") }
+         if let dir = ProcessInfo.processInfo.environment["PIGTV_SCREENSHOT_DIR"], !dir.isEmpty {
+             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+             try? shot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+@@ -63,6 +74,13 @@ final class SnapshotBaselineUITests: XCTestCase {
+         app.terminate()
+     }
+ 
++    private func attach(_ shot: XCUIScreenshot, _ name: String) {
++        let attachment = XCTAttachment(screenshot: shot)
++        attachment.name = name
++        attachment.lifetime = .keepAlways
++        add(attachment)
++    }
++
+     @MainActor
+     func testEveryFixtureScreenLight() { every("light") }
+ 
+@@ -77,8 +95,8 @@ final class SnapshotBaselineUITests: XCTestCase {
+         let device = device
+         XCUIDevice.shared.orientation = .landscapeLeft
+         defer { XCUIDevice.shared.orientation = .portrait }
+-        for appearance in ["light", "dark"] {
+-            for screen in Self.screens { shoot(screen, appearance: appearance, device: device, landscape: true) }
++        for appearance in chosen("PIGTV_SNAPSHOT_APPEARANCES", of: ["light", "dark"]) {
++            for screen in chosenScreens { shoot(screen, appearance: appearance, device: device, landscape: true) }
+         }
+     }
+     #endif
+@@ -88,6 +106,6 @@ final class SnapshotBaselineUITests: XCTestCase {
+         XCUIDevice.shared.orientation = .portrait
+         #endif
+         let device = device
+-        for screen in Self.screens { shoot(screen, appearance: appearance, device: device) }
++        for screen in chosenScreens { shoot(screen, appearance: appearance, device: device) }
+     }
+ }
+diff --git a/PigTVUITests/SportRedesignShotsUITests.swift b/PigTVUITests/SportRedesignShotsUITests.swift
+index 13dc8aa9..8bd4713e 100644
+--- a/PigTVUITests/SportRedesignShotsUITests.swift
++++ b/PigTVUITests/SportRedesignShotsUITests.swift
+@@ -37,7 +37,7 @@ final class SportRedesignShotsUITests: XCTestCase {
+         let read = { (name: String) throws -> [String: Any] in
+             try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: UIFixture.url(name))) as? [String: Any])
+         }
+-        let clock = Date().timeIntervalSince1970 * 1000
++        let clock = UIFixture.now.timeIntervalSince1970 * 1000
+         let front = try read("sport-front-0427.json")
+         let app = XCUIApplication()
+         app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "front"
+diff --git a/PigTVUITests/UIFixture.swift b/PigTVUITests/UIFixture.swift
+index 415a4acf..41b2fa0a 100644
+--- a/PigTVUITests/UIFixture.swift
++++ b/PigTVUITests/UIFixture.swift
+@@ -18,4 +18,10 @@ enum UIFixture {
+ 
+     /// The folder that holds the fixtures (they are copied side by side).
+     static func folder() throws -> URL { try url("sport-pages-d43.json").deletingLastPathComponent() }
++
++    /// Now, as the app has it: a screenshot run gives the app a fixed clock (Tools/snapshot-clock.c), and a fixture's times
++    /// moved to the real now would be days away from it.
++    static var now: Date {
++        ProcessInfo.processInfo.environment["PIGTV_CLOCK_AT"].flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:)) ?? Date()
++    }
+ }
+diff --git a/TESTING.md b/TESTING.md
+index 451a4b0c..1d24fd72 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -98,6 +98,18 @@ plans, gate scripts, assets, plists, Shared/Top Shelf, the UI tests' helpers: th
+ Mac (`Tools/testflight.sh`) needs one `sh Tools/mac-gate.sh release` pass on its commit (Mark, 23 Dec 2026): every suite on the three
+ devices, then the screenshot suites; `Tools/test_release_gate_test.sh` tries what must be refused. Both CI and the Mac check out the server's `test/golden`, so `GoldenChecks` runs.
+ 
++**Pictures of a build against the last release (`Tools/snapshots.sh`, 23 Dec 2026).** Not part of any gate. `reference` photographs
++every offline screen (`SnapshotBaselineUITests`, dark; the 13-inch iPad in landscape too) twice on the four simulators and keeps the
++set by commit in `~/pigtv-build/pictures`; `check` photographs a later build once and compares it with that set; `accept` makes the
++pictures that differed the stored ones when every difference is as intended, taking them a second time first. `check` takes only the screens the change can reach, by area
++(`Tools/snapshot-select.py`, `Tools/snapshot-areas.json`; tests, no Mac needed: `python3 Tools/snapshot_select_test.py`, `python3 Tools/snapshots_test.py`; on a Mac also `python3 Tools/snapshot_diff_test.py`: what a mask may hide), and a few key ones; shared code, assets and
++fixtures take every screen. **A new screen in the suite goes in that table.** It follows a file to the areas that name what it declares, one
++step, so a change that reaches another area some other way is seen only when every screen is taken (`PIGTV_SNAPSHOT_ALL=1`).
++The app runs on a fixed clock and time zone (`Tools/snapshot-clock.c`, loaded into the simulator's app at launch, never linked), so the
++hour of the run changes nothing, and stands still, so a slow launch doesn't move the Guide or a countdown; where a spinner turns is left out
++(a few extra pictures of a screen that never settles, in `moving/`). The fixtures have no video, so the player's screens show its start and
++its errors, not the controls over a playing picture: those have their own tests. A run without that clock fails, and so does a comparison across another Xcode or simulator.
++
+ **Test plans and Xcode Cloud (#351).** The scheme has two test plans. `PigTV.xctestplan` skips nothing; `Tools/test.sh` names it (`-testPlan PigTV`), and in Xcode choose it with Product › Test Plan. `XcodeCloud.xctestplan` is the scheme's Only the cloud plan sets `PIGTV_SOURCES_MAY_BE_ABSENT=1`, so only there does a source scan skip for want of the source tree; under the full plan a missing checkout fails (Codex review of 1.18.1, #411).
+ default because the release workflow's Test actions can only "Use scheme settings" (Xcode 27): Xcode Cloud builds on one
+ machine and runs `test-without-building` on another that has only the build products, so it leaves out the static source scans
+diff --git a/Tools/snapshot-areas.json b/Tools/snapshot-areas.json
+new file mode 100644
+index 00000000..e0b67141
+--- /dev/null
++++ b/Tools/snapshot-areas.json
+@@ -0,0 +1,46 @@
++{
++ "version": 1,
++ "about": "Which areas each screen of SnapshotBaselineUITests shows (Tools/snapshot-select.py). A change takes the pictures of the screens that show its area, or an area that uses what the changed file declares, and the key screens; a change in a shared area, an asset or a fixture takes every screen. A screen not named here is always taken.",
++ "key": ["front", "tab-guide", "tab-recordings", "tab-search", "tab-settings", "player"],
++ "screens": {
++  "home": ["SportCore", "SportUI"],
++  "front": ["SportCore", "SportUI"],
++  "guide": ["GuideCore", "GuideUI"],
++  "tab-guide": ["GuideCore", "GuideUI"],
++  "tab-recordings": ["RecordingsCore", "RecordingsUI", "SportCore"],
++  "tab-search": ["SearchCore", "SearchUI", "GuideCore", "GuideUI", "SportCore", "SportUI", "RecordingsCore", "RecordingsUI"],
++  "settings": ["SettingsUI"],
++  "tab-settings": ["SettingsUI"],
++  "settings-sport": ["SettingsUI", "SportCore", "SportUI"],
++  "player": ["PlayerCore", "PlayerUI", "SportCore", "SportUI"],
++  "player-starting": ["PlayerCore", "PlayerUI"],
++  "player-tuning": ["PlayerCore", "PlayerUI"],
++  "player-games": ["PlayerCore", "PlayerUI", "SportCore", "SportUI"],
++  "topshelf-cards": ["GuideCore", "SportCore"],
++  "programme": ["GuideCore", "GuideUI", "RecordingsCore", "RecordingsUI"],
++  "programme-later": ["GuideCore", "GuideUI", "RecordingsCore", "RecordingsUI"],
++  "record": ["GuideCore", "GuideUI", "RecordingsCore", "RecordingsUI"],
++  "record-change": ["GuideCore", "GuideUI", "RecordingsCore", "RecordingsUI"],
++  "record-sport": ["RecordingsCore", "RecordingsUI", "SportCore", "SportUI"],
++  "record-qualities": ["RecordingsCore", "RecordingsUI", "SportCore", "SportUI"],
++  "schedule": ["GuideCore", "GuideUI", "RecordingsCore", "RecordingsUI"],
++  "channel": ["GuideCore", "GuideUI", "RecordingsCore", "RecordingsUI"],
++  "search": ["SearchCore", "SearchUI", "GuideCore", "GuideUI"],
++  "recording": ["RecordingsCore", "RecordingsUI"],
++  "recordings": ["RecordingsCore", "RecordingsUI", "SportCore"],
++  "recording-game": ["RecordingsCore", "RecordingsUI", "SportCore", "SportUI"],
++  "recording-player": ["PlayerCore", "PlayerUI", "RecordingsCore", "RecordingsUI"],
++  "recording-player-golive": ["PlayerCore", "PlayerUI", "RecordingsCore", "RecordingsUI"],
++  "recording-loading": ["PlayerCore", "PlayerUI", "RecordingsCore", "RecordingsUI"],
++  "recording-preparing": ["PlayerCore", "PlayerUI", "RecordingsCore", "RecordingsUI"],
++  "recording-error": ["PlayerCore", "PlayerUI", "RecordingsCore", "RecordingsUI"],
++  "recording-resume": ["PlayerCore", "PlayerUI", "RecordingsCore", "RecordingsUI"],
++  "sport-channels": ["SportCore", "SportUI"],
++  "sport-picker-qualities": ["SportCore", "SportUI"],
++  "sport-picker-qualities-later": ["SportCore", "SportUI", "RecordingsCore", "RecordingsUI"],
++  "unreachable": ["SettingsUI"],
++  "onboarding": ["SettingsUI"],
++  "pairing": ["SettingsUI"],
++  "signin-server": ["SettingsUI"]
++ }
++}
+diff --git a/Tools/snapshot-clock.c b/Tools/snapshot-clock.c
+new file mode 100644
+index 00000000..03133677
+--- /dev/null
++++ b/Tools/snapshot-clock.c
+@@ -0,0 +1,73 @@
++// The screenshots' fixed clock (Tools/snapshots.sh). A small library for the simulator, loaded into the app when a
++// screenshot run launches it (DYLD_INSERT_LIBRARIES in the run's own .xctestrun): never linked, never in the project, so
++// it cannot be in the app that ships. In every launch it is PIGTV_CLOCK_AT (seconds since 1970), and stays so: a
++// clock that ran on would move the Guide and every countdown by however slow the launch was. Only the time of day is changed: the monotonic clocks (animations, waits, playback) are not touched.
++// It appends one line to PIGTV_CLOCK_PROOF per launch, the time CoreFoundation then reads and the screen, so the run can check
++// that the app really had this clock.
++#include <CoreFoundation/CoreFoundation.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/time.h>
++#include <time.h>
++#include <unistd.h>
++
++#define SECOND 1000000000ull
++
++static uint64_t start_ns; // 0: no PIGTV_CLOCK_AT, the real clock
++
++static int pig_gettimeofday(struct timeval *tv, void *tz) {
++    int result = gettimeofday(tv, tz);
++    if (start_ns && tv && result == 0) {
++        tv->tv_sec = (time_t)(start_ns / SECOND);
++        tv->tv_usec = 0;
++    }
++    return result;
++}
++
++static int pig_clock_gettime(clockid_t id, struct timespec *ts) {
++    int result = clock_gettime(id, ts);
++    if (start_ns && id == CLOCK_REALTIME && ts && result == 0) {
++        ts->tv_sec = (time_t)(start_ns / SECOND);
++        ts->tv_nsec = 0;
++    }
++    return result;
++}
++
++static uint64_t pig_clock_gettime_nsec_np(clockid_t id) {
++    return start_ns && id == CLOCK_REALTIME ? start_ns : clock_gettime_nsec_np(id);
++}
++
++static time_t pig_time(time_t *out) {
++    if (!start_ns) return time(out);
++    time_t now = (time_t)(start_ns / SECOND);
++    if (out) *out = now;
++    return now;
++}
++
++#define INTERPOSE(replacement, original) \
++    __attribute__((used)) static const struct { const void *new_; const void *old_; } interpose_##original \
++        __attribute__((section("__DATA,__interpose"))) = { (const void *)&replacement, (const void *)&original }
++
++INTERPOSE(pig_gettimeofday, gettimeofday);
++INTERPOSE(pig_clock_gettime, clock_gettime);
++INTERPOSE(pig_clock_gettime_nsec_np, clock_gettime_nsec_np);
++INTERPOSE(pig_time, time);
++
++__attribute__((constructor)) static void begin(void) {
++    const char *at = getenv("PIGTV_CLOCK_AT");
++    if (!at || !*at) return;
++    start_ns = strtoull(at, NULL, 10) * SECOND;
++    const char *proof = getenv("PIGTV_CLOCK_PROOF");
++    int file = proof && *proof ? open(proof, O_WRONLY | O_CREAT | O_APPEND, 0644) : -1;
++    if (file < 0) return;
++    // Through CoreFoundation, as the app reads the time: this library's own calls would not show that it works. With the
++    // screen, so that every picture's own launch is accounted for (Tools/snapshot-store.py).
++    const char *screen = getenv("PIGTV_UI_TEST_SCREEN"), *appearance = getenv("PIGTV_UI_TEST_APPEARANCE");
++    char line[256];
++    int length = snprintf(line, sizeof line, "%.0f %s %s\n", CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970,
++                          screen && *screen ? screen : "-", appearance && *appearance ? appearance : "-");
++    if (length > 0 && length < (int)sizeof line) (void)!write(file, line, (size_t)length);
++    close(file);
++}
+diff --git a/Tools/snapshot-diff.swift b/Tools/snapshot-diff.swift
+index a48a6eda..cbc9ce21 100644
+--- a/Tools/snapshot-diff.swift
++++ b/Tools/snapshot-diff.swift
+@@ -1,12 +1,21 @@
+ // Restructure phase 0 [R1-M1] (PigTV docs/specs/restructure-plan.md): compares two snapshot sets (Tools/snapshots.sh).
+ //   snapshot-diff <baseline> <candidate> [--noise <baseline-2>] [--channel 8] [--max-fraction 0.0005] [--dilate 6] [--max-masked 0.15]
+-//                [--out <dir>]
++//                [--out <dir>] [--screens a,b]
++// --screens: only these screens were taken; the baseline's others are counted, not missed. One of these that is not there still is.
+ // Each <device>-<screen>-<appearance>.png in <baseline> must be in <candidate> at the same size, and differ in no more than
+ // --max-fraction of its pixels (a pixel differs when a channel moves more than --channel of 255). Pixels that differ between
+ // two captures of the same build (--noise: clocks, live times, a caret) are left out, widened by --dilate points so text
+-// that ticks does not count. A shot whose two baselines differ over more than --max-masked of it is not masked (the mask would
++// that ticks does not count. So are those that keep changing over a picture's own <folder>/moving/<name>-moving-<n>.png,
++// in either of the two: a screen that never settled has a few, since a pair can show a spinner at the same moment of its turn. A shot whose two baselines differ over more than --max-masked of it is not masked (the mask would
+ // hide the screen, and pass anything): it must match either baseline, else it is REVIEW, to be looked at. A "-unsettled" suffix (the screen never stopped changing) is ignored for the match and noted.
+-// Writes <out>/<name>-diff.png (changes red over a dimmed candidate) for each failure. A baseline folder with no candidate folder is one line. Exit 0: all match; 1: any differs.
++// Writes <out>/<name>-diff.png (changes red over a dimmed candidate) for each failure. A baseline folder with no candidate folder is one line.
++// --results <file>: one line per picture, its verdict (ok, differs, new, gone) and name; with it, a picture only one side has is a difference.
++// It also judges locally there: more than --tile-pixels (20) changed pixels in any 32 x 32 tile is a difference, however small a part of the
++// picture that is (a changed word is under --max-fraction), and a picture whose two baselines are too different to mask always is one.
++// So is one whose two baselines differ (by that measure) where neither keeps moving: something came in time for one of them only.
++// So is one that settles where both baselines never did, or the other way round, and one that moves where they don't.
++// --pair: the two are captures of one build; only says what moves by itself in each, and how much of the picture that masks. Exit 0, or 2.
++// Exit 0: all match; 1: any differs; 2: not compared (nothing to compare, or a picture that can't be read).
+ import CoreGraphics
+ import Foundation
+ import ImageIO
+@@ -97,6 +106,45 @@ func shots(in folder: String) -> [String: URL] {
+     return out
+ }
+ 
++/// The other pictures of the ones that never settled, by picture.
++func moving(in folder: String) -> [String: [URL]] {
++    let beside = URL(fileURLWithPath: folder).appendingPathComponent("moving")
++    var out: [String: [URL]] = [:]
++    for name in ((try? FileManager.default.contentsOfDirectory(atPath: beside.path)) ?? []).sorted() where name.hasSuffix(".png") {
++        guard let mark = name.range(of: "-moving-", options: .backwards) else { continue }
++        out[String(name[..<mark.lowerBound]), default: []].append(beside.appendingPathComponent(name))
++    }
++    return out
++}
++
++/// Where a picture that never settled moves: what changed at least twice over the shots before it (`earlier`, in order) and itself.
++/// Something that arrives late changes once, and stays part of the comparison. nil when a shot can't be read or is another size.
++func turns(_ shot: Image, _ earlier: [URL]) -> [Bool]? {
++    var once = [Bool](repeating: false, count: shot.width * shot.height), twice = once
++    var last: Image?
++    for n in 0...earlier.count where !earlier.isEmpty {
++        guard let next = n < earlier.count ? load(earlier[n]) : shot, next.width == shot.width, next.height == shot.height else { return nil }
++        if let last {
++            for (i, differs) in differing(last, next, threshold: channel).enumerated() where differs {
++                if once[i] { twice[i] = true } else { once[i] = true }
++            }
++        }
++        last = next
++    }
++    return twice
++}
++
++/// What moves by itself in one build, from its two captures: `mask` where either of them turns, widened, and `apart` where they differ
++/// anywhere else. Something that had come in time for one of them only is not movement: it must not be masked. nil: a shot can't be read.
++func movement(_ key: String, _ a: Image, _ b: Image, _ first: [String: [URL]], _ second: [String: [URL]]) -> (mask: [Bool], apart: [Bool])? {
++    guard var mask = turns(a, first[key] ?? []), let two = turns(b, second[key] ?? []) else { return nil }
++    for i in 0..<mask.count where two[i] { mask[i] = true }
++    mask = dilate(mask, width: a.width, height: a.height, radius: dilation)
++    var apart = differing(a, b, threshold: channel)
++    for i in 0..<apart.count where mask[i] { apart[i] = false }
++    return (mask, apart)
++}
++
+ var args = Array(CommandLine.arguments.dropFirst())
+ func option(_ name: String) -> String? {
+     guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+@@ -110,33 +158,97 @@ let maxFraction = Double(option("--max-fraction") ?? "0.0005") ?? 0.0005
+ let dilation = Int(option("--dilate") ?? "6") ?? 6
+ let maxMasked = Double(option("--max-masked") ?? "0.15") ?? 0.15
+ let outDir = option("--out")
++let resultsPath = option("--results")
++let tilePixels = Int(option("--tile-pixels") ?? "20") ?? 20
++let isPair = args.contains("--pair")
++args.removeAll { $0 == "--pair" }
++let taken = option("--screens").map { Set($0.split(separator: ",").map(String.init)) }
++
++/// <device>-<screen>-[landscape-]<appearance> -> <screen>.
++func screen(of key: String) -> String {
++    var parts = key.split(separator: "-").map(String.init).dropFirst()
++    if parts.last == "light" || parts.last == "dark" { parts.removeLast() }
++    if parts.last == "landscape" { parts.removeLast() }
++    return parts.joined(separator: "-")
++}
+ guard args.count == 2 else {
+     FileHandle.standardError.write(Data("usage: snapshot-diff <baseline> <candidate> [--noise <dir>] [--channel n] [--max-fraction f] [--dilate px] [--out dir]\n".utf8))
+     exit(2)
+ }
+-let baseline = shots(in: args[0]), candidate = shots(in: args[1]), noise = noiseDir.map(shots(in:)) ?? [:]
++let everything = shots(in: args[0])
++let baseline = everything.filter { taken?.contains(screen(of: $0.key)) ?? true }
++let candidate = shots(in: args[1]), noise = noiseDir.map(shots(in:)) ?? [:]
++let stillTurning = moving(in: args[0]), noiseTurning = noiseDir.map(moving(in:)) ?? [:], candidateTurning = moving(in: args[1])
++func neverSettled(_ picture: URL) -> Bool { picture.lastPathComponent.contains("-unsettled") }
+ guard !baseline.isEmpty else { print("snapshot-diff: no baseline shots in \(args[0])"); exit(2) }
+-guard !candidate.isEmpty else { print("snapshot-diff: no shots in \(args[1]): this device was not captured"); exit(1) }
++guard !candidate.isEmpty else { print("snapshot-diff: no shots in \(args[1]): this device was not captured"); exit(resultsPath == nil ? 1 : 2) }
+ if let outDir { try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true) }
+ 
+-var failures = 0, unsettled = 0
++/// The most changed pixels in one 32 x 32 tile.
++func worstTile(_ changed: [Bool], ignoring ignore: [Bool], width: Int) -> Int {
++    let columns = (width + 31) / 32
++    var tiles = [Int](repeating: 0, count: columns * ((changed.count / width + 31) / 32))
++    for i in 0..<changed.count where changed[i] && !ignore[i] { tiles[i / width / 32 * columns + i % width / 32] += 1 }
++    return tiles.max() ?? 0
++}
++
++if isPair {
++    var broken = 0, still = 0
++    for key in baseline.keys.sorted() {
++        guard let a = load(baseline[key]!), let b = candidate[key].flatMap(load), a.width == b.width, a.height == b.height else {
++            print("UNREADABLE \(key): not a pair"); broken += 1; continue
++        }
++        guard let moved = movement(key, a, b, stillTurning, candidateTurning) else {
++            print("UNREADABLE \(key): its moving pictures"); broken += 1; continue
++        }
++        let masked = Double(moved.mask.filter { $0 }.count) / Double(moved.mask.count), apart = moved.apart.filter { $0 }.count
++        if masked == 0, apart == 0 { still += 1; continue }
++        let tile = worstTile(moved.apart, ignoring: moved.mask, width: a.width), bad = masked > maxMasked || tile > tilePixels
++        print("\(bad ? "UNSTABLE" : "moves   ") \(key): " + String(format: "%.2f%% masked", masked * 100)
++            + ", the two differ in \(apart) px elsewhere, at most \(tile) in a tile" + (bad ? ": every check will ask to look at it" : ""))
++    }
++    print("snapshot-diff: \(baseline.count) pairs, \(still) the same to the pixel")
++    exit(broken == 0 ? 0 : 2)
++}
++
++var failures = 0, unsettled = 0, unreadable = 0
++var results: [String] = []
+ for key in baseline.keys.sorted() {
+     let base = baseline[key]!
+-    guard let cand = candidate[key] else { print("MISSING  \(key): not in the candidate"); failures += 1; continue }
++    guard let cand = candidate[key] else { print("MISSING  \(key): not in the candidate"); failures += 1; results.append("gone\t\(key)"); continue }
+     if base.lastPathComponent.contains("-unsettled") || cand.lastPathComponent.contains("-unsettled") { unsettled += 1 }
+-    guard let a = load(base), let b = load(cand) else { print("UNREADABLE \(key)"); failures += 1; continue }
++    guard let a = load(base), let b = load(cand) else { print("UNREADABLE \(key)"); failures += 1; unreadable += 1; continue }
+     guard a.width == b.width, a.height == b.height else {
+-        print("SIZE     \(key): \(a.width)x\(a.height) -> \(b.width)x\(b.height)"); failures += 1; continue
++        print("SIZE     \(key): \(a.width)x\(a.height) -> \(b.width)x\(b.height)"); failures += 1; results.append("differs\t\(key)"); continue
+     }
+     var ignore = [Bool](repeating: false, count: a.width * a.height)
+     var changed = differing(a, b, threshold: channel)
+-    var masked = 0.0, unstable = false
++    var masked = 0.0, unstable = false, settling = ""
++    if resultsPath != nil {
++        // The candidate's own movement counts where the mask does not cover it.
++        guard let its = turns(b, candidateTurning[key] ?? []) else { print("UNREADABLE \(key): its moving pictures"); failures += 1; unreadable += 1; continue }
++        for i in 0..<changed.count where its[i] { changed[i] = true }
++        let before = [base, noise[key]].compactMap { $0 }.map(neverSettled)
++        if neverSettled(cand), !before.contains(true) { settling = ", it never settles now" }
++        if !neverSettled(cand), !before.contains(false) { settling = ", it settles now" }
++    }
++    if noiseDir != nil, resultsPath != nil, noise[key].flatMap(load) == nil {
++        print("UNREADABLE \(key): its second capture"); failures += 1; unreadable += 1; continue
++    }
+     if let n = noise[key].flatMap(load) {
+         if n.width == a.width, n.height == a.height {
+-            ignore = dilate(differing(a, n, threshold: channel), width: a.width, height: a.height, radius: dilation)
++            guard let moved = movement(key, a, n, stillTurning, noiseTurning) else {
++                print("UNREADABLE \(key): its moving pictures"); failures += 1; unreadable += 1; continue
++            }
++            ignore = moved.mask
++            if resultsPath == nil { // captures on the real clock: all that differs is taken for time
++                for (i, differs) in dilate(moved.apart, width: a.width, height: a.height, radius: dilation).enumerated() where differs { ignore[i] = true }
++            } else {
++                unstable = worstTile(moved.apart, ignoring: ignore, width: a.width) > tilePixels
++            }
+             masked = Double(ignore.filter { $0 }.count) / Double(ignore.count)
+         }
+-        if masked > maxMasked || n.width != a.width || n.height != a.height {
++        if unstable || masked > maxMasked || n.width != a.width || n.height != a.height {
+             unstable = true
+             ignore = [Bool](repeating: false, count: ignore.count)
+             if n.width == b.width, n.height == b.height {
+@@ -148,11 +260,14 @@ for key in baseline.keys.sorted() {
+     var count = 0
+     for i in 0..<changed.count where changed[i] && !ignore[i] { count += 1 }
+     let fraction = Double(count) / Double(changed.count)
+-    let verdict = fraction <= maxFraction ? "ok      " : unstable ? "REVIEW  " : "DIFFERS "
+-    let line = "\(verdict) \(key): " + String(format: "%.4f%% changed (%d px), ", fraction * 100, count)
++    let tile = worstTile(changed, ignoring: ignore, width: a.width)
++    let matches = fraction <= maxFraction && (resultsPath == nil || (tile <= tilePixels && !unstable && settling.isEmpty))
++    let verdict = matches ? "ok      " : unstable ? "REVIEW  " : "DIFFERS "
++    let line = "\(verdict) \(key): " + String(format: "%.4f%% changed (%d px, at most %d in a tile), ", fraction * 100, count, tile)
+         + (unstable ? "against the nearer of two baselines that differ from each other" : String(format: "%.2f%% masked as noise", masked * 100))
+-    print(line)
+-    if fraction > maxFraction {
++    print(line + settling)
++    results.append("\(matches ? "ok" : "differs")\t\(key)")
++    if !matches {
+         failures += 1
+         if let outDir {
+             var diff = b
+@@ -165,6 +280,14 @@ for key in baseline.keys.sorted() {
+         }
+     }
+ }
+-for key in candidate.keys.sorted() where baseline[key] == nil { print("NEW      \(key): not in the baseline (not compared)") }
+-print("snapshot-diff: \(baseline.count) compared, \(failures) differ, \(unsettled) never settled (noise mask: \(noiseDir ?? "none"))")
+-exit(failures == 0 ? 0 : 1)
++for key in candidate.keys.sorted() where everything[key] == nil {
++    print("NEW      \(key): not in the baseline (not compared)")
++    results.append("new\t\(key)")
++    if resultsPath != nil { failures += 1 }
++}
++print("snapshot-diff: \(baseline.count) compared, \(failures) differ, \(everything.count - baseline.count) not taken, \(unsettled) never settled (noise mask: \(noiseDir ?? "none"))")
++if let resultsPath {
++    do { try results.map { $0 + "\n" }.joined().write(toFile: resultsPath, atomically: true, encoding: .utf8) }
++    catch { print("snapshot-diff: could not write \(resultsPath)"); exit(2) }
++}
++exit(unreadable > 0 ? 2 : failures == 0 ? 0 : 1)
+diff --git a/Tools/snapshot-select.py b/Tools/snapshot-select.py
+new file mode 100644
+index 00000000..5879b9fc
+--- /dev/null
++++ b/Tools/snapshot-select.py
+@@ -0,0 +1,98 @@
++#!/usr/bin/env python3
++"""Which screens to photograph for a change (Tools/snapshots.sh check).
++
++    python3 Tools/snapshot-select.py --base SHA [--head HEAD]
++
++Prints one line for the script, then why on stderr: `*` (every screen), `-` (none: nothing a picture shows changed), or the
++screens, comma separated. The areas, who uses what, and which files count for everything are Tools/test-impact.py's own; only
++the table of screens (Tools/snapshot-areas.json) is ours. Like the test choice it FAILS OPEN: whatever it can't judge takes every
++screen. It follows a changed file to the areas that name what it declares, one step, so the full set is still taken for a
++change in shared code, and the key screens with every change.
++"""
++import argparse
++import importlib.util
++import json
++import os
++import re
++import subprocess
++import sys
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++SUITE_FILE = "PigTVUITests/SnapshotBaselineUITests.swift"
++# Files the test choice runs everything for, but no picture depends on: the gate's own tools, Xcode Cloud's plan, and the other UI
++# tests' helpers (SnapshotBaselineUITests uses none). The scheme and the PigTV plan do count: the pictures are taken with them.
++# How the pictures are taken or chosen (the test choice ignores some of these).
++TAKEN_WITH = {"Tools/snapshots.sh", "Tools/snapshot-clock.c", "Tools/snapshot-areas.json", "Tools/snapshot-select.py"}
++NO_PICTURE = [r"^Tools/", r"^XcodeCloud\.xctestplan$",
++              r"^PigTVUITests/(?!SnapshotBaselineUITests\.swift$)"]
++
++
++def load_impact():
++    spec = importlib.util.spec_from_file_location("test_impact", os.path.join(HERE, "test-impact.py"))
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
++def screens_in(text):
++    """SnapshotBaselineUITests' own list of screens."""
++    m = re.search(r"static let screens = \[(.*?)\]", text, re.S)
++    return re.findall(r'"([\w-]+)"', m.group(1)) if m else []
++
++
++def choose(changed, project_ok, screens, table, areas, name, impact):
++    """("*" | "-" | "a,b", why). changed: the repository's paths (None: unknown). name: test-impact's area_name(...)."""
++    if changed is None:
++        return "*", "no usable list of changed files"
++    if not screens:
++        return "*", "the list of screens cannot be read"
++    known = set(areas["areas"])
++    if not isinstance(table, dict) or table.get("version") != 1 or any(not set(a) <= known for a in table["screens"].values()):
++        return "*", "the table of screens does not fit the package's areas"
++    if set(changed) & TAKEN_WITH:
++        return "*", "how the pictures are taken changed"
++    keys = set()
++    for path in changed:
++        if any(re.search(r, path) for r in NO_PICTURE):
++            continue
++        key = name(path)
++        keys.update([key] if isinstance(key, str) else key)
++    suites = {s: {"file": SUITE_FILE, "os": {"tvOS", "iOS"}} for s in screens}
++    mapping = impact.area_map({"areas": areas["areas"], "skips": {}, "suites": {s: {"areas": a} for s, a in table["screens"].items()}})
++    result = impact.plan(sorted(keys), mapping, suites, project_ok, never=set())["tvos"]
++    if result["mode"] == "full":
++        return "*", result["reason"]
++    # A screen the table does not name is always in the plan; that alone is no change.
++    if not any(not f.startswith("(new suite") for files in result["why"].values() for f in files):
++        return "-", "no screen shows what changed"
++    run = set(result["run"]) | (set(table["key"]) & set(screens))
++    return ",".join(s for s in screens if s in run), "%d of %d screens: %s" % (
++        len(run), len(screens), ", ".join(sorted(set(re.sub(r"^PigTV/@|\.swift$", "", f) for files in result["why"].values() for f in files))))
++
++
++def main(argv=None):
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("--base", required=True)
++    ap.add_argument("--head", default="HEAD")
++    a = ap.parse_args(argv)
++    impact = load_impact()
++    try:
++        impact.git("merge-base", "--is-ancestor", a.base, a.head)
++        changed = impact.changed_files(a.base, False, a.head, name=lambda p: p)
++        ok = impact.project_ok(a.base, False, a.head)
++        screens = screens_in(impact.git("show", "%s:%s" % (a.head, SUITE_FILE)))
++        table = json.loads(impact.git("show", "%s:Tools/snapshot-areas.json" % a.head))
++        areas, problem = impact.load_areas(impact.DEFAULT_AREAS, a.head)
++        if problem:
++            answer, why = "*", problem
++        else:
++            users = impact.area_users(impact.package_sources(a.head), areas["uses"], areas["shared"])
++            answer, why = choose(changed, ok, screens, table, areas, impact.area_name(areas, users), impact)
++    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
++        answer, why = "*", "the change cannot be judged (%s)" % type(e).__name__
++    print(answer)
++    print("snapshots: %s" % why, file=sys.stderr)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/Tools/snapshot-store.py b/Tools/snapshot-store.py
+new file mode 100644
+index 00000000..aae94091
+--- /dev/null
++++ b/Tools/snapshot-store.py
+@@ -0,0 +1,241 @@
++#!/usr/bin/env python3
++"""The files behind Tools/snapshots.sh reference | check | accept: is a set of pictures whole, what was compared, what is kept.
++
++    whole  <set> --devices "tv ipad13" [--screens a,b]     every picture that should be there is, once, readable, and every launch
++                                                            had the fixed clock (<set>/<device>.clock); else says what is not, exit 1
++    digests <stored> <set>                                  both sides, before a comparison
++    record <stored> <set> <results> <out> --from C --head C --before D  after a whole comparison: its verdicts, and a digest of both
++                                                            sides, if they are still what it compared; else exit 1
++    differ <out> --head C <stored> <set>                    the screens that did not match, comma separated ("-": none), if the
++                                                            record is of this commit and of exactly these pictures; else exit 1
++    screens (a suite's text on stdin) | from <record>      its screens, comma separated | the commit the record compared with
++    merge  <stored> <set> <again> <record> <out>            the stored pairs, with the pictures that did not match replaced by the new
++                                                            pair (<set>, <again>: two captures of the same build)
++
++A stored set is <stored>/shots and <stored>/again: a pair of captures of ONE build for each picture, so what differs within a
++pair is only what moves by itself. A picture that matched keeps its old pair: small changes can't add up unseen.
++"""
++import argparse
++import hashlib
++import json
++import os
++import re
++import shutil
++import sys
++
++ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
++SUITE = "PigTVUITests/SnapshotBaselineUITests.swift"
++APPEARANCE = "dark"
++LANDSCAPE = ("ipad13",)  # Tools/snapshots.sh runs the landscape test on these
++PNG = b"\x89PNG\r\n\x1a\n"
++
++
++def screens_in(text):
++    m = re.search(r"static let screens = \[(.*?)\]", text, re.S)
++    names = re.findall(r'"([\w-]+)"', m.group(1)) if m else []
++    if not names:
++        sys.exit("snapshots: the suite's list of screens cannot be read")
++    return names
++
++
++def screens_of_suite():
++    with open(os.path.join(ROOT, SUITE), encoding="utf-8") as f:
++        return screens_in(f.read())
++
++
++def expected(device, screens):
++    """{picture: its screen}, as SnapshotBaselineUITests names them."""
++    out = {"%s-%s-%s" % (device, s, APPEARANCE): s for s in screens}
++    if device in LANDSCAPE:
++        out.update({"%s-%s-landscape-%s" % (device, s, APPEARANCE): s for s in screens})
++    return out
++
++
++def shots(folder):
++    """{picture: [files]}; "-unsettled" says only that the screen kept moving."""
++    out = {}
++    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
++        if name.endswith(".png"):
++            key = re.sub(r"-unsettled$", "", name[:-4])
++            out.setdefault(key, []).append(os.path.join(folder, name))
++    return out
++
++
++def moving(folder, key):
++    """The extra pictures of one that never settled, which say where it moves (Tools/snapshot-diff.swift masks that)."""
++    beside = os.path.join(folder, "moving")
++    named = re.compile(re.escape(key) + r"-moving-\d+\.png$")
++    return [os.path.join(beside, n) for n in sorted(os.listdir(beside)) if named.match(n)] if os.path.isdir(beside) else []
++
++
++def keep(folder, key, files, out):
++    shutil.copy(files[0], out)
++    for path in moving(folder, key):
++        os.makedirs(os.path.join(out, "moving"), exist_ok=True)
++        shutil.copy(path, os.path.join(out, "moving"))
++
++
++def problems(folder, devices, screens, at=None):
++    found = []
++    for device in devices:
++        want, have = expected(device, screens), shots(os.path.join(folder, device))
++        for key in sorted(set(want) | set(have)):
++            files = have.get(key, [])
++            if key not in want:
++                found.append("%s: not one of the pictures asked for" % key)
++            elif len(files) != 1:
++                found.append("%s: %s" % (key, "missing" if not files else "there %d times" % len(files)))
++            else:
++                with open(files[0], "rb") as f:
++                    if f.read(8) != PNG:
++                        found.append("%s: not a picture" % key)
++        if at is None:
++            continue
++        # One line per launch: <time read> <screen> <appearance>. As many launches of each screen as pictures of it, no fewer, no more.
++        launches = {}
++        path = os.path.join(folder, device + ".clock")
++        for line in open(path, encoding="utf-8").read().splitlines() if os.path.exists(path) else []:
++            m = re.match(r"^(\d+) (\S+) (\S+)$", line)
++            if not m or abs(int(m.group(1)) - at) > 5:
++                found.append("%s: a launch without the fixed clock (%s)" % (device, line[:80]))
++            else:
++                launches[(m.group(2), m.group(3))] = launches.get((m.group(2), m.group(3)), 0) + 1
++        need = {}
++        for screen in want.values():
++            need[(screen, APPEARANCE)] = need.get((screen, APPEARANCE), 0) + 1
++        for key in sorted(set(need) | set(launches)):
++            if need.get(key, 0) != launches.get(key, 0):
++                found.append("%s: %s was launched on the fixed clock %d times, not %d" % (device, key[0], launches.get(key, 0), need.get(key, 0)))
++    return found
++
++
++def digest(folder):
++    h = hashlib.sha256()
++    for where, folders, names in os.walk(folder):
++        folders.sort()
++        for name in sorted(names):
++            path = os.path.join(where, name)
++            if name.endswith(".png"):
++                h.update(os.path.relpath(path, folder).encode() + b"\0")
++                with open(path, "rb") as f:
++                    h.update(hashlib.sha256(f.read()).digest())
++    return h.hexdigest()
++
++
++def cmd_whole(a):
++    names = screens_of_suite()
++    chosen = a.screens.split(",") if a.screens else names
++    unknown = sorted(set(chosen) - set(names)) if not a.any_screens else []
++    found = ["%s is not a screen" % s for s in unknown] + problems(a.set, a.devices.split(), chosen, a.at)
++    for line in found[:40]:
++        print("   NOT WHOLE %s" % line)
++    sys.exit(1 if found else 0)
++
++
++def both(a):
++    return digest(a.stored) + " " + digest(a.set)
++
++
++def cmd_record(a):
++    if both(a) != a.before:
++        sys.exit("snapshots: the pictures changed while they were compared (another run?): run check again")
++    verdicts = {}
++    with open(a.results, encoding="utf-8") as f:
++        for line in f:
++            verdict, key = line.rstrip("\n").split("\t")
++            verdicts[key] = verdict
++    # The fingerprints of what was compared, not read again: what is put there from now on does not match them.
++    stored, taken = a.before.split()
++    with open(a.out, "w", encoding="utf-8") as f:
++        json.dump({"from": getattr(a, "from"), "head": a.head, "stored": stored, "taken": taken,
++                   "devices": a.devices, "verdicts": verdicts}, f, indent=1, sort_keys=True)
++
++
++def read_record(path, head, stored, taken):
++    with open(path, encoding="utf-8") as f:
++        r = json.load(f)
++    if r["head"] != head:
++        sys.exit("snapshots: the last check was of %s, not of this commit" % r["head"])
++    if r["stored"] != digest(stored) or r["taken"] != digest(taken):
++        sys.exit("snapshots: these are not the pictures the last check compared: run check again")
++    return r
++
++
++def screen_of(key):
++    parts = key.split("-")[1:-1]
++    return "-".join(parts[:-1] if parts[-1:] == ["landscape"] else parts)
++
++
++def cmd_differ(a):
++    r = read_record(a.record, a.head, a.stored, a.set)
++    # A screen that is gone from the suite has no new picture to take.
++    names = set(screens_of_suite())
++    print(",".join(sorted(set(screen_of(k) for k, v in r["verdicts"].items() if v != "ok") & names)) or "-")
++
++
++def cmd_merge(a):
++    with open(a.record, encoding="utf-8") as f:
++        r = json.load(f)
++    if r["taken"] != digest(a.set) or r["stored"] != digest(a.stored):
++        sys.exit("snapshots: these are not the pictures the last check compared: run check again")
++    names = set(screens_of_suite())
++    differs = set(k for k, v in r["verdicts"].items() if v != "ok")
++    for side, new in (("shots", a.set), ("again", a.again)):
++        for device in r["devices"].split():
++            out = os.path.join(a.out, side, device)
++            os.makedirs(out)
++            old, taken = os.path.join(a.stored, side, device), os.path.join(new, device)
++            for key, files in shots(old).items():
++                if screen_of(key) in names and key not in differs:
++                    keep(old, key, files, out)
++            for key, files in shots(taken).items():
++                if key in differs:
++                    keep(taken, key, files, out)
++    if r["taken"] != digest(a.set) or r["stored"] != digest(a.stored):
++        sys.exit("snapshots: the pictures changed while they were copied: run check again")
++    found = [p for side in ("shots", "again") for p in problems(os.path.join(a.out, side), r["devices"].split(), sorted(names))]
++    for line in found[:40]:
++        print("   NOT WHOLE %s" % line)
++    sys.exit(1 if found else 0)
++
++
++def main():
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    sub = ap.add_subparsers(dest="cmd", required=True)
++    w = sub.add_parser("whole")
++    w.add_argument("set")
++    w.add_argument("--devices", required=True)
++    w.add_argument("--screens")
++    w.add_argument("--any-screens", action="store_true", help="the names are another commit's")
++    w.add_argument("--at", type=int, help="the fixed moment: check the launches too")
++    w.set_defaults(fn=cmd_whole)
++    r = sub.add_parser("record")
++    for name in ("stored", "set", "results", "out"):
++        r.add_argument(name)
++    b = sub.add_parser("digests")
++    b.add_argument("stored")
++    b.add_argument("set")
++    b.set_defaults(fn=lambda a: print(both(a)))
++    for name in ("--from", "--head", "--devices", "--before"):
++        r.add_argument(name, required=True)
++    r.set_defaults(fn=cmd_record)
++    d = sub.add_parser("differ")
++    d.add_argument("record")
++    d.add_argument("stored")
++    d.add_argument("set")
++    d.add_argument("--head", required=True)
++    d.set_defaults(fn=cmd_differ)
++    sub.add_parser("screens").set_defaults(fn=lambda a: print(",".join(screens_in(sys.stdin.read()))))
++    o = sub.add_parser("from")
++    o.add_argument("record")
++    o.set_defaults(fn=lambda a: print(json.load(open(a.record, encoding="utf-8"))["from"]))
++    m = sub.add_parser("merge")
++    for name in ("stored", "set", "again", "record", "out"):
++        m.add_argument(name)
++    m.set_defaults(fn=cmd_merge)
++    a = ap.parse_args()
++    a.fn(a)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/Tools/snapshot_diff_test.py b/Tools/snapshot_diff_test.py
+new file mode 100644
+index 00000000..0a26aad7
+--- /dev/null
++++ b/Tools/snapshot_diff_test.py
+@@ -0,0 +1,109 @@
++#!/usr/bin/env python3
++"""Tools/snapshot-diff.swift on small made pictures: what a mask may hide, and what it may not.
++Run on a Mac: python3 Tools/snapshot_diff_test.py (elsewhere it is skipped: no swiftc with CoreGraphics)."""
++import os
++import shutil
++import struct
++import subprocess
++import sys
++import tempfile
++import unittest
++import zlib
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++SIDE = 320
++
++
++def png(path, boxes):
++    """A black picture with white boxes (x, y, side)."""
++    os.makedirs(os.path.dirname(path), exist_ok=True)
++    rows = [bytearray(1 + SIDE * 3) for _ in range(SIDE)]
++    for x, y, side in boxes:
++        for row in rows[y:y + side]:
++            row[1 + x * 3:1 + (x + side) * 3] = b"\xff" * side * 3
++    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
++    with open(path, "wb") as f:
++        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", SIDE, SIDE, 8, 2, 0, 0, 0))
++                + chunk(b"IDAT", zlib.compress(b"".join(map(bytes, rows)))) + chunk(b"IEND", b""))
++
++
++# A spinner: one spoke at a time, at one of four places. LABEL is somewhere else.
++SPOKES = [(100, 100, 10), (130, 100, 10), (130, 130, 10), (100, 130, 10)]
++LABEL = (200, 200, 20)
++
++
++@unittest.skipUnless(sys.platform == "darwin", "needs a Mac")
++class SnapshotDiff(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.folder = tempfile.mkdtemp()
++        cls.tool = cls.folder + "/snapshot-diff"
++        subprocess.run(["xcrun", "swiftc", "-O", HERE + "/snapshot-diff.swift", "-o", cls.tool], check=True)
++
++    @classmethod
++    def tearDownClass(cls):
++        shutil.rmtree(cls.folder)
++
++    def setUp(self):
++        self.at = tempfile.mkdtemp(dir=self.folder)
++
++    def take(self, folder, last, earlier=()):
++        """A set of one picture; one with `earlier` shots never settled."""
++        png("%s/%s/tv-x-dark%s.png" % (self.at, folder, "-unsettled" if earlier else ""), last)
++        for n, boxes in enumerate(earlier):
++            png("%s/%s/moving/tv-x-dark-moving-%d.png" % (self.at, folder, n + 1), boxes)
++
++    def verdict(self):
++        r = subprocess.run([self.tool, "a", "c", "--noise", "b", "--results", "r.tsv"], cwd=self.at, capture_output=True, text=True)
++        self.assertIn(r.returncode, (0, 1), r.stdout + r.stderr)
++        with open(self.at + "/r.tsv") as f:
++            verdict = f.read().split("\t")[0]
++        self.assertEqual(verdict == "ok", r.returncode == 0)
++        return verdict
++
++    def spinning(self, folder, at=0, also=lambda shot: []):
++        shots = [[SPOKES[(at + n) % 4]] + also(n) for n in range(7)]
++        self.take(folder, shots[-1], shots[:-1])
++
++    def test_a_spinner_caught_twice_at_the_same_moment_is_still_masked(self):
++        self.spinning("a"), self.spinning("b"), self.spinning("c", at=1)
++        self.assertEqual(self.verdict(), "ok")
++
++    def test_a_label_beside_a_spinner_is_compared(self):
++        self.spinning("a"), self.spinning("b"), self.spinning("c", at=1, also=lambda shot: [LABEL])
++        self.assertEqual(self.verdict(), "differs")
++
++    def test_a_label_that_came_late_is_not_masked(self):
++        late = lambda shot: [LABEL] if shot > 3 else []
++        self.spinning("a", also=late), self.spinning("b", also=late), self.spinning("c", at=1)
++        self.assertEqual(self.verdict(), "differs")
++
++    def test_a_spinner_that_is_gone_or_new_is_a_difference(self):
++        self.spinning("a"), self.spinning("b"), self.take("c", [])
++        self.assertEqual(self.verdict(), "differs")
++        self.setUp()
++        self.take("a", [SPOKES[2]]), self.take("b", [SPOKES[2]]), self.spinning("c")  # its last shot is the same picture
++        self.assertEqual(self.verdict(), "differs")
++
++    def test_movement_outside_the_mask_is_a_difference(self):
++        self.spinning("a"), self.spinning("b")
++        self.spinning("c", also=lambda shot: [LABEL] if shot in (1, 3) else [])
++        self.assertEqual(self.verdict(), "differs")
++
++    def test_a_label_in_one_of_the_two_baselines_only_is_never_masked(self):
++        self.take("a", [LABEL]), self.take("b", []), self.take("c", [])
++        self.assertEqual(self.verdict(), "differs")
++        self.setUp()
++        self.spinning("a", also=lambda shot: [LABEL]), self.spinning("b"), self.spinning("c")
++        self.assertEqual(self.verdict(), "differs")
++
++    def test_a_still_picture(self):
++        for folder in "abc":
++            self.take(folder, [LABEL])
++        self.assertEqual(self.verdict(), "ok")
++        self.take("c", [])
++        self.assertEqual(self.verdict(), "differs")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/Tools/snapshot_select_test.py b/Tools/snapshot_select_test.py
+new file mode 100644
+index 00000000..6680692d
+--- /dev/null
++++ b/Tools/snapshot_select_test.py
+@@ -0,0 +1,75 @@
++#!/usr/bin/env python3
++"""Tools/snapshot-select.py: which screens a change is photographed on. Run: python3 Tools/snapshot_select_test.py"""
++import importlib.util
++import json
++import os
++import unittest
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++
++
++def load(name):
++    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(HERE, name + ".py"))
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
++select = load("snapshot-select")
++impact = select.load_impact()
++AREAS = {"areas": ["GuideUI", "SportUI", "SettingsUI"], "shared": {"PigBase": ""}}
++TABLE = {"version": 1, "key": ["front"], "screens": {"front": ["SportUI"], "guide": ["GuideUI"], "settings": ["SettingsUI"]}}
++SCREENS = ["front", "guide", "settings"]
++
++
++def choose(changed, ok=True, screens=SCREENS, table=TABLE, users=None):
++    return select.choose(changed, ok, screens, table, AREAS, impact.area_name(AREAS, users), impact)[0]
++
++
++class Choice(unittest.TestCase):
++    def test_a_change_in_one_area_takes_its_screens_and_the_key_ones(self):
++        self.assertEqual(choose(["PigKit/Sources/GuideUI/X.swift"]), "front,guide")
++
++    def test_a_file_another_area_uses_takes_that_areas_screens_too(self):
++        path = "PigKit/Sources/GuideUI/X.swift"
++        self.assertEqual(choose([path], users={path: ["SettingsUI"]}), "front,guide,settings")
++
++    def test_shared_code_assets_fixtures_and_the_suite_itself_take_everything(self):
++        for path in ("PigKit/Sources/PigBase/X.swift", "PigKit/Sources/PigShared/X.swift", "PigKit/Sources/New/X.swift", "PigKit/Package.swift",
++                     "PigTV/Assets.xcassets/a/Contents.json", "PigTVTests/Fixtures/sport-front-0381.json", "AppConfiguration.plist",
++                     "Tools/snapshot-clock.c", "Tools/snapshots.sh", "Tools/snapshot-areas.json", "PigTV.xctestplan", "PigTV.xcodeproj/xcshareddata/xcschemes/PigTV.xcscheme", "Something/else.txt"):
++            self.assertEqual(choose(["PigKit/Sources/GuideUI/X.swift", path]), "*", path)
++        self.assertEqual(choose([select.SUITE_FILE]), "front,guide,settings")
++
++    def test_what_no_picture_shows_takes_nothing(self):
++        self.assertEqual(choose(["docs/a.md", "PigTVTests/ATests.swift", "PigTVUITests/SportHomeUITests.swift", "Tools/mac-gate.sh",
++                                 "XcodeCloud.xctestplan", "PigTV.xcodeproj/project.pbxproj"]), "-")
++        self.assertEqual(choose([]), "-")
++
++    def test_what_cannot_be_judged_takes_everything(self):
++        self.assertEqual(choose(None), "*")
++        self.assertEqual(choose(["PigTV.xcodeproj/project.pbxproj"], ok=False), "*")
++        self.assertEqual(choose(["PigKit/Sources/GuideUI/X.swift"], screens=[]), "*")
++        self.assertEqual(choose(["PigKit/Sources/GuideUI/X.swift"], table=dict(TABLE, screens={"front": ["Gone"]})), "*")
++
++    def test_a_screen_the_table_does_not_name_is_taken_with_any_change(self):
++        self.assertEqual(choose(["PigKit/Sources/GuideUI/X.swift"], screens=SCREENS + ["new"]), "front,guide,new")
++        self.assertEqual(choose(["docs/a.md"], screens=SCREENS + ["new"]), "-")
++
++
++class Table(unittest.TestCase):
++    def test_the_table_names_every_screen_of_the_suite_and_the_packages_areas(self):
++        with open(os.path.join(HERE, "snapshot-areas.json"), encoding="utf-8") as f:
++            table = json.load(f)
++        with open(os.path.join(HERE, "..", select.SUITE_FILE), encoding="utf-8") as f:
++            screens = select.screens_in(f.read())
++        self.assertGreater(len(screens), 30)
++        self.assertEqual(set(table["screens"]), set(screens))
++        self.assertLessEqual(set(table["key"]), set(screens))
++        areas, problem = impact.load_areas(impact.DEFAULT_AREAS)
++        self.assertIsNone(problem)
++        self.assertLessEqual(set(a for v in table["screens"].values() for a in v), set(areas["areas"]))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/Tools/snapshots.sh b/Tools/snapshots.sh
+index 383f7745..23334e7b 100644
+--- a/Tools/snapshots.sh
++++ b/Tools/snapshots.sh
+@@ -6,18 +6,45 @@
+ #                                                   shots go to build/snapshots/<label>/<device>/<attachment name>.png
+ #   sh Tools/snapshots.sh compare <base> <cand> [<base-2>]
+ #                                                   Tools/snapshot-diff.swift per device; <base-2> (a second capture of the
+-#                                                   baseline's build) masks what changes by itself (clocks, live times).
++#                                                   baseline's build) masks what changes by itself (a caret);
++#                                                   the two sets' <device>/moving/ pictures do so for a spinner.
+ #                                                   Diff images go to build/snapshots/<cand>-vs-<base>/<device>/.
+ #
++# A build against the last release, without taking the last release's pictures again (Mark, 23 Dec 2026):
++#   sh Tools/snapshots.sh reference                every screen of SnapshotBaselineUITests in dark (the 13-inch iPad in
++#                                                   landscape too), twice (the second is the mask), kept in the store as
++#                                                   this commit's pictures
++#   sh Tools/snapshots.sh check [<commit>]         takes the screens the change since <commit> (default: the newest ancestor
++#                                                   in the store) can reach (Tools/snapshot-select.py) and compares them with
++#                                                   the store's. Exit 0: all match. 1: some differ, look at them. 2: it could
++#                                                   not compare. 3: nothing to take, no picture shows what changed
++#   sh Tools/snapshots.sh accept                   after a check, once every difference is as intended: takes the screens that
++#                                                   differed a second time (each picture's mask is a pair of one build) and keeps
++#                                                   this commit's pictures: those, and the stored pairs of all that matched
++# Every picture that should be there is accounted for, on both sides, before anything is compared or kept (Tools/snapshot-store.py).
++# PIGTV_SNAPSHOT_ALL=1: check takes every screen. The store: PIGTV_SNAPSHOT_STORE, default ~/pigtv-build/pictures.
++#
++# The app runs on a fixed clock and time zone (Tools/snapshot-clock.c), so a picture is the same at any hour; a run whose
++# app did not have that clock fails. PIGTV_SNAPSHOT_CLOCK=real turns it off (capture only).
++#
+ # Devices (PIGTV_SNAPSHOT_DEVICES, default "tv ipad13 ipad11 iphone"): the Apple TV the gate uses, the first iPad 13-inch
+ # and 11-inch and iPhone 17e (PIGTV_SNAPSHOT_SIM_<DEVICE> names one). Pinned: a baseline is only compared with a capture
+-# on the same simulators and runtimes, recorded in build/snapshots/<label>/devices.txt. One simulator at a time (8 GB Mac).
++# on the same simulators and runtimes, recorded in build/snapshots/<label>/conditions.txt. One simulator at a time (8 GB Mac).
+ # Baselines are re-recorded only by this command; never during a gate.
+ set -eu
++export PYTHONDONTWRITEBYTECODE=1 # nothing new in the checkout
+ cd "$(dirname "$0")/.."
+ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+ CMD="${1:-}"
+ ROOT="build/snapshots"
++DEVICES="${PIGTV_SNAPSHOT_DEVICES:-tv ipad13 ipad11 iphone}"
++CLOCK="${PIGTV_SNAPSHOT_CLOCK:-fixed}"
++# The fixed moment: Wednesday 16 December 2026, 7:42:05 pm in Sydney, well inside a Guide half hour. Changing it, or the
++# library, makes every stored picture stale (conditions.txt): take a new reference.
++CLOCK_AT=1797410525
++CLOCK_ZONE="Australia/Sydney"
++CLOCK_BAR="2026-12-16T08:42:00.000Z"
++APP_ID="au.markrogers.PigTV"
+ 
+ sim_for() {
+     eval "chosen=\${PIGTV_SNAPSHOT_SIM_$(echo "$1" | tr '[:lower:]' '[:upper:]'):-}"
+@@ -32,32 +59,120 @@ sim_for() {
+     esac
+ }
+ 
++# The id of the simulator called $1, on the newest runtime that has one: a name alone is refused when Xcode's newest runtime
++# has no such device, and is ambiguous when two have.
++sim_id() {
++    xcrun simctl list devices available --json | /usr/bin/python3 -c '
++import json, re, sys
++found = [([int(n) for n in re.findall(r"\d+", runtime)], d["udid"]) for runtime, devices in json.load(sys.stdin)["devices"].items()
++         for d in devices if d["name"] == sys.argv[1]]
++print(max(found)[1] if found else "")' "$1"
++}
++
++# Why tests failed: xcodebuild says only which.
++failures() {
++    xcrun xcresulttool get test-results summary --path "$1" 2>/dev/null | /usr/bin/python3 -c '
++import json, sys
++for f in json.load(sys.stdin).get("testFailures", [])[:20]: print("   FAILED %s: %s" % (f.get("testName"), f.get("failureText", "")[:500]))' || true
++}
++
++# This checkout's own products, so a picture can only be of the app just built.
++DERIVED="$(pwd)/$ROOT/derived"
++
++# The .xctestrun just built, with the fixed clock in the app's launch environment, written beside it. $1 the simulator SDK, $2 the
++# file each launch writes the time it read to.
++clocked_run() {
++    products="$DERIVED/Build/Products"
++    built="$(ls "$products"/*"$1"*.xctestrun 2>/dev/null | grep -v /pictures-)"
++    [ "$(echo "$built" | grep -c .)" = 1 ] || { echo "snapshots: not one .xctestrun for $1 in $products: $built" >&2; return 1; }
++    lib="$(pwd)/$ROOT/clock-$1.dylib"
++    case "$1" in appletvsimulator) os=tvos ;; *) os=ios ;; esac
++    xcrun --sdk "$1" clang -dynamiclib -O2 -Wall -Werror -target "$(uname -m)-apple-${os}26.5-simulator" \
++        -framework CoreFoundation Tools/snapshot-clock.c -o "$lib" || return 1
++    /usr/bin/python3 - "$built" "$products/pictures-$1.xctestrun" "$lib" "$2" "$CLOCK_AT" "$CLOCK_ZONE" <<'PY'
++import plistlib, sys
++source, dest, lib, proof, at, zone = sys.argv[1:]
++with open(source, "rb") as f:
++    run = plistlib.load(f)
++targets = [t for c in run.get("TestConfigurations", []) for t in c["TestTargets"]] or [v for v in run.values() if isinstance(v, dict)]
++found = 0
++for t in targets:
++    if "UITargetAppPath" not in t:
++        continue
++    env = t.setdefault("UITargetAppEnvironmentVariables", {})
++    env["DYLD_INSERT_LIBRARIES"] = ":".join(x for x in (env.get("DYLD_INSERT_LIBRARIES"), lib) if x)
++    env.update(PIGTV_CLOCK_AT=at, PIGTV_CLOCK_PROOF=proof, TZ=zone)
++    # The tests that move a fixture's times to now need the app's now (UIFixture.now).
++    t.setdefault("EnvironmentVariables", {}).update(PIGTV_CLOCK_AT=at, TZ=zone)
++    found += 1
++if not found:
++    sys.exit("snapshots: no UI test target in " + source)
++with open(dest, "wb") as f:
++    plistlib.dump(run, f)
++print(dest)
++PY
++}
++
+ capture() {
+     label="$1"
+     [ -n "$label" ] || { echo "usage: snapshots.sh capture <label>" >&2; exit 2; }
+     out="$ROOT/$label"
+-    rm -rf "$out"; mkdir -p "$out"
++    rm -rf "build/snapshots/${label:?}"; mkdir -p "$out"
+     # PIGTV_SNAPSHOT_ONLY: these suites (or Suite/test) instead of all, for a part taken again.
+     visual="${PIGTV_SNAPSHOT_ONLY:-$(sed -n 's/^VISUAL="\(.*\)"$/\1/p' Tools/test.sh)}"
+     [ -n "$visual" ] || { echo "snapshots: no VISUAL list in Tools/test.sh" >&2; exit 1; }
+-    echo "commit $(git rev-parse HEAD)$(git diff --quiet HEAD || echo ' (+ uncommitted changes)')" > "$out/devices.txt"
+-    status=0
+-    for device in ${PIGTV_SNAPSHOT_DEVICES:-tv ipad13 ipad11 iphone}; do
++    echo "commit $(git rev-parse HEAD)$(git diff --quiet HEAD || echo ' (+ uncommitted changes)')" > "$out/commit.txt"
++    {
++        xcodebuild -version | tr '\n' ' '; echo
++        echo "build arguments: ${PIGTV_SNAPSHOT_XCARGS:-none}"
++        if [ "$CLOCK" = fixed ]; then echo "clock $CLOCK_AT $CLOCK_ZONE $(shasum Tools/snapshot-clock.c | cut -c1-12)"; else echo "clock real"; fi
++    } > "$out/conditions.txt"
++    status=0; ready=""
++    for device in $DEVICES; do
++        # Pictures to keep or check are all or nothing: no use going on to the next device.
++        if [ "$status" != 0 ] && [ -n "${WHOLE:-}" ]; then break; fi
++        began="$(date +%s)"
+         name="$(sim_for "$device")"
+-        [ -n "$name" ] || { echo "snapshots: no simulator for $device" >&2; status=1; continue; }
+-        case "$device" in tv) platform="tvOS Simulator" ;; *) platform="iOS Simulator" ;; esac
+-        runtime="$(xcrun simctl list devices available | grep -B200 -F "    $name (" | grep -E '^-- ' | tail -1 || true)"
+-        echo "$device: $name $runtime" >> "$out/devices.txt"
++        udid="$(sim_id "$name")"
++        [ -n "$udid" ] || { echo "snapshots: no simulator for $device" >&2; status=1; continue; }
++        case "$device" in tv) platform="tvOS Simulator"; sdk=appletvsimulator ;; *) platform="iOS Simulator"; sdk=iphonesimulator ;; esac
++        runtime="$(xcrun simctl list devices available | grep -B200 -F "($udid)" | grep -E '^-- ' | tail -1 || true)"
++        echo "$device: $name $runtime" >> "$out/conditions.txt"
+         echo "== snapshots: $device ($name)"
+         set --
+         for s in $visual; do set -- "$@" "-only-testing:PigTVUITests/$s"; done
+-        result="$out/$device.xcresult"
+-        xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV -destination "platform=$platform,name=$name" \
+-            -resultBundlePath "$result" test "$@" || { echo "snapshots: some screenshot tests failed on $device (shots kept)"; status=1; }
+-        xcrun simctl shutdown all >/dev/null 2>&1 || true
++        if [ -n "${LANDSCAPE:-}" ] && [ "$device" = ipad13 ]; then set -- "$@" "-only-testing:PigTVUITests/$LANDSCAPE"; fi
++        result="$out/$device.xcresult"; proof="$(pwd)/$out/$device.clock"
++        if [ "$CLOCK" = fixed ]; then
++            case " $ready " in *" $sdk "*) ;; *)
++                rm -f build/snapshots/derived/Build/Products/*"$sdk"*.xctestrun
++                # shellcheck disable=SC2086
++                xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV -destination "platform=$platform,id=$udid" \
++                    -derivedDataPath "$DERIVED" build-for-testing ${PIGTV_SNAPSHOT_XCARGS:-} || { echo "snapshots: the build failed for $device" >&2; status=1; continue; }
++                ready="$ready $sdk" ;;
++            esac
++            run="$(clocked_run "$sdk" "$proof")" || { status=1; continue; }
++            xcrun simctl bootstatus "$udid" -b >/dev/null
++            # A fresh app: what an earlier launch saved carries the real date.
++            xcrun simctl uninstall "$udid" "$APP_ID" >/dev/null 2>&1 || true
++            [ "$device" = tv ] || xcrun simctl status_bar "$udid" override --time "$CLOCK_BAR" --batteryState charged --batteryLevel 100
++            took="$(date +%s)"
++            xcodebuild -quiet -xctestrun "$run" -destination "platform=$platform,id=$udid" -resultBundlePath "$result" \
++                test-without-building "$@" || { echo "snapshots: some screenshot tests failed on $device (shots kept)"; status=1; }
++            [ "$device" = tv ] || xcrun simctl status_bar "$udid" clear >/dev/null 2>&1 || true
++            [ -s "$proof" ] || { echo "snapshots: the app did not have the fixed clock on $device" >&2; status=1; }
++        else
++            took="$began"
++            # shellcheck disable=SC2086
++            xcodebuild -quiet -project PigTV.xcodeproj -scheme PigTV -testPlan PigTV -destination "platform=$platform,id=$udid" \
++                -resultBundlePath "$result" test "$@" ${PIGTV_SNAPSHOT_XCARGS:-} || { echo "snapshots: some screenshot tests failed on $device (shots kept)"; status=1; }
++        fi
++        ended="$(date +%s)"
++        failures "$result"
++        xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+         mkdir -p "$out/$device/raw"
+-        xcrun xcresulttool export attachments --path "$result" --output-path "$out/$device/raw" >/dev/null
+-        /usr/bin/python3 - "$out/$device" <<'PY'
++        xcrun xcresulttool export attachments --path "$result" --output-path "$out/$device/raw" >/dev/null || status=1
++        /usr/bin/python3 - "$out/$device" <<'PY' || status=1
+ import json, os, re, shutil, sys
+ folder = sys.argv[1]
+ raw = os.path.join(folder, "raw")
+@@ -71,6 +186,10 @@ for test in manifest:
+             continue
+         name = re.sub(r"_\d+_[0-9A-F-]{36}(?=\.png$)", "", a.get("suggestedHumanReadableName") or a["exportedFileName"])
+         name = re.sub(r"[^A-Za-z0-9._-]+", "-", name)
++        if re.search(r"-moving-\d+\.png$", name):  # where a screen that never settled moves: beside the pictures, not one of them
++            os.makedirs(os.path.join(folder, "moving"), exist_ok=True)
++            shutil.copyfile(src, os.path.join(folder, "moving", name))
++            continue
+         dest = os.path.join(folder, name)
+         k = 2
+         while os.path.exists(dest):
+@@ -79,31 +198,171 @@ for test in manifest:
+ shutil.rmtree(raw)
+ print("   %d shots" % n)
+ PY
+-        rm -rf "$result"
++        rm -rf "${result:?}"
++        echo "   $device: ready in $((took - began)) s, taken in $((ended - took)) s"
+     done
+-    echo "== snapshots: $out ($(find "$out" -name '*.png' | wc -l | tr -d ' ') shots)"
+-    exit $status
++    echo "== snapshots: $out ($(find "$out" -name '*.png' ! -path '*/moving/*' | wc -l | tr -d ' ') shots)"
++    return $status
+ }
+ 
+-compare() {
+-    base="$1"; cand="$2"; base2="${3:-}"
+-    [ -n "$base" ] && [ -n "$cand" ] || { echo "usage: snapshots.sh compare <base> <cand> [<base-2>]" >&2; exit 2; }
+-    bin="$(mktemp -d)"
+-    trap 'rm -rf "$bin"' EXIT
+-    xcrun swiftc -O Tools/snapshot-diff.swift -o "$bin/snapshot-diff"
+-    status=0
+-    for dir in "$ROOT/$base"/*/; do
+-        device="$(basename "$dir")"
++# $1 <base>, $2 <cand>, $3 <base-2> (folders); $4 a folder for each device's verdicts (check). 0 all match, 1 some differ, 2 not compared.
++# Called where a failure is caught, so `set -e` does not stop it: every step says so itself.
++compare_sets() {
++    # A check goes through the devices that must be there; a plain comparison through the baseline's own.
++    compared="$DEVICES"
++    [ -n "$4" ] || compared="$(for dir in "$1"/*/; do [ ! -d "$dir" ] || basename "$dir"; done)"
++    [ -n "$compared" ] || { echo "snapshots: no pictures in $1" >&2; return 2; }
++    for dir in "$2"/*/; do
++        [ ! -d "$dir" ] || [ -d "$1/$(basename "$dir")" ] || echo "== $(basename "$dir"): not in the baseline, not compared"
++    done
++    differ_tool || return 2
++    worst=0
++    for device in $compared; do
+         echo "== $device"
+-        set -- "$ROOT/$base/$device" "$ROOT/$cand/$device" --out "$ROOT/$cand-vs-$base/$device"
+-        [ -z "$base2" ] || set -- "$@" --noise "$ROOT/$base2/$device"
+-        "$bin/snapshot-diff" "$@" || status=1
++        rc=0
++        "$bin/snapshot-diff" "$1/$device" "$2/$device" --out "$2-vs-$(basename "$1")/$device" ${3:+--noise "$3/$device"} \
++            ${4:+--results "$4/$device.tsv"} ${ONLY:+--screens "$ONLY"} || rc=$?
++        [ "$rc" -le 1 ] || rc=2
++        [ -z "$4" ] || [ -s "$4/$device.tsv" ] || rc=2
++        [ "$rc" -le "$worst" ] || worst=$rc
++    done
++    rm -rf "${bin:?}"
++    return $worst
++}
++
++differ_tool() {
++    bin="$(mktemp -d)" || return 1
++    xcrun swiftc -O Tools/snapshot-diff.swift -o "$bin/snapshot-diff" || { rm -rf "${bin:?}"; echo "snapshots: the comparison did not build" >&2; return 1; }
++}
++
++# What moves by itself between two captures ($1, $2) of one build (of the screens $3): said before they are kept, since a check does not look there.
++pair() {
++    differ_tool || exit 2
++    echo "== snapshots: what moves by itself (masked in every check; look at any that should stand still)"
++    for device in $DEVICES; do
++        "$bin/snapshot-diff" "$1/$device" "$2/$device" --pair ${3:+--screens "$3"} || exit 2
+     done
+-    exit $status
++    rm -rf "${bin:?}"
++}
++
++compare() {
++    [ -n "$1" ] && [ -n "$2" ] || { echo "usage: snapshots.sh compare <base> <cand> [<base-2>]" >&2; exit 2; }
++    compare_sets "$ROOT/$1" "$ROOT/$2" "${3:+$ROOT/$3}" ""
++}
++
++# The store: <commit>/shots and <commit>/again (a pair of captures of one build for each picture), conditions.txt.
++STORE="${PIGTV_SNAPSHOT_STORE:-$HOME/pigtv-build/pictures}"
++store() { /usr/bin/python3 Tools/snapshot-store.py "$@"; }
++# The checkout is still exactly the commit the run began with (new files count: the package builds what it finds).
++unmoved() { [ "$(git rev-parse HEAD)" = "$HEAD" ] && changes="$(git status --porcelain --untracked-files=normal)" && [ -z "$changes" ]; }
++# No source was written since the file $1, not even changed and put back (by change time, as Tools/mac-gate.sh looks).
++untouched() {
++    written="$(find PigKit PigTV* Tools AppConfiguration*.plist -type f -cnewer "$1" ! -path '*/xcuserdata/*' ! -path '*/__pycache__/*' ! -name .DS_Store)" && [ -z "$written" ]
++}
++standard() {
++    [ "$CLOCK" = fixed ] || { echo "snapshots: only pictures on the fixed clock are kept" >&2; exit 2; }
++    HEAD="$(git rev-parse HEAD)"
++    unmoved || { echo "snapshots: commit first: pictures are kept by commit" >&2; exit 2; }
++    PIGTV_SNAPSHOT_ONLY="SnapshotBaselineUITests/testEveryFixtureScreenDark"
++    LANDSCAPE="SnapshotBaselineUITests/testEveryFixtureScreenInLandscapeOnIPad"
++    export TEST_RUNNER_PIGTV_SNAPSHOT_APPEARANCES=dark
++    WHOLE=1
++}
++
++# A capture of the screens $2 (empty: all) that is whole, as <root>/$1; else the script ends here.
++capture_whole() {
++    export TEST_RUNNER_PIGTV_SNAPSHOT_SCREENS="$2"
++    mkdir -p "$ROOT" && : > "$ROOT/began" || exit 2
++    capture "$1" || { echo "snapshots: the capture '$1' was not whole" >&2; exit 2; }
++    # Each capture builds: an edit in between would be in one of a pair only, and so in its mask.
++    { unmoved && untouched "$ROOT/began"; } || { echo "snapshots: the checkout changed during the capture '$1': its pictures are of no one commit" >&2; exit 2; }
++    store whole "$ROOT/$1" --devices "$DEVICES" ${2:+--screens "$2"} --at "$CLOCK_AT" || exit 2
++}
++
++# $1 the commit, $2 its pictures, $3 their second capture, $4 the conditions. Copied beside, then moved, so a stopped copy is never a
++# reference.
++keep() {
++    commit="$1"
++    unmoved || { echo "snapshots: the checkout changed: nothing kept" >&2; exit 2; }
++    mkdir -p "$STORE" && part="$(mktemp -d "$STORE/part.XXXXXX")" || exit 2
++    cp -R "$2" "$part/shots" && cp -R "$3" "$part/again" && cp "$4" "$part/conditions.txt" || exit 2
++    rm -rf "${STORE:?}/${commit:?}"
++    mv "$part" "$STORE/$commit" || exit 2
++    echo "== snapshots: kept as $STORE/$commit"
++}
++
++reference() {
++    standard
++    capture_whole reference ""
++    capture_whole reference-again ""
++    cmp "$ROOT/reference/conditions.txt" "$ROOT/reference-again/conditions.txt" || exit 2
++    pair "$ROOT/reference" "$ROOT/reference-again"
++    keep "$HEAD" "$ROOT/reference" "$ROOT/reference-again" "$ROOT/reference/conditions.txt"
++}
++
++check() {
++    standard
++    from=""
++    if [ -n "$1" ]; then
++        from="$(git rev-parse "$1^{commit}")"
++    else
++        for commit in $(git rev-list --max-count=400 HEAD); do
++            if [ -d "$STORE/$commit" ]; then from="$commit"; break; fi
++        done
++    fi
++    [ -n "$from" ] && [ -d "$STORE/$from" ] || { echo "snapshots: no pictures of an earlier commit in $STORE: take them there with 'reference'" >&2; exit 2; }
++    mkdir -p "$ROOT"; rm -f "$ROOT/checked.json"
++    theirs="$(git show "$from:PigTVUITests/SnapshotBaselineUITests.swift" | store screens)" || exit 2
++    for side in shots again; do
++        store whole "$STORE/$from/$side" --devices "$DEVICES" --screens "$theirs" --any-screens || {
++            echo "snapshots: the stored pictures of $from are not whole: take a new reference there" >&2; exit 2; }
++    done
++    screens="*"
++    [ "${PIGTV_SNAPSHOT_ALL:-}" = 1 ] || screens="$(/usr/bin/python3 Tools/snapshot-select.py --base "$from")" || screens="*"
++    [ -n "$screens" ] || screens="*"
++    echo "== snapshots: against $from: $screens"
++    ONLY="$screens"
++    case "$screens" in
++        -) echo "== snapshots: nothing to take: no picture shows what changed. $from stays the reference"; exit 3 ;;
++        '*') ONLY="" ;;
++    esac
++    capture_whole check "$ONLY"
++    cmp "$STORE/$from/conditions.txt" "$ROOT/check/conditions.txt" || {
++        echo "snapshots: not compared: another Xcode, simulator or clock than the stored pictures. Take a new reference at $from" >&2; exit 2; }
++    rm -rf build/snapshots/check-vs-shots build/snapshots/verdicts
++    mkdir -p "$ROOT/verdicts"
++    before="$(store digests "$STORE/$from" "$ROOT/check")" || exit 2
++    differs=0
++    compare_sets "$STORE/$from/shots" "$ROOT/check" "$STORE/$from/again" "$ROOT/verdicts" || differs=$?
++    [ "$differs" -le 1 ] || { echo "snapshots: NOT compared" >&2; exit 2; }
++    cat "$ROOT/verdicts"/*.tsv > "$ROOT/verdicts.tsv" || exit 2
++    store record "$STORE/$from" "$ROOT/check" "$ROOT/verdicts.tsv" "$ROOT/checked.json" --from "$from" --head "$HEAD" --devices "$DEVICES" --before "$before" || exit 2
++    exit "$differs"
++}
++
++accept() {
++    standard
++    [ -f "$ROOT/checked.json" ] || { echo "snapshots: run check first" >&2; exit 2; }
++    from="$(store from "$ROOT/checked.json")" || exit 2
++    differed="$(store differ "$ROOT/checked.json" "$STORE/$from" "$ROOT/check" --head "$HEAD")" || exit 2
++    again="$ROOT/check"
++    if [ "$differed" != "-" ]; then
++        echo "== snapshots: the second capture of what differed: $differed"
++        capture_whole check-again "$differed"
++        cmp "$ROOT/check/conditions.txt" "$ROOT/check-again/conditions.txt" || exit 2
++        pair "$ROOT/check" "$ROOT/check-again" "$differed"
++        again="$ROOT/check-again"
++    fi
++    rm -rf build/snapshots/merged
++    store merge "$STORE/$from" "$ROOT/check" "$again" "$ROOT/checked.json" "$ROOT/merged" || exit 2
++    keep "$HEAD" "$ROOT/merged/shots" "$ROOT/merged/again" "$ROOT/check/conditions.txt"
+ }
+ 
+ case "$CMD" in
+     capture) capture "${2:-}" ;;
+     compare) compare "${2:-}" "${3:-}" "${4:-}" ;;
+-    *) echo "usage: sh Tools/snapshots.sh capture <label> | compare <base> <cand> [<base-2>]" >&2; exit 2 ;;
++    reference) reference ;;
++    check) check "${2:-}" ;;
++    accept) accept ;;
++    *) echo "usage: sh Tools/snapshots.sh capture <label> | compare <base> <cand> [<base-2>] | reference | check [<commit>] | accept" >&2; exit 2 ;;
+ esac
+diff --git a/Tools/snapshots_test.py b/Tools/snapshots_test.py
+new file mode 100644
+index 00000000..a5fe2df9
+--- /dev/null
++++ b/Tools/snapshots_test.py
+@@ -0,0 +1,275 @@
++#!/usr/bin/env python3
++"""Tools/snapshots.sh reference | check | accept with stand-ins for Xcode: what must never pass for a match, or be kept.
++Run: python3 Tools/snapshots_test.py (no Mac needed, about 20 s)."""
++import glob
++import os
++import shutil
++import subprocess
++import tempfile
++import unittest
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++SIGN_IN = "PigKit/Sources/SettingsUI/SignInView.swift"
++
++# Pictures are a PNG header and the text of the area's file, so an edit there changes them. FAKE_* make one thing go wrong.
++FAKE = r'''#!/usr/bin/env python3
++import glob, json, os, plistlib, re, shutil, sys
++args, env = sys.argv[1:], os.environ
++tool = os.path.basename(sys.argv[0])
++PNG = b"\x89PNG\r\n\x1a\n"
++NAMES = {"Apple TV 4K (3rd generation)": "tvOS-27-0", "iPad Pro 13-inch (M5)": "iOS-27-0"}
++def after(flag): return args[args.index(flag) + 1]
++if tool == "xcodebuild":
++    if "-version" in args: print("Xcode 27.3"); sys.exit()
++    if "build-for-testing" in args:
++        folder = os.path.join(after("-derivedDataPath"), "Build/Products"); os.makedirs(folder, exist_ok=True)
++        sdk = "appletvsimulator" if "tvOS" in after("-destination") else "iphonesimulator"
++        with open("%s/PigTV_%s27.0.xctestrun" % (folder, sdk), "wb") as f:
++            plistlib.dump({"TestConfigurations": [{"TestTargets": [{"UITargetAppPath": "x"}, {"BlueprintName": "units"}]}]}, f)
++        sys.exit()
++    with open(after("-xctestrun"), "rb") as f: app = plistlib.load(f)["TestConfigurations"][0]["TestTargets"][0]["UITargetAppEnvironmentVariables"]
++    assert app["DYLD_INSERT_LIBRARIES"].endswith(".dylib")
++    if env.get("FAKE_EDIT_DURING") and "again" in after("-resultBundlePath"):
++        open(env["FAKE_EDIT_DURING"], "a").write("// meanwhile\n")
++    if env.get("FAKE_TOUCH_DURING"):
++        text = open(env["FAKE_TOUCH_DURING"]).read(); open(env["FAKE_TOUCH_DURING"], "w").write(text)  # changed and put back
++    device = "tv" if "tvOS" in after("-destination") else "ipad13"
++    if env.get("FAKE_TESTS_FAIL") == device: sys.exit(65)
++    screens = re.findall(r'"([\w-]+)"', re.search(r"static let screens = \[(.*?)\]", open("PigTVUITests/SnapshotBaselineUITests.swift").read(), re.S).group(1))
++    chosen = [s for s in env.get("TEST_RUNNER_PIGTV_SNAPSHOT_SCREENS", "").split(",") if s] or screens
++    result = after("-resultBundlePath"); os.makedirs(result)
++    for way in ["", "landscape-"][:1 + any("Landscape" in a for a in args)]:
++        for s in chosen:
++            with open("%s/%s-%s-%sdark.png" % (result, device, s, way), "wb") as f:
++                f.write(PNG + (open("PigKit/Sources/SettingsUI/SignInView.swift", "rb").read() if s == "onboarding" else b"same"))
++            if s == "player":
++                for n in "12": open("%s/%s-player-%sdark-moving-%s.png" % (result, device, way, n), "wb").write(PNG + n.encode())
++            if s != env.get("FAKE_NO_CLOCK"):
++                with open(app["PIGTV_CLOCK_PROOF"], "a") as f: f.write("%s %s dark\n" % (app["PIGTV_CLOCK_AT"], s))
++    sys.exit()
++if args[0] == "simctl":
++    if "--json" in args: print(json.dumps({"devices": {"SimRuntime." + r: [{"name": n, "udid": r}] for n, r in NAMES.items()}}))
++    elif args[1] == "list": print("\n".join("-- %s --\n    %s (%s) (Shutdown)" % (r, n, r) for n, r in NAMES.items()))
++elif args[0] == "xcresulttool":
++    if "export" in args:
++        out = after("--output-path"); os.makedirs(out, exist_ok=True)
++        files = sorted(glob.glob(after("--path") + "/*.png"))
++        for f in files: shutil.copy(f, out)
++        json.dump([{"attachments": [{"exportedFileName": os.path.basename(f)} for f in files]}], open(out + "/manifest.json", "w"))
++    else: print("{}")
++elif args[0] == "swiftc":
++    if env.get("FAKE_NO_COMPILER"): sys.exit(1)
++    shutil.copy(__file__, after("-o")); os.chmod(after("-o"), 0o755)
++'''
++# snapshot-diff's stand-in: the same exits and results file; a picture whose stored pair differs is masked.
++DIFF = r'''
++if tool == "snapshot-diff":
++    read = lambda d: {os.path.basename(p)[:-4]: open(p, "rb").read() for p in glob.glob(d + "/*.png")}
++    if "--pair" in args: print("pair compared"); sys.exit()
++    base, cand, again, only = read(args[0]), read(args[1]), read(after("--noise")) if "--noise" in args else {}, after("--screens").split(",") if "--screens" in args else None
++    if env.get("FAKE_DIFF_FAILS"): sys.exit(2)
++    if env.get("FAKE_RETAKEN"): open(sorted(glob.glob(args[0] + "/*.png"))[0], "ab").write(b"retaken")
++    screen = lambda k: re.sub(r"(-landscape)?-dark$", "", k.split("-", 1)[1])
++    lines = []
++    for k, v in base.items():
++        if only and screen(k) not in only: continue
++        lines.append("%s\t%s" % ("gone" if k not in cand else "ok" if v == cand[k] or v != again.get(k, v) else "differs", k))
++    lines += ["new\t" + k for k in cand if k not in base]
++    if "--results" in args: open(after("--results"), "w").write("".join(l + "\n" for l in lines))
++    sys.exit(any(not l.startswith("ok") for l in lines))
++'''
++
++
++class Snapshots(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.folder = tempfile.mkdtemp()
++        cls.first = os.path.join(cls.folder, "first")
++        repo, fakes = os.path.join(cls.first, "repo"), os.path.join(cls.folder, "bin")
++        os.makedirs(fakes)
++        tracked = subprocess.run(["git", "-C", HERE + "/..", "ls-files", "-co", "--exclude-standard", "Tools", "PigKit", "PigTVUITests", "*.xctestplan", "AppConfiguration*.plist"],
++                                 capture_output=True, text=True, check=True).stdout.splitlines()
++        for path in tracked:
++            if os.path.exists(os.path.join(HERE, "..", path)):
++                os.makedirs(os.path.dirname(os.path.join(repo, path)), exist_ok=True)
++                shutil.copy(os.path.join(HERE, "..", path), os.path.join(repo, path))
++        with open(repo + "/.gitignore", "w") as f:
++            f.write("build/\n__pycache__/\n")
++        for tool in ("xcodebuild", "xcrun"):
++            with open(os.path.join(fakes, tool), "w") as f:
++                f.write(FAKE.replace("if tool == \"xcodebuild\":", DIFF + "\nif tool == \"xcodebuild\":", 1))
++            os.chmod(os.path.join(fakes, tool), 0o755)
++        cls.env = dict(os.environ, PATH=fakes + ":" + os.environ["PATH"], PIGTV_SNAPSHOT_DEVICES="tv ipad13", DEVELOPER_DIR=fakes,
++                       PIGTV_SNAPSHOT_SIM_IPAD13="iPad Pro 13-inch (M5)", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
++                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
++        cls.at = cls.first
++        subprocess.run(["git", "init", "-q", repo], check=True)
++        cls.commit("first")
++        code, text = cls.snapshots("reference")
++        assert code == 0, text
++
++    @classmethod
++    def tearDownClass(cls):
++        shutil.rmtree(cls.folder)
++
++    def setUp(self):
++        type(self).at = os.path.join(self.folder, self.id().rsplit(".", 1)[1])
++        shutil.copytree(self.first, self.at)
++
++    @classmethod
++    def commit(cls, message):
++        for command in (["add", "-A"], ["-c", "commit.gpgsign=false", "commit", "-qm", message]):
++            subprocess.run(["git", "-C", cls.at + "/repo"] + command, check=True, env=cls.env)
++
++    @classmethod
++    def snapshots(cls, *args, **env):
++        r = subprocess.run(["sh", "Tools/snapshots.sh"] + list(args), cwd=cls.at + "/repo", capture_output=True, text=True,
++                           env=dict(cls.env, PIGTV_SNAPSHOT_STORE=cls.at + "/store", **env))
++        return r.returncode, r.stdout + r.stderr
++
++    def edit(self, extra="// changed\n", path=SIGN_IN):
++        with open(self.at + "/repo/" + path, "a") as f:
++            f.write(extra)
++        self.commit("edit")
++
++    def stored(self, pattern):
++        found = glob.glob(self.at + "/store/*/" + pattern)
++        self.assertTrue(found, pattern)
++        return found[0]
++
++    def expect(self, code, *args, **env):
++        got, text = self.snapshots(*args, **env)
++        self.assertEqual(got, code, text)
++        return text
++
++    def test_a_change_is_found_on_the_screens_it_reaches(self):
++        self.edit()
++        text = self.expect(1, "check")
++        self.assertIn("(36 shots)", text)  # 12 of the 39 screens: the Apple TV, and the iPad both ways up
++
++    def test_an_edit_that_changes_no_picture_matches(self):
++        self.edit("// x\n", "PigKit/Sources/SearchUI/SearchTab.swift")
++        self.assertIn("(21 shots)", self.expect(0, "check"))
++
++    def test_a_failure_on_one_device_stops_the_run(self):
++        self.edit()
++        text = self.expect(2, "check", FAKE_TESTS_FAIL="tv")
++        self.assertNotIn("== snapshots: ipad13", text)
++
++    def test_a_reference_retaken_during_the_comparison_is_not_recorded(self):
++        self.edit()
++        self.assertIn("run check again", self.expect(2, "check", FAKE_RETAKEN="1"))
++        self.expect(2, "accept")
++
++    def test_a_reference_replaced_after_the_check_is_not_accepted(self):
++        self.edit()
++        self.expect(1, "check")
++        with open(self.stored("again/tv/tv-guide-dark.png"), "ab") as f:
++            f.write(b"retaken")
++        self.assertIn("run check again", self.expect(2, "accept"))
++
++    def test_only_docs_take_nothing_and_say_so(self):
++        self.edit("x\n", "Tools/notes.md")
++        self.assertIn("nothing to take", self.expect(3, "check"))
++        self.expect(2, "accept")
++
++    def test_an_accepted_change_is_no_mask_undoing_it_is_found(self):
++        self.edit()
++        self.expect(1, "check")
++        self.expect(0, "accept")
++        subprocess.run(["git", "-C", self.at + "/repo", "revert", "--no-edit", "HEAD"], check=True, env=self.env, stdout=subprocess.DEVNULL)
++        self.expect(1, "check")
++
++    def test_a_checkout_that_changes_during_the_run_keeps_nothing(self):
++        kept = self.stored("shots/tv/tv-onboarding-dark.png")
++        before = os.stat(kept).st_ino
++        self.assertIn("the checkout changed", self.expect(2, "reference", FAKE_TOUCH_DURING=SIGN_IN))
++        for path in (SIGN_IN, "PigKit/Sources/SettingsUI/New.swift"):
++            self.assertIn("the checkout changed", self.expect(2, "reference", FAKE_EDIT_DURING=path))
++            subprocess.run(["git", "-C", self.at + "/repo", "checkout", "-q", "."], check=True)
++            if os.path.exists(self.at + "/repo/PigKit/Sources/SettingsUI/New.swift"):
++                self.expect(2, "check")  # a new file is not committed either
++        self.assertEqual(os.stat(kept).st_ino, before)
++
++    def test_a_plain_comparison_needs_a_baseline_and_takes_all_of_it(self):
++        self.expect(2, "compare", "nosuch", "reference")
++        self.assertIn("== ipad13", self.expect(0, "compare", "reference", "reference-again", PIGTV_SNAPSHOT_DEVICES="tv"))
++
++    def test_accept_replaces_only_the_pictures_that_differed(self):
++        old = {"shots/tv/tv-onboarding-dark.png": b"old", "again/tv/tv-onboarding-dark.png": b"old",  # differs from the new one
++               "shots/ipad13/ipad13-onboarding-dark.png": b"left", "again/ipad13/ipad13-onboarding-dark.png": b"right"}  # masked, so matches
++        for path, text in old.items():
++            with open(self.stored(path), "wb") as f:
++                f.write(b"\x89PNG\r\n\x1a\n" + text)
++        self.edit("// x\n", "PigKit/Sources/SettingsUI/SettingsView.swift")
++        self.expect(1, "check")
++        self.assertIn("pair compared", self.expect(0, "accept"))
++        head = subprocess.run(["git", "-C", self.at + "/repo", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
++        for path, text in old.items():
++            with open(self.at + "/store/" + head + "/" + path, "rb") as f:
++                self.assertEqual(f.read().endswith(text), "ipad13" in path, path)
++
++    def test_where_a_picture_moves_is_kept_with_it_and_not_counted(self):
++        self.assertEqual(len(glob.glob(os.path.dirname(self.stored("shots/tv/moving")) + "/*.png")), 39)
++        self.edit()
++        self.assertIn("(36 shots)", self.expect(1, "check"))
++        self.expect(0, "accept")
++        head = subprocess.run(["git", "-C", self.at + "/repo", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
++        for side in ("shots", "again"):
++            self.assertEqual(sorted(os.listdir("%s/store/%s/%s/ipad13/moving" % (self.at, head, side))),
++                             ["ipad13-player-%sdark-moving-%d.png" % (way, n) for way in ("", "landscape-") for n in (1, 2)])
++
++    def test_a_missing_stored_picture_or_device_is_no_match(self):
++        self.edit()
++        for path in ("shots/tv/tv-onboarding-dark.png", "again/tv/tv-guide-dark.png"):
++            os.rename(self.stored(path), self.at + "/aside")
++            self.assertIn("missing", self.expect(2, "check"))
++            os.rename(self.at + "/aside", glob.glob(self.at + "/store/*")[0] + "/" + path)
++        shutil.rmtree(self.stored("shots/ipad13"))
++        self.expect(2, "check")
++
++    def test_one_launch_without_the_clock_stops_it(self):
++        self.edit()
++        self.assertIn("front was launched on the fixed clock 0 times", self.expect(2, "check", FAKE_NO_CLOCK="front"))
++        self.expect(2, "reference", FAKE_NO_CLOCK="front")
++
++    def test_a_comparison_that_did_not_run_is_no_match_and_cannot_be_accepted(self):
++        self.edit()
++        for fault in ("FAKE_NO_COMPILER", "FAKE_DIFF_FAILS"):
++            self.expect(2, "check", **{fault: "1"})
++            self.expect(2, "accept")
++
++    def test_only_the_pictures_that_were_compared_can_be_accepted(self):
++        self.edit()
++        self.expect(1, "check")
++        with open(self.at + "/repo/build/snapshots/check/tv/tv-front-dark.png", "ab") as f:
++            f.write(b"another")
++        self.assertIn("run check again", self.expect(2, "accept"))
++        self.expect(1, "check")
++        self.edit("// later\n")
++        self.assertIn("not of this commit", self.expect(2, "accept"))
++
++    def test_another_xcode_or_a_damaged_picture_is_not_compared(self):
++        self.edit()
++        with open(self.stored("conditions.txt"), "a") as f:
++            f.write("other\n")
++        self.expect(2, "check")
++        with open(self.stored("shots/tv/tv-front-dark.png"), "wb") as f:
++            f.write(b"no")
++        self.assertIn("not a picture", self.expect(2, "check"))
++
++    def test_a_screen_added_to_or_gone_from_the_suite_is_a_difference_then_kept_right(self):
++        suite = self.at + "/repo/PigTVUITests/SnapshotBaselineUITests.swift"
++        with open(suite) as f:
++            text = f.read()
++        with open(suite, "w") as f:
++            f.write(text.replace('"home", "guide",', '"guide", "brand-new",'))
++        self.commit("suite")
++        self.expect(1, "check")
++        self.expect(0, "accept")
++        kept = [os.path.basename(p) for p in glob.glob(self.at + "/store/*/shots/tv/*.png")]
++        self.assertEqual((kept.count("tv-brand-new-dark.png"), kept.count("tv-home-dark.png")), (1, 1))  # the old commit still has home
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.43.0
+
