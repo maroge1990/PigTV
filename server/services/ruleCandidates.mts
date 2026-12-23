@@ -5,6 +5,7 @@ import * as fixtureListings from './fixtureListings.mts';
 import { notOf, oneMatch } from './fixtureListings.mts';
 import * as officialGames from './officialGames.mts';
 import { usualHours } from './sportCatalog.mts';
+import { MOTOR } from './gameJoin.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as eventList from './sportsEvents.mts';
 import * as textFold from './textFold.mts';
@@ -144,12 +145,17 @@ const hadOne = (gameId: string, a: Airing): boolean => booking(`s.status <> 'can
 /** A viewer cancelled this game's booking over this time, or stopped it: a rule does not start it again. One before it is on is a rule's to book, as ever. */
 const saidNo = (gameId: string, a: Airing): boolean => booking(`${VIEWER_NO} OR s.status = 'completed'`, gameId, a);
 /**
- * How much of the game a showing still to come has: from its start, at most a usual game's length (a day's play for longer ones),
- * so a long listing counts for no more. One far longer than a game is a channel's block, not a full showing of it: only what is live.
+ * The most of a game one showing of it has (`usual`), and from what length a listing is a channel's block and not that. A match and a
+ * race have a usual length (`timed`); the rest (a tournament's or a Test's day, a fight night) go on for most of a day.
  */
+function lengths(g: officialGames.OfficialGame): { usual: number; block: number; timed: boolean } {
+    const match = oneMatch(g), timed = match || MOTOR.has(g.league), usual = (timed ? Math.min(usualHours(g.league, g.format), 8) : 8) * 3600e3;
+    return { usual, block: usual * (timed && !match ? 3 : 1.5), timed }; // a race's broadcast has much before and after it
+}
+/** How much of the game a showing still to come has, from its start. A block has only what is live, and nothing where nobody knows when that is. */
 function has(g: officialGames.OfficialGame, a: { start: number; end: number }): number {
-    const usual = Math.min(usualHours(g.league, g.format), 8) * 3600e3, from = Math.max(a.start, g.start);
-    return Math.min(a.end, (a.end - a.start > usual * 1.5 ? g.start : from) + usual) - from;
+    const { usual, block, timed } = lengths(g), from = Math.max(a.start, g.start), isBlock = a.end - a.start > block;
+    return isBlock && !timed ? 0 : Math.min(a.end, (isBlock ? g.start : from) + usual) - from;
 }
 /**
  * Is the showing on air to be recorded, though another is to come? When it has about as much of the game still to be played (three
