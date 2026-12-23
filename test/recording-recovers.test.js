@@ -449,6 +449,53 @@ test('#569: one that does not pass its check is waited for three times, then ano
     assert.equal(mp4s().length, 1, 'and the bad one goes once it can');
 });
 
+for (const [what, breaks] of [
+    ['its size cannot be read', (shareFs, left) => { const real = shareFs.stat; replaceExport(shareFs, 'stat', async (p, ...x) => { if (p === left) throw new Error('EIO'); return real(p, ...x); }); return () => replaceExport(shareFs, 'stat', real); }],
+    ['comparing it fails', (shareFs) => { const real = shareFs.sameBytes; replaceExport(shareFs, 'sameBytes', async () => { throw new Error('EIO'); }); return () => replaceExport(shareFs, 'sameBytes', real); }]
+]) {
+    test(`#569: a copy left there is waited for three times, no more, when ${what}`, async () => {
+        const id = await captured();
+        if (what.startsWith('comparing')) engine._nativeTools.ffmpeg = async () => ({ code: 1, tail: ['Invalid data'] }); // a .ts
+        const bad = savesButSaysNo();
+        let mend = () => {};
+        try {
+            for (const end = Date.now() + 8000; !journalled(id).length && Date.now() < end; await sleep(20)) await segments.processQueue();
+            const [left] = journalled(id);
+            bad.linksAgain();
+            mend = breaks(load('services/shareFs.mts'), left);
+            await later(3);
+            assert.equal(recordings.getById(id).status, 'recording', 'it waits');
+            assert.equal(mp4s().length, 1);
+            await later(6, () => recordings.getById(id).status === 'completed');
+            assert.equal(recordings.getById(id).status, 'completed');
+            assert.notEqual(recordings.getById(id).file_path, left);
+        } finally { mend(); bad.mend(); stubNativeTools(engine); }
+        await engine._owners.sweepCleanup();
+    });
+}
+
+test('#569: a file put in its place while it is checked is never taken for the recording', async () => {
+    const id = await captured();
+    const bad = savesButSaysNo();
+    const real = engine._nativeTools.duration;
+    try {
+        await segments.processQueue();
+        const [left] = journalled(id);
+        bad.linksAgain();
+        let swapped = false;
+        engine._nativeTools.duration = async (f, ...a) => {
+            if (f === left && !swapped) { swapped = true; fs.rmSync(left); fs.writeFileSync(left, 'another program put this here'); }
+            return real(f, ...a);
+        };
+        await later(5, () => recordings.getById(id).status === 'completed');
+        assert.ok(swapped);
+        const row = recordings.getById(id);
+        assert.equal(row.status, 'completed');
+        assert.notEqual(row.file_path, left);
+        assert.equal(fs.readFileSync(left, 'utf8'), 'another program put this here', 'and it is left alone');
+    } finally { engine._nativeTools.duration = real; bad.mend(); }
+});
+
 test('#569: moving in from appdata, a copy the share kept is used too', async () => {
     const id = await captured();
     fs.renameSync(mount, `${mount}-away`);

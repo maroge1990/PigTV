@@ -374,9 +374,18 @@ async function withCopyLeft(rec: RecordingRow, ext: string, whole: (file: string
         if (path.extname(file) !== ext || file.startsWith(rec.work_dir + path.sep)) continue;
         owners.hold(file);
         try {
-            const now = await ioFor(file).identity(file);
-            const same = now === null || identity === null ? unsure(rec.id, 'the recordings folder cannot tell which file is there') : now === identity;
-            if (!same || !(await whole(file))) continue; // another's file, or not all of it
+            // Asked again after the check, which can take long: something else may have put another file at that name meanwhile.
+            const same = async () => {
+                const now = await ioFor(file).identity(file);
+                if (now === null || identity === null) throw new Error('the recordings folder cannot tell which file is there');
+                return now === identity;
+            };
+            let good: boolean;
+            try { good = await same() && await whole(file) && await same(); } catch (err) {
+                if (!owned(rec.id)) throw err;
+                good = unsure(rec.id, (err as Error).message); // whatever could not be read or compared
+            }
+            if (!good) continue; // another's file, or not all of it
             if (!owned(rec.id)) { await owners.withdrawBounded(file, rec.id, 'copy', ioFor(file)); return true; }
             use(file);
             owners.committed(file);
@@ -399,7 +408,7 @@ async function finishWithCopyLeft(rec: RecordingRow, stitched: Stitched): Promis
         const joined = Boolean(((rec.segment_attempts || 0) < MAX_FINISH_ATTEMPTS || recordingParts.soundAlone(parts)) && recordingParts.pictures(parts));
         if (await withCopyLeft(rec, '.mp4', async file => {
             about = await write(rec.id, async signal => aboutMp4(rec, stitched, file, parts, signal, { joined, alike: false }));
-            if (about.problem) return unsure(rec.id, about.problem);
+            if (about.problem) throw new Error(about.problem);
             bytes = await size(file);
             return true;
         }, file => recordMp4(rec, stitched, file, bytes, about!, true))) {
