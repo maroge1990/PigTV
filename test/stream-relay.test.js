@@ -1851,6 +1851,58 @@ test('#586: the third quick loss in a row that is not the provider\'s fault goes
     assert.equal(r.closed, false);
 });
 
+test('#586: with three providers all of them are tried before the first comes back', async () => {
+    const C = { ...B, providerId: 3, providerName: 'Dream4K', url: 'http://dream.invalid/7.ts', channelKey: '7001' };
+    replaceExport(routing, 'plan', async () => ({ candidates: [A, B, C], primaryKey: 'k', channelName: 'Fox Footy' }));
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 7; i++) await loseLeg(r);
+    assert.deepEqual(started.map(x => x.provider), [1, 1, 2, 3, 1, 2, 3]);
+    assert.deepEqual(quarantined, []);
+});
+
+test('#586: a full disk or a slow reader seen as a stall is ours too: it counts, and the provider is not blamed', async () => {
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 3; i++) {
+        // It wrote for 5 s; the stall was noticed a good while later.
+        r.active.startedAt = Date.now() - 80 * 1000; r.lastProgressAt = Date.now() - 75 * 1000;
+        r.active.session.diskFull = true;
+        r.active.session.emit('lost', { how: 'stall', providerReason: false });
+        await silently(() => r.tick());
+    }
+    assert.deepEqual(started.map(x => x.provider), [1, 1, 2]);
+    assert.deepEqual(quarantined, []);
+    assert.deepEqual([...new Set(interruptions.summary().recent.map(x => x.reason))], ['disk-full']);
+});
+
+test('#586: a leg that goes quiet for a reason of our own hands over to the standby without blaming its provider', async () => {
+    const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
+    try {
+        for (const own of [true, false]) {
+            quarantined.length = 0;
+            const s = fakeSession();
+            write(s, 0, 3);
+            const r = await silently(() => relay.adopt(s, ctx({ settings: withStandby })));
+            clearInterval(r.timer);
+            await silently(() => r.tick());
+            const backup = fakeSession({ providerId: 2, standby: true, owner: `standby:${r.id}` });
+            write(backup, 0, 2);
+            r.standby = r.addLeg(backup, B); r.standby.tail = [{ seq: 0 }, { seq: 1 }]; r.standby.lastSegAt = Date.now();
+            s.ownFault = () => own;
+            r.lastProgressAt = Date.now() - 60 * 1000;
+            await silently(() => r.tick());
+            assert.equal(r.active.session, backup);
+            assert.equal(quarantined.length, own ? 0 : 1, `own: ${own}`);
+            await silently(() => r.close('next'));
+        }
+    } finally { replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free); }
+});
+
 test('#586: with no other provider the same one is still started again', async () => {
     replaceExport(routing, 'plan', async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }));
     const s = fakeSession();
@@ -1866,7 +1918,7 @@ test('#586: losses far apart, or of a leg that had played for a while, stay on t
     write(s, 0, 1);
     const r = await silently(() => relay.adopt(s, ctx()));
     for (let i = 0; i < 4; i++) { r.active.startedAt = Date.now() - 61 * 1000; await loseLeg(r); }
-    for (let i = 0; i < 4; i++) { r.ownLosses = r.ownLosses.map(at => at - 2 * 60 * 1000); await loseLeg(r); }
+    for (let i = 0; i < 4; i++) { r.ownLosses = r.ownLosses.map(l => ({ ...l, at: l.at - 5 * 60 * 1000 })); await loseLeg(r); }
     assert.deepEqual([...new Set(started.map(x => x.provider))], [1]);
 });
 

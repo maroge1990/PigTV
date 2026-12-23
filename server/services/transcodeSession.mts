@@ -609,14 +609,20 @@ class TranscodeSession extends EventEmitter {
         if (this._lostNoted) return;
         this._lostNoted = true;
         // #38: a full local disk also stops the segments (a stall to the watchdog): never the provider's fault.
-        const diskFull = this.diskFull = localDiskFull(this.stderrTail);
-        if (diskFull) console.warn(`[TranscodeSession ${this.id}] Ended: the transcode folder is full (no space left on device)`);
-        const providerReason = !diskFull && (how === 'stall' || how === 'timestamps' || !!providerFailureIn(this.stderrTail) || this.feedLost?.providerReason === true);
+        const own = this.ownFault();
+        if (this.diskFull) console.warn(`[TranscodeSession ${this.id}] Ended: the transcode folder is full (no space left on device)`);
+        const providerReason = !own && (how === 'stall' || how === 'timestamps' || !!providerFailureIn(this.stderrTail) || this.feedLost?.providerReason === true);
         try {
             this.emit('lost', { how, providerReason });
         } catch (err: any) {
             console.warn(`[TranscodeSession ${this.id}] A lost-session listener failed:`, err.message);
         }
+    }
+
+    /** #586: did it stop for a reason of this server's own: a full disk, or an ffmpeg too slow to read its feed? */
+    ownFault(): boolean {
+        this.diskFull ||= localDiskFull(this.stderrTail);
+        return this.diskFull || this.feedLost?.reason === 'slow-consumer';
     }
 
     /**

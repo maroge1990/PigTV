@@ -81,9 +81,10 @@ const TICK_MS = 1000;
 const tuning = { reconnectSettleMs: 6000, reconnectWaitMaxMs: 8000, reconnectTotalMaxMs: 20000 };
 const RENEWAL_WINDOW_MS = 60000;
 const MAX_RENEWALS = 3;
-// #586: the third loss that is not the provider's fault within the window, each of a leg that played less than a minute,
-// tries the other providers first: the same one again and again is what keeps going wrong.
-const OWN_LOSS_WINDOW_MS = 2 * 60 * 1000;
+// #586: from the third loss that is not the provider's fault within the window, each of a leg that wrote for less than a
+// minute, the providers go round: the same one again and again is what keeps going wrong. (A stall takes most of a minute to
+// be seen, so three of them take a few.)
+const OWN_LOSS_WINDOW_MS = 5 * 60 * 1000;
 const OWN_LOSS_PLAYED_MS = 60 * 1000;
 const OWN_LOSSES = 3;
 // With a standby ready: how long the playing leg may write nothing before the standby takes
@@ -134,7 +135,7 @@ class Relay {
     declare switches: number;
     declare switchedAt: number | null;
     declare renewalTimes: number[];
-    declare ownLosses: number[];
+    declare ownLosses: { at: number; providerId: Candidate['providerId'] }[];
     declare renewalBlocked: boolean;
     declare reclaimedPins: Set<string | undefined>;
     declare failed: boolean;
@@ -466,6 +467,9 @@ class Relay {
         // play not among them is a newer one that supersedes this renewal: another tab of the same login is not.
         const knownPlays = planned ? ownPlays(ctx.owner, this.id) : null;
         let followPin: Subscription | null = null;
+        // #586: ours, not the provider's: it is up, so nothing is quarantined for it.
+        const wroteUntil = code === 'stalled' ? this.lastProgressAt : lostAt; // before the last, flushed segment is read
+        const own = code === 'lost' || code === 'stalled' ? (old.lost ? !old.lost.providerReason : old.session.ownFault?.() === true) : false;
         try {
             this.log(`${this.providerOf(old)} ${why}; switching`);
             this.note(code, `${this.providerOf(old)} ${why}`, { provider: this.providerOf(old) });
@@ -475,13 +479,13 @@ class Relay {
             // later leg's, and a switch the relay decided itself, are recorded here.
             if (!planned && (!old.lost || old.n > 0)) {
                 interruptions.noteLost({ owner: ctx.owner, channel: ctx.channelName, provider: this.providerOf(old),
-                    how: old.lost ? old.lost.how : 'stall', providerReason: code === 'renewal-budget' ? false : (old.lost ? old.lost.providerReason === true : true),
+                    how: old.lost ? old.lost.how : 'stall', providerReason: own || code === 'renewal-budget' ? false : (old.lost ? old.lost.providerReason === true : true),
                     playedSec: (lostAt - old.startedAt) / 1000,
-                    reason: code === 'lost' && old.lost ? interruptions.reasonOf(old.lost.how, old.session) : code });
+                    reason: own || (code === 'lost' && old.lost) ? interruptions.reasonOf(old.lost?.how, old.session) : code });
             }
             // A lost session is quarantined by providerRouting.watchSession; a leg the relay
             // gave up on itself is quarantined here, the same way.
-            if (!planned && !old.lost) {
+            if (!planned && !old.lost && !own) {
                 try {
                     // Mark's N2 decision: exhausting a renewal budget affects
                     // this channel only, never the provider-wide breaker.
@@ -489,10 +493,12 @@ class Relay {
                     else routing.noteFailure(old.candidate, ctx.primaryKey);
                 } catch (e) { /* observation only */ }
             }
-            this.ownLosses = this.ownLosses.filter(at => lostAt - at < OWN_LOSS_WINDOW_MS);
-            if (code === 'lost' && old.lost?.providerReason === false && lostAt - old.startedAt < OWN_LOSS_PLAYED_MS) this.ownLosses.push(lostAt);
-            const elsewhereFirst = code === 'lost' && this.ownLosses.length >= OWN_LOSSES ? old.candidate.providerId : null;
-            if (elsewhereFirst !== null) this.log(`lost ${this.ownLosses.length} times in a short while; the other providers are tried before ${this.providerOf(old)}`);
+            this.ownLosses = this.ownLosses.filter(l => lostAt - l.at < OWN_LOSS_WINDOW_MS);
+            if (own && wroteUntil - old.startedAt < OWN_LOSS_PLAYED_MS) {
+                this.ownLosses.push({ at: lostAt, providerId: old.candidate.providerId });
+            }
+            const goRound = own && this.ownLosses.length >= OWN_LOSSES;
+            if (goRound) this.log(`lost ${this.ownLosses.length} times in a short while; the other providers are tried before ${this.providerOf(old)}`);
             let next: Leg | null = null, renewalFailed: string | null = null;
             if (!planned && this.standbyReady()) {
                 // The standby is already running: join it on first, then let the old leg go.
@@ -584,7 +590,7 @@ class Relay {
                         // #371 (Codex, 0911): a failed renewal's recovery keeps the renewal's snapshot of the owner's plays, so
                         // another tab of the same login already playing is not read as a newer play (a play started since is).
                         const known = renewalFailed ? knownPlays : null;
-                        next = await this.startCold(null, null, null, false, code === 'renewal-failed' ? { exclude: old.candidate, known } : { last: elsewhereFirst });
+                        next = await this.startCold(null, null, null, false, code === 'renewal-failed' ? { exclude: old.candidate, known } : { goRound });
                         // The primary is still delivering: unavailable backups must
                         // not turn a renewal limit (or a failed renewal, #4) into the end of an
                         // otherwise live play. Try it once with renewal disabled, retaining normal
@@ -764,8 +770,8 @@ class Relay {
 
     /** Cold start: re-plan providers, or renew only the supplied candidate using the retained slot. */
     async startCold(sameCandidate: Candidate[] | null = null, adopt: string | null = null, deadlineAt: number | null = null, renewal = false,
-        { exclude = null, last = null, renewalOf = null, known = null }: {
-            exclude?: Candidate | null; last?: Candidate['providerId'] | null; renewalOf?: RenewalOf | null; known?: KnownPlays | null;
+        { exclude = null, goRound = false, renewalOf = null, known = null }: {
+            exclude?: Candidate | null; goRound?: boolean; renewalOf?: RenewalOf | null; known?: KnownPlays | null;
         } = {}): Promise<Leg | null> {
         const { ctx } = this;
         let candidates: Candidate[];
@@ -777,8 +783,9 @@ class Relay {
         // #4 (0905): the feed a failed renewal was on is tried once, last, by the caller; the plan puts a quarantined
         // primary back when nothing else is left, so it is left out of the walk here.
         if (exclude) candidates = candidates.filter(c => !(c.providerId === exclude.providerId && c.url === exclude.url));
-        // #586: this provider only once no other can start (it is up, so it is not quarantined).
-        if (last !== null) candidates = [...candidates.filter(c => c.providerId !== last), ...candidates.filter(c => c.providerId === last)];
+        // #586: a provider not lost on lately first, in the plan's order; then the one lost on the longest ago.
+        const lostOn = (c: Candidate): number => this.ownLosses.findLastIndex(l => l.providerId === c.providerId);
+        if (goRound) candidates = [...candidates].sort((a, b) => lostOn(a) - lostOn(b));
         // D-7: the walk (admit without disturbing, admit, start on the lease, give back an unbound
         // lease) is services/playbackStart.mts; what is the relay's own is here.
         return startOnFirstFree(candidates, {
