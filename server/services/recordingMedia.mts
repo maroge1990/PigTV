@@ -252,14 +252,10 @@ const isDolby = (codec?: string | null): boolean => ['ac3', 'eac3'].includes((co
  * The ffmpeg arguments for a stream-copy remux of a recording into an
  * AVPlayer-playable MP4. Pure, so the flag decisions can be tested.
  */
-function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false, sound = null }: { stereo?: boolean; sound?: string | null } = {}): string[] {
+function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false }: { stereo?: boolean } = {}): string[] {
     const video = (codecs.video || '').toLowerCase();
     const audio = (codecs.audio || '').toLowerCase();
-    // #554: `sound` is the recording's sound in one format (recordingParts.oneSound), on the same clock as the picture's: kept
-    // (-copyts), since each input would otherwise start at its own first packet.
-    const from = sound ? '1:a:0' : '0:a:0?';
-    const args = ['-y', '-nostdin', ...(sound ? ['-copyts'] : []), '-i', input, ...(sound ? ['-i', sound] : []), '-map', '0:v:0?', '-map', from, '-c', 'copy',
-        ...(sound ? ['-avoid_negative_ts', 'make_zero'] : [])];
+    const args = ['-y', '-nostdin', '-i', input, '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy'];
 
     // AVFoundation refuses HEVC in MP4 unless it is tagged hvc1; ffmpeg's
     // default for a stream copy is hev1. Both live pipelines already tag it.
@@ -287,7 +283,7 @@ function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}
     } else if (stereo) {
         // #514: browsers have no Dolby decoder and drop the track silently. The same sound again as AAC stereo, after the
         // Dolby one. Never published without shareFs.hideStereo (makeMp4): Apple would play both at once.
-        args.push('-map', from, '-c:a:1', 'aac', '-profile:a:1', 'aac_low', '-ar:a:1', '48000', '-ac:a:1', '2', '-b:a:1', '192k',
+        args.push('-map', '0:a:0?', '-c:a:1', 'aac', '-profile:a:1', 'aac_low', '-ar:a:1', '48000', '-ac:a:1', '2', '-b:a:1', '192k',
             '-filter:a:1', `${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
             '-disposition:a:0', 'default', '-disposition:a:1', 'default');
     }
@@ -374,10 +370,10 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
  * A finished recording's MP4 at `partial`, checked by the caller before it is published. #514: a Dolby one gets its stereo track too (`stereo`: the first try), and when that
  * cannot be made or hidden, the MP4 is made again without it: the web's sound never costs the recording.
  */
-async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, signal, io, sound = null }: Signal & { stereo: boolean; io: FileIo; sound?: string | null }): Promise<FfmpegResult> {
+async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, signal, io }: Signal & { stereo: boolean; io: FileIo }): Promise<FfmpegResult> {
     const opts = { watchFile: partial, signal: signal ?? null, sizeOf: io.sizeOf };
     if (stereo && isDolby(codecs.audio)) {
-        const made = await nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: true, sound }), opts);
+        const made = await nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: true }), opts);
         // Not the stereo track's doing. A full disk may be: the Dolby sound alone can still fit (ffmpeg empties the partial first).
         if (signal?.aborted || made.tail.some(line => /did not grow/i.test(line))) return made;
         let why = made.tail.slice(-1)[0] || `ffmpeg exited with code ${made.code}`;
@@ -389,7 +385,7 @@ async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo,
         }
         console.warn(`[Recordings] ${path.basename(partial)}: no stereo track for the web (${why}); making it with the Dolby sound alone`);
     }
-    return nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { sound }), opts);
+    return nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs), opts);
 }
 
 // The external processes behind native playback, behind one object so tests can

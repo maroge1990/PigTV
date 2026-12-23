@@ -30,13 +30,13 @@ const ff = (args, input) => {
     assert.equal(r.status, 0, String(r.stderr));
 };
 const sources = new Map();
-/** 12 s of MPEG-TS, e.g. 'h264+aac'; `silent`: its sound is silence; `beat`: a flash and a beep every second. */
-function source(kind, { silent = false, beat = false } = {}) {
-    const key = `${kind}${silent}${beat}`;
+/** 12 s of MPEG-TS, e.g. 'h264+aac'; `silent`: its sound is silence. */
+function source(kind, { silent = false } = {}) {
+    const key = `${kind}${silent}`;
     if (!sources.has(key)) {
         const [video, audio] = kind.split('+');
         const file = path.join(sandbox, `${key}.ts`);
-        ff(['-f', 'lavfi', '-i', beat ? "color=black:s=320x180:r=25,drawbox=c=white:t=fill:enable='lt(mod(t,1),0.1)'" : 'testsrc2=size=320x180:rate=25', '-f', 'lavfi', '-i', silent ? 'anullsrc=r=48000' : beat ? "aevalsrc='if(lt(mod(t,1),0.1),0.8*sin(2*PI*800*t),0)':s=48000" : 'sine=frequency=500:sample_rate=48000', '-t', '12',
+        ff(['-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25', '-f', 'lavfi', '-i', silent ? 'anullsrc=r=48000' : 'sine=frequency=500:sample_rate=48000', '-t', '12',
             '-map', '0:v', ...(audio ? ['-map', '1:a', '-c:a', audio, '-ac', audio === 'aac' ? '2' : '6'] : []),
             ...(video === 'hevc' ? ['-c:v', 'libx265', '-x265-params', 'log-level=error'] : ['-c:v', 'libx264']), '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p',
             '-f', 'mpegts', file]);
@@ -62,26 +62,6 @@ async function finish(id) {
     for (let i = 0; i < 4 && recordings.getById(id).segment_state === 'finishing'; i++) await segments.finishOne(recordings.getById(id));
     return recordings.getById(id);
 }
-/** Run `fn` while no part's sound can be put in another format. */
-async function withoutSound(fn) {
-    const real = media.nativeTools.ffmpeg;
-    media.nativeTools.ffmpeg = async (args, opts) => (args.at(-1).includes(`${path.sep}sound${path.sep}`) ? { code: 1, tail: ['no'] } : real(args, opts));
-    try { return await fn(); } finally { media.nativeTools.ffmpeg = real; }
-}
-/** When the sound of `file` beeps, in seconds, and when its picture flashes. */
-function beats(file) {
-    const rises = (args, width, rate, loud, quiet) => {
-        const b = spawnSync('ffmpeg', ['-v', 'error', '-i', file, ...args, '-'], { maxBuffer: 1 << 28 }).stdout, at = [];
-        let since = Infinity;
-        for (let i = 0; i < b.length / width; i++) {
-            if (Math.abs(width === 2 ? b.readInt16LE(i * 2) : b[i]) > loud) { if (since > quiet) at.push(i / rate); since = 0; } else since++;
-        }
-        return at;
-    };
-    return { flashes: rises(['-map', '0:v:0', '-vf', 'fps=25,scale=1:1', '-pix_fmt', 'gray', '-f', 'rawvideo'], 1, 25, 150, 5),
-        beeps: rises(['-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', '8000', '-f', 's16le'], 2, 8000, 2000, 2000) };
-}
-
 /** Is this recording's every piece, byte for byte, still in a file it owns? */
 const kept = (rec, pieces) => Boolean(rec.segment_original) && fs.existsSync(rec.segment_original) && fs.readFileSync(rec.segment_original).equals(pieces);
 
@@ -89,7 +69,7 @@ for (const [first, next, lost] of [['h264+aac', 'h264+ac3', 'sound'], ['h264+ac3
     ['h264', 'h264+aac', 'sound']]) {
     test(`${first} then ${next}: the pieces are kept, and the row says what is missing from when`, { skip }, async () => {
         const { id, workDir, pieces } = captured([source(first), source(next)], 'Gaps: 1, 9 s in all (the last: the provider failed).');
-        const rec = lost === 'sound' ? await withoutSound(() => finish(id)) : await finish(id);
+        const rec = await finish(id);
         assert.equal(rec.status, 'completed');
         assert.ok(kept(rec, pieces), `the pieces are gone: ${rec.file_path}, ${rec.segment_keep}`);
         assert.match(rec.error, /^Gaps: 1, 9 s in all \(the last: the provider failed\)\. /, 'what the row said before stays');
@@ -97,24 +77,6 @@ for (const [first, next, lost] of [['h264+aac', 'h264+ac3', 'sound'], ['h264+ac3
         assert.equal(fs.existsSync(workDir), false, 'they are on the share, not in appdata');
         await engine.deleteRecording(id);
         assert.deepEqual(fs.readdirSync(path.join(share, 'Nine')), [], 'deleting the recording deletes them');
-    });
-}
-
-for (const [kinds, codec, channels] of [[['aac', 'ac3', 'ac3'], 'ac3', 6], [['ac3', 'ac3', 'aac'], 'ac3', 6], [['aac', 'aac', 'ac3'], 'aac', 2], [[null, 'aac'], 'aac', 2]]) {
-    test(`sound that changes format (${kinds.map(k => k || 'none').join(', ')}): all of it plays, in step with the picture, and nothing is kept`, { skip }, async () => {
-        const { id } = captured(kinds.map(k => source(k ? `h264+${k}` : 'h264', { beat: true })));
-        const rec = await finish(id);
-        assert.equal(path.extname(rec.file_path), '.mp4');
-        assert.equal(rec.segment_keep, null, rec.segment_keep);
-        assert.equal(rec.error, null);
-        const { audio, audioChannels } = await media.probeCodecs(rec.file_path);
-        assert.deepEqual([audio, audioChannels], [codec, channels], 'the format most of it has');
-        const { flashes, beeps } = beats(rec.file_path);
-        const silent = kinds[0] ? 0 : 12;
-        assert.equal(flashes.length, kinds.length * 12);
-        assert.equal(beeps.length, flashes.length - silent);
-        for (const [i, beep] of beeps.entries()) assert.ok(Math.abs(beep - flashes[i + silent]) < 0.08, `beep ${beep} s, flash ${flashes[i + silent]} s`);
-        await engine.deleteRecording(id);
     });
 }
 
