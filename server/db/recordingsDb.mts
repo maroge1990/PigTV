@@ -227,12 +227,12 @@ function initSchema() {
             created_by INTEGER,
             created_at INTEGER NOT NULL
         );
-        -- 0270: files a deleted recording's writer made and may still hold (recordingOwners):
-        -- removed when that writer ends, or at the next start.
         CREATE TABLE IF NOT EXISTS recording_folders (
             identity TEXT PRIMARY KEY       -- #580: written into the work folder too; kept after the recording is deleted
         );
 
+        -- 0270: files a deleted recording's writer made and may still hold (recordingOwners):
+        -- removed when that writer ends, or at the next start.
         CREATE TABLE IF NOT EXISTS recording_cleanup (
             path TEXT PRIMARY KEY,
             recording_id INTEGER,
@@ -247,6 +247,8 @@ function initSchema() {
         );
         CREATE INDEX IF NOT EXISTS idx_rule_hits_schedule ON recording_rule_hits(schedule_id);
     `);
+    // #580: whose folder it is, once the mark is safely in it. Here, not on the recording's row, which the API gives out whole.
+    try { db.exec('ALTER TABLE recording_folders ADD COLUMN recording_id INTEGER'); } catch (e) { /* already present */ }
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN rule_id INTEGER');
     } catch (e) { /* already present */ }
@@ -861,7 +863,6 @@ const recordings = {
             ORDER BY ended_at ASC, id ASC`).all();
     },
 
-    /** The highest number a recording was ever given in this database; deleting one never gives its number out again. */
     /** #580: the identity of a work folder this database made. A number alone can be given out again after a restore. */
     noteFolder(identity: string): void {
         initSchema();
@@ -871,7 +872,23 @@ const recordings = {
         initSchema();
         return !!getDb().prepare('SELECT 1 FROM recording_folders WHERE identity = ?').get(identity);
     },
+    /** The mark is in the recording's folder: from here a folder of its number without it is another's. */
+    folderMarked(identity: string, id: number): void {
+        getDb().prepare('UPDATE recording_folders SET recording_id = ? WHERE identity = ?').run(id, identity);
+    },
+    /**
+     * Is a folder with this mark (null: none) the recording's own? One marked before the recording was noted beside the mark (or whose
+     * note was not written) is, when this database made the mark: it gives a number out once. No mark: unless its own has one,
+     * it was made by a build before the marks, and its number is all there is to go by.
+     */
+    ownsFolder(id: number, identity: string | null): boolean {
+        initSchema();
+        if (!identity) return !getDb().prepare('SELECT 1 FROM recording_folders WHERE recording_id = ?').get(id);
+        const mark = getDb().prepare<[string], { recording_id: number | null }>('SELECT recording_id FROM recording_folders WHERE identity = ?').get(identity);
+        return !!mark && (mark.recording_id === null || mark.recording_id === id);
+    },
 
+    /** The highest number a recording was ever given in this database; deleting one never gives its number out again. */
     lastId(): number {
         initSchema();
         return getDb().prepare<[], { seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'recordings'").get()?.seq ?? 0;

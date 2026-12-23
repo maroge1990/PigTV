@@ -59,6 +59,7 @@ function failedForAppdata(schedule: ScheduledRow): boolean {
  */
 function reconcileOnStartup(): Promise<void[]> {
     const finishing: Promise<void>[] = [];
+    const without = segments.keepStrangersApart(); // #580: first, so nothing below touches another recording's footage
     // #347 (Codex, high): a cancel the restart interrupted (still marked) is finished first, before anything resumes: the
     // person asked for it (and may have recorded the programme again meanwhile). What it recorded is kept; then every mark
     // is cleared.
@@ -76,7 +77,7 @@ function reconcileOnStartup(): Promise<void[]> {
     scheduledDb.clearCancelling();
     const orphans = scheduledDb.findOrphanedRecording();
     for (const schedule of orphans) {
-        if (resumeSegmentedOnStartup(schedule)) continue;
+        if (resumeSegmentedOnStartup(schedule, without)) continue;
         console.warn(`[Recordings] Schedule #${schedule.id} was mid-recording when the server last stopped; marking as failed (partial file, if any, was left on disk).`);
         if (schedule.recording_id && recordingsDb.getById(schedule.recording_id)?.status === 'recording') {
             // 0177: only a part still marked as recording. One between parts (its
@@ -139,9 +140,9 @@ function spawnedAt(workDir: string): number { try { return fs.statSync(path.join
  * while its window is still open it continues in a new epoch of the same recording as soon as a
  * provider connection is free (a restart has ended every viewer's session, so usually at the
  * first tick), with the gap noted; after its window it is finished into its MP4. True when the
- * schedule was one of these.
+ * schedule was one of these. `without` (#580): those whose folder was another's, so all they had recorded is missing.
  */
-function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
+function resumeSegmentedOnStartup(schedule: ScheduledRow, without: Set<number>): boolean {
     const rec = schedule.recording_id ? recordingsDb.getById(schedule.recording_id) : null;
     if (!rec || !rec.work_dir || rec.segment_state !== 'capturing') return false;
     // #302 (Opus L2): where the gap starts, read before sealing (a seal appends to the playlist, moving its mtime). The
@@ -154,6 +155,7 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         if (last && segments.epochSegmentCount(last.dir) > 0) lostAt = fs.statSync(path.join(last.dir, 'archive.m3u8')).mtimeMs;
         else if (last) { lostAt = Math.max(fs.statSync(last.dir).mtimeMs, spawnedAt(rec.work_dir)); newGap = false; }
     } catch (e) { lostAt = null; newGap = true; /* the restart time, then */ }
+    if (without.has(rec.id)) lostAt = rec.started_at;
     // #288 (Opus L4): an outage the restart fell in goes on from the last growth before it (the back-off's clock).
     let outageSince: number | null = null;
     if (!newGap) {

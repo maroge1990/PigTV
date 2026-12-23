@@ -730,6 +730,84 @@ test('#580: a folder is its recording\'s by its identity, not its number alone',
     assert.equal(keptOf(other.recording.id).length, 1, 'kept for a person to look at');
 });
 
+// ---- #580: the folder a restart finds under a recording's number is of another history ----
+/** A recording as a server that stopped left it, one 4 s piece in its folder; `its` marks that folder. */
+function stopped({ state = 'capturing', windowMs = 60000, its = 'own' } = {}) {
+    const s = due({ windowMs, startedAgoMs: 60000 });
+    const { recording, workDir } = segments.newRecording({ scheduled_id: s.id, title: s.title, channel_name: s.channel_name, channel_logo: null, source_id: A.id,
+        channel_item_id: 'pos_1', file_path: '', started_at: Date.now() - 60000, part: 1 });
+    fs.mkdirSync(path.join(workDir, 'e1'));
+    fs.writeFileSync(path.join(workDir, 'e1', 'a000000.ts'), its === 'own' ? 'ITS OWN' : 'ANOTHER PROGRAMME');
+    fs.writeFileSync(path.join(workDir, 'e1', 'archive.m3u8'), '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.000000,\na000000.ts\n');
+    if (its === 'none') fs.rmSync(path.join(workDir, 'identity'));
+    else if (its !== 'own') fs.writeFileSync(path.join(workDir, 'identity'), its);
+    recordings.setSegmentFields(recording.id, { work_dir: workDir, file_path: path.join(workDir, state === 'moving' ? 'final.mp4' : 'recording.m3u8'), segment_state: state, segment_name: s.title, segment_folder: 'x' });
+    if (state === 'capturing') scheduled.setStatus(s.id, 'recording', { recording_id: recording.id });
+    else scheduled.setStatus(s.id, 'completed', { recording_id: recording.id });
+    return { s, id: recording.id, workDir };
+}
+const piece = (dir) => fs.readFileSync(path.join(dir, 'e1', 'a000000.ts'), 'utf8');
+
+for (const its of ['of-another-database', 'none']) test(`#580: a recording cut short never goes on in another's folder (its mark: ${its})`, async () => {
+    const { s, id, workDir } = stopped({ its });
+    await engine._reconcileOnStartup();
+    const [kept] = keptOf(id);
+    assert.ok(kept, 'kept aside');
+    assert.equal(piece(path.join(workRoot, kept)), 'ANOTHER PROGRAMME');
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(captures()[0].at(-1), new RegExp(`rec-${id}.e1.archive\\.m3u8$`), 'from the start of a folder of its own');
+    assert.match(recordings.getById(id).error, /^Gaps: 1, (?:6|7)\d s in all .*the server restarted/, 'what is missing is said');
+    await engine.stopAllActive(3000, { forRestart: true });
+    await engine._reconcileOnStartup(); // the next start finds it its own
+    assert.equal(keptOf(id).length, 1);
+    assert.ok(fs.existsSync(path.join(workDir, 'e1')));
+    await engine.deleteRecording(id);
+    assert.equal(fs.existsSync(path.join(workRoot, kept)), true, 'deleting the recording leaves it');
+    assert.equal(scheduled.getById(s.id).status === 'recording', false);
+});
+
+for (const state of ['finishing', 'moving', 'capturing']) test(`#580: nor is a recording made of another's footage (${state}, its time over)`, async () => {
+    const { id } = stopped({ state, its: 'of-another-database', windowMs: -1000 });
+    await engine._reconcileOnStartup();
+    await drainSegmentQueue(segments, recordings);
+    assert.deepEqual([recordings.getById(id).status, recordings.getById(id).segment_state], ['failed', 'failed']);
+    if (state !== 'capturing') assert.match(recordings.getById(id).error, /its folder held another recording, which was kept/);
+    assert.equal(piece(path.join(workRoot, keptOf(id)[0])), 'ANOTHER PROGRAMME');
+});
+
+test('#580: a folder that cannot be renamed is left alone, also when its recording is deleted', async () => {
+    const { s, id, workDir } = stopped({ its: 'of-another-database' });
+    const rename = fs.renameSync;
+    fs.renameSync = (from, ...a) => { if (String(from) === workDir) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); return rename(from, ...a); };
+    try { await engine._reconcileOnStartup(); } finally { fs.renameSync = rename; }
+    assert.deepEqual([recordings.getById(id).status, recordings.getById(id).work_dir, scheduled.getById(s.id).status], ['failed', null, 'failed']);
+    await engine.deleteRecording(id);
+    assert.equal(piece(workDir), 'ANOTHER PROGRAMME');
+});
+
+for (const [what, its, change] of [
+    ['from before the marks', 'none', 'DELETE FROM recording_folders WHERE recording_id = ?'], // as 4.17.1 leaves one, also after a step back to it
+    ['marked before its number was noted beside the mark', 'own', 'UPDATE recording_folders SET recording_id = NULL WHERE recording_id = ?']
+]) test(`#580: a recording ${what} goes on in its folder`, async () => {
+    const { id, workDir } = stopped({ its });
+    d().prepare(change).run(id);
+    await engine._reconcileOnStartup();
+    assert.equal(keptOf(id).length, 0);
+    assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000000.ts')));
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(captures()[0].at(-1), /e2.archive\.m3u8$/);
+});
+
+test('#580: a recording whose folder is gone goes on in a new one that is its own at the next start', async () => {
+    const { id, workDir } = stopped();
+    fs.rmSync(workDir, { recursive: true });
+    await engine._reconcileOnStartup();
+    await until(() => captures().length === 1, 'it goes on');
+    await engine.stopAllActive(3000, { forRestart: true });
+    await engine._reconcileOnStartup();
+    assert.equal(keptOf(id).length, 0);
+});
+
 // ---- #570: an older backup was restored: recordings-work holds what this database does not know ----
 function strangersFolder(id) {
     const dir = path.join(workRoot, `rec-${id}`, 'e1');

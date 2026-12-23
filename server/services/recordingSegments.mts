@@ -852,13 +852,44 @@ const identityFile = (dir: string): string => path.join(dir, 'identity');
 function identityOf(dir: string): string | null {
     try { return fs.readFileSync(identityFile(dir), 'utf8').trim() || null; } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
 }
-function markFolder(dir: string): void {
+function markFolder(dir: string, id: number): void {
     try {
         fs.mkdirSync(dir, { recursive: true });
         const identity = randomUUID();
         recordingsDb.noteFolder(identity);
-        fs.writeFileSync(identityFile(dir), identity);
+        fs.writeFileSync(identityFile(dir), identity, { flush: true }); // on the disk before the database counts on it: a power cut must not leave it empty
+        recordingsDb.folderMarked(identity, id);
     } catch (err) { console.warn(`[Recordings] ${path.basename(dir)} could not be marked as this recording's: ${(err as Error).message}`); } // judged by its number
+}
+/**
+ * #580: at a start, before anything goes on in a work folder, is finished from it or deletes it: one that is another recording's (two
+ * restored backups can give its number to both) is kept aside, and the recording goes on without it. -> the recordings
+ * still being made, whose footage so far is not here. A mark that cannot be read says nothing: its pieces cannot be either.
+ */
+function keepStrangersApart(): Set<number> {
+    const without: Set<number> = new Set();
+    for (const rec of recordingsDb.findWithWorkDir()) {
+        const dir = rec.work_dir;
+        if (!isWorkDir(dir)) continue;
+        if (!fs.existsSync(dir)) { if (rec.segment_state === 'capturing') markFolder(dir, rec.id); continue; } // made again as it goes on
+        try { if (recordingsDb.ownsFolder(rec.id, identityOf(dir))) continue; } catch (err) {
+            console.warn(`[Recordings] ${path.basename(dir)}: its mark could not be read (${(err as Error).message}); taken for #${rec.id}'s`);
+            continue;
+        }
+        let aside = true;
+        try { setAside(dir); } catch (err) {
+            aside = false;
+            console.error(`[Recordings] ${path.basename(dir)} is not of recording #${rec.id} and could not be renamed (${(err as Error).message}); #${rec.id} no longer uses it`);
+        }
+        if (aside && rec.segment_state === 'capturing') { markFolder(dir, rec.id); without.add(rec.id); continue; }
+        const lost = inWork(rec) && ['capturing', 'finishing', 'moving'].includes(rec.segment_state ?? '');
+        recordingsDb.setSegmentFields(rec.id, {
+            ...(aside ? {} : { work_dir: null, ...(inWork(rec) ? { file_path: '' } : {}) }), // or deleting it would take the other's
+            ...(lost ? { status: 'failed', segment_state: 'failed', error: 'What was recorded is not here: its folder held another recording, which was kept.' }
+                : rec.segment_state === 'moving' ? { segment_state: 'done' } : {}) // its MP4 is on the share; the original it was to keep is gone
+        });
+    }
+    return without;
 }
 /** A recording's new row and its work folder: a number whose folder holds another's pieces, and keeps its name, is passed over. */
 function newRecording(fields: Parameters<typeof recordingsDb.create>[0]): { recording: RecordingRow; workDir: string } {
@@ -867,7 +898,7 @@ function newRecording(fields: Parameters<typeof recordingsDb.create>[0]): { reco
         const workDir = workDirFor(recording.id);
         try {
             if (holdsFootage(workDir)) setAside(workDir);
-            markFolder(workDir);
+            markFolder(workDir, recording.id);
             return { recording, workDir };
         } catch (err) {
             console.error(`[Recordings] ${path.basename(workDir)} holds another recording's pieces and could not be renamed (${(err as Error).message}); the next number is used`);
@@ -972,7 +1003,7 @@ function status() {
     };
 }
 
-export { ioFor, configure, processQueue, removeOrphanWork, newRecording, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
+export { ioFor, configure, processQueue, removeOrphanWork, newRecording, keepStrangersApart, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
     publishNoReplace as _publishNoReplace, _resetFreeBytes };
 // The work folder and the watch copy, under the names their callers know.
 export {
