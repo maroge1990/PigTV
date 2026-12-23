@@ -320,6 +320,86 @@ test('a cancel after its Undo goes by a fresh answer; without one, by the start 
     assert.equal(await run({ start: now + 2 * MIN, pre: 5, ctl: { keepalive: true } }), 0, 'the page going, its lead-in begun');
 });
 
+// Undo held the cancel for 10 s; the server answered a Record meanwhile with the booking it still had, which the cancel
+// then removed: the page said it was booked and nothing was.
+test('Record, or Record every episode, while the cancel waits for its Undo puts the booking back and sends no cancel', async () => {
+    for (const [id, sent] of [['modal-record', 'schedule'], ['modal-record-series', 'addRule'], ['modal-record-series-new', 'addRule']]) {
+        for (const changed of [false, true]) {
+            const { document, guide, calls, context } = browser();
+            const p = programme({ ...SOON, stableId: 's1' });
+            const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start) };
+            guide.schedules = [row];
+            context.API.recordings.getScheduledWithRecent = async () => [row];
+            context.API.recordings.schedule = async () => { calls.push(['schedule']); return row; }; // the one it has
+            context.API.recordings.updateScheduled = async (...a) => { calls.push(['update', ...a]); };
+            await guide.showProgramDetails(p);
+            await button(document, 'modal-cancel-recording').onclick({});
+            const held = context.toasts.at(-1)[1];
+            await guide.showProgramDetails(p);
+            await new Promise((r) => setImmediate(r));
+            if (changed) step(document, 'post', 1);
+            await button(document, id).onclick({});
+            held.onEnd('replaced'); // by the notice that says it is booked
+            await new Promise((r) => setTimeout(r, 5));
+            assert.deepEqual(calls.filter(c => c[0] !== 'update').map(c => c[0]), [sent], `${id}: no cancel`);
+            assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(c => c[0] === 'update'))), changed ? [['update', 41, { postBufferMin: 6 }]] : [], 'its own minutes stay, but for those changed');
+            assert.deepEqual([...guide.schedules].map(r => r.id), [41], 'marked again');
+        }
+    }
+});
+
+test('Record while the cancel is on its way waits for it, then books it anew', async () => {
+    const { document, guide, calls, context } = browser();
+    const p = programme({ ...SOON, stableId: 's1' });
+    const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start) };
+    let rows = [row], answer;
+    guide.schedules = [row];
+    context.API.recordings.getScheduledWithRecent = async () => rows;
+    context.API.recordings.cancelScheduled = (id) => { calls.push(['cancel', id]); return new Promise((r) => { answer = () => { rows = []; r({}); }; }); };
+    await guide.showProgramDetails(p);
+    await button(document, 'modal-cancel-recording').onclick({});
+    context.toasts.at(-1)[1].onEnd('timeout');
+    await new Promise((r) => setTimeout(r, 5));
+    guide.schedules = [];
+    const recording = guide.scheduleRecording({ ...p, preBufferMin: 1, postBufferMin: 5 });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(calls.map(c => c[0]), ['cancel']);
+    answer();
+    await recording;
+    assert.deepEqual(calls.map(c => c[0]), ['cancel', 'schedule']);
+});
+
+test('the player\'s Record puts back a booking whose cancel waits, too', async () => {
+    const { context, calls } = browser();
+    const now = Date.now(), row = { id: 41, source_id: 1, channel_item_id: 'pos_4', program_start: now - 1000 };
+    context.UI.undoable('Recording cancelled', { booking: row, undo: () => calls.push(['undo']), commit: async () => { calls.push(['cancel']); } });
+    context.UI.undoable('Another channel\'s', { booking: { ...row, channel_item_id: 'pos_5' }, undo: () => assert.fail('not its'), commit: async () => {} });
+    vm.runInContext(webSource('js/components/VideoPlayer.js'), context);
+    const player = Object.assign(Object.create(context.VideoPlayer.prototype), { currentChannel: { id: 'pos_4', sourceId: 1, name: 'ABC' }, playerNotice() {},
+        inEarlierProgramme: () => false, currentProgramme: () => ({ title: 'News', start: now - 1000, stop: now + 60000 }) });
+    await player.recordThis();
+    assert.deepEqual(calls.map(c => c[0]), ['undo', 'schedule']);
+});
+
+test('a cancel refused as started or moved since says so, and is not an error', async () => {
+    for (const [code, words] of [['started', 'Evening News has started recording, so it was not cancelled.'], ['moved', 'Evening News is no longer set to record there, so nothing was cancelled.']]) {
+        const { document, guide, context } = browser();
+        const p = programme(SOON), row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
+        guide.schedules = [row];
+        context.API.recordings.getScheduledWithRecent = async () => [row];
+        const bodies = [];
+        context.API.request = async (method, url, body) => { bodies.push([url, body]); throw Object.assign(new Error('No.'), { status: 409, code }); };
+        delete context.API.recordings.cancelScheduled;
+        nameCalls(context);
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-cancel-recording').onclick({});
+        await context.toasts.at(-1)[1].onEnd('timeout');
+        assert.deepEqual(JSON.parse(JSON.stringify(bodies)), [['/recordings/scheduled/41/cancel', { notStarted: true, expect: { sourceId: 1, channelItemId: 'pos_4', stableId: null, programStart: row.program_start } }]]);
+        assert.deepEqual([context.toasts.at(-1)[0], context.toasts.at(-1)[1]?.kind], [words, undefined]);
+        assert.equal(guide.schedules.length, 1, 'marked again');
+    }
+});
+
 test('Cancel, Close, open again, Cancel on a slow server: one cancel, and its Undo is the last word', async () => {
     const { document, guide, calls, context } = browser();
     const p = programme(SOON), row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
@@ -385,6 +465,7 @@ test('while something is sent nothing else is, and Extra time stays as it was se
     button(document, 'modal-record').onclick({});
     press(document, { 'data-act': 'r-screen', 'data-to': 'extra' });
     step(document, 'post', 1);
+    await new Promise((r) => setImmediate(r));
     assert.equal(calls.length, 1);
     assert.equal(shown(document, 'modal-extra-value'), 'Usual');
     answer({ scheduled: 1 });

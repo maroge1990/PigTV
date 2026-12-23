@@ -646,7 +646,7 @@ test('Delete on a card asks first whichever of its recordings is still being mad
     assert.equal(lastToast(context)[0], 'Recording deleted', 'one, not the game');
 });
 
-test('choosing several: what a filter hides is let go, and a question is asked again when what is chosen changed under it', async () => {
+test('choosing several: what a filter hides is let go, and a recording a refresh adds to a chosen card is never deleted with it', async () => {
     const episode = (id, over) => REC({ id, title: 'Bluey', started_at: id, scheduled_id: id, ...over });
     const { page, asked, context } = recordingsPage();
     page.renderRecordings([episode(4), episode(5), REC({ id: 9, title: 'Watched', started_at: 9, watched: true })]);
@@ -656,11 +656,66 @@ test('choosing several: what a filter hides is let go, and a question is asked a
     page.draw();
     assert.equal(page.view.selected.size, 0, 'a card no longer shown is never deleted with the rest');
     page.togglePicked('series:bluey|undefined:ABC');
-    const answers = [() => page.data.recordings.push(episode(6)), () => {}];
-    context.PopUp.ask = async (question) => { asked.push(question.title); answers.shift()(); return true; };
+    context.PopUp.ask = async (question) => { asked.push(question.title); if (asked.length === 1) page.data.recordings.push(episode(6)); return true; };
     await page.deleteSelected();
-    assert.deepEqual(asked, ['Delete these 2 recordings?', 'Delete these 3 recordings?']);
-    assert.equal(lastToast(context)[0], '3 recordings deleted');
+    assert.deepEqual(asked, ['Delete these 2 recordings?']);
+    assert.equal(lastToast(context)[0], '2 recordings deleted');
+    assert.ok(!page.pending.has('recording:6'), 'the one that came while it asked');
+});
+
+// A game's card holds every part of it, so a refresh can add one before the page is drawn again (or after it was chosen).
+test('Delete, on several or from one card\'s menu, takes only the recordings the person saw on it', async () => {
+    const part = (id, over) => REC({ id, title: 'Collingwood v Carlton', gameId: 'espn:australian-football/afl:1', started_at: id, scheduled_id: id, ...over });
+    const start = () => {
+        const h = recordingsPage();
+        h.page.renderRecordings([part(1), part(2)]);
+        return { ...h, key: h.page.allEntries()[0].key };
+    };
+    for (const redrawn of [false, true]) {
+        const { page, key } = start();
+        page.startSelecting(null);
+        page.togglePicked(key);
+        page.data.recordings.push(part(3));
+        if (redrawn) page.draw();
+        await page.deleteSelected();
+        assert.deepEqual([...page.pending.keys()].sort(), ['recording:1', 'recording:2'], `chosen, redrawn=${redrawn}`);
+    }
+    const chosen = start();
+    chosen.page.startSelecting(null);
+    chosen.page.data.recordings.push(part(3)); // read, not drawn yet: the press is on the card with two parts
+    chosen.page.togglePicked(chosen.key);
+    await chosen.page.deleteSelected();
+    assert.ok(!chosen.page.pending.has('recording:3'));
+
+    const { page, key } = start();
+    page.data.recordings.push(part(3, { status: 'recording' }));
+    await page.menuItems(key).find(r => r.label === 'Delete').run();
+    assert.deepEqual([...page.pending.keys()].sort(), ['recording:1', 'recording:2'], 'from the menu, and the one being recorded goes on');
+});
+
+test('a cancel says which channel and airing it is for; refused as started or moved meanwhile, it says so and shows the list again', async () => {
+    const start = Date.now() + 3600e3, row = { id: 5, title: 'Later', status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', program_start: start, program_end: start + 1 };
+    for (const [code, words] of [['started', 'Later has started recording, so it was not cancelled.'], ['moved', 'Later is no longer set to record there, so nothing was cancelled.']]) {
+        const bodies = [];
+        let reads = 0;
+        const { context } = makeContext(makeElements(), (url, method) => {
+            if (method === 'GET' && url.includes('/scheduled')) reads++;
+            if (method === 'POST' && url.endsWith('/cancel')) return jsonResponse({ error: 'No.', code, status: 'scheduled' }, 409);
+            return jsonResponse(url.includes('/scheduled') ? [row] : []);
+        });
+        const fetch = context.fetch;
+        context.fetch = (url, opts = {}) => { if (opts.method === 'POST') bodies.push(JSON.parse(opts.body)); return fetch(url, opts); };
+        const page = new context.RecordingsPage({ recordingsFeed: { latest: [] } });
+        await page.loadScheduled();
+        page.cancelScheduled('5');
+        const [, options] = lastToast(context), before = reads;
+        options.onEnd('timeout');
+        for (let i = 0; i < 12; i++) await new Promise(setImmediate);
+        assert.deepEqual(bodies, [{ notStarted: true, expect: { sourceId: 1, channelItemId: 'pos_4', stableId: 's1', programStart: start } }]);
+        assert.equal(lastToast(context)[0], words);
+        assert.ok(reads > before + 1, 'read again');
+        assert.equal(page.pending.size, 0, 'listed again');
+    }
 });
 
 test('Undo on several, one of them already on its way: that one stays gone, the others come back', async () => {

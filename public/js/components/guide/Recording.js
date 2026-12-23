@@ -62,10 +62,23 @@ Object.assign(EpgGuide.prototype, {
         return true;
     },
 
+    /** A programme about to be recorded whose cancel still waits for its Undo: undone. -> the booking put back, or null. */
+    keepBooking(data) {
+        return UI.keepBooking({ sourceId: data.sourceId, channelItemId: data.channelId, stableId: data.stableId, programStart: new Date(data.start).getTime() });
+    },
+
+    /** A booking put back keeps its own minutes, but for those typed when it was asked for again. */
+    async changeKept(kept, typed) {
+        if (!kept || !typed || !Object.keys(typed).length) return;
+        try { await API.recordings.updateScheduled(kept.id, typed); }
+        catch (err) { UI.toast(UI.errorText(err, 'Could not change its minutes.'), { kind: 'error' }); }
+    },
+
     /**
      * Schedule a DVR recording for an EPG program
      */
     async scheduleRecording(data) {
+        const kept = await this.keepBooking(data);
         try {
             const made = await API.recordings.schedule({
                 sourceId: parseInt(data.sourceId),
@@ -81,6 +94,8 @@ Object.assign(EpgGuide.prototype, {
                 preBufferMin: data.preBufferMin,
                 postBufferMin: data.postBufferMin
             });
+
+            if (kept && made?.id === kept.id) await this.changeKept(kept, data.typed);
 
             // #12: a clash is said now, not discovered when a recording waits or is missed.
             const clashes = Array.isArray(made?.conflictsWith) ? made.conflictsWith.length : 0;

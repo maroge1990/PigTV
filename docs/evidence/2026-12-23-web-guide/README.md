@@ -10,3 +10,5 @@ Chromium against a server with made-up channels and programmes; no real provider
 - Not run here: Safari, Firefox, a real phone, the MacBook gate.
 - Second review, fixed: of two programmes begun before the grid's edge the one inside the other is drawn first, then the rest of the
   longer one; when the channels cannot be loaded it says that, not that the channel is missing.
+- Third review, fixed: Cancel, then Record within the 10 s of Undo, left nothing booked. Record on any page now counts as that Undo, or
+  waits for a cancel already on its way; a cancel says which channel and airing it is for and is refused once that has started or moved.

@@ -61,6 +61,36 @@ test('the quick Record (a race weekend\'s session) during the Undo does the same
     assert.deepEqual(h.calls.filter(c => c[1] === '/recordings/scheduled/4/cancel' || c[0] === 'schedule').map(c => c[0]), ['POST', 'schedule']);
 });
 
+test('a cancel refused as started or moved since leaves the recording on the game and says so', async () => {
+    for (const [code, words] of [['started', /has started recording, so it was not cancelled\.$/], ['moved', /is no longer set to record there, so nothing was cancelled\.$/]]) {
+        const at = Date.now() + 3600000, h = await harness({ row: { program_start: at } });
+        let body;
+        const real = h.b.context.API.request;
+        h.b.context.API.request = async (m, url, sent) => {
+            if (!url.endsWith('/cancel')) return real(m, url, sent);
+            body = JSON.parse(JSON.stringify(sent));
+            throw Object.assign(new Error('No.'), { status: 409, code });
+        };
+        await h.undo().commit({});
+        await h.settle();
+        assert.deepEqual(body, { notStarted: true, expect: { sourceId: 1, channelItemId: '102', stableId: 's2', programStart: at } });
+        assert.match(h.b.context.toasts.at(-1)[0], words);
+        assert.ok(h.p.game('nxt').recording);
+    }
+});
+
+test('recorded from Sport while a cancel made on another page waits for its Undo: that booking is put back', async () => {
+    for (const quick of [true, false]) {
+        const h = await harness({ press: false });
+        const g = h.p.game('nxt'), did = [];
+        delete g.recording;
+        h.b.context.UI.keepBooking = async (airing) => { did.push(airing); return null; };
+        if (quick) await h.p.record('nxt');
+        else { h.p.openRecord('nxt'); await h.settle(); h.b.document.body.querySelectorAll('dialog [data-act="r-save"]')[0].click(); await h.settle(); }
+        assert.ok(did.length === 1 && did[0].sourceId && did[0].channelItemId && did[0].programStart && did[0].programEnd, JSON.stringify(did));
+    }
+});
+
 test('Undo puts the recording back on the game and its card', async () => {
     const h = await harness();
     assert.equal(h.p.game('nxt').recording, null);

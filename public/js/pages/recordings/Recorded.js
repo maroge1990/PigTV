@@ -32,7 +32,7 @@ Object.assign(RecordingsPage.prototype, {
             return;
         }
         const shown = this.arrange(all), { selecting } = this.view;
-        if (selecting) this.view.selected = new Set([...this.view.selected].filter(key => shown.some(x => x.key === key && this.pickable(x))));
+        if (selecting) this.view.selected = new Map([...this.view.selected].filter(([key]) => shown.some(x => x.key === key && this.pickable(x))));
         const n = this.view.selected.size, filtered = this.isFiltered();
         const filter = `<button type="button" class="rec-pill" data-action="filter" data-id="filter" aria-haspopup="dialog">${UI.escape(this.filterWords())}</button>`;
         const choosing = `<button type="button" class="rec-pill" data-action="stop-selecting" data-id="cancel">Cancel</button>`
@@ -110,6 +110,7 @@ Object.assign(RecordingsPage.prototype, {
     },
 
     cardHtml(entry, { continuing = false, home = false } = {}) {
+        this.drawn.set(entry.key, entry.items.map(i => i.id));
         const face = this.faceOf(entry), look = this.look(face), { kind } = entry;
         const when = UI.dateTime(entry.at);
         const corner = this.cornerOf(entry);
@@ -216,7 +217,7 @@ Object.assign(RecordingsPage.prototype, {
         const one = kind === 'continue' ? (this.data.recordings || []).find(r => String(r.id) === id) : null;
         const entry = one ? this.entries([one])[0] : this.entryOf(key);
         if (!entry || entry.kind === 'problem') return [];
-        const item = entry.items.length === 1 ? entry.items[0] : null;
+        const seen = this.drawn.get(entry.key), item = entry.items.length === 1 ? entry.items[0] : null;
         const done = entry.items.filter(i => i.status === 'completed');
         const rows = [];
         if (item && this.isPartWatched(item)) rows.push({ label: 'Start again', run: () => this.play(item.id, { from: 0 }) });
@@ -232,7 +233,7 @@ Object.assign(RecordingsPage.prototype, {
                 rows.push({ label, run: () => this.findBreaks(item.id) });
             }
         }
-        rows.push({ label: 'Delete', run: () => this.deleteEntry(entry), danger: true });
+        rows.push({ label: 'Delete', run: () => this.deleteEntry(one ? entry : this.only(entry, seen)), danger: true });
         if (!home) rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key) });
         return rows;
     },
@@ -248,22 +249,25 @@ Object.assign(RecordingsPage.prototype, {
 
     // ---- choosing several ------------------------------------------------------
 
+    // A card is a game or a title, so a refresh can add a recording to it: only those the person saw on it are deleted.
+    only(entry, ids = []) { return { ...entry, items: entry.items.filter(i => ids.includes(i.id)) }; },
+
     /** Not one with a part still recording: stopping that asks first. */
     pickable(entry) { return !this.isRecording(entry); },
 
     startSelecting(key) {
         this.view.selecting = true;
-        this.view.selected = new Set();
+        this.view.selected = new Map();
         const entry = key && this.entryOf(key);
-        if (entry && this.pickable(entry)) this.view.selected.add(key);
+        if (entry && this.pickable(entry)) this.view.selected.set(key, this.drawn.get(key) || []);
         this.draw();
         const at = this.buttonOf('pick', key) || this.buttonOf('stop-selecting', 'cancel');
         if (at && at.focus) at.focus({ preventScroll: true });
     },
-    stopSelecting() { this.view.selecting = false; this.view.selected = new Set(); },
+    stopSelecting() { this.view.selecting = false; this.view.selected = new Map(); },
     togglePicked(key) {
         const { selected } = this.view;
-        if (selected.has(key)) selected.delete(key); else selected.add(key);
+        if (selected.has(key)) selected.delete(key); else selected.set(key, this.drawn.get(key) || []);
         this.draw();
     },
 

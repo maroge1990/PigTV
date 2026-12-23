@@ -325,6 +325,7 @@ Object.assign(SportsPage.prototype, {
             this.sessions?.draw();
         };
         const entry = { id, gameId: g.id, notice: null, sending: null };
+        const booking = () => st.schedule || null; // read meanwhile, perhaps
         entry.send = (ctl = {}) => {
             if (!entry.sending) {
                 // #417: the cancel-only route, never the DELETE (which would remove a booking that failed or was missed
@@ -339,9 +340,16 @@ Object.assign(SportsPage.prototype, {
                         UI.toast(started ? `${g.title} has started recording, so it was not cancelled.` : `The recording of ${g.title} could not be checked, so it was not cancelled.`);
                         return this.refresh();
                     }
-                    const sent = API.recordings.cancelScheduled(id, { keepalive: true });
+                    const sent = API.recordings.cancelScheduled(id, { keepalive: true, booking: booking() });
                     ctl.dispatched?.();
-                    return sent.then(done, (err) => { if (ended(err)) return done(); restore(); throw err; });
+                    return sent.then(done, (err) => {
+                        if (ended(err)) return done();
+                        restore();
+                        const kept = API.recordings.notCancelled(err, g.title);
+                        if (!kept) throw err;
+                        UI.toast(kept);
+                        return this.refresh();
+                    });
                 }).finally(() => ctl.dispatched?.());
             }
             return entry.sending;
@@ -352,7 +360,7 @@ Object.assign(SportsPage.prototype, {
         this.sessions?.draw();
         entry.notice = UI.undoable(`Recording of ${g.title} cancelled.`, {
             undo: () => { if (!entry.sending) restore(); },
-            failText: 'The recording could not be cancelled.',
+            failText: 'The recording could not be cancelled.', booking,
             commit: (ctl) => entry.send(ctl) });
         return undefined;
     },
@@ -474,6 +482,7 @@ Object.assign(SportsPage.prototype, {
         const a = st.airings[st.index];
         if (!a) throw plain('Choose a channel to record on.');
         if (SportsPage.cancellingFor(this.game(g.id) || g, a)) throw plain(SportsPage.CANCELLING);
+        await this.keepBooking(g, a.c, a);
         // Codex #327 (high): set to record meanwhile (another tab, person or rule)? Then the person's padding goes to that
         // recording (0662: never a second schedule); a list that cannot be read records nothing.
         const listed = await rows(SportsPage.UNCHECKED);

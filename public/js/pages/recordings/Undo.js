@@ -18,6 +18,7 @@ Object.assign(RecordingsPage.prototype, {
         UI.undoable(message, {
             undo: () => this.undo(key),
             commit: (ctl) => this.commitPending(key, ctl),
+            booking: cancel && cancel.booking,
             focus: { undo: () => this.controlOf(key), end: () => (near && this.buttonOf(...near)) || this.landing() }
         });
     },
@@ -86,6 +87,12 @@ Object.assign(RecordingsPage.prototype, {
         } catch (err) {
             this.pending.delete(key);
             this.draw();
+            const kept = entry.cancel && API.recordings.notCancelled(err, entry.title);
+            if (kept) {
+                UI.toast(kept);
+                if (refresh && !leaving()) await this.refresh();
+                return;
+            }
             if (entry.cancel && API.recordings.nothingToCancel(err)) {
                 UI.toast(this.endedText(entry.title));
                 if (refresh && !leaving()) await this.refresh();
@@ -164,17 +171,18 @@ Object.assign(RecordingsPage.prototype, {
             yes: `Delete ${n} recordings`, no: 'Keep them' });
     },
 
-    /** The chosen cards, with one Undo for all of them. One that started recording meanwhile is not sent. */
+    /**
+     * The chosen cards, with one Undo for all of them. One that started recording meanwhile is not sent, nor a recording
+     * its card gained after it was chosen.
+     */
     async deleteSelected() {
-        const chosen = () => this.allEntries().filter(x => this.view.selected.has(x.key) && this.pickable(x));
+        const chosen = () => this.allEntries().filter(x => this.view.selected.has(x.key) && this.pickable(x))
+            .map(x => this.only(x, this.view.selected.get(x.key))).filter(x => x.items.length || x.schedule);
         let entries = chosen();
         if (!entries.length) return;
-        const idsOf = (list) => list.map(x => `${x.key}:${x.items.map(i => i.id)}`).join();
-        while (entries.some(x => x.kind === 'series')) {
+        if (entries.some(x => x.kind === 'series')) {
             if (!await this.askSeries(entries)) return;
-            const now = chosen(), same = idsOf(now) === idsOf(entries); // a refresh meanwhile changed what is chosen: ask again
-            entries = now;
-            if (same || !entries.length) break;
+            entries = chosen(); // a refresh meanwhile may have taken some away
         }
         if (!entries.length) return;
         this.stopSelecting();
@@ -238,6 +246,6 @@ Object.assign(RecordingsPage.prototype, {
             return;
         }
         this.defer({ key: `schedule:${id}`, message: skip ? `${item ? item.title : 'Recording'} skipped` : 'Recording cancelled', failText: 'Could not cancel it',
-            send: (options) => API.recordings.cancelScheduled(id, options), cancel: { id, title: item && item.title } });
+            send: (options) => API.recordings.cancelScheduled(id, { ...options, booking: item || null }), cancel: { id, title: item && item.title, booking: item || null } });
     }
 });

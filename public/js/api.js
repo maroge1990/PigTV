@@ -299,7 +299,11 @@ const API = {
         // #417 (C-M "Cancel only"): cancels or stops an upcoming/running schedule and never deletes. One that failed or
         // was missed meanwhile (an Undo's 10 s) answers 409 `ended`, unknown 410 `gone`: nothing to cancel
         // (nothingToCancel), never a reason to send the DELETE, which would remove its failed recordings and files.
-        cancelScheduled: (id, { keepalive = false } = {}) => API.request('POST', `/recordings/scheduled/${id}/cancel`, null, { keepalive }),
+        // A Cancel (never a Stop) says `booking`, the row the person saw (null: not known): the server then refuses one that
+        // has started or been moved to another channel or airing since (notCancelled), and nothing changes.
+        cancelScheduled: (id, { keepalive = false, booking } = {}) => API.request('POST', `/recordings/scheduled/${id}/cancel`,
+            booking === undefined ? null : { notStarted: true, ...(booking && booking.channel_item_id ? { expect: { sourceId: booking.source_id,
+                channelItemId: String(booking.channel_item_id), stableId: booking.channel_stable_id || null, programStart: Number(booking.program_start) } } : {}) }, { keepalive }),
         // Only Recent problems' explicit Delete (RecordingsPage.deleteProblem, 0207): it removes failed recordings and files too.
         deleteScheduled: (id, { keepalive = false } = {}) => API.request('DELETE', `/recordings/scheduled/${id}`, null, { keepalive }),
         // #12 (D-42), #417 (C-M "Checked choice"): "Record this one instead" over exactly the winners shown; when they
@@ -307,6 +311,13 @@ const API = {
         chooseScheduled: (id, beatenBy) => API.request('POST', `/recordings/scheduled/${id}/choose/checked`, { beatenBy }),
         // #417: a cancel's answer that there is nothing left to cancel (it ended, failed or missed, or is gone).
         nothingToCancel: (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended')),
+        // What to say of a cancel refused because the recording has started or moved since; null for any other failure.
+        notCancelled(err, title) {
+            if (!err || err.status !== 409) return null;
+            if (err.code === 'started') return `${title ? `${title} has` : 'It has'} started recording, so it was not cancelled.`;
+            if (err.code === 'moved') return `${title ? `${title} is` : 'It is'} no longer set to record there, so nothing was cancelled.`;
+            return null;
+        },
         // 0207: where this login stopped watching. position_sec in seconds.
         getPosition: (id) => API.request('GET', `/recordings/${id}/position`),
         setPosition: (id, positionSec, watched) => API.request('PUT', `/recordings/${id}/position`,

@@ -139,6 +139,8 @@ Object.assign(VideoPlayer.prototype, {
         if (!programme) { this.playerNotice('No programme information to record.'); return; }
         this._recordBusy = true;
         try {
+            // A cancel of it still waiting for its Undo (made in the Guide or Recordings a moment ago) is undone.
+            await UI.keepBooking({ sourceId: channel.sourceId, channelItemId: channel.id, stableId: channel.stableId, programStart: programme.start });
             const made = await API.recordings.schedule({
                 sourceId: Number(channel.sourceId),
                 channelItemId: channel.id,
