@@ -157,12 +157,14 @@
 }
 
 /* #276: the "⋯" menu (UI.menu in ui.js): on the page, not in the card, so nothing clips it; ui.js keeps it in the window. */
-.ui-menu { position: fixed; z-index: 1050; box-sizing: border-box; min-width: 200px; max-width: calc(100vw - 16px); padding: var(--space-xs);
+.ui-menu { position: fixed; z-index: 1050; box-sizing: border-box; min-width: 200px; max-width: calc(100vw - 16px); max-height: min(70vh, 560px);
+  overflow-y: auto; overscroll-behavior: contain; padding: var(--space-xs);
   background: var(--color-bg-tertiary); border: 1px solid var(--color-control-border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); }
 .ui-menu-item { box-sizing: border-box; display: flex; align-items: center; width: 100%; min-height: 40px; padding: var(--space-sm) var(--space-md);
   font: inherit; font-size: var(--text-md); text-align: left; text-decoration: none; color: var(--color-text-primary); background: none;
   border: 0; border-radius: var(--radius-sm); cursor: pointer; }
 .ui-menu-item:hover, .ui-menu-item:focus-visible { background: var(--color-hover-raised); }
+.ui-menu-item[aria-checked="true"]::after { content: "\2713" / ""; margin-left: auto; padding-left: var(--space-md); color: var(--color-accent-text); }
 .ui-menu-item.is-danger { color: var(--color-error-text); }
 @media (pointer: coarse) { .ui-menu-item { min-height: 44px; } }
 
