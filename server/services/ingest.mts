@@ -74,7 +74,7 @@ const tuning = {
     bufferMs: num('PIGTV_INGEST_BUFFER_SEC', 20, 4) * 1000,
     slowBytes: num('PIGTV_INGEST_SLOW_MB', 16, 1) * 1024 * 1024,
     // #568: a recording over that limit is still ended only when it stays there this long (a burst it is reading its way
-    // through is not lag), or at burstBytes: more than 60 s of 4K, sent at once.
+    // through is not lag), or once all such recordings together hold burstBytes: more than 60 s of one 4K channel, sent at once.
     slowMs: 15000,
     burstBytes: 128 * 1024 * 1024,
     reconnectMs: num('PIGTV_INGEST_RECONNECT_MS', 10000, 1000),
@@ -150,6 +150,9 @@ function alignedPatOffset(buf: Buffer): number {
     return -1;
 }
 
+/** #568: the recordings over the slow-reader limit now: they share one allowance (burstBytes). */
+const burstReaders: Set<Subscription> = new Set();
+
 class Subscription extends Readable {
     declare ingest: Ingest;
     declare info: ReaderInfo;
@@ -204,11 +207,21 @@ class Subscription extends Readable {
     }
     /** A reader is over the limit; a recording has slowMs to get back under it (#568). */
     tooFarBehind(lag: number): boolean {
-        if (lag <= tuning.slowBytes) { this.slowSince = null; return false; }
-        if (this.info.purpose !== 'recording' || lag > tuning.burstBytes) return true;
+        if (lag <= tuning.slowBytes) { this.slowSince = null; burstReaders.delete(this); return false; }
+        if (this.info.purpose !== 'recording') return true;
         this.slowSince ??= performance.now();
-        return performance.now() - this.slowSince >= tuning.slowMs;
+        burstReaders.add(this);
+        let held = 0;
+        for (const s of burstReaders) held += s.readableLength;
+        return held > tuning.burstBytes || performance.now() - this.slowSince >= tuning.slowMs;
     }
+    /** Caught up while the feed was silent: the 15 s start again at the next burst. One that has ended still counts until it is read out. */
+    override read(size?: number): unknown {
+        const chunk: unknown = super.read(size);
+        if (this.slowSince !== null && this.readableLength <= tuning.slowBytes) { this.slowSince = null; burstReaders.delete(this); }
+        return chunk;
+    }
+    override _destroy(err: Error | null, done: (err?: Error | null) => void): void { burstReaders.delete(this); done(err); }
     /**
      * Start at the next PAT the feed sends (#309). None within joinLookbackMs ends the reader with
      * `no-pat` (logged once per feed), rather than leaving it to wait with nothing.

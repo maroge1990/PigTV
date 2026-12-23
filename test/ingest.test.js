@@ -138,34 +138,64 @@ test('a subscriber that does not read is evicted; the others are not slowed', as
     reader.leave();
 });
 
-test('#568: a recording reads its way through a burst; one that stays behind, or falls too far behind, is still ended', async () => {
-    Object.assign(T, { slowBytes: 128 * 1024, slowMs: 1500 });
-    const read = async (purpose) => {
-        const sub = await ingest.subscribe({ pool: purpose, url: `${base}/burst`, purpose });
-        let end = null, bytes = 0;
-        sub.on('ingest-end', (e) => { end = e; });
-        await sleep(300); // ffmpeg is starting: nothing is read yet
-        sub.on('data', (d) => { bytes += d.length; });
-        await sleep(1700); // past slowMs: the limit counts from when it was last under it
-        return { sub, end, bytes };
-    };
-    const recording = await read('recording');
-    assert.equal(recording.end, null);
-    assert.ok(recording.bytes > 376000, `the whole burst was read (${recording.bytes} B)`);
-    assert.equal(recording.sub.slowSince, null, 'back under the limit');
-    recording.sub.leave();
+/** Packets of the feed in what a reader got, by the counter in each: whole only when none is missing. */
+const countersOf = (buf) => Array.from({ length: Math.floor(buf.length / 188) }, (_, i) => buf.readUInt32BE(i * 188 + 4));
+const LIMIT = { slowBytes: 128 * 1024, slowMs: 1500 };
 
-    const stuck = await ingest.subscribe({ pool: 'stuck', url: `${base}/burst`, purpose: 'recording' });
+test('#568: a recording reads its way through a burst, every packet of it, and is not ended', async () => {
+    Object.assign(T, LIMIT);
+    const sub = await ingest.subscribe({ pool: 'p', url: `${base}/burst`, purpose: 'recording' });
+    let end = null;
+    sub.on('ingest-end', (e) => { end = e; });
+    await until(() => sub.readableLength > 376000, 'the burst waits unread'); // ffmpeg is starting
+    assert.notEqual(sub.slowSince, null, 'it is over the limit');
+    const got = collect(sub);
+    await sleep(1700); // past slowMs
+    assert.equal(end, null);
+    assert.equal(sub.slowSince, null, 'back under the limit');
+    const n = countersOf(got());
+    assert.ok(n.length > 2000);
+    assert.ok(n.every((x, i) => i === 0 || x === n[i - 1] + 1), 'nothing of it is missing');
+    sub.leave();
+});
+
+test('#568: a recording that stays behind is ended after a while', async () => {
+    Object.assign(T, LIMIT);
+    const stuck = await ingest.subscribe({ pool: 'p', url: `${base}/burst`, purpose: 'recording' });
     const at = Date.now();
     assert.deepEqual((await once(stuck, 'ingest-end'))[0], { reason: 'slow-consumer', providerReason: false });
     assert.ok(Date.now() - at >= 1000, 'not at once');
+});
 
-    T.burstBytes = 256 * 1024;
-    const over = await ingest.subscribe({ pool: 'over', url: `${base}/burst`, purpose: 'recording' });
-    const from = Date.now();
-    if (!over.endReason) await once(over, 'ingest-end');
-    assert.equal(over.endReason.reason, 'slow-consumer');
-    assert.ok(Date.now() - from < 1000, 'at once when it is over the hard limit');
+test('#568: recordings share one allowance; a second one over the limit is ended at once when it is used up', async () => {
+    Object.assign(T, { ...LIMIT, slowMs: 60000, burstBytes: 2 * 1024 * 1024 });
+    const first = await ingest.subscribe({ pool: 'one', url: `${base}/burst`, purpose: 'recording' });
+    const second = await ingest.subscribe({ pool: 'two', url: `${base}/burst`, purpose: 'recording' });
+    await until(() => first.endReason || second.endReason, 'one is ended', 5000);
+    assert.ok(first.readableLength + second.readableLength <= 2.2 * 1024 * 1024, `together ${first.readableLength + second.readableLength} B`);
+    // the one that has ended and is never read still holds its share
+    const third = await ingest.subscribe({ pool: 'three', url: `${base}/burst`, purpose: 'recording' });
+    await until(() => third.endReason, 'the third is ended', 2000);
+    assert.ok(third.readableLength < 1024 * 1024);
+    for (const s of [first, second, third]) s.leave();
+    const after = await ingest.subscribe({ pool: 'four', url: `${base}/burst`, purpose: 'recording' });
+    await sleep(300);
+    assert.equal(after.endReason, null, 'what they held is given back');
+    after.leave();
+});
+
+test('#568: caught up during a silence, a recording has the whole time again at the next burst', async () => {
+    Object.assign(T, LIMIT);
+    const sub = await ingest.subscribe({ pool: 'p', url: `${base}/ts`, purpose: 'recording' });
+    sub.ingest.request?.destroy?.(); // the feed is silent from here: what comes is handed over below
+    sub.deliver(nextPackets(1000));
+    assert.notEqual(sub.slowSince, null);
+    while (sub.read() !== null) { /* all of it */ }
+    assert.equal(sub.slowSince, null, 'known without new data');
+    await sleep(1600);
+    sub.deliver(nextPackets(1000));
+    assert.equal(sub.endReason, null);
+    sub.leave();
 });
 
 test('the last subscriber leaving lingers; a rejoin in time reuses the connection, then it closes', async (t) => {
