@@ -191,11 +191,24 @@ Object.assign(EpgGuide.prototype, {
                     if (kept) await this.changeKept(kept, changed());
                     close();
                 } catch (err) {
-                    UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
-                    if (kept) {
-                        try { await API.recordings.cancelScheduled(kept.id, { booking: kept }); }
-                        catch (e) {
-                            if (!API.recordings.nothingToCancel(e)) UI.toast(API.recordings.notCancelled(e, data.title) || UI.errorText(e, 'Could not cancel the recording.'), { kind: 'error' });
+                    // Refused (4xx), there is no rule. No answer or a server fault: it may have been added, so the rules
+                    // are read before the cancel taken back goes (null: not known, and it is not sent).
+                    const refused = err?.status >= 400 && err.status < 500;
+                    const added = kept && !refused ? await this.hasSeriesRule(data) : false;
+                    if (added) {
+                        UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''}`);
+                        await this.changeKept(kept, changed());
+                        close();
+                    } else if (added === null) {
+                        console.error('Could not add the series rule:', err);
+                        UI.toast(`Could not check whether the series rule was added, so ${data.title} was not cancelled.`, { kind: 'error' });
+                    } else {
+                        UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
+                        if (kept) {
+                            try { await API.recordings.cancelScheduled(kept.id, { booking: kept }); }
+                            catch (e) {
+                                if (!API.recordings.nothingToCancel(e)) UI.toast(API.recordings.notCancelled(e, data.title) || UI.errorText(e, 'Could not cancel the recording.'), { kind: 'error' });
+                            }
                         }
                     }
                 }

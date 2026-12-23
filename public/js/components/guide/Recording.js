@@ -72,6 +72,17 @@ Object.assign(EpgGuide.prototype, {
         return true;
     },
 
+    /** Whether a series rule for this programme's title on its channel is on; null when the rules cannot be read. */
+    async hasSeriesRule(data) {
+        const name = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        let rules;
+        try { rules = await API.recordings.getRules(); } catch { return null; }
+        if (!Array.isArray(rules)) return null;
+        return rules.some((r) => r.kind === 'series' && r.enabled !== false && name(r.match) === name(data.title)
+            && String(r.sourceId) === String(data.sourceId)
+            && (r.stableId && data.stableId ? String(r.stableId) === String(data.stableId) : String(r.channelId) === String(data.channelId)));
+    },
+
     airingOf(data) {
         return { sourceId: data.sourceId, channelItemId: data.channelId, stableId: data.stableId, programStart: new Date(data.start).getTime() };
     },

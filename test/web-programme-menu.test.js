@@ -567,7 +567,7 @@ test('#582 a rule\'s cancel cannot go out while a new series rule is being added
             calls.push(['addRule']);
             held.onEnd('timeout'); // the Undo runs out while the rule is being asked for
             await new Promise((r) => setTimeout(r, 5));
-            if (fails) throw new Error('No.');
+            if (fails) throw Object.assign(new Error('No.'), { status: 400 });
             return { scheduled: 1 };
         };
         await guide.showProgramDetails(p);
@@ -621,4 +621,40 @@ test('#564 Cancel says it is cancelling while the server is slow to answer', asy
     assert.match(button(document, 'modal-cancel-recording').innerHTML, /Cancelling…/);
     answer([row]);
     await pressed;
+});
+
+// #582: the answer to a new rule can be lost after the server saved it: a cancel sent then is a no to that episode.
+test('#582 a series rule with no clear refusal: the held cancel goes only if the rules say it is not there', async () => {
+    const run = async (failure, rules) => {
+        const { document, guide, calls, context } = browser();
+        context.API.recordings.nothingToCancel = () => false;
+        const p = programme({ ...SOON, stableId: 's1' });
+        const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start), rule_id: 3 };
+        guide.schedules = [row];
+        context.API.recordings.getScheduledWithRecent = async () => [row];
+        context.API.recordings.addRule = async () => { calls.push(['addRule']); throw failure; };
+        context.API.recordings.getRules = rules;
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-cancel-recording').onclick({});
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-record-series-new').onclick({});
+        await new Promise((r) => setTimeout(r, 10));
+        return { sent: calls.map(c => c[0]), said: context.toasts.at(-1)[0], open: !!dialogEl(document) };
+    };
+    const rule = { id: 3, kind: 'series', match: 'evening news', sourceId: 1, channelId: 'pos_9', stableId: 's1', enabled: true };
+    const other = { ...rule, stableId: 's2' };
+    const lost = new TypeError('Failed to fetch'), broke = Object.assign(new Error('boom'), { status: 500 });
+    for (const failure of [lost, broke]) {
+        let got = await run(failure, async () => [rule]);
+        assert.deepEqual(got.sent, ['addRule'], 'the rule is there: nothing cancelled');
+        assert.equal(got.said, 'Series rule added: Evening News (new episodes only)');
+        assert.equal(got.open, false);
+        got = await run(failure, async () => [other, { ...rule, enabled: false }]);
+        assert.deepEqual(got.sent, ['addRule', 'cancel'], 'no such rule: cancelled after all');
+        got = await run(failure, async () => { throw new Error('offline'); });
+        assert.deepEqual(got.sent, ['addRule'], 'not known: nothing cancelled');
+        assert.equal(got.said, 'Could not check whether the series rule was added, so Evening News was not cancelled.');
+    }
+    const got = await run(Object.assign(new Error('At most 100 rules.'), { status: 400 }), async () => assert.fail('a refusal needs no read'));
+    assert.deepEqual(got.sent, ['addRule', 'cancel']);
 });
