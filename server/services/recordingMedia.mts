@@ -29,11 +29,8 @@ interface NativeTools {
     codecs(file: string, opts?: Signal): Promise<Codecs>;
     duration(file: string, opts?: Signal): Promise<number | null>;
     audioErrors(file: string, opts?: Signal): Promise<number | null>;
-    soundTimes(file: string, opts?: Signal): Promise<SoundTimes | null>;
     startGraceMs: number | null;
 }
-/** A sound track's packets: the seconds its times take away from packets timed almost on top of each other, and how long it is with every packet after the one before. */
-export interface SoundTimes { lost: number; laidOut: number }
 export type NativeState = { state: 'ready' | 'preparing' | 'idle' } | { state: 'failed'; reason: string };
 type PreparedCheck = { ok: false; reason: string } | { ok: true; keepOriginal: true; reason: string } | { ok: true; keepOriginal: false };
 
@@ -102,9 +99,6 @@ function compressionTargetPath(originalPath: string): string {
     const base = path.basename(originalPath, path.extname(originalPath));
     return path.join(dir, `${base}.compressed.mp4`);
 }
-
-/** #549: sound timed shorter than this many seconds of its packets is timed again, unless it would outlast the picture by the second. */
-const SOUND_LOST_SEC = 1, SOUND_OVER_SEC = 5;
 
 /** How long an ffprobe may take, and how long the decode check may go without getting further (tests shorten them). */
 // soundWaitMs (#514): how long /playback waits for a slow index before it says to ask again; soundFailedMs: how long a failed read answers for (the web asks again after 3 s, and one slow round must not miss it).
@@ -250,9 +244,6 @@ async function readyNativePlaybackPath(rec: RecordingRow): Promise<string | null
  */
 const AUDIO_TIMELINE = 'setts=pts=max(PTS\\,PREV_OUTPTS+PREV_OUTDURATION):dts=max(DTS\\,PREV_OUTDTS+PREV_OUTDURATION)';
 
-/** AUDIO_TIMELINE for decoded sound: no frame starts before the one before it has ended. */
-const FRAMES_TIMELINE = 'asetpts=st(0\\,max(PTS\\,ld(1)))\\;st(1\\,ld(0)+NB_SAMPLES/SR/TB)\\;ld(0)';
-
 /** The live player's 5.1 to stereo mix (transcodeSession, ITU-R BS.775), with the side channels Dolby decodes to; stereo and mono pass. */
 const STEREO_DOWNMIX = 'pan=stereo|FL=FL+0.707*FC+0.707*BL+0.707*SL+0.5*LFE|FR=FR+0.707*FC+0.707*BR+0.707*SR+0.5*LFE';
 const isDolby = (codec?: string | null): boolean => ['ac3', 'eac3'].includes((codec || '').toLowerCase());
@@ -261,7 +252,7 @@ const isDolby = (codec?: string | null): boolean => ['ac3', 'eac3'].includes((co
  * The ffmpeg arguments for a stream-copy remux of a recording into an
  * AVPlayer-playable MP4. Pure, so the flag decisions can be tested.
  */
-function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false, retime = false }: { stereo?: boolean; retime?: boolean } = {}): string[] {
+function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false }: { stereo?: boolean } = {}): string[] {
     const video = (codecs.video || '').toLowerCase();
     const audio = (codecs.audio || '').toLowerCase();
     const args = ['-y', '-nostdin', '-i', input, '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy'];
@@ -293,11 +284,9 @@ function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}
         // #514: browsers have no Dolby decoder and drop the track silently. The same sound again as AAC stereo, after the
         // Dolby one. Never published without shareFs.hideStereo (makeMp4): Apple would play both at once.
         args.push('-map', '0:a:0?', '-c:a:1', 'aac', '-profile:a:1', 'aac_low', '-ar:a:1', '48000', '-ac:a:1', '2', '-b:a:1', '192k',
-            '-filter:a:1', `${retime ? `${FRAMES_TIMELINE},` : ''}${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
+            '-filter:a:1', `${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
             '-disposition:a:0', 'default', '-disposition:a:1', 'default');
     }
-
-    if (retime && isDolby(audio)) args.push('-bsf:a:0', AUDIO_TIMELINE);
 
     // -f is explicit because the output is written under a temporary name.
     args.push('-movflags', '+faststart', '-f', 'mp4', output);
@@ -378,26 +367,13 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
 }
 
 /**
- * #549: must a capture's Dolby sound be timed again (`retime`), and why must its segments be kept (`keep`)? One provider stamps the
- * sound with a clock hours from the picture's, at two thirds of its speed; ffmpeg pulls every packet back to the last one, and the capture's
- * sound is timed as a third of its length. The frames are all there, so they are laid one after another. A real gap in such
- * sound can't be told from its times, so the segments stay. Sound that would then outlast the picture was sent twice, and its times are right.
- */
-async function soundRepair(input: string, durationSec: number, { signal = null }: Signal = {}): Promise<{ retime: boolean; keep: string | null }> {
-    const times = await nativeTools.soundTimes(input, { signal });
-    if (!times) return { retime: false, keep: 'the timing of its Dolby sound could not be read' };
-    if (times.lost <= SOUND_LOST_SEC || times.laidOut > durationSec + SOUND_OVER_SEC) return { retime: false, keep: null };
-    return { retime: true, keep: `its Dolby sound was timed ${Math.round(times.lost)} s too short and has been timed again (${Math.round(times.laidOut)} s of sound, ${Math.round(durationSec)} s recorded)` };
-}
-
-/**
  * A finished recording's MP4 at `partial`, checked by the caller before it is published. #514: a Dolby one gets its stereo track too (`stereo`: the first try), and when that
  * cannot be made or hidden, the MP4 is made again without it: the web's sound never costs the recording.
  */
-async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, retime = false, signal, io }: Signal & { stereo: boolean; retime?: boolean; io: FileIo }): Promise<FfmpegResult> {
+async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, signal, io }: Signal & { stereo: boolean; io: FileIo }): Promise<FfmpegResult> {
     const opts = { watchFile: partial, signal: signal ?? null, sizeOf: io.sizeOf };
     if (stereo && isDolby(codecs.audio)) {
-        const made = await nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: true, retime }), opts);
+        const made = await nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: true }), opts);
         // Not the stereo track's doing. A full disk may be: the Dolby sound alone can still fit (ffmpeg empties the partial first).
         if (signal?.aborted || made.tail.some(line => /did not grow/i.test(line))) return made;
         let why = made.tail.slice(-1)[0] || `ffmpeg exited with code ${made.code}`;
@@ -409,7 +385,7 @@ async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo,
         }
         console.warn(`[Recordings] ${path.basename(partial)}: no stereo track for the web (${why}); making it with the Dolby sound alone`);
     }
-    return nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { retime }), opts);
+    return nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs), opts);
 }
 
 // The external processes behind native playback, behind one object so tests can
@@ -458,43 +434,7 @@ function countAudioDecodeErrors(file: string, { signal = null }: Signal = {}): P
     });
 }
 
-/** The times of a file's first sound track (SoundTimes), or null when they cannot be read. Reads the whole file; stopped when it gets no further. */
-function readSoundTimes(file: string, { signal = null }: Signal = {}): Promise<SoundTimes | null> {
-    return new Promise((resolve) => {
-        if (signal?.aborted) return resolve(null);
-        let proc: ChildProcessWithoutNullStreams;
-        try {
-            proc = spawn(tools.ffprobePath, ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'packet=pts_time,duration_time', '-of', 'csv=p=0', file]);
-        } catch (e) { return resolve(null); }
-        const detach = stopWith(signal, proc);
-        let stalled: NodeJS.Timeout;
-        const finish = (result: SoundTimes | null): void => { clearTimeout(stalled); detach(); resolve(result); };
-        const goesOn = (): void => {
-            clearTimeout(stalled);
-            stalled = setTimeout(() => { try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ } finish(null); }, limits.decodeStallMs);
-        };
-        goesOn();
-        let rest = '', first: number | null = null, last = 0, end = 0, lost = 0;
-        proc.stdout.on('data', d => {
-            goesOn();
-            const lines = (rest + d).split('\n');
-            rest = lines.pop()!;
-            for (const line of lines) {
-                const [at, length] = line.split(',').map(Number) as [number, number];
-                if (!Number.isFinite(at) || !(length > 0)) continue;
-                if (first === null) first = end = at;
-                else if (at - last < length / 2) lost += length - Math.max(0, at - last);
-                last = at;
-                end = Math.max(end, at) + length;
-            }
-        });
-        proc.stderr.resume();
-        proc.on('error', () => finish(null));
-        proc.on('close', (code) => finish(code === 0 && first !== null && !signal?.aborted ? { lost, laidOut: end - first } : null));
-    });
-}
-
-const nativeTools: NativeTools = { ffmpeg: runFfmpegCollectingTail, codecs: probeCodecs, duration: probeDuration, audioErrors: countAudioDecodeErrors, soundTimes: readSoundTimes, startGraceMs: null };
+const nativeTools: NativeTools = { ffmpeg: runFfmpegCollectingTail, codecs: probeCodecs, duration: probeDuration, audioErrors: countAudioDecodeErrors, startGraceMs: null };
 
 // recordingId -> Promise<path> of a remux in progress. Two requests for the
 // same recording (the client's /playback and then /media.mp4, or two devices)
@@ -952,7 +892,7 @@ function nativeQueueStatus() {
 export const isPrepareQueueOn = () => prepareQueueOn;
 export {
     tools, limits, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, preparedTargetPath, probeCodecs,
-    probeDuration, buildNativeRemuxArgs, soundRepair, makeMp4, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
+    probeDuration, buildNativeRemuxArgs, makeMp4, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
     pollNativePlayback, startNativePlayback, startNativePlaybackAndWait, prepareRecording, processNativeQueue, nativeQueueStatus,
     isDolby, fileSound, playableSound, checkPrepared, NATIVE_VERSION, _setPrepareQueue
 };
