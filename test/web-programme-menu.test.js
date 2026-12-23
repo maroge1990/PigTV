@@ -31,21 +31,17 @@ function browser() {
     context.window = context;
     loadUi(context);
     vm.runInContext(webSource('js/components/EpgGuide.js'), context);
-    // The one question before a recording in progress is stopped (the real one is in web-popup.test.js).
-    const asked = [];
-    context.PopUp = { askStop: async (title) => { asked.push(title); return asked.answer !== false; } };
     const guide = Object.create(context.EpgGuide.prototype);
     Object.assign(guide, { schedules: [] });
     const played = [];
     guide.playChannel = async (...args) => { played.push(args); };
-    return { context, document, guide, calls, played, asked };
+    return { context, document, guide, calls, played };
 }
 const programme = (over = {}) => ({
     title: 'Evening News', description: 'The day <b>in</b> review', channelName: 'ABC', channelId: 'pos_4', sourceId: '1',
     start: new Date(Date.now() - 600000).toISOString(), stop: new Date(Date.now() + 1800000).toISOString(),
     recordable: 'true', ...over
 });
-const SOON = { start: new Date(Date.now() + 3600000).toISOString(), stop: new Date(Date.now() + 7200000).toISOString() };
 const dialogEl = (document) => document.body.querySelectorAll('dialog')[0];
 const button = (document, id) => dialogEl(document).querySelector(`#${id}`);
 
@@ -70,24 +66,14 @@ test('a programme that has not started has no Watch now; Record is the rose butt
 });
 
 test('an already scheduled programme says so and offers Cancel recording, not Record', async () => {
-    const { document, guide, calls, context } = browser();
-    const p = programme(SOON);
-    const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
-    guide.schedules = [row];
-    context.API.recordings.getScheduledWithRecent = async () => [row];
-    const undoables = [];
-    context.UI.undoable = (message, opts) => { undoables.push({ message, ...opts }); };
+    const { document, guide, calls } = browser();
+    const p = programme();
+    guide.schedules = [{ id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) }];
     await guide.showProgramDetails(p);
     assert.equal(button(document, 'modal-record'), null);
     assert.match(dialogEl(document).querySelector('.ui-dialog-body').innerHTML, /id="programme-menu-status"[^>]*>\s*Recording scheduled/);
     button(document, 'modal-cancel-recording').onclick({});
-    await new Promise((r) => setTimeout(r, 5));
-    assert.equal(guide.schedules.length, 0, 'gone at once');
-    assert.deepEqual(calls, [], 'nothing sent while Undo is there');
-    await undoables[0].undo();
-    assert.deepEqual([...guide.schedules], [row], 'Undo puts it back');
-    assert.deepEqual(calls, []);
-    await undoables[0].commit();
+    await new Promise((r) => setImmediate(r));
     assert.deepEqual(calls, [['cancel', 41]]);
 });
 
@@ -136,39 +122,30 @@ test('a bad buffer opens Options and sends nothing; the description is escaped',
     assert.equal(button(document, 'record-options').open, true);
 });
 
-test('a recording in progress says Stop recording and asks first; then it stops at once, by the cancel-only route', async () => {
-    for (const answer of [false, true]) {
-        const { document, guide, calls, context, asked } = browser();
-        asked.answer = answer;
-        const requests = [];
-        context.API.request = async (...a) => { requests.push(a.slice(0, 2)); return {}; };
-        delete context.API.recordings.cancelScheduled; // the real call, so the route itself is seen
-        nameCalls(context);
-        const p = programme();
-        guide.schedules = [{ id: 41, status: 'recording', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) }];
-        await guide.showProgramDetails(p);
-        assert.match(dialogEl(document).querySelector('.ui-dialog-footer').innerHTML, />Stop recording</);
-        await button(document, 'modal-cancel-recording').onclick({});
-        assert.deepEqual([...asked], ['Evening News']);
-        assert.deepEqual(calls, []);
-        assert.deepEqual(requests, answer ? [['POST', '/recordings/scheduled/41/cancel']] : []); // #417: never the DELETE
-    }
-});
-
-test('a cancel whose recording has started during its Undo is not sent, and says why', async () => {
+test('a recording in progress says Stop recording and waits 10 s behind an Undo before it stops anything', async () => {
     const { document, guide, calls, context } = browser();
-    const p = programme(SOON), row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
-    let now = row;
-    guide.schedules = [row];
-    context.API.recordings.getScheduledWithRecent = async () => [now];
+    const requests = [];
+    context.API.request = async (...a) => { requests.push(a.slice(0, 2)); return {}; };
+    delete context.API.recordings.cancelScheduled; // the real call, so the route itself is seen
+    nameCalls(context);
     const undoables = [];
     context.UI.undoable = (message, opts) => { undoables.push({ message, ...opts }); };
+    const p = programme();
+    const row = { id: 41, status: 'recording', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
+    guide.schedules = [row];
     await guide.showProgramDetails(p);
-    await button(document, 'modal-cancel-recording').onclick({});
-    now = { ...row, status: 'recording' };
-    await undoables[0].commit();
+    const stop = button(document, 'modal-cancel-recording');
+    assert.match(dialogEl(document).querySelector('.ui-dialog-footer').innerHTML, />Stop recording</);
+    stop.onclick({});
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(requests, [], 'nothing is sent at once');
     assert.deepEqual(calls, []);
-    assert.equal(context.toasts.at(-1)[0], 'Evening News has started recording, so it was not cancelled.');
+    assert.equal(undoables.length, 1);
+    assert.equal(guide.schedules.length, 0);
+    undoables[0].undo();
+    assert.ok(guide.schedules.length === 1 && guide.schedules[0] === row, 'Undo puts it back');
+    await undoables[0].commit();
+    assert.deepEqual(requests, [['POST', '/recordings/scheduled/41/cancel']]); // #417: the cancel-only route, never the DELETE
 });
 
 // #417: a recording that failed during the Undo answers 409 `ended`: nothing more is sent (never the DELETE, which would
@@ -182,17 +159,18 @@ test('a stop or cancel that finds the recording already ended sends nothing more
     nameCalls(context);
     const undoables = [];
     context.UI.undoable = (message, opts) => { undoables.push({ message, ...opts }); };
-    const p = programme(SOON);
+    const p = programme();
     guide.schedules = [{ id: 41, status: 'recording', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) }];
     await guide.showProgramDetails(p);
-    await button(document, 'modal-cancel-recording').onclick({});
+    button(document, 'modal-cancel-recording').onclick({});
+    await new Promise((r) => setImmediate(r));
+    await undoables[0].commit(); // does not reject: UI.undoable would show its failText as an error
     assert.deepEqual(requests, [['POST', '/recordings/scheduled/41/cancel']]);
     assert.equal(context.toasts.at(-1)[0], 'Evening News had already ended, so there was nothing to cancel.');
 
     guide.schedules = [{ id: 42, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) }];
     await guide.showProgramDetails(p);
     await button(document, 'modal-cancel-recording').onclick({});
-    await undoables[0].commit(); // does not reject: UI.undoable would show its failText as an error
     assert.deepEqual(calls, []);
     const [message, options] = context.toasts.at(-1);
     assert.equal(message, 'Evening News had already ended, so there was nothing to cancel.');
@@ -227,9 +205,7 @@ test('after a reorder the menu never cancels another channel\'s recording, and R
 
 test('Cancel in an open menu leaves a recording alone that was moved to another channel since', async () => {
     const { document, guide, calls, context } = browser();
-    const undoables = [];
-    context.UI.undoable = (message, opts) => { undoables.push({ message, ...opts }); };
-    const p = programme({ stableId: 's1', ...SOON });
+    const p = programme({ stableId: 's1' });
     const booked = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start) };
     guide.schedules = [booked];
     await guide.showProgramDetails(p);
@@ -245,7 +221,5 @@ test('Cancel in an open menu leaves a recording alone that was moved to another 
     assert.ok(dialogEl(document), 'the menu stays, to try again');
     context.API.recordings.getScheduledWithRecent = async () => [booked];
     await button(document, 'modal-cancel-recording').onclick({});
-    assert.equal(undoables.length, 1);
-    await undoables[0].commit();
     assert.deepEqual(calls.filter(c => c[0] === 'cancel').map(c => c[1]), [41], 'not moved: cancelled');
 });

@@ -11,8 +11,9 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 | Clashes, and which one wins | `services/recordingClash.mts` |
 | "Record my team", "record this series" | `services/recordingRules.mts` (its parts: `ruleShared`, `ruleCandidates`, `rulePairing`), `services/gameRuleLife.mts` |
 | When it stops (guide end, game over) | `services/recordingGuideEnd.mts`, `services/recordingWindow.mts`, `services/sportOverrun.mts` |
-| The running capture and its provider | `services/recordingCapture.mts`, `services/recordingRoute.mts` |
+| The running capture and its provider | `services/recordingCapture.mts`, `services/recordingRoute.mts`; wrongly stamped Dolby sound: `services/soundClock.mts`, `services/recordingSound.mts` |
 | Pieces, joining, work folders | `services/recordingSegments.mts`, `recordingEpochs.mts`, `recordingPieces.mts` |
+| Parts in different formats: what differs, what the MP4 lacks | `services/recordingParts.mts` |
 | Playable file, sound, breaks, thumbnails | `services/recordingMedia.mts`, `recordingPost.mts`, `adDetect.mts`, `recordingThumbs.mts` |
 | Watching while it records | `services/recordingWatchCopy.mts` |
 | Sending the file, share that hangs | `services/recordingFileServe.mts`, `recordingReader*.mts`, `shareFs*.mts` |
@@ -29,7 +30,7 @@ A schedule (made by hand or by a rule) is started by the engine, captured in pie
 - Rules: `recording-rule*`, `sport-stop-cancels*`, `sport-card-recording*`
 - Capture and joining: `recording-segments*`, `recording-failover*`, `segmented-always*`, `ingest-recordings*`, `recording-ffmpeg-stop*`, `recording-stop-timers*`, `recording-placeholder-file*`
 - Ends: `recording-guide-end*`, `recording-event-end*`, `recording-game-*`
-- Files and share: `recording-prepare*`, `recordings-async-io*`, `share-*`, `recording-download*`, `recording-thumbnails*`, `recording-mp4-audio-joins*`, `recording-codec-probe*`, `recording-artwork*`, `ad-detect*`
+- Files and share: `recording-parts*`, `recording-prepare*`, `recordings-async-io*`, `share-*`, `recording-download*`, `recording-thumbnails*`, `recording-mp4-audio-joins*`, `recording-codec-probe*`, `recording-artwork*`, `ad-detect*`
 - Lists and web: `recordings-*`, `web-recording*`
 
 **Neighbours:** a game's recording reads sport's data (`services/sportDue.mts`, `sportPageRec.mts`, `sportWatchState.mts`). Losing a

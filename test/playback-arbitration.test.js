@@ -303,7 +303,7 @@ test('#37: a recording that needs the connection still takes a paused play\'s st
     const verdict = await coordinator.requestForRecording({ id: 9901, title: 'Due', program_start: Date.now(), pre_buffer_min: 0 }, { maxProviderStreams: 1 });
     assert.equal(verdict.allowed, true, verdict.reason);
     assert.ok(!stillRegistered(theirs), 'the recording took it, unasked');
-    coordinator.releaseLease(verdict.lease);
+    verdict.lease?.release?.();
 });
 
 // #37 (0469 Codex round 2, high): with two connections, one paused and one watched stream, a recording found the
@@ -318,5 +318,5 @@ test('#37: in a full pool, a recording takes the paused stream and leaves the wa
     assert.equal(verdict.allowed, true, verdict.reason);
     assert.ok(!stillRegistered(pausedOne), 'the paused stream gave way');
     assert.ok(stillRegistered(watched), 'the watched one stays');
-    coordinator.releaseLease(verdict.lease);
+    verdict.lease?.release?.();
 });

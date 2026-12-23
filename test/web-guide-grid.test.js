@@ -14,9 +14,10 @@ function browser({ now = T0, phone = false } = {}) {
     const document = createDocument();
     document.body.innerHTML = '<button id="guide-category"></button><div id="guide-days"></div><div id="epg-grid"></div>';
     const toasts = [];
+    const screen = { phone };
     const context = vm.createContext({
         console: { ...console, error() {} }, document, setTimeout, clearTimeout, setInterval: () => 7, clearInterval() {}, CSS: { escape: (s) => s },
-        matchMedia: (q) => ({ matches: phone && /max-width/.test(q) }), API: {}
+        matchMedia: (q) => ({ matches: screen.phone && /max-width/.test(q) }), API: {}
     });
     context.window = context;
     vm.runInContext(`Date.now = () => ${now}`, context);
@@ -28,7 +29,7 @@ function browser({ now = T0, phone = false } = {}) {
     const did = [];
     guide.playChannel = (name) => { did.push(['watch', name]); };
     guide.showProgramDetails = (d) => { did.push(['details', d.title]); };
-    return { context, document, guide, did, toasts, clock: (t) => vm.runInContext(`Date.now = () => ${t}`, context) };
+    return { context, document, guide, did, toasts, screen, clock: (t) => vm.runInContext(`Date.now = () => ${t}`, context) };
 }
 const prog = (title, start, end) => ({ title, description: '', startMs: start, stopMs: end, start: new Date(start).toISOString(), stop: new Date(end).toISOString() });
 const channel = (id, over = {}) => ({ id, sourceId: 1, stableId: `s${id}`, name: `Channel ${id}`, category: '1:a', groupTitle: 'News', programmes: [], ...over });
@@ -99,7 +100,7 @@ test('dragging the grid with the mouse moves it and clicks nothing; a still pres
     guide.scrollContainer = pane; guide.rows = [ch];
     const { title } = row(document, guide, ch, prog('Now', T0 - HOUR, T0 + HOUR));
     pane.appendChild(title.parentNode.parentNode);
-    const send = (type, x, y) => title.dispatchEvent(new FakeEvent(type, { bubbles: true, pointerType: 'mouse', button: 0, clientX: x, clientY: y }));
+    const send = (type, x, y, buttons = 1) => title.dispatchEvent(new FakeEvent(type, { bubbles: true, pointerType: 'mouse', button: 0, buttons, clientX: x, clientY: y }));
     send('pointerdown', 200, 200); send('pointermove', 150, 180); send('pointerup', 150, 180);
     title.click();
     assert.deepEqual([pane.scrollLeft, pane.scrollTop], [350, 120]);
@@ -108,6 +109,99 @@ test('dragging the grid with the mouse moves it and clicks nothing; a still pres
     title.click();
     assert.deepEqual(did, [['watch', 'Channel 7']]);
     assert.equal(pane.scrollLeft, 350);
+    send('pointerdown', 200, 200); send('pointermove', 150, 200);
+    assert.equal(pane.scrollLeft, 400);
+    send('pointermove', 100, 200, 0); // the button was let go outside the window
+    send('pointermove', 50, 200);
+    assert.equal(pane.scrollLeft, 400, 'the drag is over');
+});
+
+/** A guide that is on screen: its rows drawn, the panes with a size. `load`: what a fetch does. */
+function shown(b, load = async () => true) {
+    const { guide, document } = b;
+    guide.rows = Array.from({ length: 40 }, (_, i) => channel(String(i)));
+    guide.categories = [{ sourceId: 1, id: 'a', name: 'News' }];
+    guide.selectedGroup = '';
+    guide.loaded = true;
+    guide.window = guide.renderWindow();
+    const asked = [];
+    guide.fetchEpgData = async () => { const w = guide.renderWindow(); asked.push(w.start); const ok = await load(w.start); if (ok) guide.window = w; return ok; };
+    // the fake document does not parse markup: the three panes render() looks for
+    const find = guide.container.querySelector.bind(guide.container);
+    let panes = {};
+    Object.defineProperty(guide.container, 'innerHTML', { configurable: true, get: () => '', set: () => {
+        panes = Object.fromEntries(['.epg-scroll-container', '.epg-spacer', '.epg-channel-rows'].map((sel) => {
+            const n = document.createElement('div');
+            Object.assign(n, { scrollTop: 0, scrollLeft: 0, clientHeight: 600, clientWidth: 1000 });
+            return [sel, n];
+        }));
+    } });
+    guide.container.querySelector = (sel) => panes[sel] || find(sel);
+    guide.createChannelRow = () => document.createElement('div');
+    guide.updateNowIndicator = () => {};
+    guide.render();
+    const scroll = (top) => { guide.scrollContainer.scrollTop = top; guide.syncClip(); };
+    return { asked, scroll };
+}
+
+test('a phone turned upright, or opened upright, after a day was chosen: its list goes back to now', async () => {
+    const b = browser(), { guide, screen } = b, { asked } = shown(b);
+    const tomorrow = guide.days()[2].start, now = guide.renderWindow().start;
+    await guide.goTo(tomorrow);
+    assert.deepEqual(asked, [tomorrow]);
+    screen.phone = true;
+    guide.onResize();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(guide.jump, null);
+    assert.deepEqual(asked, [tomorrow, now], 'the hours around now are fetched again');
+    assert.equal(guide.window.start, now);
+    screen.phone = false;
+    await guide.goTo(tomorrow);
+    screen.phone = true;
+    vm.runInContext(webSource('js/pages/Guide.js'), b.context);
+    guide.setNowIndicatorActive = () => {}; guide.refreshTick = async () => false;
+    guide.loadSchedules = async () => false;
+    await new b.context.GuidePage({ epgGuide: guide }).show();
+    assert.deepEqual([guide.jump, guide.window.start], [null, now]);
+});
+
+test('another day, or coming back to the page, keeps the channels in view; another category starts at its top', async () => {
+    const b = browser(), { guide, context } = b, { scroll } = shown(b);
+    scroll(780);
+    await guide.goTo(guide.days()[2].start);
+    assert.equal(guide.scrollContainer.scrollTop, 780);
+    guide.scrollContainer.scrollTop = 0; guide.scrollContainer.clientHeight = 0; guide.syncClip(); // another page is shown
+    vm.runInContext(webSource('js/pages/Guide.js'), context);
+    guide.setNowIndicatorActive = () => {}; guide.refreshTick = async () => false; guide.loadSchedules = async () => false;
+    await new context.GuidePage({ epgGuide: guide }).show();
+    assert.equal(guide.scrollContainer.scrollTop, 780);
+    guide.categoryItems().find((i) => i.label === 'News').run();
+    assert.equal(guide.scrollContainer.scrollTop, 0);
+});
+
+test('a failed day goes back to the one on screen, also when another was pressed on the way; a slow one left behind dims nothing', async () => {
+    let answer = {};
+    const b = browser(), { guide } = b;
+    shown(b, (start) => new Promise((ok, no) => { answer[start] = { ok, no }; }));
+    const [, tonight, tomorrow] = guide.days();
+    const first = guide.goTo(tonight.start), second = guide.goTo(tomorrow.start);
+    answer[tonight.start].ok(false); // overtaken
+    answer[tomorrow.start].no(new Error('offline'));
+    await Promise.all([first, second]);
+    assert.equal(guide.jump, null, 'Now is what the grid shows');
+    assert.equal(guide.container.getAttribute('aria-busy'), null);
+    const slow = [guide.goTo(tonight.start), guide.goTo(tomorrow.start), guide.goTo(null)];
+    answer[tonight.start].ok(false); answer[tomorrow.start].ok(false);
+    await Promise.all(slow);
+    assert.equal(guide.container.getAttribute('aria-busy'), null);
+});
+
+test('a programme that overlaps the one before is drawn from its end, so later ones keep their place', () => {
+    const { guide } = browser();
+    guide.pixelsPerMinute = 1;
+    const html = guide.renderProgrammes([prog('A', T0, T0 + 60 * MIN), prog('B', T0 + 30 * MIN, T0 + 90 * MIN), prog('In B', T0 + 40 * MIN, T0 + 80 * MIN), prog('C', T0 + 90 * MIN, T0 + 120 * MIN)],
+        new Date(T0), new Date(T0 + 2 * HOUR), channel('7'));
+    assert.deepEqual([...html.matchAll(/width: (\d+)px; --w/g)].map((m) => Number(m[1])), [60, 30, 30]);
 });
 
 test('the day buttons: Tonight until it begins, always three after Now, the days in full', () => {

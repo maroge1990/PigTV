@@ -13,6 +13,7 @@ class LivePage {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.defaultPrevented) return;
         const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
         if (!step) return;
+        if (this.app.player && !this.app.player.settings.arrowKeysChangeChannel) return; // they are the volume (Settings › Player)
         e.preventDefault();
         this.app.channelList.step(step);
     }

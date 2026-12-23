@@ -272,10 +272,10 @@ test('#129: ?details=0 leaves out (and does not read) what only the details draw
     const raw = load('services/rawChannels.mts');
     const before = raw.stats.summaries;
     const { body } = await get('/api/status?details=0', adminToken);
-    for (const key of ['events', 'relay', 'ingest', 'feedLag', 'sportFixtures', 'sportEvents', 'preparation', 'loopDelay', 'catchup', 'disk']) {
+    for (const key of ['events', 'relay', 'ingest', 'feedLag', 'sportFixtures', 'sportEvents', 'preparation', 'loopDelay', 'catchup', 'backups', 'disk']) {
         assert.equal(body[key], undefined, `${key} is a detail`);
     }
-    for (const key of ['build', 'providers', 'sessions', 'recordings', 'recentProblems', 'recordingsFolder', 'leastReliable', 'interruptions', 'sync', 'segmentedRecordings', 'backups']) {
+    for (const key of ['build', 'providers', 'sessions', 'recordings', 'recentProblems', 'recordingsFolder', 'leastReliable', 'interruptions', 'sync', 'segmentedRecordings']) {
         assert.notEqual(body[key], undefined, `${key} is on the page without details`);
     }
     assert.deepEqual(Object.keys(body.warming).sort(), ['active', 'enabled'], 'warming: only the summary the page draws');

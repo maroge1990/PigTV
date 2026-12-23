@@ -74,7 +74,7 @@ test('S7 / rule 35: the hover of the round buttons in the middle changes the fil
 });
 
 test('S7: state is fill and words, not an outline: tags, the first-run step, error blocks and notices', () => {
-    assert.deepEqual(decl(body('main', '.rec-pill'), 'border'), ['0'], 'Recordings\' buttons have no drawn border');
+    assert.match(decl(body('main', '.rec-tag'), 'border').join(), /transparent/, 'a neutral tag has no drawn border');
     const current = body('main', '.first-run-step.is-current .first-run-mark');
     assert.doesNotMatch(current, /border-color:\s*var\(--color-accent/);
     assert.deepEqual(decl(current, 'background'), ['var(--color-accent-dim)']);
@@ -127,8 +127,9 @@ test('S1 (Q6 A): Settings › Sport preview marks a live event with the red dot 
     assert.deepEqual(decl(body('main', '.status-live'), 'color'), ['var(--color-error-text)']);
 });
 
-test('rules 13, 14, 41: recording marks are rose: the cards, the top banner, Search, Status and the Guide (ring = will record)', () => {
-    assert.deepEqual(decl(body('main', '.gcard-corner .rec-dot'), 'background'), ['var(--media-accent)']);
+test('rules 13, 14, 41: recording marks are rose: tags, the top banner, Search, Status and the Guide (ring = will record)', () => {
+    assert.match(body('main', '.rec-tag.is-recording::before'), /background:\s*var\(--color-accent\)/);
+    assert.equal(SHEETS.main.filter(r => r.selectors.some(s => s.startsWith('.rec-tag.is-live'))).length, 0, 'no red recording tag left');
     assert.deepEqual(decl(body('main', '.recording-banner-dot'), 'background'), ['var(--color-accent)']);
     assert.equal(decl(body('main', '.provider-reminder-dot'), 'background').at(-1), 'var(--color-warning)', 'the provider reminder is not a recording');
     const html = read('index.html');
@@ -145,10 +146,9 @@ test('rules 13, 14, 41: recording marks are rose: the cards, the top banner, Sea
     assert.match(body('main', '.epg-rec-mark.recording-now'), /background:\s*var\(--color-accent\)/, 'recording now: filled');
 });
 
-test('rule 26: no selected rows: the channel playing has a ring, not a tint, and a picked recording has a ring and a tick', () => {
+test('rule 26: no selected rows: the channel playing has a ring, not a tint, and a picked tile is neutral', () => {
     const tinted = (sel) => SHEETS.main.filter(r => r.media === '' && r.selectors.includes(sel) && /background[^;]*--color-accent/.test(r.body));
-    assert.deepEqual(tinted('.gcard.is-picked'), [], 'a picked recording');
-    assert.match(body('main', '.gcard.is-picked'), /box-shadow:\s*0 0 0 3px var\(--media-accent\)/);
+    assert.deepEqual(tinted('.rec-tile.is-picked'), [], 'a picked recording tile');
     const playing = body('player', '.pl-row[aria-current="true"]');
     assert.match(playing, /box-shadow:\s*inset 0 0 0 2px var\(--media-accent\)/);
     assert.doesNotMatch(playing, /background/);

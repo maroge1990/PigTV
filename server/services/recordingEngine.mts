@@ -35,14 +35,15 @@ import { recordingWindow } from './recordingWindow.mts';
 import { recordingSlots } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import { withChannelLogo, withImage, withTeams } from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import * as folderHealth from './recordingFolderHealth.mts'; // 0157
+import { soundClockFor, beginAgain } from './recordingSound.mts'; // #549
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
-import { bookingWaits, resolveStreamUrl, routeFor, freeCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
-    announceProviderFor, finiteAnswers } from './recordingRoute.mts';
+import { bookingWaits, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
+    announceProviderFor, finiteAnswers, noteStream } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
-    captureEndWhy, heldAgainst, dropFileTail, slatePart, noteSegmentGap } from './recordingCapture.mts';
+    captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap } from './recordingCapture.mts';
 import * as startup from './recordingStartup.mts';
 import { reconcileOnStartup, reconcileJobsOnStartup } from './recordingStartup.mts';
 // How a recording or its schedule is cancelled or deleted.
@@ -136,7 +137,7 @@ function hasFreeSpace(dir: string, minGB: number, factor = 1): { ok: boolean; fr
 
 // #12: why a due recording waits for the recording slot, and why it was missed if it never got one.
 const SLOT_REASON = 'Another recording is using the recording slot.';
-const SLOT_MISSED = 'Other recordings used the connections for recording for the whole programme.';
+const SLOT_MISSED = 'Other recordings used every recording slot for the whole programme (Settings → Recordings: simultaneous recordings).';
 
 /** #12: how many provider connections the active recordings hold (recordings on one shared ingest are one). */
 function recordingConnections(): number {
@@ -513,6 +514,7 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
         // #333: the shared ingest refused this candidate as a file with a length; set once the part reads a file (fastReadOf).
         finiteAnswer: !feed && finiteAnswers.delete(candidate), fastRead: null
     };
+    noteStream(workDir, candidate);
     active.set(schedule.id, entry);
     continuations.delete(schedule.id); // from here on it runs: never queued as well
     watchForStall(entry);
@@ -522,8 +524,10 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
     if (feed) {
         // Why the feed ended; its queued bytes still drain, and pipe() then ends stdin.
         feed.on('ingest-end', (why: FeedLost) => { entry.feedLost = why; });
-        feed.pipe(proc.stdin);
-        proc.on('close', () => feed.leave());
+        entry.input = soundClockFor(entry, candidate, currentStopTime);
+        entry.input.pipe(proc.stdin);
+        feed.pipe(entry.input);
+        proc.on('close', () => { feed.leave(); entry.input?.destroy(); });
     }
 
     proc.stderr?.on('data', (chunk) => {
@@ -608,6 +612,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         console.log(`[Recordings] #${entry.recordingId}: the server is stopping; it continues in the same recording when the server is back`);
         return;
     }
+    if (entry.beginAgain && !entry.stopRequested && beginAgain(entry, currentStopTime)) return void tickSoon(); // #549: as if it had not started
     const unrequested = !entry.stopRequested && now < currentStopTime(schedule) - failoverTuning.endGraceMs;
     // #333: a direct capture that read a file faster than real time over the whole part (the placeholder sent at once).
     if (unrequested && !entry.fastRead) {
@@ -633,7 +638,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         const shortRun = failover && !ranLong
             ? { count: (prior?.count || 0) + 1, of: prior?.of || entry.route.candidates.length }
             : null;
-        const atOnce = ranLong || (shortRun && shortRun.count < shortRun.of);
+        const atOnce = ranLong || entry.beginAgain || (shortRun && shortRun.count < shortRun.of);
         const candidate = entry.route.candidates[entry.index];
         // #304 (Mark, 14 Nov): only a failure on a channel with more than one provider is held against its provider here.
         // A stall on a channel's only provider stays out of its breaker (no "down" on Status, no providerDown notice),
@@ -740,9 +745,6 @@ function writeCaptureEnd(scheduleId: number, recordingId: number, { exitCode = n
     console.log(`[Recordings] Recording #${recordingId} finished (failed), nothing recorded`);
 }
 
-/** An epoch folder made for a part that did not start: only ever an empty one. */
-function removeEmpty(dir: string): void { try { fs.rmdirSync(dir); } catch (e) { /* not empty, or gone */ } }
-
 /**
  * Start a queued part on the first candidate with a free connection - the provider
  * that died is quarantined for this channel (or down), so the route leaves it out.
@@ -772,7 +774,7 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
         let route = null;
         try { route = await routeFor(schedule, cont.resume.before); } catch (e) { route = null; }
         // (Backups removed meanwhile: the route is the primary alone, tried the same way.)
-        let index = route ? freeCandidate(route, settings) : -1;
+        let index = route ? nextCandidate(route, settings, recordingsDb.getById(cont.resume.recordingId)) : -1;
         // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).
         const mustJoin = cont.notStarted && recordingConnections() >= recordingSlots(settings) ? await sharedRecordingKey(schedule, settings) : undefined;
         if (route && mustJoin !== undefined) index = mustJoin ? route.candidates.findIndex(c => ingestKeyOf(c) === mustJoin) : -1;
@@ -972,6 +974,11 @@ function keepWatchCopies(): void {
     }
 }
 
+/** A tick now, or as soon as the one under way is done; none once the server is stopping. */
+function tickSoon(generation = stopAllGeneration): void {
+    if (generation !== stopAllGeneration) return;
+    if (tickRunning) setTimeout(tickSoon, 200, generation).unref(); else tick().catch((err: Error) => console.error('[Recordings] Tick failed:', err.message));
+}
 async function tick(): Promise<void> {
     // Guard against overlap: if a previous tick is still resolving stream
     // URLs / spawning ffmpeg when the next interval fires, skip this one
@@ -1089,7 +1096,7 @@ async function tick(): Promise<void> {
             // "the window passed" is not.
             const wasWaiting = schedule.status === 'waiting';
             setScheduleStatus(schedule.id, 'missed', {
-                error: wasWaiting && (schedule.error === SLOT_REASON || schedule.error === coordinator.RECORDING_USING) ? SLOT_MISSED
+                error: wasWaiting && schedule.error === SLOT_REASON ? SLOT_MISSED
                     : wasWaiting && String(schedule.error || '').startsWith(CLASH_PREFIX) ? `Not recorded. ${schedule.error}`
                     : wasWaiting ? 'Playback continued for the whole programme, so the provider stream was never free.'
                         : 'Recording window passed without starting.'

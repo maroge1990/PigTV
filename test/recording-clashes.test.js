@@ -94,7 +94,8 @@ before(async () => {
     item.run(`${A.id}:pos_2`, A.id, 'pos_2', 'Fox League', 2, 'fl', `${base}/fl.ts`);
     item.run(`${A.id}:pos_3`, A.id, 'pos_3', 'Odd', 3, 'odd', `${base}/html`);
     item.run(`${A.id}:pos_4`, A.id, 'pos_4', 'Shaky', 4, 'shaky', `${base}/dies.ts`);
-    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxProviderStreams: 1 });
+    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 1,
+        maxProviderStreams: 1, sharedIngestEnabled: true });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: 'ffprobe' });
     engine.shutdown();
 });
@@ -106,7 +107,7 @@ afterEach(async () => {
     ingest.closeAll('test over');
     connections = {};
     try { fs.unlinkSync(argsLog); } catch { /* none */ }
-    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ maxProviderStreams: 1 });
+    await db.settings.update({ sharedIngestEnabled: true, maxConcurrentRecordings: 1, maxProviderStreams: 1 });
 });
 
 after(() => {
@@ -144,6 +145,25 @@ test('another channel at the cap waits, naming the recording it clashes with', a
     await until(() => recordings.listBySchedule(other.id)[0]?.status === 'recording', 'starts once the slot is free');
 });
 
+// 2-RECORDING F6: a saved 0 or blank counted as two, though one is the default everywhere else.
+test('a recording limit saved as 0 or blank is the default of one', async () => {
+    const a = schedule('pos_1', 'ff', { startIn: 3600000, lengthMs: 3600000 });
+    const b = schedule('pos_2', 'fl', { startIn: 3600000, lengthMs: 3600000 });
+    for (const maxConcurrentRecordings of [1, 0, null, '0', ' ', '', '1', -2, 'two', 'Infinity', '1e309']) {
+        const settings = { ...await db.settings.get(), maxConcurrentRecordings, maxProviderStreams: 3 };
+        assert.deepEqual(engine.listScheduled({ settings }).find(r => r.id === a.id).conflictsWith, [b.id], JSON.stringify(maxConcurrentRecordings));
+    }
+});
+
+test('a recording limit saved as the text 0 or a blank still records one at a time', async () => {
+    for (const maxConcurrentRecordings of ['0', ' ']) {
+        await db.settings.update({ maxConcurrentRecordings });
+        const one = schedule();
+        await until(() => recordings.listBySchedule(one.id)[0]?.status === 'recording', JSON.stringify(maxConcurrentRecordings), 5000);
+        await engine.cancelScheduled(one.id);
+    }
+});
+
 // Codex round 2 (mediums): a first part whose folder could not be made was tried again as a resume is: at once, and past the limit.
 async function whileNoEpochFolder(run) {
     const real = fs.mkdirSync;
@@ -179,13 +199,13 @@ test('a first part that could not start is tried again in a later tick, its fold
 });
 
 test('a first part that could not start waits for a slot at the limit, or joins the recording of its channel', async () => {
-    await db.settings.update({ maxProviderStreams: 3 });
+    await db.settings.update({ maxConcurrentRecordings: 2, maxProviderStreams: 2 });
     const one = schedule();
     await until(() => engine._activeEntry(one.id), 'first');
     const other = schedule('pos_2', 'fl'), same = schedule();
     await whileNoEpochFolder(() => engine.tick());
     for (const s of [other, same]) assert.ok(engine._continuations.has(s.id), 'queued');
-    await db.settings.update({ maxProviderStreams: 1 });
+    await db.settings.update({ maxConcurrentRecordings: 1 });
     await sleep(5);
     await engine.tick();
     assert.ok(engine._activeEntry(same.id), 'the same channel joins');
@@ -235,11 +255,11 @@ test('the schedule list names clashes: other channels at once over the limit, ba
     assert.deepEqual(list.get(c.id).conflictsWith, [d.id]);
     assert.deepEqual(list.get(d.id).conflictsWith, [c.id]);
     // Room for two channels: no clash.
-    await db.settings.update({ maxProviderStreams: 3 });
+    await db.settings.update({ maxConcurrentRecordings: 2, maxProviderStreams: 2 });
     const roomy = engine.listScheduled({ settings: await db.settings.get() });
     assert.ok(roomy.every(r => r.conflictsWith === undefined), 'two connections and two slots: nothing clashes');
     // The cap alone still limits it.
-    await db.settings.update({ maxProviderStreams: 2 });
+    await db.settings.update({ maxConcurrentRecordings: 1, maxProviderStreams: 2 });
     assert.deepEqual(engine.listScheduled({ settings: await db.settings.get() }).find(r => r.id === a.id).conflictsWith, [b.id]);
 });
 
@@ -288,7 +308,7 @@ test('#133: after the channel\'s URL changes, a second recording at the cap wait
 });
 
 test('#135: with shared ingest off, two overlapping recordings of one channel clash (each needs a connection)', async () => {
-    db.settings._fixedForTests({ sharedIngestEnabled: false });
+    await db.settings.update({ sharedIngestEnabled: false });
     const a = schedule('pos_1', 'ff', { startIn: 3600000, lengthMs: 3600000 });
     const b = schedule('pos_1', 'ff', { startIn: 5400000, lengthMs: 3600000 });
     const list = new Map(engine.listScheduled({ settings: await db.settings.get() }).map(r => [r.id, r]));
@@ -297,7 +317,7 @@ test('#135: with shared ingest off, two overlapping recordings of one channel cl
 });
 
 test('#136: an enabled backup that carries neither channel does not hide a clash on a one-connection primary', async () => {
-    await db.settings.update({ maxProviderStreams: 1 });
+    await db.settings.update({ maxConcurrentRecordings: 2, maxProviderStreams: 1 });
     const backup = await db.sources.create({ type: 'm3u', name: 'Unrelated', url: 'http://backup.invalid/list.m3u', role: 'backup' });
     try {
         const a = schedule('pos_1', 'ff', { startIn: 3600000, lengthMs: 3600000 });
@@ -453,8 +473,25 @@ test('1.18.0: POST choose/checked { beatenBy } chooses only over the winners nam
     }
 });
 
-// 0411 (0410 Codex round 1, three high). The first, that a provider's own limit never holds a recording as a backup may
-// carry it, is told by the channel's links since D-92: test/recording-slots.test.js.
+// 0411 (0410 Codex round 1, three high).
+test('0411: with a backup enabled, the provider limit alone never holds a recording (a backup may carry it)', async () => {
+    await db.settings.update({ maxConcurrentRecordings: 2, maxProviderStreams: 1 });
+    const backup = await db.sources.create({ type: 'm3u', name: 'Spare', url: 'http://backup.invalid/list.m3u', role: 'backup' });
+    try {
+        const first = schedule('pos_1', 'ff', { startIn: 3600000 });
+        const later = schedule('pos_2', 'fl', { startIn: 3600000 });
+        const list = new Map(engine.listScheduled({ settings: await db.settings.get() }).map(r => [r.id, r]));
+        assert.deepEqual(list.get(later.id).conflictsWith, [first.id], 'still said, as a warning (#136)');
+        assert.equal(list.get(later.id).beatenBy, undefined, 'but never held: the backup may have room');
+        // the recording limit still holds it
+        await db.settings.update({ maxConcurrentRecordings: 1 });
+        const capped = engine.listScheduled({ settings: await db.settings.get() }).find(r => r.id === later.id);
+        assert.deepEqual(capped.beatenBy, [first.id]);
+    } finally {
+        await db.sources.delete(backup.id);
+    }
+});
+
 test('0411: a winner that finishes before the loser\'s window ends does not release it into a part recording', async () => {
     const first = schedule('pos_1', 'ff', { startIn: -1000, lengthMs: 1800 });
     const later = schedule('pos_2', 'fl', { startIn: -500, lengthMs: 5000 });

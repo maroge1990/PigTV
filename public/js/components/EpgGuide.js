@@ -81,7 +81,19 @@ class EpgGuide {
         if (!this.loaded || window.app?.currentPage !== 'guide') return;
         const was = this._layout, is = this.layout();
         if (was && was.list === is.list && was.rowHeight === is.rowHeight && was.pixelsPerMinute === is.pixelsPerMinute) return;
+        if (this.dropDay()) { this.goTo(null); return; }
         this.render({ keepScroll: true });
+    }
+
+    isList() {
+        return !!window.matchMedia?.(EpgGuide.PHONE)?.matches;
+    }
+
+    /** The phone's list has no days: one chosen before the phone was turned upright is let go. True when there was one. */
+    dropDay() {
+        if (!this.jump || !this.isList()) return false;
+        this.jump = null;
+        return true;
     }
 
     /**
@@ -89,9 +101,8 @@ class EpgGuide {
      * 480 px high (a phone on its side), never so narrow that a half hour is unreadable.
      */
     layout() {
-        const is = (query) => !!window.matchMedia?.(query)?.matches;
-        if (is(EpgGuide.PHONE)) return { list: true, rowHeight: 96, column: 0, pixelsPerMinute: this.pixelsPerMinute };
-        const low = is('(max-height: 480px)');
+        if (this.isList()) return { list: true, rowHeight: 96, column: 0, pixelsPerMinute: this.pixelsPerMinute };
+        const low = !!window.matchMedia?.('(max-height: 480px)')?.matches;
         const column = low ? 88 : 140; // the logo tile and the space after it
         const width = (this.container?.clientWidth || 1400) - column;
         return { list: false, rowHeight: low ? 52 : 78, column, pixelsPerMinute: Math.max(4, Math.round(width / (low ? 120 : 186) * 100) / 100) };
@@ -152,6 +163,14 @@ class EpgGuide {
     /** The mouse drags the grid through time and channels, as a finger does by itself. Under 6 px it is a click. */
     initDrag(grid) {
         let from = null;
+        const end = () => {
+            if (from?.on) {
+                this._ignoreClick = true;
+                setTimeout(() => { this._ignoreClick = false; }, 0); // the click, if one comes, comes first
+                grid.classList.remove('is-dragging');
+            }
+            from = null;
+        };
         grid.addEventListener('pointerdown', (e) => {
             const pane = this.scrollContainer;
             if (e.pointerType !== 'mouse' || e.button !== 0 || !pane || !e.target.closest?.('.epg-scroll-container')) return;
@@ -163,6 +182,7 @@ class EpgGuide {
         grid.addEventListener('pointermove', (e) => {
             const pane = this.scrollContainer;
             if (!from || !pane) return;
+            if (!(e.buttons & 1)) { end(); return; } // let go outside the window
             const x = e.clientX - from.x, y = e.clientY - from.y;
             if (!from.on) {
                 if (Math.hypot(x, y) < 6) return;
@@ -173,20 +193,12 @@ class EpgGuide {
             pane.scrollLeft = from.left - x;
             pane.scrollTop = from.top - y;
         });
-        const end = () => {
-            if (from?.on) {
-                this._ignoreClick = true;
-                setTimeout(() => { this._ignoreClick = false; }, 0); // the click, if one comes, comes first
-                grid.classList.remove('is-dragging');
-            }
-            from = null;
-        };
         for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) grid.addEventListener(type, end);
     }
 
     /** A day button: `start` in ms, or null for Now. */
     async goTo(jump) {
-        const before = this.jump;
+        let failed = false;
         this.jump = jump;
         this.drawBand();
         // The guide is fetched for the window it shows: moving it fetches again.
@@ -202,22 +214,25 @@ class EpgGuide {
                 if (!(await this.fetchEpgData())) return;
             } catch (err) {
                 console.error('Error loading EPG:', err);
-                if (this.jump === jump) { // back to the day still on screen
-                    this.jump = before;
+                if (this.jump === jump) { // back to the day on screen, which is not always the one pressed before
+                    failed = true;
+                    this.jump = this._drawnJump ?? null;
                     this.drawBand();
                     UI.toast('That day could not be loaded. Try again.', { kind: 'error' });
                 }
                 return;
             } finally {
-                if (this.jump === jump || this.jump === before) this.container?.removeAttribute?.('aria-busy');
+                if (failed || this.jump === jump) this.container?.removeAttribute?.('aria-busy');
             }
         }
-        this.render();
+        this.container?.removeAttribute?.('aria-busy'); // of a day left before it came
+        this.render({ keepRows: true });
     }
 
     /** The 24 h the grid shows: from the chosen day's button, or from the hour that was on 20 minutes ago (Now). */
     renderWindow() {
         // Midnight or the evening came while the page was open: a day that has begun is Now.
+        this.dropDay();
         if (this.jump && this.jump <= Date.now()) this.jump = null;
         const start = new Date(this.jump || Date.now() - EpgGuide.BEFORE_NOW_MS);
         start.setMinutes(0, 0, 0);
@@ -538,13 +553,14 @@ class EpgGuide {
 
     /**
      * Draw the grid. `keepScroll`: new data (or a new window size) under somebody who is looking at it, so it stays at the
-     * channels and the time they scrolled to.
+     * channels and the time they scrolled to. `keepRows`: at the channels only, for another day or on coming back.
      */
-    render({ keepScroll = false } = {}) {
-        const pane = keepScroll ? this.scrollContainer : null, old = this._layout;
+    render({ keepScroll = false, keepRows = keepScroll } = {}) {
+        const pane = keepRows ? this.scrollContainer : null, old = this._layout;
+        this.syncClip();
         const at = pane && old ? {
-            row: pane.scrollTop / old.rowHeight, group: this.selectedGroup, following: this.followsNow(),
-            time: old.list || !this.startTime ? null : this.startTime.getTime() + pane.scrollLeft / old.pixelsPerMinute * 60000
+            row: this._rowsTop / old.rowHeight, group: this._drawnGroup, following: this.followsNow(),
+            time: !keepScroll || old.list || !this.startTime ? null : this.startTime.getTime() + pane.scrollLeft / old.pixelsPerMinute * 60000
         } : null;
         // W2 (0239): the markup is rebuilt; keyboard focus goes back to the same channel or
         // programme (by identity, not by node), or the nearest row if that one has gone.
@@ -566,10 +582,12 @@ class EpgGuide {
             return;
         }
 
+        this._drawnGroup = this.selectedGroup;
         const layout = this._layout = this.layout();
         this.rowHeight = layout.rowHeight;
         this.pixelsPerMinute = layout.pixelsPerMinute;
         const win = this.renderWindow();
+        this._drawnJump = this.jump;
         this.startTime = new Date(win.start);
         this.endTime = new Date(win.end); // Show 24 hours of programming
         this.container.classList?.toggle('is-list', layout.list);
@@ -616,7 +634,9 @@ class EpgGuide {
 
     syncClip() {
         const pane = this.scrollContainer;
-        if (!pane?.style?.setProperty) return;
+        if (!pane) return;
+        if (pane.clientHeight !== 0) this._rowsTop = pane.scrollTop; // the pane forgets it while another page is shown
+        if (!pane.style?.setProperty) return;
         pane.style.setProperty('--x', `${pane.scrollLeft}px`);
         pane.style.setProperty('--y', `${pane.scrollTop}px`);
     }
@@ -874,8 +894,9 @@ class EpgGuide {
         let currentPos = startTime.getTime();
 
         for (const prog of programmes) {
-            const progStart = Math.max(prog.startMs, startTime.getTime());
+            const progStart = Math.max(prog.startMs, currentPos); // one that overlaps the last is drawn from its end
             const progEnd = Math.min(prog.stopMs, endTime.getTime());
+            if (progEnd <= progStart) continue;
 
             // Fill gap if needed
             if (progStart > currentPos) {

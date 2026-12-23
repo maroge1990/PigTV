@@ -8,7 +8,7 @@ A sync reads each provider's playlist and guide into SQLite; clients browse one 
 | Admin pages' addresses | `routes/channels.mts`, `routes/lineup.mts`, `routes/epg.mts` |
 | Syncing a playlist and guide | `services/syncService.mts` (its parts: `syncChecks`, `guideWrite`, `channelWrite`, `relinkDebt`), `m3uParser.mts`, `epgParser.mts`, `providerFetch.mts`, `feedCheck.mts` |
 | An id that survives a reshuffle | `services/stableIds.mts`, `services/channelIds.mts` |
-| Hidden channels | `services/hiddenChannels.mts` |
+| Hidden channels, groups never imported | `services/hiddenChannels.mts`, `services/importFilters.mts` |
 | Numbers, categories, picture quality | `services/channelNumbers.mts`, `guideCategories.mts`, `channelQuality.mts`, `channelMeasurements.mts` |
 | Which guide belongs to which channel | `services/epgMapping.mts`, `services/eventChannels.mts` |
 | Fast guide pages, "has it changed?" | `services/guideIndex.mts`, `services/libraryRev.mts` |
@@ -23,7 +23,7 @@ made at sync shows only after a sync (AGENTS.md › Gotchas).
 [`CLIENT-CONTRACT.md`](../CLIENT-CONTRACT.md) §2, C-A, C-G, C-X, C-Y, C-AB.
 
 **Tests** (`node --test test/<name>`):
-- Sync: `sync-*`, `epg-*`, `sync-keeps-lineup*`, `source-catalogue*`, `event-channels*`, `badge-strip*`, `backup-sync*`
+- Sync: `sync-*`, `epg-*`, `import-exclusions*`, `source-catalogue*`, `event-channels*`, `badge-strip*`, `backup-sync*`
 - Identity, hidden, favourites: `stable-id*`, `hidden-channels*`, `favourites-*`, `favorites-*`
 - Guide pages: `guide-*` (`guide-perf*` and `guide-scale*` are speed tests)
 - Lineup, search, logos: `lineup-editor*`, `channel-*`, `library-*`, `logo-*`

@@ -42,6 +42,8 @@ router.get('/', async (req, res) => {
 router.put('/', requireAdmin, async (req, res) => {
     try {
         const updates = { ...req.body };
+        // R8: only through PUT /api/sources/:id/import-exclusions, which guards favourites and schedules.
+        delete updates.importExclusions;
         if ('notifyWebhookUrl' in updates) {
             const clean = lazyRequire('../services/notify.mts').cleanUrl(updates.notifyWebhookUrl);
             if (clean === null) return res.status(400).json({ error: 'The notification webhook must be an http or https address.' });
@@ -67,6 +69,20 @@ router.put('/', requireAdmin, async (req, res) => {
         console.error('Error updating settings:', err);
         res.status(500).json({ error: (err as Error).message });
     }
+});
+
+/**
+ * Get sync status (last sync time)
+ * GET /api/settings/sync-status
+ */
+router.get('/sync-status', async (req, res) => {
+    const lastSyncTime = syncService.getLastSyncTime();
+    const body: { lastSyncTime: string | null; sources?: unknown } = { lastSyncTime: lastSyncTime ? lastSyncTime.toISOString() : null };
+    // #61 (0368): each enabled source's feeds as sync_status keeps them (it survives a restart), for an admin.
+    if (req.user?.role === 'admin') {
+        try { body.sources = await syncService.lastSyncs(); } catch (e) { body.sources = null; }
+    }
+    res.json(body);
 });
 
 /**

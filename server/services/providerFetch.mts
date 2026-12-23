@@ -1,6 +1,6 @@
 /**
  * #106 (0349): every playlist, guide and Xtream API download goes through here, with an overall deadline and the
- * admin's configured User-Agent (Settings → Providers; the same one playback and recordings send).
+ * admin's configured User-Agent (Settings → Playback; the same one playback and recordings send).
  *
  * Before, ingest used a bare `fetch()`: only undici's 300 s idle timeouts applied, so a provider trickling a body kept a
  * sync (and `activeSyncs`, so "Sync now" answered "already syncing") alive indefinitely, and the requests carried

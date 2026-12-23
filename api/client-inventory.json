@@ -5,7 +5,7 @@
       "method": "POST",
       "path": "/api/auth/login",
       "sites": [
-        "public/login.html:297"
+        "public/login.html:296"
       ],
       "why": "fetch(endpoint, { method: 'POST' }): the path is a variable (login or first-run setup)"
     },
@@ -13,7 +13,7 @@
       "method": "POST",
       "path": "/api/auth/setup",
       "sites": [
-        "public/login.html:297"
+        "public/login.html:296"
       ],
       "why": "as above, in setup mode"
     },
@@ -24,7 +24,7 @@
         "details"
       ],
       "sites": [
-        "public/js/api.js:173"
+        "public/js/api.js:176"
       ],
       "why": "path chosen by a ternary"
     },
@@ -32,7 +32,7 @@
       "method": "DELETE",
       "path": "/api/transcode/sessions/all",
       "sites": [
-        "public/js/api.js:278"
+        "public/js/api.js:282"
       ],
       "why": "the scan files this authFetch as a literal GET"
     },
@@ -43,7 +43,7 @@
         "period"
       ],
       "sites": [
-        "public/js/api.js:121"
+        "public/js/api.js:124"
       ],
       "why": "URL built in a variable (API.sports.page)"
     },
@@ -51,7 +51,7 @@
       "method": "GET",
       "path": "/api/sports/pages/cricket",
       "sites": [
-        "public/js/api.js:121"
+        "public/js/api.js:124"
       ],
       "why": "URL built in a variable (API.sports.page)"
     },
@@ -62,7 +62,7 @@
         "period"
       ],
       "sites": [
-        "public/js/api.js:121"
+        "public/js/api.js:124"
       ],
       "why": "URL built in a variable (API.sports.page)"
     },
@@ -73,7 +73,7 @@
         "period"
       ],
       "sites": [
-        "public/js/api.js:121"
+        "public/js/api.js:124"
       ],
       "why": "URL built in a variable (API.sports.page)"
     },
@@ -85,7 +85,7 @@
         "period"
       ],
       "sites": [
-        "public/js/api.js:121"
+        "public/js/api.js:124"
       ],
       "why": "URL built in a variable (API.sports.page)"
     }
@@ -101,7 +101,7 @@
     {
       "method": "GET",
       "path": "/api/library/channels",
-      "site": "public/js/api.js:145",
+      "site": "public/js/api.js:148",
       "fragment": "params.join('&')",
       "names": [
         "limit",
@@ -114,7 +114,7 @@
     {
       "method": "GET",
       "path": "/api/library/guide",
-      "site": "public/js/api.js:164",
+      "site": "public/js/api.js:167",
       "fragment": "params.join('&')",
       "names": [
         "start",
@@ -128,7 +128,7 @@
     {
       "method": "GET",
       "path": "/api/links",
-      "site": "public/js/api.js:121",
+      "site": "public/js/api.js:124",
       "fragment": "params.join('&')",
       "names": [
         "offset",

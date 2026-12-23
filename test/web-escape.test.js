@@ -121,7 +121,7 @@ test('usernames and emails are escaped in the users table, and its buttons are w
     assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['delete', 7, "O'Brien <b>"], ['edit', 8]]);
 });
 
-test('detected hardware names are escaped in Status', async () => {
+test('detected hardware names are escaped in the Transcoding panel', async () => {
     const box = container();
     const page = settingsPage({ 'hw-info-container': box }, {
         'GET /api/settings/hw-info': {
@@ -152,16 +152,19 @@ test('provider names are escaped in the Manage content picker', async () => {
 });
 
 test('recording artwork, status and error text are escaped in the Recordings lists', () => {
-    const { recordingsPage } = require('./helpers/recordingsWeb');
-    const { page, elements } = recordingsPage();
-    const art = 'http://x.invalid/a.png" data-injected="1', evil = `odd${MARKUP}`;
-    page.renderRules([{ id: 1, kind: 'series', match: evil, channelName: evil, enabled: true }, { id: 3, kind: 'team', match: evil, sport: evil, enabled: true }]);
-    page.renderScheduled([{ id: 1, title: evil, channel_name: evil, status: evil, image: art, program_start: 0, program_end: 1, rule_id: 3 }, { id: 2, title: 'x', status: 'waiting', error: evil, program_start: 0 }]);
-    page.renderRecordings([{ id: 2, title: evil, channel_name: evil, status: 'completed', image: art, started_at: 1 },
-        { id: 3, title: evil, channel_name: evil, league: evil, status: 'failed', error: evil, started_at: 1 }]);
-    for (const [id, el] of Object.entries(elements)) {
-        assert.ok(!el.innerHTML.includes('data-injected="1"'), `${id}: ${el.innerHTML}`);
-        assert.ok(!el.innerHTML.includes(MARKUP), `${id}: ${el.innerHTML}`);
+    const elements = { 'scheduled-recordings-list': container(), 'recordings-list': container() };
+    const ctx = context(elements, {});
+    loadUi(ctx);
+    vm.runInContext(webSource('js/pages/RecordingsPage.js'), ctx);
+    const page = new ctx.RecordingsPage({});
+    const art = 'http://x.invalid/a.png" data-injected="1';
+    page.renderScheduled([{ id: 1, title: 'News', channel_name: 'BBC', status: `odd${MARKUP}`, image: art, program_start: 0, program_end: 1 }]);
+    page.renderRecordings([{ id: 2, title: 'Film', channel_name: 'BBC', status: 'completed', image: art, program_start: 0, program_end: 1,
+        ad_detect_status: 'failed', ad_detect_error: `bad ${MARKUP}`, compress_status: 'failed', compress_error: `worse ${MARKUP}` }]);
+    for (const id of Object.keys(elements)) {
+        const html = elements[id].innerHTML;
+        assert.ok(!html.includes('data-injected="1"'), `${id}: ${html}`);
+        assert.ok(!html.includes(MARKUP), `${id}: ${html}`);
     }
 });
 

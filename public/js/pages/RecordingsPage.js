@@ -1,23 +1,24 @@
 /**
- * Recordings (DVR) Page Controller: three lists behind three buttons. Recorded (Continue watching, then the Library as
- * cards, with a filter), Scheduled (the bookings by day) and Recurring (what records by itself). Each list draws its
- * own loading, empty and load-error state; when all three fail, one page-level block replaces them.
- * A click on anything acts or opens its pop-up (components/PopUp.js). Deleting, cancelling and skipping happen at once
- * with a 10-second Undo (UI.undoable): the item leaves the page, and the request is sent only when the notice ends
- * without Undo (a second one ends the first one's notice, which sends it), or at once, with keepalive, if the browser
- * page is left or hidden or the person signs out first. Stopping a recording in progress asks first, and a cancel
- * whose recording has started meanwhile is not sent.
+ * Recordings (DVR) Page Controller
+ * #276 (option B, 11 Nov 2026): Recorded as picture cards (one rose Play: the newest recording not yet watched), Coming
+ * up as a strip of compact items, then Recording rules and Recent problems side by side. Each list draws its own
+ * loading, empty and load-error state; when all three fail, one page-level block replaces them.
+ * Deleting and cancelling happen at once with a 10-second Undo (UI.undoable): the item leaves the page, and the request
+ * is sent only when the notice ends without Undo (a second delete ends the first one's notice, which sends it), or at
+ * once, with keepalive, if the browser page is left or hidden or the person signs out first. Stop on a recording in
+ * progress still confirms, and a cancel whose recording has started meanwhile is not sent.
  *
  * Its other parts are in pages/recordings/, each added to RecordingsPage and loaded after this file by index.html:
- *   Groups    what the Library lists: recordings put together as cards, and the filter over them
- *   Recorded  drawing the cards, their menu, choosing several, the filter panel
- *   ComingUp  the bookings and the clash choice
- *   Rules     what records by itself
+ *   Recorded  the finished recordings: search, sort, select, their cards and menu
+ *   ComingUp  the bookings, the clash choice, and the ones that failed or were missed
+ *   Rules     the recording rules
  *   Undo      delete and cancel, with their Undo
  *   Player    playing a recording: where to resume, commercial breaks, Go to live
  */
+const REC_PLAY_ICON = '<svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+
 class RecordingsPage {
-    static SECTIONS = ['recorded', 'scheduled', 'recurring'];
+    static SORTS = [['newest', 'Newest first'], ['oldest', 'Oldest first'], ['title', 'Title A–Z']];
     // #335: Go to live (a recording still recording): its own icon, an arrow to a dot; shown when more than NEAR_LIVE_SEC
     // behind the newest point; it lands LIVE_MARGIN_SEC before the end of what can be seeked; Back is offered GO_LIVE_UNDO_MS.
     static GO_LIVE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h11"/><path d="M10 8l4 4-4 4"/><circle cx="19" cy="12" r="2.6" fill="currentColor" stroke="none"/></svg>';
@@ -29,35 +30,36 @@ class RecordingsPage {
     constructor(app) {
         this.app = app;
         const $ = (id) => document.getElementById(id);
-        this.root = $('page-recordings');
         this.pageState = $('recordings-page-state');
-        this.actions = $('recordings-actions');
-        this.lists = { recorded: $('recordings-list'), scheduled: $('scheduled-recordings-list'), recurring: $('recording-rules-list') };
+        this.recordedSection = $('recorded-section');
+        this.recordedCount = $('recorded-count');
+        this.recordingsList = $('recordings-list');
+        this.recordedFoot = $('recorded-foot');
+        this.scheduledSection = $('scheduled-section');
+        this.scheduledCount = $('scheduled-count');
+        this.scheduledList = $('scheduled-recordings-list');
+        this.rulesSection = $('rules-section');
+        this.rulesCount = $('rules-count');
+        this.rulesList = $('recording-rules-list'); // R5
+        this.recentProblemsSection = $('recent-problems-section');
+        this.recentProblemsList = $('recent-problems-list');
         this._refreshTimer = null;
         // What each list last answered (null: not yet) and whether its last load failed.
         this.data = { recordings: null, upcoming: null, recent: null, rules: null };
         this.failed = { recordings: false, scheduled: false, rules: false };
-        // Deletes waiting for their Undo notice to end, by key: 'recording:3', 'schedule:7' (a cancel, or a missed or
-        // failed one: the same request), 'rule:2'. A pending item is never drawn, whatever a refresh brings back.
+        // Deletes waiting for their Undo notice to end, by key: 'recording:3', 'schedule:7' (a cancel or a recent
+        // problem: the same request), 'rule:2'. A pending item is never drawn, whatever a refresh brings back.
         this.pending = new Map();
-        // How the page is shown. Kept until the browser page is left; not saved.
-        this.view = { section: 'recorded', filter: { ...RecordingsPage.NO_FILTER }, selecting: false, selected: new Set(), allContinuing: false };
-        this.follows = []; // [{ sport, names }]: whose names have a star
-        this.leagues = {}; // a league's name in words, by its code
+        // #62: how Recorded is shown. Kept across redraws and refreshes; not saved.
+        this.view = { query: '', sort: 'newest', selecting: false, selected: new Set() };
         this.init();
     }
 
     init() {
-        this.root?.addEventListener?.('click', (e) => this.onClick(e));
-        this.root?.addEventListener?.('contextmenu', (e) => this.onContextMenu(e));
-        this.root?.addEventListener?.('error', (e) => this.onImageError(e), true);
-        this.root?.addEventListener?.('load', (e) => { if (e.target?.matches?.('img.badge')) GameCard.checkInk(e.target); }, true);
-        this.watchContinuing?.();
         this.draw();
     }
 
     async show() {
-        this.loadNames();
         await this.refresh();
         // Keep the list reasonably fresh while the page is open (status changes
         // as scheduled recordings start/finish)
@@ -70,25 +72,6 @@ class RecordingsPage {
             clearInterval(this._refreshTimer);
             this._refreshTimer = null;
         }
-    }
-
-    /** Whose names have a star, and the leagues' names: nice to have, so a failure only leaves them out. */
-    async loadNames() {
-        const [follows, catalog] = await Promise.all([API.sports.follows().catch(() => null), API.sports.catalog().catch(() => null)]);
-        if (follows && Array.isArray(follows.sports)) {
-            this.follows = follows.sports.map(s => ({ sport: s.sport, names: [...(s.teams || []), ...(s.teamIds || []).flatMap(t => [t.name, t.shortName])].filter(Boolean).map(n => n.toLowerCase()) }));
-        }
-        if (catalog && Array.isArray(catalog.sports)) {
-            this.leagues = Object.fromEntries(catalog.sports.flatMap(s => s.leagues || []).filter(l => l.league && l.label).map(l => [l.league, l.label]));
-        }
-        this.draw();
-    }
-    leagueName(code) { return this.leagues[code] || code || ''; }
-
-    /** Which of a row's two sides are followed (their places), in that sport only. */
-    followedSides(row) {
-        const names = this.follows.filter(f => !row.sport || f.sport === row.sport).flatMap(f => f.names);
-        return (row.teams || []).map((t, i) => names.includes(String(t.name).toLowerCase()) ? i : -1).filter(i => i >= 0);
     }
 
     async refresh() {
@@ -114,7 +97,7 @@ class RecordingsPage {
         try {
             // 0156: include=recent also returns missed/failed schedules from the last
             // 7 days, so a silent overnight failure (like schedule #3's "0.0 GB free")
-            // stays visible (as an amber card in the Library) instead of simply vanishing.
+            // stays visible here instead of simply vanishing.
             const items = await API.recordings.getScheduledWithRecent();
             this.data.upcoming = items.filter(x => x.status !== 'missed' && x.status !== 'failed');
             this.data.recent = items.filter(x => x.status === 'missed' || x.status === 'failed');
@@ -128,9 +111,10 @@ class RecordingsPage {
     async fetchRecordings() {
         try {
             const items = await API.recordings.getAll();
-            const wasActive = (this.data.recordings || []).some(
+            const wasActive = (this.recordings || []).some(
                 r => ['running', 'pending'].includes(r.ad_detect_status)
             );
+            this.recordings = items;
             this.data.recordings = items;
             this.failed.recordings = false;
             if (!wasActive && !this._breaksTimer) this.resumeBreaksWatchIfNeeded();
@@ -148,118 +132,65 @@ class RecordingsPage {
 
     // ---- drawing -------------------------------------------------------------
 
-    /** Items of a list that are not waiting to be deleted; a rule waiting to go hides its bookings still to start. */
+    /** Items of a list that are not waiting to be deleted. */
     visible(list, kind) {
-        return (list || []).filter(x => !this.pending.has(`${kind}:${x.id}`)
-            && !(kind === 'schedule' && x.rule_id && x.status !== 'recording' && this.pending.has(`rule:${x.rule_id}`)));
-    }
-
-    /** Open a pop-up; the page is not redrawn under it, so focus has its button to go back to. */
-    popUp(spec) {
-        this._popUp = PopUp.open({ ...spec, onClose: () => { if (spec.onClose) spec.onClose(); if (this._drawWanted) this.draw(); } });
-        return this._popUp;
+        return (list || []).filter(x => !this.pending.has(`${kind}:${x.id}`));
     }
 
     draw() {
-        // A refresh while a menu or pop-up is open would take its button away: draw when it closes instead.
-        if ((UI.menu && UI.menu.isOpen()) || (this._popUp && this._popUp.el.open)) { this._drawWanted = true; return; }
+        // A refresh while a "⋯" menu is open would take its button away: draw when it closes instead.
+        if (UI.menu && UI.menu.isOpen()) { this._drawWanted = true; return; }
         this._drawWanted = false;
-        this.keepingFocus(() => this.drawLists());
-    }
-
-    /** #276 review: a redraw replaces the buttons; focus on one goes back to the same button drawn again, never to the page. */
-    keepingFocus(draw) {
+        // #276 review: a redraw (the 30 s refresh, a delete sent) replaces the buttons; focus on one goes back to the
+        // same button drawn again, never to the page.
         const had = typeof document !== 'undefined' ? document.activeElement : null;
         const keep = had && had.dataset && had.dataset.action && had.closest && had.closest('#page-recordings')
             ? { action: had.dataset.action, id: had.dataset.id } : null;
-        draw();
+        this.drawLists();
         if (!keep || (document.activeElement && document.activeElement !== document.body && document.activeElement.isConnected !== false)) return;
-        const again = this.buttonOf(keep.action, keep.id);
+        const page = document.getElementById('page-recordings');
+        const again = page && page.querySelector && page.querySelector(`[data-action="${keep.action}"][data-id="${keep.id}"]`);
         if (again && again.focus) again.focus({ preventScroll: true });
-    }
-
-    buttonOf(action, id) {
-        return [...(this.root?.querySelectorAll?.(`[data-action="${action}"]`) || [])].find(b => b.dataset.id === id) || null;
     }
 
     drawLists() {
         const allFailed = this.failed.recordings && this.failed.scheduled && this.failed.rules;
-        for (const section of RecordingsPage.SECTIONS) {
-            const box = document.getElementById(`${section}-section`), tab = document.getElementById(`${section}-tab`);
-            if (box) box.hidden = allFailed || this.view.section !== section;
-            if (tab) tab.setAttribute?.('aria-pressed', String(this.view.section === section));
-        }
+        const sections = [this.recordedSection, this.scheduledSection, this.rulesSection, this.recentProblemsSection];
         if (this.pageState) this.pageState.hidden = !allFailed;
         if (allFailed) {
-            if (this.actions) this.actions.innerHTML = '';
-            UI.setState(this.pageState, 'error', { title: 'Recordings could not be loaded', detail: 'The server did not answer. Nothing is lost: programmes already recorded are safe, and anything scheduled will still record.' },
+            sections.forEach(s => { if (s) s.hidden = true; });
+            UI.setState(this.pageState, 'error', { title: 'Recordings could not be loaded', detail: 'The server did not answer. Nothing is lost: programmes already recorded are safe, and anything scheduled will still record. Live TV and the TV Guide still work.' },
                 { run: () => this.refresh(), primary: true }, { className: 'rec-empty' });
             return;
         }
         if (this.pageState) this.pageState.innerHTML = '';
+        if (this.recordedSection) this.recordedSection.hidden = false;
+        if (this.rulesSection) this.rulesSection.hidden = false;
         this.drawRecorded();
         this.drawComingUp();
         this.drawRules();
-    }
-
-    /** The number beside Scheduled and Recurring: nothing while it is not known. */
-    count(section, n) {
-        const el = document.getElementById(`${section}-count`);
-        if (el) el.textContent = n === null ? '' : String(n);
-    }
-
-    showSection(section) {
-        if (!RecordingsPage.SECTIONS.includes(section)) return;
-        this.stopSelecting();
-        this.view.section = section;
-        this.draw();
-    }
-
-    onClick(e) {
-        const button = e.target && e.target.closest && e.target.closest('[data-action]');
-        if (!button) return;
-        const { action, id } = button.dataset;
-        const run = {
-            section: () => this.showSection(id),
-            open: () => this.openEntry(id),
-            pick: () => this.togglePicked(id),
-            filter: () => this.openFilter(),
-            'stop-selecting': () => { this.stopSelecting(); this.draw(); },
-            'delete-selected': () => this.deleteSelected(),
-            'all-continuing': () => { this.view.allContinuing = true; this.draw(); },
-            booking: () => this.openBooking(id),
-            'waiting-game': () => this.openWaitingGame(id),
-            rule: () => this.openRule(id)
-        }[action];
-        if (run) run();
-    }
-
-    /** The right button (or a long press) on a card opens its ⋯ menu. */
-    onContextMenu(e) {
-        const card = e.target && e.target.closest && e.target.closest('.gcard');
-        const more = card && card.querySelector('.gcard-more');
-        if (!more) return;
-        e.preventDefault();
-        more.click();
-    }
-
-    /** A picture that fails goes; a badge that fails becomes its disc. */
-    onImageError(e) {
-        const img = e.target;
-        if (!img || !img.matches) return;
-        if (img.matches('[data-hide-broken]')) img.remove();
-        else if (img.matches('img.badge')) ChannelList.badgeAsDisc(img);
+        this.drawProblems();
     }
 
     /** Placeholder shapes while a list loads: no text, hidden from screen readers (the one status line speaks). */
     skeleton(kind) {
-        const shape = kind === 'cards' ? '<span class="rec-sk rec-sk-card"></span>' : '<span class="rec-sk rec-sk-row"></span>';
-        return `<p class="visually-hidden" role="status">Loading…</p><div class="${kind === 'cards' ? 'rec-grid' : 'rec-rows'}" aria-hidden="true">${shape.repeat(kind === 'cards' ? 6 : 4)}</div>`;
+        const sk = (cls) => `<span class="rec-sk ${cls}"></span>`;
+        if (kind === 'tiles') {
+            const tile = `<div class="rec-sk-tile">${sk('rec-sk-art')}<div class="rec-sk-body">${sk('rec-sk-line')}${sk('rec-sk-line is-short')}${sk('rec-sk-button')}</div></div>`;
+            return `<div class="rec-grid" aria-hidden="true">${tile.repeat(3)}</div>`;
+        }
+        if (kind === 'chips') {
+            const chip = `<div class="rec-sk-chip">${sk('rec-sk-line is-short')}${sk('rec-sk-line')}</div>`;
+            return `<div class="rec-strip" aria-hidden="true">${chip.repeat(2)}</div>`;
+        }
+        const row = `<li class="rec-row"><div class="rec-sk-body">${sk('rec-sk-line')}${sk('rec-sk-line is-short')}</div></li>`;
+        return `<ul class="rec-list" aria-hidden="true">${row.repeat(2)}</ul>`;
     }
 
     openGuide() {
         if (this.app && typeof this.app.navigateTo === 'function') this.app.navigateTo('guide');
     }
+
 }
 
 window.RecordingsPage = RecordingsPage;

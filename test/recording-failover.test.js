@@ -69,7 +69,7 @@ before(async () => {
     link.run(A.id, C.id, '7001', Date.now());
 
     fs.mkdirSync(path.join(sandbox, 'recordings'), { recursive: true });
-    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0 });
+    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5 });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: path.join(sandbox, 'no-ffprobe') });
     engine.shutdown(); // the test drives tick() itself
 });
@@ -857,8 +857,8 @@ async function holdBackupFeed() {
         if (target === url.B(5001)) return new Promise(resolve => Object.assign(held, { resolve, asked: true }));
         throw Object.assign(new Error('fixture: not shared'), { ingestRefused: true });
     });
-    db.settings._fixedForTests({ sharedIngestEnabled: true });
-    held.restore = async () => { replaceExport(ingest, 'subscribe', real); db.settings._fixedForTests({ sharedIngestEnabled: false }); };
+    await db.settings.update({ sharedIngestEnabled: true });
+    held.restore = async () => { replaceExport(ingest, 'subscribe', real); await db.settings.update({ sharedIngestEnabled: false }); };
     return held;
 }
 function lateFeed() {

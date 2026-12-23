@@ -208,7 +208,7 @@ function recordingPlayer() {
         }
         return el;
     };
-    const page = Object.assign(Object.create(context.window.RecordingsPage.prototype), { data: { recordings: null } });
+    const page = Object.create(context.window.RecordingsPage.prototype);
     return { page, document, getVideo: () => video };
 }
 

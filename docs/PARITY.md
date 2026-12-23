@@ -140,7 +140,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
 | R1 | One Watch button; asks Resume / Start again (centred card) only when partly watched | shipped | not started | not started: Play/Resume and Watch from start, with icons | not started | RQ1Ask.png |
-| R2 | Watched / Unwatched on Recordings, the recording page and the Sport banner (flag only, server 1046) | shipped | not started | not started: lists show a "Watched" label only, no toggle | built 23 Dec 2026, on Recordings (the card's menu) | RFinal.png |
+| R2 | Watched / Unwatched on Recordings, the recording page and the Sport banner (flag only, server 1046) | shipped | not started | not started: lists show a "Watched" label only, no toggle | not started | RFinal.png |
 | R3 | Delete on the Sport banner; Find breaks removed | shipped | not started | not started | not started | RFinal.png |
 | R4 | Record pop-up = today's card restyled as a centred pop-up | shipped | N/A (sheet) | partly: Record is already a centred card over the page (with Cancel); the card keeps a fixed tall height with an empty lower half | not started | RQ2Record.png |
 | R5 | Programme details buttons: Watch live · Record only (favourite stays on the channel page) | shipped | not started | not started | not started | RQ3Details.png |
@@ -337,7 +337,7 @@ line in a later build. Each entry names the decision, where it was made, and wha
 ## Open parity gaps with no mock yet (need Mark's design pass before building)
 1. iPhone/iPad/web Guide category management and picker (D: C4/C5/C6).
 2. iPad/iPhone/web player redesign (E).
-3. iPhone Recordings (round 53 F4); the web's is built, 23 Dec 2026.
+3. iPhone/web Recordings (round 53 F4).
 4. Web Guide copying the TV (S13) and rose recording dots.
 5. S1/S4/S7 audits on iPhone/iPad/web (search for "LIVE" strings, pink outlines).
 6. iPhone/iPad/web recording actions (H) and the Sport open tile (I) on touch.
@@ -554,7 +554,6 @@ The mock PNGs were not on the build machine: built and checked against the coord
 | 1.21.0 | 21 Dec | Recordings cards (#460, Board H, H1) | the Sport hub's card at hub size, three across; Continue watching sideways with a fourth peeking; Library three columns, rows peeking below; Watched full colour, full bar | as decided. The card's top right is the length (the hub's), so the Library no longer shows the recording's day; a recording now shows the red "Recording" with the rose dot; a group "N parts" / "N episodes" with the parts' average watched; a programme the hub's plain card (title, channel, its art in the logo's slot) | Apple TV, iPad |
 | 1.21.0 | 21 Dec | My sports tiles (#461) | no switch on the tiles; an unfollowed sport faded | as decided; VoiceOver still reads "On" / "Off" (the switch's words, which the UI tests read) | Apple TV, iPad |
 | 1.21.0 | 21 Dec | Lifted sport tile (#462) | the focus ring is the lifted tile's only ring; the lift adds shadow and raise | Apple TV as decided; the iPad has no focus ring, so its lifted tile keeps the rose ring as its lift cue | Apple TV |
-| web | 23 Dec | Web Recordings (web-design/SPEC-web.md) | the iPad's Recorded, Scheduled and Recurring; the iPhone's below 768 px | as decided. Not on a board, chosen in the build: "⋯" shows on hover and focus, always on touch, and with a right click; the reason a recording failed or is partial is in its pop-up; a game waiting for a channel is listed under Scheduled as "Waiting for a channel"; the series pop-up keeps "New episodes only"; an event is one card a session (rows name an event only with a game id). Gone: the page's own title search (Search finds recordings), file sizes, the search-for-breaks tags (a notice says how it ended) | web |
 | 1.21.0 | 21 Dec | Favourite with no team logo (#463) | the competition's logo (F1), then line art | the server's follows carry `competitionLogo` (server 3.16.0, C-R); a group (Internationals, cricket) lends only the follow's own game's logo | Apple TV, iPad |
 | 1.21.0 | 21 Dec | iPad player Live games rows (#464) | as the TV switcher's rows (live-switcher-rows B): both badges, short names and score, league only | one line as the TV's game peek: home badge, "short name score short name", away badge, the league under it; "v" while a score is withheld. No follow star or possession dot (the TV's open row has them) | iPad |
 | 1.21.0 | 21 Dec | Sport hub Catch up card still recording (#465, Mark 20 Dec) | the Recordings page's in-progress look and its Watch from start / Watch from live choice | as the Recordings page: the red "Recording" with the rose dot; the press asks on the Apple TV and the iPad (the Watch card with the two rows); the iPhone still plays from the start | Apple TV, iPad |

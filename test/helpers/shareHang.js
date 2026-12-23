@@ -165,7 +165,7 @@ const foxFooty = path.join(slowRecordings, 'Fox Footy');
 
 /** A capture on the slow share, ended: its row waits for its MP4 ('finishing'); the queue is held meanwhile. */
 async function captured(title) {
-    db.settings._fixedForTests({ sharedIngestEnabled: false }); await db.settings.update({ recordingsPath: slowRecordings, maxProviderStreams: 4 });
+    await db.settings.update({ recordingsPath: slowRecordings, sharedIngestEnabled: false, maxConcurrentRecordings: 3, maxProviderStreams: 3 });
     const { s, scheduled, recordings } = await recordingSetup(title);
     const realQueue = segments.processQueue;
     replaceExport(segments, 'processQueue', async () => {});

@@ -55,7 +55,7 @@ before(async () => {
         candidates: [{ providerId: A.id, providerName: 'Strong8K', role: 'primary', via: 'primary', url: streamUrl(), channelKey: 'nfl', channelName: 'NFL Network' }],
         primaryKey: 'nfl', channelName: 'NFL Network', backupsConfigured: backups, channelProviders: 1
     }));
-    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxProviderStreams: 6 });
+    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5, maxProviderStreams: 2 });
     engine.init({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' });
     engine.shutdown();
     stubNativeTools(engine);
@@ -87,7 +87,7 @@ function schedule() {
 const epochsOf = (rec) => segments.epochs(rec.work_dir).map(e => ({ n: e.n, count: segments.epochSegmentCount(e.dir) }));
 
 async function placeholderThenLive({ shared, withBackups }) {
-    db.settings._fixedForTests({ sharedIngestEnabled: shared });
+    await db.settings.update({ sharedIngestEnabled: shared });
     backups = withBackups;
     await setMode('file');
     const logged = [];
@@ -199,7 +199,7 @@ test('Codex #333 high: programme then the placeholder file in one ffmpeg run kee
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     const setItemUrl = (u) => sqlite.getDb().prepare('UPDATE playlist_items SET stream_url = ? WHERE id = ?').run(u, `${A.id}:pos_1`);
     setItemUrl(`http://127.0.0.1:${server.address().port}/live.ts`);
-    db.settings._fixedForTests({ sharedIngestEnabled: false });
+    await db.settings.update({ sharedIngestEnabled: false });
     backups = true;
     try {
         const s = schedule();

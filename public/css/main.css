@@ -76,10 +76,6 @@
   --media-white: #FFFFFF;
   --media-text: #F5F1F4;
   --media-text-secondary: #A79FAE;
-  --media-text-soft: #D7CFDC;
-  --media-warn: #F59E0B;
-  --media-sheet: #251C2E;
-  --media-sheet-tint: #4A2A48;
   --media-accent: #EF7AAE;
   /* live on the player (Go to live at the edge): the same in both appearances, over the dark player scrim; the text
      is >= 4.5:1 on the scrim (#FF8A80 on rgba(0,0,0,0.8) over a white frame is about 5.5:1) */

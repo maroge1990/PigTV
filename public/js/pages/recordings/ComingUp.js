@@ -1,135 +1,125 @@
 /**
- * The bookings by day, a booking's pop-up, and the clash choice.
+ * The bookings, the clash choice, and the ones that failed or were missed.
  * One part of RecordingsPage (pages/RecordingsPage.js), added to its prototype; index.html loads it after that file.
  */
 'use strict';
 
 Object.assign(RecordingsPage.prototype, {
-    /** Games asked for that no channel lists yet: a rule each, shown among the bookings at the game's time. */
-    waitingGames() {
-        return this.failed.rules ? [] : this.visible(this.data.rules, 'rule').filter(r => r.kind === 'game' && r.waiting === true);
-    },
-
     drawComingUp() {
-        const el = this.lists.scheduled;
+        const el = this.scheduledList;
         if (!el) return;
+        this.drawnWinners = new Map(); // what this draw shows; replaced below when it shows a "Record this one instead"
+        const section = this.scheduledSection;
+        const count = this.scheduledCount;
+        const show = (on) => { if (section) section.hidden = !on; };
+        if (count) count.innerHTML = '';
         if (this.failed.scheduled) {
-            this.count('scheduled', null);
+            show(true);
             UI.setState(el, 'error', { title: 'What is coming up could not be loaded.', detail: 'Scheduled recordings still record.' },
                 { run: () => this.loadScheduled() });
             return;
         }
-        if (this.data.upcoming === null) { this.count('scheduled', null); el.innerHTML = this.skeleton('rows'); return; }
-        const bookings = this.visible(this.data.upcoming, 'schedule');
-        const rows = [...bookings.map(b => ({ at: Number(b.program_start) || 0, html: this.bookingHtml(b) })),
-            ...this.waitingGames().map(r => ({ at: Number(r.gameStart) || 0, html: this.waitingHtml(r) }))].sort((a, b) => a.at - b.at);
-        this.count('scheduled', rows.length);
-        if (!rows.length) { UI.setState(el, 'empty', 'Nothing scheduled', null, { className: 'rec-empty' }); return; }
-        const days = new Map(); // one that started before today is on now: under Today
-        for (const row of rows) {
-            const day = UI.dayHeading(Math.max(row.at, Date.now()));
-            if (!days.has(day)) days.set(day, []);
-            days.get(day).push(row.html);
-        }
-        el.innerHTML = '<div class="rec-columns is-bookings" aria-hidden="true"><span>Start</span><span></span><span>Programme</span><span>Channel</span><span>Scheduled by</span></div>'
-            + [...days].map(([day, html]) => `<h3 class="rec-day">${UI.escape(day)}</h3><ul class="rec-rows">${html.join('')}</ul>`).join('');
-    },
+        if (this.data.upcoming === null) { show(true); el.innerHTML = this.skeleton('chips'); return; }
+        const items = this.visible(this.data.upcoming, 'schedule');
+        if (!items.length) { show(false); el.innerHTML = ''; return; }
+        show(true);
+        if (count) count.innerHTML = `<span class="pig-amount">${items.length}</span> scheduled`;
 
-    isBeaten(item) { return Array.isArray(item.beatenBy) && item.beatenBy.length > 0; },
-    ruleOf(item) { return item.rule_id ? (this.data.rules || []).find(r => String(r.id) === String(item.rule_id)) || null : null; },
-
-    /** What booked it: [the kind, which one]. */
-    bookedBy(item) {
-        if (!item.rule_id) return ['One-off'];
-        const rule = this.ruleOf(item);
-        if (!rule) return ['From a rule'];
-        if (rule.kind === 'series') return ['Series', rule.newOnly ? 'New episodes' : 'Every episode'];
-        return rule.kind === 'game' ? ['One-off'] : [rule.kind === 'team' ? 'Team' : 'Sport', rule.match];
-    },
-
-    /** Two badges, or the picture. */
-    rowArt(look) {
-        if (look.teams) return look.teams.map(t => SportView.badge(t.name, t.logo, 32, look.league)).join('');
-        return look.image ? `<img src="${UI.escape(look.image)}" alt="" loading="lazy" data-hide-broken>` : '';
-    },
-
-    /**
-     * #12: a clash is shown on each booking involved, never silent (D-28). D-42: the one scheduled first records
-     * (`beatenBy` names who wins); the other waits until someone chooses it instead or cancels the winner.
-     */
-    clashText(item) {
-        const clashes = Array.isArray(item.conflictsWith) && item.conflictsWith.length;
-        const titles = (ids) => ids.map(id => { const x = (this.data.upcoming || []).find(b => b.id === id); return x ? `${x.title} (${x.channel_name || 'unknown channel'})` : 'another recording'; }).join(', ');
-        if (item.status === 'waiting' && item.error) return `Waiting: ${item.error}`;
-        if (item.status === 'waiting') return 'Waiting for a provider someone is watching';
-        if (!clashes) return '';
-        return this.isBeaten(item) ? `Will not record: clashes with ${titles(item.beatenBy)}` : `Clashes with ${titles(item.conflictsWith)}: this one records`;
-    },
-
-    bookingHtml(item) {
-        const e = UI.escape, look = this.look(item), [by, which] = this.bookedBy(item), recording = item.status === 'recording';
-        const clash = this.clashText(item);
-        const start = recording ? '<span class="rec-now"><span class="rec-dot" aria-hidden="true"></span>Recording</span>'
-            : item.status === 'cancelling' ? this.statusLabel('cancelling') : e(UI.clock(item.program_start)); // #347: its cancel is under way
-        return `<li><button type="button" class="rec-row is-booking" data-action="booking" data-id="${e(item.id)}" aria-haspopup="dialog">
-            <span class="rec-start pig-amount">${start}</span><span class="rec-art">${this.rowArt(look)}</span>
-            <span class="rec-what"><span class="rec-title">${this.starredTitle(item, look)}</span>${item.league ? `<span class="rec-sub">${e(this.leagueName(item.league))}</span>` : ''}</span>
-            <span class="rec-where">${e(item.channel_name || '')}</span>
-            <span class="rec-by"><span>${e(by)}</span>${which ? `<span class="rec-sub">${e(which)}</span>` : ''}</span>
-            ${clash ? `<span class="rec-clash${this.isBeaten(item) || item.status === 'waiting' ? ' is-warn' : ''}" data-clash>${e(clash)}</span>` : ''}
-        </button></li>`;
-    },
-
-    /** The title, with a ★ after a followed side's name when the title is the two names. */
-    starredTitle(item, look) {
-        const e = UI.escape, star = '<span class="star" aria-hidden="true"> ★</span>';
-        if (!look.teams || !look.followed.length) return e(item.title);
-        return look.teams.map((t, i) => `${e(t.name)}${look.followed.includes(i) ? star : ''}`).join(' v ');
-    },
-
-    waitingHtml(rule) {
         const e = UI.escape;
-        return `<li><button type="button" class="rec-row is-booking" data-action="waiting-game" data-id="${e(rule.id)}" aria-haspopup="dialog">
-            <span class="rec-start pig-amount">${e(UI.clock(rule.gameStart))}</span><span class="rec-art"></span>
-            <span class="rec-what"><span class="rec-title">${e(rule.match)}</span>${rule.sport ? `<span class="rec-sub">${e(rule.sport)}</span>` : ''}</span>
-            <span class="rec-where">Waiting for a channel</span><span class="rec-by"><span>One-off</span></span>
-        </button></li>`;
+        // #12: a clash is shown on each schedule involved, never silent (D-28). D-42: the one scheduled first records
+        // (`beatenBy` names who wins); the other waits until someone chooses it instead or cancels the winner.
+        const titles = new Map((this.data.upcoming || []).map(i => [i.id, `${i.title} (${i.channel_name || 'unknown channel'})`]));
+        const names = (ids) => e(ids.map(id => titles.get(id) || `schedule #${id}`).join(', '));
+        const beaten = (item) => Array.isArray(item.beatenBy) && item.beatenBy.length > 0;
+        const clash = (item) => {
+            if (!Array.isArray(item.conflictsWith) || !item.conflictsWith.length) return '';
+            if (beaten(item)) {
+                return `<div class="rec-clash" data-clash>Clashes with ${names(item.beatenBy)}, which records instead: this one waits and is not recorded unless you choose it.</div>`;
+            }
+            return `<div class="rec-clash" data-clash>Clashes with ${names(item.conflictsWith)}: this one records${item.status === 'recording' ? '' : ' (scheduled first)'}; the other waits.</div>`;
+        };
+        const tag = (item) => {
+            const t = (text, tone) => `<span class="rec-tag is-${tone}">${e(text)}</span>`;
+            if (item.status === 'recording') return t('Recording', 'recording');
+            if (item.status === 'cancelling') return t(this.statusLabel('cancelling'), 'muted'); // #347: its cancel is under way
+            if (item.status === 'waiting') return t(item.error ? 'Waiting' : this.statusLabel('waiting'), 'warn');
+            if (beaten(item)) return t('Clash: will not record', 'warn');
+            return t(this.statusLabel(item.status), 'accent');
+        };
+        const when = (item) => item.status === 'recording'
+            ? `Now, until ${UI.clock(item.program_end)}`
+            : UI.dateTime(item.program_start);
+        const sep = '\u00a0<span class="rec-sep" aria-hidden="true">·</span> '; // a line may break after the dot
+
+        el.innerHTML = `<div class="rec-strip">${items.map(item => `
+            <div class="rec-chip" data-id="${e(item.id)}">
+                <div class="rec-when"><span class="pig-amount">${e(when(item))}</span>${item.channel_name ? `${sep}<span class="rec-nw">${e(item.channel_name)}</span>` : ''}</div>
+                <div class="rec-title" title="${e(item.title)}">${e(item.title)}</div>
+                ${item.status === 'waiting' && item.error ? `<p class="rec-note"><b>Waiting:</b> ${e(item.error)}</p>` : ''}
+                ${clash(item)}
+                <div class="rec-chip-foot">${tag(item)}<div class="rec-actions">${item.status === 'cancelling' ? '' : `${beaten(item) && item.status !== 'recording'
+                    ? `<button type="button" class="btn btn-secondary" data-action="choose" data-id="${e(item.id)}">Record this one instead</button>` : ''}<button type="button" class="btn btn-secondary" data-action="cancel" data-id="${e(item.id)}">${item.status === 'recording' ? 'Stop' : 'Cancel'}</button>`}</div></div>
+            </div>`).join('')}</div>`;
+
+        el.querySelectorAll('[data-action="cancel"]').forEach(btn => {
+            btn.addEventListener('click', () => this.cancelScheduled(btn.dataset.id));
+        });
+        // #417 (Codex R2): each button keeps a copy of the winners it was drawn with. A refresh replaces
+        // `this.data.upcoming` before it redraws, so reading it at click time could send winners never shown.
+        const shown = new Map(items.filter(beaten).map(item => [String(item.id), this.winnerIds(item)]));
+        this.drawnWinners = shown;
+        el.querySelectorAll('[data-action="choose"]').forEach(btn => {
+            const winners = (shown.get(String(btn.dataset.id)) || []).slice();
+            btn.addEventListener('click', () => this.chooseScheduled(btn.dataset.id, winners));
+        });
     },
 
-    // ---- a booking's press -----------------------------------------------------
+    // 0156: schedules that ended up missed or failed in the last 7 days. Only shown
+    // at all when there is something to show - most of the time there is nothing.
+    drawProblems() {
+        const section = this.recentProblemsSection, list = this.recentProblemsList;
+        if (!section || !list) return;
+        const items = this.failed.scheduled ? [] : this.visible(this.data.recent, 'schedule');
+        if (!items.length) {
+            section.hidden = true;
+            list.innerHTML = '';
+            return;
+        }
+        section.hidden = false;
+        const e = UI.escape;
+        const sep = '\u00a0<span class="rec-sep" aria-hidden="true">·</span> '; // a line may break after the dot
+        list.innerHTML = `<ul class="rec-list">${items.map(item => `
+            <li class="rec-row" data-id="${e(item.id)}">
+                <div class="rec-info">
+                    <div class="rec-title">${e(item.title)}</div>
+                    <div class="rec-meta">${item.channel_name ? `<span class="rec-nw">${e(item.channel_name)}</span>${sep}` : ''}<span class="pig-amount">${e(UI.dateRange(item.program_start, item.program_end))}</span></div>
+                    <div class="rec-tags"><span class="rec-tag is-bad">${e(this.statusLabel(item.status))}</span></div>
+                    ${item.error ? `<p class="rec-err">${e(item.error)}</p>` : ''}
+                </div>
+                <div class="rec-actions">
+                    <button type="button" class="btn btn-secondary" data-action="delete-scheduled" data-id="${e(item.id)}">Delete</button>
+                </div>
+            </li>`).join('')}</ul>`;
 
-    openBooking(id) {
-        const item = (this.data.upcoming || []).find(x => String(x.id) === String(id));
-        if (!item || item.status === 'cancelling') return;
-        const winners = this.winnerIds(item), when = item.status === 'recording' ? 'Recording now' : UI.dateTime(item.program_start);
-        const rule = this.ruleOf(item), byRule = item.rule_id && !(rule && rule.kind === 'game');
-        const word = item.status === 'recording' ? 'Stop recording' : !byRule ? 'Cancel recording'
-            : !rule ? 'Skip this recording' : rule.kind === 'series' ? 'Skip this episode' : 'Skip this game';
-        this.popUp({ ...this.popUpHead(item, [[item.channel_name, when].filter(Boolean).join(' · '), this.clashText(item)]), rows: [
-            { label: word, danger: item.status === 'recording', run: () => this.cancelScheduled(id, { skip: !!byRule }) },
-            this.isBeaten(item) && item.status !== 'recording' && { label: 'Record this one instead', run: () => this.chooseScheduled(id, winners) }
-        ] });
-    },
-
-    openWaitingGame(id) {
-        const rule = (this.data.rules || []).find(r => String(r.id) === String(id));
-        if (!rule) return;
-        this.popUp({ title: rule.match, meta: `Waiting for a channel · ${UI.dateTime(rule.gameStart)}`, background: GameCard.background({ sport: rule.sport }),
-            rows: [{ label: 'Cancel recording', run: () => this.deleteRule(id, 'Recording cancelled') }] });
+        list.querySelectorAll('[data-action="delete-scheduled"]').forEach(btn => {
+            btn.addEventListener('click', () => this.deleteProblem(btn.dataset.id));
+        });
     },
 
     // #12 (D-42): this schedule wins its clashes; the one it beats waits instead. #417 (C-M "Checked choice"): only over
-    // the winners the pop-up shows; if they have changed (409 `clashChanged`) nothing is chosen and the page shows the
-    // clash as it is now, to be chosen again. Codex R2: `shownWinners` is the copy the pop-up was opened with, never the
-    // live list, which a refresh may have replaced since.
+    // the winners the page shows; if they have changed (409 `clashChanged`) nothing is chosen and the page shows the
+    // clash as it is now, to be chosen again. Codex R2: `shownWinners` is the copy bound to the button when it was drawn;
+    // without one, the winners last drawn for it, never the live list a refresh may have replaced before redrawing.
     winnerIds(item) {
         return item && Array.isArray(item.beatenBy) ? item.beatenBy.filter(Number.isInteger) : [];
     },
 
     async chooseScheduled(id, shownWinners) {
         const item = (this.data.upcoming || []).find(x => String(x.id) === String(id));
+        const drawn = this.drawnWinners && this.drawnWinners.get(String(id));
+        const beatenBy = (Array.isArray(shownWinners) ? shownWinners : drawn || []).slice();
         try {
-            await API.recordings.chooseScheduled(Number(id), shownWinners);
+            await API.recordings.chooseScheduled(Number(id), beatenBy);
             await this.refresh();
         } catch (err) {
             if (err && (err.code === 'clashChanged' || err.status === 410)) {

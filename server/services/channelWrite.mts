@@ -10,6 +10,7 @@ import * as xtreamApi from './xtreamApi.mts';
 import * as m3uParser from './m3uParser.mts';
 import * as backupChannels from './backupChannels.mts';
 import * as feedCheck from './feedCheck.mts';
+import * as importFilters from './importFilters.mts';
 import * as rawChannels from './rawChannels.mts';
 import { backupLinesKey } from './syncChecks.mts';
 import { createRequire } from 'node:module';
@@ -238,13 +239,27 @@ export async function saveStreams(sourceId: number, type: string, items: any[], 
 }
 
 /**
+ * S2 (0240): the purge is where an excluded group's rows are deleted. A group that became
+ * protected while this sync ran (a favourite or a schedule added since it filtered) keeps the
+ * rows it has: they are added to the ids kept. Returns the set to keep.
+ */
+export function keepBlocked(sourceId: number, excluded: Set<string> | null | undefined, syncedIds: any) {
+    const { blocked } = importFilters.applicable(sourceId, excluded);
+    if (blocked.length === 0) return syncedIds;
+    const keep = new Set(syncedIds);
+    const rows = getDb().prepare<unknown[], { id: number }>(`SELECT id FROM playlist_items WHERE source_id = ? AND type = 'live' AND category_id = ?`);
+    for (const b of blocked) for (const r of rows.all(sourceId, b.id)) keep.add(r.id);
+    return keep;
+}
+
+/**
  * Purge stale items that are no longer in the source
  * @param {number} sourceId - Source ID
  * @param {string} type - Type of items (live, movie, series)
  * @param {Set} syncedIds - Set of IDs that should be kept
  */
-export async function purgeStaleItems(sourceId: number, type: string, syncedIds: any) {
-    if (!syncedIds || syncedIds.size === 0) return;
+export async function purgeStaleItems(sourceId: number, type: string, syncedIds: any, { allowEmpty = false } = {}) {
+    if (!syncedIds || (syncedIds.size === 0 && !allowEmpty)) return;
 
     const db: Db = getDb();
     db.exec('CREATE TEMP TABLE IF NOT EXISTS synced_ids (id TEXT PRIMARY KEY)');

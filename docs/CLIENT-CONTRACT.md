@@ -73,7 +73,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `scheduleHistory` | 0156 | `recordings/scheduled?include=recent` adds missed/failed of the last 7 days | Asks `include=recent` |
 | `providerReminders` | 0168 | `GET /api/providers/reminders` (C-K) | Daily reminder popup |
 | `providers` | 0174 | Resolve carries `provider` (C-J) | Shown in Stream info |
-| `warming` | R12 (0198) | `POST /api/playback/warm`; `warmingEnabled` beside `features` says whether it is on: always false since D-91 | Warms the likely next channel when both are true |
+| `warming` | R12 (0198) | `POST /api/playback/warm`; `warmingEnabled` beside `features` says whether the admin switched it on | Warms the likely next channel when both are true |
 | `recordingPositions` | 0207 | `GET/PUT /api/recordings/:id/position`; recording rows carry `position_sec`, `watched` | Per-login resume |
 | `recordingWatchedFlag` | 1046 | `PUT /api/recordings/:id/position` with `{ watched: bool }` alone (no `position_sec`) sets only this login's flag, keeping its stored position (0 when none), and answers the row, whichever boolean (shipped Apple 1.6.1 sends `{ watched: false }` alone and relies on it) | Watched / Unwatched (1.5.0); from Apple 1.6.2 Unwatched sends `{ position_sec: 0, watched: false }`, so Resume starts again from the beginning |
 | `recordingMoveStableId` | 1083 | `POST /api/recordings/scheduled/:id/move` takes an optional `stableId` (resolved to the channel's current position inside the move; 409 when it is no longer listed), refuses an airing already over (409), and a move onto where the schedule already is writes nothing (200, the row) | Apple 1.6.2: Record on another channel or quality moves the schedule only when listed; without it the Record pop-up says "Already set to record on X" as before |
@@ -174,7 +174,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   ≥4 s under the level it drops 2 s. Levels persist across redeploys; no-PCR feeds keep the default silence rule.
   Since 0298, concurrent ingests of one provider/channel share their learned level and count overlapping reading
   time once. The Apple hold stays 30 s; no ffmpeg flags change.
-- **0307 setting** `ingestReconnectRenewal` (always on since D-91, with no switch; on by default since 0924, D-81) opts a relay viewer into
+- **0307 setting** `ingestReconnectRenewal` (web Settings → Playback; on by default since 0924, D-81, off before) opts a relay viewer into
   renewing its ffmpeg timeline after a successful shared-ingest reconnect. It requires both relay and shared ingest to be
   enabled. The same provider and playback URL are retained; the new timeline follows `EXT-X-DISCONTINUITY` (and a fresh
   `EXT-X-MAP` for fMP4). The relay settles for 6 live seconds, forces a renewal attempt after 8 s and caps the full wait
@@ -434,6 +434,9 @@ default). Recordings made before, or with the old switch off, are unchanged.
 - Since 0310, watch audio is encoded to AAC-LC unless it is known AC-3/E-AC-3. This includes unknown probe results
   and AAC with a non-LC ADTS label; video and archives remain copied. Finished MP4s already encode known AAC; unknown
   audio now also uses that safe fallback. Shapes are unchanged.
+- #554 (additive): a `completed` row's `error` can also hold a sentence on parts in different formats, after any `Gaps:` text: "The
+  recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (or "…, so some of it may play without picture or sound, or playing may end where the format changes.").
+  It is a note, not a failure: the recording plays through `/:id/playback` as any other. `segment_original` is the kept file.
 - Once the recording is finished its playlists answer 404: the client then plays the finished recording (`/:id/playback`),
   at the same position.
 - Since 0456 (#17) the watch copy runs from the start of every segmented recording, not from the first `/watch`, so the
@@ -503,16 +506,16 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   recorded, stays.
 - `recordings/scheduled` rows carry `rule_id` (null for a one-off). Two rules never record the same programme twice.
 - **Clashes (0324, additive, no flag; #12, D-28).** An upcoming `recordings/scheduled` row may carry `conflictsWith: [id]`,
-  up to ten other schedules it clashes with (more connections at once than the recording limit, or than the providers that have those channels can give;
+  up to ten other schedules it clashes with (more connections at once than the recording limit or its provider allows;
   with shared ingest on, schedules of one channel share a connection and never clash). Absent when there is none. `POST
-  /recordings/schedule` answers with the same field. A `waiting` row's `error` says why it waits (a viewer, "Waiting: another recording is using
-  the provider's connection", or "Another recording is using the recording slot."; since 4.2.0 also "Appdata has less than N GB free.", "Appdata is full." or "Appdata cannot be
+  /recordings/schedule` answers with the same field. A `waiting` row's `error` says why it waits (a viewer, or "Another
+  recording is using the recording slot."; since 4.2.0 also "Appdata has less than N GB free.", "Appdata is full." or "Appdata cannot be
   written to.": it starts once that is put right, else it is `failed` with "Not recorded. " before that; it used to be
   `failed` at once).
 - **Who wins a clash (0410, additive; #12, D-42).** The recording scheduled first wins and keeps the connection: a
   recording already running first (a choice never stops one), then a schedule someone chose, then the earliest made.
-  A row that loses carries `beatenBy: [id]` (those that win, at most ten; for the recording limit, and since D-92 for providers too when no linked
-  backup has room) and, once due, waits whole (never a part, even after the winner
+  A row that loses carries `beatenBy: [id]` (those that win, at most ten; only for the recording limit, never a
+  provider's, since a backup may have room: 0411) and, once due, waits whole (never a part, even after the winner
   ends) with `error` "Clashes with “<title>”, which was scheduled first." (or "which is recording." / "which recorded
   instead." / "which was chosen instead."); if its window passes it is `missed` with "Not recorded. " before that. `POST
   /api/recordings/scheduled/:id/choose` ("Record this one instead") made a schedule that has not started win its
@@ -651,6 +654,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   for it before it answers (0264), so it can take a few seconds longer - at most 30 s: a writer stuck on a share that
   stopped answering is left, and what it made is removed when it ends or at the next start (0270). A native-playback request waiting for it then
   fails (`playback?async=1`: 500 `{status: "failed", reason: "file-missing"}`); the recording is 404 from then on.
+- A recording's id can go in its first seconds (#549): one found on a stream with wrong sound within 20 s of its start begins again on another
+  provider's copy, as a new recording of the same schedule. The old id is then unknown (404, a `DELETE` too, and an error for someone watching it in those seconds) while the schedule goes on recording
+  under a new `recording_id`: read it from the schedule or the list again. To stop it, cancel the schedule.
 - The Apple client (124) treats a `DELETE` of `recordings/:id`, `recordings/scheduled/:id` or `recordings/rules/:id`
   that answers 404, or 500 with `error` exactly "Recording not found" / "Scheduled recording not found", as already
   done (it replays removals committed before the app was stopped). Keep those texts. Since 0453 (#220) a `DELETE` of

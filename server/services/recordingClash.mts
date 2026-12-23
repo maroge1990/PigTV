@@ -1,15 +1,11 @@
 /**
  * #12, D-28, D-42: which scheduled recordings clash and which of them keeps the connection. Split out of
  * recordingEngine.mts (audit, Dec 2026): pure over the rows it is given, reading only each provider's pool and limit
- * (streamCoordinator), which providers have a channel (its links) and whether recordings share an ingest. recordingEngine.mts uses it for its list, its holds and its starts.
+ * (streamCoordinator) and whether recordings share an ingest. recordingEngine.mts uses it for its list, its holds and its starts.
  */
 import * as coordinator from './streamCoordinator.mts';
 import type { Pool } from './streamCoordinator.mts';
 import * as ingest from './ingest.mts';
-import * as channelLinks from './channelLinks.mts';
-import * as providerRouting from './providerRouting.mts';
-import * as accounts from './providerAccounts.mts';
-import { sources } from '../db.mts';
 import { recordingWindow } from './recordingWindow.mts';
 import type { Settings } from '../db.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
@@ -22,27 +18,10 @@ function channelKeyOf(schedule: ScheduledRow): string {
     return `${schedule.source_id}:${schedule.channel_stable_id || schedule.channel_item_id}`;
 }
 
-/** #12, D-92: recordings that can run at once (the cap): every provider's connections, one kept for watching. */
+/** #12: recordings that can run at once (the cap). */
 function recordingSlots(settings: ClashSettings): number {
-    try { return coordinator.recordingSlots(settings); } catch (e) { return 1; }
-}
-
-/**
- * D-92: the pools a schedule's channel can be recorded from: its own provider's, and that of each enabled backup it is
- * linked to (the ones providerRouting.plan would try, whether or not one is held back just now). An expired provider
- * only when there is no other.
- */
-function poolsOf(r: ScheduledRow): Set<Pool> {
-    const own = coordinator.poolOf(r.source_id);
-    const pools = new Set<Pool>();
-    try {
-        const all = sources.listParsed();
-        const usable = (id: number): boolean => { const s = all.find(x => Number(x.id) === id); return !!s && !accounts.isExpired(s, accounts.getAccount(id)); };
-        if (usable(Number(r.source_id))) pools.add(own);
-        const key = r.channel_stable_id || providerRouting.channelIdentity(r.source_id, r.channel_item_id)?.key;
-        for (const link of key ? channelLinks.usableLinks(r.source_id, key) : []) if (usable(link.backupSourceId)) pools.add(coordinator.poolOf(link.backupSourceId));
-    } catch (e) { /* its own provider alone */ }
-    return pools.size ? pools : new Set([own]);
+    const slots = Math.floor(Number(settings.maxConcurrentRecordings)); // a saved value can be text
+    return Number.isFinite(slots) && slots >= 1 ? slots : 1; // the default (db.mts) for anything that is not a number of recordings
 }
 
 const CLASH_LIST_MAX = 10; // ids per schedule in conflictsWith
@@ -65,64 +44,43 @@ function outranks(a: ScheduledRow, b: ScheduledRow): -1 | 0 | 1 {
  * overloaded moment the connections are given out in rank order (outranks, by each connection's best schedule), and
  * every schedule on a connection that does not fit is beaten by those given one. Each schedule needs a connection (its channel's, shared by that channel's schedules when
  * recordings share an ingest; its own when they do not, #135); at a moment when more connections are wanted than the
- * cap, or than the providers that have those channels can give (D-92: each connection is put on a pool its channel is
- * on, own or linked backup), every schedule then wanted lists those on other connections. One sweep over the
+ * cap, or than a provider pool's limit for the schedules on it (#136: a backup is not counted, so this may warn when
+ * a backup could have helped), every schedule then wanted lists those on other connections. One sweep over the
  * windows' boundaries (#134), padding included. The advisory list counts a sport event's overrun (`stopsAt`); `hard`
  * stops at the guide end plus padding (`floor`), so a schedule due during another's overrun waits for a free slot and
  * starts late, as before 0567 (D-42's "a loser never records the part after the winner" is for clashes seen when scheduling).
- * A hold must be certain (0411), so `hard` takes a running recording as one that could be on any of its pools: it may
- * have moved to another provider for a while, and the start itself waits for that (requestForRecording). The advisory
- * list takes it where it is. `on`: schedules taken as on that pool (chooseProvider, trying one).
  */
-function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = false, on = null }: { hard?: boolean; on?: Map<number, Pool> | null } = {}): { conflicts: Map<number, number[]>; beatenBy: Map<number, number[]> } {
+function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = false }: { hard?: boolean } = {}): { conflicts: Map<number, number[]>; beatenBy: Map<number, number[]> } {
     const sharing = ingest.enabled(settings);
+    // 0411 (0410 Codex round 1, high): a hold must be certain, so only the recording limit decides who waits (`hard`),
+    // as it alone decides starts between recordings: a backup may carry what the primary has no room for, and the
+    // coordinator does not count recordings against a provider's limit. The advisory list stays cautious (#136).
+    const poolsBind = !hard;
     const keyOf = new Map(rows.map(r => [r.id, sharing ? channelKeyOf(r) : `own:${r.id}`]));
-    const cap = recordingSlots(settings);
-    // Worked out only when asked: most rows never meet another.
-    const rowsOf: Map<string, ScheduledRow[]> = new Map();
-    for (const r of rows) { const k = keyOf.get(r.id)!; if (!rowsOf.has(k)) rowsOf.set(k, []); rowsOf.get(k)!.push(r); }
-    const placed = new Map(hard ? [] : coordinator.recordingPools());
-    for (const [id, pool] of on || []) placed.set(id, pool);
-    const poolsByKey: Map<string, Pool[]> = new Map();
-    const poolsOfKey = (key: string): Pool[] => {
-        let pools = poolsByKey.get(key);
-        if (!pools) {
-            const mine = rowsOf.get(key)!;
-            const at = mine.find(r => placed.has(r.id)); // one connection for the channel: where it is already open
-            pools = at ? [placed.get(at.id)!] : [...poolsOf(mine[0]!)];
-            poolsByKey.set(key, pools);
-        }
-        return pools;
-    };
-    const limitOf: Map<Pool, number> = new Map();
-    const limit = (pool: Pool): number => {
+    const poolOfKey: Map<string, unknown> = new Map();
+    const limitOf: Map<unknown, number> = new Map();
+    for (const r of rows) {
+        let pool: Pool = 'primary';
+        try { pool = coordinator.poolOf(r.source_id); } catch (e) { /* one pool */ }
+        poolOfKey.set(keyOf.get(r.id)!, pool);
         if (!limitOf.has(pool)) {
-            let n = 1;
-            try { n = Math.max(1, coordinator.providerLimit(pool === 'primary' ? null : pool, settings)); } catch (e) { /* one */ }
-            limitOf.set(pool, n);
+            let limit = Infinity;
+            try { if (poolsBind) limit = coordinator.providerLimit(r.source_id, settings); } catch (e) { /* unknown: the cap alone */ }
+            limitOf.set(pool, Math.max(1, limit));
         }
-        return limitOf.get(pool)!;
+    }
+    const cap = recordingSlots(settings);
+    const overloaded = (counts: Map<string, unknown>): boolean => {
+        if (counts.size > cap) return true;
+        const perPool: Map<unknown, number> = new Map();
+        for (const key of counts.keys()) {
+            const pool = poolOfKey.get(key);
+            const n = (perPool.get(pool) || 0) + 1;
+            if (n > limitOf.get(pool)!) return true;
+            perPool.set(pool, n);
+        }
+        return false;
     };
-    /** Can each of these connections be put on a pool its channel is on, none over its limit? (A matching: one already put may move over.) */
-    const fits = (keys: string[]): boolean => {
-        const held: Map<Pool, string[]> = new Map();
-        const put = (key: string, tried: Set<Pool>): boolean => {
-            for (const pool of poolsOfKey(key)) {
-                if (tried.has(pool)) continue;
-                tried.add(pool);
-                const on = held.get(pool) || [];
-                if (on.length < limit(pool)) { held.set(pool, [...on, key]); return true; }
-                for (const other of on) {
-                    if (!put(other, tried)) continue;
-                    held.set(pool, [...held.get(pool)!.filter(k => k !== other), key]);
-                    return true;
-                }
-            }
-            return false;
-        };
-        return keys.every(key => put(key, new Set()));
-    };
-    const overloaded = (counts: Map<string, unknown>): boolean => counts.size > cap || !fits([...counts.keys()]);
     const events: [at: number, starts: 0 | 1, row: ScheduledRow][] = [];
     for (const r of rows) {
         const w = recordingWindow(r);
@@ -194,18 +152,6 @@ function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = fa
     return { conflicts: sorted(found), beatenBy: sorted(beaten) };
 }
 
-/**
- * D-92: of the pools a due schedule could start on now (`free`, in the order its route has them), the first that leaves
- * room for the others: none of `rows` is beaten that would not be anyway. The first of them when every one costs somebody.
- */
-function poolLeavingRoom(schedule: ScheduledRow, free: Pool[], rows: ScheduledRow[], settings: ClashSettings): Pool | undefined {
-    if (new Set(free).size < 2) return free[0];
-    const running = coordinator.recordingPools();
-    const beatenOn = (on: Map<number, Pool>): Map<number, number[]> => clashOutcome(rows, settings, { hard: true, on }).beatenBy;
-    const anyway = beatenOn(running);
-    return free.find(pool => [...beatenOn(new Map([...running, [schedule.id, pool]])).keys()].every(id => anyway.has(id))) ?? free[0];
-}
-
 export {
-    channelKeyOf, recordingSlots, poolLeavingRoom, outranks, clashOutcome, CLASH_LIST_MAX
+    channelKeyOf, recordingSlots, outranks, clashOutcome, CLASH_LIST_MAX
 };

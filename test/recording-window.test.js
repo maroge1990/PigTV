@@ -25,7 +25,8 @@ before(async () => {
                                          VALUES (?, ?, ?, 'live', ?, 'Sport', 0, ?, ?, ?)`);
     item.run(`${A.id}:pos_1`, A.id, 'pos_1', 'Fox Footy', 1, 'ff', 'http://provider.invalid/ff.ts');
     item.run(`${A.id}:pos_2`, A.id, 'pos_2', 'Fox League', 2, 'fl', 'http://provider.invalid/fl.ts');
-    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxProviderStreams: 1 });
+    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 1,
+        maxProviderStreams: 1, sharedIngestEnabled: true });
 });
 after(() => {
     try { sqlite.getDb().close(); } catch { /* closed */ }
@@ -76,12 +77,12 @@ test('a schedule that starts inside another recording\'s event overrun clashes w
 });
 
 test('a schedule due during a winner\'s overrun is not held for it: it waits for a free slot and starts late', async () => {
-    const roomForBoth = { maxProviderStreams: 3 };
+    const roomForBoth = { maxConcurrentRecordings: 2, maxProviderStreams: 2 };
     // At the cap (1), the winner still recording its overrun: the advisory list shows the clash, the hard hold does not.
     const t0 = Date.now() + 20 * HOUR;
     const winner = sched('pos_1', 'ff', t0, HOUR, { status: 'recording', event_stop: t0 + 3 * HOUR });
     const fresh = sched('pos_2', 'fl', t0 + 2 * HOUR, HOUR);
-    const atCap = await listed({ maxProviderStreams: 1 });
+    const atCap = await listed({ maxConcurrentRecordings: 1, maxProviderStreams: 1 });
     assert.deepEqual(atCap.get(fresh.id).conflictsWith, [winner.id], 'shown as a clash');
     assert.equal(atCap.get(fresh.id).beatenBy, undefined, 'but not held by the overrun');
     // A waiting loser that names the overrunning winner as its hold: not held while the winner records ...
@@ -98,9 +99,9 @@ test('a real overlap inside the guide window (floor) is still held hard', async 
     const t0 = Date.now() + 30 * HOUR;
     const winner = sched('pos_1', 'ff', t0, HOUR, { status: 'recording' });
     const clash = sched('pos_2', 'fl', t0 + 30 * MIN, HOUR);                                   // starts before the winner's guide end
-    assert.deepEqual((await listed({ maxProviderStreams: 1 })).get(clash.id).beatenBy, [winner.id], 'at the cap');
+    assert.deepEqual((await listed({ maxConcurrentRecordings: 1, maxProviderStreams: 1 })).get(clash.id).beatenBy, [winner.id], 'at the cap');
     const stored = sched('pos_2', 'fl', t0 + 30 * MIN, HOUR, { status: 'waiting', clash_winner: winner.id });
-    assert.deepEqual((await listed({ maxProviderStreams: 3 })).get(stored.id).beatenBy, [winner.id], 'the stored hold');
+    assert.deepEqual((await listed({ maxConcurrentRecordings: 2, maxProviderStreams: 2 })).get(stored.id).beatenBy, [winner.id], 'the stored hold');
     for (const r of [winner, clash, stored]) scheduled.setStatus(r.id, 'cancelled');
 });
 

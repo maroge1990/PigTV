@@ -85,7 +85,7 @@
   }
 }
 
-/* Settings -> Status: the graphics hardware found */
+/* Hardware Info Grid (Transcoding Tab) */
 .hw-info-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

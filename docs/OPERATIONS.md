@@ -50,8 +50,10 @@ delete it, which cancels its bookings (switching it off does not: they would sti
 version, and add the rule again once the guide lists the new time. A "Record every
 game" rule of a whole competition goes by the guide alone there, and one marked `noFixtures` records again.
 
-**Stream renewal (D-81):** always on with In-stream recovery (D-91; a value stored by an older server no longer
-counts). To stop it without a rollback, turn In-stream recovery off (Settings → Playback; applies to new plays).
+**Stream renewal (D-81):** on by default since 0924. To turn it off without a rollback: Settings → Playback → Stream
+recovery → untick "Renew timeline after a reconnect" (applies to new plays; plays then recover as at 0903). On an upgrade it goes by the stored value only: a stored off
+stays off until ticked, a stored on stays on, and no stored value is on. Check the switch in Settings after upgrading to
+know which a server has.
 
 **Sync interval (Mark's setting, Settings → "Sync channels and guide every"):** 12 h is enough. A scheduled sync skips a
 playlist or guide that has not changed (#237), so a shorter interval mostly costs downloads; `PIGTV_DEBUG_SYNC=1` brings
@@ -137,7 +139,7 @@ compose example has `restart: unless-stopped`; the image has no restart policy o
 
 ## Diagnose without SSH
 
-**Download newest backup** (#45; Settings → Status → Database backups; admin only: the normal sign-in, a viewer
+**Download newest backup** (#45; Status → **Show details** → Database backups; admin only: the normal sign-in, a viewer
 gets 403, no sign-in 401; `GET /api/status/backup/latest`): the newest file in `data/backups` (normally a `.db.gz`), after
 a warning that it contains the providers' logins. One download at a time (429 meanwhile). The log gets `[Audit] Backup
 downloaded by <account> at <time>: <file name>, <bytes> bytes`. Restore it as in "Restore" below. The server log itself
@@ -185,11 +187,11 @@ says when a failed attempt left a file behind.
 **Not during plays:** a nightly copy falls due a day after the newest backup. It does not start while a play or a
 recording is active; it runs at the first check (every 5 minutes) after they end, and 6 hours after it fell due it runs
 anyway (on a worker thread). The 6 hours count from the newest backup's time, so a restart does not reset them. A copy
-that fails is tried again after 5 minutes, then 10, 20... up to an hour. Settings → Status → Database backups says
+that fails is tried again after 5 minutes, then 10, 20... up to an hour. Status → Show details → Database backups says
 when one is waiting, ran late or failed.
 
 The copies sit on the appdata disk: copy `backups/` off the box now and then (a same-disk copy does not survive the
-disk). Settings → Status → Database backups → **Download newest backup** is one way (see "Diagnose without SSH").
+disk). Status → Show details → Database backups → **Download newest backup** is one way (see "Diagnose without SSH").
 
 **Segmented recordings (0218, R3; always on since 0494, D-48):** recordings in progress live in
 `/app/data/recordings-work/` (on Unraid `/mnt/user/appdata/pigtv/data/recordings-work/`) until their MP4 is on the

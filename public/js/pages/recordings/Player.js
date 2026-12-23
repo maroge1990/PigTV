@@ -8,19 +8,10 @@ Object.assign(RecordingsPage.prototype, {
     /**
      * Open the player. #62: the page asks the server for the address (`/playback?async=1`, or `/watch` for a recording
      * still in progress), shows "Preparing…" while the server gets it ready, then plays it; every failure is written in
-     * the player with Try again, never a silent black box. `watch` plays a recording in progress from its start, or from its
-     * newest point with `live`; `noLive` leaves out its Go to live. `from`: where to start (seconds); without it, one that was
-     * part watched asks Resume or Start again first (0207: this login's own place).
+     * the player with Try again, never a silent black box. `watch` plays a recording in progress from its start; `noLive` leaves out its Go to live.
      */
-    async play(id, { watch = false, noLive = false, live = false, from } = {}) {
+    async play(id, { watch = false, noLive = false } = {}) {
         this.closePlayer();
-        let resumeAt = from || 0;
-        if (!watch && from === undefined) {
-            const row = (this.data.recordings || []).find(r => String(r.id) === String(id));
-            const pos = await API.recordings.getPosition(id).catch(() => row); // the newest answer, else what the page holds
-            if (pos && pos.position_sec > 10 && !pos.watched) resumeAt = await this.askResume(id, pos.position_sec);
-        }
-        if (resumeAt === null) return; // left without choosing
 
         const overlay = document.createElement('div');
         overlay.className = 'recording-player-overlay';
@@ -54,7 +45,18 @@ Object.assign(RecordingsPage.prototype, {
         document.addEventListener('keydown', this._onPlayerKey);
         overlay.querySelector('.recording-player-close').focus?.();
 
-        await this.startPlayback(overlay, id, { watch, resumeAt, noLive, live });
+        // 0207: where this login stopped last time. Asked before anything plays; a failure
+        // to read it just means playing from the start. A recording in progress always plays from its start.
+        let resumeAt = 0;
+        if (!watch) {
+            try {
+                const pos = await API.recordings.getPosition(id);
+                if (pos && pos.position_sec > 10 && !pos.watched) resumeAt = await this.askResume(overlay, pos.position_sec);
+            } catch (err) { /* play from the start */ }
+        }
+        if (resumeAt === null || this._playerOverlay !== overlay) return; // closed while asking
+
+        await this.startPlayback(overlay, id, { watch, resumeAt, noLive });
     },
 
     /** Show a state in the player's status area (hidden when `kind` is null). */
@@ -85,8 +87,8 @@ Object.assign(RecordingsPage.prototype, {
     },
 
     /** Resolve, then play; any failure is shown with Try again, which starts this again. */
-    async startPlayback(overlay, id, { watch, resumeAt, noLive = false, live = false }) {
-        const retry = () => this.startPlayback(overlay, id, { watch, resumeAt, noLive, live });
+    async startPlayback(overlay, id, { watch, resumeAt, noLive = false }) {
+        const retry = () => this.startPlayback(overlay, id, { watch, resumeAt, noLive });
         const fail = (title) => this.playerStatus(overlay, 'error', { title, detail: 'Your place in it is kept.' }, { label: 'Try again', run: retry });
         this.teardownMedia(overlay);
         this.playerStatus(overlay, 'loading', { title: 'Preparing…', detail: watch ? 'Getting this recording ready to watch while it records.' : 'Getting this recording ready to play. A long one can take a minute.' });
@@ -111,7 +113,7 @@ Object.assign(RecordingsPage.prototype, {
 
         if (hlsUrl && window.Hls && window.Hls.isSupported()) {
             // Follows a growing recording: hls.js reloads the EVENT playlist, and playback starts at its beginning.
-            const hls = new window.Hls({ enableWorker: true, startPosition: live ? -1 : 0, maxBufferHole: 1.0, manifestLoadingMaxRetry: 4, fragLoadingMaxRetry: 6 });
+            const hls = new window.Hls({ enableWorker: true, startPosition: 0, maxBufferHole: 1.0, manifestLoadingMaxRetry: 4, fragLoadingMaxRetry: 6 });
             overlay._hls = hls;
             overlay._hlsUsed = true;
             let recovered = false;
@@ -143,10 +145,6 @@ Object.assign(RecordingsPage.prototype, {
 
         this.playerStatus(overlay, null);
         if (resumeAt > 0) video.addEventListener('loadedmetadata', () => { video.currentTime = resumeAt; }, { once: true });
-        else if (live && !overlay._hls && target.live) video.addEventListener('loadedmetadata', () => {
-            const s = video.seekable; // Safari's own HLS starts at the beginning
-            if (s && s.length) video.currentTime = Math.max(0, s.end(s.length - 1) - RecordingsPage.LIVE_MARGIN_SEC);
-        }, { once: true });
         video.addEventListener('error', onFatal, { once: true });
         video.autoplay = true;
         if (video.play) { const started = video.play(); if (started && started.catch) started.catch(() => {}); }
@@ -292,17 +290,27 @@ Object.assign(RecordingsPage.prototype, {
         }
     },
 
-    /** Resume or start again: the seconds to start at (0: the start), or null when left without choosing. */
-    askResume(id, positionSec) {
-        const item = (this.data.recordings || []).find(r => String(r.id) === String(id));
-        const head = item ? this.popUpHead(item, [`${this.look(item).from} · ${this.minutesText(positionSec)} of ${this.lengthOf(item)}`, this.missingText(item)]) : { title: 'Continue watching' };
+    /**
+     * Resume or start over. Resolves with the seconds to start at (0 = start over), or null
+     * if the player was closed without choosing.
+     */
+    askResume(overlay, positionSec) {
         return new Promise((resolve) => {
-            let chosen = false;
-            const choose = (value) => () => { chosen = true; resolve(value); };
-            this.popUp({ ...head, rows: [
-                { label: 'Resume', value: this.formatClock(positionSec), run: choose(positionSec) },
-                { label: 'Start again', run: choose(0) }
-            ], onClose: () => setTimeout(() => { if (!chosen) resolve(null); }, 0) });
+            const box = overlay.querySelector('.recording-player-box');
+            const panel = document.createElement('div');
+            panel.className = 'resume-choice';
+            panel.innerHTML = `
+                <p>Continue where you left off?</p>
+                <div class="resume-choice-actions">
+                    <button class="btn btn-primary" data-choice="resume">Resume from ${this.formatClock(positionSec)}</button>
+                    <button class="btn btn-secondary" data-choice="restart">Start over</button>
+                </div>
+            `;
+            box.insertBefore(panel, box.firstChild);
+            const settle = (value) => { panel.remove(); resolve(value); };
+            panel.querySelector('[data-choice="resume"]').addEventListener('click', () => settle(positionSec));
+            panel.querySelector('[data-choice="restart"]').addEventListener('click', () => settle(0));
+            this._resumePrompt = () => settle(null);
         });
     },
 
@@ -388,6 +396,7 @@ Object.assign(RecordingsPage.prototype, {
     },
 
     closePlayer() {
+        if (this._resumePrompt) { const settle = this._resumePrompt; this._resumePrompt = null; settle(); }
         if (this._playerOverlay) this.teardownMedia(this._playerOverlay); // saves the position before the video goes
         if (this._onPlayerKey) { document.removeEventListener('keydown', this._onPlayerKey); this._onPlayerKey = null; }
         if (this._playerOverlay) {

@@ -177,10 +177,25 @@ test('#62: closing the player while it is still preparing stops asking', async (
 // #62 (C-L): a recording in progress plays from its start through /watch.
 function tileOf(page, item) { return page.tileHtml(item, null); }
 
-test('#62: "Watch from start" opens the player on /watch, not /playback or /stream', async () => {
+test('#62: a recording in progress that can be watched offers "Watch from start"; one that cannot, or a finished one, does not', () => {
+    const t = make(() => json({}));
+    const live = tileOf(t.page, { id: 5, title: 'Match', status: 'recording', watch_live: true });
+    assert.match(live, /data-action="watch" data-id="5"[^>]*>[\s\S]*Watch from start/);
+    assert.ok(!live.includes('data-action="play"'), 'no plain Play while it records');
+    assert.ok(!tileOf(t.page, { id: 5, title: 'Match', status: 'recording', watch_live: false }).includes('data-action="watch"'));
+    assert.ok(!tileOf(t.page, { id: 5, title: 'Match', status: 'completed', watch_live: false }).includes('data-action="watch"'));
+    assert.ok(tileOf(t.page, { id: 5, title: 'Match', status: 'completed' }).includes('data-action="play"'));
+});
+
+test('#62: clicking "Watch from start" opens the player on /watch, not /playback or /stream', async () => {
     const t = make((url) => json({ url: '/api/recordings/5/live/master.m3u8', container: 'hls', recording: true, durationSec: 60 }), { nativeHls: true });
-    t.page.data.recordings = [{ id: 5, title: 'Match', status: 'recording', watch_live: true, position_sec: 900 }];
-    t.page.play(5, { watch: true, live: false });
+    const button = el({ dataset: { id: '5' } });
+    const list = el({ querySelectorAll: (sel) => (sel === '[data-action="watch"]' ? [button] : []) });
+    t.page.recordingsList = list;
+    t.page.data.recordings = [{ id: 5, title: 'Match', status: 'recording', watch_live: true }];
+    t.page.failed = { recordings: false, scheduled: false, rules: false };
+    t.page.drawRecorded();
+    button.fire('click');
     await settle();
     assert.deepEqual(t.requests, ['/api/recordings/5/watch'], 'no resume question, no playback, no stream');
     assert.equal(t.video().src, '/api/recordings/5/live/master.m3u8?token=tok', 'Safari plays the playlist natively');
@@ -199,7 +214,7 @@ test('#62: asking to watch keeps asking while the first piece is made, and plays
 });
 
 // #62: Find breaks, as the Apple app's per-recording action.
-const labels = (page, item) => { page.data.recordings = [item]; return page.menuItems(`recording:${item.id}`).map(i => i.label); };
+const labels = (page, item) => { page.data.recordings = [item]; return page.menuItems(item.id).map(i => i.label); };
 
 test('#62: the menu offers Find breaks (or Retry / again) unless a search is running or no detector exists, and never on one still recording', () => {
     const t = make(() => json({}));
@@ -218,7 +233,7 @@ test('#62: choosing Find breaks posts detect-ads, says so, and refreshes so the 
     t.page.refresh = async () => { t.refreshed = true; };
     t.page.startBreaksWatch = () => { t.watching = true; };
     t.page.data.recordings = [{ id: 3, title: 'News', status: 'completed' }];
-    t.page.menuItems('recording:3').find(i => i.label === 'Find breaks').run();
+    t.page.menuItems(3).find(i => i.label === 'Find breaks').run();
     await settle();
     assert.deepEqual(t.requests, ['/api/recordings/3/detect-ads']);
     assert.match(t.context.toasts[0][0], /Looking for commercial breaks/);
@@ -229,20 +244,19 @@ test('#62: a refused Find breaks (already analysing) is told, not lost', async (
     const t = make(() => json({ error: 'Already analysing' }, 409));
     t.page.refresh = async () => {};
     t.page.data.recordings = [{ id: 3, title: 'News', status: 'completed' }];
-    t.page.menuItems('recording:3').find(i => i.label === 'Find breaks').run();
+    t.page.menuItems(3).find(i => i.label === 'Find breaks').run();
     await settle();
     assert.match(t.context.toasts[0][0], /Already analysing/);
     assert.equal(t.context.toasts[0][1].kind, 'error');
 });
 
-test('#62: how a search this page asked for ended is said once, in a notice', () => {
+test('#62: the card says when a search is waiting, and when this image has no detector', () => {
     const t = make(() => json({}));
-    t.page._breaksAsked = new Set(['3', '4', '5']);
-    t.page.data.recordings = [{ id: 3, title: 'News', ad_detect_status: 'done' }, { id: 4, title: 'Quiz', ad_detect_status: 'failed', ad_detect_error: 'comskip crashed' }, { id: 5, title: 'Film', ad_detect_status: 'running' }];
-    t.page.tellBreaksDone();
-    t.page.tellBreaksDone();
-    assert.deepEqual(t.context.toasts.map(([m, o]) => [m, o && o.kind]), [['Breaks found in News.', undefined], ['Could not find the breaks in Quiz. comskip crashed', 'error']]);
-    assert.deepEqual([...t.page._breaksAsked], ['5']);
+    const pending = t.page.tileHtml({ id: 3, title: 'News', status: 'completed', ad_detect_status: 'pending' }, null);
+    assert.match(pending, /Waiting to find breaks/);
+    const none = t.page.tileHtml({ id: 3, title: 'News', status: 'completed', ad_detect_status: 'unavailable', ad_detect_error: 'Comskip is not installed in this image' }, null);
+    assert.match(none, /Break detection unavailable/);
+    assert.match(none, /Comskip is not installed/);
 });
 
 test('#514: a recording whose only sound is Dolby says so in a browser that cannot play it, and is quiet otherwise', async () => {

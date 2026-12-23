@@ -46,10 +46,15 @@ function shrinkCheck(previous: number, count: number, acceptSmaller: boolean) {
 
 /**
  * #169: an install upgraded from before 0348 has no stored count: the lineup it already holds is the baseline (its
- * rows), so its first sync is guarded too.
+ * rows, plus the lines the admin's import exclusions skipped at the last sync), so its first sync is guarded too.
  */
 function storedLines(db: Db, sourceId: number) {
-    return (db.prepare(`SELECT COUNT(*) AS n FROM playlist_items WHERE source_id = ? AND type = 'live'`).get(sourceId) as any).n;
+    const rows = (db.prepare(`SELECT COUNT(*) AS n FROM playlist_items WHERE source_id = ? AND type = 'live'`).get(sourceId) as any).n;
+    let skipped = 0;
+    try {
+        skipped = (db.prepare('SELECT COALESCE(SUM(skipped), 0) AS n FROM import_exclusion_stats WHERE source_id = ?').get(sourceId) as any).n;
+    } catch (e) { /* no exclusions table yet */ }
+    return rows + skipped;
 }
 
 export function rememberPlaylistSize(db: Db, sourceId: number, count: number) {

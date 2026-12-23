@@ -16,23 +16,22 @@
   <link rel="apple-touch-icon" href="/img/brand/web-light-180.png">
   <link rel="manifest" href="/site.webmanifest">
   <script src="/js/theme.js?v=1"></script>
-  <link rel="stylesheet" href="css/main.css?v=11">
+  <link rel="stylesheet" href="css/main.css?v=10">
   <link rel="stylesheet" href="css/live.css?v=3">
   <link rel="stylesheet" href="css/guide.css?v=3">
-  <link rel="stylesheet" href="css/settings.css?v=4">
+  <link rel="stylesheet" href="css/settings.css?v=3">
   <link rel="stylesheet" href="css/controls.css?v=3">
   <link rel="stylesheet" href="css/content.css?v=3">
   <link rel="stylesheet" href="css/states.css?v=2">
-  <link rel="stylesheet" href="css/responsive.css?v=6">
+  <link rel="stylesheet" href="css/responsive.css?v=5">
   <link rel="stylesheet" href="css/admin.css?v=5">
-  <link rel="stylesheet" href="css/live-controls.css?v=3">
-  <link rel="stylesheet" href="css/recordings.css?v=6">
-  <link rel="stylesheet" href="css/cards.css?v=1">
-  <link rel="stylesheet" href="css/providers.css?v=2">
-  <link rel="stylesheet" href="css/last.css?v=8">
+  <link rel="stylesheet" href="css/live-controls.css?v=2">
+  <link rel="stylesheet" href="css/recordings.css?v=5">
+  <link rel="stylesheet" href="css/providers.css?v=1">
+  <link rel="stylesheet" href="css/last.css?v=6">
   <link rel="stylesheet" href="css/pig-radiance.css?v=1">
   <link rel="stylesheet" href="css/pig-glass.css?v=1">
-  <link rel="stylesheet" href="css/sport.css?v=10">
+  <link rel="stylesheet" href="css/sport.css?v=9">
   <link rel="stylesheet" href="css/player.css?v=3">
   <!-- HLS.js 1.5.7 for video playback, bundled so the app needs no internet -->
   <script src="/js/vendor/hls-1.5.7.min.js"></script>
@@ -200,23 +199,37 @@
         </div>
       </div>
 
-      <!-- Recordings (DVR) Page: three lists behind three buttons; RecordingsPage.js draws them and their states. -->
+      <!-- Recordings (DVR) Page -->
       <div id="page-recordings" class="page">
-        <h2 class="visually-hidden">Recordings</h2>
+        <!-- #276 (option B, 11 Nov 2026): Recorded as picture cards, Coming up as a strip, then rules and recent problems
+             side by side. Each section is an opaque Surface card; RecordingsPage.js draws the lists and their states. -->
         <div class="rec-wrap">
-          <div class="rec-head">
-            <div class="rec-tabs" role="group" aria-label="Recordings">
-              <button type="button" id="recorded-tab" class="rec-pill" data-action="section" data-id="recorded" aria-pressed="true">Recorded</button>
-              <button type="button" id="scheduled-tab" class="rec-pill" data-action="section" data-id="scheduled" aria-pressed="false">Scheduled <span id="scheduled-count" class="pig-amount"></span></button>
-              <button type="button" id="recurring-tab" class="rec-pill" data-action="section" data-id="recurring" aria-pressed="false">Recurring <span id="recurring-count" class="pig-amount"></span></button>
-            </div>
-            <div id="recordings-actions" class="rec-tools"></div>
+          <div class="page-header recordings-header">
+            <h2>Recordings</h2>
           </div>
-          <!-- When none of the three lists could be loaded: one block in their place -->
-          <section id="recordings-page-state" hidden></section>
-          <section id="recorded-section" aria-label="Recorded"><div id="recordings-list"></div></section>
-          <section id="scheduled-section" aria-label="Scheduled" hidden><div id="scheduled-recordings-list"></div></section>
-          <section id="recurring-section" aria-label="Recurring" hidden><div id="recording-rules-list"></div></section>
+          <!-- When none of the three lists could be loaded: one block in place of the sections -->
+          <section id="recordings-page-state" class="rec-card" hidden></section>
+          <section id="recorded-section" class="rec-card" aria-labelledby="recorded-heading">
+            <div class="rec-card-head"><h3 id="recorded-heading">Recorded</h3><span id="recorded-count" class="rec-count"></span></div>
+            <div id="recordings-list"></div>
+            <p id="recorded-foot" class="rec-card-foot" hidden></p>
+          </section>
+          <section id="scheduled-section" class="rec-card" aria-labelledby="scheduled-heading">
+            <div class="rec-card-head"><h3 id="scheduled-heading">Coming up</h3><span id="scheduled-count" class="rec-count"></span></div>
+            <div id="scheduled-recordings-list"></div>
+          </section>
+          <div class="rec-two">
+            <!-- R5: recording rules -->
+            <section id="rules-section" class="rec-card" aria-labelledby="rules-heading">
+              <div class="rec-card-head"><h3 id="rules-heading">Recording rules</h3><span id="rules-count" class="rec-count"></span></div>
+              <div id="recording-rules-list"></div>
+            </section>
+            <!-- 0156: missed/failed schedules from the last 7 days, only shown when there are any -->
+            <section id="recent-problems-section" class="rec-card" aria-labelledby="problems-heading" hidden>
+              <div class="rec-card-head"><h3 id="problems-heading">Recent problems</h3><span class="rec-count">Last 7 days</span></div>
+              <div id="recent-problems-list"></div>
+            </section>
+          </div>
         </div>
       </div>
 
@@ -273,8 +286,8 @@
             <div class="settings-section">
               <h3>Keyboard shortcuts</h3>
               <div class="shortcuts-grid">
-                <div class="shortcut"><kbd>↑</kbd> / <kbd>↓</kbd> Channel up/down</div>
-                <div class="shortcut"><kbd>←</kbd> / <kbd>→</kbd> Volume down/up</div>
+                <div class="shortcut"><kbd>↑</kbd> / <kbd>↓</kbd> Channel up/down (or volume)</div>
+                <div class="shortcut"><kbd>←</kbd> / <kbd>→</kbd> Volume down/up (when arrows = channels)</div>
                 <div class="shortcut"><kbd>Space</kbd> / <kbd>K</kbd> Play/Pause</div>
                 <div class="shortcut"><kbd>F</kbd> Fullscreen</div>
                 <div class="shortcut"><kbd>M</kbd> Mute/Unmute</div>
@@ -289,34 +302,6 @@
             <div id="status-setup" hidden></div>
             <div id="status-content"><div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div></div>
             <p id="status-updated" class="setting-hint"></p>
-            <div class="settings-section status-section" id="status-notifications" data-settings-values>
-              <h3>Notifications</h3>
-              <p class="setting-hint">A message to this address when a provider goes down, a recording fails, a
-                subscription is about to end, the guide is running out or recordings stop because appdata is nearly
-                full (at most once an hour each). For ntfy use the topic address and Text; for
-                Home Assistant a webhook address and JSON.</p>
-              <div class="form-group">
-                <label for="notify-url">Webhook address</label>
-                <input type="url" id="notify-url" placeholder="https://ntfy.sh/your-topic" autocomplete="off" spellcheck="false">
-              </div>
-              <div class="form-group">
-                <label for="notify-format">Format</label>
-                <select id="notify-format">
-                  <option value="json">JSON (Home Assistant, most tools)</option>
-                  <option value="text">Text with a title (ntfy)</option>
-                </select>
-              </div>
-              <button id="notify-save" class="btn btn-secondary">Save notifications</button>
-              <button id="notify-test" class="btn btn-secondary">Send a test</button>
-              <span id="notify-status" role="status" class="inline-status"></span>
-            </div>
-            <div id="status-more"></div>
-            <div class="settings-section status-section" id="status-hardware" hidden>
-              <h3>Detected hardware</h3>
-              <div id="hw-info-container" class="hw-info-container">
-                <div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading the hardware information…</p></div>
-              </div>
-            </div>
             <!-- 0147: EPG categories (GET /api/sports/categories) -->
             <div id="status-epg-categories"></div>
             <div id="status-sport" hidden>
@@ -353,9 +338,41 @@
             </div>
           </div>
 
-          <!-- Playback: only these two; the other playback switches are fixed (D-91) -->
-          <div id="tab-playback" class="tab-content" aria-busy="true">
-            <div id="tab-playback-state" class="panel-state"></div>
+          <!-- Player Tab -->
+          <div id="tab-player" class="tab-content">
+            <p class="setting-hint" id="playback-settings-status" role="status" aria-live="polite"></p>
+            <div class="settings-section">
+              <h3>Keyboard controls</h3>
+              <div class="setting-item">
+                <label class="setting-toggle">
+                  <input type="checkbox" id="setting-arrow-keys" checked>
+                  <span class="toggle-slider"></span>
+                </label>
+                <div class="setting-info">
+                  <span class="setting-label">Arrow keys change channels</span>
+                  <span class="setting-hint">When enabled, ↑/↓ change channels and ←/→ adjust volume</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Transcoding Tab -->
+          <div id="tab-transcode" class="tab-content active" aria-busy="true">
+            <div id="tab-transcode-state" class="panel-state"></div>
+            <div class="settings-section">
+              <h3>Detected hardware</h3>
+              <div id="hw-info-container" class="hw-info-container">
+                <div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading the hardware information…</p></div>
+              </div>
+            </div>
+
+            <div class="settings-section" data-settings-values>
+              <h3>Only when re-encoding</h3>
+              <p class="setting-hint" id="reencode-only-hint">PigTV copies the provider's video whenever the device can play it. A play
+                it has to re-encode (a format the browser cannot play) is made at up to 1080p in medium quality, with
+                surround sound mixed down to stereo.</p>
+            </div>
+
             <div class="settings-section" data-settings-values>
               <h3>Stream recovery (experimental)</h3>
               <div class="setting-item">
@@ -372,6 +389,17 @@
               </div>
               <div class="setting-item">
                 <label class="setting-toggle">
+                  <input type="checkbox" id="setting-ingest-renewal" disabled>
+                  <span class="toggle-slider"></span>
+                </label>
+                <div class="setting-info">
+                  <span class="setting-label">Renew timeline after a reconnect</span>
+                  <span class="setting-hint">On by default. Restarts the viewer on the same provider connection after a
+                    shared-feed reconnect. Requires in-stream recovery and shared ingest. Applies to new plays.</span>
+                </div>
+              </div>
+              <div class="setting-item">
+                <label class="setting-toggle">
                   <input type="checkbox" id="setting-standby-enabled" disabled>
                   <span class="toggle-slider"></span>
                 </label>
@@ -382,7 +410,101 @@
                     recording takes it back. Needs In-stream recovery. Applies to channels played from now on.</span>
                 </div>
               </div>
+              <div class="setting-item">
+                <label class="setting-toggle">
+                  <input type="checkbox" id="setting-shared-ingest">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div class="setting-info">
+                  <span class="setting-label">Shared provider connection</span>
+                  <span class="setting-hint">Read each channel from the provider once and share it: watching a channel on two
+                    devices, or watching what is recording, uses one provider connection, and a channel starts with one
+                    connection instead of two. A different channel still needs its own. On by default. Applies to
+                    plays and recordings started from now on.</span>
+                </div>
+              </div>
+              <div class="setting-item">
+                <label class="setting-toggle">
+                  <input type="checkbox" id="setting-warm-next-channel">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div class="setting-info">
+                  <span class="setting-label">Warm the next channel</span>
+                  <span class="setting-hint">Start the channel you are most likely to play next on a spare provider
+                    connection, so it plays at once when you choose it. Only ever uses a connection nobody needs;
+                    any viewer or recording takes it back. Apple TV and iPad only.</span>
+                </div>
+              </div>
             </div>
+
+            <!-- #322: admins only (SettingsPage.showAdminOnly) -->
+            <details class="settings-section settings-advanced" id="transcode-advanced" data-settings-values hidden>
+              <summary>Advanced: the encoder, hardware decoding and how the provider is contacted</summary>
+              <h3>Encoder</h3>
+              <div class="setting-item">
+                <div class="setting-info" style="flex: 1;">
+                  <span class="setting-label">Hardware encoder</span>
+                  <span class="setting-hint">Used only for the plays PigTV re-encodes. Auto uses the best one
+                    available.</span>
+                </div>
+                <select id="setting-hw-encoder" class="source-select" style="width: auto; min-width: 200px;">
+                  <option value="auto">Auto (recommended)</option>
+                  <option value="nvenc">NVIDIA NVENC</option>
+                  <option value="amf">AMD AMF</option>
+                  <option value="qsv">Intel QuickSync</option>
+                  <option value="vaapi">VAAPI (Linux)</option>
+                  <option value="software">Software (CPU)</option>
+                </select>
+              </div>
+
+              <h3>Hardware decoding</h3>
+              <div class="setting-item">
+                <label class="setting-toggle">
+                  <input type="checkbox" id="setting-vaapi-hw-decode">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div class="setting-info">
+                  <span class="setting-label">Decode on the GPU</span>
+                  <span class="setting-hint">Keeps decoding off the CPU, which is the expensive half for HEVC.
+                    Falls back to software decode automatically if a session fails to start.</span>
+                </div>
+              </div>
+              <div class="setting-item">
+                <label class="setting-toggle">
+                  <input type="checkbox" id="setting-vaapi-cpu-scale">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div class="setting-info">
+                  <span class="setting-label">Scale on the CPU</span>
+                  <span class="setting-hint">Works around iGPUs without a usable VAAPI scaling pipeline.
+                    Turn off to use scale_vaapi if your hardware supports it.</span>
+                </div>
+              </div>
+
+              <h3>How the provider is contacted</h3>
+              <div class="setting-item">
+                <div class="setting-info" style="flex: 1;">
+                  <span class="setting-label">User-Agent</span>
+                  <span class="setting-hint">HTTP User-Agent for stream requests. Try VLC if your provider blocks
+                    Chrome.</span>
+                </div>
+                <select id="setting-user-agent-tc" class="source-select" style="width: auto; min-width: 200px;">
+                  <option value="chrome">Chrome (default)</option>
+                  <option value="vlc">VLC</option>
+                  <option value="tivimate">TiviMate</option>
+                  <option value="custom">Custom…</option>
+                </select>
+              </div>
+              <div class="setting-item" id="custom-user-agent-container-tc" style="display: none;">
+                <div class="setting-info" style="flex: 1;">
+                  <span class="setting-label">Custom User-Agent</span>
+                </div>
+                <input type="text" id="setting-user-agent-custom-tc" class="search-input" style="width: 300px;"
+                  placeholder="Custom User-Agent string…">
+              </div>
+            </details>
+
+
           </div>
 
           <!-- Manage Content Tab -->
@@ -426,46 +548,37 @@
                 connections are read from each provider's account.</p>
               <div class="lineup-toolbar"><span id="providers-status" class="lineup-status"></span></div>
               <div id="providers-list" class="providers-list"><div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div></div>
+              <div class="provider-footer">
+                <div class="setting-item">
+                  <label for="epg-refresh-interval">Sync channels and guide every:</label>
+                  <select id="epg-refresh-interval" class="form-input">
+                    <option value="1">1 hour</option>
+                    <option value="2">2 hours</option>
+                    <option value="4">4 hours</option>
+                    <option value="12">12 hours</option>
+                    <option value="24" selected>24 hours</option>
+                    <option value="0">Manual only</option>
+                  </select>
+                </div>
+                <div class="setting-item">
+                  <span class="setting-label">Last synced:</span>
+                  <div id="epg-last-refreshed" class="hint"><div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div></div>
+                </div>
+              </div>
             </div>
 
-            <div class="settings-section" id="provider-options">
-              <h3>All providers</h3>
-              <div id="provider-options-state" class="panel-state"></div>
-              <div data-settings-values>
-              <div class="setting-item">
-                <div class="setting-info">
-                  <label class="setting-label" for="epg-refresh-interval">Sync channels and guide every</label>
-                </div>
-                <select id="epg-refresh-interval" class="source-select">
-                  <option value="1">1 hour</option>
-                  <option value="2">2 hours</option>
-                  <option value="4">4 hours</option>
-                  <option value="12">12 hours</option>
-                  <option value="24">24 hours</option>
-                  <option value="0">Manual only</option>
-                </select>
+            <div class="settings-section" id="import-exclusions-section">
+              <h3>Groups never imported (pilot)</h3>
+              <p class="setting-hint">A ticked group is skipped by the next sync: its channels are not stored at all, which
+                hiding does not do. Untick it and the next sync brings it back unchanged. A group with a favourite or a
+                scheduled recording can't be ticked.</p>
+              <div class="form-group">
+                <label for="import-exclusions-provider">Provider</label>
+                <select id="import-exclusions-provider"></select>
               </div>
-              <div class="setting-item">
-                <div class="setting-info">
-                  <label class="setting-label" for="setting-user-agent">User-Agent</label>
-                  <span class="setting-hint">Who PigTV says it is when it asks a provider for a stream. Try VLC if a provider
-                    blocks Chrome.</span>
-                </div>
-                <select id="setting-user-agent" class="source-select">
-                  <option value="chrome">Chrome (default)</option>
-                  <option value="vlc">VLC</option>
-                  <option value="tivimate">TiviMate</option>
-                  <option value="custom">Custom…</option>
-                </select>
-              </div>
-              <div class="setting-item" id="custom-user-agent-row" hidden>
-                <div class="setting-info">
-                  <label class="setting-label" for="setting-user-agent-custom">Custom User-Agent</label>
-                </div>
-                <input type="text" id="setting-user-agent-custom" class="search-input" placeholder="Custom User-Agent string…">
-              </div>
-              </div>
-              <p class="setting-hint" id="provider-options-status" role="status" aria-live="polite"></p>
+              <div id="import-exclusions-list" class="import-exclusions-list"><div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div></div>
+              <button id="import-exclusions-save" class="btn btn-secondary">Save excluded groups</button>
+              <span id="import-exclusions-status" role="status" class="inline-status"></span>
             </div>
           </div>
 
@@ -622,12 +735,24 @@
             <div class="settings-section" data-settings-values>
               <h3>Scheduling defaults</h3>
               <div class="form-group">
-                <label for="dvr-setting-pre">Start early (minutes)</label>
+                <label for="dvr-setting-pre">Default pre-buffer (minutes)</label>
                 <input type="number" id="dvr-setting-pre" min="0" max="60">
               </div>
               <div class="form-group">
-                <label for="dvr-setting-post">Finish late (minutes)</label>
+                <label for="dvr-setting-post">Default post-buffer (minutes)</label>
                 <input type="number" id="dvr-setting-post" min="0" max="120">
+              </div>
+              <div class="form-group">
+                <label for="dvr-setting-max">Max concurrent recordings</label>
+                <input type="number" id="dvr-setting-max" min="1" max="10">
+                <span class="setting-hint">Keep at 1 if your provider allows a single stream.</span>
+              </div>
+              <div class="form-group">
+                <label for="dvr-setting-prompt-timeout">Recording prompt timeout (minutes)</label>
+                <input type="number" id="dvr-setting-prompt-timeout" min="1" max="60">
+                <span class="setting-hint">If a viewer holding the only stream does not answer the "give up the stream"
+                  prompt within this long of the recording becoming due, the recording takes the stream. Choosing
+                  "Keep watching" always waits instead, however long it takes.</span>
               </div>
             </div>
 
@@ -658,6 +783,28 @@
               </div>
               <button id="dvr-settings-save" class="btn btn-primary">Save recording settings</button>
               <span id="dvr-settings-status" class="inline-status"></span>
+            </div>
+
+            <div class="settings-section" data-settings-values>
+              <h3>Notifications</h3>
+              <p class="setting-hint">A message to this address when a provider goes down, a recording fails, a
+                subscription is about to end, the guide is running out or recordings stop because appdata is nearly
+                full (at most once an hour each). For ntfy use the topic address and Text; for
+                Home Assistant a webhook address and JSON.</p>
+              <div class="form-group">
+                <label for="notify-url">Webhook address</label>
+                <input type="url" id="notify-url" placeholder="https://ntfy.sh/your-topic" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="form-group">
+                <label for="notify-format">Format</label>
+                <select id="notify-format">
+                  <option value="json">JSON (Home Assistant, most tools)</option>
+                  <option value="text">Text with a title (ntfy)</option>
+                </select>
+              </div>
+              <button id="notify-save" class="btn btn-secondary">Save notifications</button>
+              <button id="notify-test" class="btn btn-secondary">Send a test</button>
+              <span id="notify-status" role="status" class="inline-status"></span>
             </div>
           </div>
 
@@ -799,16 +946,14 @@
 
   <!-- JavaScript -->
   <script src="/js/icons.js?v=1"></script>
-  <script src="/js/api.js?v=33"></script>
-  <script src="/js/ui.js?v=5"></script>
-  <script src="/js/components/PopUp.js?v=1"></script>
-  <script src="/js/components/GameCard.js?v=1"></script>
+  <script src="/js/api.js?v=32"></script>
+  <script src="/js/ui.js?v=4"></script>
   <script src="/js/favouriteStore.js?v=2"></script>
-  <script src="/js/components/VideoPlayer.js?v=23"></script>
+  <script src="/js/components/VideoPlayer.js?v=22"></script>
   <script src="/js/components/player/Session.js?v=2"></script>
   <script src="/js/components/player/Recovery.js?v=2"></script>
   <script src="/js/components/player/Report.js?v=2"></script>
-  <script src="/js/components/player/Controls.js?v=3"></script>
+  <script src="/js/components/player/Controls.js?v=2"></script>
   <script src="/js/components/player/Tracks.js?v=2"></script>
   <script src="/js/components/player/Actions.js?v=2"></script>
   <script src="/js/components/player/NowPlaying.js?v=2"></script>
@@ -822,10 +967,10 @@
   <script src="/js/components/guide/Band.js?v=1"></script>
   <script src="/js/components/guide/ChannelDay.js?v=1"></script>
   <script src="/js/components/guide/Recording.js?v=2"></script>
-  <script src="/js/components/guide/ProgrammeMenu.js?v=3"></script>
+  <script src="/js/components/guide/ProgrammeMenu.js?v=2"></script>
   <script src="/js/components/SearchPanel.js?v=3"></script>
-  <script src="/js/pages/LivePage.js?v=7"></script>
-  <script src="/js/pages/Guide.js?v=5"></script>
+  <script src="/js/pages/LivePage.js?v=6"></script>
+  <script src="/js/pages/Guide.js?v=6"></script>
   <script src="/js/pages/SportView.js?v=4"></script>
   <script src="/js/pages/sport/ChannelView.js?v=1"></script>
   <script src="/js/pages/sport/CardView.js?v=1"></script>
@@ -842,35 +987,34 @@
   <script src="/js/pages/sport/Watch.js?v=3"></script>
   <script src="/js/pages/sport/GameMenu.js?v=1"></script>
   <script src="/js/pages/sport/RecordState.js?v=2"></script>
-  <script src="/js/pages/sport/RecordWindow.js?v=3"></script>
-  <script src="/js/pages/RecordingsPage.js?v=24"></script>
-  <script src="/js/pages/recordings/Groups.js?v=1"></script>
-  <script src="/js/pages/recordings/Recorded.js?v=2"></script>
-  <script src="/js/pages/recordings/ComingUp.js?v=2"></script>
-  <script src="/js/pages/recordings/Rules.js?v=2"></script>
-  <script src="/js/pages/recordings/Undo.js?v=3"></script>
-  <script src="/js/pages/recordings/Player.js?v=2"></script>
+  <script src="/js/pages/sport/RecordWindow.js?v=2"></script>
+  <script src="/js/pages/RecordingsPage.js?v=23"></script>
+  <script src="/js/pages/recordings/Recorded.js?v=1"></script>
+  <script src="/js/pages/recordings/ComingUp.js?v=1"></script>
+  <script src="/js/pages/recordings/Rules.js?v=1"></script>
+  <script src="/js/pages/recordings/Undo.js?v=2"></script>
+  <script src="/js/pages/recordings/Player.js?v=1"></script>
   <script src="/js/pages/ProvidersSettings.js?v=10"></script>
   <script src="/js/pages/BackupLinksSettings.js?v=5"></script>
   <script src="/js/pages/SportSettings.js?v=10"></script>
-  <script src="/js/pages/Settings.js?v=23"></script>
+  <script src="/js/pages/Settings.js?v=22"></script>
   <script src="/js/pages/settings/Menu.js?v=1"></script>
   <script src="/js/pages/settings/GuideCategories.js?v=2"></script>
-  <script src="/js/pages/settings/ProviderOptions.js?v=1"></script>
-  <script src="/js/pages/settings/Playback.js?v=1"></script>
-  <script src="/js/pages/settings/Hardware.js?v=3"></script>
+  <script src="/js/pages/settings/Player.js?v=2"></script>
+  <script src="/js/pages/settings/Transcoding.js?v=2"></script>
+  <script src="/js/pages/settings/Hardware.js?v=2"></script>
   <script src="/js/pages/settings/Lineup.js?v=2"></script>
   <script src="/js/pages/settings/EpgMatching.js?v=2"></script>
   <script src="/js/pages/settings/SportPreview.js?v=3"></script>
-  <script src="/js/pages/settings/Recording.js?v=5"></script>
+  <script src="/js/pages/settings/Recording.js?v=3"></script>
   <script src="/js/pages/settings/Appearance.js?v=3"></script>
   <script src="/js/pages/settings/Devices.js?v=3"></script>
   <script src="/js/pages/settings/Users.js?v=3"></script>
-  <script src="/js/pages/settings/Notifications.js?v=1"></script>
-  <script src="/js/pages/StatusPage.js?v=13"></script>
+  <script src="/js/pages/settings/ImportExclusions.js?v=5"></script>
+  <script src="/js/pages/StatusPage.js?v=12"></script>
   <script src="/js/providerReminders.js?v=3"></script>
   <script src="/js/recordingsFeed.js?v=1"></script>
-  <script src="/js/app.js?v=29" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
+  <script src="/js/app.js?v=27" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
 </body>
 
 </html>

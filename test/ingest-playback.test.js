@@ -133,8 +133,8 @@ before(async () => {
     item.run(`${A.id}:pos_1`, A.id, 'pos_1', 'Fox Footy', 1, 's1', `${base}/1.ts`);
     item.run(`${A.id}:pos_2`, A.id, 'pos_2', 'Fox League', 2, 's2', `${base}/2.ts`);
     item.run(`${A.id}:pos_3`, A.id, 'pos_3', 'Slow Starter', 3, 's3', `${base}/slow.ts`);
-    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ maxProviderStreams: 1, recordingsPath: path.join(sandbox, 'recordings'),
-        minFreeSpaceGB: 0 });
+    await db.settings.update({ maxProviderStreams: 1, sharedIngestEnabled: true, recordingsPath: path.join(sandbox, 'recordings'),
+        minFreeSpaceGB: 0, maxConcurrentRecordings: 3 });
 
     engine.init({ ffmpegPath: RECFF, ffprobePath: FFPROBE });
     engine.shutdown();
@@ -162,7 +162,7 @@ afterEach(async () => {
     probeCache.clear();
     connections = {};
     try { fs.unlinkSync(log); } catch { /* none */ }
-    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ relayEnabled: false });
+    await db.settings.update({ sharedIngestEnabled: true, relayEnabled: false });
 });
 
 after(() => {
@@ -224,7 +224,7 @@ test('a lingering ingest is reclaimed for somebody else\'s channel', async () =>
 });
 
 test('switch off: today\'s session reads the URL itself', async () => {
-    db.settings._fixedForTests({ sharedIngestEnabled: false });
+    await db.settings.update({ sharedIngestEnabled: false });
     const r = await play('pos_1', 'tv');
     assert.equal(r.status, 200);
     const ff = tools().find(t => t.tool === 'ffmpeg');
@@ -315,7 +315,7 @@ test('PB5: a browser that aborts its resolve (stop) leaves no session behind onc
 // FR-22: real routes, coordinator, recording engine and HTTP reconnects. The stand-in
 // ffmpeg only saves a playlist; relay-rig/reconnect.js cover actual muxing and players.
 for (const drops of [1, 3]) test(`FR-22: ${drops} HTTP reconnect(s) renew one viewer timeline on the same ingest; recording carries on`, async () => {
-    db.settings._fixedForTests({ ingestReconnectRenewal: true }); await db.settings.update({ relayEnabled: true });
+    await db.settings.update({ relayEnabled: true, ingestReconnectRenewal: true });
     relay.tuning.reconnectSettleMs = 100;
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
@@ -366,7 +366,7 @@ for (const drops of [1, 3]) test(`FR-22: ${drops} HTTP reconnect(s) renew one vi
 });
 
 test('FR-22: zero linger retains the viewer ingest without a recording; cancelling during settle releases the pin', async () => {
-    db.settings._fixedForTests({ ingestReconnectRenewal: true }); await db.settings.update({ relayEnabled: true });
+    await db.settings.update({ relayEnabled: true, ingestReconnectRenewal: true });
     relay.tuning.reconnectSettleMs = 100;
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
@@ -386,7 +386,7 @@ test('FR-22: zero linger retains the viewer ingest without a recording; cancelli
 });
 
 test('FR-22: a reconnect while the replacement is starting is absorbed before publishing its timeline', async () => {
-    db.settings._fixedForTests({ ingestReconnectRenewal: true }); await db.settings.update({ relayEnabled: true });
+    await db.settings.update({ relayEnabled: true, ingestReconnectRenewal: true });
     relay.tuning.reconnectSettleMs = 100;
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
@@ -422,7 +422,7 @@ test('FR-22: a reconnect while the replacement is starting is absorbed before pu
 });
 
 test('FR-22: bare, warm and standby sessions carry on when a managed viewer renews', async () => {
-    db.settings._fixedForTests({ ingestReconnectRenewal: true }); await db.settings.update({ relayEnabled: true });
+    await db.settings.update({ relayEnabled: true, ingestReconnectRenewal: true });
     relay.tuning.reconnectSettleMs = 100;
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
@@ -446,7 +446,7 @@ test('FR-22: bare, warm and standby sessions carry on when a managed viewer rene
 });
 
 test('FR-22: zero-linger renewal holds the viewer slot without a recording, and a forced takeover cancels it', async () => {
-    db.settings._fixedForTests({ ingestReconnectRenewal: true }); await db.settings.update({ relayEnabled: true });
+    await db.settings.update({ relayEnabled: true, ingestReconnectRenewal: true });
     relay.tuning.reconnectSettleMs = 100;
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
@@ -474,7 +474,7 @@ test('FR-22: zero-linger renewal holds the viewer slot without a recording, and 
 
 // 0909 (#371): a renewal joins the feed its pin holds, through admission, probe and transcode start, or opens nothing.
 for (const cached of [true, false]) test(`0909 (#371): the pin's feed closes after the renewal's admission, before its start (${cached ? 'cached analysis' : 'probe'}): no replacement feed is opened`, async () => {
-    db.settings._fixedForTests({ ingestReconnectRenewal: true }); await db.settings.update({ relayEnabled: true });
+    await db.settings.update({ relayEnabled: true, ingestReconnectRenewal: true });
     relay.tuning.reconnectSettleMs = 100;
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
@@ -508,7 +508,7 @@ for (const cached of [true, false]) test(`0909 (#371): the pin's feed closes aft
 
 // 0909 (#371, Codex): a finite analysis cached by another resolve would have the session read the URL itself: a renewal fails.
 test('0909 (#371): a renewal meeting a cached finite analysis starts no session and no direct read; renewal-failed', async () => {
-    db.settings._fixedForTests({ ingestReconnectRenewal: true }); await db.settings.update({ relayEnabled: true });
+    await db.settings.update({ relayEnabled: true, ingestReconnectRenewal: true });
     relay.tuning.reconnectSettleMs = 100;
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
@@ -538,7 +538,7 @@ test('0909 (#371): a renewal meeting a cached finite analysis starts no session 
 });
 
 test('R1-H3: renewal turned off (on by default since 0924) renews nothing, even with relay recovery and shared ingest on', async () => {
-    db.settings._fixedForTests({ ingestReconnectRenewal: false }); await db.settings.update({ relayEnabled: true });
+    await db.settings.update({ relayEnabled: true, ingestReconnectRenewal: false });
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
     const followed = relay.get(r.body.sessionId), old = followed.active.session;

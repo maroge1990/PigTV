@@ -1099,28 +1099,16 @@ reviews.
   only if Opus can't resolve it. Amends D-46 and D-51; the rest of both stands.
 - **Consequence:** AGENTS.md › Reviews.
 
-### D-91. The playback switches with one right value are fixed; two stay (22 Dec 2026, built 23 Dec; Mark)
+### D-91. A stream whose sound can't match its picture is recorded only when no other copy is free (23 Dec 2026; Mark)
 
-- **Context:** Mark asked for every web setting to be reassessed. On his server only In-stream recovery and Hot standby, of nine playback
-  switches, had ever been changed.
-- **Choice:** Mark: those two stay in Settings → Playback. Fixed at the live values, with no switch: shared provider connection on, renew
-  timeline on, warming off, encoder Auto, GPU decoding on, CPU scaling on; and the recording prompt waits 3 minutes. The User-Agent moves
-  to Providers. Notifications move to Status. Amends D-63 (its Advanced block goes) and D-81 (renewal has no switch of its own).
-- **Consequence:** `server/fixedSettings.mts` holds the values; `settings.get()` lays them over what is stored and `settings.update()` never
-  saves one, so a server that had one the other way changes at the upgrade. The code for the other values stays for now, reached only by
-  tests (`settings._fixedForTests`): warming, the unshared connection and the encoder choice can each be removed as a change of its own.
+- **Context:** #549. One provider's 9 Gem sends its Dolby sound about 32 s before its picture, and stamps it with a wrong clock. PigTV can
+  see the wrong clock and correct the sound's speed; nothing in the stream says how far ahead the sound is.
+- **Choice:** Mark chose another provider's copy. A recording begins again on one when the fault shows at its start, and the next ones start there.
+  With none free then, it stays to the end, with sound at the right speed but early. Not chosen: a fixed 32 s delay for that channel (wrong as
+  soon as the provider changes its stream). Dropped after review: moving later in a recording, since two formats in one file lost the picture or the MP4.
+- **Consequence:** `docs/architecture/recording.md`. Live play is unchanged (#550).
 
-### D-92. How many recordings run at once is worked out, not set (22 Dec 2026, built 23 Dec; Mark)
-
-- **Context:** the setting said 1 with three providers of one connection each. Mark picked automatic, with one connection kept for watching.
-- **Choice:** Mark: the enabled providers' connections added up, less one; the setting goes. Claude's rules: never below one; sources that
-  are one account count once; an expired provider gives nothing; a channel records on its own provider or a backup it is linked to, never
-  another; recordings of one channel share a connection (D-28); the one booked first still wins (D-42).
-- **Consequence:** `streamCoordinator.recordingSlots()`; `recordingClash.mts` puts each connection on a provider that has its channel, so two
-  channels only the main provider has now clash with a hold (amends 0411), and two that fit no longer warn (amends #136). A recording starts
-  where it leaves room for the others, and is never put on a connection another recording holds. `maxConcurrentRecordings` is retired.
-
-### D-93. The web has no Live TV page; the player fills the window (22 Dec 2026, built 23 Dec; Mark)
+### D-94. The web has no Live TV page; the player fills the window (22 Dec 2026, built 23 Dec; Mark)
 
 - **Context:** the web's Live TV page (channel list beside a small player) had no counterpart on the iPad, whose layout the wide web follows.
 - **Choice:** Mark: no Live TV page; the web opens on Sport. Claude's rules: Close stops and returns to the page before; Picture in

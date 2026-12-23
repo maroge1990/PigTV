@@ -402,17 +402,36 @@ Object.assign(VideoPlayer.prototype, {
                 e.preventDefault();
                 this.video.muted = !this.video.muted;
                 break;
-            // ↑ and ↓ change the channel: LivePage's.
+            case 'ArrowUp':
+                if (!this.settings.arrowKeysChangeChannel) {
+                    e.preventDefault();
+                    this.video.volume = Math.min(1, this.video.volume + 0.1);
+                }
+                // If arrowKeysChangeChannel is true, LivePage handles it
+                break;
+            case 'ArrowDown':
+                if (!this.settings.arrowKeysChangeChannel) {
+                    e.preventDefault();
+                    this.video.volume = Math.max(0, this.video.volume - 0.1);
+                }
+                // If arrowKeysChangeChannel is true, LivePage handles it
+                break;
             case 'Escape':
                 this.closeList({ focus: true });
                 break;
             case 'ArrowLeft':
                 e.preventDefault();
-                this.video.volume = Math.max(0, this.video.volume - 0.1);
+                // Volume down when arrow keys are for channels
+                if (this.settings.arrowKeysChangeChannel) {
+                    this.video.volume = Math.max(0, this.video.volume - 0.1);
+                }
                 break;
             case 'ArrowRight':
                 e.preventDefault();
-                this.video.volume = Math.min(1, this.video.volume + 0.1);
+                // Volume up when arrow keys are for channels
+                if (this.settings.arrowKeysChangeChannel) {
+                    this.video.volume = Math.min(1, this.video.volume + 0.1);
+                }
                 break;
             case 'PageUp':
             case 'ChannelUp':

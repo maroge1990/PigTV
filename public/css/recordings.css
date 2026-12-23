@@ -1,97 +1,159 @@
 /* Recordings, its player's own controls, the banners under the top bar. One piece of the shared stylesheet: main.css and its pieces are one cascade, in the order index.html links them. */
-/* =====================================================
-   Recordings: Recorded, Scheduled and Recurring behind three buttons. Cards: css/cards.css.
-   ===================================================== */
-.rec-wrap { --across: 3; padding: var(--space-xs) var(--space-page) var(--space-2xl); }
-.rec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); }
-.rec-tabs, .rec-tools, .rec-heading-tools { display: flex; gap: var(--space-sm); }
-.rec-pill { min-height: 44px; padding: 0 var(--space-lg); border: 0; border-radius: var(--radius-full); background: var(--color-fill-secondary); color: var(--color-text-primary);
-  font: inherit; font-size: var(--text-md); font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color var(--transition-fast); }
-.rec-pill:hover { background: var(--color-fill-secondary-hover); }
-.rec-pill:active { background: var(--color-fill-selected); }
-.rec-pill[aria-pressed="true"] { background: color-mix(in srgb, var(--color-accent) 28%, transparent); color: var(--color-text-primary); }
-.rec-pill.is-danger { color: var(--color-error-text); }
-.rec-pill:disabled { opacity: .5; cursor: default; }
-.rec-phone, .rec-heading-tools { display: none; }
+/* #276 (option B, 11 Nov 2026): Recorded as picture cards, Coming up as a strip of compact items, then Recording rules
+   and Recent problems side by side (stacked on a phone). Every section is an opaque Surface card with the brand border
+   and the 16 px radius: no form or reading text sits on the page's bloom. Status words are small tags; colour only
+   supports the word. Figures (dates, sizes, counts) are .pig-amount and never wrap. */
+.rec-wrap { max-width: 1320px; margin: 0 auto; padding: 0 var(--space-lg) var(--space-2xl); }
+.rec-wrap > .page-header { padding-left: 0; padding-right: 0; }
+/* The opaque Surface card (#276, B8): Recordings' sections. */
+.rec-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+  padding: var(--space-lg); margin-bottom: var(--space-lg); min-width: 0; }
+[data-theme="light"] .rec-card { box-shadow: var(--shadow-md); }
+.rec-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-xs) var(--space-md);
+  flex-wrap: wrap; margin-bottom: var(--space-md); }
+.rec-card-head h3 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
+.rec-count, .rec-loading-text { font-size: var(--text-sm); color: var(--color-text-secondary); }
+.rec-card.is-empty > .rec-card-head { display: none; }
+.rec-card-foot { margin: var(--space-md) 0 0; padding-top: var(--space-md); border-top: 1px solid var(--color-border);
+  font-size: var(--text-sm); color: var(--color-text-secondary); }
 
-.rec-heading { display: flex; align-items: baseline; gap: var(--space-sm); margin: var(--space-lg) 0 var(--space-sm); }
-.rec-heading h3, .rec-day { margin: 0; font-size: var(--text-xl); font-weight: 700; }
-.rec-note { margin: 0; color: var(--color-text-secondary); }
-.rec-none { margin: 0; color: var(--color-text-secondary); }
+/* Words in a card */
+.rec-title { margin: 0; font-size: var(--text-md); font-weight: 600; line-height: 1.35; color: var(--color-text-primary); overflow-wrap: break-word; }
+.rec-tile .rec-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rec-meta { margin-top: var(--space-2xs); font-size: var(--text-sm); color: var(--color-text-secondary); }
+.rec-sep { padding-right: var(--space-2xs); }
+.rec-nw, .rec-meta .pig-amount, .rec-when .pig-amount, .rec-progress .pig-amount { white-space: nowrap; }
+.rec-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm); margin-top: var(--space-sm); }
+.rec-tags .rec-meta { margin-top: 0; }
+.rec-tag { display: inline-flex; align-items: center; gap: var(--space-xs); padding: var(--space-2xs) var(--space-sm); font-size: var(--text-xs);
+  font-weight: 600; line-height: 1.4; white-space: nowrap; color: var(--color-text-secondary); background: var(--color-bg-tertiary);
+  border: 1px solid transparent; border-radius: var(--radius-full); }
+.rec-tag.is-ok { color: var(--color-success-text); background: color-mix(in srgb, var(--color-success) 12%, transparent); border-color: transparent; }
+.rec-tag.is-ok::before { content: "\2713" / ""; }
+/* D-85 (rules 13, 14, 41): recording now is the rose mark, never red (red is live only). */
+.rec-tag.is-recording { color: var(--color-accent-text); background: var(--color-accent-dim); border-color: transparent; }
+.rec-tag.is-recording::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent); }
+.rec-tag.is-warn { color: var(--color-warning-text); background: color-mix(in srgb, var(--color-warning) 14%, transparent); border-color: transparent; }
+.rec-tag.is-bad { color: var(--color-error-text); background: color-mix(in srgb, var(--color-error) 12%, transparent); border-color: transparent; }
+.rec-tag.is-accent { color: var(--color-accent-text); background: var(--color-accent-dim); border-color: transparent; }
+.rec-note, .rec-err, .rec-progress { margin: var(--space-xs) 0 0; font-size: var(--text-sm); }
+.rec-note, .rec-progress { color: var(--color-text-secondary); }
+.rec-note b { color: var(--color-text-primary); font-weight: 600; }
+.rec-err { color: var(--color-error-text); overflow-wrap: break-word; }
+.rec-err b { font-weight: 600; }
+.rec-clash { margin-top: var(--space-sm); padding: var(--space-sm) var(--space-md); font-size: var(--text-sm); color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-warning) 10%, transparent); border-left: 3px solid var(--color-warning); border-radius: var(--radius-sm); }
 
-.rec-grid { display: grid; grid-template-columns: repeat(var(--across), minmax(0, 1fr)); gap: var(--space-md); }
-/* One row that moves sideways; its cards line up with the Library's, the edge of the next one shows. */
-.rec-continue { display: grid; grid-auto-flow: column; gap: var(--space-md); margin: 0 calc(-1 * var(--space-page)); padding: var(--space-xs) var(--space-page);
-  grid-auto-columns: calc((100% - var(--space-md) * (var(--across) - 1)) / var(--across)); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
-.rec-continue::-webkit-scrollbar { display: none; }
-@media (max-width: 1024px) { .rec-wrap { --across: 2; } }
+/* Buttons in a card; "⋯" opens UI.menu */
+.rec-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-sm); }
+.rec-actions .btn { min-height: 40px; font-size: var(--text-sm); white-space: nowrap; justify-content: center; }
+.rec-actions .btn-more { width: 40px; padding: 0; font-size: var(--text-lg); line-height: 1; }
 
-/* The bookings and the rules: a plate a row, its columns under one line of headings. */
-.rec-columns, .rec-row { display: grid; align-items: center; column-gap: var(--space-md); padding: 0 var(--space-md); }
-.rec-columns.is-bookings, .rec-row.is-booking { grid-template-columns: 112px 84px minmax(0, 5fr) minmax(0, 2fr) minmax(0, 2fr); }
-.rec-columns.is-rules, .rec-row.is-rule { grid-template-columns: 84px minmax(0, 4fr) minmax(0, 3fr) minmax(0, 3fr); }
-.rec-columns { margin-top: var(--space-lg); color: var(--color-text-secondary); }
-.rec-day { margin: var(--space-md) 0 var(--space-sm); font-size: var(--text-lg); }
-.rec-rows { display: grid; gap: var(--space-sm); margin: 0; padding: 0; list-style: none; }
-.rec-row { width: 100%; min-height: 76px; padding-block: var(--space-sm); border: 0; border-radius: 12px; background: var(--color-fill-row); color: var(--color-text-primary);
-  font: inherit; text-align: left; cursor: pointer; transition: background-color var(--transition-fast); }
-.rec-row:hover { background: var(--color-fill-secondary); }
-.rec-row:active { background: var(--color-fill-secondary-hover); }
-.rec-row > span { min-width: 0; }
-.rec-start { font-size: var(--text-lg); }
-.rec-now { display: inline-flex; align-items: center; gap: var(--space-xs); color: var(--color-error-text); font-size: var(--text-md); font-weight: 600; }
-.rec-art { display: flex; align-items: center; gap: var(--space-sm); }
-.rec-art > img:not(.badge) { max-width: 84px; max-height: 48px; border-radius: var(--radius-sm); object-fit: contain; }
-.rec-what, .rec-by { display: flex; flex-direction: column; gap: var(--space-2xs); }
-.rec-title { font-size: var(--text-lg); font-weight: 600; line-height: 1.3; overflow-wrap: break-word; }
-.rec-title .star { color: var(--color-accent-text); font-size: var(--text-sm); }
-.rec-sub { color: var(--color-text-secondary); font-size: var(--text-sm); }
-.rec-clash { grid-column: 3 / -1; margin-top: var(--space-xs); color: var(--color-text-secondary); font-size: var(--text-sm); }
-.rec-clash.is-warn { color: var(--color-warning-text); }
+/* Recorded: search, sort and select above the cards (#62) */
+.rec-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-md); }
+.rec-tools .rec-search { flex: 1 1 220px; }
+.rec-tools .rec-sort { flex: 0 0 auto; }
+.rec-tools .btn { min-height: 44px; }
+.rec-none { margin: 0; color: var(--color-text-secondary); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 
-.state-block.rec-empty { padding: var(--space-2xl) var(--space-lg); gap: var(--space-sm); background: none; border: 0; }
+.rec-tools .btn-danger,
+.rec-tools .btn-danger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--color-bg-tertiary); color: var(--color-error-text); }
+.rec-tools .btn[disabled] { opacity: .5; cursor: default; }
+/* D-85 (rule 26): a picked tile is marked by its tick box only; its fill stays neutral. */
+.rec-pick { position: absolute; top: var(--space-sm); left: var(--space-sm); z-index: 1; display: inline-flex; align-items: center; gap: var(--space-xs);
+  min-width: 44px; min-height: 44px; justify-content: center; padding: var(--space-xs) var(--space-sm); font-size: var(--text-xs); font-weight: 600;
+  color: var(--color-text-primary); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); cursor: pointer; }
+.rec-pick.is-off { color: var(--color-text-secondary); cursor: default; }
+.rec-pick input { width: 20px; height: 20px; margin: 0; accent-color: var(--color-accent); }
+
+/* Recorded: a wrapping grid of picture cards. A programme image fills the picture; a channel logo (or the
+   placeholder) is shown whole on a plain raised surface, never stretched or cropped. */
+.rec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-md); }
+.rec-tile { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
+.rec-art { aspect-ratio: 16 / 9; overflow: hidden; background: var(--color-hover-raised); }
+.rec-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.rec-art.is-logo { background: var(--color-surface-hover); }
+.rec-art.is-logo img { box-sizing: border-box; padding: var(--space-lg) 20%; object-fit: contain; }
+.rec-tile-bar { height: 4px; background: var(--color-border); }
+.rec-tile-bar > span { display: block; height: 100%; background: var(--color-accent); }
+.rec-tile-body { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: var(--space-md); }
+.rec-tile-body .rec-actions { justify-content: flex-start; flex-wrap: nowrap; margin-top: auto; padding-top: var(--space-md); }
+.rec-tile-body .rec-actions .btn-play { flex: 1; }
+
+/* Coming up: a slim strip of compact items */
+.rec-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--space-sm); }
+.rec-chip { display: flex; flex-direction: column; gap: var(--space-2xs); min-width: 0; padding: var(--space-sm) var(--space-md);
+  background: var(--color-bg-tertiary); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.rec-when { font-size: var(--text-sm); color: var(--color-text-secondary); }
+.rec-chip .rec-title { font-size: var(--text-sm); }
+.rec-chip .rec-clash { margin-top: var(--space-xs); padding: var(--space-xs) var(--space-sm); font-size: var(--text-xs); }
+.rec-chip-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm); margin-top: auto; padding-top: var(--space-xs); }
+.rec-chip-foot .rec-actions .btn { min-height: 36px; padding: var(--space-xs) var(--space-md); }
+/* Rig T3 (15 Nov 2026): the 36 px base rule above came after the coarse-pointer 44 px one and won; touch keeps 44. */
+@media (pointer: coarse) {
+  .settings-section input:is([type="text"], [type="number"], [type="password"], [type="email"], [type="url"]):not([class]),
+  .settings-section select:not([class]) { min-height: 44px; }
+}
+/* Rig T3: below 768 px the build label wrapped and pushed the nav out of the bar (481 to 520 px); Status has the build. */
+@media (max-width: 768px) {
+}
+
+/* Rules and recent problems: rows */
+.rec-two { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-lg); margin-bottom: var(--space-lg); }
+.rec-two > .rec-card { flex: 3 1 420px; margin-bottom: 0; }
+.rec-two > #recent-problems-section { flex: 2 1 300px; }
+.rec-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.rec-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-md);
+  padding: var(--space-md) 0; border-top: 1px solid var(--color-border); }
+.rec-row:first-child { padding-top: 0; border-top: 0; }
+.rec-row:last-child { padding-bottom: 0; }
+
+/* A field (search, sort), and a line of help */
+.rec-input { flex: 1 1 240px; min-width: 0; min-height: 44px; padding: var(--space-sm) var(--space-md); font: inherit; font-size: var(--text-md);
+  color: var(--color-text-primary); background: var(--color-bg-primary); border: 1px solid var(--color-control-border); border-radius: var(--radius-md); }
+.rec-input::placeholder { color: var(--color-text-secondary); }
+.rec-hint { margin: 0; font-size: var(--text-sm); color: var(--color-text-secondary); }
+
+/* Nothing recorded, or nothing could be loaded: the small pig mark, the words, one button */
+.state-block.rec-empty { padding: var(--space-xl) var(--space-lg); gap: var(--space-sm); background: none; border: 0; }
 .rec-empty::before { content: ""; width: 72px; height: 72px; margin-bottom: var(--space-xs); background: url('/img/brand/mark.svg') center / contain no-repeat; }
 .rec-empty .state-block-title { font-size: var(--text-lg); font-weight: 600; }
 .rec-empty .state-block-detail { max-width: 34rem; color: var(--color-text-secondary); }
 .rec-empty .state-block-action { min-height: 44px; margin-top: var(--space-sm); justify-content: center; font-size: var(--text-md); }
 
-/* Loading: shapes only (the status line speaks). */
-.rec-sk { display: block; background: var(--color-bg-tertiary); animation: sports-pulse 1.6s ease-in-out infinite; }
-.rec-sk-card { height: 200px; border-radius: 20px; }
-.rec-sk-row { height: 76px; border-radius: 12px; }
-[aria-hidden="true"]:has(> .rec-sk) { margin-top: var(--space-lg); }
+/* Loading: the page's shape, no text (the one status line is in the Recorded heading); still under reduced motion */
+.rec-sk { display: block; background: var(--color-bg-tertiary); border-radius: var(--radius-sm); animation: sports-pulse 1.6s ease-in-out infinite; }
+.rec-sk-tile, .rec-sk-chip { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--color-border); }
+.rec-sk-tile { border-radius: var(--radius-lg); }
+.rec-sk-chip { gap: var(--space-sm); padding: var(--space-md); border-radius: var(--radius-md); }
+.rec-sk-art { aspect-ratio: 16 / 9; border-radius: 0; }
+.rec-sk-body { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md); }
+.rec-row .rec-sk-body { padding: 0; }
+.rec-sk-line { width: 70%; height: 14px; }
+.rec-sk-line.is-short { width: 40%; }
+.rec-sk-button { width: 100%; height: 40px; margin-top: var(--space-sm); }
 @media (prefers-reduced-motion: reduce) { .rec-sk { animation: none; } }
 
-/* The phone (the iPhone design): the three buttons share one bar, one column of cards, the filter beside Library. */
-@media (max-width: 767px) {
-  .rec-wrap { --across: 1; padding: var(--space-xs) var(--space-md) var(--space-xl); }
-  .rec-head { display: block; }
-  .rec-head .rec-tools { display: none; }
-  .rec-tabs { gap: 0; padding: var(--space-xs); border-radius: 14px; background: var(--color-fill-row); }
-  .rec-tabs .rec-pill { flex: 1 1 auto; min-height: 44px; padding: 0 var(--space-xs); border-radius: 10px; background: none; }
-  .rec-tabs .rec-pill[aria-pressed="true"] { background: color-mix(in srgb, var(--color-accent) 28%, transparent); }
-  .rec-tabs .pig-amount { color: var(--color-text-secondary); font-weight: 400; }
-  .rec-phone { display: block; }
-  .rec-heading { align-items: center; margin-top: var(--space-md); }
-  .rec-heading h3 { font-size: var(--text-lg); }
-  .rec-heading .rec-note:not(.rec-phone) { display: none; }
-  .rec-heading-tools { display: flex; margin-left: auto; }
-  .rec-heading-tools .rec-pill { padding: 0 var(--space-md); }
-  .rec-continue { grid-auto-flow: row; grid-auto-columns: auto; margin: 0; padding: 0; overflow: visible; }
-  .rec-continue:not(.is-all) > :nth-child(n + 3) { display: none; }
-  .rec-see-all { width: 100%; margin-top: var(--space-md); border-radius: 14px; }
-  .rec-sk-card { height: 124px; border-radius: 16px; }
-  .rec-columns { display: none; }
-  .rec-row.is-booking { grid-template-columns: 76px minmax(0, 1fr); row-gap: var(--space-2xs); }
-  .rec-row.is-booking .rec-art { display: none; }
-  .rec-row.is-booking > :is(.rec-where, .rec-by, .rec-clash) { grid-column: 2; }
-  .rec-row.is-rule { grid-template-columns: 48px minmax(0, 1fr); row-gap: var(--space-2xs); }
-  .rec-row.is-rule > :is(.rec-where, .rec-by) { grid-column: 2; }
-  .rec-row > :is(.rec-where, .rec-by) { color: var(--color-text-secondary); font-size: var(--text-sm); }
-  .rec-by { flex-flow: row wrap; gap: 0; }
-  .rec-by > .rec-sub::before { content: "\00a0· "; }
-  .rec-start, .rec-title { font-size: var(--text-md); }
-  .rec-now { font-size: var(--text-xs); }
+@media (pointer: coarse) {
+  .rec-actions .btn, .rec-chip-foot .rec-actions .btn { min-height: 44px; }
+  .rec-actions .btn-more { width: 44px; }
+}
+@media (max-width: 480px) {
+  .rec-wrap { padding: 0 var(--space-md) var(--space-xl); }
+  .rec-card { padding: var(--space-md); margin-bottom: var(--space-md); }
+  .rec-two { gap: var(--space-md); margin-bottom: var(--space-md); }
+  .rec-grid, .rec-strip { grid-template-columns: minmax(0, 1fr); }
+  .rec-tile .rec-art { aspect-ratio: 21 / 9; }
+  .rec-actions .btn, .rec-chip-foot .rec-actions .btn { min-height: 44px; }
+  .rec-actions .btn-more { flex: 0 0 44px; width: 44px; }
+  .rec-row { grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .rec-row > .rec-actions, .rec-chip-foot .rec-actions { justify-content: stretch; flex-wrap: nowrap; }
+  .rec-row > .rec-actions .btn, .rec-chip-foot .rec-actions .btn { flex: 1; }
+  .rec-chip-foot { flex-direction: column; align-items: stretch; }
+  .rec-chip-foot > .rec-tag { align-self: flex-start; }
+  .state-block.rec-empty { padding: var(--space-lg) var(--space-sm); }
+  .state-block.rec-empty .state-block-action { width: 100%; }
 }
 
 /* #276: the "⋯" menu (UI.menu in ui.js): on the page, not in the card, so nothing clips it; ui.js keeps it in the window. */
@@ -145,6 +207,23 @@
   font-size: var(--text-2xl);
   line-height: 1;
   cursor: pointer;
+}
+
+.resume-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-xl) var(--space-lg);
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-md);
+}
+
+.resume-choice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-sm);
 }
 
 /* ==========================================================================

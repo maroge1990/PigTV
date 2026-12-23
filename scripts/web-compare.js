@@ -58,7 +58,7 @@ async function fill(side) {
     side.token.admin = (await ask('POST', '/api/auth/login', ADMIN, null)).token;
     await ask('POST', '/api/auth/users', { ...VIEWER, role: 'viewer' });
     side.token.viewer = (await ask('POST', '/api/auth/login', VIEWER, null)).token;
-    await ask('PUT', '/api/settings', { recordingsPath: side.recordings, minFreeSpaceGB: 1, maxProviderStreams: 3 });
+    await ask('PUT', '/api/settings', { recordingsPath: side.recordings, minFreeSpaceGB: 1, maxConcurrentRecordings: 2, maxProviderStreams: 2 });
     const add = async (name, port) => {
         const { id } = await ask('POST', '/api/sources', { type: 'xtream', name, url: `http://127.0.0.1:${port}`, username: 'pigtv', password: 'fake' });
         await until(`${name} synced`, async () => (await ask('GET', '/api/sources/status')).some(r => r.source_id === id && r.type === 'all' && r.status === 'success'));
@@ -337,8 +337,8 @@ const JOURNEYS = {
     guide: [['open', '#guide', { styles: true }], ['a programme', press('.epg-program:not(.past)'), { styles: true }], ['close it', key('Escape')], ['later', press('#guide-next')], ['a later programme', press('.epg-program[data-recordable="true"]')], ['record it', press('dialog button:has-text("Record")'), {}, admin],
         ['close', key('Escape')], ['earlier', press('#guide-prev')], ['search', type('#epg-search', 'news')], ['a result', press('.epg-hit')], ['close that', key('Escape')], ['one group', page => page.locator('#epg-group-select').selectOption({ index: 2 })]],
     recordings: [['open', '#recordings', { styles: true }], ['a recording\'s menu', press('#recordings-list [data-action="more"]')], ['close', key('Escape')],
-        ['the filter', press('[data-action="filter"]'), { styles: true }], ['close it', key('Escape')], ['Scheduled', press('#scheduled-tab'), { styles: true }], ['a booking', press('[data-action="booking"]')], ['cancel or skip it', press('.popup-row')],
-        ['undo', press('button:has-text("Undo")')], ['Recurring', press('#recurring-tab'), { styles: true }], ['a rule', press('[data-action="rule"]')], ['stop it', press('.popup-row:not([role])')], ['leave', page => page.evaluate(() => { location.hash = '#guide'; })]],
+        ['a rule without words', press('#rule-add-form button')], ['a rule', async page => { await page.fill('#rule-add-match', 'Collingwood'); await page.click('#rule-add-form button'); }], ['cancel a booking', press('#scheduled-recordings-list button:has-text("Cancel")')],
+        ['undo', press('button:has-text("Undo")')], ['delete a rule', press('#recording-rules-list button:has-text("Delete")')], ['leave', page => page.evaluate(() => { location.hash = '#guide'; })]],
     sport: [['open', '#sports', { styles: true }], ['a card\'s menu', right('#page-sports [data-act="game"]'), {}, admin], ['close', key('Escape')], ['down the page', page => page.evaluate(() => { const p = document.querySelector('#page-sports'); p.scrollTop = 900; window.scrollTo(0, 900); })],
         ['a sport', page => page.evaluate(() => { location.hash = '#sports/American%20football'; }), { styles: true }], ['back', page => page.goBack()], ['Search', key('/')], ['for a team', type('#global-search-input', 'packers')], ['close Search', key('Escape')]],
     settings: [['open', '#settings', { styles: true }], ...['channels', 'playback', 'recording', 'sports', 'system'].map(t => [t, press(`.tab[data-tab="${t}"]`), { styles: true }, admin]), ['numbers', async page => { await page.click('.tab[data-tab="channels"]'); await page.click('.subtab[data-subtab="lineup"]'); }, { styles: true }, admin],

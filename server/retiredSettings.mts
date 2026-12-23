@@ -11,9 +11,7 @@
  * (`overlayDuration`, `defaultVolume`, `rememberVolume`). Comskip always uses its bundled tuning (`comskipIniPath`,
  * which nothing could set).
  * Compressing a recording was removed on 22 Dec 2026 (Mark): `postRecordCodec`, `postRecordBitrateKbps`,
- * `postRecordKeepOriginal`. So was the web's arrow-keys switch (`arrowKeysChangeChannel`): they change the channel.
- * So was the pilot's list of groups a sync never imports (`importExclusions`): hiding a group does the job. So was
- * `maxConcurrentRecordings`: the providers' connections decide it (D-92, streamCoordinator.recordingSlots).
+ * `postRecordKeepOriginal`.
  */
 const RETIRED: readonly string[] = Object.freeze(['autoPlayNextEpisode', 'autoTranscode', 'forceProxy', 'forceRemux', 'forceTranscode',
     'forceVideoTranscode', 'probeCacheTTL', 'requireStreamAuth', 'seriesProbeCacheDays', 'showMovies', 'showSeries',
@@ -22,6 +20,5 @@ const RETIRED: readonly string[] = Object.freeze(['autoPlayNextEpisode', 'autoTr
     'maxResolution', 'quality', 'audioMixPreset', 'upscaleEnabled', 'upscaleMethod', 'upscaleTarget',
     'overlayDuration', 'defaultVolume', 'rememberVolume',
     'comskipIniPath',
-    'postRecordCodec', 'postRecordBitrateKbps', 'postRecordKeepOriginal', 'arrowKeysChangeChannel', 'importExclusions',
-    'maxConcurrentRecordings']);
+    'postRecordCodec', 'postRecordBitrateKbps', 'postRecordKeepOriginal']);
 export default RETIRED;

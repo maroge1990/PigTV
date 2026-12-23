@@ -1072,7 +1072,7 @@ test('with one slot, a booking the viewer keeps gives way to its moved game\'s n
         const [next] = booked(r.id), why = `${what}: ${how}`;
         assert.deepEqual([next.program_start, next.sport_game_id], [T + 3.2 * H, AFL], why);
         assert.deepEqual([row(mine.id).status, row(mine.id).sport_game_id, row(mine.id).chosen_at], ['scheduled', null, null], why);
-        const { beatenBy } = clash.clashOutcome(scheduled.listUpcoming(), { maxProviderStreams: 1 }, { hard: true });
+        const { beatenBy } = clash.clashOutcome(scheduled.listUpcoming(), { maxConcurrentRecordings: 1 }, { hard: true });
         assert.deepEqual([beatenBy.get(mine.id), beatenBy.get(next.id) || []], [[next.id], []], why);
         fixture(AFL, T + 3.2 * H, 'Collingwood', 'Carlton', { state: 'live' });
         sqlite.getDb().prepare("UPDATE scheduled_recordings SET status = 'recording' WHERE id = ?").run(mine.id);

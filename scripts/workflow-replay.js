@@ -456,6 +456,19 @@ const JOBS = {
             body: side => ({ order: [...side.vars.categories].reverse().map(ref), hidden: [ref(side.vars.categories[0])] }) });
         await t.call('the guide in that order', 'GET', '/api/library/guide?limit=500', { as: 'viewer' });
         await t.call('back to the provider\'s order', 'PUT', '/api/me/guide-categories', { as: 'viewer', body: { order: [], hidden: [] } });
+        await t.call('groups a sync may leave out', 'GET', side => `/api/sources/${side.vars.source}/import-exclusions`);
+        await t.call('not one with a favourite', 'PUT', side => `/api/sources/${side.vars.source}/import-exclusions`, { refused: 409,
+            body: side => ({ categoryIds: [String(channelNamed(side, 'BBC ONE').category)] }) });
+        const resync = async (step, categoryIds) => {
+            await t.call(step, 'PUT', side => `/api/sources/${side.vars.source}/import-exclusions`, { body: side => ({ categoryIds: categoryIds(side) }) });
+            await beforeSync(t, side => side.vars.source);
+            await t.call('a sync', 'POST', side => `/api/sources/${side.vars.source}/sync`, { quiet: true, body: {} });
+            await t.until('its sync', syncDone(side => side.vars.source));
+        };
+        await resync('leave a group out', side => [String(side.vars.categories.find(c => /FILLER/.test(c.name)).id)]);
+        await t.call('the guide without that group', 'GET', '/api/library/guide?limit=500');
+        await resync('take it back', () => []);
+        await t.call('the line-up with it back', 'GET', '/api/lineup');
         await t.call('take the favourite away', 'DELETE', '/api/favorites', { as: 'viewer', body: side => item(side, 'BBC ONE') });
     },
     async links(t) {

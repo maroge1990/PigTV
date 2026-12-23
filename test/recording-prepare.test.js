@@ -530,3 +530,97 @@ test('K: a withdrawal that cannot remove its file (I/O error) records it for the
     assert.equal(fs.existsSync(file), false);
     assert.equal(listed(), 0);
 });
+
+test('#555: an MP4 at the name it would take that is another recording\'s is neither removed nor taken', async () => {
+    for (const seconds of [10, 60]) { // one that fails this recording's check (it was deleted), one that passes it (it was adopted)
+        const other = makeRecording(), r = makeRecording();
+        fs.writeFileSync(r.mp4, 'the other recording');
+        getDb().prepare('UPDATE recordings SET file_path = ? WHERE id = ?').run(r.mp4, other.id);
+        behaviour.durations[r.mp4] = seconds;
+        await engine._prepareRecording(row(r.id));
+        assert.equal(fs.readFileSync(r.mp4, 'utf8'), 'the other recording');
+        assert.equal(row(other.id).file_path, r.mp4);
+        assert.equal(row(r.id).file_path, r.native, 'its own MP4, under another name');
+        assert.equal(row(r.id).native_status, 'ready');
+        assert.equal(fs.readFileSync(r.native, 'utf8'), 'encoded');
+        await engine.deleteRecording(r.id);
+        assert.ok(fs.existsSync(r.mp4), 'nor when this one is deleted');
+    }
+});
+
+const owners = load('services/recordingOwners.mts');
+const pointAt = (id, column, file) => getDb().prepare(`UPDATE recordings SET ${column} = ? WHERE id = ?`).run(file, id);
+
+test('#555: a .native.mp4 that is another recording\'s is not served, taken or deleted; this one\'s MP4 gets a name of its own', async () => {
+    for (const passes of [true, false]) {
+        const other = makeRecording(), r = makeRecording();
+        const own = r.native.replace(/\.native\.mp4$/, `.native-${r.id}.mp4`);
+        fs.writeFileSync(r.native, 'the other recording');
+        fs.writeFileSync(r.mp4, 'a third one'); // so the MP4 cannot take "<name>.mp4" either
+        const third = makeRecording();
+        pointAt(other.id, 'file_path', r.native);
+        pointAt(third.id, 'file_path', r.mp4);
+        if (!passes) behaviour.durations[own] = 10;
+        assert.equal(await engine.ensureNativePlayback(row(r.id)), own, 'a Play');
+        await engine._prepareRecording(row(r.id));
+        assert.equal(row(r.id).file_path, passes ? own : r.file);
+        assert.equal(row(r.id).native_status, passes ? 'ready' : 'pending');
+        assert.equal(fs.existsSync(own), passes, 'only its own MP4 goes when it fails its check');
+        await engine.deleteRecording(r.id);
+        assert.equal(fs.existsSync(own), false);
+        assert.equal(fs.readFileSync(r.native, 'utf8'), 'the other recording');
+        assert.equal(fs.readFileSync(r.mp4, 'utf8'), 'a third one');
+    }
+});
+
+test('#555: an MP4 given to another recording while it was checked is neither deleted nor taken', async () => {
+    for (const passes of [true, false]) {
+        const other = makeRecording(), r = makeRecording();
+        fs.writeFileSync(r.mp4, 'left there');
+        engine._nativeTools.duration = async (file) => {
+            if (file !== r.mp4) return 60;
+            if (fs.existsSync(r.mp4) && calls.checking) pointAt(other.id, 'file_path', r.mp4); // the first call only looks whether it is whole
+            calls.checking = true;
+            return passes ? 60 : 10;
+        };
+        calls.checking = false;
+        await engine._prepareRecording(row(r.id));
+        assert.equal(row(other.id).file_path, r.mp4, 'it was given away during the check');
+        assert.equal(fs.readFileSync(r.mp4, 'utf8'), 'left there');
+        assert.equal(row(r.id).file_path, r.file);
+        assert.ok(fs.existsSync(r.file), 'its own original stays');
+        assert.equal(row(r.id).native_status, 'pending', 'tried again');
+    }
+});
+
+test('#555: deleting a recording removes its file though another\'s has the same name in other capitals', async (t) => {
+    const lower = path.join(dir, 'capitals.ts'), upper = path.join(dir, 'CAPITALS.ts');
+    fs.writeFileSync(lower, 'one');
+    if (fs.existsSync(upper)) return t.skip('this disk does not tell capitals apart');
+    fs.writeFileSync(upper, 'two');
+    const a = makeRecording(), b = makeRecording();
+    pointAt(a.id, 'file_path', lower);
+    pointAt(b.id, 'file_path', upper);
+    await engine.deleteRecording(a.id);
+    assert.deepEqual([fs.existsSync(lower), fs.existsSync(upper)], [false, true]);
+    await engine.deleteRecording(b.id);
+    assert.equal(fs.existsSync(upper), false);
+});
+
+test('#555: what is another recording\'s: its file, its kept original, or a file being put in place; in any case', () => {
+    const a = makeRecording(), b = makeRecording(), file = path.join(dir, 'Whose.mp4');
+    assert.equal(owners.anothers(file, a.id), false);
+    for (const column of ['file_path', 'segment_original']) {
+        const was = row(b.id)[column];
+        pointAt(b.id, column, file);
+        assert.equal(owners.anothers(file, a.id), true, column);
+        assert.equal(owners.anothers(file.toUpperCase(), a.id), true, `${column}, another case`);
+        assert.equal(owners.anothers(file, b.id), false, 'its own');
+        pointAt(b.id, column, was);
+    }
+    owners.published(file, b.id, 'identity');
+    assert.equal(owners.anothers(file, a.id), true, 'being put in place');
+    assert.equal(owners.anothers(file, b.id), false);
+    owners.forget(file);
+    assert.equal(owners.anothers(file, a.id), false);
+});

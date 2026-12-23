@@ -472,7 +472,6 @@ test('the coordinator treats a standby as abandoned: a viewer and a recording ta
     const rec = await silently(() => coordinator.requestForRecording({ id: 41, title: 'News' }, settings));
     assert.equal(rec.allowed, true);
     assert.equal(registry.has(sb.id), false, 'the standby was released');
-    coordinator.releaseLease(rec.lease);
 
     // A viewer and a standby on a provider with two connections: the recording takes the
     // standby's, and the viewer is not asked.
@@ -481,7 +480,6 @@ test('the coordinator treats a standby as abandoned: a viewer and a recording ta
     const sb2 = fakeSession({ owner: 'standby:s9', standby: true });
     const rec2 = await silently(() => coordinator.requestForRecording({ id: 42, title: 'Match' }, two));
     assert.deepEqual([rec2.allowed, rec2.prompted], [true, undefined]);
-    coordinator.releaseLease(rec2.lease);
     assert.equal(registry.has(sb2.id), false);
     assert.equal(registry.has(viewer.id), true);
     assert.equal(coordinator._prompts.has(42), false);
@@ -1072,6 +1070,7 @@ test('#4: when the ordinary path after a failed renewal finds nothing either, th
 test('0924: renewal is on by default: a relay play on the default settings opts into renewal; an explicit off does not', async () => {
     const defaults = load('db.mts').getDefaultSettings();
     assert.equal(defaults.ingestReconnectRenewal, true);
+    assert.match(fs.readFileSync(path.join(sandbox, 'server/db.mts'), 'utf8'), /ingestReconnectRenewal: true,/);
     for (const [settings, on] of [[{ ...defaults, relayEnabled: true }, true], [{ ...defaults, relayEnabled: true, ingestReconnectRenewal: false }, false]]) {
         const s = fakeSession(); write(s, 0, 1);
         const r = await silently(() => relay.adopt(s, ctx({ settings })));

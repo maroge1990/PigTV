@@ -49,7 +49,7 @@ test('0182: Providers is the one page for content input; Sources and the Backup 
         'Yours, then Server');
     assert.deepEqual([...html.matchAll(/class="subtab[^"]*" data-subtab="(\w+)"/g)].map(m => m[1]), ['content', 'lineup', 'epg']);
     assert.doesNotMatch(html, /id="tab-debug"|id="kill-all-streams"|setting-stream-format|Stream Processing/, 'Debug moved to Status; the dead stream format setting is gone');
-    assert.match(js('pages/Settings.js'), /panels: \['content', 'lineup', 'epg'\][\s\S]*panels: \['playback'\]/);
+    assert.match(js('pages/Settings.js'), /panels: \['content', 'lineup', 'epg'\][\s\S]*panels: \['player', 'transcode'\]/);
     assert.match(html, /pages\/ProvidersSettings\.js/);
     assert.match(html, /pages\/BackupLinksSettings\.js[^>]*>[\s\S]*pages\/Settings\.js/, 'loaded before Settings.js, which builds them');
 });

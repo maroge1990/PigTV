@@ -111,8 +111,8 @@ test('#295: the status text tokens carry the brand 1.9.1 values, light and dark'
 
 test('#295: status tags and words are coloured with the text shades, never the bright colour', () => {
     const textOf = (sel) => find(sel).map(r => (r.body.match(/(?<![-\w])color:\s*[^;]+/g) || []).join(';')).join(';');
-    const want = { '.rec-clash.is-warn': 'warning', '.rec-now': 'error', '.rec-title .star': 'accent',
-        '.provider-soon': 'warning', '.provider-busy': 'warning', '.link-badge.warn': 'warning', '.link-badge.bad': 'error',
+    const want = { '.rec-tag.is-ok': 'success', '.rec-tag.is-warn': 'warning', '.rec-tag.is-bad': 'error', '.rec-tag.is-recording': 'accent',
+        '.rec-err': 'error', '.provider-soon': 'warning', '.provider-busy': 'warning', '.link-badge.warn': 'warning', '.link-badge.bad': 'error',
         '.status-failure': 'error', '.lineup-status.error': 'error', '.field-error': 'error' };
     for (const [sel, kind] of Object.entries(want)) {
         const c = textOf(sel);
@@ -122,12 +122,17 @@ test('#295: status tags and words are coloured with the text shades, never the b
     assert.doesNotMatch(css, /(?<![-\w])color:\s*var\(--color-(success|warning|error)\b(?!-)/);
 });
 
+test('#295: Providers > Groups never imported keeps the tick box beside the name on a phone', () => {
+    const row = ALL.find(r => phone.test(r.media) && r.selectors.includes('.setting-item.import-exclusion'));
+    assert.ok(row && /display:\s*grid/.test(row.body) && /grid-template-columns:\s*auto 1fr/.test(row.body));
+});
+
 // Rig T3 of the web leftovers batch (15 Nov 2026): three things the static checks above missed.
-test('rig: Recordings\' Delete for several is a neutral button with red text, never red on red', () => {
-    const of = (sel) => rules().filter(r => r.media === '' && r.selectors.some(s => s.trim() === sel)).map(r => r.body).join(';');
-    assert.match(of('.rec-pill'), /background:\s*var\(--color-fill-secondary\)/, 'neutral background');
-    assert.match(of('.rec-pill.is-danger'), /color:\s*var\(--color-error-text\)/, 'status text red');
-    assert.doesNotMatch(of('.rec-pill.is-danger'), /background/);
+test('rig: Recordings\' Delete selected is a neutral button with red text, never red on red', () => {
+    const all = rules().filter(r => r.media === '' && r.selectors.some(s => s.replace(/\s+/g, ' ') === '.rec-tools .btn-danger'));
+    const body = all.map(r => r.body).join(';');
+    assert.match(body, /background:\s*var\(--color-bg-tertiary\)/, 'neutral background');
+    assert.match(body, /color:\s*var\(--color-error-text\)/, 'status text red');
 });
 test('rig: bare Settings fields are 44 px on touch, after the 36 px base rule', () => {
     const idxBase = css.indexOf('min-height: 36px');

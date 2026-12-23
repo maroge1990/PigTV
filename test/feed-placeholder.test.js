@@ -160,7 +160,7 @@ before(async () => {
                             VALUES (?, 's2', ?, '901', 'exact', 'auto', 1, ?)`).run(A.id, B.id, Date.now());
     sqlite.getDb().prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, updated_at)
                             VALUES (?, 's4', ?, '901', 'exact', 'auto', 1, ?)`).run(A.id, B.id, Date.now());
-    await db.settings.update({ maxProviderStreams: 2, relayEnabled: false });
+    await db.settings.update({ maxProviderStreams: 2, sharedIngestEnabled: true, relayEnabled: false });
 
     const app = express();
     app.use(express.json());

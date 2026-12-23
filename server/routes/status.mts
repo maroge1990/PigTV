@@ -419,12 +419,12 @@ router.get('/', async (req, res) => {
                 } catch (e) { return []; }
             }),
             // R12: the database copies in data/backups (file name, why, when, size; never a path).
-            backups: (() => {
+            backups: detail(() => {
                 try {
                     return dbBackup.list(databasePath())
                         .map(({ file, reason, at, bytes, compressed }) => ({ file, reason, at, bytes, compressed }));
                 } catch (e) { return []; }
-            })(),
+            }),
             // #43 (0897): a copy waiting for plays to end, the last nightly run (late or forced), the second copy's state.
             backupState: (() => { try { return dbBackup.status(); } catch (e) { return null; } })(),
             disk: detail(() => ({

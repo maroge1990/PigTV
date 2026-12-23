@@ -74,7 +74,7 @@ before(async () => {
     d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
                VALUES (?, ?, 'pos_1', 'live', 'Fox Sports 505', 'Sport', 0, 1, 's101', ?)`).run(`${A.id}:pos_1`, A.id, url.A);
     fs.mkdirSync(share, { recursive: true });
-    await db.settings.update({ recordingsPath: share, minFreeSpaceGB: 0, maxProviderStreams: 6 });
+    await db.settings.update({ recordingsPath: share, minFreeSpaceGB: 0, maxConcurrentRecordings: 5 });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: path.join(sandbox, 'no-ffprobe') });
     engine.shutdown(); // the test drives tick() itself
 
@@ -1892,7 +1892,7 @@ test('DVR-4: cancelled while a resumed segmented recording awaits its shared fee
     const real = ingest.subscribe;
     const held = {};
     replaceExport(ingest, 'subscribe', () => new Promise((resolve) => Object.assign(held, { resolve, asked: true })));
-    db.settings._fixedForTests({ sharedIngestEnabled: true });
+    await db.settings.update({ sharedIngestEnabled: true });
     try {
         tuning.endGraceMs = 0;
         const { s, rec, workDir } = leftByACrash({ windowMs: 20000 });
@@ -1916,7 +1916,7 @@ test('DVR-4: cancelled while a resumed segmented recording awaits its shared fee
         assert.notEqual(recordings.getById(rec.id).segment_state, 'capturing');
     } finally {
         replaceExport(ingest, 'subscribe', real);
-        db.settings._fixedForTests({ sharedIngestEnabled: false });
+        await db.settings.update({ sharedIngestEnabled: false });
     }
 });
 

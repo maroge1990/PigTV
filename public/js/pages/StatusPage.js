@@ -17,8 +17,7 @@ class StatusPage {
         this.timer = null;
         this.refreshMs = 5000;
         this.shown = false;
-        // R16: per container, section key -> the html last drawn, so an unchanged section is left alone
-        this.rendered = { 'status-content': new Map(), 'status-more': new Map() };
+        this.rendered = new Map(); // R16: section key -> the html last drawn, so an unchanged section is left alone
         this.showDetails = false;
         try { this.showDetails = localStorage.getItem(StatusPage.DETAILS_KEY) === '1'; } catch (e) { /* storage blocked: closed */ }
         // R16: nothing is polled while the tab is hidden; on return it refreshes at once.
@@ -29,7 +28,7 @@ class StatusPage {
         });
         // 0182: stopping a stuck stream moved here from Settings -> Debug. The table is rebuilt
         // every 5 s, so the buttons are handled where they bubble to.
-        for (const id of Object.keys(this.rendered)) document.getElementById(id)?.addEventListener('click', (e) => {
+        document.getElementById('status-content')?.addEventListener('click', (e) => {
             const button = e.target?.closest?.('button[data-status-details], button[data-kill-session], button[data-kill-all], button[data-backup-download]');
             if (!button) return;
             if (button.dataset?.statusDetails !== undefined) this.toggleDetails();
@@ -72,25 +71,24 @@ class StatusPage {
         if (this.showDetails) this.loadExtras();
         // #129 (0370): the last answer has no details when they were closed, so opening them asks again.
         if (this.showDetails && this.shown) { this.refresh(); return; }
-        if (this.lastStatus) this.draw(this.lastStatus);
+        if (this.lastStatus) {
+            const content = document.getElementById('status-content');
+            if (content) this.paint(content, this.lastStatus);
+        }
     }
 
-    /** The hardware, the guide categories and the sport found in the guide sit outside the refreshed content: they are details too. */
+    /** The guide categories and the sport found in the guide sit outside the refreshed content: they are details too. */
     syncEpgPanel() {
         const panel = document.getElementById('status-epg-categories');
         if (panel && panel.style) panel.style.display = this.showDetails ? '' : 'none';
-        for (const id of ['status-hardware', 'status-sport']) {
-            const el = document.getElementById(id);
-            if (el) el.hidden = !this.showDetails;
-        }
+        const sport = document.getElementById('status-sport');
+        if (sport) sport.hidden = !this.showDetails;
     }
 
     /** What those panels hold: read once per visit, not every 5 s. */
     loadExtras() {
         this.loadEpgCategories();
-        const settings = this.app?.pages?.settings;
-        settings?.sportPreview?.loadSports();
-        settings?.hardware?.loadHardwareInfo();
+        this.app?.pages?.settings?.sportPreview?.loadSports();
     }
 
     async kill(button) {
@@ -141,27 +139,14 @@ class StatusPage {
     }
 
     /**
-     * What an admin acts on goes above the notifications form, which is the page's own and never redrawn (what is being typed
-     * stays); "Show details" and what it opens go below it.
-     */
-    draw(status) {
-        const parts = this.parts(status);
-        const cut = parts.findIndex(([k]) => k === 'details');
-        this.paint('status-content', parts.slice(0, cut));
-        this.paint('status-more', parts.slice(cut));
-    }
-
-    /**
      * R16: draw only the sections whose html changed. Falls back to one full draw when the set of
      * sections changed or a section's element is missing. An open <details> inside a redrawn
      * section stays open, and the scroll position is put back.
      */
-    paint(id, parts) {
-        const content = document.getElementById(id);
-        if (!content) return 0;
-        const rendered = this.rendered[id];
+    paint(content, status) {
+        const parts = this.parts(status);
         const keys = parts.map(p => p[0]).join('|');
-        const sameShape = rendered.size === parts.length && [...rendered.keys()].join('|') === keys;
+        const sameShape = this.rendered.size === parts.length && [...this.rendered.keys()].join('|') === keys;
         const scroller = content.closest?.('.settings-body') || content.parentElement || null;
         const top = scroller ? scroller.scrollTop : 0;
         const open = [...(content.querySelectorAll?.('details') || [])].map(d => !!d.open);
@@ -172,14 +157,14 @@ class StatusPage {
             changed = parts.length;
         } else {
             for (const [k, html] of parts) {
-                if (rendered.get(k) === html) continue;
+                if (this.rendered.get(k) === html) continue;
                 const el = content.querySelector?.(`[data-status-section="${k}"]`);
                 if (!el) { content.innerHTML = parts.map(([kk, h]) => wrap(kk, h)).join(''); changed = parts.length; break; }
                 el.innerHTML = html;
                 changed++;
             }
         }
-        this.rendered[id] = new Map(parts);
+        this.rendered = new Map(parts);
         if (changed) {
             const now = content.querySelectorAll?.('details') || [];
             [...now].forEach((d, i) => { if (open[i]) d.open = true; });
@@ -195,13 +180,13 @@ class StatusPage {
             const status = await API.status.get({ details: this.showDetails });
             this.lastStatus = status;
             this.app?.pages?.settings?.menu?.fromStatus(status);
-            this.draw(status);
+            if (content) this.paint(content, status);
             if (updated) updated.textContent = `Updated ${UI.clock(status.generatedAt || Date.now())} · every 5 s`;
         } catch (err) {
             console.error('Status refresh failed:', err);
             if (updated) updated.textContent = 'Could not refresh: trying again every 5 s.';
             if (content && !content.querySelector('.status-section')) {
-                this.rendered['status-content'] = new Map();
+                this.rendered = new Map();
                 UI.setState(content, 'error', 'The server status could not be loaded.', { run: () => this.refresh() });
             }
         }
@@ -484,11 +469,9 @@ class StatusPage {
 
         add('week', this.renderWeek(status));
 
-        add('backups', this.renderBackups(status));
-
         // ---- everything kept for troubleshooting ----
         add('details', `<p class="status-details-toggle"><button type="button" class="btn btn-sm btn-secondary" data-status-details aria-expanded="${this.showDetails}">${this.showDetails ? 'Hide details' : 'Show details'}</button>`
-            + ' <span class="setting-hint">For troubleshooting: recent plays, stream internals, feed lag, server load, sync, catch-up, disk, graphics hardware and what the guide holds.</span></p>');
+            + ' <span class="setting-hint">For troubleshooting: recent plays, stream internals, feed lag, server load, sync, catch-up, backups and disk.</span></p>');
         if (this.showDetails) this.detailParts(status, add);
 
         const b = status.build || {};
@@ -673,26 +656,18 @@ class StatusPage {
             add('catchup', this.section('Catch-up (provider archive)', this.table(['Provider', 'Streams', 'With archive', 'Longest'],
                 catchup.map(c => [e(c.provider || `#${c.sourceId}`), e(c.streams), e(c.withArchive || 0), c.maxDays ? `${e(c.maxDays)} days` : '–']), '')));
         }
+        // R12: database copies (newest first). Same disk as the database: not protection against losing it.
+        const backups = Array.isArray(status.backups) ? status.backups : [];
+        add('backups', this.section('Database backups', this.table(['Copy', 'Why', 'When', 'Size'],
+            backups.map(b => [e(b.file), e(b.reason), this.amt(e(UI.dateTime(b.at))), b.bytes == null ? '–' : this.bytes(b.bytes)]),
+            'No backups yet. One is taken before a new build\'s migrations and once a day.')
+            + this.backupStateText(status.backupState)
+            // #45 (0898): the newest one as a download (admin; a warning first, see downloadBackup()).
+            + (backups.length ? '<p><button type="button" class="btn btn-sm btn-secondary" data-backup-download>Download newest backup</button></p>' : '')));
         const disk = status.disk || {};
         const diskRow = (name, d) => [e(name), d && d.available ? this.bytes(d.freeBytes) : 'unavailable', d && d.available ? this.bytes(d.totalBytes) : '–'];
         add('disk', this.section('Disk', this.table(['Volume', 'Free', 'Size'],
             [diskRow('Transcode cache', disk.transcodeCache), diskRow('Recordings', disk.recordings)], '')));
-    }
-
-    /**
-     * R12: the database copies: the newest one, and every one of them with the details. On the same disk as the database: no
-     * protection against losing it. #45 (0898): the newest as a download (a warning first, see downloadBackup()).
-     */
-    renderBackups(status) {
-        const e = (v) => UI.escape(v);
-        const backups = Array.isArray(status.backups) ? status.backups : [];
-        const size = (b) => (b.bytes == null ? '–' : this.bytes(b.bytes));
-        const newest = backups[0];
-        const summary = newest ? `<p class="setting-hint">Newest: ${this.amt(e(UI.dateTime(newest.at)))}${newest.bytes == null ? '' : `, ${size(newest)}`} · ${this.amt(e(backups.length))} kept</p>`
-            : UI.stateBlock('empty', 'No backups yet. One is taken before a new build\'s migrations and once a day.');
-        return this.section('Database backups', summary + this.backupStateText(status.backupState)
-            + (this.showDetails && newest ? this.table(['Copy', 'Why', 'When', 'Size'], backups.map(b => [e(b.file), e(b.reason), this.amt(e(UI.dateTime(b.at))), size(b)]), '') : '')
-            + (newest ? '<p><button type="button" class="btn btn-sm btn-secondary" data-backup-download>Download newest backup</button></p>' : ''));
     }
 
     /** #43 (0897): a nightly copy waiting for plays and recordings, the last one late, forced or failed. */
