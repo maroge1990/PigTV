@@ -457,8 +457,9 @@ Object.assign(SportsPage.prototype, {
     /** Cancel recording: at once, with the 10 s Undo; the window closes first. Stopping one in progress asks first. */
     cancelRecording(st) {
         if (!st.rec || st.gone) return undefined;
-        if (st.rec.status === 'recording') return this.stopRecording(st);
-        const g = st.g, id = st.rec.id, recording = { scheduleId: id, status: st.rec.status };
+        const status = (st.schedule || st.rec).status; // the window's own reading is the newer one
+        if (status === 'recording') return this.stopRecording(st);
+        const g = st.g, id = st.rec.id, recording = { scheduleId: id, status };
         this.closeWindow();
         // Opus review of #327: the card loses its recording at once and keeps it lost through refreshes until the cancel
         // is sent and a new answer has come; Undo puts it back. The cancel is sent once: when the notice ends, or first
@@ -470,15 +471,24 @@ Object.assign(SportsPage.prototype, {
             this.render();
         };
         const entry = { id, gameId: SportsPage.cancelKey(g), notice: null, sending: null };
-        entry.send = (keepalive = false) => {
+        entry.send = (ctl = {}) => {
             if (!entry.sending) {
                 // #417: the cancel-only route, never the DELETE (which would remove a booking that failed or was missed
                 // during the Undo, with its failed recordings and files). Nothing left to cancel (409 `ended`, 410) is
                 // not an error: the page shows what the server holds now.
                 const done = () => { Promise.resolve(this.refresh()).finally(() => this.cancels.delete(id)); };
                 const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
-                entry.sending = API.recordings.cancelScheduled(id, { keepalive }).then(done,
-                    (err) => { if (ended(err)) return done(); restore(); throw err; });
+                entry.sending = this.hasStarted(id, st, ctl).then((started) => {
+                    if (started) {
+                        recording.status = 'recording';
+                        restore();
+                        UI.toast(`${g.title} has started recording, so it was not cancelled.`);
+                        return this.refresh();
+                    }
+                    const sent = API.recordings.cancelScheduled(id, { keepalive: true });
+                    ctl.dispatched?.();
+                    return sent.then(done, (err) => { if (ended(err)) return done(); restore(); throw err; });
+                }).finally(() => ctl.dispatched?.());
             }
             return entry.sending;
         };
@@ -488,8 +498,22 @@ Object.assign(SportsPage.prototype, {
         entry.notice = UI.undoable(`Recording of ${g.title} cancelled.`, {
             undo: () => { if (!entry.sending) restore(); },
             failText: 'The recording could not be cancelled.',
-            commit: ({ keepalive } = {}) => entry.send(keepalive) });
+            commit: (ctl) => entry.send(ctl) });
         return undefined;
+    },
+
+    /**
+     * Whether a booking whose cancel is about to be sent has begun in its 10 s Undo: then only Stop, which asks, ends it.
+     * Asked again of the server; with the page going (`ctl`, UI.undoable's), or no answer, its start having passed says so.
+     */
+    async hasStarted(id, { schedule, g }, ctl = {}) {
+        ctl.hold?.();
+        if (!(ctl.leaving ?? ctl.keepalive)) {
+            const rows = await Promise.race([API.recordings.getScheduled().catch(() => null), ...(ctl.left ? [ctl.left.then(() => null)] : [])]);
+            if (Array.isArray(rows)) return rows.some(r => r && r.id === id && r.status === 'recording');
+        }
+        const start = schedule ? Number(schedule.program_start) - (Number(schedule.pre_buffer_min) || 0) * 60000 : SportView.event(g)?.start;
+        return Number.isFinite(start) && start <= Date.now();
     },
 
     async stopRecording(st) {

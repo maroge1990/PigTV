@@ -194,7 +194,8 @@ Object.assign(VideoPlayer.prototype, {
             this._promptAbandoned = false;
 
             if (stopNow) {
-                await this.stop();
+                if (window.app?.currentPage === 'live') this.close(); // back to the page before, as Close does
+                else this.userStop();
             } else if (abandoned || generation !== this._playGeneration) {
                 // The question went away because playback changed (another channel, or stopped) or the person left
                 // the player, or because another question took its place, not because it was declined: ask again at a later

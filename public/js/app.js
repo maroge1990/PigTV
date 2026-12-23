@@ -382,13 +382,19 @@ class App {
 
     /**
      * Open the player for a channel about to be chosen, with the channels loaded. False when it was closed, or opened for
-     * another, on the way: nothing may start then, with nothing on the screen to stop it.
+     * another, on the way: nothing may start then, with nothing on the screen to stop it. `load`: another way to load them.
+     * When they can't be loaded it throws, back on the page before.
      */
-    async openPlayer() {
+    async openPlayer(load = () => this.channelList.channels.length || this.channelList.loadChannels()) {
         const ask = this._playerAsk = (this._playerAsk || 0) + 1;
+        const wanted = () => ask === this._playerAsk && this.currentPage === 'live';
         await this.navigateTo('live');
-        if (!this.channelList.channels.length) await this.channelList.loadChannels();
-        return ask === this._playerAsk && this.currentPage === 'live';
+        try { await load(); } catch (err) {
+            if (!wanted()) return false;
+            this.leavePlayer();
+            throw err;
+        }
+        return wanted();
     }
 
     /** The player was closed, or its picture floats: back to the page it was opened over. */

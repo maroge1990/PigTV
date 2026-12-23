@@ -324,7 +324,7 @@ test('Codex r4: Watching is published when the media plays (this play only), not
     player.userStop();
     assert.deepEqual(calls.slice(1), [['stop'], ['ended']]);
     const src = webSource('js/components/VideoPlayer.js');
-    assert.match(src, /close\(\) \{\s*this\.userStop\(\);\s*window\.app\?\.leavePlayer/, 'Close');
+    assert.match(src, /close\(\) \{\s*const floated = this\.floating\(\);\s*this\.userStop\(\);[^}]*?window\.app\?\.leavePlayer/, 'Close');
     assert.match(src, /stop\?\.addEventListener\('click', \(\) => this\.userStop\(\)\);/);
 });
 

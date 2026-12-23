@@ -625,3 +625,49 @@ test('a part-watched recording asks Resume or Start again before the player open
         assert.ok(!requests.some(u => u.includes('/playback')), 'nothing is prepared');
     }
 });
+
+test('a recording that is not whole says so on its card, in a few words, and in full to a screen reader', () => {
+    const { page, html } = recordingsPage();
+    page.renderRecordings(LIBRARY);
+    assert.match(cardOf(html('recordings-list'), 5), /12 min missing · /);
+    assert.match(cardOf(html('recordings-list'), 5), /Missing the first 12 minutes/);
+    assert.match(cardOf(html('recordings-list'), 6), /Cut short · /);
+    assert.doesNotMatch(cardOf(html('recordings-list'), 3), /missing|Cut short/);
+});
+
+test('Delete on a card asks first whichever of its recordings is still being made; from Continue watching only that one goes', async () => {
+    const part = (id, over) => REC({ id, title: 'Test match', gameId: 'g1', started_at: id, ...over });
+    const { page, asked, context } = recordingsPage(undefined, { answer: false });
+    page.renderRecordings([part(1), part(2, { status: 'recording' }), part(3)]);
+    await page.menuItems('game:g1').find(i => i.label === 'Delete').run();
+    assert.match(asked[0].title, /Stop and delete Test match\?/);
+    page.renderRecordings([part(1, { position_sec: 500 }), part(2)]);
+    await page.menuItems('continue:1').find(i => i.label === 'Delete').run();
+    assert.equal(lastToast(context)[0], 'Recording deleted', 'one, not the game');
+});
+
+test('choosing several: what a filter hides is let go, and a question is asked again when what is chosen changed under it', async () => {
+    const episode = (id, over) => REC({ id, title: 'Bluey', started_at: id, scheduled_id: id, ...over });
+    const { page, asked, context } = recordingsPage();
+    page.renderRecordings([episode(4), episode(5), REC({ id: 9, title: 'Watched', started_at: 9, watched: true })]);
+    page.startSelecting(null);
+    page.togglePicked('recording:9');
+    page.view.filter.status = 'new';
+    page.draw();
+    assert.equal(page.view.selected.size, 0, 'a card no longer shown is never deleted with the rest');
+    page.togglePicked('series:bluey|undefined:ABC');
+    const answers = [() => page.data.recordings.push(episode(6)), () => {}];
+    context.PopUp.ask = async (question) => { asked.push(question.title); answers.shift()(); return true; };
+    await page.deleteSelected();
+    assert.deepEqual(asked, ['Delete these 2 recordings?', 'Delete these 3 recordings?']);
+    assert.equal(lastToast(context)[0], '3 recordings deleted');
+});
+
+test('Undo on several, one of them already on its way: that one stays gone, the others come back', async () => {
+    const { page, context } = recordingsPage();
+    page.renderRecordings(LIBRARY);
+    page.deleteRecordings([1, 2]);
+    page.pending.get('recording:1').committing = true;
+    lastToast(context)[1].action.run();
+    assert.deepEqual([...page.pending.keys()], ['recording:1']);
+});

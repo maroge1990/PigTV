@@ -114,10 +114,10 @@ Object.assign(RecordingsPage.prototype, {
         const when = UI.dateTime(entry.at);
         const corner = this.cornerOf(entry);
         const percent = kind === 'problem' ? null : this.percentOfEntry(entry);
-        const label = [entry.title, look.from, corner.text, when, percent === 100 ? 'watched' : percent ? `${percent}% watched` : ''].filter(Boolean).join(', ');
+        const label = [entry.title, look.from, corner.text, when, kind === 'single' ? this.missingText(face) : '', percent === 100 ? 'watched' : percent ? `${percent}% watched` : ''].filter(Boolean).join(', ');
         const { selecting, selected } = this.view;
         const pick = selecting && this.pickable(entry);
-        return GameCard.html({ ...look, key: entry.key, label, corner, percent, sub: kind === 'single' || kind === 'problem' ? when : '',
+        return GameCard.html({ ...look, key: entry.key, label, corner, percent, sub: kind === 'single' ? [this.missingShort(face), when].filter(Boolean).join(' · ') : kind === 'problem' ? when : '',
             action: pick ? 'pick' : selecting ? 'none' : 'open', picked: pick ? selected.has(entry.key) : undefined,
             more: selecting || kind === 'problem' ? null : `More for ${entry.title}${continuing ? ', continue watching' : ''}` });
     },
@@ -144,6 +144,12 @@ Object.assign(RecordingsPage.prototype, {
         if (!item.is_partial) return '';
         const minutes = Math.round((Number(item.missed_start_ms) || 0) / 60000);
         return item.missed_start_ms > 30000 ? `Missing the first ${minutes || 1} ${minutes > 1 ? 'minutes' : 'minute'}` : 'Stopped before the programme ended';
+    },
+
+    /** The same for a card: "12 min missing", "Cut short". */
+    missingShort(item) {
+        if (!item.is_partial) return '';
+        return item.missed_start_ms > 30000 ? `${Math.round(item.missed_start_ms / 60000) || 1} min missing` : 'Cut short';
     },
 
     /** The heading of a pop-up about a row. */

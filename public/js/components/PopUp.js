@@ -48,10 +48,14 @@ const PopUp = (() => {
         dialog.body.addEventListener('click', (ev) => {
             const hit = ev.target && ev.target.closest && ev.target.closest('[data-row]');
             const row = hit && rows[Number(hit.dataset ? hit.dataset.row : hit.getAttribute('data-row'))];
-            if (!row) return;
+            if (!row || (spec.careful && tooSoon(ev))) return;
             if (!row.stay) dialog.close();
             if (row.run) row.run();
         });
+        // A question is answered by a press of its own, never by the end of the double-click or the held key that opened it
+        const opened = typeof performance === 'undefined' ? 0 : performance.now();
+        const tooSoon = (ev) => ev.timeStamp - opened < 400;
+        if (spec.careful) dialog.el.addEventListener('keydown', (ev) => { if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ')) ev.preventDefault(); });
         draw(spec);
         dialog.open();
         return { close: () => dialog.close(), update: draw, el: dialog.el };
@@ -61,7 +65,7 @@ const PopUp = (() => {
     function ask({ yes, no, ...spec }) {
         return new Promise((resolve) => {
             let answer = false;
-            open({ ...spec, rows: [{ label: yes, danger: true, run: () => { answer = true; resolve(true); } }, { label: no }],
+            open({ ...spec, careful: true, rows: [{ label: yes, danger: true, run: () => { answer = true; resolve(true); } }, { label: no }],
                 // a row's own answer comes after the close: wait for it
                 onClose: () => setTimeout(() => { if (!answer) resolve(false); }, 0) });
         });

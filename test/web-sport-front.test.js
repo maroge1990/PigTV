@@ -194,7 +194,8 @@ test('pressing a card: Watch while its channel airs it; the hero\'s Watch plays 
     const played = [];
     const app = { currentUser: { role: 'admin' }, navigateTo: (p) => played.push(['nav', p]),
         channelList: { channels: [{ sourceId: 1, stableId: 's1', id: 'pos_9', name: 'Stan Sport 1' }], loadSources: async () => {}, loadChannels: async () => {},
-            selectChannel: async (d) => played.push(['play', d.sourceId, d.channelId]) } };
+            selectChannel: async (d) => played.push(['play', d.sourceId, d.channelId]) },
+        openPlayer: async (load) => { played.push(['nav', 'live']); await load(); return true; } };
     const page = new b.context.window.SportsPage(app);
     page.root = b.document.createElement('div'); b.document.body.appendChild(page.root); page.wire(page.root);
     await page.show();

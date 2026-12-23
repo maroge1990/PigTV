@@ -68,7 +68,10 @@ Object.assign(EpgGuide.prototype, {
             // plainly and the Guide shows what the server holds.
             const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
             const endedText = `${data.title} had already ended, so there was nothing to cancel.`;
+            let asked = false; // a second press while the first is being checked would cancel it twice, and lose its Undo
             footer.querySelector('#modal-cancel-recording').onclick = async () => {
+                if (asked) return;
+                asked = true;
                 if (scheduled.status === 'recording') {
                     // Stopping ends a recording for good, so it asks first; then it happens at once.
                     close();
@@ -86,7 +89,7 @@ Object.assign(EpgGuide.prototype, {
                 }
                 // Moved to another channel or airing since this menu opened (it keeps its id): not this programme's to cancel.
                 // Not known (the read failed): nothing is sent, and the menu stays to try again. Gone from the list: the server says it ended.
-                if (!await this.loadSchedules()) { UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
+                if (!await this.loadSchedules()) { asked = false; UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
                 const row = this.schedules.find((r) => r.id === scheduled.id);
                 if (row && !this.isBooking(row, data.sourceId, data.channelId, start.getTime(), data.stableId, data.title, data.guideId)) {
                     this.syncRecordingMarks?.();
@@ -105,10 +108,11 @@ Object.assign(EpgGuide.prototype, {
                         // It may have started in those 10 s: then only Stop, which asks, ends it.
                         ctl.hold?.();
                         const leaving = () => !!(ctl.leaving ?? ctl.keepalive);
-                        if (!leaving()) await Promise.race([this.loadSchedules(), ...(ctl.left ? [ctl.left] : [])]);
+                        const read = !leaving() && await Promise.race([this.loadSchedules(), ...(ctl.left ? [ctl.left.then(() => false)] : [])]);
                         const now = this.schedules.find((r) => r.id === scheduled.id) || row || scheduled;
                         const begins = Number(now.program_start) - (Number(now.pre_buffer_min) || 0) * 60000;
-                        if (now.status === 'recording' || begins <= Date.now()) {
+                        // a fresh answer says whether it records; without one, its start having passed does
+                        if (now.status === 'recording' || (!read && begins <= Date.now())) {
                             ctl.dispatched?.();
                             this.syncRecordingMarks?.();
                             UI.toast(`${data.title} has started recording, so it was not cancelled.`);

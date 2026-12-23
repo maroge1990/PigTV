@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { loadUi } = require('./helpers/webUi');
-const { createDocument } = require('./helpers/fakeDom');
+const { createDocument, FakeEvent } = require('./helpers/fakeDom');
 const { webSource } = require('./helpers/webSource');
 
 // The pop-up of rows and the picture card (23 Dec 2026), shared by Recordings, the Guide and Sport.
@@ -14,11 +14,11 @@ function browser() {
     for (const f of ['js/components/ChannelList.js', 'js/pages/SportView.js', 'js/components/GameCard.js', 'js/components/PopUp.js']) vm.runInContext(webSource(f), context);
     const dialog = () => document.body.querySelectorAll('dialog')[0];
     /** A press on row `i`: the fake page has no parsed rows, so one is put there. */
-    const press = (i) => {
+    const press = (i, event) => {
         const row = document.createElement('button');
         row.setAttribute('data-row', String(i));
         dialog().querySelector('.ui-dialog-body').appendChild(row);
-        row.click();
+        if (event) row.dispatchEvent(new FakeEvent('click', event)); else row.click();
     };
     const body = () => dialog().querySelector('.ui-dialog-body').innerHTML;
     return { context, PopUp: context.PopUp, GameCard: context.GameCard, dialog, press, body };
@@ -59,6 +59,23 @@ test('a question is true only for its yes: No, Escape and a click outside all me
         assert.equal(await answer, want, how);
         await tick();
     }
+});
+
+test('a question is not answered by the second half of a double-click, or by a key held down, that opened it', async () => {
+    const { context, PopUp, dialog, press } = browser();
+    context.performance = { now: () => 1000 };
+    let answer;
+    PopUp.askStop('Derby').then((a) => { answer = a; });
+    press(0, { timeStamp: 1150 });
+    await tick();
+    assert.equal(answer, undefined);
+    assert.ok(dialog().open);
+    const held = new FakeEvent('keydown', { key: 'Enter', repeat: true });
+    dialog().dispatchEvent(held);
+    assert.equal(held.defaultPrevented, true);
+    press(0, { timeStamp: 1600 });
+    await tick();
+    assert.equal(answer, true);
 });
 
 // The card's colours: each side's own, dark enough for white text, and never two alike.

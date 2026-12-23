@@ -117,8 +117,9 @@ test('focus goes back to where it was when the question is answered', async () =
 test('the recording-due question is the same banner: yes stops watching, no declines', async () => {
     const due = { status: 200, body: { scheduleId: 3, message: 'Football is about to record.', startsInSec: 300 } };
     const a = harness({ responses: [due] });
-    let stopped = 0;
+    let stopped = 0, left = 0;
     a.player.stop = async () => { stopped++; };
+    a.context.app.leavePlayer = () => { left++; };
     const done = a.player.checkConflict();
     await tick();
     assert.equal(a.banner().querySelector('.player-prompt-message').textContent,
@@ -126,6 +127,7 @@ test('the recording-due question is the same banner: yes stops watching, no decl
     a.banner().querySelector('.btn-primary').click();
     await done;
     assert.equal(stopped, 1);
+    assert.equal(left, 1, 'and the page before is back, as Close does: nothing is left loading');
     assert.deepEqual(a.confirms, []);
 
     const b = harness({ responses: [due, { status: 200, body: {} }] });
