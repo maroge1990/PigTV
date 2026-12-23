@@ -528,3 +528,29 @@ test('a recording goes on where nothing has just failed, though a later booking 
     assert.equal(route.nextWay({ ...w, candidates: [b, a], held: [] }, st, null, R, null).index, 1);
     engine._continuations.delete(R.id);
 });
+
+// ---- #575: three things no test noticed being changed ----
+test('a hold is certain: a running recording that may have moved holds nobody for good, wherever it is now', async () => {
+    book(11, { startIn: -1000, status: 'recording', on: A }); // it could be on Second as well
+    const s = book(1, { startIn: 60000 });
+    assert.equal((await holds()).has(s.id), false);
+    assert.equal((await listed()).get(s.id).beatenBy?.length, 1, 'the list does say what is in its way now');
+});
+
+test('the warning before a recording goes to the viewer who would be asked, not to the first provider\'s', async () => {
+    book(1, { startIn: 60000 }); // needs the main provider
+    const soon = book(11, { startIn: 60000 });
+    await viewer(A);
+    await viewer(B);
+    assert.equal(await route.announceProviderFor(scheduled.getById(soon.id), await db.settings.get()), B.id);
+});
+
+test('a recording that found every connection recording all along is missed with that reason', async () => {
+    const s = book(1, { startIn: -HOUR, lasts: HOUR - 1000 });
+    for (const error of ['Waiting: another recording is using the provider\'s connection', 'Another recording is using the recording slot.']) {
+        scheduled.setStatus(s.id, 'waiting', { error });
+        await engine.tick();
+        assert.deepEqual([scheduled.getById(s.id).status, scheduled.getById(s.id).error],
+            ['missed', 'Other recordings used the connections for recording for the whole programme.']);
+    }
+});
