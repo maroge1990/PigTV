@@ -153,7 +153,7 @@ for (const [name, list, sound, formats] of [
         const starts = (await parts.partsOf(workDir)).map(p => p.startSec);
         const rec = await finish(id);
         assert.equal(path.extname(rec.file_path), '.mp4');
-        assert.equal(rec.error, stops && `The recording went on in another format: in a browser the picture stops at ${stops}, and plays on on Apple TV, iPad and iPhone (downloaded, in VLC). The original is kept.`, 'nothing is missing but in a browser');
+        assert.equal(rec.error, stops && `The recording went on in another format: in a browser the picture stops at ${stops}; it continues on Apple TV, iPad and iPhone (downloaded, in VLC). The original is kept.`, 'nothing is missing but in a browser');
         assert.ok(kept(rec, pieces));
         assert.equal(fs.existsSync(workDir), false);
         const { audio, audioChannels } = await media.probeCodecs(rec.file_path);
@@ -239,7 +239,7 @@ test('a part with sound alone: its sound is heard and in no other track, the pic
     const { id, pieces } = captured([source('h264+aac'), fs.readFileSync(sound), source('hevc+aac')]);
     const rec = await finish(id);
     assert.equal(path.extname(rec.file_path), '.mp4');
-    assert.match(rec.error, /: no picture was sent from 0:00:12 to 0:00:24; in a browser the picture stops at 0:00:24, and plays on/);
+    assert.match(rec.error, /: no picture was sent from 0:00:12 to 0:00:24; in a browser the picture stops at 0:00:24; it continues on Apple/);
     assert.ok(kept(rec, pieces));
     await engine.deleteRecording(id);
     // The parts with a picture alike, and at the third attempt too: never one plain track.
@@ -463,6 +463,11 @@ test('the MP4 cannot be made: the .ts holding every piece is never replaced by w
                 assert.match(answer.why, /downloaded one by one/);
                 assert.equal(fs.existsSync(beside), left);
             }
+            // One kept by an earlier version has no list of its parts: nobody is sent to downloads that aren't there.
+            recordings.setSegmentFields(id, { segment_parts: null });
+            const { why } = await media.startNativePlaybackAndWait(recordings.getById(id));
+            assert.match(why, /changes format part-way.* It can be downloaded/);
+            assert.doesNotMatch(why, /one by one/);
             assert.match(note, /went on in another format, and no file that plays/, '#559: it does not say that it plays');
             partsPlay(rec, [first, next]);
             await engine.deleteRecording(id);
@@ -489,7 +494,7 @@ test('a .ts from before parts in different formats were looked for is never give
         assert.equal(rec.file_path, before ? ts : ts.replace(/ts$/, 'mp4'));
         if (before) {
             assert.ok(fs.readFileSync(ts).equals(pieces));
-            assert.match(rec.error, /^Gaps: 1, 9 s in all\. If it went on in another format, some of it may not play here\. The original is kept/);
+            assert.match(rec.error, /^Gaps: 1, 9 s in all\. The recording may have gone on in another format: some of it may not play here\. The original is kept too, so it takes up space twice/);
         }
         await engine.deleteRecording(id);
         assert.deepEqual(fs.readdirSync(path.join(share, 'Nine')), []);

@@ -513,11 +513,14 @@ async function nativeFileIsComplete(file: string): Promise<boolean> {
 
 /** #559: a .ts of parts in different formats, kept because no MP4 of all of it could be made: one made now would lack a part. */
 const unplayable = (rec: RecordingRow): boolean => rec.segment_original === rec.file_path && path.extname(rec.file_path).toLowerCase() !== '.mp4';
-const UNPLAYABLE = 'This recording changes format part-way and can\'t be played here. Its parts can be downloaded one by one in PigTV on the web.';
-const UNSEEN = 'If it went on in another format, some of it may not play here. The original is kept: Download gives it.';
+const CHANGES = 'This recording changes format part-way and can\'t be played here.';
+/** One kept by 4.7.2 to 4.9.0 has no list of its parts (segment_parts): its file is all there is to offer. */
+const unplayableWhy = (rec: RecordingRow): string => (rec.segment_parts && rec.segment_parts !== '[]' ? `${CHANGES} Its parts can be downloaded one by one in PigTV on the web.`
+    : `${CHANGES} It can be downloaded in PigTV on the web, but most players show only one of its parts.`);
+const UNSEEN = 'The recording may have gone on in another format: some of it may not play here. The original is kept too, so it takes up space twice; Download gives the original.';
 
 async function ensureNativePlayback(rec: RecordingRow): Promise<string> {
-    if (unplayable(rec)) throw new Error(UNPLAYABLE); // also where an earlier version's Play left one beside it
+    if (unplayable(rec)) throw new Error(unplayableWhy(rec)); // also where an earlier version's Play left one beside it
     const ready = await readyNativePlaybackPath(rec);
     if (ready) return ready;
 
@@ -628,7 +631,7 @@ function startNativePlayback(rec: RecordingRow): Promise<void> {
                 // Detail belongs in the log, not in what a client is shown.
                 console.error(`[Recordings] Could not prepare #${rec.id} for native playback: ${err.message}`);
                 nativeFailures.set(rec.id, { reason: err.message === 'Recording file is missing' || err.message === owners.DELETED ? 'file-missing' : 'remux-failed',
-                    ...(err.message === UNPLAYABLE ? { why: UNPLAYABLE } : {}) });
+                    ...(err.message.startsWith(CHANGES) ? { why: err.message } : {}) });
             }
         ).finally(() => nativeStarts.delete(rec.id));
         nativeStarts.set(rec.id, attempt);
@@ -854,7 +857,7 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
     }
 
     if (unplayable(rec)) {
-        recordingsDb.setNativeStatus(rec.id, 'failed', { error: UNPLAYABLE });
+        recordingsDb.setNativeStatus(rec.id, 'failed', { error: unplayableWhy(rec) });
         return;
     }
 

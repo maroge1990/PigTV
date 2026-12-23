@@ -464,7 +464,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 if (!problem && mixed) { // #554: always kept; what is played here only says what to tell
                     const missing = await recordingParts.unplayed(parts, partial, signal, { alike: Boolean(sound) });
                     const stops = pictures ? recordingParts.browserStops(parts) : null;
-                    const said = [...recordingParts.unsent(parts), missing, stops && `in a browser the picture stops at ${stops}${missing ? '' : ', and plays on on Apple TV, iPad and iPhone (downloaded, in VLC)'}`].filter(Boolean).join('; ');
+                    const said = [...recordingParts.unsent(parts), missing, stops && `in a browser the picture stops at ${stops}${missing ? '' : '; it continues on Apple TV, iPad and iPhone (downloaded, in VLC)'}`].filter(Boolean).join('; ');
                     if (missing) ranges = await partRanges(rec, parts);
                     if (said) note = `The recording went on in another format: ${said}. The original is kept.`;
                     keep = `its parts differ in format (${mixed})${missing ? `: ${missing}` : ''}`;
