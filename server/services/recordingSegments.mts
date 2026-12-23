@@ -154,7 +154,7 @@ function completed(rec: RecordingRow, file: string, size: number | null, extra: 
 const NOT_LINKED = new Set(['ENOENT', 'EACCES', 'EPERM', 'ENOSPC', 'EROFS', 'EXDEV', 'EMLINK', 'ENAMETOOLONG', 'EDQUOT',
     'EOPNOTSUPP', 'ENOTSUP', 'EINVAL', 'ENOTDIR', 'ELOOP']);
 
-async function publishNoReplace(partial: string, dir: string, first: string, alt: Alt, id: number): Promise<string> {
+async function publishNoReplace(partial: string, dir: string, first: string, alt: Alt, id: number, taken: (p: string) => boolean = () => false): Promise<string> {
     const io = ioFor(partial);
     owners.hold(partial); // #287: never taken back while it is published
     try {
@@ -163,6 +163,7 @@ async function publishNoReplace(partial: string, dir: string, first: string, alt
         if (!identity) throw new Error('the finished file is missing');
         for (let n = 1; ; n++) {
             const dest = path.join(dir, n === 1 ? first : alt(n));
+            if (taken(dest)) continue;
             if (owners.removalPending(dest)) continue; // #287: a removal of that name may still land: taken
             owners.hold(dest); // before it is journalled; the caller releases it once recorded (or withdrawn)
             let mine = false;
@@ -205,12 +206,12 @@ const segmentFiles = (rec: RecordingRow): string[] => epochs(rec.work_dir!).flat
  * deletion (`signal`) kills the helper and the partial goes once it has exited. F1: the partial is this call's own
  * (created exclusively under a unique name). Returns the published path.
  */
-async function joinSegments(rec: RecordingRow, dir: string, first: string, alt: Alt, signal: AbortSignal | null = null, made: (p: string) => void = () => {}, until: Until = () => {}): Promise<string> {
+async function joinSegments(rec: RecordingRow, dir: string, first: string, alt: Alt, signal: AbortSignal | null = null, made: (p: string) => void = () => {}, until: Until = () => {}, taken?: (p: string) => boolean): Promise<string> {
     const partial = owners.partialFor(path.join(dir, first));
     made(partial); // 0270: named to its writer before it exists
     try {
         await copyToShare(rec.id, partial, segmentFiles(rec), signal, until);
-        return await publishNoReplace(partial, dir, first, alt, rec.id);
+        return await publishNoReplace(partial, dir, first, alt, rec.id, taken);
     } catch (err) {
         if (!(err as ShareError).keepPartial && !unresponsive(err)) await removeMade(partial);
         throw err;
@@ -278,7 +279,9 @@ async function deliverTs(rec: RecordingRow, stitched: Stitched): Promise<void> {
     const mixed = recordingParts.differ(parts) ? recordingParts.formatsOf(parts) : null;
     // 0264: a writer of the recording (a deletion stops it and waits); deleted meanwhile, its copy goes.
     const done = await write(rec.id, async (signal, made, until) => {
-        const t: string = await joinSegments(rec, dir, `${name}.ts`, n => `${name} (${n}).ts`, signal, made, until);
+        const t: string = await joinSegments(rec, dir, `${name}.ts`, n => `${name} (${n}).ts`, signal, made, until,
+            // #555: its MP4s would take these names
+            p => [media.preparedTargetPath(p), media.nativePlaybackTargetPath(p)].some(mp4 => owners.anothers(mp4, rec.id)));
         const size = await sizeOn(t);
         if (!owned(rec.id)) {
             try { await owners.withdrawBounded(t, rec.id, 'recording', ioFor(t)); } finally { owners.release(t); }

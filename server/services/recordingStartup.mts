@@ -213,7 +213,7 @@ function reconcileJobsOnStartup(): Promise<void> {
         // still exists is made again; one whose .mkv is already gone can only be left as it is.
         for (const rec of oldPrepared) {
             const native = nativePlaybackTargetPath(rec.file_path);
-            try { await shareFs.unlink(native); } catch (err) {
+            if (!owners.anothers(native, rec.id)) try { await shareFs.unlink(native); } catch (err) { // #555
                 // Not answering: it stays as it is, and is found again at the next start.
                 if ((err as ShareError).code === 'SHARE_UNRESPONSIVE') continue;
             }

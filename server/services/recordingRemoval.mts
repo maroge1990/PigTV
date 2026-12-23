@@ -7,7 +7,7 @@ import { scheduled as scheduledDb, recordings as recordingsDb } from '../db/reco
 import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import * as shareFs from './shareFs.mts'; // #8: file calls on the recordings share, off the event loop
-import { compressionTargetPath, nativePlaybackTargetPath, verifiedNativeFiles } from './recordingMedia.mts';
+import { compressionTargetPath, nativePlaybackTargetPath, ownNativePath, verifiedNativeFiles } from './recordingMedia.mts';
 import * as segments from './recordingSegments.mts';
 import * as owners from './recordingOwners.mts'; // R5-D1: recordings being deleted, for every job
 import { withImage } from './recordingRows.mts';
@@ -181,15 +181,14 @@ async function deleteRecordingOnce(id: number): Promise<void> {
         // D1 (0251): a segmented recording's "<name>.ts" may be another file; the original it owns
         // is only ever segment_original (listed above; R4-D1: never inferred from an older row).
         const ownTs = !rec.segment_name;
-        files.push(rec.file_path, native, `${native}.partial`, compressed, `${compressed}.partial`, `${base}.mkv`, ...(ownTs ? [`${base}.ts`] : []), `${base}.mp4`);
+        files.push(rec.file_path, native, ownNativePath(rec), `${native}.partial`, compressed, `${compressed}.partial`, `${base}.mkv`, ...(ownTs ? [`${base}.ts`] : []), `${base}.mp4`);
     }
     // #141: through shareFs. A file the share stops answering on is listed (as the file it was) and
     // removed once the share answers again; the deletion goes on.
     const left: { path: string; identity: string | null }[] = [];
-    const anotherRecords = getDb().prepare('SELECT 1 FROM recordings WHERE (file_path = ? OR segment_original = ?) AND id != ? LIMIT 1');
     for (const file of new Set(files)) {
         // #151: a name in this one's family that another recording points at is that recording's.
-        if (anotherRecords.get(file, file, id)) continue;
+        if (owners.anothers(file, id)) continue;
         let identity: string | null = null;
         try {
             identity = await shareFs.identity(file);
