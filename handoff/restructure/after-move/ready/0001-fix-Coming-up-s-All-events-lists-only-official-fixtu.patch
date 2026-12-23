@@ -1,0 +1,356 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:46:57 +0000
+Subject: [PATCH] fix: Coming up's All events lists only official fixtures
+
+All events was the server's fixture cards plus every guide event in a followed competition that no card covered.
+Those extras were replays, late repeats, TV shows and games of no followed competition. Both scopes are now the
+fixture cards alone; the server already matches channels to each fixture from the guide.
+Mark, 22 Dec 2026: the ESPN fixture is the source of truth.
+
+Written on the split (compile/split-6). No Swift toolchain where it was written: not compiled, no test run yet.
+
+Refs maroge1990/PigTV#458
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnUZxLnoLT6otdq6DFH
+---
+ .../SportCore/SportScheduleRules.swift        | 33 ++++-------
+ .../SportCore/SportUpcomingPaging.swift       | 12 ++--
+ .../Sources/SportUI/SportScheduleViews.swift  | 33 ++---------
+ PigTVTests/SportScheduleRulesTests.swift      | 58 +++++++------------
+ PigTVTests/SportUpcomingPagingTests.swift     | 24 ++++----
+ 5 files changed, 53 insertions(+), 107 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SportScheduleRules.swift b/PigKit/Sources/SportCore/SportScheduleRules.swift
+index 5ef4180..6907947 100644
+--- a/PigKit/Sources/SportCore/SportScheduleRules.swift
++++ b/PigKit/Sources/SportCore/SportScheduleRules.swift
+@@ -128,9 +128,6 @@ nonisolated package enum SportScheduleRules {
+         package var now: Date = Date()
+         /// The sport a league belongs to (`SportFrontLayout.sport(of:in:)`).
+         package var sport: @Sendable (String) -> String = { $0 }
+-        /// #458: the household's followed competitions (the front page's `sports[].league`, where its cards come from).
+-        /// All events keeps a guide event only in one of them; nil: not known, every league kept.
+-        package var followedLeagues: Set<String>? = nil
+ 
+         package var calendar: Calendar {
+             var calendar = Calendar(identifier: .gregorian)
+@@ -142,14 +139,12 @@ nonisolated package enum SportScheduleRules {
+             labels: [String: String] = [:],
+             timeZone: TimeZone = .current,
+             now: Date = Date(),
+-            sport: @escaping @Sendable (String) -> String = { $0 },
+-            followedLeagues: Set<String>? = nil
++            sport: @escaping @Sendable (String) -> String = { $0 }
+         ) {
+             self.labels = labels
+             self.timeZone = timeZone
+             self.now = now
+             self.sport = sport
+-            self.followedLeagues = followedLeagues
+         }
+     }
+ 
+@@ -324,24 +319,16 @@ nonisolated package enum SportScheduleRules {
+ 
+     /// Following (pack §5.1): the front page's cards to come (`SportHomeRules.comingUp`, the household's competitions)
+     /// that are a followed team's, driver's or player's (`followed`), an F1 weekend as one row, kept when any of its
+-    /// sessions is. All events: every card to come (followed ones starred) and every guide event to come in a followed
+-    /// competition that no card covers (replays left out). Soonest first.
++    /// sessions is. All events: every card to come (followed ones starred). Soonest first.
+     /// #423 (1.19.0): Following kept every card, so it listed every game in the followed competitions.
+-    /// #458: All events listed every guide sport event, whatever its competition.
+-    package static func rows(_ scope: Scope, cards: [SportsGame], allCards: [SportsGame], events: [SportEvent], context: Context,
+-                     mark: (SportsGame) -> PigRecordingState?, eventMark: (SportEvent) -> PigRecordingState?) -> [Row] {
+-        let kept = groups(cards).filter { scope == .all || followed($0) }
+-        var rows = kept.compactMap { row($0, context: context, mark: mark) }
+-        if scope == .all {
+-            let now = context.now.timeIntervalSince1970 * 1000
+-            let followedLeagues = context.followedLeagues
+-            let extra = events.filter { event in
+-                !event.isReplay && event.startTime > now && card(for: event, in: allCards) == nil
+-                    && (followedLeagues?.contains(event.league) ?? true)
+-            }
+-            rows += extra.map { row($0, context: context, mark: eventMark($0)) }
+-        }
+-        return rows.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
++    /// #458: every row is an official fixture's card (the server matches its channels from the guide). All events also
++    /// listed the guide's own events that no card covered, so replays, repeats and shows came in as games to come. A card
++    /// the server made from the guide alone (`dataSource` "guide") is no fixture either (Codex, medium).
++    package static func rows(_ scope: Scope, cards: [SportsGame], context: Context,
++                     mark: (SportsGame) -> PigRecordingState?) -> [Row] {
++        let kept = groups(cards.filter { $0.dataSource != "guide" }).filter { scope == .all || followed($0) }
++        return kept.compactMap { row($0, context: context, mark: mark) }
++            .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+     }
+ 
+     /// #423: a row's cards involve someone followed: a followed team's game, or a weekend (or event) any of whose
+diff --git a/PigKit/Sources/SportCore/SportUpcomingPaging.swift b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+index 5da4db8..1be6fb8 100644
+--- a/PigKit/Sources/SportCore/SportUpcomingPaging.swift
++++ b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+@@ -524,11 +524,10 @@ final package class SportUpcomingLoader: ObservableObject {
+ 
+ nonisolated extension SportScheduleRules {
+     /// Upcoming from the server's pages: the near window's cards as `rows(_:cards:…)` lists them (the front page's own
+-    /// copy when it has the card, which is kept fresh, never one now live or over; an F1 weekend one row; All events'
+-    /// guide events), then each season-schedule and calendar card as a planned row. Soonest first.
+-    package static func rows(_ scope: Scope, upcoming items: [SportUpcomingItem], frontGames: [SportsGame], events: [SportEvent],
+-                     context: Context, mark: (SportsGame) -> PigRecordingState?,
+-                     eventMark: (SportEvent) -> PigRecordingState?) -> [Row] {
++    /// copy when it has the card, which is kept fresh, never one now live or over; an F1 weekend one row),
++    /// then each season-schedule and calendar card as a planned row. Soonest first.
++    package static func rows(_ scope: Scope, upcoming items: [SportUpcomingItem], frontGames: [SportsGame],
++                     context: Context, mark: (SportsGame) -> PigRecordingState?) -> [Row] {
+         let byID = Dictionary(frontGames.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+         // Codex R2 (medium): every item is resolved against the front page's cards first (ids match by contract:
+         // `espn:<path>:<eventId>`): a season-schedule card that has since come into the near window, with its channels,
+@@ -547,8 +546,7 @@ nonisolated extension SportScheduleRules {
+         }
+         let near = resolved.filter { !$0.planned }.map { byID[$0.id] ?? $0.game }
+             .filter { !$0.terminal && !SportFrontText.showsLive($0) && SportFrontBannerRules.inRow($0) }
+-        var out = rows(scope, cards: near, allCards: frontGames, events: events, context: context, mark: mark,
+-                       eventMark: eventMark)
++        var out = rows(scope, cards: near, context: context, mark: mark)
+         let shown = Set(out.map(\.id) + out.flatMap { $0.sessions.compactMap { $0.game?.id } })
+         out += resolved.filter { $0.planned && !shown.contains($0.id) }.compactMap { plannedRow($0, context: context) }
+         return out.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index f11e620..e312d05 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -191,7 +191,6 @@ struct SportUpcomingCard: View {
+     /// runs only while this opening of the list is still up with nothing over it (`SportUpcomingLateFailure`), so a late
+     /// answer never closes or replaces a newer pop-up. Nil: the error is dropped.
+     var failureThen: (@MainActor (@escaping @MainActor () -> Void) -> Void)? = nil
+-    @ObservedObject private var events: SportModel
+     @Environment(\.sportPresenter) private var presenter
+     /// Lasts while the pop-up is open (a new opening starts on Following, every filter cleared; one coming back after a
+     /// hold-menu action where it was).
+@@ -236,7 +235,6 @@ struct SportUpcomingCard: View {
+         let opening = resume?.filter ?? SportScheduleRules.Filter()
+         #endif
+         _filter = State(initialValue: opening)
+-        _events = ObservedObject(wrappedValue: browse.sport)
+         let fetch = SportUpcomingLoader.fetch(for: browse.client)
+         _pages = StateObject(wrappedValue: SportUpcomingLoader(fetch: fetch))
+         _teamPages = StateObject(wrappedValue: SportUpcomingLoader(fetch: fetch))
+@@ -247,33 +245,23 @@ struct SportUpcomingCard: View {
+     private var context: SportScheduleRules.Context {
+         let front = front
+         return SportScheduleRules.Context(labels: labels, timeZone: timeZone, now: Date(),
+-                                          sport: { SportFrontLayout.sport(of: $0, in: front) },
+-                                          followedLeagues: Set(front.sports.map(\.league)))
++                                          sport: { SportFrontLayout.sport(of: $0, in: front) })
+     }
+ 
+     private func mark(_ game: SportsGame) -> PigRecordingState? {
+         SportHomeRules.mark(game, waiting: SportFutureRecord.waiting(game, answered: presenter?.futureAnswer(game)) != nil)
+     }
+ 
+-    /// A guide event's mark: its bound schedule's (recording now: the dot; else the ring).
+-    private func eventMark(_ event: SportEvent) -> PigRecordingState? {
+-        guard let schedule = browse.recordRequest(event: event)?.schedule else { return nil }
+-        return PigScheduleMark.state(status: schedule.status) ?? .willRecord
+-    }
+-
+     /// The front page's cards to come (its near window): an older server's Upcoming, and the list until the first page
+     /// of `sports/upcoming` has come.
+     private var frontRows: [SportScheduleRules.Row] {
+-        SportScheduleRules.rows(scope, cards: SportHomeRules.comingUp(front), allCards: front.games,
+-                                events: scope == .all ? events.events : [], context: context,
+-                                mark: { mark($0) }, eventMark: { eventMark($0) })
++        SportScheduleRules.rows(scope, cards: SportHomeRules.comingUp(front), context: context, mark: { mark($0) })
+     }
+ 
+     /// #437: a loader's pages as rows (the near window's cards, then the season's schedule and calendar cards).
+     private func pagedRows(_ loader: SportUpcomingLoader) -> [SportScheduleRules.Row] {
+-        SportScheduleRules.rows(scope, upcoming: loader.items, frontGames: front.games,
+-                                events: scope == .all ? events.events : [], context: context,
+-                                mark: { mark($0) }, eventMark: { eventMark($0) })
++        SportScheduleRules.rows(scope, upcoming: loader.items, frontGames: front.games, context: context,
++                                mark: { mark($0) })
+     }
+ 
+     /// Every row of the scope (the menus and the header's range come from these): the server's pages once the first
+@@ -315,15 +303,6 @@ struct SportUpcomingCard: View {
+                 #endif
+                 if let panel, !new.contains(panel) { self.panel = nil }
+             }
+-            .onChange(of: scope) { _, value in
+-                guard value == .all, browse.sportEnabled else { return }
+-                Task { await events.loadIfStale() }
+-            }
+-            .task {
+-                // #429: back on All events after a hold-menu action.
+-                guard scope == .all, browse.sportEnabled else { return }
+-                await events.loadIfStale()
+-            }
+             .accessibilityElement(children: .contain)
+             .accessibilityIdentifier("sport.upcoming")
+     }
+@@ -422,8 +401,8 @@ struct SportUpcomingCard: View {
+                     .accessibilityIdentifier("sport.upcoming.scroll")
+                     #if os(iOS)
+                     // #429 (1.19.0 Codex R1, medium): back after a hold-menu action (or from a Top Shelf link), the iPad
+-                    // scrolls the held row into view once the list has laid out; on All events its row may come only
+-                    // with the events' answer, so a later list scrolls once too.
++                    // scrolls the held row into view once the list has laid out; its row may come only
++                    // with a later page, so a later list scrolls once too.
+                     .onAppear { scrollToArrival(rows, proxy: proxy) }
+                     .onChange(of: rows.map(\.id)) { _, _ in scrollToArrival(rows, proxy: proxy) }
+                     #endif
+diff --git a/PigTVTests/SportScheduleRulesTests.swift b/PigTVTests/SportScheduleRulesTests.swift
+index 2552e18..dbda99d 100644
+--- a/PigTVTests/SportScheduleRulesTests.swift
++++ b/PigTVTests/SportScheduleRulesTests.swift
+@@ -234,41 +234,25 @@ final class SportScheduleRulesTests: XCTestCase {
+ 
+     // MARK: Scopes, ordering and filters
+ 
+-    func testFollowingIsTheCardsAndAllEventsAddsGuideEventsNoCardCovers() {
++    /// #458: every row of either scope is a fixture's card. All events also listed the guide's own events that no card
++    /// covered (replays, repeats and shows as games to come); the rules no longer take guide events at all, so the old
++    /// code does not compile against this test.
++    func testBothScopesListOnlyFixtureCards() {
+         let start = Self.nowMs + 2 * Self.hour
+-        let cards = [Self.game("g2", start: start + 5 * Self.hour, followed: true), Self.game("g1", start: start, followed: true,
+-                                                                                               extra: [
+-            "events": [["id": "ci-1", "start": start, "end": start + 2 * Self.hour]]])]
+-        let events = [Self.event("ci-1", title: "Arsenal v Liverpool", league: "EPL", start: start),
+-                      Self.event("ci-2", title: "Netball", league: "Netball", start: start + Self.hour),
+-                      Self.event("ci-3", title: "Replay", league: "EPL", start: start + Self.hour, kind: "replay"),
+-                      Self.event("ci-4", title: "Earlier", league: "AFL", start: Self.nowMs - Self.hour)]
+-        let following = SportScheduleRules.rows(.following, cards: cards, allCards: cards, events: events, context: context,
+-                                                mark: { _ in nil }, eventMark: { _ in nil })
+-        XCTAssertEqual(following.map(\.id), ["g1", "g2"], "soonest first")
+-        let all = SportScheduleRules.rows(.all, cards: cards, allCards: cards, events: events, context: context,
+-                                          mark: { _ in nil }, eventMark: { _ in nil })
+-        XCTAssertEqual(all.map(\.id), ["g1", "ci-2", "g2"], "the card's own airing once; no replay; nothing started")
+-        XCTAssertEqual(all[1].art, .none)
+-    }
+-
+-    /// #458: All events adds a guide event only in one of the household's followed competitions (the front page's
+-    /// leagues). Fails before 1.21.0: every guide sport event no card covered was listed (the unfollowed NBA game).
+-    func testAllEventsKeepsGuideEventsOnlyInFollowedCompetitions() {
+-        let start = Self.nowMs + 2 * Self.hour
+-        let cards = [Self.game("g1", start: start, followed: true)]
+-        let events = [Self.event("ci-epl", title: "Chelsea v Spurs", league: "EPL", start: start + Self.hour),
+-                      Self.event("ci-nba", title: "Lakers v Celtics", league: "NBA", start: start + 2 * Self.hour)]
+-        var followedOnly = context
+-        followedOnly.followedLeagues = ["EPL"]
+-        let all = SportScheduleRules.rows(.all, cards: cards, allCards: cards, events: events, context: followedOnly,
+-                                          mark: { _ in nil }, eventMark: { _ in nil })
+-        XCTAssertEqual(all.map(\.id), ["g1", "ci-epl"], "the unfollowed competition's event is left out")
+-        var none = context
+-        none.followedLeagues = []
+-        XCTAssertEqual(SportScheduleRules.rows(.all, cards: [], allCards: [], events: events, context: none,
+-                                               mark: { _ in nil }, eventMark: { _ in nil }).map(\.id), [],
+-                       "no followed competition: no guide event")
++        let cards = [Self.game("g2", start: start + 5 * Self.hour),
++                     Self.game("g1", start: start, followed: true,
++                               extra: ["events": [["id": "ci-1", "start": start, "end": start + 2 * Self.hour]]])]
++        func rows(_ scope: SportScheduleRules.Scope) -> [SportScheduleRules.Row] {
++            SportScheduleRules.rows(scope, cards: cards, context: context, mark: { _ in nil })
++        }
++        XCTAssertEqual(rows(.following).map(\.id), ["g1"], "the followed team's card")
++        XCTAssertEqual(rows(.all).map(\.id), ["g1", "g2"], "every card, soonest first")
++        XCTAssertTrue(rows(.all).allSatisfy { $0.game != nil }, "each row is a fixture's card")
++        XCTAssertTrue(SportScheduleRules.rows(.all, cards: [], context: context, mark: { _ in nil }).isEmpty,
++                      "no fixture: no row")
++        let guide = Self.game("guide:ci-9", start: start + Self.hour, extra: ["dataSource": "guide"])
++        XCTAssertEqual(SportScheduleRules.rows(.all, cards: cards + [guide], context: context, mark: { _ in nil }).map(\.id), ["g1", "g2"],
++                       "a card made from the guide alone is no fixture")
+     }
+ 
+     /// #423 (1.19.0, pack §5.1): Following is the followed teams', drivers' and players' games only; All events drops
+@@ -284,16 +268,14 @@ final class SportScheduleRulesTests: XCTestCase {
+         let unfollowedWeekend = [Self.f1("p1b", "Practice 1", start: start + 14 * 24 * Self.hour)]
+         let cards = [other, mine] + weekend + unfollowedWeekend
+         func rows(_ scope: SportScheduleRules.Scope) -> [SportScheduleRules.Row] {
+-            SportScheduleRules.rows(scope, cards: cards, allCards: cards, events: [], context: context,
+-                                    mark: { _ in nil }, eventMark: { _ in nil })
++            SportScheduleRules.rows(scope, cards: cards, context: context, mark: { _ in nil })
+         }
+         let following = rows(.following)
+         XCTAssertEqual(following.map(\.id), ["g1", "p1"], "the followed team's game and the weekend with a followed driver")
+         XCTAssertEqual(following.last?.sessions.map(\.name), ["Practice 1", "Qualifying"], "the weekend keeps every session")
+         XCTAssertTrue(following.allSatisfy(\.followed), "each carries the star")
+         XCTAssertEqual(rows(.all).map(\.id), ["g1", "g2", "p1", "p1b"], "All events: every card to come")
+-        let none = SportScheduleRules.rows(.following, cards: [other], allCards: [other], events: [], context: context,
+-                                           mark: { _ in nil }, eventMark: { _ in nil })
++        let none = SportScheduleRules.rows(.following, cards: [other], context: context, mark: { _ in nil })
+         XCTAssertTrue(none.isEmpty, "nothing followed: an empty Following (the words and the All events switch)")
+     }
+ 
+diff --git a/PigTVTests/SportUpcomingPagingTests.swift b/PigTVTests/SportUpcomingPagingTests.swift
+index dd6f786..6b3a004 100644
+--- a/PigTVTests/SportUpcomingPagingTests.swift
++++ b/PigTVTests/SportUpcomingPagingTests.swift
+@@ -377,8 +377,8 @@ final class SportUpcomingPagingTests: XCTestCase {
+         let timed = Self.schedule("espn:football/nfl:9001", start: Self.nowMs + 14 * Self.day)
+         let gp = Self.item(Self.calendarJSON("cal:F1:600", title: "Monaco Grand Prix", start: Self.nowMs + 14 * Self.day + Self.hour,
+                                              end: Self.nowMs + 16 * Self.day))
+-        let rows = SportScheduleRules.rows(.following, upcoming: [tbd, gp, timed], frontGames: [], events: [], context: context,
+-                                           mark: { _ in .willRecord }, eventMark: { _ in nil })
++        let rows = SportScheduleRules.rows(.following, upcoming: [tbd, gp, timed], frontGames: [], context: context,
++                                           mark: { _ in .willRecord })
+         XCTAssertEqual(rows.map(\.id), ["espn:football/nfl:9001", "cal:F1:600", "espn:football/nfl:9002"], "soonest first")
+         let dated = rows[2]
+         XCTAssertEqual(dated.planned, .schedule)
+@@ -407,8 +407,8 @@ final class SportUpcomingPagingTests: XCTestCase {
+         var liveJSON = Self.scoreboardJSON("espn:football/nfl:407", start: Self.nowMs - Self.hour)
+         liveJSON["status"] = "live"
+         let live = Self.item(liveJSON)
+-        let rows = SportScheduleRules.rows(.following, upcoming: [near, live], frontGames: [front], events: [], context: context,
+-                                           mark: { SportHomeRules.mark($0, waiting: false) }, eventMark: { _ in nil })
++        let rows = SportScheduleRules.rows(.following, upcoming: [near, live], frontGames: [front], context: context,
++                                           mark: { SportHomeRules.mark($0, waiting: false) })
+         XCTAssertEqual(rows.map(\.id), [id], "nothing live in Upcoming")
+         XCTAssertEqual(rows.first?.mark, .willRecord, "the front page's copy (its recording) is the one shown")
+         XCTAssertNil(rows.first?.planned)
+@@ -423,14 +423,14 @@ final class SportUpcomingPagingTests: XCTestCase {
+         let start = Self.nowMs + 2 * Self.hour
+         let planned = Self.item(Self.scheduleJSON(id, start: start))
+         XCTAssertTrue(planned.planned)
+-        let before = SportScheduleRules.rows(.following, upcoming: [planned], frontGames: [], events: [], context: context,
+-                                             mark: { SportHomeRules.mark($0, waiting: false) }, eventMark: { _ in nil })
++        let before = SportScheduleRules.rows(.following, upcoming: [planned], frontGames: [], context: context,
++                                             mark: { SportHomeRules.mark($0, waiting: false) })
+         XCTAssertEqual(before.first?.planned, .schedule, "not listed yet: planned")
+         var listedJSON = Self.scoreboardJSON(id, start: start)
+         listedJSON["recording"] = ["scheduleId": 9, "status": "scheduled"]
+         let listed: SportsGame = try Self.decode(listedJSON)
+-        let after = SportScheduleRules.rows(.following, upcoming: [planned], frontGames: [listed], events: [], context: context,
+-                                            mark: { SportHomeRules.mark($0, waiting: false) }, eventMark: { _ in nil })
++        let after = SportScheduleRules.rows(.following, upcoming: [planned], frontGames: [listed], context: context,
++                                            mark: { SportHomeRules.mark($0, waiting: false) })
+         XCTAssertEqual(after.map(\.id), [id], "one row")
+         XCTAssertNil(after.first?.planned, "the front page's listed game: actionable")
+         XCTAssertEqual(after.first?.sessions.count, 1, "its airing")
+@@ -446,8 +446,8 @@ final class SportUpcomingPagingTests: XCTestCase {
+         var placeholderJSON = Self.scoreboardJSON(id, start: start)
+         placeholderJSON["nextRound"] = true
+         let placeholder: SportsGame = try Self.decode(placeholderJSON)
+-        let rows = SportScheduleRules.rows(.following, upcoming: [tbd], frontGames: [placeholder], events: [], context: context,
+-                                           mark: { _ in nil }, eventMark: { _ in nil })
++        let rows = SportScheduleRules.rows(.following, upcoming: [tbd], frontGames: [placeholder], context: context,
++                                           mark: { _ in nil })
+         XCTAssertEqual(rows.map(\.id), [id])
+         XCTAssertEqual(rows.first?.planned, .schedule, "a next round: planned")
+         XCTAssertEqual(rows.first?.time, "", "time to be decided: the date only")
+@@ -489,8 +489,8 @@ final class SportUpcomingPagingTests: XCTestCase {
+                                         sides: [("Panthers", nil), ("Eels", nil)])
+         nrlJSON["league"] = "NRL"
+         let nrl = Self.item(nrlJSON)
+-        let rows = SportScheduleRules.rows(.following, upcoming: [nrl, nfl], frontGames: [], events: [], context: context,
+-                                           mark: { _ in nil }, eventMark: { _ in nil })
++        let rows = SportScheduleRules.rows(.following, upcoming: [nrl, nfl], frontGames: [], context: context,
++                                           mark: { _ in nil })
+         let nrlRow = try XCTUnwrap(rows.first { $0.league == "NRL" })
+         let nflRow = try XCTUnwrap(rows.first { $0.league == "NFL" })
+         XCTAssertEqual(rows.first?.league, "NRL", "the NRL game comes first")
+-- 
+2.43.0
+

@@ -1,0 +1,453 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:31:06 +0000
+Subject: [PATCH] feat: Coming up, All events: a chosen competition's whole
+ season
+
+The sport and league menus were built from the rows loaded so far, and only a followed team's filter asked the server. In All events
+they now offer every followed competition, and choosing one asks for it (`league=`), which the server answers to the end of its
+season instead of 14 days. While that page is on its way the list shows the spinner, never "Nothing coming up"; a failure shows
+Try again. Following is unchanged. Needs the server change for #544 live first.
+
+Refs maroge1990/PigTV#544
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ .../SportCore/SportScheduleRules.swift        | 42 +++++++--
+ .../SportCore/SportUpcomingPaging.swift       | 35 ++++++++
+ .../Sources/SportUI/SportScheduleViews.swift  | 90 +++++++++++++------
+ PigTVTests/SportUpcomingPagingTests.swift     | 83 ++++++++++++++++-
+ 4 files changed, 212 insertions(+), 38 deletions(-)
+
+diff --git a/PigKit/Sources/SportCore/SportScheduleRules.swift b/PigKit/Sources/SportCore/SportScheduleRules.swift
+index fb955ce..0dbc624 100644
+--- a/PigKit/Sources/SportCore/SportScheduleRules.swift
++++ b/PigKit/Sources/SportCore/SportScheduleRules.swift
+@@ -360,12 +360,36 @@ nonisolated package enum SportScheduleRules {
+         }
+     }
+ 
+-    /// The sports among the rows, in the order they first appear.
+-    package static func sports(_ rows: [Row]) -> [String] { unique(rows.map(\.sport)) }
++    /// #544: a followed competition the menus offer before a row of it has loaded, in the rows' own words (`competition`
++    /// and `sport` as `Row` has them).
++    package struct Competition: Equatable, Sendable {
++        /// Canonical (C-U): the server's `league=`.
++        package let league: String
++        package let name: String
++        package let sport: String
++
++        package init(league: String, name: String, sport: String) {
++            self.league = league
++            self.name = name
++            self.sport = sport
++        }
++    }
++
++    /// The account's followed competitions (`GET sports/front` `sports[]`), in its order.
++    package static func competitions(_ front: SportFront, labels: [String: String]) -> [Competition] {
++        front.sports.map { Competition(league: $0.league, name: SportLabels.label($0.league, in: labels),
++                                       sport: SportFrontLayout.sport(of: $0.league, in: front)) }
++    }
++
++    /// The sports among the rows, in the order they first appear, then those of `offered` (#544).
++    package static func sports(_ rows: [Row], offered: [Competition] = []) -> [String] {
++        unique(rows.map(\.sport) + offered.map(\.sport))
++    }
+ 
+-    /// The competitions within the sport chosen, in the order they first appear.
+-    package static func leagues(_ rows: [Row], _ filter: Filter) -> [String] {
+-        unique(filtered(rows, Filter(sport: filter.sport)).map(\.competition))
++    /// The competitions within the sport chosen, in the order they first appear, then those of `offered` (#544).
++    package static func leagues(_ rows: [Row], _ filter: Filter, offered: [Competition] = []) -> [String] {
++        unique(filtered(rows, Filter(sport: filter.sport)).map(\.competition)
++            + offered.filter { filter.sport == nil || $0.sport == filter.sport }.map(\.name))
+     }
+ 
+     /// The teams within the sport and competition chosen, followed teams' first, then by name.
+@@ -380,11 +404,11 @@ nonisolated package enum SportScheduleRules {
+     }
+ 
+     /// A refreshed list (or a changed choice above) drops a choice that no longer has rows: a sport that has gone, a
+-    /// competition outside the sport, a team outside both.
+-    package static func normalized(_ filter: Filter, rows: [Row]) -> Filter {
++    /// competition outside the sport, a team outside both. One of `offered` stays without rows (#544).
++    package static func normalized(_ filter: Filter, rows: [Row], offered: [Competition] = []) -> Filter {
+         var out = filter
+-        if let sport = out.sport, !sports(rows).contains(sport) { out.sport = nil }
+-        if let league = out.league, !leagues(rows, out).contains(league) { out.league = nil }
++        if let sport = out.sport, !sports(rows, offered: offered).contains(sport) { out.sport = nil }
++        if let league = out.league, !leagues(rows, out, offered: offered).contains(league) { out.league = nil }
+         if let team = out.team, !teams(rows, out).contains(team) { out.team = nil }
+         return out
+     }
+diff --git a/PigKit/Sources/SportCore/SportUpcomingPaging.swift b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+index dc871da..b9fc06d 100644
+--- a/PigKit/Sources/SportCore/SportUpcomingPaging.swift
++++ b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+@@ -227,6 +227,17 @@ nonisolated package enum SportUpcomingPaging {
+         guard let followed = follow(team: team, games: within.compactMap(\.game), follows: follows) else { return nil }
+         return SportUpcomingQuery(scope: scope, team: followed.name, league: filter.league == nil ? nil : followed.league)
+     }
++
++    /// #544: All events' query when the league filter names a followed competition: the server lists its whole season
++    /// then, and 14 days without `league=`. Nil in Following (its rows reach the season's end already), with no league
++    /// chosen, or when the words fit two competitions (the filter then works on the loaded pages).
++    package static func leagueQuery(scope: SportScheduleRules.Scope, filter: SportScheduleRules.Filter,
++                                    offered: [SportScheduleRules.Competition]) -> SportUpcomingQuery? {
++        guard scope == .all, let name = filter.league else { return nil }
++        let named = offered.filter { $0.name == name && (filter.sport == nil || $0.sport == filter.sport) }
++        guard named.count == 1 else { return nil }
++        return SportUpcomingQuery(scope: scope, league: named[0].league)
++    }
+ }
+ 
+ extension SportUpcomingPaging {
+@@ -292,6 +303,8 @@ final package class SportUpcomingLoader: ObservableObject {
+     private var restartedForCursor = false
+     /// #437 (Codex R2, medium): the refused cursor's restart, owned by the loader (`restartFromFirstPage`), while it runs.
+     private(set) package var restart: Task<Void, Never>?
++    /// The first page's request, owned by the loader (`firstPage`); a newer one cancels it.
++    private var first: Task<Void, Never>?
+     /// The restart failed: Try again restarts again.
+     private var restartFailed = false
+     /// The cursors this query's pages have asked for: one given again ends the paging.
+@@ -304,6 +317,12 @@ final package class SportUpcomingLoader: ObservableObject {
+         phase = fetch == nil ? .fallback : .idle
+     }
+ 
++    /// #544: `query`'s first page is still to come (not asked for yet, or on its way).
++    package func awaits(_ query: SportUpcomingQuery) -> Bool {
++        guard phase != .fallback else { return false }
++        return self.query != query || phase == .idle || phase == .loading
++    }
++
+     /// The server's pages are what Upcoming shows.
+     package var paged: Bool { phase == .loaded }
+     /// A later page is there to load.
+@@ -345,6 +364,12 @@ final package class SportUpcomingLoader: ObservableObject {
+         let mine = generation
+         loadingMore = true
+         asked.insert(cursor)
++        // #544 (Codex round 2, high): the loader owns this request too. It ran in the footer's task: a competition cleared
++        // and chosen again cancelled it, and the new footer, which had found it on its way, was never asked again.
++        await Task { await self.runMore(query, cursor: cursor, fetch: fetch, generation: mine) }.value
++    }
++
++    private func runMore(_ query: SportUpcomingQuery, cursor: String, fetch: Fetch, generation mine: Int) async {
+         do {
+             let page = try await fetch(query, cursor)
+             guard mine == generation else { return }
+@@ -463,6 +488,16 @@ final package class SportUpcomingLoader: ObservableObject {
+         loadingMore = false
+         moreFailed = false
+         asked = []
++        // #544 (Codex, high): the loader owns the request, as it owns a restart. It ran in the view's task: a filter cleared
++        // and chosen again before the cancelled one had unwound found it still loading, then it reset to `.idle` with
++        // nothing left to ask again (the spinner stayed).
++        first?.cancel()
++        let task = Task { await self.runFirstPage(query, fetch: fetch, generation: mine) }
++        first = task
++        await task.value
++    }
++
++    private func runFirstPage(_ query: SportUpcomingQuery, fetch: Fetch, generation mine: Int) async {
+         do {
+             let page = try await fetch(query, nil)
+             guard mine == generation else { return }
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index f50b1a3..e9eb418 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -214,6 +214,8 @@ struct SportUpcomingCard: View {
+     /// both stay `fallback` and the rows come from the front page's cards, as before.
+     @StateObject private var pages: SportUpcomingLoader
+     @StateObject private var teamPages: SportUpcomingLoader
++    /// #544: All events' pages of the competition the league filter names (`league=`): its whole season.
++    @StateObject private var leaguePages: SportUpcomingLoader
+ 
+     init(app: AppModel, browse: BrowseModel, front: SportFront, frontAt: Date?, labels: [String: String], flow: SportRecordFlow,
+          arriveAt: String? = nil, resume: SportScheduleRules.Place? = nil,
+@@ -242,6 +244,7 @@ struct SportUpcomingCard: View {
+         let fetch = SportUpcomingLoader.fetch(for: browse.client)
+         _pages = StateObject(wrappedValue: SportUpcomingLoader(fetch: fetch))
+         _teamPages = StateObject(wrappedValue: SportUpcomingLoader(fetch: fetch))
++        _leaguePages = StateObject(wrappedValue: SportUpcomingLoader(fetch: fetch))
+     }
+ 
+     private var timeZone: TimeZone { SportScheduleRules.timeZone(front.timezone) }
+@@ -289,23 +292,45 @@ struct SportUpcomingCard: View {
+     /// #437: the team filter's query when it names a followed team (the server's `team=` takes the follow's name); nil
+     /// otherwise (the filter then works on the scope's pages, as before). Codex R1 (medium): resolved within the chosen
+     /// sport and league, whose league goes with it (`league=`) when one is chosen.
+-    private func teamQuery(_ chosen: SportScheduleRules.Filter, all: [SportScheduleRules.Row]) -> SportUpcomingQuery? {
+-        guard pages.paged else { return nil }
++    private func teamQuery(_ chosen: SportScheduleRules.Filter, all: [SportScheduleRules.Row], paged: Bool) -> SportUpcomingQuery? {
++        guard paged else { return nil }
+         return SportUpcomingPaging.teamQuery(scope: scope, filter: chosen, rows: all, follows: front.follows)
+     }
+ 
++    /// #544: the followed competitions All events' menus offer before their rows have loaded: whenever the server has the
++    /// pages, whether or not the scope's own first page has come (Codex, high: a slow or failed one held them back). Without
++    /// the route the front page's cards are all there is.
++    private var offered: [SportScheduleRules.Competition] {
++        guard scope == .all, pages.phase != .fallback, leaguePages.phase != .fallback else { return [] }
++        return SportScheduleRules.competitions(front, labels: labels)
++    }
++
+     var body: some View {
+         let all = allRows
+-        let chosen = SportScheduleRules.normalized(filter, rows: all)
+-        let team = teamQuery(chosen, all: all)
++        let competitions = offered
++        // #544: a competition chosen in All events has pages of its own; until they have come, the scope's rows of it.
++        let league = SportUpcomingPaging.leagueQuery(scope: scope, filter: SportScheduleRules.normalized(filter, rows: all, offered: competitions),
++                                                     offered: competitions)
++        let byLeague = league != nil && leaguePages.paged && leaguePages.query == league
++        let within = byLeague ? pagedRows(leaguePages) : all
++        let chosen = SportScheduleRules.normalized(filter, rows: within, offered: competitions)
++        let team = teamQuery(chosen, all: within, paged: byLeague || pages.paged)
+         // #437: a followed team's own pages once they have come (every remaining game of its season); until then, or
+         // when they hold nothing, the scope's rows filtered here.
+         let byTeam = team != nil && teamPages.paged && teamPages.query == team && !teamPages.items.isEmpty
+-        let paging: SportUpcomingLoader? = byTeam ? teamPages : (pages.paged ? pages : nil)
+-        let rows = SportScheduleRules.filtered(byTeam ? pagedRows(teamPages) : all, chosen)
++        // #544 (Codex): a chosen competition owns the list's paging and its Try again, never the scope's pages under it.
++        let owner = league == nil ? pages : leaguePages
++        let paging: SportUpcomingLoader? = byTeam ? teamPages : owner.paged && (league == nil || byLeague) ? owner : nil
++        let rows = SportScheduleRules.filtered(byTeam ? pagedRows(teamPages) : within, chosen)
+         let open = panel.flatMap { id in rows.first { $0.id == id } }
+-        content(all: all, rows: rows, chosen: chosen, open: open, paging: paging)
++        content(all: all, within: within, rows: rows, chosen: chosen, open: open, paging: paging,
++                waiting: league.map { leaguePages.awaits($0) } ?? false,
++                failed: owner.firstPageFailed && (league == nil || owner.query == league) ? owner : nil)
+             .task(id: pagesQuery) { await pages.start(pagesQuery) }
++            .task(id: league) {
++                guard let league else { return }
++                await leaguePages.start(league)
++            }
+             .task(id: team) {
+                 guard let team else { return }
+                 await teamPages.start(team)
+@@ -337,11 +362,12 @@ struct SportUpcomingCard: View {
+     }
+ 
+     @ViewBuilder
+-    private func content(all: [SportScheduleRules.Row], rows: [SportScheduleRules.Row], chosen: SportScheduleRules.Filter,
+-                         open: SportScheduleRules.Row?, paging: SportUpcomingLoader?) -> some View {
++    private func content(all: [SportScheduleRules.Row], within: [SportScheduleRules.Row], rows: [SportScheduleRules.Row],
++                         chosen: SportScheduleRules.Filter, open: SportScheduleRules.Row?, paging: SportUpcomingLoader?,
++                         waiting: Bool, failed: SportUpcomingLoader?) -> some View {
+         #if os(tvOS)
+         ZStack(alignment: .trailing) {
+-            list(all: all, rows: rows, chosen: chosen, paging: paging)
++            list(all: all, within: within, rows: rows, chosen: chosen, paging: paging, waiting: waiting, failed: failed)
+                 .opacity(open == nil ? 1 : 0.45)
+                 .disabled(open != nil)
+             if let open {
+@@ -367,7 +393,7 @@ struct SportUpcomingCard: View {
+         #else
+         GeometryReader { proxy in
+             ZStack(alignment: .trailing) {
+-                list(all: all, rows: rows, chosen: chosen, paging: paging)
++                list(all: all, within: within, rows: rows, chosen: chosen, paging: paging, waiting: waiting, failed: failed)
+                     .opacity(open == nil ? 1 : 0.45)
+                     .allowsHitTesting(open == nil)
+                 if let open {
+@@ -384,18 +410,26 @@ struct SportUpcomingCard: View {
+         #endif
+     }
+ 
+-    private func list(all: [SportScheduleRules.Row], rows: [SportScheduleRules.Row], chosen: SportScheduleRules.Filter,
+-                      paging: SportUpcomingLoader?) -> some View {
++    /// `all`: the scope's rows (the sport and league menus); `within`: the chosen competition's own once they have come (the
++    /// team menu and the range); `waiting`: those are on their way; `failed`: the pages whose first one failed.
++    private func list(all: [SportScheduleRules.Row], within: [SportScheduleRules.Row], rows: [SportScheduleRules.Row],
++                      chosen: SportScheduleRules.Filter, paging: SportUpcomingLoader?, waiting: Bool,
++                      failed: SportUpcomingLoader?) -> some View {
+         VStack(alignment: .leading, spacing: PigSpacing.m) {
+-            header(all: all, chosen: chosen)
+-            if rows.isEmpty, let paging, paging.hasMore {
+-                // #437: nothing passes the filters yet, but later pages may hold some: they load while this shows.
+-                moreLoader(paging, identifier: "sport.upcoming.loading")
++            header(all: all, within: within, chosen: chosen)
++            if rows.isEmpty, waiting {
++                // #544: never "Nothing coming up", nor the scope's later pages, while the competition's own are on their way.
++                ProgressView()
+                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+-            } else if rows.isEmpty, pages.firstPageFailed {
++                    .accessibilityIdentifier("sport.upcoming.loading")
++            } else if rows.isEmpty, let failed {
+                 // #437 (Codex R2, high): the first page failed and the near window has nothing to show: the quiet line
+                 // and Try again (never "Nothing coming up" when nothing is known).
+-                firstPageRetry
++                firstPageRetry(failed)
++                    .frame(maxWidth: .infinity, maxHeight: .infinity)
++            } else if rows.isEmpty, let paging, paging.hasMore {
++                // #437: nothing passes the filters yet, but later pages may hold some: they load while this shows.
++                moreLoader(paging, identifier: "sport.upcoming.loading")
+                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+             } else if rows.isEmpty {
+                 // Words only, no hint line (the empty-states standard).
+@@ -404,10 +438,10 @@ struct SportUpcomingCard: View {
+                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                     .accessibilityIdentifier("sport.upcoming.empty")
+             } else {
+-                if pages.firstPageFailed {
++                if let failed {
+                     // Codex fix check (medium): the season's pages failed while the near window still has rows: say so,
+                     // with Try again, above them.
+-                    firstPageRetry
++                    firstPageRetry(failed)
+                 }
+                 columnHeadings
+                 ScrollViewReader { proxy in
+@@ -442,8 +476,8 @@ struct SportUpcomingCard: View {
+ 
+     // MARK: Header
+ 
+-    private func header(all: [SportScheduleRules.Row], chosen: SportScheduleRules.Filter) -> some View {
+-        let range = SportScheduleRules.horizon(all, now: Date(), timeZone: timeZone)
++    private func header(all: [SportScheduleRules.Row], within: [SportScheduleRules.Row], chosen: SportScheduleRules.Filter) -> some View {
++        let range = SportScheduleRules.horizon(within, now: Date(), timeZone: timeZone)
+         let zone = SportScheduleRules.zoneWords(timeZone)
+         let title = HStack(alignment: .firstTextBaseline, spacing: PigSpacing.m) {
+             Text(SportScheduleRules.title).font(.system(size: SportUpcomingMetrics.title, weight: .heavy)).lineLimit(1)
+@@ -453,13 +487,13 @@ struct SportUpcomingCard: View {
+                 .accessibilityIdentifier("sport.upcoming.range")
+         }
+         let filters = HStack(spacing: SportUpcomingMetrics.controlGap) {
+-            filterMenu(.sport, value: chosen.sport, choices: SportScheduleRules.sports(all)) {
++            filterMenu(.sport, value: chosen.sport, choices: SportScheduleRules.sports(all, offered: offered)) {
+                 filter.sport = $0
+             }
+-            filterMenu(.league, value: chosen.league, choices: SportScheduleRules.leagues(all, chosen)) {
++            filterMenu(.league, value: chosen.league, choices: SportScheduleRules.leagues(all, chosen, offered: offered)) {
+                 filter.league = $0
+             }
+-            filterMenu(.team, value: chosen.team, choices: SportScheduleRules.teams(all, chosen)) {
++            filterMenu(.team, value: chosen.team, choices: SportScheduleRules.teams(within, chosen)) {
+                 filter.team = $0
+             }
+         }
+@@ -578,13 +612,13 @@ struct SportUpcomingCard: View {
+ 
+     /// #437 (Codex R2, high): the first page failed with no rows to show: the R1 quiet line and Try again, which asks for
+     /// the first page again.
+-    private var firstPageRetry: some View {
++    private func firstPageRetry(_ failed: SportUpcomingLoader) -> some View {
+         HStack(spacing: PigSpacing.m) {
+             Text(SportUpcomingPaging.incompleteWords)
+                 .font(.system(size: SportScheduleRowMetrics.detail))
+                 .foregroundStyle(Color.pigSecondary)
+                 .lineLimit(1)
+-            Button(PageWords.tryAgain) { Task { await pages.retryFirstPage() } }
++            Button(PageWords.tryAgain) { Task { await failed.retryFirstPage() } }
+                 .buttonStyle(PigPrimaryButtonStyle())
+                 .accessibilityIdentifier("sport.upcoming.retry")
+         }
+diff --git a/PigTVTests/SportUpcomingPagingTests.swift b/PigTVTests/SportUpcomingPagingTests.swift
+index 1097785..0973633 100644
+--- a/PigTVTests/SportUpcomingPagingTests.swift
++++ b/PigTVTests/SportUpcomingPagingTests.swift
+@@ -514,6 +514,87 @@ final class SportUpcomingPagingTests: XCTestCase {
+         XCTAssertNil(query(SportScheduleRules.Filter(sport: nflRow.sport, league: nflRow.competition)), "no team chosen")
+     }
+ 
++    // MARK: #544: All events filtered to one competition
++
++    /// The menus offer a followed competition none of whose rows has loaded, and choosing it asks the server for it: before,
++    /// the menus came from the loaded rows alone and only a followed team's query sent `league=`.
++    func testAChosenCompetitionIsOfferedBeforeItsRowsAndAskedOfTheServer() {
++        typealias Rules = SportScheduleRules
++        let rows = Rules.rows(.all, upcoming: [Self.schedule("p", start: Self.nowMs + 4 * Self.day)], frontGames: [], context: context,
++                              mark: { _ in nil })
++        let offered = [Rules.Competition(league: "NFL", name: "NFL", sport: "American football"),
++                       Rules.Competition(league: "BBL", name: "Big Bash", sport: "Cricket"),
++                       Rules.Competition(league: "Cricket", name: "World Cup", sport: "Cricket"),
++                       Rules.Competition(league: "Internationals", name: "World Cup", sport: "Football")]
++        XCTAssertEqual(Rules.sports(rows, offered: offered), ["American football", "Cricket", "Football"])
++        XCTAssertEqual(Rules.leagues(rows, Rules.Filter(sport: "Cricket"), offered: offered), ["Big Bash", "World Cup"])
++        let bash = Rules.Filter(sport: "Cricket", league: "Big Bash")
++        XCTAssertEqual(Rules.normalized(bash, rows: rows, offered: offered), bash, "kept with no row loaded")
++        XCTAssertEqual(Rules.normalized(bash, rows: rows), Rules.Filter(), "not offered (Following): as before")
++
++        func query(_ filter: Rules.Filter, _ scope: Rules.Scope = .all) -> SportUpcomingQuery? {
++            SportUpcomingPaging.leagueQuery(scope: scope, filter: filter, offered: offered)
++        }
++        XCTAssertEqual(query(bash)?.items(cursor: nil), [URLQueryItem(name: "scope", value: "all"), URLQueryItem(name: "league", value: "BBL")])
++        XCTAssertNil(query(bash, .following))
++        XCTAssertNil(query(Rules.Filter(sport: "Cricket")), "no competition chosen")
++        XCTAssertNil(query(Rules.Filter(league: "World Cup")), "two competitions of that name: the loaded pages")
++        XCTAssertEqual(query(Rules.Filter(sport: "Football", league: "World Cup"))?.league, "Internationals")
++    }
++
++    /// The list waits (never "Nothing coming up") until the competition's first page has come.
++    func testACompetitionsPagesAreAwaitedUntilTheFirstHasCome() async {
++        let bash = SportUpcomingQuery(scope: .all, league: "BBL")
++        let loader = SportUpcomingLoader(fetch: { _, _ in SportUpcomingPage(items: []) })
++        XCTAssertTrue(loader.awaits(bash), "not asked for yet")
++        await loader.start(bash)
++        XCTAssertFalse(loader.awaits(bash))
++        XCTAssertTrue(loader.awaits(SportUpcomingQuery(scope: .all, league: "NFL")), "another competition")
++        XCTAssertFalse(SportUpcomingLoader(fetch: nil).awaits(bash), "a server without the route")
++    }
++
++    /// Codex (high): the filter cleared and chosen again while its request is on its way. Fails before: the request ran in
++    /// the view's task, so the cancelled one reset the loader to `.idle` after the second ask had found it loading.
++    func testACompetitionClearedAndChosenAgainStillLoads() async {
++        let bash = SportUpcomingQuery(scope: .all, league: "BBL")
++        var calls = 0
++        let loader = SportUpcomingLoader(fetch: { _, _ in
++            calls += 1
++            try await Task.sleep(for: .milliseconds(100))
++            return SportUpcomingPage(items: [Self.schedule("a", start: Self.nowMs + 4 * Self.day)])
++        })
++        let first = Task { await loader.start(bash) }
++        while loader.phase != .loading { await Task.yield() }
++        first.cancel()
++        await loader.start(bash)
++        await first.value
++        XCTAssertEqual(loader.phase, .loaded)
++        XCTAssertFalse(loader.awaits(bash))
++        XCTAssertEqual(loader.items.map(\.id), ["a"])
++        XCTAssertEqual(calls, 1, "one request for the one choice")
++    }
++
++    /// Codex round 2 (high): the same with a later page on its way: its footer goes and another comes before the cancelled
++    /// request has unwound. Fails before: the page was dropped with its cursor unchanged, so nothing asked for it again.
++    func testALaterPageOutlivesItsFooter() async {
++        let bash = SportUpcomingQuery(scope: .all, league: "BBL")
++        let loader = SportUpcomingLoader(fetch: { _, cursor in
++            guard cursor != nil else { return Self.page([Self.schedule("a", start: Self.nowMs + 4 * Self.day)], next: "c2") }
++            try await Task.sleep(for: .milliseconds(100))
++            return Self.page([Self.schedule("b", start: Self.nowMs + 11 * Self.day)])
++        })
++        await loader.start(bash)
++        let footer = Task { await loader.loadMore() }
++        while !loader.loadingMore { await Task.yield() }
++        footer.cancel()
++        await loader.start(bash)
++        await loader.loadMore()
++        await footer.value
++        XCTAssertEqual(loader.items.map(\.id), ["a", "b"])
++        XCTAssertFalse(loader.hasMore)
++        XCTAssertFalse(loader.loadingMore)
++    }
++
+     // MARK: Codex R2 (medium): a refused cursor's restart outlives the footer's task
+ 
+     /// A server whose first pages after the first one are answered late (and fail while `failRestart`).
+@@ -645,7 +726,7 @@ final class SportUpcomingPagingTests: XCTestCase {
+     /// Fails before: the list showed the near window's rows alone when the season's first page failed (no Try again).
+     func testAFailedFirstPageWithNearRowsStillOffersTryAgain() throws {
+         let views = try SourceFiles.text("SportScheduleViews.swift")
+-        let rowsBranch = try XCTUnwrap(views.range(of: "if pages.firstPageFailed {\n"))
++        let rowsBranch = try XCTUnwrap(views.range(of: "if let failed {\n"))
+         let headings = try XCTUnwrap(views.range(of: "columnHeadings\n                ScrollViewReader"))
+         XCTAssertLessThan(rowsBranch.lowerBound, headings.lowerBound, "Try again above the rows")
+     }
+-- 
+2.43.0
+

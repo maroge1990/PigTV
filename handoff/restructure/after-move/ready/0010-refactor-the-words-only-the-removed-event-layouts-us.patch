@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:17:54 +0000
+Subject: [PATCH] refactor: the words only the removed event layouts used
+ (shared, audit S1)
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ PigKit/Sources/PigBase/PageState.swift | 6 ------
+ PigTVTests/PageStateTests.swift        | 3 +--
+ 2 files changed, 1 insertion(+), 8 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index 32e0ecc..2795966 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -240,12 +240,6 @@ nonisolated package enum PageWords {
+     }
+     package static let seeAllSports = "See all sports"
+ 
+-    /// A fixture league with no rounds.
+-    package static func noRoundsTitle(_ label: String) -> String { "No \(label) games listed" }
+-    package static func noRoundsText(_ label: String) -> String { "The scores feed has no rounds for \(label) at the moment." }
+-    /// An events league with nothing this week.
+-    package static func emptyWeekTitle(_ label: String) -> String { "Nothing in \(label) this week" }
+-    package static let emptyWeekText = "Its next events show here once the scores feed lists them."
+     /// Formula 1 with no weekend.
+     package static let noRaceTitle = "No race scheduled"
+     package static let noRaceText = "The next race weekend shows here once the scores feed lists it."
+diff --git a/PigTVTests/PageStateTests.swift b/PigTVTests/PageStateTests.swift
+index e21071a..c79f81a 100644
+--- a/PigTVTests/PageStateTests.swift
++++ b/PigTVTests/PageStateTests.swift
+@@ -430,8 +430,7 @@ final class PageStateTests: XCTestCase {
+         texts += [PageWords.stale(since: Date(timeIntervalSince1970: 1_800_000_000)), PageWords.stale(since: nil),
+                   PageWords.followTitle, PageWords.nothingOnTitle, PageWords.followText(settings: true), PageWords.followText(settings: false),
+                   PageWords.followAction, PageWords.openGuide, PageWords.nothingSoonTitle, PageWords.nothingSoonText("AFL"),
+-                  PageWords.noRoundsTitle("AFL"), PageWords.noRoundsText("AFL"), PageWords.emptyWeekTitle("UFC"),
+-                  PageWords.emptyWeekText, PageWords.noRaceTitle, PageWords.noRaceText, PageWords.noCricketTitle,
++                  PageWords.noRaceTitle, PageWords.noRaceText, PageWords.noCricketTitle,
+                   PageWords.noCricketText, PageWords.notSaved, PageWords.tryAgain, PageWords.tryingAgain]
+         for text in texts {
+             XCTAssertFalse(text.contains(systemText), "the error's own text: \(text)")
+-- 
+2.43.0
+

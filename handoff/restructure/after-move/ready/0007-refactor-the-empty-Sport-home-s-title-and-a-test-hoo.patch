@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:17:28 +0000
+Subject: [PATCH] refactor: the empty Sport home's title, and a test hook that
+ swaps its answer (shared, #489)
+
+The words when every column is empty, and a DEBUG-only hook for the screen tests. Nothing uses the words yet.
+
+Refs maroge1990/PigTV#489
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRpS9Mr1Y9swrt3DHU
+---
+ PigKit/Sources/PigBase/PageState.swift |  2 ++
+ PigKit/Sources/PigKit/PigTVApp.swift   | 28 ++++++++++++++++++++++++++
+ PigTVTests/PageStateTests.swift        |  2 +-
+ 3 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index 4dcd72f..32e0ecc 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -218,6 +218,8 @@ nonisolated package enum PageWords {
+     /// The front page with nothing followed. With per-account follows (C-U) the button opens Settings › Sport; an older
+     /// server keeps its follows in the web app, so the page says where and has no button.
+     package static let followTitle = "Follow a sport to start"
++    /// #489: the Sport home with sports followed and nothing in any column.
++    package static let nothingOnTitle = "Nothing on right now"
+     package static let followAction = "Choose your sport"
+     package static func followText(settings: Bool) -> String {
+         settings ? "Choose the sports, leagues and teams you follow. Their games show here, on every device."
+diff --git a/PigKit/Sources/PigKit/PigTVApp.swift b/PigKit/Sources/PigKit/PigTVApp.swift
+index e5a06c1..377a482 100644
+--- a/PigKit/Sources/PigKit/PigTVApp.swift
++++ b/PigKit/Sources/PigKit/PigTVApp.swift
+@@ -169,6 +169,33 @@ enum UITestGameLink {
+     }
+ }
+ 
++/// #489 (UI tests, DEBUG only): with PIGTV_UI_TEST_FRONT_NEXT_JSON (base64, a second `/front` answer) on the `front` screen,
++/// the Darwin notification `name` replaces the answer on screen with it, as a refresh does: a game goes live or ends while
++/// the page is in use. Without the variable nothing is observed.
++@MainActor
++enum UITestFrontNext {
++    nonisolated static let name = "au.markrogers.PigTV.uiTest.frontNext"
++    private static weak var model: SportFrontModel?
++    private static var observing = false
++
++    static func attach(_ model: SportFrontModel) {
++        guard ProcessInfo.processInfo.environment["PIGTV_UI_TEST_FRONT_NEXT_JSON"] != nil else { return }
++        self.model = model
++        guard !observing else { return }
++        observing = true
++        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
++            DispatchQueue.main.async { MainActor.assumeIsolated { UITestFrontNext.deliver() } }
++        }, name as CFString, nil, .deliverImmediately)
++    }
++
++    private static func deliver() {
++        guard let base64 = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_FRONT_NEXT_JSON"],
++              let data = Data(base64Encoded: base64),
++              let front = try? JSONDecoder().decode(SportFront.self, from: data) else { return }
++        model?.setFixture(front)
++    }
++}
++
+ /// #453 (1.20.1, UI tests, DEBUG only): the Sport fixture's appearance (PIGTV_UI_TEST_APPEARANCE), which the test runner
+ /// switches (Dark to Light, and back) with each Darwin notification `name` it posts while PIGTV_UI_TEST_APPEARANCE_SWITCH=1,
+ /// as Settings › Appearance switches the app's (`simctl ui appearance` is unsupported here), so a test can switch it with
+@@ -227,6 +254,7 @@ private struct SportFrontTestScreen: View {
+                       let data = Data(base64Encoded: base64),
+                       let front = try? JSONDecoder().decode(SportFront.self, from: data) else { return }
+                 browse.sportFront.setFixture(front)
++                UITestFrontNext.attach(browse.sportFront) // #489: PIGTV_UI_TEST_FRONT_NEXT_JSON
+                 // C-Z: PIGTV_UI_TEST_BANNERS_JSON gives the front page the server's banners (else they are built from C-R).
+                 if let banners = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_BANNERS_JSON"].flatMap({ Data(base64Encoded: $0) })
+                     .flatMap({ try? JSONDecoder().decode(SportBanners.self, from: $0) }) {
+diff --git a/PigTVTests/PageStateTests.swift b/PigTVTests/PageStateTests.swift
+index 8d0d59a..e21071a 100644
+--- a/PigTVTests/PageStateTests.swift
++++ b/PigTVTests/PageStateTests.swift
+@@ -428,7 +428,7 @@ final class PageStateTests: XCTestCase {
+             texts += [failure.title, failure.message, failure.stillWorks]
+         }
+         texts += [PageWords.stale(since: Date(timeIntervalSince1970: 1_800_000_000)), PageWords.stale(since: nil),
+-                  PageWords.followTitle, PageWords.followText(settings: true), PageWords.followText(settings: false),
++                  PageWords.followTitle, PageWords.nothingOnTitle, PageWords.followText(settings: true), PageWords.followText(settings: false),
+                   PageWords.followAction, PageWords.openGuide, PageWords.nothingSoonTitle, PageWords.nothingSoonText("AFL"),
+                   PageWords.noRoundsTitle("AFL"), PageWords.noRoundsText("AFL"), PageWords.emptyWeekTitle("UFC"),
+                   PageWords.emptyWeekText, PageWords.noRaceTitle, PageWords.noRaceText, PageWords.noCricketTitle,
+-- 
+2.43.0
+

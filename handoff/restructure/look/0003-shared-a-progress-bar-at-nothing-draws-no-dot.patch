@@ -1,0 +1,66 @@
+From b37085b8b844fc621c2cae20b6d82178095fcf3b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:10 +0000
+Subject: [PATCH 3/4] shared: a progress bar at nothing draws no dot
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../PlayerUI/DetailComponents+PlayerUI.swift  |  7 +++--
+ PigTVTests/ProgressBarLookTests.swift         | 26 +++++++++++++++++++
+ 2 files changed, 31 insertions(+), 2 deletions(-)
+ create mode 100644 PigTVTests/ProgressBarLookTests.swift
+
+diff --git a/PigKit/Sources/PlayerUI/DetailComponents+PlayerUI.swift b/PigKit/Sources/PlayerUI/DetailComponents+PlayerUI.swift
+index 80db63a..f982829 100644
+--- a/PigKit/Sources/PlayerUI/DetailComponents+PlayerUI.swift
++++ b/PigKit/Sources/PlayerUI/DetailComponents+PlayerUI.swift
+@@ -30,8 +30,11 @@ package struct PigProgressBar: View {
+         GeometryReader { geometry in
+             ZStack(alignment: .leading) {
+                 Capsule().fill(Color.pigBorder)
+-                Capsule().fill(Color.pigAccent)
+-                    .frame(width: max(height, geometry.size.width * min(1, max(0, fraction))))
++                // Nothing watched draws nothing (it drew a rose dot).
++                if fraction > 0 {
++                    Capsule().fill(Color.pigAccent)
++                        .frame(width: max(height, geometry.size.width * min(1, fraction)))
++                }
+             }
+         }
+         .frame(height: height)
+diff --git a/PigTVTests/ProgressBarLookTests.swift b/PigTVTests/ProgressBarLookTests.swift
+new file mode 100644
+index 0000000..f66b854
+--- /dev/null
++++ b/PigTVTests/ProgressBarLookTests.swift
+@@ -0,0 +1,26 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PlayerUI
++
++/// The look review's shared progress bar fix (22 Dec 2026, app-review/FIXES-BY-SCREEN.md).
++final class ProgressBarLookTests: XCTestCase {
++    /// Nothing watched yet drew a rose dot at the bar's start.
++    @MainActor
++    func testAnUnwatchedBarDrawsNoFill() throws {
++        func rose(_ fraction: Double) throws -> Bool {
++            let renderer = ImageRenderer(content: PigProgressBar(fraction: fraction, height: 8).frame(width: 200, height: 8)
++                .environment(\.colorScheme, .dark))
++            renderer.scale = 1
++            let image = try XCTUnwrap(renderer.cgImage)
++            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
++                                                  space: CGColorSpaceCreateDeviceRGB(),
++                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
++            context.draw(image, in: CGRect(x: -4, y: -4, width: image.width, height: image.height))
++            let pixel = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
++            return Int(pixel[0]) - Int(pixel[1]) > 60
++        }
++        XCTAssertFalse(try rose(0))
++        XCTAssertTrue(try rose(0.1))
++    }
++}
+-- 
+2.43.0
+

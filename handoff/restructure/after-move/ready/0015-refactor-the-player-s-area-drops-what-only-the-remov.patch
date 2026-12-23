@@ -1,0 +1,798 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:28:11 +0000
+Subject: [PATCH] refactor: the player's area drops what only the removed sport
+ pages used
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ .../SportFrontBanners+PlayerCore.swift        | 106 --------
+ .../SportFrontLiveRow+PlayerCore.swift        | 187 +------------
+ .../PlayerUI/RecordingsTV+PlayerUI.swift      | 136 +---------
+ .../SportPadPageLayout+PlayerUI.swift         | 254 ------------------
+ .../SportSkeletonViews+PlayerUI.swift         |   6 +-
+ 5 files changed, 4 insertions(+), 685 deletions(-)
+ delete mode 100644 PigKit/Sources/PlayerCore/SportFrontBanners+PlayerCore.swift
+ delete mode 100644 PigKit/Sources/PlayerUI/SportPadPageLayout+PlayerUI.swift
+
+diff --git a/PigKit/Sources/PlayerCore/SportFrontBanners+PlayerCore.swift b/PigKit/Sources/PlayerCore/SportFrontBanners+PlayerCore.swift
+deleted file mode 100644
+index ec3753d..0000000
+--- a/PigKit/Sources/PlayerCore/SportFrontBanners+PlayerCore.swift
++++ /dev/null
+@@ -1,106 +0,0 @@
+-import SwiftUI
+-import PigBase
+-import SportCore
+-
+-// sport-followed-redesign (Mark, 8 Dec 2026; agreed board "AgreedTV", motion "AgreedTVMotion"): the Apple TV Sport front
+-// page's banner carousel (C-Z), one panel per follow in C-R's order; the current one full width with its neighbours
+-// peeking at the edges. Its top: the kicker, the event's name, the meta line, one rose button (and a second where
+-// needed), an F1 weekend's sessions or a Test's days, and the follow's logo faded on the right. Its bar: the ladder slice
+-// (or "No scores right now") and the event tiles, logo or circuit only, with a result chip, a corner dot for a recording
+-// and the "today" line; the selected tile is open (name and competition, or the date of a game to come), and moving across
+-// the tiles changes which event the top shows. Left of the first button, or right of the last session or tile, moves to
+-// the previous or next follow. What everything says is pure (`SportFrontBannerRules`). The iPad draws this page too;
+-// its peeks are tapped to move, and a swipe across the top moves too (504 item 27; since 1.11.1 item 2 the iPad's banners
+-// are a paging scroll that follows the finger).
+-// Build 2 (D9, D12; M2 option A): the banners are ONE horizontal strip of whole cards (1712 wide, a 1740 pitch on the
+-// television) moved by a single offset with one 0.6 s glide; every part of a card is fixed inside it (no per-part
+-// fades, offsets or matched geometry), and the neighbours are the same cards, dimmed with brightness and saturation
+-// (never opacity, so cards stay solid). `SportBannerStrip` is the layout, pure.
+-
+-package enum SportFrontMetrics {
+-    #if os(tvOS)
+-    package static let panelHeight: CGFloat = 470
+-    package static let barHeight: CGFloat = 150
+-    package static let topInset = EdgeInsets(top: 30, leading: 56, bottom: 22, trailing: 56)
+-    package static let barInset: CGFloat = 44
+-    package static let ladderWidth: CGFloat = 360
+-    package static let ladderRow: CGFloat = 36
+-    package static let ladderPos: CGFloat = 40
+-    package static let divider: CGFloat = 110
+-    package static let tile: CGFloat = 108
+-    package static let openTile: CGFloat = 446
+-    package static let tileLogo: CGFloat = 60
+-    package static let sessionWidth: CGFloat = 176
+-    /// TestFlight 504 (A9): the narrowest a session tile gets when a weekend's five do not fit beside the words.
+-    package static let sessionMinWidth: CGFloat = 132
+-    package static let sessionHeight: CGFloat = 128
+-    package static let todayLine = CGSize(width: 4, height: 72)
+-    /// Build 2 (D6): the 4 pt divider between the live tiles and those to come, a tile high.
+-    package static let rowTodayLine = CGSize(width: 4, height: 170)
+-    package static let backdrop: CGFloat = 340
+-    // Build 2 (D6, D13; Q3 option B, M3 option A): one row of 236 x 170 tiles that never widen on focus (before: 240 x
+-    // 140, opening to 580); the header row's room went to the taller tiles and the 90 pt sport buttons.
+-    package static let miniWidth: CGFloat = 236
+-    package static let miniHeight: CGFloat = 170
+-    package static let rowLabelGap: CGFloat = PigSpacing.s
+-    package static let miniBadge: CGFloat = 36
+-    package static let miniPadding: CGFloat = 16
+-    package static let liveDot: CGFloat = 12
+-    /// 1.4.1: wide enough for the longest next date at full size ("Next Wed 12:45 pm", 223 pt; 236 cut it off). The text
+-    /// is at the brand's television minimum already, so the button grows, not the text down (SportFrontBannersTests).
+-    package static let chip = CGSize(width: 264, height: 90)
+-    package static let kicker: Font = .system(size: PigType.kicker, weight: .bold)
+-    package static let title: Font = .system(size: PigType.hero, weight: .heavy)
+-    package static let meta: Font = .system(size: PigType.cardTitle)
+-    package static let session: Font = .system(size: PigType.cardTitle, weight: .bold)
+-    package static let small: Font = .system(size: PigType.caption)
+-    package static let ladder: Font = .system(size: PigType.body, weight: .semibold)
+-    package static let tileTitle: Font = .system(size: PigType.cardTitle, weight: .heavy)
+-    package static let chipText: Font = .system(size: PigType.caption, weight: .heavy)
+-    package static let label: Font = .system(size: PigType.caption, weight: .bold)
+-    package static let score: Font = .system(size: PigType.cardTitle, weight: .heavy)
+-    package static let name: Font = .system(size: PigType.secondary, weight: .bold)
+-    package static let sport: Font = .system(size: PigType.cardTitle, weight: .heavy)
+-    package static let noteTitle: Font = .system(size: PigType.body, weight: .bold)
+-    #else
+-    package static let panelHeight: CGFloat = 360
+-    package static let barHeight: CGFloat = 112
+-    package static let topInset = EdgeInsets(top: 24, leading: 32, bottom: 16, trailing: 32)
+-    package static let barInset: CGFloat = 28
+-    package static let ladderWidth: CGFloat = 220
+-    package static let ladderRow: CGFloat = 24
+-    package static let ladderPos: CGFloat = 26
+-    package static let divider: CGFloat = 76
+-    package static let tile: CGFloat = 76
+-    package static let openTile: CGFloat = 300
+-    package static let tileLogo: CGFloat = 42
+-    package static let sessionWidth: CGFloat = 116
+-    package static let sessionMinWidth: CGFloat = 88
+-    package static let sessionHeight: CGFloat = 84
+-    package static let todayLine = CGSize(width: 3, height: 50)
+-    package static let rowTodayLine = CGSize(width: 3, height: 116)
+-    package static let backdrop: CGFloat = 220
+-    package static let miniWidth: CGFloat = 170
+-    package static let miniHeight: CGFloat = 116
+-    package static let miniBadge: CGFloat = 24
+-    package static let miniPadding: CGFloat = 10
+-    package static let liveDot: CGFloat = 8
+-    package static let rowLabelGap: CGFloat = PigSpacing.m
+-    package static let chip = CGSize(width: 160, height: 52)
+-    package static let kicker: Font = .caption.weight(.bold)
+-    package static let title: Font = .largeTitle.weight(.heavy)
+-    package static let meta: Font = .subheadline
+-    package static let session: Font = .subheadline.weight(.bold)
+-    package static let small: Font = .caption
+-    package static let ladder: Font = .subheadline.weight(.semibold)
+-    package static let tileTitle: Font = .subheadline.weight(.heavy)
+-    package static let chipText: Font = .caption.weight(.heavy)
+-    package static let label: Font = .caption.weight(.bold)
+-    package static let score: Font = .headline.weight(.heavy)
+-    package static let name: Font = .subheadline.weight(.bold)
+-    package static let sport: Font = .headline.weight(.heavy)
+-    package static let noteTitle: Font = .subheadline.weight(.bold)
+-    #endif
+-    /// How faint the follow's logo is behind the panel (round 47: 14% on the team colour).
+-    package static let backdropOpacity = 0.14
+-}
+diff --git a/PigKit/Sources/PlayerCore/SportFrontLiveRow+PlayerCore.swift b/PigKit/Sources/PlayerCore/SportFrontLiveRow+PlayerCore.swift
+index 485b04f..598dc93 100644
+--- a/PigKit/Sources/PlayerCore/SportFrontLiveRow+PlayerCore.swift
++++ b/PigKit/Sources/PlayerCore/SportFrontLiveRow+PlayerCore.swift
+@@ -2,138 +2,19 @@ import SwiftUI
+ import PigBase
+ import SportCore
+ 
+-/// 1.4.0 (D1): the row tile's geometry and words, pure (`SportFrontBannersTests`). `progress` 0 is the tile at rest, 1
+-/// open; every value between is one frame of the opening.
++/// The badge's sizes, words and colour, pure (`SportFrontBannersTests`).
+ package enum SportRowTile {
+     #if os(tvOS)
+-    package static let openWidth: CGFloat = 580
+     package static let badgeHeight: CGFloat = 34
+     package static let badgeText: CGFloat = 19
+     package static let badgePadding: CGFloat = 10
+     package static let badgeRadius: CGFloat = 8
+     #else
+-    package static let openWidth: CGFloat = 390
+     package static let badgeHeight: CGFloat = 22
+     package static let badgeText: CGFloat = 12
+     package static let badgePadding: CGFloat = 6
+     package static let badgeRadius: CGFloat = 5
+     #endif
+-    package static var restWidth: CGFloat { SportFrontMetrics.miniWidth }
+-    package static var height: CGFloat { SportFrontMetrics.miniHeight }
+-    package static var padding: CGFloat { SportFrontMetrics.miniPadding }
+-    /// The content's height inside the padding.
+-    package static var inner: CGFloat { height - 2 * padding }
+-    /// O1 row 3's height ("stadium · channel"): what the inside leaves between the two sides and the bottom line.
+-    package static var placeHeight: CGFloat { inner - SportLiveTileLayout.contentHeight }
+-
+-    package static func clamped(_ progress: CGFloat) -> CGFloat { min(max(progress, 0), 1) }
+-    /// The tile's width: 236 at rest to 580 open (Apple TV).
+-    package static func width(progress: CGFloat) -> CGFloat { restWidth + (openWidth - restWidth) * clamped(progress) }
+-    /// O1: the one content column, the tile's inside at its width (no side column).
+-    package static func contentWidth(progress: CGFloat) -> CGFloat { width(progress: progress) - 2 * padding }
+-    /// O2: where the bottom line (time bottom-left, badge bottom-right) sits in the tile: the same offsets from the
+-    /// tile's bottom-left and bottom-right corners at every width.
+-    package static func bottomLine(progress: CGFloat) -> CGRect {
+-        CGRect(x: padding, y: height - padding - SportLiveTileLayout.footer, width: contentWidth(progress: progress),
+-               height: SportLiveTileLayout.footer)
+-    }
+-    /// O1: a record's font ("7-6"): the names' size, semibold (the score is heavy).
+-    package static var recordFont: Font { .system(size: PigType.secondary, weight: .semibold) }
+-
+-    /// Row 3's opacity: it fades in with the width, never ahead of it, and is clear at rest.
+-    package static func fade(_ progress: CGFloat) -> CGFloat { clamped((clamped(progress) - 0.2) / 0.6) }
+-
+-    /// How far the open tile's lift and ring reach above it (the row label sits `rowLabelGap` above).
+-    package static var openLiftAbove: CGFloat {
+-        let scale = PigFocusLift.tile.scale(forWidth: openWidth)
+-        return height * (scale - 1) / 2 + PigFocus.ringOutset * scale
+-    }
+-
+-    package struct Words: Equatable, Sendable {
+-        /// The bottom line at rest AND open (O1: the time never gains a day): the clock ("Q3 12:04", "62'"; empty: the
+-        /// Live chip alone) or the start time alone ("7:15 pm").
+-        package let rest: String
+-        /// For VoiceOver: the clock, or the start with its day when not today ("Sun 5 am"). Never drawn on the tile.
+-        package let open: String
+-        package let live: Bool
+-        /// "Premier League", "International (men) · 3rd Test": the league in words, a stage that is not a league round.
+-        /// For VoiceOver only (O1: no competition words on the tile; the badge says it).
+-        package let competition: String
+-        package let channel: String?
+-        /// The badge's short words ("EPL", "TEST", "NBA") and its colour (the sport button's, `leagueColorName`).
+-        package let badge: String
+-        package let badgeColor: String
+-        /// O1 row 3: "Bank of America Stadium · CBS (Charlotte)", the channel alone with no stadium (`place`).
+-        package var place: String? = nil
+-    }
+-
+-    package static func words(_ game: SportsGame, in front: SportFront, hidden: Bool, labels: [String: String], now: Date,
+-                      calendar: Calendar = .current) -> Words {
+-        let live = SportFrontText.showsLive(game)
+-        let rest: String
+-        let open: String
+-        if live {
+-            rest = SportFrontBannerRules.miniStatus(game, in: front, hidden: hidden, now: now, calendar: calendar)
+-            open = rest
+-        } else if SportFrontText.isNextRound(game) {
+-            rest = SportFrontText.startLine(game, now: now, calendar: calendar)
+-            open = rest
+-        } else {
+-            rest = time(SportFrontText.date(game.start), calendar: calendar)
+-            open = SportFrontBannerRules.compactStart(game, now: now, calendar: calendar)
+-        }
+-        var competition = SportLabels.label(game.league, in: labels)
+-        if let stage = game.stage?.value, !stage.isEmpty,
+-           SportFrontBannerRules.stageShown(stage, competition: competition) || SportFrontBannerRules.stageShown(stage, competition: game.league) {
+-            competition += " · \(stage)"
+-        }
+-        let channel = game.channels.first?.name
+-        return Words(rest: rest, open: open, live: live, competition: competition, channel: channel,
+-                     badge: badge(game), badgeColor: badgeColorName(game, in: front),
+-                     place: place(venue: game.venueName, channel: channel))
+-    }
+-
+-    /// Statuses of a game that is over (its result shows).
+-    nonisolated package static let finishedStatuses: Set<String> = ["finished", "done", "final", "post"]
+-
+-    /// Spec O3: each side's record for the open tile ("7-6", "3-10"), "" for a side without one (the space stays empty);
+-    /// nil, no records at all, while the game is live, at a break or finished (the score takes their place), whenever
+-    /// scores are hidden (Avoid spoilers: a record gives away past results; the server already leaves them out, this is
+-    /// belt and braces), and when neither side has one.
+-    nonisolated package static func records(_ game: SportsGame, in front: SportFront, hidden: Bool) -> [String]? {
+-        guard game.competitors.count == 2,
+-              !SportSpoilers.hidden(preference: false, answer: front.spoilerFree, page: hidden),
+-              !SportStatus.underWay(game.status), !finishedStatuses.contains(game.status) else { return nil }
+-        let shown = game.competitors.map { shownRecord($0.record) }
+-        return shown.allSatisfy(\.isEmpty) ? nil : shown
+-    }
+-
+-    /// A record as the tile shows it: "" for none, and for one with no win, loss or draw yet ("0-0", "0-0-0"): never
+-    /// "0-0".
+-    nonisolated package static func shownRecord(_ record: String?) -> String {
+-        guard let record = record?.trimmingCharacters(in: .whitespacesAndNewlines), !record.isEmpty,
+-              record.contains(where: { $0.isNumber && $0 != "0" }) else { return "" }
+-        return record
+-    }
+-
+-    /// O1 row 3: "stadium · channel"; with no stadium the channel alone, with no channel the stadium alone; nil: neither.
+-    nonisolated package static func place(venue: String?, channel: String?) -> String? {
+-        let parts = [venue, channel].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+-    }
+-
+-    /// "7:15 pm", "5 am" (no ":00"): the start time without its day.
+-    package static func time(_ date: Date, calendar: Calendar = .current) -> String {
+-        var style = Date.FormatStyle(date: .omitted, time: .omitted, timeZone: calendar.timeZone)
+-            .hour(.defaultDigits(amPM: .abbreviated))
+-        if calendar.component(.minute, from: date) != 0 { style = style.minute(.twoDigits) }
+-        return date.formatted(style)
+-    }
+-
+-    /// A league's numbered round or week ("Round 20", "Week 5"): kept off tiles (D3).
+-    package static func leagueRound(_ stage: String) -> Bool {
+-        stage.range(of: #"^(round|week) \d+$"#, options: [.regularExpression, .caseInsensitive]) != nil
+-    }
+ 
+     /// The badge's words: a cricket match's format ("TEST", "ODI", "T20"), else a short league code, else the league's
+     /// initials.
+@@ -163,70 +44,4 @@ package enum SportRowTile {
+         let chip = SportFrontBannerRules.chip(sport, in: front)
+         return SportFrontText.leagueColorName(chip.league ?? game.league)
+     }
+-
+-    /// The games (of those to come) a divider goes before: the first of each day after today, with the day's name ("Sun").
+-    package static func dayBreaks(_ soon: [SportsGame], now: Date, calendar: Calendar = .current) -> [String: String] {
+-        var day = calendar.startOfDay(for: now)
+-        var out: [String: String] = [:]
+-        let formatter = DateFormatter()
+-        formatter.calendar = calendar
+-        formatter.timeZone = calendar.timeZone
+-        formatter.setLocalizedDateFormatFromTemplate("EEE")
+-        for game in soon {
+-            let start = calendar.startOfDay(for: SportFrontText.date(game.start))
+-            guard start > day else { continue }
+-            out[game.id] = formatter.string(from: start)
+-            day = start
+-        }
+-        return out
+-    }
+-
+-    /// What VoiceOver reads: the game, the score, live, its start or clock (with its day), the competition, the channel.
+-    package static func accessibilityLabel(_ game: SportsGame, words: Words, scores: [String]?, followed: Bool,
+-                                   mark: SportCardMark? = nil) -> String {
+-        var parts = [game.title]
+-        if let scores { parts.append(scores.joined(separator: "–")) }
+-        if words.live { parts.append("Live") }
+-        if !words.open.isEmpty { parts.append(words.open) }
+-        parts.append(words.competition)
+-        if let place = words.place ?? words.channel { parts.append(place) }
+-        // Codex 1.4.0 round 2: the recording and its clash are said whether the tile is at rest or open
+-        if let mark { parts.append(mark.label) }
+-        if followed { parts.append("Your team") }
+-        return parts.joined(separator: ", ")
+-    }
+-}
+-
+-/// The game tile's inner layout (A6; 1.4.0 D1: no channel line at rest; spec O1: the open tile's row 3 takes what is
+-/// left, `SportRowTile.placeHeight`). On Apple TV the two 36 pt sides and the 34 pt bottom line (the competition badge)
+-/// fit the 138 pt inside the 170 pt tile's 16 pt padding. Pure, for the tests.
+-package enum SportLiveTileLayout {
+-    #if os(tvOS)
+-    package static let sidesGap: CGFloat = PigSpacing.xxs
+-    package static let footer: CGFloat = SportRowTile.badgeHeight
+-    package static let disc: CGFloat = 30
+-    #else
+-    package static let sidesGap: CGFloat = PigSpacing.xs
+-    package static let footer: CGFloat = SportRowTile.badgeHeight
+-    package static let disc: CGFloat = 20
+-    #endif
+-    /// Between tiles: more than a lifted tile's growth and ring, so a lifted tile never reaches its neighbour.
+-    package static let spacing: CGFloat = PigSpacing.m
+-
+-    /// A tile's layout size at rest (focused, `SportRowTile.width(progress: 1)` wide).
+-    package static var size: CGSize { CGSize(width: SportFrontMetrics.miniWidth, height: SportFrontMetrics.miniHeight) }
+-
+-    /// What the content needs inside the padding at rest: the two sides and the bottom line.
+-    package static var contentHeight: CGFloat {
+-        2 * SportFrontMetrics.miniBadge + sidesGap + footer
+-    }
+-
+-    /// How far a focused tile's lift and ring reach past its layout frame on each side (the larger of width and height).
+-    package static var liftReach: CGFloat {
+-        let scale = PigFocusLift.tile.scale(forWidth: size.width)
+-        return max(size.width, size.height) * (scale - 1) / 2 + PigFocus.ringOutset * scale
+-    }
+-
+-    /// The room the row keeps round its tiles for the lift (the first and last tiles' lift is never clipped).
+-    package static var liftRoom: CGFloat { (liftReach + PigFocus.clearance / 2).rounded(.up) }
+ }
+diff --git a/PigKit/Sources/PlayerUI/RecordingsTV+PlayerUI.swift b/PigKit/Sources/PlayerUI/RecordingsTV+PlayerUI.swift
+index 08e69e8..e780e76 100644
+--- a/PigKit/Sources/PlayerUI/RecordingsTV+PlayerUI.swift
++++ b/PigKit/Sources/PlayerUI/RecordingsTV+PlayerUI.swift
+@@ -1,65 +1,11 @@
+ import SwiftUI
+-import UIKit
+ import PigBase
+ import SportCore
+ 
+-// Round 53, F4 B (TV-TABS-DECISIONS.md, R53TvRecordings, R53TvRecEmpty): the Apple TV Recordings tab. Under the root
+-// header (All / Sport / Shows pills, Search) a banner hero (Continue, else the newest), then "Latest" as Sport's 116 pt
+-// two-line rows in two columns (the 196 pt status column, the mark top-right) ending on "All N recordings ›", and
+-// "Coming up" as a side column of 84 pt rows ending on "All N scheduled ›", a clash on the warning tint. The iPad keeps
+-// its own layout (RecordingsView). What it lists is `RecordingsTV` (pure, RecordingsTVTests).
++// What a recording's row says and shows (its Sport game, status, date, mark and monograms), pure (RecordingsTVTests):
++// Recorded on the Apple TV and iPad, and the player, draw from it. Named for round 53's Apple TV tab, where it began.
+ 
+ nonisolated package enum RecordingsTV {
+-    /// The header's pills.
+-    package enum Filter: String, CaseIterable, Identifiable, Sendable {
+-        case all, sport, shows
+-        package var id: String { rawValue }
+-        package var title: String {
+-            switch self {
+-            case .all: "All"
+-            case .sport: "Sport"
+-            case .shows: "Shows"
+-            }
+-        }
+-    }
+-
+-    /// Latest shows five recordings (three and two), the sixth cell is "All N recordings ›".
+-    package static let latestCount = 5
+-
+-    /// Latest's rows: the whole shelf, the hero's recording included (1.4.2, TestFlight 1.4.1 item 12: the hero is a
+-    /// shortcut, not a replacement). Latest used to leave the hero's recording out, so three recordings showed two rows
+-    /// under "All 3 recordings".
+-    package static func latest(_ shelf: [Recording]) -> [Recording] { shelf }
+-    /// Coming up shows four schedules, then "All N scheduled ›".
+-    package static let comingUpCount = 4
+-
+-    /// Latest's last row, "All N recordings ›"; 1.4.3 (item 22): none with nothing in the pill (Shows with no
+-    /// recordings was a blank Latest over "All 0 recordings ›"), where the pill's empty state stands instead.
+-    package static func allRecordingsTitle(_ count: Int) -> String? {
+-        count <= 0 ? nil : count == 1 ? "All 1 recording" : "All \(count) recordings"
+-    }
+-
+-    /// Coming up's last row, "All N scheduled ›"; 1.4.3 (item 22): none at 0, where the empty words are the row.
+-    package static func allScheduledTitle(_ count: Int) -> String? { count <= 0 ? nil : "All \(count) scheduled" }
+-
+-    /// 1.4.3 (item 22): the words in the hero's place when the pill has no recording (as `PageWords.noRecordingsTitle`
+-    /// and its text); nil for All, whose empty page is the tab's own.
+-    package static func emptyTitle(_ filter: Filter) -> String? {
+-        switch filter {
+-        case .all: nil
+-        case .sport: "No sport recorded"
+-        case .shows: "No shows recorded"
+-        }
+-    }
+-
+-    package static func emptyText(_ filter: Filter) -> String? {
+-        switch filter {
+-        case .all: nil
+-        case .sport: "Record a game from Sport. It shows here as soon as it starts."
+-        case .shows: "Record a programme from the TV Guide. It shows here as soon as it starts."
+-        }
+-    }
+-
+     /// The Sport game a recording is of: the one it links to (#345 `gameId`), else a loaded game whose two competitors
+     /// are the title's two sides.
+     package static func game(for item: Recording, in games: [SportsGame]) -> SportsGame? {
+@@ -82,52 +28,6 @@ nonisolated package enum RecordingsTV {
+         item.gameId != nil || game(for: item, in: games) != nil || RecordingTeams.sides(item.title) != nil
+     }
+ 
+-    package static func filtered(_ items: [Recording], _ filter: Filter, games: [SportsGame] = []) -> [Recording] {
+-        switch filter {
+-        case .all: items
+-        case .sport: items.filter { isSport($0, games: games) }
+-        case .shows: items.filter { !isSport($0, games: games) }
+-        }
+-    }
+-
+-    /// The tab with nothing recorded yet: whether the pills show, the pill in force, and Coming up through it.
+-    package struct EmptyPage: Equatable, Sendable {
+-        package let showsPills: Bool
+-        package let filter: Filter
+-        package let comingUp: [ScheduledRecording]
+-    }
+-
+-    /// Codex round 1 (1.4.3 items 21, 22): with nothing recorded the tab dropped its pills and listed every schedule, so
+-    /// sport and shows scheduled could not be told apart, and removing the last recording brought a mixed Coming up back
+-    /// under Sport or Shows. With anything scheduled the pills stay and Coming up goes through the pill; with nothing,
+-    /// no pills and All.
+-    package static func emptyPage(comingUp items: [ScheduledRecording], filter: Filter, rules: [RecordingRule] = []) -> EmptyPage {
+-        guard !items.isEmpty else { return EmptyPage(showsPills: false, filter: .all, comingUp: []) }
+-        return EmptyPage(showsPills: true, filter: filter, comingUp: comingUp(items, filter, rules: rules))
+-    }
+-
+-    /// The recording rules whose schedules are sport: one game (C-M `game`), every game of a team, a sport's.
+-    package static let sportRuleKinds: Set<String> = ["game", "team", "sport"]
+-
+-    /// 1.4.3 (item 21): a Coming up schedule is sport by the same rule as a recording: the server's sport metadata first
+-    /// (a game link, a game waiting for its channel, or a sport rule that made it), "A v B" in the title only as the
+-    /// fallback.
+-    package static func isSport(_ item: ScheduledRecording, rules: [RecordingRule] = []) -> Bool {
+-        if item.game != nil || item.isWaitingForChannel { return true }
+-        if let id = item.rule_id, rules.contains(where: { $0.id == id && sportRuleKinds.contains($0.kind) }) { return true }
+-        return RecordingTeams.sides(item.title) != nil
+-    }
+-
+-    /// 1.4.3 (item 21): Coming up through the same All / Sport / Shows pill as Latest. Before, Shows still listed the
+-    /// games (Arsenal v Bournemouth, Bulls v Rockets), and "All N scheduled" counted them.
+-    package static func comingUp(_ items: [ScheduledRecording], _ filter: Filter, rules: [RecordingRule] = []) -> [ScheduledRecording] {
+-        switch filter {
+-        case .all: items
+-        case .sport: items.filter { isSport($0, rules: rules) }
+-        case .shows: items.filter { !isSport($0, rules: rules) }
+-        }
+-    }
+-
+     /// The row's status column: its first line (strong) and its second (grey): the league when known (R53), else the
+     /// channel.
+     package static func status(_ item: Recording, progress: RecordingProgress, league: String? = nil, now: Date,
+@@ -157,38 +57,6 @@ nonisolated package enum RecordingsTV {
+         return progress.fraction == nil ? .recorded : .partlyWatched
+     }
+ 
+-    /// Latest's heading words: "1 recording now · 3 not watched".
+-    package static func latestSummary(_ items: [Recording], progress: (Recording) -> RecordingProgress) -> String? {
+-        let now = items.filter { $0.status == "recording" }.count
+-        let fresh = items.filter { $0.status != "recording" && !progress($0).watched }.count
+-        let parts = [now > 0 ? "\(now) recording now" : nil, fresh > 0 ? "\(fresh) not watched" : nil].compactMap { $0 }
+-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+-    }
+-
+-    /// Coming up's heading words: "1 clash", "2 clashes".
+-    package static func clashSummary(_ items: [ScheduledRecording]) -> String? {
+-        let clashes = items.filter(RecordingsHome.clashes).count
+-        return clashes == 0 ? nil : clashes == 1 ? "1 clash" : "\(clashes) clashes"
+-    }
+-
+-    /// A Coming up row's time: "7:30 pm" today, "Thu 7:30 pm" within the week, else "Sat 8 Nov 11:30 pm".
+-    package static func time(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+-        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone))
+-            .replacingOccurrences(of: "\u{202F}", with: " ")
+-        if calendar.isDate(date, inSameDayAs: now) { return time }
+-        let day = RecordingsHome.day(date, now: now, calendar: calendar)
+-        // R53: the weekday for tomorrow too ("Thu 7:30 pm"), as every other day of the week.
+-        let weekday = calendar.shortWeekdaySymbols[calendar.component(.weekday, from: date) - 1]
+-        return "\(day == "Tomorrow" ? weekday : day) \(time)"
+-    }
+-
+-    /// The banner's kicker, in sentence case: "Continue · Sun 6 Dec".
+-    package static func kicker(_ item: Recording, progress: RecordingProgress, now: Date, calendar: Calendar = .current) -> String {
+-        let lead = item.status == "recording" ? "Recording now" : progress.fraction != nil ? "Continue" : "Recorded"
+-        guard let started = item.started else { return lead }
+-        return "\(lead) · \(date(of: started, now: now, calendar: calendar))"
+-    }
+-
+     /// A team's monogram disc: its first three letters.
+     package static func monogram(_ name: String) -> String {
+         String(name.filter { $0.isLetter }.prefix(3)).uppercased()
+diff --git a/PigKit/Sources/PlayerUI/SportPadPageLayout+PlayerUI.swift b/PigKit/Sources/PlayerUI/SportPadPageLayout+PlayerUI.swift
+deleted file mode 100644
+index a17a35a..0000000
+--- a/PigKit/Sources/PlayerUI/SportPadPageLayout+PlayerUI.swift
++++ /dev/null
+@@ -1,254 +0,0 @@
+-import SwiftUI
+-import PigBase
+-import SportCore
+-
+-// 1.8.0 C (SPEC-1.8.0 C1–C8, A1, A2, A5, A6; board IP10FootballPage in docs/ipad-parity/round1): the iPad's sport page as
+-// one screen, aligned to the Apple TV. Only an iPad (`PadIdiom.isPad`) in a pad shape (`SportShape.padLandscape`,
+-// `.padPortrait`) draws from this: `SportPageView` measures the window and puts the layout in the environment
+-// (`\.sportPadPage`), and the skeleton views read it. Without it (the Apple TV, the iPhone) they keep their own metrics.
+-//
+-// From the window's top: "‹ Sport" at y 80 (C1, A5), the title and league pills on one 36 pt line, 12 below it the week or
+-// round strip (C2, 48 high), 8 below that the games in two columns of five 72 pt rows with 8 between them (C3). In
+-// landscape the table sits beside them (C4: 400 pt wide on the 13-inch, 340 on the 11-inch, 24 pt gap) from the strip's
+-// top to the games' foot, its row height worked out so it ends there; in portrait it sits 16 below the games in two
+-// columns of ten (C5). A table or a list splits into more columns before it would run past the screen's foot (C7, A1).
+-
+-/// 1.8.0 C: the iPad sport page's geometry, pure (tests `SportPadPageLayoutTests`). Points in window coordinates.
+-nonisolated package struct SportPadPageLayout: Equatable, Sendable {
+-    /// C1, A5: "‹ Sport", rose, 14 pt semibold, on its own line (20 high) 4 above the title line.
+-    package static let backHeight: Double = 20
+-    package static let backGap: Double = 4
+-    /// C1: the title (30 pt heavy) and the league pills (36 high, the current one tinted) on one line.
+-    package static let titleSize: Double = 30
+-    package static let titleLine: Double = PadMetrics.pill
+-    package static let pillHeight: Double = PadMetrics.pill
+-    /// C2: the strip 12 below the title line, five equal cells 48 high.
+-    package static let stripGap: Double = 12
+-    package static let chipHeight: Double = 48
+-    /// F1 (Mark, 14 Dec, option A): the race weekend's name at the left of the strip's row, at most this wide.
+-    package static let stripTitleWidth: Double = 180
+-    /// C3: two columns of five 72 pt rows, 8 between rows and columns (A6's grid gap).
+-    package static let gameRow: Double = 72
+-    package static let rowsPerColumn = 5
+-    package static let gap: Double = PadMetrics.gap
+-    /// C4: the landscape table's width (13-inch, 11-inch) and its gap from the games.
+-    package static let tableWidthLarge: Double = 400
+-    package static let tableWidthSmall: Double = 340
+-    package static let tableGap: Double = 24
+-    /// The table card's padding above its head row and below its last row.
+-    package static let tablePad: Double = 4
+-    /// C4: a table row never shorter than this (12 pt type, A6, still fits) and never taller than the board's 34.
+-    package static let minTableRow: Double = 20
+-    package static let maxTableRow: Double = 34
+-    /// C5, A6: between the games and the table below them.
+-    package static let sectionGap: Double = PadMetrics.labelAbove
+-    /// C8: "All N games ›" (B4's link), 20 high, 8 below its section.
+-    package static let linkHeight: Double = 20
+-    /// A one-line list row (golf, tennis's draw), as today.
+-    package static let listRow: Double = 44
+-    /// The 1 pt line between rows in one card of rows (`SportRowLine`).
+-    package static let rowLine: Double = 1
+-    /// C7: the most columns a table or list splits into before it would scroll.
+-    package static let maxColumns = 3
+-
+-    package let metrics: PadMetrics
+-    package let landscape: Bool
+-
+-    /// `landscape`: the shape's (`SportShape.padLandscape`); nil takes the window's own.
+-    package init(width: Double, height: Double, landscape: Bool? = nil) {
+-        metrics = PadMetrics(width: width, height: height)
+-        self.landscape = landscape ?? metrics.landscape
+-    }
+-
+-    package var width: Double { metrics.width }
+-    package var height: Double { metrics.height }
+-    /// A6: 24 pt on the 13-inch, 20 on the 11-inch.
+-    package var margin: Double { metrics.margin }
+-    package var contentWidth: Double { metrics.contentWidth }
+-    /// The screen's foot less its margin: nothing is drawn below it.
+-    package var foot: Double { height - margin }
+-
+-    /// C7, A1: the golf leaderboard's rows above "All N players ›": ten, or nine on a screen under 900 pt tall (the
+-    /// 11-inch in landscape, where ten put the link 6 pt past the screen's foot in the 14 Dec simulator run).
+-    package var golfRows: Int { height < 900 ? 9 : 10 }
+-
+-    // MARK: Vertical (window coordinates)
+-
+-    /// A6: content starts at y 80, below the system tab bar (y 24–68).
+-    package var backTop: Double { PadMetrics.contentTop }
+-    package var titleTop: Double { backTop + Self.backHeight + Self.backGap }
+-    package var titleBottom: Double { titleTop + Self.titleLine }
+-    package var stripTop: Double { titleBottom + Self.stripGap }
+-    package var stripBottom: Double { stripTop + Self.chipHeight }
+-    package var gamesTop: Double { stripBottom + Self.gap }
+-    package var gamesHeight: Double { Double(Self.rowsPerColumn) * Self.gameRow + Double(Self.rowsPerColumn - 1) * Self.gap }
+-    /// C4: the left column's foot (strip and games), where the landscape table ends.
+-    package var gamesBottom: Double { gamesTop + gamesHeight }
+-
+-    // MARK: Horizontal
+-
+-    /// C4: the side column (the table) beside the games in landscape; the content's width below them in portrait.
+-    package var sideWidth: Double {
+-        guard landscape else { return contentWidth }
+-        return metrics.size == .large ? Self.tableWidthLarge : Self.tableWidthSmall
+-    }
+-    package var mainWidth: Double { landscape ? max(0, contentWidth - sideWidth - Self.tableGap) : contentWidth }
+-
+-    // MARK: The side column
+-
+-    /// Where the side column starts: beside the strip in landscape; in portrait 16 below the games (and their link).
+-    package func sideTop(link: Bool = false) -> Double {
+-        if landscape { return stripTop }
+-        return gamesBottom + (link ? Self.gap + Self.linkHeight : 0) + Self.sectionGap
+-    }
+-
+-    /// The side column's height: to the games' foot in landscape (C4), to the screen's foot in portrait (C5, C6).
+-    package func sideHeight(link: Bool = false) -> Double {
+-        landscape ? gamesBottom - sideTop(link: link) : max(0, foot - sideTop(link: link))
+-    }
+-
+-    /// A table as drawn: its columns, rows per column, row height (the head row is one more), and one column's height.
+-    package struct Table: Equatable, Sendable {
+-        package let columns: Int
+-        package let perColumn: Int
+-        package let row: Double
+-        package let height: Double
+-        /// It fits the height it was given (false only past `maxColumns`).
+-        package let fits: Bool
+-        /// A6: the table's type, never below 12 pt: 15 when the rows are roomy, else 13.
+-        package var typeSize: Double { row >= 26 ? Double(PigPadType.table) : Double(PigPadType.meta) }
+-        package var headSize: Double { row >= 26 ? Double(PigPadType.meta) : Double(PigPadType.small) }
+-
+-        package init(columns: Int, perColumn: Int, row: Double, height: Double, fits: Bool) {
+-            self.columns = columns
+-            self.perColumn = perColumn
+-            self.row = row
+-            self.height = height
+-            self.fits = fits
+-        }
+-    }
+-
+-    /// C4, C5, C7: `rows` table rows (and a head row) in `height` points: one column (landscape) or two (portrait) at
+-    /// least, more before the rows would go below `minTableRow`; rows as tall as the height allows, up to `maxTableRow`.
+-    /// In landscape a full table's rows end exactly on the games' foot.
+-    package static func fit(rows: Int, height: Double, minColumns: Int = 1, maxColumns: Int = SportPadPageLayout.maxColumns) -> Table {
+-        guard rows > 0 else { return Table(columns: 0, perColumn: 0, row: maxTableRow, height: 0, fits: true) }
+-        var columns = max(1, min(minColumns, rows))
+-        func per(_ columns: Int) -> Int { (rows + columns - 1) / columns }
+-        func needs(_ columns: Int) -> Double { 2 * tablePad + Double(per(columns) + 1) * minTableRow }
+-        while needs(columns) > height + 0.001 && columns < maxColumns && columns < rows { columns += 1 }
+-        let lines = Double(per(columns) + 1)
+-        let row = max(minTableRow, min(maxTableRow, (height - 2 * tablePad) / lines))
+-        let drawn = 2 * tablePad + lines * row
+-        return Table(columns: columns, perColumn: per(columns), row: row, height: drawn, fits: drawn <= height + 0.001)
+-    }
+-
+-    /// The side table: `rows` rows under `above` points of its own (a heading, the other group's button).
+-    package func table(rows: Int, above: Double = 0, link: Bool = false) -> Table {
+-        Self.fit(rows: rows, height: max(0, sideHeight(link: link) - above), minColumns: landscape ? 1 : 2)
+-    }
+-
+-    /// What sits above a table in the side column: its heading line and the gap under it (`SportHeadingLine`), the other
+-    /// group's or conference's button and the gap under it (round 2 M5).
+-    package static func above(heading: Bool, button: Bool) -> Double {
+-        (heading ? Double(SportSkeletonMetrics.headingHeight + SportSkeletonMetrics.stripGap) : 0)
+-            + (button ? Double(SportSkeletonMetrics.listRow + PigSpacing.xs) : 0)
+-    }
+-
+-    /// The table's foot (its last row's bottom edge) in window coordinates.
+-    package func tableBottom(_ table: Table, above: Double = 0, link: Bool = false) -> Double {
+-        sideTop(link: link) + above + table.height
+-    }
+-
+-    /// The NFL's percentage ("1.000") and the AFL's ("134.5") as wide as their text (#387: "1…", "13…"); points ("33"),
+-    /// played and goal difference ("+24", "−33") narrower, so the team's name keeps its room.
+-    package static func valueWidth(values: [String], size: Double) -> Double {
+-        let longest = values.map(\.count).max() ?? 0
+-        return longest >= 4 ? 44 : 32
+-    }
+-
+-    /// A rough text width for figures (rounded, semibold): 0.62 of the type size per character.
+-    package static func textWidth(_ text: String, size: Double) -> Double { Double(text.count) * 0.62 * size }
+-
+-    // MARK: Lists (C7) and the full-list card (C8, A2)
+-
+-    /// C7: a list of `lines` rows of `row` points from `top` to the screen's foot: its columns (one at least, more before
+-    /// it would run past the foot).
+-    package func listColumns(lines: Int, row: Double, top: Double, minColumns: Int = 1) -> Int {
+-        guard lines > 0, row > 0 else { return 1 }
+-        let room = max(0, foot - top)
+-        var columns = max(1, minColumns)
+-        while Double((lines + columns - 1) / columns) * row > room + 0.001 && columns < Self.maxColumns { columns += 1 }
+-        return columns
+-    }
+-
+-    /// C7: an event page's side column top (tennis): in landscape the strip heading's line; in portrait below the main
+-    /// area (the strip with its event heading, the round heading, the column title, five 72 pt rows, the link).
+-    package var eventSideTop: Double {
+-        let heading = 24.0, headingGap = 6.0
+-        if landscape { return stripTop + heading + headingGap }
+-        // The rows sit in one card with a 1 pt line between them.
+-        let rows = Double(Self.rowsPerColumn) * Self.gameRow + Double(Self.rowsPerColumn - 1)
+-        let main = stripTop + heading + headingGap + Self.chipHeight + 18 + heading + 8 + heading
+-            + rows + Self.gap + Self.linkHeight
+-        return main + Self.sectionGap + heading + headingGap
+-    }
+-
+-    /// A2, C8: the full list's card: its columns (split before it would scroll), rows per column, width, and whether it
+-    /// still scrolls (only past three columns).
+-    package struct Card: Equatable, Sendable {
+-        package let columns: Int
+-        package let perColumn: Int
+-        package let width: Double
+-        package let scrolls: Bool
+-
+-        package init(columns: Int, perColumn: Int, width: Double, scrolls: Bool) {
+-            self.columns = columns
+-            self.perColumn = perColumn
+-            self.width = width
+-            self.scrolls = scrolls
+-        }
+-    }
+-
+-    /// The card's padding, its title line and the gap under it.
+-    package static let cardPadding: Double = 24
+-    package static let cardTitle: Double = 28
+-    package static let cardTitleGap: Double = 12
+-
+-    /// `minColumn`: the narrowest a column's row reads at (Codex round 1: the golf field's five scores need more than a
+-    /// third of the wide card). Columns stop where the widest card can't give each one that, and the card widens to fit.
+-    /// `rowGap`: the space between rows as drawn (8 between tiles, a 1 pt line in one card of rows; Codex round 2).
+-    package func card(items: Int, row: Double, minColumn: Double = 0, rowGap: Double = SportPadPageLayout.gap) -> Card {
+-        let available = height - 2 * margin - 2 * Self.cardPadding - Self.cardTitle - Self.cardTitleGap
+-        let inner = { (kind: PadCardWidth) in kind.fitted(screen: self.width) - 2 * Self.cardPadding }
+-        let room = minColumn > 0 ? Int((inner(.wide) + Self.gap) / (minColumn + Self.gap)) : Self.maxColumns
+-        let most = max(1, min(Self.maxColumns, room))
+-        let perColumn = max(1, Int((available + rowGap) / (row + rowGap)))
+-        let columns = items <= 0 ? 1 : min(most, max(1, (items + perColumn - 1) / perColumn))
+-        let per = max(1, (items + columns - 1) / columns)
+-        var kind: PadCardWidth = columns <= 1 ? .narrow : columns == 2 ? .medium : .wide
+-        let needed = Double(columns) * minColumn + Double(columns - 1) * Self.gap
+-        while inner(kind) < needed - 0.001 && kind != .wide { kind = kind == .narrow ? .medium : .wide }
+-        let tall = Double(per) * row + Double(max(0, per - 1)) * rowGap
+-        return Card(columns: columns, perColumn: per, width: kind.fitted(screen: width), scrolls: tall > available + 0.001)
+-    }
+-
+-    /// C8: the shown items when the "All N ›" link sits below the section (never a slot): every slot an item.
+-    package static func trim<T>(_ items: [T], slots: Int, key: (T) -> SportSkeletonText.PickKey) -> SportSkeletonText.Trimmed<T> {
+-        SportSkeletonText.pick(items, slots: slots, link: true, key: key)
+-    }
+-}
+-
+-// MARK: The environment
+-
+-private struct SportPadPageKey: EnvironmentKey {
+-    static let defaultValue: SportPadPageLayout? = nil
+-}
+-
+-extension EnvironmentValues {
+-    /// 1.8.0 C: the iPad sport page's layout (set by `SportPageView` on an iPad only; nil on the Apple TV and iPhone).
+-    package var sportPadPage: SportPadPageLayout? {
+-        get { self[SportPadPageKey.self] }
+-        set { self[SportPadPageKey.self] = newValue }
+-    }
+-}
+diff --git a/PigKit/Sources/PlayerUI/SportSkeletonViews+PlayerUI.swift b/PigKit/Sources/PlayerUI/SportSkeletonViews+PlayerUI.swift
+index b983524..63e62c1 100644
+--- a/PigKit/Sources/PlayerUI/SportSkeletonViews+PlayerUI.swift
++++ b/PigKit/Sources/PlayerUI/SportSkeletonViews+PlayerUI.swift
+@@ -143,10 +143,6 @@ package struct SportSkeletonRowLabel: View {
+     /// UFC: the weight class above the names.
+     package var kicker: String? = nil
+     package let client: APIClient?
+-    /// 1.8.0 C3: the iPad page's 72 pt row (nil elsewhere: the platform's).
+-    @Environment(\.sportPadPage) private var pad
+-
+-    private var height: CGFloat { pad == nil ? SportSkeletonMetrics.gameRow : CGFloat(SportPadPageLayout.gameRow) }
+ 
+     package var body: some View {
+         let followed = sides.contains { $0.followed }
+@@ -196,7 +192,7 @@ package struct SportSkeletonRowLabel: View {
+             .padding(.leading, PigSpacing.m)
+             .frame(width: SportSkeletonMetrics.statusWidth, alignment: .leading)
+         }
+-        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
++        .frame(maxWidth: .infinity, minHeight: SportSkeletonMetrics.gameRow, maxHeight: SportSkeletonMetrics.gameRow)
+         .background(followed ? Color.pigAccent.opacity(SportSkeletonMetrics.followTint) : .clear)
+         .sportRecCorner(rec)
+         .contentShape(Rectangle())
+-- 
+2.43.0
+

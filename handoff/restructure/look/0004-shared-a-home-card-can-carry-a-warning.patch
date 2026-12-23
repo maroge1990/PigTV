@@ -1,0 +1,120 @@
+From 19f9e9962b84779e8f914136353bb9ae3725d894 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:10 +0000
+Subject: [PATCH 4/4] shared: a home card can carry a warning
+
+For the missed and failed recordings (maroge1990/PigTV#416). Nothing uses it yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../SportCore/SportHomeCards+SportCore.swift  |  2 ++
+ PigKit/Sources/SportUI/SportHomeCards.swift   | 13 +++++++--
+ PigTVTests/HomeCardWarningLookTests.swift     | 27 +++++++++++++++++++
+ 3 files changed, 40 insertions(+), 2 deletions(-)
+ create mode 100644 PigTVTests/HomeCardWarningLookTests.swift
+
+diff --git a/PigKit/Sources/SportCore/SportHomeCards+SportCore.swift b/PigKit/Sources/SportCore/SportHomeCards+SportCore.swift
+index e92bd4f..9db7585 100644
+--- a/PigKit/Sources/SportCore/SportHomeCards+SportCore.swift
++++ b/PigKit/Sources/SportCore/SportHomeCards+SportCore.swift
+@@ -9,4 +9,6 @@ nonisolated package enum SportHomeCorner: Equatable, Sendable {
+     case live(status: String, mark: PigRecordingState?)
+     case upcoming(day: String, time: String, mark: PigRecordingState?)
+     case length(String?)
++    /// A missed or failed recording's amber word; the card takes the warning tint (#416).
++    case problem(String)
+ }
+diff --git a/PigKit/Sources/SportUI/SportHomeCards.swift b/PigKit/Sources/SportUI/SportHomeCards.swift
+index 6e2020e..a7ad241 100644
+--- a/PigKit/Sources/SportUI/SportHomeCards.swift
++++ b/PigKit/Sources/SportUI/SportHomeCards.swift
+@@ -144,6 +144,9 @@ package struct SportHomeCardSurface: View {
+     package var art: String? = nil
+     /// #421: `.league` is the league gradient above; `.sides` the team tints.
+     package var fill: SportCardTint.Fill = .league
++    /// #416: a missed or failed recording's amber tint.
++    package var warning = false
++    package static let warningTint: Double = 0.2
+     @Environment(\.colorScheme) private var scheme
+ 
+     package var body: some View {
+@@ -172,12 +175,14 @@ package struct SportHomeCardSurface: View {
+                 }
+                 if followed { shape.fill(Color.pigSelection) }
+             }
++            if warning { shape.fill(Color.pigWarning.opacity(Self.warningTint)) }
+             if let art { SportLineArt(sport: art).clipShape(shape) }
+         }
+         .accessibilityHidden(true)
+     }
+ 
+-    package init(league: String?, followed: Bool = false, art: String? = nil, fill: SportCardTint.Fill = .league) {
++    package init(league: String?, followed: Bool = false, art: String? = nil, fill: SportCardTint.Fill = .league, warning: Bool = false) {
++        self.warning = warning
+         self.league = league
+         self.followed = followed
+         self.art = art
+@@ -376,6 +381,8 @@ struct SportHomeCornerLine: View {
+             }
+         case .length(let length):
+             if let length { Text(length).foregroundStyle(Color.pigText).fontWeight(.semibold).pigFigures() }
++        case .problem(let word):
++            Text(word).foregroundStyle(Color.pigWarningText).fontWeight(.semibold)
+         }
+     }
+ }
+@@ -458,7 +465,7 @@ package struct SportHomeCard: View {
+                             trailing: metrics.sidePadding))
+         .frame(width: metrics.width, height: metrics.height, alignment: .topLeading)
+         .coordinateSpace(name: SportHomeCardSpace.name)
+-        .background { SportHomeCardSurface(league: league, followed: rose, art: art, fill: fill) }
++        .background { SportHomeCardSurface(league: warns ? nil : league, followed: rose, art: art, fill: fill, warning: warns) }
+         .overlay(alignment: .bottom) {
+             if let progress { bar(progress) }
+         }
+@@ -468,6 +475,8 @@ package struct SportHomeCard: View {
+         .environment(\.colorScheme, fill == .league ? scheme : .dark)
+     }
+ 
++    private var warns: Bool { if case .problem = corner { true } else { false } }
++
+     /// A spread card's flexible gap (the three share the room equally), else the set's fixed gap.
+     @ViewBuilder
+     private func gap(_ fixed: CGFloat) -> some View {
+diff --git a/PigTVTests/HomeCardWarningLookTests.swift b/PigTVTests/HomeCardWarningLookTests.swift
+new file mode 100644
+index 0000000..5718037
+--- /dev/null
++++ b/PigTVTests/HomeCardWarningLookTests.swift
+@@ -0,0 +1,27 @@
++import SwiftUI
++import XCTest
++@testable import SportCore
++@testable import SportUI
++
++/// A home card that carries a warning (maroge1990/PigTV#416) has the amber tint.
++final class HomeCardWarningLookTests: XCTestCase {
++    @MainActor
++    func testAWarningTintsTheCard() throws {
++        func pixel(warning: Bool) throws -> [Int] {
++            let renderer = ImageRenderer(content: SportHomeCardSurface(league: nil, followed: false, art: nil, fill: .league,
++                                                                      warning: warning)
++                .frame(width: 100, height: 100).environment(\.colorScheme, .dark))
++            renderer.scale = 1
++            let image = try XCTUnwrap(renderer.cgImage)
++            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
++                                                  space: CGColorSpaceCreateDeviceRGB(),
++                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
++            context.draw(image, in: CGRect(x: -50, y: -50, width: image.width, height: image.height))
++            let data = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
++            return [Int(data[0]), Int(data[1]), Int(data[2])]
++        }
++        let plain = try pixel(warning: false), amber = try pixel(warning: true)
++        XCTAssertGreaterThan(amber[0] - plain[0], 8, "\(plain) \(amber)")
++        XCTAssertGreaterThan(amber[0] - plain[0], amber[2] - plain[2], "amber, not white")
++    }
++}
+-- 
+2.43.0
+

@@ -1,0 +1,232 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:30:21 +0000
+Subject: [PATCH] refactor: the questions before stopping or deleting a
+ recording in progress (shared, audit B2)
+
+The words the Recordings pop-ups already use, as two view modifiers. Nothing uses them yet.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ PigKit/Sources/PigState/BrowseModel.swift     |  3 +-
+ .../RecordingsCore/RecordingsData.swift       | 19 ++++--
+ .../RecordingsCore/ScheduledRules.swift       |  1 +
+ .../RecordingsCore/StopQuestions.swift        | 47 ++++++++++++++
+ .../RecordingCancelCommittedTests.swift       | 62 ++++++++++++++++++-
+ 5 files changed, 124 insertions(+), 8 deletions(-)
+ create mode 100644 PigKit/Sources/RecordingsCore/StopQuestions.swift
+
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index e164085..742956a 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -145,7 +145,8 @@ final package class BrowseModel: ObservableObject {
+     package func cancel(_ item: ScheduledRecording) async { await recordingsData.cancel(item) }
+     package static var cannotChangeText: String { RecordingsData.cannotChangeText }
+     package func changeSchedule(_ item: ScheduledRecording, _ change: ScheduleChangeBody) async -> Bool { await recordingsData.changeSchedule(item, change) }
+-    package func cancelCommitted(_ item: ScheduledRecording) async { await recordingsData.cancelCommitted(item) }
++    @discardableResult
++    package func cancelCommitted(_ item: ScheduledRecording) async -> String? { await recordingsData.cancelCommitted(item) }
+     package var removalLog: PendingRemovalLog { get { recordingsData.removalLog } set { recordingsData.removalLog = newValue } }
+     package var presenter: AppPresenter? { get { recordingsData.presenter } set { recordingsData.presenter = newValue } }
+     package var removalScope: String? { recordingsData.removalScope }
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index 5147d8b..b1ac2b6 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -599,8 +599,11 @@ final package class RecordingsData {
+     package static let cancelNeedsUpdate = "Update PigTV on the server to cancel recordings from here."
+     package static let chooseNeedsUpdate = "Update PigTV on the server to choose between clashing recordings from here."
+ 
+-    package func cancel(_ item: ScheduledRecording) async {
+-        guard !mutationBusy else { return }
++    /// Nil once the server has cancelled or stopped it, else why not: this call's own answer, which `actionError` may not
++    /// be (another action can fail while the lists are read again).
++    @discardableResult
++    package func cancel(_ item: ScheduledRecording) async -> String? {
++        guard !mutationBusy else { return PageWords.cancelFailed }
+         mutationBusy = true
+         actionError = nil
+         actionMessage = nil
+@@ -612,7 +615,12 @@ final package class RecordingsData {
+             }
+             actionMessage = "Schedule cancelled or recording stopped."
+             if isFixture { schedules.removeAll { $0.id == item.id } } else { await loadRecordings(startedAfter: Date()) }
+-        } catch { actionError = Self.actionText(PageWords.cancelFailed, error) }
++            return nil
++        } catch {
++            let failure = Self.actionText(PageWords.cancelFailed, error)
++            actionError = failure
++            return failure ?? PageWords.cancelFailed
++        }
+     }
+ 
+     package static let cannotChangeText = "This server can't change recordings yet."
+@@ -681,9 +689,10 @@ final package class RecordingsData {
+ 
+     /// An Undo whose time ran out (Codex, batch 4 high): `cancel` returns at once while another change is in flight,
+     /// so the committed cancel waits for that change to finish instead of being dropped.
+-    package func cancelCommitted(_ item: ScheduledRecording) async {
++    @discardableResult
++    package func cancelCommitted(_ item: ScheduledRecording) async -> String? {
+         await waitForMutation()
+-        await cancel(item)
++        return await cancel(item)
+     }
+ 
+     /// Until no other change is in flight (each mutation returns at once while one is).
+diff --git a/PigKit/Sources/RecordingsCore/ScheduledRules.swift b/PigKit/Sources/RecordingsCore/ScheduledRules.swift
+index 2e461a7..278866d 100644
+--- a/PigKit/Sources/RecordingsCore/ScheduledRules.swift
++++ b/PigKit/Sources/RecordingsCore/ScheduledRules.swift
+@@ -193,6 +193,7 @@ nonisolated package enum ScheduledRules {
+     package static let stopMessage = "What it has recorded so far is kept."
+     package static let stopConfirm = "Stop recording"
+     package static let stopKeep = "Keep recording"
++    package static let stopFailedTitle = "Not stopped"
+ 
+     // MARK: Recurring (item 3)
+ 
+diff --git a/PigKit/Sources/RecordingsCore/StopQuestions.swift b/PigKit/Sources/RecordingsCore/StopQuestions.swift
+new file mode 100644
+index 0000000..148de1f
+--- /dev/null
++++ b/PigKit/Sources/RecordingsCore/StopQuestions.swift
+@@ -0,0 +1,47 @@
++import PigBase
++import SportCore
++import SwiftUI
++
++// Audit B2 (Mark, 21 Dec: "Ask first everywhere"): stopping or deleting a recording in progress asks first on every
++// device, with the words the Recordings pop-ups already use. Everything else acts at once with the 10 s Undo.
++
++extension View {
++    /// "Stop recording X?" for a booking in progress. Answered, it stops at once with no Undo (`ScheduledRules.outcome`).
++    package func stopRecordingQuestion(_ asking: Binding<ScheduledRecording?>,
++                                       stop: @escaping (ScheduledRecording) -> Void) -> some View {
++        confirmationDialog(asking.wrappedValue.map(ScheduledRules.stopQuestion) ?? "", isPresented: Binding(
++            get: { asking.wrappedValue != nil }, set: { if !$0 { asking.wrappedValue = nil } }
++        ), titleVisibility: .visible, presenting: asking.wrappedValue) { item in
++            Button(ScheduledRules.stopConfirm, role: .destructive) { stop(item) }
++                .accessibilityIdentifier("scheduled.stop.confirm")
++            Button(ScheduledRules.stopKeep, role: .cancel) {}
++                .accessibilityIdentifier("scheduled.stop.keep")
++        } message: { _ in
++            Text(ScheduledRules.stopMessage)
++        }
++    }
++
++    /// "Stop and delete X?" for a recording still being made (its capture stops and its file goes).
++    package func stopAndDeleteQuestion(_ item: Recording, isPresented: Binding<Bool>, delete: @escaping () -> Void) -> some View {
++        let tile = RecordedRules.Tile(id: "r:\(item.id)", kind: .single, parts: [item])
++        return confirmationDialog(RecordedRules.stopAndDeleteTitle(tile), isPresented: isPresented, titleVisibility: .visible) {
++            Button(RecordedRules.stopAndDelete, role: .destructive, action: delete)
++                .accessibilityIdentifier("recording.stopAndDelete")
++        } message: {
++            Text(RecordedRules.stopAndDeleteMessage(tile))
++        }
++    }
++
++    /// The same question on a page of several recordings: the one asked about, nil when none is.
++    package func stopAndDeleteQuestion(_ asking: Binding<Recording?>, delete: @escaping (Recording) -> Void) -> some View {
++        func tile(_ item: Recording) -> RecordedRules.Tile { .init(id: "r:\(item.id)", kind: .single, parts: [item]) }
++        return confirmationDialog(asking.wrappedValue.map { RecordedRules.stopAndDeleteTitle(tile($0)) } ?? "", isPresented: Binding(
++            get: { asking.wrappedValue != nil }, set: { if !$0 { asking.wrappedValue = nil } }
++        ), titleVisibility: .visible, presenting: asking.wrappedValue) { item in
++            Button(RecordedRules.stopAndDelete, role: .destructive) { delete(item) }
++                .accessibilityIdentifier("recording.stopAndDelete")
++        } message: { item in
++            Text(RecordedRules.stopAndDeleteMessage(tile(item)))
++        }
++    }
++}
+diff --git a/PigTVTests/RecordingCancelCommittedTests.swift b/PigTVTests/RecordingCancelCommittedTests.swift
+index 78c3ec9..3970bc0 100644
+--- a/PigTVTests/RecordingCancelCommittedTests.swift
++++ b/PigTVTests/RecordingCancelCommittedTests.swift
+@@ -31,7 +31,8 @@ final class RecordingCancelCommittedTests: XCTestCase {
+         try await Task.sleep(for: .milliseconds(300))
+         XCTAssertFalse(log.value.contains("POST /api/recordings/scheduled/9/cancel"), "nothing is sent while the other change runs")
+         model.mutationBusy = false
+-        await committed.value
++        let refusal = await committed.value
++        XCTAssertNil(refusal)
+         XCTAssertTrue(log.value.contains("POST /api/recordings/scheduled/9/cancel"), "the cancel is sent once it is free: \(log.value)")
+         XCTAssertNil(model.actionError)
+         XCTAssertFalse(model.mutationBusy)
+@@ -77,11 +78,68 @@ final class RecordingCancelCommittedTests: XCTestCase {
+         try await Task.sleep(for: .milliseconds(150))
+         XCTAssertFalse(log.value.contains("POST /api/recordings/scheduled/95/cancel"), "waits for the change in flight")
+         model.mutationBusy = false
+-        await confirmed.value
++        _ = await confirmed.value
+         XCTAssertEqual(log.value.filter { $0 == "POST /api/recordings/scheduled/95/cancel" }.count, 1, "\(log.value)")
+         XCTAssertFalse(log.value.contains { $0.hasPrefix("DELETE") }, "never the DELETE: \(log.value)")
+         XCTAssertNil(model.actionError)
+         XCTAssertFalse(model.schedules.contains { $0.id == 95 }, "gone once read again")
+         XCTAssertNil(presenter.pendingUndo, "no Undo")
+     }
++
++    /// Codex fix check (medium): a stop answers for itself. Fails before: the page read the shared `actionError`, so another
++    /// action failing while the lists were read again made a stop that worked look refused.
++    func testAStopAnswersForItselfWhateverElseFails() async throws {
++        let accepts = Locked(true), reads = Locked(0), held = Locked(true)
++        let http = try LocalHTTPServer { request in
++            switch (request.method, request.path) {
++            case ("POST", "/api/recordings/scheduled/95/cancel"):
++                return accepts.value ? .json(#"{"id":95,"title":"News","program_start":1,"program_end":2,"status":"cancelled"}"#) : .notFound
++            case ("GET", "/api/recordings/scheduled"), ("GET", "/api/recordings"):
++                reads.value += 1
++                var answer = LocalHTTPServer.Response.json("[]")
++                answer.held = held
++                return answer
++            default:
++                return .notFound
++            }
++        }
++        defer { held.value = false; http.stop() }
++        let model = BrowseModel(client: APIClient(address: try ServerAddress(http.baseURL), token: "fixture", accountID: 1), accountID: 1)
++        let live = try JSONDecoder().decode(ScheduledRecording.self,
++            from: Data(#"{"id":95,"title":"News","program_start":1,"program_end":2,"status":"recording"}"#.utf8))
++        /// One stop, answered within 10 s or not at all: a stop that never ends fails here instead of holding the suite.
++        func answer(_ during: () async throws -> Void = {}) async throws -> (failure: String?, done: Bool) {
++            var result: (failure: String?, done: Bool) = (nil, false)
++            let stop = Task { result = (await model.cancelCommitted(live), true) }
++            func ended() async -> Bool {
++                for _ in 0..<500 where !result.done { try? await Task.sleep(for: .milliseconds(20)) }
++                return result.done
++            }
++            let thrown: Error?
++            do { try await during(); thrown = nil } catch { thrown = error }
++            if thrown == nil, await ended() { return result }
++            // Nothing of a stuck stop outlives the test: free what it can be waiting for, then see it end.
++            held.value = false
++            model.mutationBusy = false
++            stop.cancel()
++            let left = await ended()
++            XCTAssertTrue(left, "the stuck stop ended once it was freed")
++            if let thrown { throw thrown }
++            return (nil, false)
++        }
++        let worked = try await answer {
++            for _ in 0..<500 where reads.value == 0 { try await Task.sleep(for: .milliseconds(20)) }
++            guard reads.value > 0 else { throw PigTVError.message("The lists were never read again.") }
++            // The stop is still waiting for the lists when another action fails.
++            model.actionError = "Watched could not be saved."
++            held.value = false
++        }
++        XCTAssertTrue(worked.done, "the stop ended")
++        XCTAssertNil(worked.failure, "the stop worked")
++        XCTAssertEqual(model.actionError, "Watched could not be saved.", "the other failure was there when it answered")
++        accepts.value = false
++        let refused = try await answer()
++        XCTAssertTrue(refused.done, "the refused stop ended")
++        XCTAssertNotNil(refused.failure, "a refused stop says so")
++    }
+ }
+-- 
+2.43.0
+

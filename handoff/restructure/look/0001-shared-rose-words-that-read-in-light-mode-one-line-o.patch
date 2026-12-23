@@ -1,0 +1,596 @@
+From 1d16e6b3d9341d2ff34594c68f98df888105b939 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:10 +0000
+Subject: [PATCH 1/4] shared: rose words that read in light mode, one line on
+ an error page
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Rose words (PigAccentText) reach 4.5:1 in light mode; dark mode is unchanged. PigWarningText and PigSuccessText are the same for
+amber and green: only the "not up to date" notice uses one here, each area's own look patch takes them up. The sport drawings get
+a dark value in light mode. An error page is a title, one line and one button in words, which says "Trying again…" during a try.
+The main button is semibold on iPad and iPhone, as on Apple TV.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ PigKit/Sources/PigBase/AssetSymbols.swift     |  8 +++
+ PigKit/Sources/PigBase/PageState.swift        | 35 ++++-------
+ PigKit/Sources/PigBase/PageStateViews.swift   | 34 +++-------
+ .../PigBase/RecordingResume+PigBase.swift     |  2 +-
+ PigKit/Sources/PigBase/TVActionStyle.swift    |  5 +-
+ .../SportUI/SportFollowSettingsView.swift     |  2 +-
+ .../PigAccentText.colorset/Contents.json      |  6 +-
+ .../PigSuccessText.colorset/Contents.json     | 38 ++++++++++++
+ .../PigWarningText.colorset/Contents.json     | 38 ++++++++++++
+ .../SportLineArtStroke.colorset/Contents.json |  6 +-
+ PigTVTests/BrandRulesTests.swift              |  2 +-
+ PigTVTests/PageStateTests.swift               |  2 +-
+ PigTVTests/PageStatesTests.swift              |  2 +-
+ PigTVTests/SharedLookTests.swift              | 62 +++++++++++++++++++
+ 14 files changed, 181 insertions(+), 61 deletions(-)
+ create mode 100644 PigTV/Assets.xcassets/PigSuccessText.colorset/Contents.json
+ create mode 100644 PigTV/Assets.xcassets/PigWarningText.colorset/Contents.json
+ create mode 100644 PigTVTests/SharedLookTests.swift
+
+diff --git a/PigKit/Sources/PigBase/AssetSymbols.swift b/PigKit/Sources/PigBase/AssetSymbols.swift
+index bb87d4c..e8a03c4 100644
+--- a/PigKit/Sources/PigBase/AssetSymbols.swift
++++ b/PigKit/Sources/PigBase/AssetSymbols.swift
+@@ -45,11 +45,13 @@ extension ColorResource {
+     nonisolated package static let pigSelection = ColorResource(name: "PigSelection", bundle: .main)
+     nonisolated package static let pigShadow = ColorResource(name: "PigShadow", bundle: .main)
+     nonisolated package static let pigSuccess = ColorResource(name: "PigSuccess", bundle: .main)
++    nonisolated package static let pigSuccessText = ColorResource(name: "PigSuccessText", bundle: .main)
+     nonisolated package static let pigSurface = ColorResource(name: "PigSurface", bundle: .main)
+     nonisolated package static let pigSwitchOffEdge = ColorResource(name: "PigSwitchOffEdge", bundle: .main)
+     nonisolated package static let pigSwitchOffFill = ColorResource(name: "PigSwitchOffFill", bundle: .main)
+     nonisolated package static let pigText = ColorResource(name: "PigText", bundle: .main)
+     nonisolated package static let pigWarning = ColorResource(name: "PigWarning", bundle: .main)
++    nonisolated package static let pigWarningText = ColorResource(name: "PigWarningText", bundle: .main)
+     nonisolated package static let sportLineArtStroke = ColorResource(name: "SportLineArtStroke", bundle: .main)
+ }
+ 
+@@ -90,11 +92,13 @@ extension Color {
+     nonisolated package static var pigSelection: Color { Color(.pigSelection) }
+     nonisolated package static var pigShadow: Color { Color(.pigShadow) }
+     nonisolated package static var pigSuccess: Color { Color(.pigSuccess) }
++    nonisolated package static var pigSuccessText: Color { Color(.pigSuccessText) }
+     nonisolated package static var pigSurface: Color { Color(.pigSurface) }
+     nonisolated package static var pigSwitchOffEdge: Color { Color(.pigSwitchOffEdge) }
+     nonisolated package static var pigSwitchOffFill: Color { Color(.pigSwitchOffFill) }
+     nonisolated package static var pigText: Color { Color(.pigText) }
+     nonisolated package static var pigWarning: Color { Color(.pigWarning) }
++    nonisolated package static var pigWarningText: Color { Color(.pigWarningText) }
+     nonisolated package static var sportLineArtStroke: Color { Color(.sportLineArtStroke) }
+ }
+ 
+@@ -135,11 +139,13 @@ extension ShapeStyle where Self == Color {
+     nonisolated package static var pigSelection: Color { Color(.pigSelection) }
+     nonisolated package static var pigShadow: Color { Color(.pigShadow) }
+     nonisolated package static var pigSuccess: Color { Color(.pigSuccess) }
++    nonisolated package static var pigSuccessText: Color { Color(.pigSuccessText) }
+     nonisolated package static var pigSurface: Color { Color(.pigSurface) }
+     nonisolated package static var pigSwitchOffEdge: Color { Color(.pigSwitchOffEdge) }
+     nonisolated package static var pigSwitchOffFill: Color { Color(.pigSwitchOffFill) }
+     nonisolated package static var pigText: Color { Color(.pigText) }
+     nonisolated package static var pigWarning: Color { Color(.pigWarning) }
++    nonisolated package static var pigWarningText: Color { Color(.pigWarningText) }
+     nonisolated package static var sportLineArtStroke: Color { Color(.sportLineArtStroke) }
+ }
+ 
+@@ -180,10 +186,12 @@ extension UIColor {
+     nonisolated package static var pigSelection: UIColor { UIColor(resource: .pigSelection) }
+     nonisolated package static var pigShadow: UIColor { UIColor(resource: .pigShadow) }
+     nonisolated package static var pigSuccess: UIColor { UIColor(resource: .pigSuccess) }
++    nonisolated package static var pigSuccessText: UIColor { UIColor(resource: .pigSuccessText) }
+     nonisolated package static var pigSurface: UIColor { UIColor(resource: .pigSurface) }
+     nonisolated package static var pigSwitchOffEdge: UIColor { UIColor(resource: .pigSwitchOffEdge) }
+     nonisolated package static var pigSwitchOffFill: UIColor { UIColor(resource: .pigSwitchOffFill) }
+     nonisolated package static var pigText: UIColor { UIColor(resource: .pigText) }
+     nonisolated package static var pigWarning: UIColor { UIColor(resource: .pigWarning) }
++    nonisolated package static var pigWarningText: UIColor { UIColor(resource: .pigWarningText) }
+     nonisolated package static var sportLineArtStroke: UIColor { UIColor(resource: .sportLineArtStroke) }
+ }
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index 5f575de..9037d98 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -157,7 +157,7 @@ nonisolated package struct RefreshSchedule: Equatable, Sendable {
+     }
+ }
+ 
+-/// Why a page has nothing to show, in plain words: what happened, what still works. The action is always "Try again".
++/// Why a page has nothing to show, in plain words: what happened. The action is always "Try again".
+ nonisolated package struct PageFailure: Equatable, Sendable {
+     package enum Reason: Equatable, Sendable {
+         /// The server did not answer, or answered with an error.
+@@ -169,10 +169,8 @@ nonisolated package struct PageFailure: Equatable, Sendable {
+ 
+     package let reason: Reason
+     package let title: String
+-    /// What happened.
++    /// What happened: the page's one line (N11: a title, one line, one button).
+     package let message: String
+-    /// What still works.
+-    package let stillWorks: String
+ }
+ 
+ /// The words of the page states (#280): sentence case, no exclamation marks, no codes. One name per thing: the retry
+@@ -194,25 +192,21 @@ nonisolated package enum PageWords {
+ 
+     // MARK: Sport
+ 
+-    package static let sportStillWorks = "The TV Guide and your recordings still work."
+-    package static let leagueStillWorks = "Your other sports, the TV Guide and your recordings still work."
+ 
+     /// The Sport front page and the sport pages (they share one answer).
+     package static let sportFailed = PageFailure(reason: .couldNotLoad, title: "Sport didn’t load",
+-                                         message: "PigTV couldn’t get today’s games from your server.",
+-                                         stillWorks: sportStillWorks)
++                                         message: "PigTV couldn’t get today’s games from your server.")
+ 
+     /// A league's own page (`label`: "Formula 1", "Premier League") that did not load.
+     package static func leagueFailed(_ label: String) -> PageFailure {
+         PageFailure(reason: .couldNotLoad, title: "\(label) didn’t load",
+-                    message: "PigTV couldn’t get \(label) from your server.", stillWorks: leagueStillWorks)
++                    message: "PigTV couldn’t get \(label) from your server.")
+     }
+ 
+     /// A league's own page whose server answered `available: false`.
+     package static func leagueNotAvailable(_ label: String) -> PageFailure {
+         PageFailure(reason: .notAvailable, title: "\(label) isn’t available right now",
+-                    message: "Your server hasn’t had \(label) from the scores feed yet, or can’t reach it at the moment.",
+-                    stillWorks: leagueStillWorks)
++                    message: "Your server hasn’t had \(label) from the scores feed yet, or can’t reach it at the moment.")
+     }
+ 
+     /// The front page with nothing followed. With per-account follows (C-U) the button opens Settings › Sport; an older
+@@ -254,12 +248,10 @@ nonisolated package enum PageWords {
+     // MARK: TV Guide and Search
+ 
+     package static let guideFailed = PageFailure(reason: .couldNotLoad, title: "The TV Guide didn’t load",
+-                                         message: "PigTV couldn’t get the programme times from your server.",
+-                                         stillWorks: "Sport and your recordings still work.")
++                                         message: "PigTV couldn’t get the programme times from your server.")
+     /// #355: the Favourites chip when the favourites' request failed (Try again asks again).
+     package static let favouritesFailed = PageFailure(reason: .couldNotLoad, title: "Your favourites didn’t load",
+-                                              message: "PigTV couldn’t get your favourite channels from your server.",
+-                                              stillWorks: "Show all channels still works.")
++                                              message: "PigTV couldn’t get your favourite channels from your server.")
+     /// The guide's answer had no channels at all: nothing in the app adds one, so there is no button.
+     package static let noChannelsTitle = "No channels yet"
+     package static let noChannelsText = "Channels appear once a provider has been added in PigTV on the web."
+@@ -294,13 +286,10 @@ nonisolated package enum PageWords {
+ 
+     // MARK: Recordings and Scheduled
+ 
+-    package static let recordingsStillWork = "Nothing has been deleted, and anything set to record will still record."
+     package static let recordingsFailed = PageFailure(reason: .couldNotLoad, title: "Your recordings didn’t load",
+-                                              message: "PigTV couldn’t get the list from your server.",
+-                                              stillWorks: recordingsStillWork)
++                                              message: "PigTV couldn’t get the list from your server.")
+     package static let scheduledFailed = PageFailure(reason: .couldNotLoad, title: "Your scheduled recordings didn’t load",
+-                                             message: "PigTV couldn’t get them from your server.",
+-                                             stillWorks: recordingsStillWork)
++                                             message: "PigTV couldn’t get them from your server.")
+     package static let noRecordingsTitle = "No recordings yet"
+     package static let noRecordingsText = "Record a programme from the TV Guide, or a game from Sport. It shows here as soon as it starts."
+     package static let nothingScheduledTitle = "Nothing scheduled"
+@@ -311,12 +300,10 @@ nonisolated package enum PageWords {
+     // MARK: Settings › Sport
+ 
+     package static let sportSettingsFailed = PageFailure(reason: .couldNotLoad, title: "Your sport didn’t load",
+-                                                 message: "PigTV couldn’t get the sports you follow from your server.",
+-                                                 stillWorks: "Your other settings, the TV Guide and your recordings still work.")
++                                                 message: "PigTV couldn’t get the sports you follow from your server.")
+     /// TV Guide categories (C-AB): Settings › TV Guide › Categories could not read the account's list.
+     package static let guideCategoriesFailed = PageFailure(reason: .couldNotLoad, title: "Your categories didn’t load",
+-                                                   message: "PigTV couldn’t get your TV Guide categories from your server.",
+-                                                   stillWorks: "The TV Guide and your other settings still work.")
++                                                   message: "PigTV couldn’t get your TV Guide categories from your server.")
+     package static let noSportsTitle = "No sports followed yet"
+     package static let noSportsText = "Add a sport to fill the Sport tab with its games."
+     package static let addSport = "Add a sport"
+diff --git a/PigKit/Sources/PigBase/PageStateViews.swift b/PigKit/Sources/PigBase/PageStateViews.swift
+index 49b3be8..1b44e3a 100644
+--- a/PigKit/Sources/PigBase/PageStateViews.swift
++++ b/PigKit/Sources/PigBase/PageStateViews.swift
+@@ -7,8 +7,8 @@ import SwiftUI
+ //   (still under Reduce Motion); VoiceOver hears one "Loading" for the page. The header, tabs and title stay real.
+ // - Empty (E1): `PigEmptyState(title:text:action:)`: the small pig mark, a title, one sentence and the page's one action,
+ //   centred; on Apple TV the action takes focus when the state appears.
+-// - Error (R1): `PigErrorState(failure:retry:)`: the Offline screen's pig in its retry ring (`RetryRing`), what happened,
+-//   what still works, the countdown to the automatic retry and "Try again" (focused on Apple TV).
++// - Error (R1): `PigErrorState(failure:retry:)`: the Offline screen's pig in its retry ring (`RetryRing`), what happened
++//   in one line, and "Try again" (focused on Apple TV); the ring is the countdown to the automatic retry (N11).
+ // - Stale (R1, content on screen): `PigStaleNotice(since:retry:)`: a slim notice above the content, "Try again" beside it.
+ // A page fills its scroll area with a whole-page state with `pigStateFillsPage()`.
+ 
+@@ -22,7 +22,6 @@ nonisolated package enum PigStateMetrics {
+     package static let textWidth: CGFloat = 1000
+     package static let title: Font = .system(size: PigType.pageTitle, weight: .heavy)
+     package static let text: Font = .system(size: PigType.body)
+-    package static let countdown: Font = .system(size: PigType.body, weight: .medium)
+     package static let notice: Font = .system(size: PigType.body, weight: .medium)
+     package static let noticeIcon: Font = .system(size: PigType.cardTitle, weight: .semibold)
+     #else
+@@ -33,7 +32,6 @@ nonisolated package enum PigStateMetrics {
+     package static let textWidth: CGFloat = 520
+     package static let title: Font = .title2.bold()
+     package static let text: Font = .body
+-    package static let countdown: Font = .subheadline
+     package static let notice: Font = .footnote.weight(.medium)
+     package static let noticeIcon: Font = .subheadline.weight(.semibold)
+     private static var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+@@ -73,14 +71,12 @@ package enum PigStateFocus {
+ /// The page's one action in an empty state.
+ package struct PigStateAction {
+     package let label: String
+-    package var systemImage: String? = nil
+     /// The rose primary; false where the screen already has one (one rose per screen): the secondary style.
+     package var prominent = true
+     package let run: () -> Void
+ 
+-    package init(label: String, systemImage: String? = nil, prominent: Bool = true, run: @escaping () -> Void) {
++    package init(label: String, prominent: Bool = true, run: @escaping () -> Void) {
+         self.label = label
+-        self.systemImage = systemImage
+         self.prominent = prominent
+         self.run = run
+     }
+@@ -128,9 +124,7 @@ package struct PigEmptyState: View {
+                     .fixedSize(horizontal: false, vertical: true)
+             }
+             if let action {
+-                Button(action: action.run) {
+-                    if let image = action.systemImage { Label(action.label, systemImage: image) } else { Text(action.label) }
+-                }
++                Button(action: action.run) { Text(action.label) }
+                 .pigStateButton(prominent: action.prominent)
+                 #if os(iOS)
+                 .controlSize(.large)
+@@ -176,7 +170,7 @@ package struct PigErrorState: View {
+     /// Loads the page again; the countdown starts over when it returns.
+     package let retry: () async -> Void
+     package var identifier: String = "page.error"
+-    /// The model's own next request (its polling): the ring and countdown follow it and the view keeps no timer of its
++    /// The model's own next request (its polling): the ring follows it (N11: the ring alone shows the wait) and the view keeps no timer of its
+     /// own. Without one (a model that does not poll) the view retries every 20 s itself.
+     package var schedule: RefreshSchedule? = nil
+     /// When the countdown to the next automatic attempt began (the last attempt, or the state appearing).
+@@ -195,19 +189,16 @@ package struct PigErrorState: View {
+                     VStack(spacing: PigSpacing.s) {
+                         Text(failure.title).font(PigStateMetrics.title).multilineTextAlignment(.center)
+                             .accessibilityAddTraits(.isHeader)
+-                        Text("\(failure.message) \(failure.stillWorks)").font(PigStateMetrics.text)
++                        Text(failure.message).font(PigStateMetrics.text)
+                             .foregroundStyle(Color.pigSecondary).multilineTextAlignment(.center)
+                             .frame(maxWidth: PigStateMetrics.textWidth)
+                             .fixedSize(horizontal: false, vertical: true)
+                             .accessibilityIdentifier("\(identifier).message")
+                     }
+-                    Text(countdown(now: context.date))
+-                        .font(PigStateMetrics.countdown).pigFigures()
+-                        .foregroundStyle(Color.pigSecondary)
+-                        .accessibilityIdentifier("\(identifier).countdown")
+                 }
+             }
+-            Button { Task { await attempt() } } label: { Label(PageWords.tryAgain, systemImage: "arrow.clockwise") }
++            // The ring is hidden from VoiceOver, so the button says a try is under way, as the stale notice's does.
++            Button { Task { await attempt() } } label: { Text(trying ? PageWords.tryingAgain : PageWords.tryAgain) }
+                 .pigPrimaryButton()
+                 #if os(iOS)
+                 .controlSize(.large)
+@@ -241,11 +232,6 @@ package struct PigErrorState: View {
+         schedule?.fraction(now: now) ?? RetryCountdown.fraction(from: started, now: now)
+     }
+ 
+-    private func countdown(now: Date) -> String {
+-        let seconds = schedule?.remaining(now: now) ?? RetryCountdown.remaining(from: started, now: now)
+-        return trying || seconds == 0 ? PageWords.tryingAgain : RetryCountdown.text(seconds)
+-    }
+-
+     private func attempt() async {
+         guard !trying else { return }
+         trying = true
+@@ -278,7 +264,7 @@ package struct PigStaleNotice: View {
+ 
+     package var body: some View {
+         HStack(spacing: PigSpacing.m) {
+-            Image(systemName: "exclamationmark.triangle").font(PigStateMetrics.noticeIcon).foregroundStyle(Color.pigWarning)
++            Image(systemName: "exclamationmark.triangle").font(PigStateMetrics.noticeIcon).foregroundStyle(Color.pigWarningText)
+                 .accessibilityHidden(true)
+             Text(PageWords.stale(since: since)).font(PigStateMetrics.notice).fixedSize(horizontal: false, vertical: true)
+                 .accessibilityIdentifier("\(identifier).text")
+@@ -290,7 +276,7 @@ package struct PigStaleNotice: View {
+                     await retry()
+                     trying = false
+                 }
+-            } label: { Label(trying ? PageWords.tryingAgain : PageWords.tryAgain, systemImage: "arrow.clockwise") }
++            } label: { Text(trying ? PageWords.tryingAgain : PageWords.tryAgain) }
+                 .pigSecondaryButton()
+                 .accessibilityIdentifier("\(identifier).retry")
+         }
+diff --git a/PigKit/Sources/PigBase/RecordingResume+PigBase.swift b/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
+index 3c25083..9364401 100644
+--- a/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
+@@ -3,7 +3,7 @@ import Foundation
+ // Where a recording resumes: the server's per-login position; when that
+ // request fails, this device's saved position (build 47: keyed by server, account and
+ // recording - Recording.localResumeKey; never the old `pigtv.resume.<id>`). Before
+-// playback the viewer is asked: "Resume from H:MM:SS" or "Start over".
++// playback the viewer is asked: "Resume" or "Start again".
+ 
+ /// `GET recordings/{id}/position`. `updated_at` is not needed.
+ nonisolated package struct RecordingPosition: Decodable, Equatable, Sendable {
+diff --git a/PigKit/Sources/PigBase/TVActionStyle.swift b/PigKit/Sources/PigBase/TVActionStyle.swift
+index fdac154..4494920 100644
+--- a/PigKit/Sources/PigBase/TVActionStyle.swift
++++ b/PigKit/Sources/PigBase/TVActionStyle.swift
+@@ -72,7 +72,7 @@ package struct PigSecondaryButtonStyle: ButtonStyle {
+     /// Rule 33: the fill at rest, on every platform.
+     package static let restFill = Color.pigFillSecondary
+     /// 1.12.1 (FIXES.md item A, Mark 16 Dec): the touch words are the text colour, not the grey `pigSecondary`, which on
+-    /// the translucent fill over a banner's artwork or a pop-up was hard to read ("From start"). The TV's are white
++    /// the translucent fill over a banner's artwork or a pop-up was hard to read ("From start", now "Start again"). The TV's are white
+     /// already (the shared focus surface's primary).
+     package static let touchWords = Color.pigText
+ 
+@@ -272,7 +272,8 @@ extension View {
+         #if os(tvOS)
+         self.buttonStyle(PigPrimaryButtonStyle())
+         #else
+-        self.buttonStyle(.glassProminent).tint(Color.pigAccent).foregroundStyle(Color.pigOnAccent)
++        // The system style's words are regular weight; every other button's are semibold (`PigSecondaryButtonStyle`).
++        self.fontWeight(.semibold).buttonStyle(.glassProminent).tint(Color.pigAccent).foregroundStyle(Color.pigOnAccent)
+         #endif
+     }
+ }
+diff --git a/PigKit/Sources/SportUI/SportFollowSettingsView.swift b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+index f93b69d..7a6237c 100644
+--- a/PigKit/Sources/SportUI/SportFollowSettingsView.swift
++++ b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+@@ -196,7 +196,7 @@ package struct SportSettingsSection: View {
+                     case .empty:
+                         // #280 (E1): Add a sport is its one action.
+                         PigEmptyState(title: PageWords.noSportsTitle, text: PageWords.noSportsText,
+-                                      action: model.canEdit ? PigStateAction(label: PageWords.addSport, systemImage: "plus") { route = .addSport } : nil,
++                                      action: model.canEdit ? PigStateAction(label: PageWords.addSport) { route = .addSport } : nil,
+                                       identifier: "settings.sport.empty")
+                     // While a sport moves, only it takes focus (Up and Down move it, not the focus).
+                     case .suggestions:
+diff --git a/PigTV/Assets.xcassets/PigAccentText.colorset/Contents.json b/PigTV/Assets.xcassets/PigAccentText.colorset/Contents.json
+index e1a4570..aa87cbc 100644
+--- a/PigTV/Assets.xcassets/PigAccentText.colorset/Contents.json
++++ b/PigTV/Assets.xcassets/PigAccentText.colorset/Contents.json
+@@ -5,9 +5,9 @@
+       "color": {
+         "color-space": "srgb",
+         "components": {
+-          "red": "0.69019608",
+-          "green": "0.13725490",
+-          "blue": "0.33725490",
++          "red": "0.580392",
++          "green": "0.098039",
++          "blue": "0.270588",
+           "alpha": "1.000"
+         }
+       }
+diff --git a/PigTV/Assets.xcassets/PigSuccessText.colorset/Contents.json b/PigTV/Assets.xcassets/PigSuccessText.colorset/Contents.json
+new file mode 100644
+index 0000000..656a822
+--- /dev/null
++++ b/PigTV/Assets.xcassets/PigSuccessText.colorset/Contents.json
+@@ -0,0 +1,38 @@
++{
++  "colors": [
++    {
++      "idiom": "universal",
++      "color": {
++        "color-space": "srgb",
++        "components": {
++          "red": "0.031373",
++          "green": "0.352941",
++          "blue": "0.231373",
++          "alpha": "1.000"
++        }
++      }
++    },
++    {
++      "idiom": "universal",
++      "color": {
++        "color-space": "srgb",
++        "components": {
++          "red": "0.062745",
++          "green": "0.725490",
++          "blue": "0.505882",
++          "alpha": "1.000"
++        }
++      },
++      "appearances": [
++        {
++          "appearance": "luminosity",
++          "value": "dark"
++        }
++      ]
++    }
++  ],
++  "info": {
++    "author": "Pig family",
++    "version": 1
++  }
++}
+diff --git a/PigTV/Assets.xcassets/PigWarningText.colorset/Contents.json b/PigTV/Assets.xcassets/PigWarningText.colorset/Contents.json
+new file mode 100644
+index 0000000..74d2e58
+--- /dev/null
++++ b/PigTV/Assets.xcassets/PigWarningText.colorset/Contents.json
+@@ -0,0 +1,38 @@
++{
++  "colors": [
++    {
++      "idiom": "universal",
++      "color": {
++        "color-space": "srgb",
++        "components": {
++          "red": "0.454902",
++          "green": "0.250980",
++          "blue": "0.011765",
++          "alpha": "1.000"
++        }
++      }
++    },
++    {
++      "idiom": "universal",
++      "color": {
++        "color-space": "srgb",
++        "components": {
++          "red": "0.960784",
++          "green": "0.619608",
++          "blue": "0.043137",
++          "alpha": "1.000"
++        }
++      },
++      "appearances": [
++        {
++          "appearance": "luminosity",
++          "value": "dark"
++        }
++      ]
++    }
++  ],
++  "info": {
++    "author": "Pig family",
++    "version": 1
++  }
++}
+diff --git a/PigTV/Assets.xcassets/SportLineArtStroke.colorset/Contents.json b/PigTV/Assets.xcassets/SportLineArtStroke.colorset/Contents.json
+index cdef002..6bc7833 100644
+--- a/PigTV/Assets.xcassets/SportLineArtStroke.colorset/Contents.json
++++ b/PigTV/Assets.xcassets/SportLineArtStroke.colorset/Contents.json
+@@ -5,9 +5,9 @@
+       "color": {
+         "color-space": "srgb",
+         "components": {
+-          "red": "0.96078431",
+-          "green": "0.94509804",
+-          "blue": "0.95686275",
++          "red": "0.109804",
++          "green": "0.086275",
++          "blue": "0.125490",
+           "alpha": "1.000"
+         }
+       }
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index 25afe07..0da6b6d 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -730,7 +730,7 @@ final class BrandRulesTests: XCTestCase {
+         ("SportEventsViews.swift", "Text(games)", 1), ("SportEventsViews.swift", "Text(toPar)", 1),
+         ("SportMotorViews.swift", "Text(points)", 1), ("SportMotorViews.swift", "Text(String(row.pos))", 1),
+         ("DetailComponents.swift", "Text(verbatim: number)", 1), ("OnNowList.swift", "Text(programme.timeRange)", 1),
+-        ("ContentView.swift", "RetryCountdown.text(", 2), ("PageStateViews.swift", "Text(countdown(", 2),
++        ("ContentView.swift", "RetryCountdown.text(", 2),
+         ("RecordPage.swift", "let valueText = Text(words)", 1), ("RecordPage.swift", "Text(when).font(Metrics.meta)", 1),
+         ("GuideChrome.swift", "Text(times)", 1), ("SportFollowSettingsView.swift", "Text(seconds.map(ScoreDelay.text)", 1),
+         ("ScheduledPage.swift", "Text(item.start.formatted(", 4), ("DetailScreens.swift", "Text(programme.durationText)", 1),
+diff --git a/PigTVTests/PageStateTests.swift b/PigTVTests/PageStateTests.swift
+index 8d0d59a..d59310a 100644
+--- a/PigTVTests/PageStateTests.swift
++++ b/PigTVTests/PageStateTests.swift
+@@ -425,7 +425,7 @@ final class PageStateTests: XCTestCase {
+         var texts: [String] = []
+         for failure in [front.state.failure].compactMap({ $0 }) + ["Formula 1", "Premier League", "NFL", "Cricket", "UFC"]
+             .flatMap({ [PageWords.leagueFailed($0), PageWords.leagueNotAvailable($0)] }) {
+-            texts += [failure.title, failure.message, failure.stillWorks]
++            texts += [failure.title, failure.message]
+         }
+         texts += [PageWords.stale(since: Date(timeIntervalSince1970: 1_800_000_000)), PageWords.stale(since: nil),
+                   PageWords.followTitle, PageWords.followText(settings: true), PageWords.followText(settings: false),
+diff --git a/PigTVTests/PageStatesTests.swift b/PigTVTests/PageStatesTests.swift
+index 5997513..81eb537 100644
+--- a/PigTVTests/PageStatesTests.swift
++++ b/PigTVTests/PageStatesTests.swift
+@@ -541,7 +541,7 @@ final class PageStatesTests: XCTestCase {
+     func testTheNewStateWordsArePlainSentences() {
+         var texts: [String] = []
+         for failure in [PageWords.guideFailed, PageWords.recordingsFailed, PageWords.scheduledFailed, PageWords.sportSettingsFailed] {
+-            texts += [failure.title, failure.message, failure.stillWorks]
++            texts += [failure.title, failure.message]
+         }
+         texts += [PageWords.noChannelsTitle, PageWords.noChannelsText, PageWords.noFavouritesTitle, PageWords.noFavouritesText,
+                   PageWords.noMatchingTitle, PageWords.noMatchingText, PageWords.showAllChannels,
+diff --git a/PigTVTests/SharedLookTests.swift b/PigTVTests/SharedLookTests.swift
+new file mode 100644
+index 0000000..1f109a1
+--- /dev/null
++++ b/PigTVTests/SharedLookTests.swift
+@@ -0,0 +1,62 @@
++import XCTest
++@testable import PigBase
++
++/// The look review's shared fixes (22 Dec 2026, app-review/FIXES-BY-SCREEN.md, "Shared pieces"): light-mode colours that
++/// read, buttons in words alone, one name for playing from the beginning, an error page of one line.
++final class SharedLookTests: XCTestCase {
++    private typealias RGB = PigLogoContrast.RGB
++
++    /// A colour set's sRGB value, light or dark.
++    private func colour(_ name: String, dark: Bool = false) throws -> RGB {
++        let data = try Data(contentsOf: try SourceFiles.url("Assets.xcassets/\(name).colorset/Contents.json"))
++        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
++        let entries = try XCTUnwrap(json["colors"] as? [[String: Any]])
++        let entry = try XCTUnwrap(entries.first { entry in
++            let values = (entry["appearances"] as? [[String: String]] ?? []).compactMap { $0["value"] }
++            return values == (dark ? ["dark"] : [])
++        })
++        let parts = try XCTUnwrap((entry["color"] as? [String: Any])?["components"] as? [String: String])
++        func part(_ key: String) throws -> Double { try XCTUnwrap(parts[key].flatMap(Double.init)) }
++        return RGB(red: try part("red"), green: try part("green"), blue: try part("blue"))
++    }
++
++    /// 4.5:1 in light mode on every surface small words sit on: the page, a card, a card under the focus fill. Before,
++    /// amber measured 2.4 to 4.2, green 2.5 to 4.4 and rose 3.7 to 4.4.
++    func testStatusAndRoseWordsReadInLightMode() throws {
++        let raised = try colour("PigRaised"), accent = try colour("AccentColor")
++        let focused = PigLogoContrast.blend(accent, over: raised, amount: PigFocus.fillOpacity)
++        let surfaces = [("page", try colour("PigCanvas")), ("card", raised), ("focused card", focused)]
++        for name in ["PigWarningText", "PigSuccessText", "PigAccentText"] {
++            let words = try colour(name)
++            for (surface, fill) in surfaces {
++                XCTAssertGreaterThanOrEqual(PigLogoContrast.ratio(words, fill), 4.5, "\(name) on the \(surface)")
++            }
++        }
++        // A clash row's own amber tint.
++        let clash = PigLogoContrast.blend(try colour("PigWarning"), over: raised, amount: PigStateMetrics.noticeTint)
++        XCTAssertGreaterThanOrEqual(PigLogoContrast.ratio(try colour("PigWarningText"), clash), 4.5, "a clash row")
++        for name in ["Warning", "Success"] {
++            XCTAssertEqual(try colour("Pig\(name)Text", dark: true).red, try colour("Pig\(name)", dark: true).red, accuracy: 0.005,
++                           "\(name): dark mode is unchanged")
++        }
++    }
++
++    /// The sport drawings were the same near-white in both appearances, so they vanished on a light card.
++    func testTheSportDrawingsAreDarkInLightMode() throws {
++        let card = try colour("PigRaised")
++        XCTAssertGreaterThan(PigLogoContrast.ratio(try colour("SportLineArtStroke"), card), 10)
++        XCTAssertGreaterThan(PigLogoContrast.ratio(try colour("SportLineArtStroke", dark: true), try colour("PigRaised", dark: true)), 10)
++    }
++
++    /// N11: a title, one line, one button; the ring alone shows the wait.
++    func testAnErrorPageHasOneLine() throws {
++        for failure in [PageWords.sportFailed, PageWords.guideFailed, PageWords.recordingsFailed, PageWords.leagueFailed("NFL")] {
++            XCTAssertEqual(failure.message.components(separatedBy: ". ").count, 1, failure.message)
++        }
++        let view = try SourceFiles.text("PageStateViews.swift")
++        XCTAssertFalse(view.contains(").countdown\")"), "no countdown in words")
++        XCTAssertFalse(view.contains("failure.message) \\("), "the message is the one line")
++        // The ring is hidden from VoiceOver: both Try again buttons say when a try is under way.
++        XCTAssertEqual(view.components(separatedBy: "trying ? PageWords.tryingAgain : PageWords.tryAgain").count - 1, 2)
++    }
++}
+-- 
+2.43.0
+

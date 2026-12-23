@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:16:33 +0000
+Subject: [PATCH] refactor: a game's rule and its listing can say more (shared,
+ for Coming up's later games)
+
+A rule says which game it will record; a listing carries whether its time is known and the time zone of the list it was opened
+from; a day is written in its calendar's own zone; the words for a game set again on another device. Nothing uses them yet.
+
+Refs maroge1990/PigTV#540
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ PigKit/Sources/PigBase/DVRModels.swift                | 9 +++++++++
+ PigKit/Sources/PigBase/DetailComponents+PigBase.swift | 6 ++++--
+ PigKit/Sources/PigBase/PageState.swift                | 3 ++-
+ PigKit/Sources/PigBase/RecordPage+PigBase.swift       | 8 ++++++++
+ 4 files changed, 23 insertions(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/DVRModels.swift b/PigKit/Sources/PigBase/DVRModels.swift
+index 2758eb6..1a53884 100644
+--- a/PigKit/Sources/PigBase/DVRModels.swift
++++ b/PigKit/Sources/PigBase/DVRModels.swift
+@@ -997,3 +997,12 @@ nonisolated package struct RecordingTimeline: Equatable, Sendable {
+             : String(format: "%d:%02d", total / 60, total % 60)
+     }
+ }
++
++nonisolated extension RecordingRule {
++    /// #540: the game a `game` rule will record: on, and waiting for its listing (an older server does not say) or with
++    /// something scheduled; nil for any other rule.
++    package var recordsGame: String? {
++        guard kind == "game", isOn, waiting != false || (upcoming ?? 0) > 0 else { return nil }
++        return gameId
++    }
++}
+diff --git a/PigKit/Sources/PigBase/DetailComponents+PigBase.swift b/PigKit/Sources/PigBase/DetailComponents+PigBase.swift
+index d49e1b0..0d43ba0 100644
+--- a/PigKit/Sources/PigBase/DetailComponents+PigBase.swift
++++ b/PigKit/Sources/PigBase/DetailComponents+PigBase.swift
+@@ -48,7 +48,7 @@ nonisolated package enum DetailText {
+         return rest == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(rest) min"
+     }
+ 
+-    /// "Today", "Tomorrow", else "Saturday 27 September".
++    /// "Today", "Tomorrow", else "Saturday 27 September", all in the calendar's time zone.
+     package static func day(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+         if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
+@@ -57,6 +57,8 @@ nonisolated package enum DetailText {
+         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+             return "Yesterday"
+         }
+-        return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
++        var style = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)
++        style.timeZone = calendar.timeZone
++        return date.formatted(style)
+     }
+ }
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index 5f575de..4dcd72f 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -356,11 +356,12 @@ nonisolated package enum PageWords {
+     package static let ruleChangeFailed = "The rule couldn’t be changed. Try again."
+     package static let ruleDeleteFailed = "The rule couldn’t be deleted. Try again."
+     package static let recordWhenListedFailed = "It couldn’t be set to record. Try again."
++    package static let recordSetAgain = "It was set to record again on another device. Close this, then open it again to stop it."
+     package static let followChangeFailed = "That couldn’t be changed. Try again."
+     package static let actionFailed = "That couldn’t be done. Try again."
+     package static var actionTexts: [String] {
+         [scheduleUnconfirmed, cancelFailed, changeFailed, removeFailed, chooseFailed, deleteFailed, ruleAddFailed,
+-         ruleChangeFailed, ruleDeleteFailed, recordWhenListedFailed, followChangeFailed, actionFailed]
++         ruleChangeFailed, ruleDeleteFailed, recordWhenListedFailed, recordSetAgain, followChangeFailed, actionFailed]
+     }
+ }
+ 
+diff --git a/PigKit/Sources/PigBase/RecordPage+PigBase.swift b/PigKit/Sources/PigBase/RecordPage+PigBase.swift
+index b2f9ac6..bee1189 100644
+--- a/PigKit/Sources/PigBase/RecordPage+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordPage+PigBase.swift
+@@ -107,16 +107,24 @@ nonisolated package struct RecordRequest: Identifiable, Sendable {
+     package struct Listing: Sendable {
+         package let game: SportsGame
+         package let offer: SportFutureRecord.Offer
++        /// False when only the game's day is known (its time to be decided): the page says the day alone.
++        package let timeKnown: Bool
++        /// The time zone of the list it was opened from, so the page never says another day than the row did; nil: this device's.
++        package let timeZone: TimeZone?
+         /// This device's answer, so the cards say it at once: the rule added, or nil once removed (`SportPresenter`).
+         package var answered: @MainActor @Sendable (Int?) -> Void = { _ in }
+ 
+         package init(
+             game: SportsGame,
+             offer: SportFutureRecord.Offer,
++            timeKnown: Bool = true,
++            timeZone: TimeZone? = nil,
+             answered: @escaping @MainActor @Sendable (Int?) -> Void = { _ in }
+         ) {
+             self.game = game
+             self.offer = offer
++            self.timeKnown = timeKnown
++            self.timeZone = timeZone
+             self.answered = answered
+         }
+     }
+-- 
+2.43.0
+

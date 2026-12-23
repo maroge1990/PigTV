@@ -1,0 +1,217 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:28:11 +0000
+Subject: [PATCH] refactor: the shared sizes and motion only the removed pages
+ used go (shared)
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ PigKit/Sources/PigBase/PadLayout.swift        | 83 -------------------
+ PigKit/Sources/PigBase/PigBrandRoles.swift    |  2 -
+ PigKit/Sources/PigBase/PigMotion.swift        |  5 --
+ PigKit/Sources/PigBase/PigRecordingMark.swift |  4 -
+ .../PigBase/RecordingsView+PigBase.swift      | 18 ----
+ 5 files changed, 112 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/PadLayout.swift b/PigKit/Sources/PigBase/PadLayout.swift
+index 6f0064a..def30b5 100644
+--- a/PigKit/Sources/PigBase/PadLayout.swift
++++ b/PigKit/Sources/PigBase/PadLayout.swift
+@@ -53,8 +53,6 @@ nonisolated package struct PadMetrics: Equatable, Sendable {
+     /// A6: above and below a section label.
+     package static let labelAbove: Double = 16
+     package static let labelBelow: Double = 8
+-    /// A6: the smallest type, and the smallest touch target (a visible pill may be 36).
+-    package static let minType: Double = 12
+     package static let minTarget: Double = 44
+     package static let pill: Double = 36
+ 
+@@ -90,87 +88,6 @@ nonisolated package struct PadMetrics: Equatable, Sendable {
+     package static let linkSize: Double = 14
+ }
+ 
+-/// B (SPEC-1.8.0; IP7 landscape, IP9 portrait, IP8 a quiet day): the iPad Sport home, one screen in both orientations.
+-/// From the top: the banner (y 80, its height never changes), 12 below it the live count label, 8 below that the game
+-/// grid (4 across in landscape, 3 in portrait), "All N games ›" when some games do not fit, and the sport buttons at the
+-/// foot (48 high, top at H - 68). A1: spare height goes first to more games (rows at the tile's hug height), then the
+-/// tiles grow to their cap (108), then the rest stays empty.
+-nonisolated package struct SportPadHomeLayout: Equatable, Sendable {
+-    package static let bannerTop: Double = PadMetrics.contentTop
+-    package static let labelGap: Double = 12
+-    package static let labelHeight: Double = 16
+-    package static let tileCap: Double = 108
+-    package static let buttonHeight: Double = 48
+-    /// The sport buttons' top is this far above the screen's foot.
+-    package static let buttonsFromFoot: Double = 68
+-    package static let linkHeight: Double = 20
+-    package static let buttonsAcross = 6
+-
+-    package let metrics: PadMetrics
+-    package let bannerHeight: Double
+-    package let columns: Int
+-    package let labelTop: Double
+-    package let gridTop: Double
+-    /// Rows drawn, and the games in them (never more than there are).
+-    package let rows: Int
+-    package let shown: Int
+-    package let tileHeight: Double
+-    package let tileWidth: Double
+-    /// B4: "All N games ›" shows only when some games do not fit.
+-    package let showsLink: Bool
+-    package let buttonsTop: Double
+-    package let buttonWidth: Double
+-
+-    /// The banner's height in both orientations (B5: it never slims). 1.11.1 (R2.1): 264 on the 13-inch, 240 on the
+-    /// 11-inch (were 220 and 196), for the Apple TV bar scaled (88).
+-    package static func bannerHeight(_ size: PadMetrics.Size) -> Double { size == .large ? 264 : 240 }
+-    /// A tile's hug height. 1.11.1 (R2.7): the venue and channel line has gone (it stays on the tile's pop-up): 72 on the
+-    /// 13-inch, 76 on the 11-inch (were 90 and 95): two team lines (18 + 1 + 18), 1 pt, the time line (22), and
+-    /// `tilePadding` above and below.
+-    package static func hug(_ size: PadMetrics.Size) -> Double { size == .large ? 72 : 76 }
+-    /// R2.7: a tile's padding above and below: 6 on a tile under the 11-inch's hug (the 13-inch's 72, the time line's
+-    /// words then 4 under the second team line), else 8.
+-    package static func tilePadding(_ height: Double) -> Double { height < hug(.small) ? 6 : 8 }
+-
+-    /// How many rows of `height` fit `space` with 8 pt between them.
+-    package static func rowsFitting(_ space: Double, height: Double) -> Int {
+-        guard height > 0, space >= height else { return 0 }
+-        return Int(((space + PadMetrics.gap) / (height + PadMetrics.gap)).rounded(.down))
+-    }
+-
+-    /// `notice`: the height of a slim notice above the banner (a failed refresh), which moves everything under it down.
+-    package static func make(width: Double, height: Double, games: Int, sports: Int = buttonsAcross,
+-                     notice: Double = 0) -> SportPadHomeLayout {
+-        let metrics = PadMetrics(width: width, height: height)
+-        let banner = bannerHeight(metrics.size)
+-        let columns = metrics.landscape ? 4 : 3
+-        let labelTop = bannerTop + notice + banner + labelGap
+-        let gridTop = labelTop + labelHeight + PadMetrics.labelBelow
+-        let buttonsTop = height - buttonsFromFoot
+-        let full = max(0, buttonsTop - PadMetrics.gap - gridTop)
+-        let withLink = max(0, full - linkHeight - PadMetrics.gap)
+-        let hug = hug(metrics.size)
+-        let needed = games <= 0 ? 0 : (games + columns - 1) / columns
+-        let fitsAll = needed <= rowsFitting(full, height: hug)
+-        let space = fitsAll ? full : withLink
+-        let rows = fitsAll ? needed : rowsFitting(withLink, height: hug)
+-        let grown = rows > 0 ? (space - PadMetrics.gap * Double(rows - 1)) / Double(rows) : hug
+-        let tileHeight = min(tileCap, max(hug, grown))
+-        let tileWidth = (metrics.contentWidth - PadMetrics.gap * Double(columns - 1)) / Double(columns)
+-        let across = max(buttonsAcross, sports)
+-        let buttonWidth = (metrics.contentWidth - PadMetrics.gap * Double(across - 1)) / Double(across)
+-        return SportPadHomeLayout(metrics: metrics, bannerHeight: banner, columns: columns, labelTop: labelTop,
+-                                  gridTop: gridTop, rows: rows, shown: min(max(0, games), rows * columns),
+-                                  tileHeight: tileHeight, tileWidth: tileWidth, showsLink: !fitsAll && games > 0,
+-                                  buttonsTop: buttonsTop, buttonWidth: buttonWidth)
+-    }
+-
+-    /// The grid's foot (its last row's bottom edge).
+-    package var gridBottom: Double { gridTop + Double(rows) * tileHeight + Double(max(0, rows - 1)) * PadMetrics.gap }
+-    /// The link's line: right-aligned between the grid and the sport buttons.
+-    package var linkTop: Double { buttonsTop - PadMetrics.gap - Self.linkHeight }
+-}
+-
+ /// A2: the pop-up card widths (three; a card hugs its content and is never wider than the screen less its margins).
+ nonisolated package enum PadCardWidth: Equatable, Sendable {
+     case narrow, medium, wide
+diff --git a/PigKit/Sources/PigBase/PigBrandRoles.swift b/PigKit/Sources/PigBase/PigBrandRoles.swift
+index 53b39b2..062afd6 100644
+--- a/PigKit/Sources/PigBase/PigBrandRoles.swift
++++ b/PigKit/Sources/PigBase/PigBrandRoles.swift
+@@ -211,7 +211,5 @@ nonisolated package enum PigPadType {
+     package static let rowTitle: CGFloat = 17
+     package static let cardTitle: CGFloat = 20
+     package static let heading: CGFloat = 22
+-    /// The banner and page titles: 30 on the 13-inch (and every sport page), 26 on the 11-inch banner (B5, C1).
+-    package static let titleSmall: CGFloat = 26
+     package static let title: CGFloat = 30
+ }
+diff --git a/PigKit/Sources/PigBase/PigMotion.swift b/PigKit/Sources/PigBase/PigMotion.swift
+index f113b93..1cfbb2d 100644
+--- a/PigKit/Sources/PigBase/PigMotion.swift
++++ b/PigKit/Sources/PigBase/PigMotion.swift
+@@ -118,11 +118,6 @@ extension View {
+         modifier(PigAnimationModifier(value: value, moves: moves, momentum: momentum))
+     }
+ 
+-    /// The slow glide (`PigMotion.glide`) for a change that moves something a screen-width; none under Reduce Motion.
+-    package func pigGlide<V: Equatable>(value: V) -> some View {
+-        modifier(PigAnimationModifier(value: value, moves: true, momentum: false, glide: true))
+-    }
+-
+     /// A transition that slides in from `edge` with a fade; the fade alone under Reduce Motion.
+     package func pigSlide(from edge: Edge) -> some View { modifier(PigSlideModifier(edge: edge)) }
+ }
+diff --git a/PigKit/Sources/PigBase/PigRecordingMark.swift b/PigKit/Sources/PigBase/PigRecordingMark.swift
+index d013e05..8ce4655 100644
+--- a/PigKit/Sources/PigBase/PigRecordingMark.swift
++++ b/PigKit/Sources/PigBase/PigRecordingMark.swift
+@@ -65,10 +65,6 @@ nonisolated package enum PigRecordingMarkMetrics {
+     /// Rule 14: on a tile, a 12 pt mark on a 22 pt dark disc.
+     package static let tileMark: CGFloat = 12
+     package static let tileDisc: CGFloat = 22
+-    /// 1.11.1 (R2.4): the iPad banner's tiles (36 pt logos): a 7 pt mark on a 16 pt disc (the 22 pt disc covered its 22 pt
+-    /// logo). The Apple TV and the iPhone keep the tile pair above.
+-    package static let padBannerMark: CGFloat = 7
+-    package static let padBannerDisc: CGFloat = 16
+ }
+ 
+ /// The rose recording mark. `disc: true` puts it on the 22 pt dark disc for a tile's corner (rule 41); `discSize` and
+diff --git a/PigKit/Sources/PigBase/RecordingsView+PigBase.swift b/PigKit/Sources/PigBase/RecordingsView+PigBase.swift
+index ce85166..b65e5e6 100644
+--- a/PigKit/Sources/PigBase/RecordingsView+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordingsView+PigBase.swift
+@@ -8,8 +8,6 @@ import SwiftUI
+ 
+ /// Sizes for the Recordings tab.
+ package enum RecordingsMetrics {
+-    /// S2 (D-85): the strength of the card the rail end cuts (RailHint).
+-    nonisolated package static let hintOpacity: Double = 0.45
+     /// S7 (D-85): a clash's warning tint.
+     nonisolated package static let clashTint: Double = 0.14
+     #if os(tvOS)
+@@ -17,38 +15,22 @@ package enum RecordingsMetrics {
+     package static let gap: CGFloat = 28
+     package static let featuredArtWidth: CGFloat = 760
+     package static let featuredArtHeight: CGFloat = 428
+-    package static let featuredBadge: CGFloat = 170
+     package static let cardWidth: CGFloat = 330
+     package static let cardBadge: CGFloat = 70
+     package static let spacing: CGFloat = PigSpacing.l
+-    package static let kicker: Font = .system(size: PigType.secondary, weight: .bold)
+-    package static let featuredTitle: Font = .system(size: PigType.hero, weight: .heavy)
+-    package static let featuredMeta: Font = .system(size: PigType.body)
+     package static let title: Font = .system(size: PigType.body, weight: .semibold)
+     package static let detail: Font = .system(size: PigType.caption)
+-    package static let strip: Font = .system(size: PigType.caption)
+-    package static let stripLabel: Font = .system(size: PigType.caption, weight: .heavy)
+     #else
+     package static let pagePadding: CGFloat = 20
+-    /// Codex review of 478 (finding G): the Ready to watch rail's clip reaches this far above and below the rail, so a
+-    /// lifted (pointer-hovered or pressed) card is never cut at its top or bottom; it is cut at the rail's ends.
+-    package static let railLiftRoom: CGFloat = 40
+     package static let gap: CGFloat = 18
+     package static let featuredArtWidth: CGFloat = 500
+     package static let featuredArtHeight: CGFloat = 282
+-    package static let featuredBadge: CGFloat = 120
+     package static let cardWidth: CGFloat = 250
+     package static let cardBadge: CGFloat = 46
+     package static let spacing: CGFloat = PigSpacing.l
+-    package static let kicker: Font = .caption.weight(.bold)
+-    package static let featuredTitle: Font = .largeTitle.weight(.heavy)
+-    package static let featuredMeta: Font = .callout
+     package static let title: Font = .subheadline.weight(.semibold)
+     package static let detail: Font = .caption
+-    package static let strip: Font = .subheadline
+-    package static let stripLabel: Font = .caption.weight(.bold)
+     #endif
+-    package static let radius = PigRadius.card
+     package static let artRatio: CGFloat = 16 / 9
+     /// #229 (Mark, 4 Nov 2026): the iPhone's recording card, empty card and Coming up card share one edge, the page
+     /// header's (PigPageHeaderMetrics.edge). Before Apple 149 they sat 28, 20 and 12 pt in: three widths.
+-- 
+2.43.0
+

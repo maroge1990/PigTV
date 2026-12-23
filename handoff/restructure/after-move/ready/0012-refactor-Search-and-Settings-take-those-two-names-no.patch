@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:27:57 +0000
+Subject: [PATCH] refactor: Search and Settings take those two names, not the
+ old sport pages'
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ PigKit/Sources/SearchUI/SearchTabPad.swift   | 2 +-
+ PigKit/Sources/SettingsUI/SettingsView.swift | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/SearchUI/SearchTabPad.swift b/PigKit/Sources/SearchUI/SearchTabPad.swift
+index afb1e61..e292cde 100644
+--- a/PigKit/Sources/SearchUI/SearchTabPad.swift
++++ b/PigKit/Sources/SearchUI/SearchTabPad.swift
+@@ -71,7 +71,7 @@ nonisolated struct SearchPadLayout: Equatable, Sendable {
+ 
+     var listHeight: Double { max(0, listBottom - listTop) }
+     /// Whole result rows shown above the keyboard (8 between rows).
+-    var rowsShown: Int { SportPadHomeLayout.rowsFitting(listHeight, height: Self.row) }
++    var rowsShown: Int { PadMetrics.rowsFitting(listHeight, height: Self.row) }
+ }
+ 
+ /// What a tap on a row (not its action) opens on the iPad.
+diff --git a/PigKit/Sources/SettingsUI/SettingsView.swift b/PigKit/Sources/SettingsUI/SettingsView.swift
+index 07f0dad..7044ed3 100644
+--- a/PigKit/Sources/SettingsUI/SettingsView.swift
++++ b/PigKit/Sources/SettingsUI/SettingsView.swift
+@@ -356,8 +356,8 @@ package struct LibrarySettings: View {
+                 // 1.3.1 (Mark's photo): the tab bar stays on screen while a page scrolls (Settings › Sport with many sports),
+                 // so both columns end just under it, as the Sport page's content does (#263), instead of showing through.
+                 .mask(alignment: .top) {
+-                    SportPageTopMask(overdraw: SportFrontTVPage.overdraw)
+-                        .padding(.top, isTab ? -SettingsMetrics.barClearance : -SportFrontTVPage.overdraw)
++                    SportPageTopMask(overdraw: SportPageTopMask.tvOverdraw)
++                        .padding(.top, isTab ? -SettingsMetrics.barClearance : -SportPageTopMask.tvOverdraw)
+                 }
+                 #endif
+             }
+-- 
+2.43.0
+

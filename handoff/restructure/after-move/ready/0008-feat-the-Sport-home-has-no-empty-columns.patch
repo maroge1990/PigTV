@@ -1,0 +1,1475 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:17:28 +0000
+Subject: [PATCH] feat: the Sport home has no empty columns
+
+A column with nothing in it is no longer drawn, whatever the others hold; before, any recording at all kept all three,
+so nothing live was an empty column. The spare width goes to Live now when more is live than one column holds, else to
+Coming up, Catch up or Live now, whichever has a second card. A short Coming up is filled with the followed teams' next
+games of the season (C-AC). The columns hold still while the page is in use, and focus stays on its card.
+
+Refs maroge1990/PigTV#489
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnRpS9Mr1Y9swrt3DHU
+---
+ .../Sources/SportCore/SportHomeColumns.swift  | 191 ++++++++++++++
+ PigKit/Sources/SportCore/SportHomeRules.swift |  81 +++---
+ .../SportCore/SportUpcomingPaging.swift       |  46 +---
+ PigKit/Sources/SportUI/SportHomeCards.swift   |   6 +-
+ PigKit/Sources/SportUI/SportHomePage.swift    | 237 +++++++++++++----
+ PigTVTests/SportHomeColumnsTests.swift        | 248 ++++++++++++++++++
+ PigTVTests/SportHomeRulesTests.swift          |  35 +--
+ PigTVTests/SportUpcomingPagingTests.swift     |  88 +------
+ PigTVUITests/SportHomeUITests.swift           | 109 +++++++-
+ docs/ARCHITECTURE.md                          |  11 +-
+ docs/areas/sport.md                           |   8 +-
+ 11 files changed, 809 insertions(+), 251 deletions(-)
+ create mode 100644 PigKit/Sources/SportCore/SportHomeColumns.swift
+ create mode 100644 PigTVTests/SportHomeColumnsTests.swift
+
+diff --git a/PigKit/Sources/SportCore/SportHomeColumns.swift b/PigKit/Sources/SportCore/SportHomeColumns.swift
+new file mode 100644
+index 0000000..81ce935
+--- /dev/null
++++ b/PigKit/Sources/SportCore/SportHomeColumns.swift
+@@ -0,0 +1,191 @@
++import Foundation
++import PigBase
++
++// #489 (Mark, 22 Dec 2026: "there should be no empty columns"): what keeps the Sport home's columns full and still.
++// `SportHomeRules.lanes` shares the page out; here, Coming up's top-up from the season's later games, the pause before
++// the columns move under someone using the page, and where focus goes when its card has gone. Pure (SportHomeColumnsTests).
++
++/// Coming up past the near window: `/front` holds the next 72 hours; when that leaves slots free, the followed teams'
++/// next games from Upcoming (C-AC) fill them.
++nonisolated package struct SportHomeTopUp: Equatable, Sendable {
++    /// Upcoming is asked while the near window holds fewer cards than the fullest page shows (12, on a four-row iPad).
++    package static let slots = 3 * 4
++    /// The near window's own followed cards come first in Upcoming's answer (at most `slots`), so ask for them too.
++    package static let query = SportUpcomingQuery(scope: .following, limit: 2 * slots)
++    /// A good answer is used this long (the seasons are read once a day); a failed ask is repeated with each `/front`.
++    package static let maxAge: TimeInterval = 15 * 60
++
++    /// The season's planned cards (no listing yet), soonest first: the last good answer's.
++    package private(set) var items: [SportUpcomingItem] = []
++    /// Upcoming has answered or failed at least once (or is not there to ask).
++    package private(set) var heard = false
++    /// The last answer leaves open whether there are more games later (the ask failed, or a season could not be read).
++    package private(set) var unsure = false
++    /// The follows the answer was for ("NFL|Packers"), and when a complete one came.
++    private var follows: Set<String> = []
++    private var at: Date?
++
++    package init() {}
++
++    /// Whether to ask now: slots free, and no good answer for these follows younger than `maxAge`.
++    package func due(near: Int, follows: [SportFront.Follow], now: Date) -> Bool {
++        guard near < Self.slots else { return false }
++        guard let at, self.follows == Self.keys(follows) else { return true }
++        return now.timeIntervalSince(at) >= Self.maxAge
++    }
++
++    /// Upcoming's answer. A failure keeps the last good answer for the same follows (never an unfollowed team's games).
++    package mutating func hear(_ answer: SportUpcomingPaging.ProbeAnswer, follows: [SportFront.Follow], now: Date) {
++        heard = true
++        let keys = Self.keys(follows)
++        if self.follows != keys { items = [] }
++        self.follows = keys
++        switch answer {
++        case .page(let page):
++            let planned = page.items.filter(\.planned)
++            // Nothing read and not complete says nothing about later games: what was held stays.
++            if page.complete || !planned.isEmpty { items = planned }
++            at = page.complete ? now : nil
++            unsure = !page.complete
++        case .missing:
++            items = []
++            at = now
++            unsure = false
++        case .failed:
++            at = nil
++            unsure = true
++        }
++    }
++
++    private static func keys(_ follows: [SportFront.Follow]) -> Set<String> {
++        Set(follows.map { "\($0.league)|\($0.name)" })
++    }
++
++    /// A server with no Upcoming (`sportUpcoming` off): the near window is all there is.
++    package mutating func unavailable() {
++        self = SportHomeTopUp()
++        heard = true
++    }
++
++    /// The later games that go after the near window's cards. Left out: one that has started, and one the front page
++    /// already has (its own card always wins: by id, else the same league, start and a shared side).
++    package func later(in front: SportFront) -> [SportUpcomingItem] {
++        items.filter { item in
++            guard item.game.start >= front.now else { return false }
++            return !front.games.contains { game in
++                // A quiet league's next round is not one of Coming up's cards, so it does not hide the later one.
++                guard game.nextRound != true else { return false }
++                if game.id == item.game.id { return true }
++                guard game.league == item.game.league, game.start == item.game.start else { return false }
++                let names = Set(game.competitors.map(\.name))
++                return names.isEmpty ? game.title == item.game.title
++                    : item.game.competitors.contains { names.contains($0.name) }
++            }
++        }
++        .sorted { ($0.game.start, $0.id) < ($1.game.start, $1.id) }
++    }
++
++    /// Coming up's cards: the near window's, then the later games. A near window that fills the page takes none.
++    package func comingUp(near: [SportsGame], front: SportFront) -> [SportsGame] {
++        guard near.count < Self.slots else { return near }
++        return near + later(in: front).prefix(Self.slots - near.count).map(\.game)
++    }
++
++    /// The planned card with this id: a press opens All coming up at it (there is nothing to record or watch yet).
++    package func planned(_ id: String) -> SportUpcomingItem? { items.first { $0.id == id } }
++
++    /// Coming up's count: the near window's games, or the cards shown when later games filled it up.
++    package static func count(near: Int, total: Int, limit: Int) -> Int { max(near, min(total, limit)) }
++}
++
++/// The columns on screen stay put while the page is in use: a new share-out waits until nothing has been pressed or
++/// moved for `quiet`. Opening the page, turning the iPad, and a page with nothing left at all are taken at once.
++nonisolated package struct SportHomeSteady: Equatable, Sendable {
++    /// Seconds without a focus move (Apple TV) or a touch (iPad) before the columns move.
++    package static let quiet: TimeInterval = 10
++
++    /// What the share-out was made for: another shape (the iPad turned, a resized window) is never held.
++    package struct Shape: Hashable, Sendable {
++        package let rows: Int
++        package let stacked: Bool
++        package init(rows: Int, stacked: Bool) {
++            self.rows = rows
++            self.stacked = stacked
++        }
++    }
++
++    private var held: [SportHomeRules.Lane] = []
++    private var shape: Shape?
++
++    package init() {}
++
++    /// The columns to draw for the ones `wanted` now.
++    package func lanes(_ wanted: [SportHomeRules.Lane], shape: Shape) -> [SportHomeRules.Lane] {
++        waits(wanted, shape: shape) ? held : wanted
++    }
++
++    /// Whether the columns on screen differ from the ones wanted, and hold until the page is quiet.
++    package func waits(_ wanted: [SportHomeRules.Lane], shape: Shape) -> Bool {
++        !held.isEmpty && !wanted.isEmpty && self.shape == shape && held != wanted
++    }
++
++    package mutating func take(_ wanted: [SportHomeRules.Lane], shape: Shape) {
++        held = wanted
++        self.shape = shape
++    }
++
++    /// The page has gone: the next opening takes what is wanted then.
++    package mutating func release() { self = SportHomeSteady() }
++
++    /// How long the columns still hold: since the last move or touch, and never less than zero.
++    package static func wait(since last: Date?, now: Date) -> TimeInterval {
++        guard let last else { return 0 }
++        return min(quiet, max(0, quiet - now.timeIntervalSince(last)))
++    }
++}
++
++extension SportHomeRules {
++    /// A column as drawn: its cards' ids in order, and whether it has its button.
++    nonisolated package struct Drawn: Equatable, Sendable {
++        package let column: Column
++        package let ids: [String]
++        package let button: Bool
++        package init(column: Column, ids: [String], button: Bool = true) {
++            self.column = column
++            self.ids = ids
++            self.button = button
++        }
++    }
++
++    /// Where focus goes when the focused card or column button (`focus`) is no longer drawn; nil to leave it (still
++    /// drawn, or neither). A card: the same game in another column (it went live), else the nearest card in the same
++    /// column. Then, as for a button: the first card of the next column (or the one before), never the tab bar while a
++    /// card is left.
++    package static func focusAfter(_ focus: String?, before: [Drawn], after: [Drawn]) -> String? {
++        guard let focus else { return nil }
++        func has(_ drawn: Drawn) -> Bool { drawn.ids.contains { cardID(drawn.column, $0) == focus } }
++        func firstCard(near column: Column) -> String? {
++            let order = Column.allCases
++            let from = order.firstIndex(of: column) ?? 0
++            let nearest = Array(order[from...]) + order[..<from].reversed()
++            for column in nearest {
++                if let first = after.first(where: { $0.column == column })?.ids.first { return cardID(column, first) }
++            }
++            return nil
++        }
++        if let was = before.first(where: { $0.button && buttonID($0.column) == focus }) {
++            return after.contains { $0.column == was.column && $0.button } ? nil : firstCard(near: was.column)
++        }
++        guard !after.contains(where: has), let was = before.first(where: has),
++              let index = was.ids.firstIndex(where: { cardID(was.column, $0) == focus }) else { return nil }
++        let id = was.ids[index]
++        // A game's column changes only between Live now and Coming up (a recording's id is never a game's).
++        if was.column != .catchUp, let moved = after.first(where: { $0.column != .catchUp && $0.ids.contains(id) }) {
++            return cardID(moved.column, id)
++        }
++        if let same = after.first(where: { $0.column == was.column }), !same.ids.isEmpty {
++            return cardID(same.column, same.ids[min(index, same.ids.count - 1)])
++        }
++        return firstCard(near: was.column)
++    }
++}
+diff --git a/PigKit/Sources/SportCore/SportHomeRules.swift b/PigKit/Sources/SportCore/SportHomeRules.swift
+index 70728af..2c5dc50 100644
+--- a/PigKit/Sources/SportCore/SportHomeRules.swift
++++ b/PigKit/Sources/SportCore/SportHomeRules.swift
+@@ -43,7 +43,7 @@ nonisolated package enum SportHomeRules {
+             }
+         }
+ 
+-        /// What an empty column says (words only, no hint, no button).
++        /// What an empty list says (words only); on the home only while a column that has just emptied still holds (#489).
+         package var emptyWords: String {
+             switch self {
+             case .catchUp: "Nothing to catch up on"
+@@ -87,57 +87,52 @@ nonisolated package enum SportHomeRules {
+     /// The home's cut: the first three (or the lane's `limit`).
+     package static func shown<Item>(_ items: [Item], limit: Int = perColumn) -> [Item] { Array(items.prefix(limit)) }
+ 
+-    // MARK: Lanes (#426 item 7, the sparse home)
++    // MARK: Lanes (#426 item 7, #489: no empty columns)
+ 
+-    /// One lane of the home: its column, how many card widths it takes (1 or 2) and how many cards it shows.
+-    package struct Lane: Equatable, Sendable {
++    /// One lane of the home: its column, how many card widths it takes (1 to 3) and how many cards it shows.
++    package struct Lane: Equatable, Hashable, Sendable {
+         package let column: Column
+         package let span: Int
+         package let limit: Int
+     }
+ 
+-    /// #426 item 7 (Mark 19 Dec 2026; pack §4): the home's lanes, three card widths in all. With nothing to catch up on,
+-    /// the Catch up lane goes: Live now takes two lanes (up to two lanes' worth of cards, 6 on three rows) when it has
+-    /// more than one lane holds; else Live now stays one lane (its words when nothing is live) and Coming up takes two
+-    /// (up to 6). Only one lane with anything in it (Mark, 19 Dec 2026: "it should fill the entire page"): that lane takes
+-    /// all three widths and every slot, 3 x `rows` (9, or 12 on a four-row iPad), its button full width under it, so
+-    /// "only games to come" is the whole page of Coming up (and only live games the whole page of Live now). With anything to catch up on, or nothing at all
+-    /// (the page's empty state, or each lane's words), the three lanes of one width each. `rows`: cards in one lane.
+-    /// #437 (1.20.0 Codex R1, high): `later`, Upcoming (C-AC) holds games past the near window: an empty Coming up is
+-    /// never left out (Live now takes two lanes, Coming up keeps one: its words and its button into Upcoming).
+-    package static func lanes(catchUp: Int, live: Int, comingUp: Int, rows: Int, later: Bool = false) -> [Lane] {
+-        func one(_ column: Column) -> Lane { Lane(column: column, span: 1, limit: rows) }
+-        func two(_ column: Column) -> Lane { Lane(column: column, span: 2, limit: 2 * rows) }
+-        func three(_ column: Column) -> Lane { Lane(column: column, span: 3, limit: 3 * rows) }
+-        guard catchUp == 0, live + comingUp > 0 else { return [one(.catchUp), one(.liveNow), one(.comingUp)] }
+-        // Mark, 19 Dec 2026: with only one lane left it fills the page, every slot (9, or 12 on a four-row iPad)
+-        if live == 0 { return [three(.comingUp)] }
+-        if comingUp == 0 { return later ? [two(.liveNow), one(.comingUp)] : [three(.liveNow)] }
+-        if live > rows { return [two(.liveNow), one(.comingUp)] }
+-        return [one(.liveNow), two(.comingUp)]
+-    }
+-
+-    /// A lane's cards in rows of `across` (a two-lane column fills left to right, then down; an iPad in portrait three
+-    /// across), the lane's cut first.
+-    package static func grid<Item>(_ items: [Item], limit: Int, across: Int) -> [[Item]] {
+-        let cut = Self.shown(items, limit: limit)
+-        let step = max(1, across)
+-        return stride(from: 0, to: cut.count, by: step).map { Array(cut[$0..<min($0 + step, cut.count)]) }
++    /// #489 (Mark, 22 Dec 2026: "there should be no empty columns"): the home's lanes, three card widths in all, always
++    /// in the order Catch up, Live now, Coming up. A lane with nothing in it is not drawn. All three: one width each.
++    /// One: the whole page, every slot (Mark, 19 Dec 2026). Two: one width each and the spare one to the first of these
++    /// with cards for it: Live now when more games are live than one lane holds (`rows`), Coming up, Catch up, Live now.
++    /// Nothing at all: no lanes (the page's one message). Before, any recording at all kept all three lanes, so "nothing
++    /// live" was an empty column.
++    ///
++    /// `stacked` (an iPad upright): the shares are rows of three cards, so a second share needs a fourth card; side by
++    /// side it needs a second. `unknown`: Coming up is empty but whether later games exist could not be read: its lane
++    /// stays, one width, with its words and its button into Upcoming (#437 Codex R1/R2).
++    package static func lanes(catchUp: Int, live: Int, comingUp: Int, rows: Int, stacked: Bool = false,
++                              unknown: Bool = false) -> [Lane] {
++        let counts: [Column: Int] = [.catchUp: catchUp, .liveNow: live, .comingUp: comingUp]
++        let drawn = Column.allCases.filter { counts[$0, default: 0] > 0 || ($0 == .comingUp && unknown) }
++        var spans = Dictionary(uniqueKeysWithValues: drawn.map { ($0, 1) })
++        if drawn.count == 1, let only = drawn.first { spans[only] = 3 }
++        if drawn.count == 2 {
++            let order: [Column] = (live > rows ? [.liveNow] : []) + [.comingUp, .catchUp, .liveNow]
++            let least = stacked ? perColumn + 1 : 2
++            if let wide = order.first(where: { spans[$0] != nil && counts[$0, default: 0] >= least }) { spans[wide] = 2 }
++        }
++        return drawn.map { Lane(column: $0, span: spans[$0] ?? 1, limit: (spans[$0] ?? 1) * rows) }
++    }
++
++    /// Where a lane's card goes: rows of `across`, left to right, then down (a two-lane column two across, an iPad in
++    /// portrait three).
++    package static func cell(_ index: Int, across: Int) -> (row: Int, column: Int) {
++        (index / max(1, across), index % max(1, across))
+     }
+ 
+     /// A lane's button (#432) opens its full list only when it has something in it.
+     package static func opens(count: Int) -> Bool { count > 0 }
+ 
+-    /// #437 (1.20.0 Codex R1, high): Coming up's button also opens Upcoming when its near window is empty but Upcoming
+-    /// (C-AC) holds games or race weekends later in the season (`later`); the lane keeps its empty words above it.
+-    package static func opens(_ column: Column, count: Int, later: Bool) -> Bool {
+-        opens(count: count) || (column == .comingUp && later)
+-    }
+-
+-    /// The page's own empty state (`SportFollowEmpty`) in place of the lanes: nothing in the answer or in any lane, and
+-    /// (#437 Codex R1) nothing later in Upcoming either.
+-    package static func pageEmpty(frontEmpty: Bool, catchUp: Int, live: Int, comingUp: Int, later: Bool) -> Bool {
+-        frontEmpty && catchUp == 0 && live == 0 && comingUp == 0 && !later
++    /// Coming up's button also opens Upcoming when whether later games exist could not be read (`unknown`): the way in
++    /// is never lost to a failed ask (#437 Codex R2).
++    package static func opens(_ column: Column, count: Int, unknown: Bool) -> Bool {
++        opens(count: count) || (column == .comingUp && unknown)
+     }
+ 
+     /// A lane button's focus and accessibility key (#432).
+@@ -265,7 +260,8 @@ nonisolated package enum SportHomeRules {
+     }
+ 
+     /// Coming up's bottom line: the day ("Fri 5 Mar") and, bold beside it, the time ("12:30 pm").
+-    package static func when(_ start: Double, calendar: Calendar = .current) -> (day: String, time: String) {
++    /// `timed` false (ESPN gives only the day): no time.
++    package static func when(_ start: Double, timed: Bool = true, calendar: Calendar = .current) -> (day: String, time: String) {
+         let date = SportFrontText.date(start)
+         // Mock 4: "Fri 5 Mar" whatever the region's order or punctuation (en_US would give "Fri, Mar 5").
+         let formatter = DateFormatter()
+@@ -273,6 +269,7 @@ nonisolated package enum SportHomeRules {
+         formatter.timeZone = calendar.timeZone
+         formatter.dateFormat = "EEE d MMM"
+         let day = formatter.string(from: date).replacingOccurrences(of: ".", with: "")
++        guard timed else { return (day, "") }
+         let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: calendar.timeZone))
+         return (day, time.lowercased())
+     }
+diff --git a/PigKit/Sources/SportCore/SportUpcomingPaging.swift b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+index 2495888..dc871da 100644
+--- a/PigKit/Sources/SportCore/SportUpcomingPaging.swift
++++ b/PigKit/Sources/SportCore/SportUpcomingPaging.swift
+@@ -8,7 +8,7 @@ import PigBase
+ // driver's or player's series or tour calendar (`calendar` cards: the event's name and dates). The pop-up loads the next
+ // page (`nextCursor`) as the list's end comes near and stops at null; the team filter asks the server (`team=`) for every
+ // remaining game of a followed team. A server without the flag, or one that answers 404, keeps today's Upcoming built
+-// from `/front`. The Sport home's Coming up lane is unchanged (its near window from `/front`).
++// from `/front`. The Sport home's Coming up takes its near window from `/front`, then the next later games (#489, `SportHomeTopUp`).
+ 
+ /// One item of `GET sports/upcoming`: a C-O card and what C-AC adds (`source`, `listed`, `timeValid`).
+ nonisolated package struct SportUpcomingItem: Decodable, Equatable, Identifiable, Sendable {
+@@ -141,7 +141,7 @@ nonisolated package struct SportUpcomingPage: Decodable, Equatable, Sendable {
+ nonisolated package struct SportUpcomingQuery: Equatable, Hashable, Sendable {
+     package var scope: SportScheduleRules.Scope
+     package var team: String? = nil
+-    /// #437 (Codex R1, high): `limit=` (1–100); nil asks for the server's default (40). The Sport home's probe asks for 1.
++    /// #437 (Codex R1, high): `limit=` (1–100); nil asks for the server's default (40). The Sport home asks for `SportHomeTopUp.query`.
+     package var limit: Int? = nil
+     /// #437 (Codex R1, medium): `league=`, the canonical league (C-U) of the team's follow, when the league filter names
+     /// one (`SportUpcomingPaging.teamQuery`).
+@@ -173,25 +173,7 @@ nonisolated package enum SportUpcomingPaging {
+     /// The quiet line under the list when `complete` is false.
+     package static let incompleteWords = "Some games could not be loaded"
+ 
+-    /// #437 (Codex R1, high): the Sport home's question when its near window has nothing coming up (`comingUp`, the
+-    /// Coming up lane's count from `/front`): Following's first page, one item, so an account with nothing in the next
+-    /// 72 hours but games or race weekends later in the season (F1 between race weekends) keeps the Coming up lane and
+-    /// its button into Upcoming. Nil when the lane has cards (its button is there already).
+-    package static func probe(comingUp: Int) -> SportUpcomingQuery? {
+-        comingUp == 0 ? SportUpcomingQuery(scope: .following, limit: 1) : nil
+-    }
+-
+-    /// The probe's answer: Upcoming holds something later in the season.
+-    package static func holdsLater(_ page: SportUpcomingPage) -> Bool { !page.items.isEmpty }
+-
+-    /// #437 (Codex R2, high): the probe's identity: its query and the `/front` answer it was asked for (`updatedAt`, set
+-    /// by each successful refresh), so every refresh while the near window stays empty asks again (a probe that failed
+-    /// is never the last word). Nil when the lane has cards.
+-    package static func probe(comingUp: Int, refreshedAt: Date?) -> SportUpcomingProbe? {
+-        probe(comingUp: comingUp).map { SportUpcomingProbe(query: $0, refreshedAt: refreshedAt) }
+-    }
+-
+-    /// #437 (Codex R2, high): what the Sport home's probe heard.
++    /// #437 (Codex R2, high): what the Sport home heard when it asked for later games (`SportHomeTopUp`).
+     package enum ProbeAnswer: Equatable, Sendable {
+         /// A page came (its items and `complete` decide).
+         case page(SportUpcomingPage)
+@@ -201,17 +183,6 @@ nonisolated package enum SportUpcomingPaging {
+         case failed
+     }
+ 
+-    /// #437 (Codex R2, high): on a server with `sportUpcoming`, Upcoming's entry (Coming up and its "All coming up"
+-    /// button) stays unless the server said for certain there is nothing: a page with no items that is complete, or a
+-    /// 404. A failure, or an empty page with `complete: false` (a season could not be read), keeps it.
+-    package static func keepsEntry(_ answer: ProbeAnswer) -> Bool {
+-        switch answer {
+-        case .page(let page): return holdsLater(page) || !page.complete
+-        case .missing: return false
+-        case .failed: return true
+-        }
+-    }
+-
+     /// A later page's items after the earlier ones, each id once (the first seen stays: a card that moved between pages
+     /// is never listed twice).
+     package static func merged(_ earlier: [SportUpcomingItem], _ page: [SportUpcomingItem]) -> [SportUpcomingItem] {
+@@ -272,8 +243,8 @@ extension SportUpcomingPaging {
+         return false
+     }
+ 
+-    /// #437 (Codex R2, high): asks the probe's page and says what was heard; nil when the ask was cancelled (a newer
+-    /// probe has the answer).
++    /// #437 (Codex R2, high): asks one page and says what was heard; nil when the ask was cancelled (a newer one has
++    /// the answer).
+     @MainActor package static func probeAnswer(_ query: SportUpcomingQuery, fetch: SportUpcomingLoader.Fetch) async -> ProbeAnswer? {
+         do {
+             return .page(try await fetch(query, nil))
+@@ -284,13 +255,6 @@ extension SportUpcomingPaging {
+     }
+ }
+ 
+-/// #437 (Codex R2, high): the Sport home's probe task identity (`SportUpcomingPaging.probe(comingUp:refreshedAt:)`).
+-nonisolated package struct SportUpcomingProbe: Hashable, Sendable {
+-    package let query: SportUpcomingQuery
+-    /// When the `/front` answer on screen arrived (`SportFrontModel.updatedAt`).
+-    package let refreshedAt: Date?
+-}
+-
+ /// #437 (Codex R1, medium): what the list's load-more trigger is keyed by: the query and the cursor it asks for next, so
+ /// a page that adds nothing new (only cards already listed) but moves the cursor on still asks for the next one.
+ nonisolated package struct SportUpcomingMoreKey: Hashable, Sendable {
+diff --git a/PigKit/Sources/SportUI/SportHomeCards.swift b/PigKit/Sources/SportUI/SportHomeCards.swift
+index 6e2020e..f1a1533 100644
+--- a/PigKit/Sources/SportUI/SportHomeCards.swift
++++ b/PigKit/Sources/SportUI/SportHomeCards.swift
+@@ -372,7 +372,7 @@ struct SportHomeCornerLine: View {
+             HStack(spacing: PigSpacing.xs) {
+                 if let mark { PigRecordingMark(state: mark, size: metrics.mark) }
+                 Text(day).foregroundStyle(Color.pigSecondary)
+-                Text(time).foregroundStyle(Color.pigText).fontWeight(.bold).pigFigures()
++                if !time.isEmpty { Text(time).foregroundStyle(Color.pigText).fontWeight(.bold).pigFigures() }
+             }
+         case .length(let length):
+             if let length { Text(length).foregroundStyle(Color.pigText).fontWeight(.semibold).pigFigures() }
+@@ -543,6 +543,8 @@ struct SportHomeGameCard: View {
+     let client: APIClient?
+     let metrics: SportHomeCardMetrics
+     let mark: PigRecordingState?
++    /// #489: false for a later game whose time is not set yet: the day alone.
++    var timed = true
+     /// 1.20.0 (L2b, UI tests only): the side rows' probe prefix.
+     var probe: String? = nil
+ 
+@@ -551,7 +553,7 @@ struct SportHomeGameCard: View {
+         let stars = SportFrontLayout.cardStars(game, names: front.follows.map(\.name), firstWhenUnknown: true).sides
+         let scores = kind == .live ? SportHomeRules.scores(game, in: front, hidden: hidden) : nil
+         let look = SportCardTint.look(game, followedSides: stars)
+-        let when = SportHomeRules.when(game.start)
++        let when = SportHomeRules.when(game.start, timed: timed)
+         let corner: SportHomeCorner = kind == .live
+             ? .live(status: SportHomeRules.liveStatus(game, in: front, hidden: hidden, now: now), mark: mark)
+             : .upcoming(day: when.day, time: when.time, mark: mark)
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index 83a26f7..34629d4 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -217,6 +217,44 @@ nonisolated struct SportListAutoClose: Equatable, Sendable {
+     mutating func reset() { waiting = false }
+ }
+ 
++/// #489: the later games are asked for after each `/front` answer.
++private struct SportHomeLaterAsk: Hashable {
++    let answered: Bool
++    let at: Date?
++}
++
++/// #489: what the columns' pause is timed for: a new share-out, another shape or a new move starts it again.
++private struct SportHomeHold: Hashable {
++    let wanted: [SportHomeRules.Lane]
++    let shape: SportHomeSteady.Shape
++    let moved: Date?
++}
++
++/// #489: a lane's cards, all one size, in rows of `across` (`SportHomeRules.cell`). A layout, not nested stacks: a card
++/// stays the same view when its lane goes from one across to two, so it keeps focus and slides to its new place.
++struct SportLaneCards: Layout {
++    let across: Int
++    let gap: CGFloat
++    let rowGap: CGFloat
++
++    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
++        guard let card = subviews.first?.sizeThatFits(.unspecified) else { return .zero }
++        let columns = CGFloat(min(max(1, across), subviews.count))
++        let rows = CGFloat(SportHomeRules.cell(subviews.count - 1, across: across).row + 1)
++        return CGSize(width: columns * card.width + (columns - 1) * gap, height: rows * card.height + (rows - 1) * rowGap)
++    }
++
++    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
++        guard let card = subviews.first?.sizeThatFits(.unspecified) else { return }
++        for index in subviews.indices {
++            let cell = SportHomeRules.cell(index, across: across)
++            subviews[index].place(at: CGPoint(x: bounds.minX + CGFloat(cell.column) * (card.width + gap),
++                                              y: bounds.minY + CGFloat(cell.row) * (card.height + rowGap)),
++                                  proposal: ProposedViewSize(card))
++        }
++    }
++}
++
+ struct SportHomePage: View {
+     let app: AppModel
+     let browse: BrowseModel
+@@ -239,9 +277,19 @@ struct SportHomePage: View {
+     @State private var arrival: SportsGame.ID?
+     /// Codex 1.14.0 R2 (medium): bumped by each opening, so a list already open (or closing) is a new presentation.
+     @State private var generation = 0
+-    /// #437 (1.20.0 Codex R1, high): with nothing coming up in the near window, Upcoming (C-AC) still holds games or race
+-    /// weekends later in the season: Coming up stays, with its button (`SportUpcomingPaging.probe`).
+-    @State private var laterUpcoming = false
++    /// #489: the followed teams' games past the near window (C-AC), which fill Coming up when it is short.
++    @State private var topUp = SportHomeTopUp()
++    /// #489: the columns on screen hold while the page is in use (`SportHomeSteady`).
++    @State private var steady = SportHomeSteady()
++    /// The last focus move (Apple TV); on an iPad a card's touch is `cardPress`.
++    @State private var moved: Date?
++    /// Focus this page is moving itself (the first arrival, a card that has gone): not a use of the page.
++    @State private var steered: String?
++    @State private var cardPress = SportListPress()
++    /// #489: the first columns wait until the recordings (and the later games, with none near) are known, or `settleTime`.
++    @State private var settled = false
++    private static let settleTime: Duration = .seconds(3)
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     /// #452 (Codex R2, high): All live games emptied by a refresh while a pop-up is over it closes once that has gone.
+     @State private var autoClose = SportListAutoClose()
+     @Environment(\.sportPresenter) private var presenter
+@@ -265,26 +313,25 @@ struct SportHomePage: View {
+         SportSpoilers.hidden(preference: preference, answer: front?.spoilerFree, page: false)
+     }
+ 
+-    /// #437 (1.20.0 Codex R1, high): Upcoming's one-item question while the front page's near window has nothing coming
+-    /// up; nil before the first answer or while Coming up has cards. Codex R2 (high): keyed by the `/front` answer too, so
+-    /// each successful refresh while the window stays empty asks again.
+-    private var upcomingProbe: SportUpcomingProbe? {
+-        guard let front = model.front else { return nil }
+-        return SportUpcomingPaging.probe(comingUp: SportHomeRules.comingUp(front).count, refreshedAt: model.updatedAt)
+-    }
+-
+-    /// Asks Upcoming (C-AC) for its first item. A server without `sportUpcoming` (no fetch): nothing later (the lane as
+-    /// before). Codex R2 (high): the entry goes only on a definite "nothing" (an empty complete page, or a 404); a failed
+-    /// ask or an incomplete empty page keeps it (`SportUpcomingPaging.keepsEntry`). A cancelled ask (the window changed
+-    /// again) leaves the answer to the next one; with cards in Coming up the answer is not used and is left as it was.
+-    private func probeUpcoming(_ probe: SportUpcomingProbe?) async {
++    /// Asks Upcoming (C-AC) for the later games when the near window leaves slots free (#489, `SportHomeTopUp`), after
++    /// each `/front` answer. A cancelled ask leaves the answer to the next one.
++    private func loadLater() async {
++        guard let front = model.front else { return }
+         guard let fetch = SportUpcomingLoader.fetch(for: browse.client) else {
+-            laterUpcoming = false
++            topUp.unavailable()
+             return
+         }
+-        guard let probe else { return }
+-        guard let answer = await SportUpcomingPaging.probeAnswer(probe.query, fetch: fetch) else { return }
+-        laterUpcoming = SportUpcomingPaging.keepsEntry(answer)
++        guard topUp.due(near: SportHomeRules.comingUp(front).count, follows: front.follows, now: Date()),
++              let answer = await SportUpcomingPaging.probeAnswer(SportHomeTopUp.query, fetch: fetch) else { return }
++        topUp.hear(answer, follows: front.follows, now: Date())
++    }
++
++    /// #489: every column's content is known: the recordings have come (or failed), and with nothing in the near window
++    /// so have the later games. Until then the placeholders stay, so the columns do not move a moment after they show.
++    private var known: Bool {
++        guard let front = model.front else { return false }
++        let recordings = browse.isFixture || browse.recordingStore.loaded || browse.recordingsError != nil
++        return recordings && (topUp.heard || !SportHomeRules.comingUp(front).isEmpty)
+     }
+ 
+     var body: some View {
+@@ -301,14 +348,19 @@ struct SportHomePage: View {
+         #endif
+         .whileVisible { await model.keepFresh(preferences: f1) }
+         // #342: the splash lands once the first answer (or error) is in, never on the placeholders.
+-        .splashPageReady("Sport", when: model.state != .loading)
++        .splashPageReady("Sport", when: model.state != .loading && (model.front == nil || settled || known))
+         .task { await model.loadLabels(enabled: browse.sportFollowsEnabled) }
+         // Catch up is this login's recordings: read when the page appears (the shared list, if not fresh).
+         .task { await browse.loadRecordingsIfStale(quietly: true) }
+         .onChange(of: f1.hidesSpoilers) { Task { await model.load() } }
+-        // #437 (Codex R1, high): asked again whenever the near window empties (or fills: then nothing is asked); Codex R2
+-        // (high): and on each successful /front refresh while it stays empty.
+-        .task(id: upcomingProbe) { await probeUpcoming(upcomingProbe) }
++        // #489: Coming up's later games, asked after each `/front` answer (only when due).
++        .task(id: SportHomeLaterAsk(answered: model.front != nil, at: model.updatedAt)) { await loadLater() }
++        .onChange(of: known, initial: true) { _, now in if now { settled = true } }
++        .task(id: model.front != nil) {
++            guard model.front != nil, !settled else { return }
++            try? await Task.sleep(for: Self.settleTime)
++            if !Task.isCancelled { settled = true }
++        }
+         .sportRecordFlow(flow, app: app)
+         // #452 (1.20.1): the list stays under the pop-ups opened from it (Record, Choose quality): one level over it.
+         .pigPopUp(item: $list, afterClose: afterListClosed, staysUnder: true) { shown in
+@@ -411,7 +463,9 @@ struct SportHomePage: View {
+                     PigStaleNotice(since: model.state.staleSince, retry: { await model.load() }, identifier: "sport.front.stale")
+                         .frame(height: SportHomeLayout.notice, alignment: .center)
+                 }
+-                if let front = model.front {
++                if model.front != nil, !settled, !known {
++                    SportHomePlaceholder(layout: layout)
++                } else if let front = model.front {
+                     // #448 (Codex R1, medium): cards at their least height in a short window: the page scrolls.
+                     if layout.scrolls {
+                         ScrollView(.vertical) { columns(front, layout: layout, now: now) }
+@@ -431,17 +485,22 @@ struct SportHomePage: View {
+     private func columns(_ front: SportFront, layout: SportHomeLayout, now: Date) -> some View {
+         let catchUp = SportHomeRules.catchUp(browse.recordings) { browse.isBeingRemoved($0) }
+         let live = SportHomeRules.live(front)
+-        let comingUp = SportHomeRules.comingUp(front)
+-        // #437 (Codex R1, high): Upcoming's later games keep the lanes (Coming up's button into Upcoming).
+-        let later = comingUp.isEmpty && laterUpcoming
+-        if SportHomeRules.pageEmpty(frontEmpty: front.isEmpty, catchUp: catchUp.count, live: live.count,
+-                                    comingUp: comingUp.count, later: later) {
+-            SportFollowEmpty(app: app, settings: browse.sportFollowsEnabled)
++        let near = SportHomeRules.comingUp(front)
++        let comingUp = topUp.comingUp(near: near, front: front)
++        // #437 (Codex R2, high): a failed ask never hides the way into Upcoming.
++        let unknown = comingUp.isEmpty && topUp.unsure
++        // #489: no empty columns; the ones on screen hold while the page is in use.
++        let wanted = SportHomeRules.lanes(catchUp: catchUp.count, live: live.count, comingUp: comingUp.count,
++                                          rows: layout.rows, stacked: layout.stacked, unknown: unknown)
++        let shape = SportHomeSteady.Shape(rows: layout.rows, stacked: layout.stacked)
++        if wanted.isEmpty {
++            // Nothing in any column: one message, never three (with nothing followed, how to start).
++            SportFollowEmpty(app: app, settings: browse.sportFollowsEnabled,
++                             title: front.isEmpty ? PageWords.followTitle : PageWords.nothingOnTitle)
+                 .frame(maxWidth: .infinity, maxHeight: .infinity)
++                .onAppear { steady.release() }
+         } else {
+-            // #426 item 7: the sparse home's lanes (no Catch up: Live now or Coming up takes two).
+-            let lanes = SportHomeRules.lanes(catchUp: catchUp.count, live: live.count, comingUp: comingUp.count,
+-                                             rows: layout.rows, later: later)
++            let lanes = steady.lanes(wanted, shape: shape)
+             let limit = { (column: SportHomeRules.Column) in lanes.first { $0.column == column }?.limit ?? 0 }
+             let sections = ForEach(lanes, id: \.column) { lane in
+                 switch lane.column {
+@@ -458,7 +517,8 @@ struct SportHomePage: View {
+                         }
+                     }
+                 case .comingUp:
+-                    section(lane, count: comingUp.count, layout: layout, front: front, later: later) {
++                    section(lane, count: SportHomeTopUp.count(near: near.count, total: comingUp.count, limit: lane.limit),
++                            layout: layout, front: front, unknown: unknown) {
+                         laneCards(comingUp, lane: lane, layout: layout) { game in
+                             gameCard(game, kind: .comingUp, front: front, layout: layout, now: now)
+                         }
+@@ -472,16 +532,24 @@ struct SportHomePage: View {
+                     HStack(alignment: .top, spacing: CGFloat(layout.gap)) { sections }
+                 }
+             }
++            .task(id: SportHomeHold(wanted: wanted, shape: shape, moved: lastMove)) { await settleColumns(wanted, shape: shape) }
++            .onDisappear { steady.release() }
+             #if os(tvOS)
++            // #489: a card that has gone (its game went live, or ended) hands focus to where it went, or its neighbour.
++            .onChange(of: drawn(lanes, catchUp: catchUp, live: live, comingUp: comingUp, unknown: unknown)) { old, new in
++                if let target = SportHomeRules.focusAfter(focus, before: old, after: new) { steer(to: target) }
++            }
+             .defaultFocus($focus, SportHomeRules.firstFocus(catchUp: catchUp, live: live, comingUp: comingUp))
+             // Codex 1.14.0 R2 (high): the tab bar hands focus to the nearest card below it; the first arrival goes on to
+             // the first live game (SportHomeRules.arrivalFocus), as the spec's entry point says.
+             .onChange(of: focus) { old, new in
++                if old != nil, new != nil, new != steered { moved = Date() }
++                if new == steered { steered = nil }
+                 guard !arrived, new != nil else { return }
+                 arrived = true
+                 if let target = SportHomeRules.arrivalFocus(from: old, to: new,
+                                                             first: SportHomeRules.firstFocus(catchUp: catchUp, live: live, comingUp: comingUp)) {
+-                    Task { focus = target }
++                    steer(to: target)
+                 }
+             }
+             .onDisappear { arrived = false }
+@@ -522,23 +590,62 @@ struct SportHomePage: View {
+         model.revealed()
+     }
+ 
+-    /// A lane's cards in rows (`SportHomeRules.grid`): one a row in a column, two in a two-lane column (#426), three
+-    /// across in portrait.
++    /// #489: when the page was last used: the last focus move, or a card's touch.
++    private var lastMove: Date? { [moved, cardPress.began, cardPress.ended].compactMap { $0 }.max() }
++
++    /// #489: takes the columns wanted now, once nothing has moved for `SportHomeSteady.quiet` (at once when they are
++    /// already on screen, or on the Apple TV while no card has focus).
++    private func settleColumns(_ wanted: [SportHomeRules.Lane], shape: SportHomeSteady.Shape) async {
++        guard steady.waits(wanted, shape: shape) else {
++            steady.take(wanted, shape: shape)
++            return
++        }
++        var wait = SportHomeSteady.wait(since: lastMove, now: Date())
++        #if os(tvOS)
++        if focus == nil { wait = 0 }
++        #endif
++        if wait > 0 {
++            try? await Task.sleep(for: .seconds(wait))
++            guard !Task.isCancelled else { return }
++        }
++        withAnimation(reduceMotion ? nil : PigMotion.reorder) { steady.take(wanted, shape: shape) }
++    }
++
++    #if os(tvOS)
++    private func steer(to target: String) {
++        steered = target
++        Task { focus = target }
++    }
++
++    /// The columns as drawn, for `SportHomeRules.focusAfter`.
++    private func drawn(_ lanes: [SportHomeRules.Lane], catchUp: [Recording], live: [SportsGame], comingUp: [SportsGame],
++                       unknown: Bool) -> [SportHomeRules.Drawn] {
++        lanes.map { lane in
++            let ids: [String]
++            switch lane.column {
++            case .catchUp: ids = SportHomeRules.shown(catchUp, limit: lane.limit).map { String($0.id) }
++            case .liveNow: ids = SportHomeRules.shown(live, limit: lane.limit).map(\.id)
++            case .comingUp: ids = SportHomeRules.shown(comingUp, limit: lane.limit).map(\.id)
++            }
++            return SportHomeRules.Drawn(column: lane.column, ids: ids,
++                                        button: SportHomeRules.opens(lane.column, count: ids.count, unknown: unknown))
++        }
++    }
++    #endif
++
++    /// A lane's cards in rows: one a row in a column, two in a two-lane column (#426), three across in portrait. #489: one
++    /// flat list placed by `SportLaneCards`, so a card keeps its identity (and focus) when its lane changes width.
+     private func laneCards<Item: Identifiable, Card: View>(_ items: [Item], lane: SportHomeRules.Lane,
+                                                            layout: SportHomeLayout,
+                                                            @ViewBuilder card: @escaping (Item) -> Card) -> some View {
+-        let rows = SportHomeRules.grid(items, limit: lane.limit, across: layout.across(span: lane.span))
+-        return VStack(alignment: .leading, spacing: CGFloat(SportHomeLayout.cardGap)) {
+-            ForEach(rows.indices, id: \.self) { index in
+-                HStack(alignment: .top, spacing: CGFloat(layout.gap)) {
+-                    ForEach(rows[index]) { item in card(item) }
+-                }
+-            }
++        SportLaneCards(across: layout.across(span: lane.span), gap: CGFloat(layout.gap),
++                       rowGap: CGFloat(SportHomeLayout.cardGap)) {
++            ForEach(SportHomeRules.shown(items, limit: lane.limit)) { item in card(item) }
+         }
+     }
+ 
+     private func section<Cards: View>(_ lane: SportHomeRules.Lane, count: Int, layout: SportHomeLayout,
+-                                      front: SportFront, later: Bool = false,
++                                      front: SportFront, unknown: Bool = false,
+                                       @ViewBuilder cards: () -> Cards) -> some View {
+         let column = lane.column
+         let width = CGFloat(layout.laneWidth(span: lane.span))
+@@ -546,15 +653,15 @@ struct SportHomePage: View {
+             heading(column, count: count, note: column == .liveNow && front.scoresUnavailable)
+                 .frame(height: CGFloat(layout.headingHeight), alignment: .bottomLeading)
+             if count == 0 {
+-                Text(column.emptyWords).font(.system(size: layout.metrics.name)).foregroundStyle(Color.pigSecondary)
++                Text(unknown ? SportUpcomingPaging.incompleteWords : column.emptyWords).font(.system(size: layout.metrics.name)).foregroundStyle(Color.pigSecondary)
+                     .frame(width: width, alignment: .topLeading)
+                     .accessibilityIdentifier("sport.home.\(column.rawValue).empty")
+             } else {
+                 cards()
+             }
+-            // #432 (A2, B2): the lane's button under its cards, at the lane's width; an empty lane has none (its words),
+-            // except an empty Coming up while Upcoming holds later games (#437 Codex R1: its words, then the button).
+-            if SportHomeRules.opens(column, count: count, later: later) { laneButton(column) }
++            // #432 (A2, B2): the lane's button under its cards, at the lane's width; a lane that has just
++            // emptied has none (its words), except Coming up while its later games could not be read (#437 Codex R2).
++            if SportHomeRules.opens(column, count: count, unknown: unknown) { laneButton(column) }
+         }
+         .frame(width: layout.stacked ? nil : width, alignment: .topLeading)
+         #if os(tvOS)
+@@ -598,10 +705,17 @@ struct SportHomePage: View {
+         switch column {
+         case .catchUp: app.requestedTab = "recordings"
+         case .liveNow: sport = nil; order = .followingFirst; arrival = nil; openList(.live)
+-        case .comingUp: sport = nil; order = .followingFirst; arrival = nil; openList(.comingUp)
++        case .comingUp: openUpcoming(at: nil)
+         }
+     }
+ 
++    private func openUpcoming(at game: SportsGame.ID?) {
++        sport = nil
++        order = .followingFirst
++        arrival = game
++        openList(.comingUp)
++    }
++
+     // MARK: Cards
+ 
+     private func mark(_ game: SportsGame) -> PigRecordingState? {
+@@ -611,20 +725,27 @@ struct SportHomePage: View {
+     private func gameCard(_ game: SportsGame, kind: SportHomeGameCard.Kind, front: SportFront, layout: SportHomeLayout,
+                           now: Date) -> some View {
+         let column: SportHomeRules.Column = kind == .live ? .liveNow : .comingUp
+-        let mark = mark(game)
++        // #489: a later game from the season's schedule has nothing to record or watch yet (no listing): no mark, no menu,
++        // and a press shows it in All coming up.
++        let near = front.game(game.id).map { $0.nextRound != true } ?? false
++        let planned = kind == .comingUp && !near ? topUp.planned(game.id) : nil
++        let timed = planned?.timeValid ?? true
++        let mark = planned == nil ? mark(game) : nil
+         let top = SportHomeRules.topLine(game, labels: model.labels)
+         let scores = kind == .live ? SportHomeRules.scores(game, in: front, hidden: hidden) : nil
+         let status = kind == .live ? SportHomeRules.liveStatus(game, in: front, hidden: hidden, now: now)
+-            : { let when = SportHomeRules.when(game.start); return "\(when.day) \(when.time)" }()
+-        return Button { SportGamePress.select(game, app: app, presenter: presenter) } label: {
++            : { let when = SportHomeRules.when(game.start, timed: timed); return timed ? "\(when.day) \(when.time)" : when.day }()
++        return Button {
++            if planned != nil { openUpcoming(at: game.id) } else { SportGamePress.select(game, app: app, presenter: presenter) }
++        } label: {
+             SportHomeGameCard(kind: kind, game: game, front: front, labels: model.labels, hidden: hidden, now: now,
+-                              client: browse.client, metrics: layout.metrics, mark: mark)
++                              client: browse.client, metrics: layout.metrics, mark: mark, timed: timed)
+         }
+-        .buttonStyle(SportGameTileStyle())
++        .buttonStyle(SportGameTileStyle(press: $cardPress))
+         #if os(tvOS)
+         .focused($focus, equals: SportHomeRules.cardID(column, game.id))
+         #endif
+-        .contextMenu { SportCardMenu(flow: flow, game: game) }
++        .contextMenu { if planned == nil { SportCardMenu(flow: flow, game: game) } }
+         .accessibilityLabel(SportHomeSpeech.game(game, competition: top.competition, status: status, scores: scores,
+                                                  mark: mark, followed: game.followed == true))
+         .accessibilityIdentifier("sport.front.game.\(game.id)")
+@@ -646,7 +767,7 @@ struct SportHomePage: View {
+                                                              sport: card.sport ?? card.league.map { SportFrontLayout.sport(of: $0, in: front) },
+                                                              compact: false))
+         }
+-        .buttonStyle(SportGameTileStyle())
++        .buttonStyle(SportGameTileStyle(press: $cardPress))
+         #if os(tvOS)
+         .focused($focus, equals: SportHomeRules.cardID(.catchUp, String(recording.id)))
+         #endif
+diff --git a/PigTVTests/SportHomeColumnsTests.swift b/PigTVTests/SportHomeColumnsTests.swift
+new file mode 100644
+index 0000000..bc4d9a6
+--- /dev/null
++++ b/PigTVTests/SportHomeColumnsTests.swift
+@@ -0,0 +1,248 @@
++import XCTest
++@testable import PigBase
++@testable import SportCore
++
++/// #489 (Mark, 22 Dec 2026: "there should be no empty columns"): the Sport home's columns. Who gets the spare column,
++/// Coming up's top-up from the season's later games, the pause before the columns move, and where focus goes when its
++/// card has gone. Before #489 any recording at all kept all three columns, so nothing live was an empty one.
++@MainActor
++final class SportHomeColumnsTests: XCTestCase {
++    private typealias Lane = SportHomeRules.Lane
++    private typealias Column = SportHomeRules.Column
++    private typealias Drawn = SportHomeRules.Drawn
++
++    private func spans(_ catchUp: Int, _ live: Int, _ comingUp: Int, rows: Int = 3, stacked: Bool = false,
++                       unknown: Bool = false) -> [String] {
++        SportHomeRules.lanes(catchUp: catchUp, live: live, comingUp: comingUp, rows: rows, stacked: stacked, unknown: unknown)
++            .map { "\($0.column.rawValue) \($0.span)" }
++    }
++
++    // MARK: Who gets the columns
++
++    func testMarksFourCases() {
++        XCTAssertEqual(spans(0, 4, 9), ["liveNow 2", "comingUp 1"], "more than 3 live, no recordings")
++        XCTAssertEqual(spans(0, 3, 9), ["liveNow 1", "comingUp 2"], "fewer than 4 live, no recordings")
++        XCTAssertEqual(spans(5, 0, 9), ["catchUp 1", "comingUp 2"], "nothing live, recordings (fails before: three columns)")
++        XCTAssertEqual(spans(0, 0, 9), ["comingUp 3"], "nothing live, no recordings")
++        XCTAssertEqual(spans(0, 4, 9, rows: 4), ["liveNow 1", "comingUp 2"], "four fit in one column on a 13-inch iPad")
++        XCTAssertEqual(spans(0, 5, 9, rows: 4), ["liveNow 2", "comingUp 1"])
++    }
++
++    func testTheCasesBetweenThem() {
++        XCTAssertEqual(spans(5, 9, 9), ["catchUp 1", "liveNow 1", "comingUp 1"], "all three")
++        XCTAssertEqual(spans(2, 4, 0), ["catchUp 1", "liveNow 2"], "nothing coming up, more live than a column holds")
++        XCTAssertEqual(spans(2, 3, 0), ["catchUp 2", "liveNow 1"])
++        XCTAssertEqual(spans(1, 3, 0), ["catchUp 1", "liveNow 2"], "one recording cannot fill two columns")
++        XCTAssertEqual(spans(5, 0, 1), ["catchUp 2", "comingUp 1"], "one game to come cannot fill two columns")
++        XCTAssertEqual(spans(5, 0, 0), ["catchUp 3"])
++        XCTAssertEqual(spans(0, 2, 0), ["liveNow 3"])
++        XCTAssertEqual(spans(0, 0, 0), [], "nothing at all: the page's one message")
++    }
++
++    /// Every mix of 0 to 13 items a column, three and four rows, side by side and stacked: never a column with nothing
++    /// in it, never more than three widths, and no blank column (or row) while there are cards enough for all three.
++    func testNoColumnIsEverEmpty() {
++        for rows in [3, 4] {
++            for stacked in [false, true] {
++                for catchUp in 0...13 {
++                    for live in 0...13 {
++                        for comingUp in 0...13 {
++                            let counts: [Column: Int] = [.catchUp: catchUp, .liveNow: live, .comingUp: comingUp]
++                            let lanes = SportHomeRules.lanes(catchUp: catchUp, live: live, comingUp: comingUp, rows: rows, stacked: stacked)
++                            // The columns (or, stacked, rows of three) a number of cards reaches.
++                            func reach(_ count: Int) -> Int { stacked ? (count + 2) / 3 : count }
++                            let used = lanes.map { min($0.span, reach(counts[$0.column] ?? 0)) }.reduce(0, +)
++                            let enough = counts.values.map(reach).reduce(0, +) >= 3
++                            let name = "\(catchUp) recordings, \(live) live, \(comingUp) to come, \(rows) rows, stacked \(stacked)"
++                            if lanes.contains(where: { counts[$0.column] == 0 }) { return XCTFail("an empty column: \(name)") }
++                            if lanes.map(\.span).reduce(0, +) > 3 { return XCTFail("too wide: \(name)") }
++                            if enough, used != 3 { return XCTFail("a blank column: \(name)") }
++                            if lanes.contains(where: { $0.limit != $0.span * rows }) { return XCTFail("a wrong cut: \(name)") }
++                            if lanes.map(\.column) != Column.allCases.filter({ counts[$0] != 0 }) { return XCTFail("the order: \(name)") }
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    /// An iPad upright shares out rows of three cards: a second row needs a fourth card.
++    func testStackedSectionsTakeASecondRowOnlyWithCardsForIt() {
++        XCTAssertEqual(spans(5, 0, 3, stacked: true), ["catchUp 2", "comingUp 1"])
++        XCTAssertEqual(spans(5, 0, 4, stacked: true), ["catchUp 1", "comingUp 2"])
++        XCTAssertEqual(spans(2, 0, 3, stacked: true), ["catchUp 1", "comingUp 1"])
++    }
++
++    /// Whether later games exist could not be read: Coming up keeps one column, its words and its way into Upcoming
++    /// (#437 Codex R2), and never takes the spare one.
++    func testAFailedReadKeepsTheWayIntoUpcoming() {
++        XCTAssertEqual(spans(0, 2, 0, unknown: true), ["liveNow 2", "comingUp 1"])
++        XCTAssertEqual(spans(3, 0, 0, unknown: true), ["catchUp 2", "comingUp 1"])
++        XCTAssertEqual(spans(0, 0, 0, unknown: true), ["comingUp 3"])
++        XCTAssertTrue(SportHomeRules.opens(.comingUp, count: 0, unknown: true))
++        XCTAssertFalse(SportHomeRules.opens(.comingUp, count: 0, unknown: false))
++        XCTAssertFalse(SportHomeRules.opens(.liveNow, count: 0, unknown: true))
++        XCTAssertTrue(SportHomeRules.opens(.comingUp, count: 3, unknown: false))
++    }
++
++    // MARK: Coming up's top-up
++
++    private static let day: Double = 86_400_000
++    private static let at = Date(timeIntervalSince1970: 1_804_197_600)
++
++    private func front(_ change: (inout [String: Any]) -> Void = { _ in }) throws -> SportFront {
++        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: SportFrontTests.fixture()) as? [String: Any])
++        change(&json)
++        return try JSONDecoder().decode(SportFront.self, from: JSONSerialization.data(withJSONObject: json))
++    }
++
++    private func item(_ id: String, start: Double, source: String = "schedule", sides: [String] = ["Packers", "Lions"],
++                      timeValid: Bool = true) throws -> SportUpcomingItem {
++        let json: [String: Any] = ["source": source, "listed": false, "timeValid": timeValid, "id": id, "league": "NFL",
++                                   "start": start, "status": "scheduled", "title": sides.joined(separator: " v "),
++                                   "competitors": sides.map { ["name": $0] }, "followed": true, "channels": [Any]()]
++        return try JSONDecoder().decode(SportUpcomingItem.self, from: JSONSerialization.data(withJSONObject: json))
++    }
++
++    func testLaterGamesFillAShortComingUpAfterTheNearOnes() throws {
++        let front = try front()
++        let near = SportHomeRules.comingUp(front)
++        XCTAssertEqual(near.count, 2)
++        var topUp = SportHomeTopUp()
++        XCTAssertTrue(topUp.due(near: near.count, follows: front.follows, now: Self.at))
++        XCTAssertFalse(topUp.heard)
++        let items = [try item("b", start: front.now + 21 * Self.day), try item("a", start: front.now + 14 * Self.day),
++                     try item("gone", start: front.now - Self.day),
++                     try item("near", start: front.now + Self.day, source: "scoreboard")]
++        topUp.hear(.page(SportUpcomingPage(items: items)), follows: front.follows, now: Self.at)
++        XCTAssertTrue(topUp.heard)
++        XCTAssertEqual(topUp.comingUp(near: near, front: front).map(\.id), near.map(\.id) + ["a", "b"],
++                       "soonest first; not one that has started, nor a near-window card (the front page's own)")
++        XCTAssertNotNil(topUp.planned("a"))
++        XCTAssertNil(topUp.planned(near[0].id))
++        XCTAssertFalse(topUp.due(near: 2, follows: front.follows, now: Self.at.addingTimeInterval(60)), "a good answer is kept")
++        XCTAssertTrue(topUp.due(near: 2, follows: front.follows, now: Self.at.addingTimeInterval(SportHomeTopUp.maxAge)))
++        XCTAssertFalse(topUp.due(near: SportHomeTopUp.slots, follows: [], now: Self.at), "a full page asks nothing")
++    }
++
++    /// A game that has come into the near window since the last answer is one card: the front page's.
++    func testAGameTheFrontPageHasIsNeverTwice() throws {
++        let front = try front()
++        let near = SportHomeRules.comingUp(front)
++        let game = try XCTUnwrap(near.first { $0.competitors.count == 2 })
++        var topUp = SportHomeTopUp()
++        topUp.hear(.page(SportUpcomingPage(items: [
++            try item(game.id, start: game.start), try item("other-id", start: game.start, sides: game.competitors.map(\.name)),
++        ])), follows: front.follows, now: Self.at)
++        XCTAssertEqual(topUp.comingUp(near: near, front: front).map(\.id), near.map(\.id))
++    }
++
++    func testAFailureKeepsTheLastGoodAnswerAndIsAskedAgain() throws {
++        let front = try front()
++        var topUp = SportHomeTopUp()
++        topUp.hear(.failed, follows: front.follows, now: Self.at)
++        XCTAssertTrue(topUp.unsure)
++        XCTAssertTrue(topUp.due(near: 0, follows: front.follows, now: Self.at), "asked again with the next answer")
++        topUp.hear(.page(SportUpcomingPage(items: [try item("a", start: front.now + 14 * Self.day)])), follows: front.follows, now: Self.at)
++        XCTAssertFalse(topUp.unsure)
++        topUp.hear(.failed, follows: front.follows, now: Self.at)
++        XCTAssertEqual(topUp.later(in: front).map(\.id), ["a"], "the last good answer stays")
++        topUp.hear(.page(SportUpcomingPage(items: [], complete: false)), follows: front.follows, now: Self.at)
++        XCTAssertEqual(topUp.later(in: front).map(\.id), ["a"], "a season that could not be read says nothing")
++        XCTAssertTrue(topUp.unsure)
++        topUp.hear(.failed, follows: [], now: Self.at)
++        XCTAssertTrue(topUp.later(in: front).isEmpty, "other follows: never an unfollowed team's games")
++    }
++
++    func testNothingLaterIsCertainOnlyFromACompleteAnswerOrAnOlderServer() throws {
++        let front = try front()
++        var topUp = SportHomeTopUp()
++        topUp.hear(.page(SportUpcomingPage(items: [])), follows: front.follows, now: Self.at)
++        XCTAssertFalse(topUp.unsure)
++        topUp.hear(.missing, follows: front.follows, now: Self.at)
++        XCTAssertFalse(topUp.unsure)
++        topUp.unavailable()
++        XCTAssertTrue(topUp.heard)
++        XCTAssertFalse(topUp.unsure)
++    }
++
++    func testTheCountIsTheNearGamesOrTheCardsShown() {
++        XCTAssertEqual(SportHomeTopUp.count(near: 11, total: 12, limit: 3), 11)
++        XCTAssertEqual(SportHomeTopUp.count(near: 1, total: 12, limit: 9), 9)
++        XCTAssertEqual(SportHomeTopUp.count(near: 0, total: 0, limit: 3), 0)
++    }
++
++    func testAGameWithNoTimeYetShowsItsDayAlone() {
++        let when = SportHomeRules.when(1_804_197_600_000, timed: false)
++        XCTAssertFalse(when.day.isEmpty)
++        XCTAssertEqual(when.time, "")
++        XCTAssertNotEqual(SportHomeRules.when(1_804_197_600_000).time, "")
++    }
++
++    // MARK: Columns that hold still
++
++    func testTheColumnsHoldWhileThePageIsInUse() {
++        let one = SportHomeRules.lanes(catchUp: 0, live: 3, comingUp: 9, rows: 3)
++        let two = SportHomeRules.lanes(catchUp: 0, live: 4, comingUp: 9, rows: 3)
++        let shape = SportHomeSteady.Shape(rows: 3, stacked: false)
++        var steady = SportHomeSteady()
++        XCTAssertEqual(steady.lanes(one, shape: shape), one, "the page opens on what is wanted")
++        steady.take(one, shape: shape)
++        XCTAssertTrue(steady.waits(two, shape: shape))
++        XCTAssertEqual(steady.lanes(two, shape: shape), one, "a fourth live game does not move the columns at once")
++        XCTAssertFalse(steady.waits(two, shape: SportHomeSteady.Shape(rows: 3, stacked: true)), "a turned iPad does")
++        XCTAssertEqual(steady.lanes([], shape: shape), [], "nothing left at all: the message, at once")
++        steady.take(two, shape: shape)
++        XCTAssertEqual(steady.lanes(two, shape: shape), two)
++        steady.release()
++        XCTAssertEqual(steady.lanes(one, shape: shape), one, "a new opening")
++    }
++
++    func testTheHoldIsTenSecondsFromTheLastMove() {
++        XCTAssertEqual(SportHomeSteady.wait(since: nil, now: Self.at), 0, "never touched")
++        XCTAssertEqual(SportHomeSteady.wait(since: Self.at, now: Self.at), 10, accuracy: 0.001)
++        XCTAssertEqual(SportHomeSteady.wait(since: Self.at, now: Self.at.addingTimeInterval(4)), 6, accuracy: 0.001)
++        XCTAssertEqual(SportHomeSteady.wait(since: Self.at, now: Self.at.addingTimeInterval(60)), 0)
++        XCTAssertEqual(SportHomeSteady.wait(since: Self.at.addingTimeInterval(60), now: Self.at), 10, "a clock set back")
++    }
++
++    // MARK: Focus
++
++    private func after(_ focus: String?, _ before: [Drawn], _ after: [Drawn]) -> String? {
++        SportHomeRules.focusAfter(focus, before: before, after: after)
++    }
++
++    func testFocusStaysOnItsCard() {
++        let before = [Drawn(column: .liveNow, ids: ["a"]), Drawn(column: .comingUp, ids: ["b", "c", "d"])]
++        XCTAssertNil(after("sport.home.comingUp.c", before, [Drawn(column: .comingUp, ids: ["b", "c", "d"])]),
++                     "still drawn: left alone")
++        XCTAssertNil(after(nil, before, []), "focus elsewhere (the tab bar) is never taken")
++        XCTAssertNil(after("something.else", before, []))
++    }
++
++    func testFocusFollowsAGameThatGoesLive() {
++        let before = [Drawn(column: .liveNow, ids: ["a"]), Drawn(column: .comingUp, ids: ["b", "c"])]
++        let now = [Drawn(column: .liveNow, ids: ["b", "a"]), Drawn(column: .comingUp, ids: ["c"])]
++        XCTAssertEqual(after("sport.home.comingUp.b", before, now), "sport.home.liveNow.b")
++    }
++
++    func testFocusGoesToTheNeighbourThenTheNextColumn() {
++        let before = [Drawn(column: .catchUp, ids: ["1", "2"]), Drawn(column: .liveNow, ids: ["a", "b"]),
++                      Drawn(column: .comingUp, ids: ["c"])]
++        XCTAssertEqual(after("sport.home.liveNow.b", before,
++                             [Drawn(column: .liveNow, ids: ["a"]), Drawn(column: .comingUp, ids: ["c"])]), "sport.home.liveNow.a")
++        XCTAssertEqual(after("sport.home.liveNow.a", before,
++                             [Drawn(column: .catchUp, ids: ["1", "2"]), Drawn(column: .comingUp, ids: ["c"])]), "sport.home.comingUp.c")
++        XCTAssertEqual(after("sport.home.liveNow.a", before, [Drawn(column: .catchUp, ids: ["1", "2"])]), "sport.home.catchUp.1")
++        XCTAssertEqual(after("sport.home.liveNow.a", before,
++                             [Drawn(column: .liveNow, ids: [], button: false), Drawn(column: .comingUp, ids: ["c"])]),
++                       "sport.home.comingUp.c", "an emptied column still holding")
++        XCTAssertNil(after("sport.home.liveNow.a", before, []), "nothing left to go to")
++    }
++
++    func testFocusOnAColumnsButtonThatHasGoneGoesToTheNextColumn() {
++        let before = [Drawn(column: .liveNow, ids: ["a"]), Drawn(column: .comingUp, ids: ["c"])]
++        XCTAssertEqual(after("sport.home.button.liveNow", before, [Drawn(column: .comingUp, ids: ["c"])]), "sport.home.comingUp.c")
++        XCTAssertNil(after("sport.home.button.comingUp", before, [Drawn(column: .comingUp, ids: ["c", "d"])]))
++    }
++}
+diff --git a/PigTVTests/SportHomeRulesTests.swift b/PigTVTests/SportHomeRulesTests.swift
+index de59479..b933163 100644
+--- a/PigTVTests/SportHomeRulesTests.swift
++++ b/PigTVTests/SportHomeRulesTests.swift
+@@ -499,17 +499,13 @@ final class SportHomeRulesTests: XCTestCase {
+ 
+     // MARK: The sparse home (#426 item 7)
+ 
+-    /// Mark's rule: no Catch up -> Live now takes two lanes (up to 6) when more than one lane's worth is live; else Live
+-    /// now stays one lane and Coming up takes two (up to 6); only games to come is the six-slot Coming up grid. Fails
+-    /// before 1.19.0: the three lanes were fixed (no `lanes`), so an empty Catch up kept its lane with its words and Live
+-    /// now stopped at 3.
++    /// Mark's rule (#426, #489): no Catch up -> Live now takes two lanes (up to 6) when more than one lane's worth is live;
++    /// else Live now stays one lane and Coming up takes two (up to 6); only games to come fills the page.
+     func testWithNothingToCatchUpOnLiveNowOrComingUpTakesTwoLanes() {
+         typealias Lane = SportHomeRules.Lane
+         let dense = [Lane(column: .catchUp, span: 1, limit: 3), Lane(column: .liveNow, span: 1, limit: 3),
+                      Lane(column: .comingUp, span: 1, limit: 3)]
+-        XCTAssertEqual(SportHomeRules.lanes(catchUp: 2, live: 9, comingUp: 9, rows: 3), dense, "something to catch up on")
+-        XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 0, comingUp: 0, rows: 3), dense,
+-                       "nothing at all: the empty state or each lane's words, as before")
++        XCTAssertEqual(SportHomeRules.lanes(catchUp: 2, live: 9, comingUp: 9, rows: 3), dense, "all three: one each")
+         XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 7, comingUp: 2, rows: 3),
+                        [Lane(column: .liveNow, span: 2, limit: 6), Lane(column: .comingUp, span: 1, limit: 3)])
+         XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 4, comingUp: 0, rows: 3),
+@@ -520,28 +516,23 @@ final class SportHomeRulesTests: XCTestCase {
+         XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 0, comingUp: 5, rows: 3),
+                        [Lane(column: .comingUp, span: 3, limit: 9)], "only games to come: Coming up fills the page")
+         // Four rows (13-inch iPad): one lane holds 4, two hold 8.
+-        XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 5, comingUp: 1, rows: 4).first,
++        XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 5, comingUp: 2, rows: 4).first,
+                        Lane(column: .liveNow, span: 2, limit: 8))
+-        XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 4, comingUp: 1, rows: 4).first,
++        XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 4, comingUp: 2, rows: 4).first,
+                        Lane(column: .liveNow, span: 1, limit: 4))
+-        // Mark, 19 Dec 2026: only one lane left fills the page, every slot (fails before: Live now kept its lane with its
+-        // words and Coming up stopped at 6, or 8 on four rows).
+         XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 0, comingUp: 12, rows: 4), [Lane(column: .comingUp, span: 3, limit: 12)])
+-        XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 0, comingUp: 1, rows: 3), [Lane(column: .comingUp, span: 3, limit: 9)])
+         XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 10, comingUp: 0, rows: 4), [Lane(column: .liveNow, span: 3, limit: 12)])
+-        // Every plan is three card widths.
+-        for plan in [(0, 7, 2), (0, 2, 7), (1, 1, 1), (0, 0, 3), (0, 3, 0)] {
+-            XCTAssertEqual(SportHomeRules.lanes(catchUp: plan.0, live: plan.1, comingUp: plan.2, rows: 3).map(\.span).reduce(0, +), 3)
+-        }
+     }
+ 
+-    /// A two-lane column fills left to right, then down, up to its cut; portrait rows are three across.
++    /// A lane's cards fill left to right, then down, up to its cut; portrait rows are three across.
+     func testATwoLaneColumnFillsItsGrid() {
+-        let games = (1...8).map { "g\($0)" }
+-        XCTAssertEqual(SportHomeRules.grid(games, limit: 6, across: 2), [["g1", "g2"], ["g3", "g4"], ["g5", "g6"]])
+-        XCTAssertEqual(SportHomeRules.grid(Array(games.prefix(3)), limit: 6, across: 2), [["g1", "g2"], ["g3"]])
+-        XCTAssertEqual(SportHomeRules.grid(games, limit: 3, across: 1), [["g1"], ["g2"], ["g3"]])
+-        XCTAssertEqual(SportHomeRules.grid(games, limit: 6, across: 3), [["g1", "g2", "g3"], ["g4", "g5", "g6"]])
++        func cells(_ count: Int, _ across: Int) -> [[Int]] {
++            (0..<count).map { let cell = SportHomeRules.cell($0, across: across); return [cell.row, cell.column] }
++        }
++        XCTAssertEqual(cells(6, 2), [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1]])
++        XCTAssertEqual(cells(3, 1), [[0, 0], [1, 0], [2, 0]])
++        XCTAssertEqual(cells(6, 3), [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2]])
++        XCTAssertEqual(SportHomeRules.shown(Array(1...8), limit: 6), Array(1...6), "the lane's cut")
+         let layout = SportHomeLayout.make(width: 1760, height: 893, portrait: false)
+         XCTAssertEqual(layout.laneWidth(span: 2), 2 * layout.cardWidth + layout.gap)
+         XCTAssertLessThanOrEqual(layout.laneWidth(span: 2) + layout.gap + layout.laneWidth(span: 1), 1760)
+diff --git a/PigTVTests/SportUpcomingPagingTests.swift b/PigTVTests/SportUpcomingPagingTests.swift
+index 6b3a004..1097785 100644
+--- a/PigTVTests/SportUpcomingPagingTests.swift
++++ b/PigTVTests/SportUpcomingPagingTests.swift
+@@ -514,41 +514,6 @@ final class SportUpcomingPagingTests: XCTestCase {
+         XCTAssertNil(query(SportScheduleRules.Filter(sport: nflRow.sport, league: nflRow.competition)), "no team chosen")
+     }
+ 
+-    // MARK: Codex R1 (high): Upcoming with an empty near window
+-
+-    /// Nothing coming up in the next 72 hours: the Sport home asks Following's first page for one item; with cards in
+-    /// Coming up it asks nothing (the lane's button is there already).
+-    func testAnEmptyNearWindowAsksUpcomingForOneItemOfFollowing() {
+-        let probe = SportUpcomingPaging.probe(comingUp: 0)
+-        XCTAssertEqual(probe, SportUpcomingQuery(scope: .following, limit: 1))
+-        XCTAssertEqual(probe?.items(cursor: nil), [URLQueryItem(name: "scope", value: "following"),
+-                                                   URLQueryItem(name: "limit", value: "1")])
+-        XCTAssertNil(SportUpcomingPaging.probe(comingUp: 2), "Coming up has cards: nothing asked")
+-        XCTAssertTrue(SportUpcomingPaging.holdsLater(Self.page([Self.schedule("a", start: Self.nowMs + 9 * Self.day)])))
+-        XCTAssertFalse(SportUpcomingPaging.holdsLater(Self.page([])))
+-    }
+-
+-    /// F1 between race weekends: games live, nothing in the near window, nothing to catch up on, but Upcoming holds the
+-    /// season's later games: Coming up is not left out by the sparse layout (#426), keeps its empty words and its button.
+-    func testAnEmptyComingUpStaysWithItsButtonWhenUpcomingHoldsLaterGames() {
+-        typealias Lane = SportHomeRules.Lane
+-        let lanes = SportHomeRules.lanes(catchUp: 0, live: 2, comingUp: 0, rows: 3, later: true)
+-        XCTAssertEqual(lanes, [Lane(column: .liveNow, span: 2, limit: 6), Lane(column: .comingUp, span: 1, limit: 3)])
+-        XCTAssertEqual(SportHomeRules.lanes(catchUp: 0, live: 2, comingUp: 0, rows: 3),
+-                       [Lane(column: .liveNow, span: 3, limit: 9)], "nothing later: Live now fills the page, as 1.19.0")
+-        XCTAssertTrue(SportHomeRules.lanes(catchUp: 0, live: 0, comingUp: 0, rows: 3, later: true).contains { $0.column == .comingUp })
+-        XCTAssertTrue(SportHomeRules.lanes(catchUp: 1, live: 0, comingUp: 0, rows: 3, later: true).contains { $0.column == .comingUp })
+-        XCTAssertTrue(SportHomeRules.opens(.comingUp, count: 0, later: true), "the empty lane's button opens Upcoming")
+-        XCTAssertFalse(SportHomeRules.opens(.comingUp, count: 0, later: false), "nothing later: words only, as 1.19.0")
+-        XCTAssertFalse(SportHomeRules.opens(.liveNow, count: 0, later: true))
+-        XCTAssertFalse(SportHomeRules.opens(.catchUp, count: 0, later: true))
+-        XCTAssertTrue(SportHomeRules.opens(.comingUp, count: 3, later: false))
+-        XCTAssertEqual(SportHomeRules.Column.comingUp.emptyWords, "Nothing coming up", "the lane keeps its empty words")
+-        XCTAssertFalse(SportHomeRules.pageEmpty(frontEmpty: true, catchUp: 0, live: 0, comingUp: 0, later: true),
+-                       "the lanes, not the page's empty state")
+-        XCTAssertTrue(SportHomeRules.pageEmpty(frontEmpty: true, catchUp: 0, live: 0, comingUp: 0, later: false))
+-    }
+-
+     // MARK: Codex R2 (medium): a refused cursor's restart outlives the footer's task
+ 
+     /// A server whose first pages after the first one are answered late (and fail while `failRestart`).
+@@ -622,54 +587,23 @@ final class SportUpcomingPagingTests: XCTestCase {
+         XCTAssertFalse(loader.moreFailed)
+     }
+ 
+-    // MARK: Codex R2 (high): a probe that failed never hides Upcoming
+-
+-    private static let probeQuery = SportUpcomingQuery(scope: .following, limit: 1)
++    // MARK: Codex R2 (high): an ask that failed never hides Upcoming (the rest in SportHomeColumnsTests)
+ 
+-    private static func probe(_ fetch: @escaping SportUpcomingLoader.Fetch) async -> SportUpcomingPaging.ProbeAnswer? {
+-        await SportUpcomingPaging.probeAnswer(probeQuery, fetch: fetch)
++    private static func ask(_ fetch: @escaping SportUpcomingLoader.Fetch) async -> SportUpcomingPaging.ProbeAnswer? {
++        await SportUpcomingPaging.probeAnswer(SportHomeTopUp.query, fetch: fetch)
+     }
+ 
+-    /// A timeout or a 503 says nothing about later games: Coming up and its "All coming up" button stay (R1 hid them,
+-    /// and never asked again while the near window stayed empty).
+-    func testAFailedProbeKeepsUpcomingsEntry() async {
+-        let timedOut = await Self.probe { _, _ in throw URLError(.timedOut) }
++    func testTheHomesAskTellsAFailureFromNothing() async {
++        let timedOut = await Self.ask { _, _ in throw URLError(.timedOut) }
+         XCTAssertEqual(timedOut, SportUpcomingPaging.ProbeAnswer.failed)
+-        let busy = await Self.probe { _, _ in throw PigTVError.http(503) }
++        let busy = await Self.ask { _, _ in throw PigTVError.http(503) }
+         XCTAssertEqual(busy, SportUpcomingPaging.ProbeAnswer.failed)
+-        XCTAssertTrue(SportUpcomingPaging.keepsEntry(.failed), "a failure keeps the lane and its button")
+-        let cancelled = await Self.probe { _, _ in throw CancellationError() }
+-        XCTAssertNil(cancelled, "a cancelled ask leaves the answer to the next probe")
+-    }
+-
+-    /// Only a definite "nothing" hides it: an empty page that is complete, or a 404 (an older server).
+-    func testAnEmptyCompleteProbeOrA404HidesUpcomingsEntry() async throws {
+-        let empty = await Self.probe { _, _ in Self.page([], complete: true) }
++        let gone = await Self.ask { _, _ in throw PigTVError.http(404) }
++        XCTAssertEqual(gone, SportUpcomingPaging.ProbeAnswer.missing, "an older server")
++        let empty = await Self.ask { _, _ in Self.page([], complete: true) }
+         XCTAssertEqual(empty, SportUpcomingPaging.ProbeAnswer.page(Self.page([], complete: true)))
+-        XCTAssertFalse(SportUpcomingPaging.keepsEntry(try XCTUnwrap(empty)), "nothing later, for certain")
+-        let gone = await Self.probe { _, _ in throw PigTVError.http(404) }
+-        XCTAssertEqual(gone, SportUpcomingPaging.ProbeAnswer.missing)
+-        XCTAssertFalse(SportUpcomingPaging.keepsEntry(.missing))
+-        let later = await Self.probe { _, _ in Self.page([Self.schedule("a", start: Self.nowMs + 9 * Self.day)]) }
+-        XCTAssertTrue(SportUpcomingPaging.keepsEntry(try XCTUnwrap(later)))
+-    }
+-
+-    /// An empty page with `complete: false` (a season could not be read): later games may be there, so the entry stays.
+-    func testAnEmptyIncompleteProbeKeepsUpcomingsEntry() async throws {
+-        let answer = await Self.probe { _, _ in Self.page([], complete: false) }
+-        XCTAssertTrue(SportUpcomingPaging.keepsEntry(try XCTUnwrap(answer)))
+-    }
+-
+-    /// Each successful /front refresh while the near window stays empty is a new probe (R1's never changed, so a failed
+-    /// probe was never asked again); the same answer is the same probe; cards in Coming up: no probe.
+-    func testEachFrontRefreshWithAnEmptyNearWindowProbesAgain() {
+-        let first = Date(timeIntervalSince1970: 1_804_197_600)
+-        let second = first.addingTimeInterval(60)
+-        let before = SportUpcomingPaging.probe(comingUp: 0, refreshedAt: first)
+-        XCTAssertEqual(before?.query, Self.probeQuery)
+-        XCTAssertEqual(before, SportUpcomingPaging.probe(comingUp: 0, refreshedAt: first), "the same answer: not asked again")
+-        XCTAssertNotEqual(before, SportUpcomingPaging.probe(comingUp: 0, refreshedAt: second), "a refresh asks again")
+-        XCTAssertNil(SportUpcomingPaging.probe(comingUp: 2, refreshedAt: second), "Coming up has cards: nothing asked")
++        let cancelled = await Self.ask { _, _ in throw CancellationError() }
++        XCTAssertNil(cancelled, "a cancelled ask leaves the answer to the next one")
+     }
+ 
+     /// Inside the pop-up a failed first page (with no rows from the near window) offers Try again, which asks again.
+diff --git a/PigTVUITests/SportHomeUITests.swift b/PigTVUITests/SportHomeUITests.swift
+index 925195b..458f001 100644
+--- a/PigTVUITests/SportHomeUITests.swift
++++ b/PigTVUITests/SportHomeUITests.swift
+@@ -13,6 +13,9 @@ import XCTest
+ final class SportHomeUITests: XCTestCase {
+     override func setUp() { continueAfterFailure = false }
+ 
++    private static let packers = "espn:football/nfl:401"
++    private static let chiefs = "espn:football/nfl:406"
++
+     private func focused(_ app: XCUIApplication) -> XCUIElement {
+         // Focus can be between two targets for a moment while it moves: wait for it to land.
+         let match = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+@@ -42,18 +45,25 @@ final class SportHomeUITests: XCTestCase {
+     }
+ 
+     /// `link` (#412): the game a Top Shelf link names, delivered each time the test calls `sendGameLink()`.
+-    private func launch(link: String? = nil, _ change: (inout [String: Any]) -> Void = { _ in }) throws -> XCUIApplication {
++    /// `next` (#489): the answer `sendNextFront()` replaces it with. `column`: the one the page must open with.
++    private func launch(link: String? = nil, next: ((inout [String: Any]) -> Void)? = nil, waitFor column: String = "liveNow",
++                        _ change: (inout [String: Any]) -> Void = { _ in }) throws -> XCUIApplication {
+         let fixture = try UIFixture.url("sport-front-0381.json")
+         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+         change(&json)
+         let app = XCUIApplication()
+         if let link { app.launchEnvironment["PIGTV_UI_TEST_GAME_LINK"] = link }
++        if let next {
++            var after = json
++            next(&after)
++            app.launchEnvironment["PIGTV_UI_TEST_FRONT_NEXT_JSON"] = try JSONSerialization.data(withJSONObject: after).base64EncodedString()
++        }
+         app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "front"
+         app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
+         app.launchEnvironment["PIGTV_UI_TEST_FRONT_JSON"] = try JSONSerialization.data(withJSONObject: json).base64EncodedString()
+         app.launchEnvironment["PIGTV_UI_TEST_RECORDINGS_JSON"] = try Self.recordings()
+         app.launch()
+-        XCTAssertTrue(app.descendants(matching: .any)["sport.home.liveNow"].waitForExistence(timeout: 15), "the Sport home")
++        XCTAssertTrue(app.descendants(matching: .any)["sport.home.\(column)"].waitForExistence(timeout: 15), "the Sport home")
+         return app
+     }
+ 
+@@ -78,5 +88,100 @@ final class SportHomeUITests: XCTestCase {
+         XCTAssertGreaterThan(clock.frame.minX, 1600, "still top right: \(clock.frame)")
+         attach(app, "sport-home-clock-guide")
+     }
++
++    /// Focus onto the first live game (it is first focus; from the tab bar, the first press down).
++    private func toFirstLive(_ app: XCUIApplication) -> XCUIElement {
++        let packers = app.buttons["sport.front.game.\(Self.packers)"]
++        if !waitUntil(3, { packers.hasFocus }) { XCUIRemote.shared.press(.down) }
++        XCTAssertTrue(waitUntil(5) { packers.hasFocus }, "focus on the Packers: \(focused(app).identifier)")
++        return packers
++    }
++
++    /// Moves focus onto `card` with the remote, steering by the frames (along a row first, then up or down a column).
++    private func walk(_ app: XCUIApplication, to card: XCUIElement) {
++        for _ in 0..<30 where !card.hasFocus {
++            let at = focused(app)
++            guard at.exists else { XCUIRemote.shared.press(.down); continue }
++            if abs(at.frame.midX - card.frame.midX) > 20 {
++                XCUIRemote.shared.press(at.frame.midX < card.frame.midX ? .right : .left)
++            } else {
++                XCUIRemote.shared.press(at.frame.midY < card.frame.midY ? .down : .up)
++            }
++            usleep(300_000)
++        }
++        XCTAssertTrue(card.hasFocus, "focus on \(card.identifier): \(focused(app).identifier)")
++    }
++
++    // MARK: No empty columns (#489)
++
++    private static func sendNextFront() {
++        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
++                                             CFNotificationName("au.markrogers.PigTV.uiTest.frontNext" as CFString), nil, nil, true)
++    }
++
++    /// Nothing live: every game on now leaves the answer.
++    private static func nothingLive(_ json: inout [String: Any]) {
++        json["games"] = (json["games"] as? [[String: Any]] ?? []).filter { ["scheduled", "finished"].contains($0["status"] as? String ?? "") }
++    }
++
++    /// The Chiefs game goes live: the Packers' live card with the Chiefs game's id and sides.
++    private static func chiefsLive(_ json: inout [String: Any]) {
++        var games = json["games"] as? [[String: Any]] ?? []
++        guard var live = games.first(where: { $0["id"] as? String == packers }),
++              let index = games.firstIndex(where: { $0["id"] as? String == chiefs }) else { return }
++        live["id"] = chiefs
++        live["competitors"] = games[index]["competitors"]
++        live["title"] = games[index]["title"]
++        games[index] = live
++        json["games"] = games
++    }
++
++    /// Mark's third case: recordings and nothing live: Catch up one column, Coming up two, no Live now. Fails before
++    /// #489: Live now kept an empty column ("Nothing live right now").
++    @MainActor
++    func testNothingLiveWithRecordingsLeavesNoEmptyColumn() throws {
++        let app = try launch(waitFor: "comingUp", Self.nothingLive)
++        let any = app.descendants(matching: .any)
++        XCTAssertTrue(any["sport.home.catchUp"].waitForExistence(timeout: 5), "Catch up")
++        XCTAssertFalse(any["sport.home.liveNow"].exists, "no Live now column")
++        let catchUp = any["sport.home.button.catchUp"].firstMatch.frame.width
++        let comingUp = any["sport.home.button.comingUp"].firstMatch.frame.width
++        XCTAssertGreaterThan(comingUp, 1.9 * catchUp, "Coming up is two columns wide: \(comingUp) beside \(catchUp)")
++        attach(app, "sport-home-nothing-live")
++    }
++
++    /// A focused game that goes live keeps focus in Live now.
++    @MainActor
++    func testFocusFollowsAGameThatGoesLive() throws {
++        let app = try launch(next: Self.chiefsLive)
++        let any = app.descendants(matching: .any)
++        _ = toFirstLive(app)
++        let toCome = any["sport.home.comingUp"].buttons["sport.front.game.\(Self.chiefs)"]
++        XCTAssertTrue(toCome.waitForExistence(timeout: 5), "the Chiefs in Coming up")
++        walk(app, to: toCome)
++        Self.sendNextFront()
++        let live = any["sport.home.liveNow"].buttons["sport.front.game.\(Self.chiefs)"]
++        XCTAssertTrue(live.waitForExistence(timeout: 5), "the Chiefs in Live now")
++        XCTAssertTrue(waitUntil(5) { live.hasFocus }, "focus went with the game: \(focused(app).identifier)")
++    }
++
++    /// The last live games end under a viewer on a Coming up card: the columns hold, then the empty one goes and focus is
++    /// still on the same card.
++    @MainActor
++    func testTheColumnsMoveOnlyOnceThePageIsQuietAndFocusStays() throws {
++        let app = try launch(next: Self.nothingLive)
++        let any = app.descendants(matching: .any)
++        _ = toFirstLive(app)
++        let card = any["sport.home.comingUp"].buttons["sport.front.game.\(Self.chiefs)"]
++        XCTAssertTrue(card.waitForExistence(timeout: 5), "the Chiefs in Coming up")
++        walk(app, to: card)
++        let before = card.frame.minX
++        Self.sendNextFront()
++        XCTAssertTrue(any["sport.home.liveNow.empty"].firstMatch.waitForExistence(timeout: 5), "Live now holds its place, emptied")
++        XCTAssertEqual(card.frame.minX, before, accuracy: 2, "nothing moved under the viewer")
++        XCTAssertTrue(any["sport.home.liveNow"].waitForNonExistence(timeout: 20), "then the empty column goes")
++        XCTAssertTrue(waitUntil(5) { card.hasFocus }, "focus is on the same card: \(focused(app).identifier)")
++        attach(app, "sport-home-last-live-ended")
++    }
+ }
+ #endif
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 56dcaed..1f6ea26 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -546,9 +546,14 @@ controls are not used for live play.
+ 
+ - **Sport home (1.14.0, SPEC-sport-home)**: on Apple TV and iPad `SportFrontView` draws `SportHomePage`: three columns
+   (Catch up, Live now, Coming up; stacked on an iPad in portrait), three cards each (four on a 13-inch iPad in
+-  landscape, decided from the room: `SportHomeRules.rows`; with nothing to catch up on, Live now or Coming up takes
+-  two lanes, and the only lane left fills the page, every slot: `SportHomeRules.lanes`, #426), headings with a count only, and under each lane a
+-  full-width button with the cards' corner (1.19.0, #432: All recordings, All live games, All coming up). Pure
++  landscape, decided from the room: `SportHomeRules.rows`), headings with a count only, and under each lane a
++  full-width button with the cards' corner (1.19.0, #432: All recordings, All live games, All coming up). No column is
++  ever empty (#489, `SportHomeRules.lanes`): one with nothing in it is not drawn, and the spare width goes to Live now
++  when more is live than a column holds, else Coming up, Catch up, Live now, whichever has a second card (stacked: a
++  fourth); one column left fills the page; none, one message. A short Coming up is filled from C-AC's planned games
++  (`SportHomeTopUp`: a press opens All coming up at the game). The columns hold until 10 s after the last focus move or
++  touch (`SportHomeSteady`), the first ones wait for the recordings (at most 3 s), and a card that goes hands focus on
++  (`SportHomeRules.focusAfter`; `SportLaneCards` keeps a card's identity when its lane widens). Pure
+   rules in `SportHomeRules` (column choice and order, the card cut, marks, scores under the spoiler rules, the Top
+   Shelf reveal, first focus); cards in `SportHomeCards`. A card's surface (`SportHomeCardSurface`): a Live now or
+   Coming up card with two sides draws the team colours (1.19.0, #421; C-O `competitors[].color`/`alternateColor`), the
+diff --git a/docs/areas/sport.md b/docs/areas/sport.md
+index 917b474..8d143c6 100644
+--- a/docs/areas/sport.md
++++ b/docs/areas/sport.md
+@@ -5,11 +5,11 @@ The Sport tab, a sport's pages, the banners, follows and hide-scores. The server
+ | Looking for | File |
+ |---|---|
+ | The tab: which layout a device gets | `SportsLandingView`, `SportFrontView` |
+-| Home on Apple TV and iPad | `SportHomePage`, `SportHomeCards`, `SportFrontTVPage`, `SportFrontPadPage`; rules `SportHomeRules` |
++| Home on Apple TV and iPad | `SportHomePage`, `SportHomeCards`, `SportFrontTVPage`, `SportFrontPadPage`; rules `SportHomeRules`, `SportHomeColumns` |
+ | Home on iPhone | `SportFrontPhonePage`, `SportFrontPhoneCards`, `SportPhoneModels` |
+ | Banners | `SportFrontBanners`; `SportFrontBannerModels`, `SportFrontBannerRules`, `SportBannerPad` |
+ | Home's data and refresh | `SportFrontModel`, `SportFrontModels`, `SportData` |
+-| Full lists: Live now, Coming up | `SportLiveGrid`, `SportListFilter`, `SportScheduleViews`; `SportLiveGridRules`, `SportListCardRules`, `SportScheduleRules`, `SportUpcomingPaging` |
++| Full lists: Live now, Coming up | `SportLiveGrid`, `SportListFilter`, `SportScheduleViews`; `SportLiveGridRules`, `SportListCardRules`, `SportScheduleRules`, `SportUpcomingPaging`, `SportPlannedRecord` |
+ | A game card, its colours, its long press | `SportGameCard`, `SportCardTint`, `SportsGameModels`, `SportHoldMenu` |
+ | A sport's pages | `SportPages`, `SportPageView`, `SportPageParts`; `LeaguePageModel`, `NFLPageModel`, `F1PageModel`, `CricketPageModel`, `SportEventsPageModel` |
+ | Follows | `SportFollowSettingsView`, `SportFollowSettingsModel`, `SportFollowModels`, `SettingsSportHomeView`, `SettingsSport` |
+@@ -21,9 +21,9 @@ The Sport tab, a sport's pages, the banners, follows and hide-scores. The server
+ C-P/C-Q/C-S/C-T/C-V pages.
+ 
+ **Unit tests:**
+-- Home: `SportHomeRulesTests`, `SportFrontTests`, `SportFrontLayoutTests`, `SportFrontPhoneTests`, `SportPadHomeLayoutTests`
++- Home: `SportHomeRulesTests`, `SportHomeColumnsTests`, `SportFrontTests`, `SportFrontLayoutTests`, `SportFrontPhoneTests`, `SportPadHomeLayoutTests`
+ - Banners: `SportFrontBannersTests`, `SportBannerSessionBoxTests`
+-- Lists and cards: `SportScheduleRulesTests`, `SportUpcomingPagingTests`, `SportLiveGridRulesTests`, `SportCard*Tests`, `SportListFilterTests`
++- Lists and cards: `SportScheduleRulesTests`, `SportUpcomingPagingTests`, `SportPlannedRecordTests`, `SportLiveGridRulesTests`, `SportCard*Tests`, `SportListFilterTests`
+ - Pages: `SportPage*Tests`, `CricketPageTests`, `F1PageTests`, `NFLPageTests`, `SportEventsTests`
+ - Follows, hidden scores: `SportFollowTests`, `SettingsSport*Tests`, `SportSpoiler*Tests`, `SportHideScoresWriterTests`
+ 
+-- 
+2.43.0
+

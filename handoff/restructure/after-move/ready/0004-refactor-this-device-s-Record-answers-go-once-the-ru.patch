@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:16:34 +0000
+Subject: [PATCH] refactor: this device's Record answers go once the rules show
+ their rule no longer records (shared state, #540)
+
+Refs maroge1990/PigTV#540
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ .../PigState/RecordPage+PigState.swift        |  5 +-
+ .../PigState/SportPages+PigState.swift        | 47 ++++++++++++++++++-
+ 2 files changed, 48 insertions(+), 4 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/RecordPage+PigState.swift b/PigKit/Sources/PigState/RecordPage+PigState.swift
+index 4f88c89..f3179a2 100644
+--- a/PigKit/Sources/PigState/RecordPage+PigState.swift
++++ b/PigKit/Sources/PigState/RecordPage+PigState.swift
+@@ -61,13 +61,14 @@ extension BrowseModel {
+     /// #345: a game to come that the guide does not list yet (#234): the page with no airings, "This game" its `game`
+     /// rule. Nil when there is nothing to offer (it has a listing, has started, or is not a two-sided game).
+     package func recordRequest(listing game: SportsGame, team: String? = nil, answered: SportFutureRecord.Answer? = nil,
+-                       now: Date = Date(), note: @escaping @MainActor @Sendable (Int?) -> Void = { _ in }) -> RecordRequest? {
++                       timeKnown: Bool = true, timeZone: TimeZone? = nil, now: Date = Date(),
++                       note: @escaping @MainActor @Sendable (Int?) -> Void = { _ in }) -> RecordRequest? {
+         guard let offer = SportFutureRecord.offer(game, now: now, answered: answered) else { return nil }
+         let sides = recordSides(title: game.title, league: game.league, game: game, team: team)
+         return RecordRequest(title: game.title, league: game.league, airings: [], gameId: game.id, teams: sides.teams,
+                              followedTeam: sides.followed, followedTeams: sides.followedTeams,
+                              sport: sportFront.front?.sports.first { $0.league == game.league }?.sport, isGame: true,
+-                             listing: .init(game: game, offer: offer, answered: note))
++                             listing: .init(game: game, offer: offer, timeKnown: timeKnown, timeZone: timeZone, answered: note))
+     }
+ 
+     /// A game's teams for the header and the team rules, and the team those rules follow (#49). Also the Choose a
+diff --git a/PigKit/Sources/PigState/SportPages+PigState.swift b/PigKit/Sources/PigState/SportPages+PigState.swift
+index 811ff53..da0a7e9 100644
+--- a/PigKit/Sources/PigState/SportPages+PigState.swift
++++ b/PigKit/Sources/PigState/SportPages+PigState.swift
+@@ -1,6 +1,7 @@
+ import SwiftUI
+ import Combine
+ import PigBase
++import RecordingsCore
+ import SportCore
+ 
+ // An event's channel picker and the screen-level presenter that owns it.
+@@ -78,9 +79,51 @@ final package class SportPresenter: ObservableObject {
+     /// This device's answer for a card, if any.
+     package func futureAnswer(_ game: SportsGame) -> SportFutureRecord.Answer? { futureAnswers[game.id] }
+     /// #345: an answer given on the record page (the rule added, or nil once removed), so the card says it at once.
+-    package func noteFuture(_ game: SportsGame, rule: Int?) {
++    /// `planned` (#540): a season game's, whose card never says what is set: the rules do, once read (`readRules`).
++    package func noteFuture(_ game: SportsGame, rule: Int?, planned: Bool = false) {
++        plannedAnswers[game.id] = planned ? .given : nil
+         futureAnswers[game.id] = .init(basis: game.recordWhenListed?.ruleId, rule: rule)
+     }
++    /// A season game's answer: given here, then read back from the rules (`readRules`), which ends it `plannedKept` later.
++    private enum Planned { case given, confirmed }
++    private var plannedAnswers: [String: Planned] = [:]
++    /// Long enough for a card of the game drawn before the answer (it came near meanwhile) to be read again.
++    package var plannedKept: Duration = .seconds(120)
++
++    /// #540 (Codex R1, R2): one read of the recording rules, then the answers it has caught up with go: at once any
++    /// whose rule will not record any more (deleted or switched off on another device), and a season game's soon after (the
++    /// rules say it now, and its card once it is near). So no card says for good what is no longer set. Only answers held
++    /// when a published read began.
++    package func readRules(_ browse: BrowseModel) async {
++        let held = futureAnswers
++        guard await browse.readRules() == .published else { return }
++        let recording = Set(browse.recordingStore.rules.filter { $0.recordsGame != nil }.map(\.id))
++        for (game, answer) in held where futureAnswers[game] == answer {
++            if let rule = answer.rule, !recording.contains(rule) {
++                forget(game)
++            } else if plannedAnswers[game] == .given {
++                plannedAnswers[game] = .confirmed
++                Task { [weak self, kept = plannedKept] in
++                    try? await Task.sleep(for: kept)
++                    guard let self, self.futureAnswers[game] == answer, self.plannedAnswers[game] == .confirmed else { return }
++                    self.forget(game)
++                }
++            }
++        }
++    }
++
++    private func forget(_ game: String) {
++        futureAnswers[game] = nil
++        plannedAnswers[game] = nil
++    }
++
++    /// #540: the rules now and every `every`, until the task ends (while Coming up is open).
++    package static func keepReadingRules(_ presenter: SportPresenter?, browse: BrowseModel, every: Duration = .seconds(30)) async {
++        while !Task.isCancelled {
++            if let presenter { await presenter.readRules(browse) } else { _ = await browse.readRules() }
++            do { try await Task.sleep(for: every) } catch { return }
++        }
++    }
+     /// The answer: add or remove the game's `game` rule (C-M). The card says so at its next refresh.
+     package func answerFuture(_ game: SportsGame) {
+         guard let offer = futureOffer(game), let browse = app.browse else { return }
+@@ -96,7 +139,7 @@ final package class SportPresenter: ObservableObject {
+                 if let rule = await browse.addGameRule(game) { futureAnswers[game.id] = .init(basis: game.recordWhenListed?.ruleId, rule: rule) }
+                 else { futureError = browse.actionError ?? "It couldn't be set to record. Try again." }
+             case .cancel(let id):
+-                if await browse.deleteRule(id: id) { futureAnswers[game.id] = .init(basis: game.recordWhenListed?.ruleId, rule: nil) }
++                if await browse.deleteRule(id: id, game: game.id) { futureAnswers[game.id] = .init(basis: game.recordWhenListed?.ruleId, rule: nil) }
+                 else { futureError = browse.actionError ?? "It couldn't be changed. Try again." }
+             }
+         }
+-- 
+2.43.0
+

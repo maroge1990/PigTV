@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:30:21 +0000
+Subject: [PATCH] feat: Upcoming and Catch up ask before stopping or deleting a
+ recording in progress (audit B2)
+
+Mark, 21 Dec: ask first everywhere. Cancelling one that has not started still acts at once with Undo.
+The hold menus on Sport's game cards ask too.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ PigKit/Sources/SportUI/SportFrontBanners.swift  |  7 +++++--
+ PigKit/Sources/SportUI/SportHomePage.swift      |  9 ++++++++-
+ PigKit/Sources/SportUI/SportScheduleViews.swift | 11 +++++++++++
+ 3 files changed, 24 insertions(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/SportUI/SportFrontBanners.swift b/PigKit/Sources/SportUI/SportFrontBanners.swift
+index 1280266..c9d94fd 100644
+--- a/PigKit/Sources/SportUI/SportFrontBanners.swift
++++ b/PigKit/Sources/SportUI/SportFrontBanners.swift
+@@ -144,10 +144,12 @@ extension SportGamePress {
+ 
+     /// 1.5.0 (R3): Watched / Unwatched and Delete on the banner's own recording, by its id only (Codex round 1, high:
+     /// never another copy of the game), from the list as it is, else a fresh one; nothing when it has gone or is being
+-    /// removed. Delete acts at once with the 10 s Undo, as on Recordings.
++    /// removed. Delete acts at once with the 10 s Undo, as on Recordings; one still recording is only deleted once Stop and
++    /// delete was answered (`confirmedLive`): `asksFirst` puts the question (audit B2; Codex, high).
+     @discardableResult
+     package static func recordingAction(_ action: SportFrontBannerRules.Action, gameId: String, recordingId: Int?,
+-                                app: AppModel, watched: Bool? = nil) -> Task<Void, Never>? {
++                                app: AppModel, watched: Bool? = nil, confirmedLive: Bool = false,
++                                asksFirst: (@MainActor (Recording) -> Void)? = nil) -> Task<Void, Never>? {
+         guard let browse = app.browse, let recordingId else { return nil }
+         return Task {
+             var recording = browse.recordings.first { $0.id == recordingId }
+@@ -159,6 +161,7 @@ extension SportGamePress {
+             case .toggleWatched:
+                 await browse.toggleWatched(recording, to: watched)
+                 await browse.sportFront.loadAfterWrite() // the banner's Watched / Unwatched is the server's
++            case .delete where recording.status == "recording" && !confirmedLive: asksFirst?(recording)
+             case .delete: browse.deleteWithUndo(recording, presenter: app.presenter)
+             default: break
+             }
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index 34629d4..1c0aa04 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -267,6 +267,8 @@ struct SportHomePage: View {
+     @State private var order: SportHomeRules.Order = .followingFirst
+     /// A game pressed in the list: pressed once the list has gone (never a second card over it).
+     @State private var chosen: SportsGame?
++    /// B2: Catch up's recording in progress whose Stop and delete is being confirmed.
++    @State private var deleting: Recording?
+     /// An action run once the list has gone (a play from it: the player replaces everything).
+     /// #452 (1.20.1): a hold-menu action no longer waits here: its pop-up (Record, Choose quality) opens over the list,
+     /// which stays; 1.19.0's return of the list afterwards (#429, `SportListReturn`) went with that.
+@@ -362,6 +364,10 @@ struct SportHomePage: View {
+             if !Task.isCancelled { settled = true }
+         }
+         .sportRecordFlow(flow, app: app)
++        .stopAndDeleteQuestion($deleting) { recording in
++            SportGamePress.recordingAction(.delete, gameId: recording.gameId ?? "", recordingId: recording.id, app: app,
++                                           confirmedLive: true)
++        }
+         // #452 (1.20.1): the list stays under the pop-ups opened from it (Record, Choose quality): one level over it.
+         .pigPopUp(item: $list, afterClose: afterListClosed, staysUnder: true) { shown in
+             #if os(tvOS)
+@@ -782,7 +788,8 @@ struct SportHomePage: View {
+             }
+             .accessibilityIdentifier("menu.watched")
+             Button("Delete", systemImage: "trash", role: .destructive) {
+-                SportGamePress.recordingAction(.delete, gameId: gameId, recordingId: recording.id, app: app)
++                SportGamePress.recordingAction(.delete, gameId: gameId, recordingId: recording.id, app: app,
++                                               asksFirst: { deleting = $0 })
+             }
+             .accessibilityIdentifier("menu.delete")
+         }
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index 289e76b..f50b1a3 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -200,6 +200,8 @@ struct SportUpcomingCard: View {
+     @State private var panel: String?
+     /// Sessions whose Record has been sent and not yet answered (a repeat press waits).
+     @State private var busy: Set<String> = []
++    /// B2: the recording in progress whose Stop is being confirmed.
++    @State private var stopping: ScheduledRecording?
+     /// #429: the rows' press as their style saw it (a hold never also presses a row).
+     @State private var rowPress = SportListPress()
+     /// #429 (Codex R1): the iPad has scrolled the arrival row into view (once per opening).
+@@ -324,6 +326,14 @@ struct SportUpcomingCard: View {
+             } message: { Text($0.words) }
+             .accessibilityElement(children: .contain)
+             .accessibilityIdentifier("sport.upcoming")
++            .stopRecordingQuestion($stopping, stop: stop)
++    }
++
++    /// B2: answered, the recording stops now. A stop that failed (or came after its end) says so here (Codex, medium).
++    private func stop(_ item: ScheduledRecording) {
++        Task {
++            if let error = await browse.cancelCommitted(item) { notice = PlannedNotice(title: ScheduledRules.stopFailedTitle, words: error) }
++        }
+     }
+ 
+     @ViewBuilder
+@@ -749,6 +759,7 @@ struct SportUpcomingCard: View {
+         }
+         if let schedule = found.schedule {
+             guard !schedule.isCancelling else { return }
++            if schedule.status == "recording" { stopping = schedule; return } // B2: it asks first
+             // Codex 1.15.0 R1 (high): the Undo toast lives on the page under the pop-up, so the pop-up closes first and
+             // the cancel (with its 10 s Undo) starts once it has gone: the Undo is always on screen while it can act.
+             closeThen { browse.cancelWithUndo(schedule, presenter: app.presenter) }
+-- 
+2.43.0
+

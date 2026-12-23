@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:27:57 +0000
+Subject: [PATCH] refactor: two names the sport pages' removal leaves behind,
+ where their users can reach them (shared)
+
+How many rows fit a height (PadMetrics), and how far a page may draw past its sides on the Apple TV (the page's mask). Same
+values; nothing uses them yet.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ PigKit/Sources/PigBase/PadLayout.swift        |  6 +++++
+ PigKit/Sources/SportUI/SportPageTopMask.swift |  2 ++
+ PigTVTests/PadMetricsTests.swift              | 26 +++++++++++++++++++
+ 3 files changed, 34 insertions(+)
+ create mode 100644 PigTVTests/PadMetricsTests.swift
+
+diff --git a/PigKit/Sources/PigBase/PadLayout.swift b/PigKit/Sources/PigBase/PadLayout.swift
+index c7fb0fe..6f0064a 100644
+--- a/PigKit/Sources/PigBase/PadLayout.swift
++++ b/PigKit/Sources/PigBase/PadLayout.swift
+@@ -44,6 +44,12 @@ nonisolated package struct PadMetrics: Equatable, Sendable {
+ 
+     /// A6: grid gaps.
+     package static let gap: Double = 8
++    /// How many rows of `height` fit `space` with the grid gap between them.
++    package static func rowsFitting(_ space: Double, height: Double) -> Int {
++        guard height > 0, space >= height else { return 0 }
++        return Int(((space + gap) / (height + gap)).rounded(.down))
++    }
++
+     /// A6: above and below a section label.
+     package static let labelAbove: Double = 16
+     package static let labelBelow: Double = 8
+diff --git a/PigKit/Sources/SportUI/SportPageTopMask.swift b/PigKit/Sources/SportUI/SportPageTopMask.swift
+index 1e43ca0..3558d42 100644
+--- a/PigKit/Sources/SportUI/SportPageTopMask.swift
++++ b/PigKit/Sources/SportUI/SportPageTopMask.swift
+@@ -9,6 +9,8 @@ package struct SportPageTopMask: View {
+     package var top: CGFloat = 0
+     /// #352: false: no fade at the top (the iPhone page has none: it only hides the strip's room while the strip shows).
+     package var fade = true
++    /// How far past its sides and bottom a page may draw on the Apple TV (#263): more than a focused card grows.
++    package static let tvOverdraw: CGFloat = 200
+     /// The fade over the page's first points.
+     package static let fade: CGFloat = PigSpacing.s
+     /// #339: the room the content keeps below the fade, so the first row rests fully clear of it and a focused card
+diff --git a/PigTVTests/PadMetricsTests.swift b/PigTVTests/PadMetricsTests.swift
+new file mode 100644
+index 0000000..7a0c1d2
+--- /dev/null
++++ b/PigTVTests/PadMetricsTests.swift
+@@ -0,0 +1,26 @@
++import XCTest
++@testable import PigBase
++
++// 1.8.0: iPad-only layouts (the Apple TV keeps its own metrics), so these run on the iPad and iPhone simulators only.
++#if os(iOS)
++
++/// 1.8.0 (iPad parity, SPEC-1.8.0 A6): the iPad's page metrics.
++final class PadMetricsTests: XCTestCase {
++    // A6: margins, the same in both orientations.
++    func testMarginsFollowTheScreenSize() {
++        XCTAssertEqual(PadMetrics(width: 1376, height: 1032).margin, 24)
++        XCTAssertEqual(PadMetrics(width: 1032, height: 1376).margin, 24)
++        XCTAssertEqual(PadMetrics(width: 1180, height: 820).margin, 20)
++        XCTAssertEqual(PadMetrics(width: 820, height: 1180).margin, 20)
++    }
++
++    // A2: a list in a card splits into columns before it would scroll.
++    func testCardListsSplitBeforeScrolling() {
++        XCTAssertEqual(PadCardWidth.columns(items: 12, row: 90, available: 600), 2, "6 rows of 90 fit 600")
++        XCTAssertEqual(PadCardWidth.columns(items: 24, row: 90, available: 600), 3, "at most three columns")
++        XCTAssertEqual(PadCardWidth.columns(items: 5, row: 90, available: 600), 1)
++        XCTAssertEqual(PadCardWidth.wide.fitted(screen: 820), 780, "never wider than the screen less its margins")
++        XCTAssertEqual(PadCardWidth.wide.fitted(screen: 1376), 960)
++    }
++}
++#endif
+-- 
+2.43.0
+

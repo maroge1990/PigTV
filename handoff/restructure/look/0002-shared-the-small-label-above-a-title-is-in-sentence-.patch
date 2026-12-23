@@ -1,0 +1,55 @@
+From d11c9b9773bdbae153373f152512f6319f6bd846 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:10 +0000
+Subject: [PATCH 2/4] shared: the small label above a title is in sentence case
+
+Eyebrow draws its words as given: no capitals and no letter-spacing (N2). Labels an area draws itself follow in its own patch.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../Sources/SportUI/DetailComponents+SportUI.swift   |  4 ++--
+ PigTVTests/EyebrowLookTests.swift                    | 12 ++++++++++++
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+ create mode 100644 PigTVTests/EyebrowLookTests.swift
+
+diff --git a/PigKit/Sources/SportUI/DetailComponents+SportUI.swift b/PigKit/Sources/SportUI/DetailComponents+SportUI.swift
+index 9766c13..301a80b 100644
+--- a/PigKit/Sources/SportUI/DetailComponents+SportUI.swift
++++ b/PigKit/Sources/SportUI/DetailComponents+SportUI.swift
+@@ -164,12 +164,12 @@ package struct ChannelLogoTile: View {
+     }
+ }
+ 
+-/// Small uppercase label above a title ("ON NOW", "TOMORROW").
++/// Small label above a title ("On now", "Tomorrow"), in the words' own case (N2: no capitals, no letter-spacing).
+ package struct Eyebrow: View {
+     package let text: String
+     package var colour: Color = .pigAccentText
+     package var body: some View {
+-        Text(text.uppercased()).font(DetailType.eyebrow).tracking(2.5).foregroundStyle(colour)
++        Text(text).font(DetailType.eyebrow).foregroundStyle(colour)
+     }
+ 
+     package init(text: String, colour: Color = .pigAccentText) {
+diff --git a/PigTVTests/EyebrowLookTests.swift b/PigTVTests/EyebrowLookTests.swift
+new file mode 100644
+index 0000000..bdb2c23
+--- /dev/null
++++ b/PigTVTests/EyebrowLookTests.swift
+@@ -0,0 +1,12 @@
++import XCTest
++
++/// N2: the small label above a title keeps its words' own case and spacing (it was drawn in capitals, spaced out).
++final class EyebrowLookTests: XCTestCase {
++    func testTheLabelIsNotInCapitals() throws {
++        let text = try SourceFiles.text("DetailComponents.swift")
++        let label = try XCTUnwrap(text.components(separatedBy: "struct Eyebrow: View {").dropFirst().first?
++            .components(separatedBy: "\n}").first)
++        XCTAssertFalse(label.contains("uppercased"))
++        XCTAssertFalse(label.contains("tracking"))
++    }
++}
+-- 
+2.43.0
+
