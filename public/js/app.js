@@ -433,6 +433,7 @@ App.FILES = {
     'api.js': () => API,
     'ui.js': () => UI,
     'components/PopUp.js': () => PopUp,
+    'components/ExtraTime.js': () => ExtraTime,
     'components/GameCard.js': () => GameCard,
     'favouriteStore.js': () => FavouriteStore,
     'components/VideoPlayer.js': () => VideoPlayer,

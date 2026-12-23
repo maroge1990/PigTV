@@ -22,39 +22,30 @@ Object.assign(EpgGuide.prototype, {
         ], { label: channel.name });
     },
 
-    /** The channel's programmes in the hours loaded, from what is on now. On now = watch; a later one = its window. */
+    /** The channel's programmes in the hours loaded, from what is on now. On now = watch; a later one = its pop-up. */
     showChannelDay(channel) {
         if (!channel) return;
-        const origin = this.focusIdentity(), opener = document.activeElement;
-        let next = null; // what opens in this window's place
-        const dialog = UI.dialog.create({ title: channel.name, className: 'channel-day', onClose: () => { if (!next) this.restoreFocus(origin); } });
+        const origin = this.focusIdentity();
+        let next = false; // something else opens in this pop-up's place
         const now = Date.now(), list = (channel.programmes || []).filter(p => p.stopMs > now);
-        let day = '';
-        dialog.body.innerHTML = list.length ? `<ul class="channel-day-list">${list.map((p, i) => {
-            const on = p.startMs <= now, date = UI.date(p.startMs), schedule = this.scheduleOf(p, channel);
-            const head = date !== day && !on && day ? `<li class="channel-day-date">${UI.escape(date)}</li>` : '';
-            day = date;
-            return `${head}<li><button type="button" class="channel-day-row${on ? ' is-on' : ''}" data-index="${i}">
-              <span class="channel-day-time pig-amount">${on ? 'Now' : UI.clock(p.startMs)}</span>
-              <span class="channel-day-title">${EpgGuide.recordingMarkHtml(schedule)}${UI.escape(p.title || 'Unknown')}</span></button></li>`;
-        }).join('')}</ul>` : UI.stateBlock('empty', 'No guide for this channel.');
-        dialog.footer.innerHTML = '<button type="button" class="btn btn-primary" id="channel-day-watch">Watch</button><button type="button" class="btn btn-secondary" id="channel-day-favourite"></button>';
-        const watch = () => { next = true; dialog.close(); return this.playChannel(channel.name, channel.id, channel.sourceId); };
-        const favourite = dialog.footer.querySelector('#channel-day-favourite');
-        favourite.textContent = this.favouriteText(channel);
-        favourite.addEventListener('click', async () => { await this.switchFavourite(channel); favourite.textContent = this.favouriteText(channel); });
-        dialog.footer.querySelector('#channel-day-watch').addEventListener('click', watch);
-        dialog.body.addEventListener('click', (e) => {
-            const row = e.target.closest?.('[data-index]');
-            const p = row && list[Number(row.dataset.index)];
-            if (!p) return;
-            const t = Date.now();
-            if (p.startMs <= t && p.stopMs > t) { watch(); return; }
-            next = true;
-            dialog.close();
-            this.restoreFocus(origin); // the programme's window gives the focus back to where this one was opened
-            this.showProgramDetails(this.programmeData(channel, p));
-        });
-        dialog.open(opener);
+        const watch = () => { next = true; return this.playChannel(channel.name, channel.id, channel.sourceId); };
+        const spec = () => {
+            let day = UI.date(now);
+            const rows = [{ label: 'Favourite', on: this.isFavourite(channel), stay: true, run: async () => { await this.switchFavourite(channel); if (popUp.el.open) popUp.update(spec()); } }];
+            for (const p of list) {
+                const on = p.startMs <= now, date = UI.date(p.startMs), schedule = this.scheduleOf(p, channel);
+                if (!on && date !== day) rows.push({ heading: date });
+                if (!on) day = date;
+                rows.push({ label: p.title || 'Unknown', value: on ? 'Now' : UI.clock(p.startMs), fresh: on, mark: schedule && (schedule.status === 'recording' ? 'recording' : 'set'), run: () => {
+                    const t = Date.now();
+                    if (p.startMs <= t && p.stopMs > t) { watch(); return; }
+                    next = true;
+                    this.restoreFocus(origin); // the programme's pop-up gives the focus back to where this one was opened
+                    this.showProgramDetails(this.programmeData(channel, p));
+                } });
+            }
+            return { title: channel.name, meta: list.length ? '' : 'No guide', rows, main: { label: 'Watch', run: watch } };
+        };
+        const popUp = PopUp.open({ ...spec(), onClose: () => { if (!next) this.restoreFocus(origin); } });
     }
 });

@@ -186,7 +186,7 @@ test('B2: colours come from the roles: no hex outside the token blocks, no retir
 
 test('B8: no hand-made glass; only the page behind a pop-up is blurred, by 6 px under a 15 % scrim (Mark, 14 Dec 2026)', () => {
     const blurred = ALL.filter((r) => /backdrop-filter/.test(r.body));
-    assert.deepEqual(blurred.map((r) => r.sel), ['.popup::backdrop'], 'glass is only pig-glass.css\'s .pig-glass');
+    assert.deepEqual(blurred.map((r) => r.sel), ['.ui-dialog::backdrop'], 'glass is only pig-glass.css\'s .pig-glass');
     assert.match(blurred[0].body, /background:\s*rgba\(0, 0, 0, \.15\)[\s\S]*(?<!-)backdrop-filter:\s*blur\(6px\)/);
     const media = ALL.find((r) => r.sel === '.video-container' && /--color-text-primary:\s*var\(--media-text\)/.test(r.body));
     assert.ok(media, 'everything over the picture keeps the protected dark palette');

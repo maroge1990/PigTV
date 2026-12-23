@@ -87,7 +87,7 @@ textarea:disabled {
   color: var(--color-text-primary);
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: 20px;
   box-shadow: var(--shadow-lg);
   overflow: hidden;
   overscroll-behavior: contain;
@@ -96,11 +96,15 @@ textarea:disabled {
 .ui-dialog[open] {
   display: flex;
   flex-direction: column;
-  animation: uiFade var(--transition-fast);
+  animation: dialogIn var(--transition-fast);
 }
 
+/* The page stays in sight behind every pop-up (Mark, 14 Dec 2026). */
 .ui-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(0, 0, 0, .15);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: uiFade var(--transition-fast);
 }
 
 body.ui-dialog-open {
@@ -112,18 +116,20 @@ body.ui-dialog-open {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
-  padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-md);
-  border-bottom: 1px solid var(--color-border);
+  padding: var(--space-lg) var(--space-lg) 0;
 }
 
 .ui-dialog-title {
   margin: 0;
-  font-size: var(--text-lg);
-  font-weight: 600;
+  font-size: var(--text-xl);
+  font-weight: 700;
 }
 
+/* Escape and a click outside leave a pop-up; this is for a screen reader, and shows when the keyboard reaches it. */
 .ui-dialog-close {
-  flex: 0 0 auto;
+  position: absolute;
+  top: var(--space-sm);
+  right: var(--space-sm);
   min-width: 44px;
   min-height: 44px;
   background: none;
@@ -134,6 +140,15 @@ body.ui-dialog-open {
   line-height: 1;
   cursor: pointer;
   transition: color var(--transition-fast);
+}
+
+.ui-dialog-close:not(:focus-visible) {
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .ui-dialog-close:hover {
@@ -154,9 +169,7 @@ body.ui-dialog-open {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-sm);
-  padding: var(--space-md);
-  border-top: 1px solid var(--color-border);
-  background: var(--color-bg-tertiary);
+  padding: 0 var(--space-lg) var(--space-lg);
 }
 
 .ui-dialog-footer:empty {
@@ -172,6 +185,14 @@ body.ui-dialog-open {
   margin-bottom: var(--space-xs);
   color: var(--color-text-secondary);
   font-size: var(--text-md);
+}
+
+@keyframes dialogIn {
+  from { opacity: 0; transform: scale(.94); }
+}
+
+@keyframes dialogUp {
+  from { transform: translateY(100%); }
 }
 
 @keyframes uiFade {
@@ -276,16 +297,34 @@ body.ui-dialog-open {
   line-height: 1;
 }
 
-@media (max-width: 480px) {
-  .ui-dialog {
-    width: calc(100vw - var(--space-md));
-    max-height: calc(100dvh - var(--space-md));
+/* On a phone every pop-up comes up from the bottom edge. */
+@media (max-width: 767px) {
+  .ui-dialog, .ui-dialog.popup {
+    width: 100vw;
+    max-width: 100vw;
+    margin: auto 0 0;
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
+  }
+
+  .ui-dialog[open] {
+    animation-name: dialogUp;
+  }
+
+  .ui-dialog-header {
+    padding: var(--space-md) var(--space-md) 0;
   }
 
   .ui-dialog-body {
     padding: var(--space-md);
   }
 
+  .ui-dialog-footer {
+    padding: 0 var(--space-md) var(--space-md);
+  }
+}
+
+@media (max-width: 480px) {
   .ui-toast-action,
   .ui-toast-close {
     min-width: 44px;

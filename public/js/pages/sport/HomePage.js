@@ -160,9 +160,8 @@ Object.assign(SportsPage.prototype, {
     openQuality(id) {
         const g = this.game(id);
         if (!g) return;
-        const rows = SportView.channelGroups(this.channelsOnAir(g)).flatMap(r => r.chips.flatMap(chip => chip.channels.map(c => ({ c, q: chip.q }))));
-        this.popUp = PopUp.open({ ...this.popUpHead(g, 'Quality'), rows: rows.map(({ c, q }) => (
-            { label: VideoPlayer.qualityWords(q), sub: c.name, run: () => { this.closeList(); this.watch(id, SportsPage.channelKey(c)); } })) });
+        this.popUp = PopUp.open({ ...this.popUpHead(g, 'Quality'), rows: SportView.feeds(this.channelsOnAir(g)).map(({ c, q }) => (
+            { label: SportView.qualityWords(q), sub: c.name, run: () => { this.closeList(); this.watch(id, SportsPage.channelKey(c)); } })) });
     },
 
     // ---------- an event's sessions ----------
@@ -180,7 +179,7 @@ Object.assign(SportsPage.prototype, {
                     const ev = V.event(s), over = V.terminal(s) || (ev && ev.end <= now), rec = P.recordingOf(s), mark = V.markOf([s]);
                     const run = over ? undefined : V.action(s, now) === 'watch' ? () => this.press(s.id)
                         : rec ? () => this.cancelRecording({ g: s, rec, schedule: null, gone: false }) : ev ? () => this.record(s.id) : undefined;
-                    return { label: s.session, sub: ev ? [VideoPlayer.qualityWords(V.qualityOf(ev.channel)), ev.channel.name].join(' · ') : over ? '' : 'Not on your channels yet',
+                    return { label: s.session, sub: ev ? [SportView.qualityWords(V.qualityOf(ev.channel)), ev.channel.name].join(' · ') : over ? '' : 'Not on your channels yet',
                         value: `${V.weekday(s.start)} ${V.lowClock(s.start)}`, mark, dim: !!over, stay: true, run };
                 }) };
         };
