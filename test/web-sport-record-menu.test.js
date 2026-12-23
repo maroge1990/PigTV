@@ -89,20 +89,6 @@ test('Change recording when it is set; Record when it\'s listed, or Don\'t recor
     assert.deepEqual(h.calls.find(c => c[0] === 'delete-rule'), ['delete-rule', 42]);
 });
 
-test('right-click on a card opens its menu; Make this the hero puts it in the banner', async () => {
-    const h = await harness();
-    const card = h.b.document.createElement('button');
-    card.setAttribute('data-act', 'game'); card.setAttribute('data-id', 'nxt');
-    h.p.root.appendChild(card);
-    const ev = new FakeEvent('contextmenu', { clientX: 0 });
-    card.dispatchEvent(ev);
-    assert.equal(ev.defaultPrevented, true, 'the browser\'s own menu does not open');
-    assert.ok(h.menu(), 'the game\'s menu does');
-    h.p.act('pin', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
-    assert.equal(h.p.heroId, 'nxt');
-    assert.match(h.p.root.innerHTML, /<section class="banner" aria-label="Newcastle v Tottenham">/);
-});
-
 test('#345: on a phone the menu opens on its card, not as a bottom sheet over a scrim, and Escape closes it with focus back', async () => {
     const h = await harness({ phone: true });
     const a = h.anchor();

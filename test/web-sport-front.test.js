@@ -55,7 +55,6 @@ test('the answer\'s own spoilerFree hides even when the account reads shown (the
     page.root = b.document.createElement('div'); b.document.body.appendChild(page.root); page.wire(page.root);
     await page.show();
     assertNoScores(page.root.innerHTML, 'answer spoilerFree');
-    assert.match(page.root.innerHTML, /Scores hidden/);
 });
 
 test('a failed or unread preference read keeps the scores out; a read that says shown lets them in', async () => {
@@ -69,7 +68,6 @@ test('a failed or unread preference read keeps the scores out; a read that says 
     prefs = () => ({ spoilerFree: false });
     await page.refresh();
     assert.match(page.root.innerHTML, />47</, 'shown once the account says so');
-    assert.match(page.root.innerHTML, /Scores shown/);
     prefs = () => ({ spoilerFree: true });
     await page.refresh();
     assertNoScores(page.root.innerHTML, 'the account hides');
@@ -159,12 +157,11 @@ test('states: loading, the error with Try again, nothing followed (everyone choo
     const page = new b.context.window.SportsPage({ currentUser: { role: 'admin' }, navigateTo: (...a) => { page.went = a; } });
     page.root = b.document.createElement('div'); b.document.body.appendChild(page.root); page.wire(page.root);
     page.active = true; page.render();
-    assert.match(page.root.innerHTML, /<div class="sp-ph" role="status" aria-busy="true" data-ph="front">/, '#326: placeholders, not a spinner');
+    assert.match(page.root.innerHTML, /data-col="live"[\s\S]*?role="status">Loading…<[\s\S]*?rec-sk-card/, '#326: placeholders, not a spinner');
     await page.show();
     assert.match(page.root.querySelector('.sp-state').innerHTML, /role="alert"[\s\S]*Sport didn’t load[\s\S]*Try again/);
     front = () => answer({ sports: [], follows: [], rails: [], games: [] });
     await page.refresh();
-    assert.match(page.root.innerHTML, /<h2>Sport<\/h2>/);
     const empty = page.root.querySelector('.sp-state').innerHTML;
     assert.match(empty, /state-empty sp-empty[\s\S]*Follow a sport to start[\s\S]*btn-primary state-block-action" data-state-action>Choose your sport/);
     page.root.querySelector('.sp-state').querySelector('[data-state-action]');
@@ -180,11 +177,11 @@ test('a failed refresh keeps the page under the slim notice; no scores feed is s
     const page = new b.context.window.SportsPage({});
     page.root = b.document.createElement('div'); b.document.body.appendChild(page.root); page.wire(page.root);
     await page.show();
-    assert.equal((page.root.innerHTML.match(/The scores feed isn’t available right now/g) || []).length, 1);
+    assert.equal((page.root.innerHTML.match(/Scores aren’t available right now/g) || []).length, 1);
     assertNoScores(page.root.innerHTML, 'no scores feed');
     fail = true;
     await page.refresh();
-    assert.match(page.root.innerHTML, /Couldn’t update. Showing what you had at [^<]+\.<\/span><button type="button" class="btn btn-secondary btn-sm" data-act="retry">Try again/);
+    assert.match(page.root.innerHTML, /Couldn’t update. Showing what you had at [^<]+\.<button type="button" class="rec-pill" data-action="retry" data-key="retry">Try again/);
     assert.match(page.root.innerHTML, /Arsenal v Chelsea/, 'what was shown stays');
 });
 

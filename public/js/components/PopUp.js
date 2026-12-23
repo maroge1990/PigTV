@@ -9,17 +9,20 @@
 'use strict';
 
 const PopUp = (() => {
-    /** A row: `label`, then `value` at its right; `sub` and `percent` under it; `dim` for one already watched; `checked` ticks it. */
+    /** A row: `label`, then `value` at its right; `sub` and `percent` under it; `dim` for one already watched; `checked` ticks it;
+     *  `mark` is GameCard's: 'set' to record, or 'recording'. */
     function rowHtml(row, i) {
         const e = UI.escape;
         const role = row.on !== undefined ? ` role="switch" aria-checked="${row.on}"` : row.checked !== undefined ? ` aria-pressed="${row.checked}"` : '';
         const end = row.on !== undefined ? '<span class="popup-switch" aria-hidden="true"></span>'
             : row.checked ? '<span class="popup-tick" aria-hidden="true">✓</span>'
                 : row.value ? `<span class="popup-value${row.fresh ? ' is-fresh' : ''} pig-amount">${e(row.value)}</span>` : '';
+        const mark = row.mark === undefined ? '' : `<span class="popup-mark" aria-hidden="true">${row.mark ? `<span class="rec-ring${row.mark === 'recording' ? ' is-on' : ''}"></span>` : ''}</span>`;
         const words = `<span class="popup-words"><span class="popup-label">${e(row.label)}</span>`
             + (row.sub ? `<span class="popup-sub pig-amount">${e(row.sub)}</span>` : '')
+            + (row.mark ? `<span class="visually-hidden">, ${row.mark === 'recording' ? 'recording' : 'set to record'}</span>` : '')
             + (row.percent ? `<span class="popup-bar" aria-hidden="true"><span style="width:${row.percent}%"></span></span>` : '') + '</span>';
-        return `<button type="button" class="popup-row${row.danger ? ' is-danger' : ''}${row.dim ? ' is-dim' : ''}" data-row="${i}"${role}>${words}${end}</button>`;
+        return `<button type="button" class="popup-row${row.danger ? ' is-danger' : ''}${row.dim ? ' is-dim' : ''}" data-row="${i}"${role}>${words}${end}${mark}</button>`;
     }
 
     /** Opens it; answers { close, update(spec) }. A row's `run` happens once it has closed, or in it with `stay: true`. */

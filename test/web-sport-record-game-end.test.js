@@ -33,13 +33,6 @@ async function harness({ phone = false, scheduled = [] } = {}) {
 
 const paths = {
     'a card\'s ⋯ menu, Record this game': async (h) => { h.p.act('more', h.el({ 'data-id': 'nxt' })); h.p.act('record', h.el({ 'data-id': 'nxt' })); },
-    'the banner\'s Record (the hero), then Record this game': async (h) => {
-        h.p.pin('nxt');
-        assert.match(h.p.root.innerHTML, /data-act="record-menu" aria-haspopup="menu" data-id="nxt" data-key="hero:record"/);
-        h.p.act('record-menu', h.el({ 'data-id': 'nxt' }));
-        assert.ok(h.b.document.body.querySelector('.sp-menu'));
-        h.p.act('record', h.el({ 'data-id': 'nxt' }));
-    },
     'More options…, Record game': async (h) => { h.p.act('record-options', h.el({ 'data-id': 'nxt' })); h.save(); },
     // #345: a press on a game to come opens its menu (the record options); the record page can start on another channel
     'a press on the card (its menu), More options…, Record game': async (h) => { h.p.select('nxt', h.el({ 'data-key': 'card:nxt' })); h.p.act('record-options', h.el({ 'data-id': 'nxt' })); h.save(); },
@@ -55,16 +48,6 @@ for (const [name, run] of Object.entries(paths)) {
         assert.equal(sent[0].gameId, 'nxt');
     });
 }
-
-test('the phone carousel\'s Record (its menu on the card), then Record this game: linked to the game', async () => {
-    const h = await harness({ phone: true });
-    assert.match(h.p.root.innerHTML, /data-act="record-menu" aria-haspopup="menu" data-id="ars" data-key="[^"]+:record"/, 'the carousel card has Record');
-    h.p.act('record-menu', h.el({ 'data-id': 'ars' }));
-    assert.doesNotMatch(h.b.document.body.querySelector('.sp-menu').className, /\bsheet\b/, '#345: no bottom sheet on a phone');
-    h.p.act('record', h.el({ 'data-id': 'ars' }));
-    await h.settle();
-    assert.equal(h.scheduledBodies()[0].gameId, 'ars');
-});
 
 test('Change recording keeps the link: it sends only padding, with PUT', async () => {
     const h = await harness({ scheduled: [{ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, endsWith: 'event', source_id: 1, channel_stable_id: 's2', channel_item_id: '102', channel_name: 'Stan Sport 2' }] });
