@@ -239,21 +239,23 @@ export interface Cost { any: boolean; earlier: ScheduledRow | null }
 /**
  * D-93: what recording `schedule` on a pool would cost the other bookings: those beaten once it runs there (a running recording is
  * never stopped, so it then comes before every one of them) that are not beaten with things as they are now. One that waits for the
- * winner it already lost to (storedHolds) will not record, so it costs nothing and is in nobody's way.
+ * winner it already lost to (storedHolds) will not record, so it costs nothing and is in nobody's way. Nor does one that such a
+ * booking beats: it is held back by it (holds() counts every booking), and to wait for it would be to wait for each other.
  */
 function costsOf(schedule: ScheduledRow, booked: ScheduledRow[], settings: ClashSettings, getById: (id: number) => ScheduledRow | null | undefined): (pool: Pool) => Cost {
     const running = coordinator.recordingPools();
     const beatenOn = (from: ScheduledRow[], on: Map<number, Pool>) => clashOutcome(from, settings, { hard: true, on }).beatenBy;
-    const held = booked.some(r => r.clash_winner) ? storedHolds(booked, beatenOn(booked, running), getById) : new Map();
+    const listed = beatenOn(booked, running);
+    const held = storedHolds(booked, listed, getById);
     const rows = booked.filter(r => r.id === schedule.id || !held.has(r.id));
-    const anyway = beatenOn(rows, running);
+    const anyway = held.size ? beatenOn(rows, running) : listed;
     const started = [...rows.filter(r => r.id !== schedule.id), { ...schedule, status: 'recording' } as ScheduledRow];
     const known: Map<Pool, Cost> = new Map();
     return (pool) => {
         let cost = known.get(pool);
         if (!cost) {
             const beaten = beatenOn(started, new Map([...running, [schedule.id, pool]]));
-            const lost = rows.filter(r => r.id !== schedule.id && beaten.has(r.id) && !anyway.has(r.id)).sort(outranks);
+            const lost = rows.filter(r => r.id !== schedule.id && beaten.has(r.id) && !anyway.has(r.id) && !listed.has(r.id)).sort(outranks);
             cost = { any: lost.length > 0, earlier: lost.find(r => outranks(r, schedule) < 0) ?? null };
             known.set(pool, cost);
         }

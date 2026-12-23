@@ -339,6 +339,8 @@ test('a recording that would outlast the one it joins is weighed by itself: it o
     try { await engine.tick(); } finally {
         replaceExport(coordinator, 'requestForRecording', realRequest);
         engine._active.delete(K.id);
+        // its own capture, of an address that is not there, is stopped: failing later, it would hold Second back in another test
+        for (const id of [...engine._active.keys()]) await engine.cancelScheduled(id);
     }
     assert.equal(opened[0], B.id);
 });
@@ -363,6 +365,22 @@ test('a booking that waits for the winner it already lost to costs nothing: nobo
     assert.equal(c.verdict.allowed, true);
     assert.equal(coordinator._prompts.size, 0);
 });
+
+// Both lost to a recording that has ended, so the first never records and the second is held back by the first. Counted as a
+// booking to leave the provider to, the second and the one due waited for each other, and nothing recorded on an idle provider.
+for (const [channel, watched] of [[1, false], [11, true]]) for (const lasts of [HOUR, 2 * HOUR]) {
+    test(`one held back by a booking that will not record costs nothing either (channel ${channel}, ${lasts / HOUR} h)`, async () => {
+        const winner = book(2, { startIn: -HOUR / 2, lasts: HOUR / 2 + 60000 });
+        const first = book(1, { startIn: -3000, lasts }), second = book(13, { startIn: -2000, lasts });
+        scheduled.setStatus(winner.id, 'completed');
+        scheduled.setStatus(first.id, 'waiting', { clash_winner: winner.id });
+        scheduled.setStatus(second.id, 'waiting', { clash_winner: first.id });
+        if (watched) await viewer(B);
+        const c = await choose(book(channel, { startIn: -1000 }));
+        assert.deepEqual([c.on, c.verdict.allowed, c.beatenBy], [A.id, true, undefined], 'on the main provider, which nobody uses');
+        assert.equal(coordinator._prompts.size, 0, 'no viewer is asked');
+    });
+}
 
 test('the question moves to another provider: its viewers are asked afresh, with their whole time to answer', async () => {
     const s = scheduled.getById(book(12, { startIn: -1000 }).id), settings = await db.settings.get();
