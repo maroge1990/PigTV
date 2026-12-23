@@ -180,6 +180,20 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   (`stereo-tried` in the work folder, made first): after any failure or a restart, and when the recordings folder is on the
   captures' own file system or that cannot be told, the MP4 has its Dolby track alone. It costs about 80 s of CPU for each recorded
   hour (4 s without it) and 88 MB. Preparation of an older capture adds none: that file is served before its check. The watch copy still has Dolby alone: hls.js cannot play it, and the web player says so.
+- **Dolby sound can be stamped by a clock of its own** (#549): one provider's is 26 hours from the picture's and runs at two thirds of its
+  speed; ffmpeg pulls every packet back to the last, whatever `-dts_delta_threshold` says, and the sound is over in a third of the time.
+  `soundClock.mts` sits between the shared feed and the capture's ffmpeg. When the sound is over a minute from its program's picture and its
+  stamps don't keep up with its frames' length, it is timed by that length and the picture beside it (lost frames alone slipped it 1.3 s in 4
+  minutes). Both signs are needed: the picture alone (stopped, late, uneven) made a good feed lose sound. Any other feed passes byte for byte,
+  and no packet is ever left out. Not covered: a capture on its own connection (also one whose first shared connection failed), AAC, live play
+  and its probe (#550), and a wrong clock while it is within a minute.
+  **That gives the speed, not lip sync:** the provider sent the sound 32 s ahead of its picture, on two connections an hour apart (what is said
+  against what is shown), and none of its clocks says so. So a recording found on such a stream in its first 20 seconds begins
+  again on another copy of the channel that is free and up (`recordingSound.mts`, D-91): its start is thrown away, its row goes, and its schedule is
+  due again, so the usual start chooses the copy, asks for its connection and joins nothing. Once per schedule (over a restart too), with 2 minutes left and appdata free enough for a start, and not
+  while another recording reads that feed or waits for a turn. Otherwise it stays to the end: copies in different formats don't join (HEVC after
+  H.264 had no picture). A copy that sends nothing costs 45 to 50 s, then it goes back. Only the feed's first sound counts, the one the
+  finished file has. The stream is remembered for a week (`meta.wrong_sound`) and offered last at a start, but before a copy that just failed.
 - **A finished recording's file is never written in place** (D-83, #374): every writer makes a new file and renames it
   into place. `/stream` and `media.mp4` make a finished file read-only when they serve it, and only a finished one gets a
   strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one. An MP4 moved from

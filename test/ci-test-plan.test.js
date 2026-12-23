@@ -30,6 +30,7 @@ const EXPECTED_SKIP = [
     'test/recording-thumbnails-ffmpeg.test.js', // #378: the other thumbnail tests use a stand-in
     'test/recording-web-sound.test.js',
     'test/shared-session-accounting.test.js',
+    'test/sound-clock.test.js',
 ];
 
 test('the skip set is exactly the pinned list', () => {
