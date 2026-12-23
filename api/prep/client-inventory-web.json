@@ -32,7 +32,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:276"
+        "public/js/app.js:275"
       ]
     },
     {
@@ -43,7 +43,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:238"
+        "public/js/app.js:237"
       ]
     },
     {
@@ -1336,7 +1336,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:556"
+        "public/js/app.js:558"
       ]
     }
   ]
