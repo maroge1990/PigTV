@@ -1276,6 +1276,18 @@ test('a season ESPN calls final is the finals, whatever its number (the NRL\'s i
     assert.equal(stageOf({ week: { number: 4 }, seasonType: { type: 2, name: 'Regular Season' }, season: { year: 2026 } }, {}, 'australian-football/afl'), 'Round 4');
 });
 
+test('#565: the board’s season is this event’s only when it is of the same year', () => {
+    const { normalize } = load('services/sportsScoresEspn.mts');
+    const nrl = path.join(__dirname, 'fixtures/espn/league/nrl-scoreboard.json'), stage = year => {
+        const board = JSON.parse(fs.readFileSync(nrl, 'utf8'));
+        board.events[0].season = { year: 2026, type: 2 };
+        for (const of of [board.season, board.leagues?.[0]?.season]) if (of) of.year = year;
+        return normalize(board, 'NRL', 'rugby-league/3')[0].stage;
+    };
+    assert.equal(stage(2026), 'Finals week 4');
+    assert.equal(stage(2025), 'Round 4', 'last year’s finals say nothing of this game');
+});
+
 test('1.4.0 (C-O additive): a scoreboard game carries its stage on its card, absent when ESPN gives none', () => {
     const { normalize } = load('services/sportsScoresEspn.mts');
     const ev = (extra) => ({ id: 'e1', date: '2026-12-08T10:00Z', ...extra, competitions: [{ id: '501', date: '2026-12-08T10:00Z', status: { type: { state: 'pre' } },
