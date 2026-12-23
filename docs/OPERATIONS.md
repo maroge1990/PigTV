@@ -4,7 +4,7 @@ Running the container on Unraid (or anywhere else). Image: `ghcr.io/maroge1990/p
 
 ## Deployment
 
-Unraid box "PassyFlix", `http://192.168.1.235:3000`, container **`PigTV`**, reached over Tailscale only. Data folder on the host: `/mnt/user/appdata/pigtv/data` (→ `/app/data`; back it up before a risky deploy). **Recordings:** host path `/mnt/remotes` → container `/app/recordings`, Access Mode **Read/Write - Slave** (an SMB share that mounts late or reconnects then appears inside the container); the recordings folder setting is `/app/recordings/SERVER01_Video/Recordings`. A plain bind of the share's subfolder went stale and showed Unraid's 1 MB tmpfs. Mark deploys (Unraid → Docker → PigTV → **Force Update**); env vars are set on the same Edit page.
+Unraid box "PassyFlix", `http://192.168.1.235:3000`, container **`PigTV`**, reached over Tailscale only. Data folder on the host: `/mnt/disk1/appdata/pigtv/data` (→ `/app/data`; back it up before a risky deploy). It is the folder `/mnt/user/appdata/pigtv/data` shows, mapped by its disk since 24 Dec 2026: through Unraid's shared folders the database read 5 to 7 times slower. While PigTV runs, open its database by the disk path only: SQLite's locks may not meet across the two. Unraid's Appdata Backup lists `/mnt/disk1/appdata/pigtv` as an allowed source, or it would skip PigTV's data. **Recordings:** host path `/mnt/remotes` → container `/app/recordings`, Access Mode **Read/Write - Slave** (an SMB share that mounts late or reconnects then appears inside the container); the recordings folder setting is `/app/recordings/SERVER01_Video/Recordings`. A plain bind of the share's subfolder went stale and showed Unraid's 1 MB tmpfs. Mark deploys (Unraid → Docker → PigTV → **Force Update**); env vars are set on the same Edit page.
 
 **Image tags (D-45, D-58).** CI builds, tests and pushes `:latest` and `:sha-<commit>` for every green push to `main`; the
 rig follows `:latest`. Production's template points at **`ghcr.io/maroge1990/pigtv:release`**, which only
@@ -81,7 +81,7 @@ Add two optional Variables to the `PigTV` container template:
 | User ID | `PUID` | `99` |
 | Group ID | `PGID` | `100` |
 
-Nothing else changes: `/mnt/user/appdata/pigtv/data` -> `/app/data`, `/mnt/remotes` -> `/app/recordings`
+Nothing else changes: `/mnt/disk1/appdata/pigtv/data` -> `/app/data`, `/mnt/remotes` -> `/app/recordings`
 (Read/Write - Slave), the transcode tmpfs, and the `/dev/dri` device stay as they are.
 
 **Icon and WebUI:** the image carries `net.unraid.docker.icon` and `net.unraid.docker.webui` labels (0208). If the
@@ -173,7 +173,7 @@ docker exec PigTV sh scripts/backup-db.sh
 ```
 
 Writes an application-consistent, compact copy (`VACUUM INTO`, safe while the server runs; 0489), gzipped (#43), to
-`/app/data/backups/content-<timestamp>-<reason>.db.gz`. On Unraid that is `/mnt/user/appdata/pigtv/data/backups/`.
+`/app/data/backups/content-<timestamp>-<reason>.db.gz`. On Unraid that is `/mnt/disk1/appdata/pigtv/data/backups/`.
 
 **Automatic (0213, R12):** the server takes the same copy itself, `pre-migration` before a new build opens the database
 (so a failed migration can be undone) and `nightly` once a day; the Status page lists them. Each copy is checked
@@ -203,7 +203,7 @@ The copies sit on the appdata disk: copy `backups/` off the box now and then (a 
 disk). Settings → Status → Database backups → **Download newest backup** is one way (see "Diagnose without SSH").
 
 **Segmented recordings (0218, R3; always on since 0494, D-48):** recordings in progress live in
-`/app/data/recordings-work/` (on Unraid `/mnt/user/appdata/pigtv/data/recordings-work/`) until their MP4 is on the
+`/app/data/recordings-work/` (on Unraid `/mnt/disk1/appdata/pigtv/data/recordings-work/`) until their MP4 is on the
 share. Leave room in appdata for the longest recording (twice that while an HEVC one is watched from the start), and
 exclude `recordings-work/` from any appdata backup: it is large and short-lived. Never delete it by hand while Status lists
 something in it: a recording that waits for the share is only there. Status →
@@ -217,7 +217,7 @@ the previous image first):
 
 1. Stop the container (Unraid → Docker → PigTV → Stop).
 2. Go to the data folder and make a new rollback folder named with the date and time:
-   `cd /mnt/user/appdata/pigtv/data && R=before-restore-$(date +%Y%m%d-%H%M%S) && mkdir "$R"`
+   `cd /mnt/disk1/appdata/pigtv/data && R=before-restore-$(date +%Y%m%d-%H%M%S) && mkdir "$R"`
 3. Copy the live database and whichever of its side files exist into it, and list what was saved:
    `for f in content.db content.db-wal content.db-shm; do [ -e "$f" ] && cp -p "$f" "$R/"; done; ls -l "$R"`.
    `content.db` must be in the list; if it is not, stop here.
@@ -227,7 +227,7 @@ the previous image first):
    an empty or missing file, a damaged one, or one without PigTV's tables (`meta`, `app_sources`, `app_users`,
    `playlist_items`) stops it, and the live database is moved only after it prints `OK to restore`.
    ```
-   cd /mnt/user/appdata/pigtv/data && B="backups/content-<timestamp>-<reason>.db.gz" && (
+   cd /mnt/disk1/appdata/pigtv/data && B="backups/content-<timestamp>-<reason>.db.gz" && (
      set -e
      rm -f restore.db
      test -s "$B"
@@ -264,7 +264,7 @@ the previous image first):
 
 **Rolling back that restore** (from the same folder, `before-restore-<date-time>`):
 
-1. Stop the container, then `cd /mnt/user/appdata/pigtv/data && R=before-restore-<date-time>` (the name from step 5).
+1. Stop the container, then `cd /mnt/disk1/appdata/pigtv/data && R=before-restore-<date-time>` (the name from step 5).
 2. Confirm the saved database is there: `ls -l "$R/content.db"`. If it is not, stop here and ask for help.
 3. Remove the live database and any side file the saved set does not have:
    `rm -f content.db; for f in content.db-wal content.db-shm; do [ -e "$R/$f" ] || rm -f "$f"; done`

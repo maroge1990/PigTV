@@ -30,7 +30,7 @@ import type { Request, Response } from 'express';
 const router = express.Router();
 import fs from 'fs';
 import path from 'path';
-import childProcess from 'child_process';
+import { spawn } from '../services/childSpawn.mts';
 import * as sqlite from '../db/sqlite.mts';
 import * as logoCache from '../services/logoCache.mts';
 
@@ -39,7 +39,6 @@ import appRoot from '../appRoot.mts';
 import crypto from 'crypto';
 import * as svgRaster from '../services/svgRaster.mts';
 
-const { spawn } = childProcess;
 const { getDb } = sqlite;
 const { LOGO_CACHE_VERSION } = logoCache;
 const { LOGOS_DIR } = appRoot;

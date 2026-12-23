@@ -12,6 +12,17 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 // once, instead of a slow (or dead) provider URL on every guide load. Not an
 // open image proxy: only a key registered via services/logoCache.js (because
 // it actually appeared as a channel/EPG logo) resolves to anything.
+// #587: with `noHandles` set, Node's answer to EMFILE: a process with no pipes, its 'error' in the next tick.
+const childProcess = require('node:child_process');
+const realSpawn = childProcess.spawn;
+let noHandles = false;
+childProcess.spawn = (...args) => {
+    if (!noHandles) return realSpawn(...args);
+    const proc = new (require('node:events').EventEmitter)();
+    process.nextTick(() => proc.emit('error', new Error('spawn EMFILE')));
+    return proc;
+};
+
 const sandbox = serverSandbox('logo-cache');
 process.chdir(sandbox);
 
@@ -147,6 +158,19 @@ for (const [label, write] of [['headers, then nothing', () => {}], ['headers and
         }
     });
 }
+
+test('#587: with no file handles left the original logo is kept and the server goes on', async () => {
+    const { storableLogo } = logoRoute();
+    const uncaught = [], onUncaught = (err) => { uncaught.push(err.message); };
+    process.on('uncaughtException', onUncaught);
+    noHandles = true;
+    try {
+        const unknown = Buffer.from('not a size anyone can read');
+        assert.equal((await storableLogo('ffmpeg', unknown, 'image/png')).buffer, unknown);
+        await new Promise(r => setTimeout(r, 20));
+        assert.deepEqual(uncaught, []);
+    } finally { noHandles = false; process.off('uncaughtException', onUncaught); }
+});
 
 test('S6: a conversion whose ffmpeg never exits is killed at its deadline and the original is kept', async () => {
     const { storableLogo } = logoRoute();

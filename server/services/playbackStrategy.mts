@@ -322,17 +322,14 @@ async function resolve({ url, capabilities = {}, settings, ffprobePath, owner = 
     try {
         await session.start();
     } catch (err: any) {
-        if (err.superseded) throw stoppedStart();
-        if (err.ingestJoinGone) {
-            // #371: the feed it was to join went before its session read it: the session goes, nothing else is opened.
-            try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
-            throw err;
-        }
-        if (!err.resolveDeadline) throw err;
-        // Codex (#348): the shared ingest had nothing by the deadline: a failed start for a provider reason; the
-        // registered session goes (after its teardown) before the walk gives the lease back.
-        console.warn(`[Playback] resolve on ${providerLabel(providerId)}: the shared ingest had nothing by the resolve's deadline`);
+        // #587: a start that failed leaves no session behind, whatever the reason; it goes (after its teardown) before the
+        // walk gives the lease back.
         try { await transcodeSession.removeSession(session.id); } catch (e) { /* already gone */ }
+        if (err.superseded) throw stoppedStart();
+        // #371 (ingestJoinGone): the feed it was to join went before its session read it: nothing else is opened.
+        if (!err.resolveDeadline) throw err;
+        // Codex (#348): the shared ingest had nothing by the deadline: a failed start for a provider reason.
+        console.warn(`[Playback] resolve on ${providerLabel(providerId)}: the shared ingest had nothing by the resolve's deadline`);
         throw deadlineSpentError();
     }
 

@@ -62,9 +62,12 @@ const text = (v: unknown, max: number): string | null => (v === null || v === un
 
 /**
  * The reason recorded for a lost session: `repeating` when its shared feed ended for sending the same
- * clip again and again (#324, ingest.mts), else from how it was lost.
+ * clip again and again (#324, ingest.mts), `too-slow` when that feed ended its reader for falling behind and `disk-full` when
+ * the transcode folder was (#586: neither is the provider's fault), else from how it was lost.
  */
-function reasonOf(how: Text, session: { feedLost?: { reason?: string | null | undefined } | null | undefined } | null = null): string {
+function reasonOf(how: Text, session: { feedLost?: { reason?: string | null | undefined } | null | undefined; diskFull?: boolean } | null = null): string {
+    if (session?.diskFull) return 'disk-full';
+    if (session?.feedLost?.reason === 'slow-consumer') return 'too-slow';
     if (session && session.feedLost && session.feedLost.reason === 'repeating') return 'repeating';
     // #332: the provider's placeholder (a still slate) ended the feed.
     if (session && session.feedLost && session.feedLost.reason === 'placeholder') return 'placeholder';

@@ -9,9 +9,9 @@
 
 import { AdtsSniffer, copyableObjectType } from './adtsProfile.mts';
 import { isStreamUrl, NOT_A_STREAM_URL } from './streamUrl.mts';
-import childProcess from 'node:child_process';
+import { spawn } from './childSpawn.mts';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { Readable } from 'node:stream';
-const { spawn } = childProcess;
 import { redact } from '../redact.mts';
 
 /** ffprobe's own answer, as far as it is read here (plus the labels the probe itself saw, FR-9). */
@@ -161,7 +161,8 @@ function probeStream(url: string, ffprobePath: string, userAgent: string | null 
             feed ? 'pipe:0' : url
         ];
 
-        const proc = spawn(ffprobePath, args);
+        let proc: ChildProcessWithoutNullStreams;
+        try { proc = spawn(ffprobePath, args); } catch (err) { feed?.leave(); return reject(err); }
         // FR-9 (0302): the AAC label in the ADTS headers, which ffprobe does not report; only
         // a probe through the shared ingest sees the bytes (a direct probe leaves it unknown).
         const sniffer = feed ? new AdtsSniffer() : null;

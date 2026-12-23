@@ -2001,7 +2001,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `providerDown` | A provider has been down for 10 minutes; when it works again | admins, as all below | `SERVER` |
 | `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
 | `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |
-| `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old; when they update again | | `SERVER` |
+| `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old, and once more, as critical, at three days; when they update again | | `SERVER` |
 | `newDevice` | A device was paired, by anyone; not to that device itself, whose own changes to the switches and quiet hours do not count for it | | `NEW_DEVICE` |
 | `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
 
