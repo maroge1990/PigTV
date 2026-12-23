@@ -336,11 +336,11 @@ test('#564 Record another day: Record waits for the schedules, so the day alread
         assert.ok(record().disabled, 'not until the day shown is known to be free');
         answered();
         await settle();
-        assert.ok(!record().disabled, fails ? 'the list not read: the day shown stays' : 'read');
+        assert.equal(!!record().disabled, fails, fails ? 'the list not read: a choice is asked for first' : 'read');
     }
 });
 
-test('#564 Record another day: a list that never answers does not leave Record off', async () => {
+test('#564 Record another day: a list that never answers asks for a choice before Record', async () => {
     const f = answer(), g = f.games.find(x => x.id === 'nxt'), c = g.channels[0];
     const slot = (n) => ({ ...c, start: g.start + n * DAY, end: g.start + n * DAY + 7 * H });
     Object.assign(g, { recording: { scheduleId: 4, status: 'scheduled' }, channels: [slot(0)], slots: [slot(0), slot(1)] });
@@ -350,5 +350,9 @@ test('#564 Record another day: a list that never answers does not leave Record o
     h.p.gameMenu('nxt').find(r => r.label === 'Record another day').run();
     await new Promise((r) => setTimeout(r, 40));
     await settle();
-    assert.ok(!h.p.window.d.footer.children.find(b => b.getAttribute('data-act') === 'r-save').disabled);
+    const record = () => h.p.window.d.footer.children.find(b => b.getAttribute('data-act') === 'r-save');
+    assert.ok(record().disabled, 'which day is set is not known: nothing is saved on a guess');
+    assert.match(h.p.window.d.body.innerHTML, /Choose a channel to record on/);
+    h.p.recordAct('r-on', { getAttribute: () => '1' }, h.p.window.st);
+    assert.ok(!record().disabled, 'chosen');
 });

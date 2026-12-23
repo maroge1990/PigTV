@@ -146,6 +146,10 @@ Object.assign(SportsPage.prototype, {
             const free = (a) => !this.scheduleForAiring(st.g, a, rows);
             const next = free(st.airings[was]) ? -1 : st.airings.findIndex(free);
             if (next >= 0) st.index = next;
+        } else if (!st.chosen && !Array.isArray(rows)) {
+            // not known which day is set already: nothing is saved until one is chosen
+            st.index = -1;
+            st.error = 'Couldn’t check what is already set to record. Choose a channel to record on.';
         }
         w.redraw();
     },
