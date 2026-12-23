@@ -738,6 +738,8 @@ const Dialogs = (() => {
             if (hit && hit.closest && hit.closest('.ui-dialog-close')) { ctl.close(); return; }
             if (hit !== el || downOn !== el) return;
             downOn = null;
+            // the second press of a double click that opened the dialog, not an answer to it (#573, #564)
+            if (e.detail > 1) return;
             const r = el.getBoundingClientRect();
             if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) ctl.close();
         });
