@@ -16,19 +16,19 @@
   <link rel="apple-touch-icon" href="/img/brand/web-light-180.png">
   <link rel="manifest" href="/site.webmanifest">
   <script src="/js/theme.js?v=1"></script>
-  <link rel="stylesheet" href="css/main.css?v=7">
+  <link rel="stylesheet" href="css/main.css?v=8">
   <link rel="stylesheet" href="css/live.css?v=1">
-  <link rel="stylesheet" href="css/guide.css?v=1">
-  <link rel="stylesheet" href="css/settings.css?v=2">
+  <link rel="stylesheet" href="css/guide.css?v=2">
+  <link rel="stylesheet" href="css/settings.css?v=3">
   <link rel="stylesheet" href="css/controls.css?v=2">
-  <link rel="stylesheet" href="css/content.css?v=1">
+  <link rel="stylesheet" href="css/content.css?v=2">
   <link rel="stylesheet" href="css/states.css?v=1">
-  <link rel="stylesheet" href="css/responsive.css?v=2">
-  <link rel="stylesheet" href="css/admin.css?v=2">
+  <link rel="stylesheet" href="css/responsive.css?v=3">
+  <link rel="stylesheet" href="css/admin.css?v=3">
   <link rel="stylesheet" href="css/live-controls.css?v=1">
-  <link rel="stylesheet" href="css/recordings.css?v=2">
+  <link rel="stylesheet" href="css/recordings.css?v=3">
   <link rel="stylesheet" href="css/providers.css?v=1">
-  <link rel="stylesheet" href="css/last.css?v=2">
+  <link rel="stylesheet" href="css/last.css?v=3">
   <link rel="stylesheet" href="css/pig-radiance.css?v=1">
   <link rel="stylesheet" href="css/pig-glass.css?v=1">
   <link rel="stylesheet" href="css/sport.css?v=8">
@@ -39,11 +39,30 @@
 
 <body class="pig-canvas-bloom">
   <div id="app">
-    <!-- Navigation -->
-    <nav class="navbar pig-glass" aria-label="Main">
-      <div class="navbar-brand">
-        <span class="brand-lockup" role="img" aria-label="PigTV"></span>
-        <span id="version-badge" class="version-badge"></span>
+    <!-- Navigation: the pig, the tabs in one pill (at the foot of the window on a phone), Search -->
+    <nav class="navbar" aria-label="Main">
+      <span class="nav-pig" role="img" aria-label="PigTV"></span>
+      <div class="navbar-menu pig-glass" id="navbar-menu">
+        <a href="#live" class="nav-link active" aria-current="page" data-page="live">
+          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M21 6h-7.59l3.29-3.29L16 2l-4 4-4-4-.71.71L10.59 6H3a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8a2 2 0 0 0-2-2zm0 14H3V8h18v12zM9 10v8l7-4z" /></svg></span>
+          <span>Live TV</span>
+        </a>
+        <a href="#guide" class="nav-link" data-page="guide">
+          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" /></svg></span>
+          <span>TV Guide</span>
+        </a>
+        <a href="#sports" class="nav-link" data-page="sports">
+          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2c1.2 0 2.3.3 3.3.8L12 7.2 8.7 4.8A8 8 0 0 1 12 4zM5.3 8.1 8 10.1l-1 3.2-2.6.1A8 8 0 0 1 5.3 8.1zm13.4 0a8 8 0 0 1 .9 5.3l-2.6-.1-1-3.2 2.7-2zM9.4 14.4h5.2l1.6 2.8A8 8 0 0 1 12 20a8 8 0 0 1-4.2-2.8l1.6-2.8z" /></svg></span>
+          <span>Sport</span>
+        </a>
+        <a href="#recordings" class="nav-link" data-page="recordings">
+          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z" /></svg></span>
+          <span>Recordings</span>
+        </a>
+        <a href="#settings" class="nav-link" data-page="settings">
+          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L3.16 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.04.64.09.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.58 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" /></svg></span>
+          <span>Settings</span>
+        </a>
       </div>
       <!-- #57 (D-66): Search, from every page. -->
       <button type="button" class="nav-search-btn" id="nav-search" aria-label="Search" title="Search (/)">
@@ -51,57 +70,6 @@
           <path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
         </svg>
       </button>
-      <button class="mobile-menu-toggle" id="mobile-menu-toggle" aria-label="Menu" aria-expanded="false" aria-controls="navbar-menu">
-        <span></span>
-        <span></span>
-        <span></span>
-      </button>
-      <div class="navbar-menu" id="navbar-menu">
-        <a href="#" class="nav-link active" aria-current="page" data-page="live" aria-label="Live TV" title="Live TV">
-          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-              class="icon">
-              <path
-                d="M21 6h-7.59l3.29-3.29L16 2l-4 4-4-4-.71.71L10.59 6H3a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8a2 2 0 0 0-2-2zm0 14H3V8h18v12zM9 10v8l7-4z" />
-            </svg></span>
-          <span>Live TV</span>
-        </a>
-        <a href="#" class="nav-link" data-page="guide" aria-label="TV Guide" title="TV Guide">
-          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-              class="icon">
-              <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
-            </svg></span>
-          <span>TV Guide</span>
-        </a>
-        <a href="#sports" class="nav-link" data-page="sports" aria-label="Sport" title="Sport">
-          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-              class="icon" aria-hidden="true">
-              <path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2c1.2 0 2.3.3 3.3.8L12 7.2 8.7 4.8A8 8 0 0 1 12 4zM5.3 8.1 8 10.1l-1 3.2-2.6.1A8 8 0 0 1 5.3 8.1zm13.4 0a8 8 0 0 1 .9 5.3l-2.6-.1-1-3.2 2.7-2zM9.4 14.4h5.2l1.6 2.8A8 8 0 0 1 12 20a8 8 0 0 1-4.2-2.8l1.6-2.8z" />
-            </svg></span>
-          <span>Sport</span>
-        </a>
-        <a href="#" class="nav-link" data-page="recordings" aria-label="Recordings" title="Recordings">
-          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-              class="icon">
-              <path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z" />
-            </svg></span>
-          <span>Recordings</span>
-        </a>
-        <a href="#" class="nav-link admin-only" data-page="status" aria-label="Status" title="Status" style="display:none;">
-          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-              class="icon">
-              <path d="M3 13h2v8H3v-8zm4-6h2v14H7V7zm4 3h2v11h-2V10zm4-7h2v18h-2V3zm4 9h2v9h-2v-9z" />
-            </svg></span>
-          <span>Status</span>
-        </a>
-        <a href="#" class="nav-link" data-page="settings" aria-label="Settings" title="Settings">
-          <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-              class="icon">
-              <path
-                d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L3.16 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.04.64.09.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.58 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
-            </svg></span>
-          <span>Settings</span>
-        </a>
-      </div>
     </nav>
 
     <!-- Active recording warning. Shown by app.js when a DVR recording is in
@@ -419,45 +387,112 @@
         </div>
       </div>
 
-      <!-- Status Page (admin; 0124) -->
-      <div id="page-status" class="page">
-        <div class="settings-container status-container">
-          <div class="page-header status-header">
-            <h2>Status</h2>
-            <span id="status-updated" class="setting-hint"></span>
-          </div>
-          <div id="status-content">
-            <div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div>
-          </div>
-          <!-- 0147: EPG categories (GET /api/sports/categories), loaded when the page is shown, not every 5 s -->
-          <div id="status-epg-categories"></div>
-        </div>
-      </div>
-
-      <!-- Settings Page -->
+      <!-- Settings Page: one menu in two groups, the chosen page beside it (on a phone, the menu and then the page) -->
       <div id="page-settings" class="page">
-        <div class="settings-container">
-          <div class="page-header"><h2>Settings</h2></div>
-
-          <!-- Tabs -->
-          <!-- 0182: six tabs. Channels has three views (the strip below); Playback and System
-               show their panels one under the other. Backup links opens from a provider card. -->
-          <div class="tabs" role="tablist" aria-label="Settings">
-            <button class="tab admin-tab" data-tab="providers" id="providers-tab" style="display:none;">Providers</button>
-            <button class="tab" data-tab="channels">Channels</button>
-            <button class="tab active" data-tab="playback">Playback</button>
-            <button class="tab" data-tab="recording">Recording</button>
-            <button class="tab" data-tab="sports">Sport</button>
-            <button class="tab" data-tab="system">System</button>
-          </div>
+        <div class="settings-shell">
+          <nav class="settings-menu" id="settings-menu" aria-label="Settings">
+            <h2 class="settings-menu-title">Settings</h2>
+            <div class="settings-group" role="group" aria-labelledby="settings-group-yours">
+              <h3 class="settings-group-name" id="settings-group-yours">Yours</h3>
+              <button type="button" class="settings-row" data-tab="sport"><span class="settings-row-name">Sport</span><span class="settings-row-state" id="settings-state-sport"></span></button>
+              <button type="button" class="settings-row" data-tab="guide"><span class="settings-row-name">TV Guide</span><span class="settings-row-state" id="settings-state-guide"></span></button>
+              <button type="button" class="settings-row" data-tab="appearance"><span class="settings-row-name">Appearance</span><span class="settings-row-state" id="settings-state-appearance"></span></button>
+              <button type="button" class="settings-row" data-tab="account"><span class="settings-row-name">Account</span><span class="settings-row-state" id="settings-state-account"></span></button>
+              <button type="button" class="settings-row" data-tab="about"><span class="settings-row-name">About</span><span class="settings-row-state" id="settings-state-about"></span></button>
+            </div>
+            <div class="settings-group" role="group" aria-labelledby="settings-group-server" id="settings-group-admin" hidden>
+              <h3 class="settings-group-name" id="settings-group-server">Server</h3>
+              <button type="button" class="settings-row" data-tab="status"><span class="settings-row-name">Status</span><span class="settings-row-state" id="settings-state-status"></span></button>
+              <button type="button" class="settings-row" data-tab="providers"><span class="settings-row-name">Providers</span><span class="settings-row-state" id="settings-state-providers"></span></button>
+              <button type="button" class="settings-row" data-tab="channels"><span class="settings-row-name">Channels</span><span class="settings-row-state" id="settings-state-channels"></span></button>
+              <button type="button" class="settings-row" data-tab="recording"><span class="settings-row-name">Recording</span><span class="settings-row-state" id="settings-state-recording"></span></button>
+              <button type="button" class="settings-row" data-tab="playback"><span class="settings-row-name">Playback</span><span class="settings-row-state" id="settings-state-playback">Automatic</span></button>
+              <button type="button" class="settings-row" data-tab="devices"><span class="settings-row-name">Devices</span><span class="settings-row-state" id="settings-state-devices"></span></button>
+              <button type="button" class="settings-row" data-tab="users"><span class="settings-row-name">Users</span><span class="settings-row-state" id="settings-state-users"></span></button>
+            </div>
+          </nav>
+          <div class="settings-body" id="settings-body">
+          <button type="button" class="settings-back" id="settings-back"><span aria-hidden="true">&lsaquo;</span> Settings</button>
+          <h2 class="settings-page-title" id="settings-page-title">Sport</h2>
           <div class="subtabs hidden" id="subtabs-channels" role="tablist" aria-label="Channels">
             <button class="subtab active" data-subtab="content">Manage content</button>
             <button class="subtab" data-subtab="lineup">Channel numbers</button>
             <button class="subtab" data-subtab="epg">EPG matching</button>
           </div>
 
+          <!-- TV Guide: which categories this account's Guide shows, and their order (C-AB) -->
+          <div id="tab-categories" class="tab-content">
+            <div id="guide-categories"><div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div></div>
+          </div>
+
+          <div id="tab-account" class="tab-content">
+            <div class="settings-list">
+              <div class="settings-line"><span>Signed in as</span><span class="settings-value" id="account-name"></span></div>
+              <div class="settings-line"><span>Role</span><span class="settings-value" id="account-role"></span></div>
+            </div>
+            <button type="button" class="btn btn-secondary" id="logout-btn">Sign out</button>
+          </div>
+
+          <div id="tab-about" class="tab-content">
+            <div class="settings-list">
+              <div class="settings-line"><span>Version</span><span class="settings-value" id="version-badge"></span></div>
+            </div>
+            <div class="settings-section">
+              <h3>Keyboard shortcuts</h3>
+              <div class="shortcuts-grid">
+                <div class="shortcut"><kbd>↑</kbd> / <kbd>↓</kbd> Channel up/down (or volume)</div>
+                <div class="shortcut"><kbd>←</kbd> / <kbd>→</kbd> Volume down/up (when arrows = channels)</div>
+                <div class="shortcut"><kbd>Space</kbd> / <kbd>K</kbd> Play/Pause</div>
+                <div class="shortcut"><kbd>F</kbd> Fullscreen</div>
+                <div class="shortcut"><kbd>M</kbd> Mute/Unmute</div>
+                <div class="shortcut"><kbd>I</kbd> Toggle info overlay</div>
+                <div class="shortcut"><kbd>PgUp</kbd> / <kbd>PgDn</kbd> Channel up/down</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Status (admin; 0124): StatusPage.js draws it. The parts below it are details: read when they are opened, not every 5 s. -->
+          <div id="tab-status" class="tab-content">
+            <div id="status-content"><div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div></div>
+            <p id="status-updated" class="setting-hint"></p>
+            <!-- 0147: EPG categories (GET /api/sports/categories) -->
+            <div id="status-epg-categories"></div>
+            <div id="status-sport" hidden>
+            <div class="settings-section status-section">
+              <h3>Sport in the guide</h3>
+              <p class="setting-hint">A programme counts as sport when its guide category is a sport, when its title or category
+                names a league an account follows, or when it is on a channel in a Sport category (Manage content) and its title
+                reads like a live event ("Live", "vs", "v"). Each is then an event (a match-up or a session), a replay of a game,
+                a show (magazines, highlights, pre and post shows) or a placeholder (empty PPV slots, old listings, 24/7 replay
+                channels). Listings of the same game on different channels are merged. The Apple TV lists events and replays.</p>
+              <h4>Leagues that count as sport</h4>
+              <div id="sports-follow-chips" class="epg-candidates sports-chips"></div>
+              <span id="sports-status" class="lineup-status"></span>
+              <h4>Recognised in the next 72 hours</h4>
+              <div class="user-list-container lineup-table-container">
+                <table class="user-table lineup-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Title</th>
+                      <th>League</th>
+                      <th>Matched by</th>
+                      <th>Channels</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sports-preview-list">
+                    <tr class="state-row">
+                      <td colspan="5"><div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            </div>
+          </div>
+
           <!-- Player Tab -->
-          <div id="tab-player" class="tab-content active">
+          <div id="tab-player" class="tab-content">
             <p class="setting-hint" id="playback-settings-status" role="status" aria-live="polite"></p>
             <div class="settings-section">
               <h3>Keyboard controls</h3>
@@ -470,19 +505,6 @@
                   <span class="setting-label">Arrow keys change channels</span>
                   <span class="setting-hint">When enabled, ↑/↓ change channels and ←/→ adjust volume</span>
                 </div>
-              </div>
-            </div>
-
-            <div class="settings-section">
-              <h3>Keyboard shortcuts</h3>
-              <div class="shortcuts-grid">
-                <div class="shortcut"><kbd>↑</kbd> / <kbd>↓</kbd> Channel up/down (or volume)</div>
-                <div class="shortcut"><kbd>←</kbd> / <kbd>→</kbd> Volume down/up (when arrows = channels)</div>
-                <div class="shortcut"><kbd>Space</kbd> / <kbd>K</kbd> Play/Pause</div>
-                <div class="shortcut"><kbd>F</kbd> Fullscreen</div>
-                <div class="shortcut"><kbd>M</kbd> Mute/Unmute</div>
-                <div class="shortcut"><kbd>I</kbd> Toggle info overlay</div>
-                <div class="shortcut"><kbd>PgUp</kbd> / <kbd>PgDn</kbd> Channel up/down</div>
               </div>
             </div>
           </div>
@@ -840,40 +862,10 @@
             </div>
           </div>
 
-          <!-- Sports (0149, C-I): GET /api/sports/follow (read-only since D-42), GET /api/sports/preview -->
+          <!-- Sport: what this account follows, and its scores -->
           <div id="tab-sports" class="tab-content">
             <!-- #199 (D-41, C-U): what this account follows (SportSettings.js) -->
             <div id="sport-follow-settings" class="settings-section"></div>
-            <div class="settings-section">
-              <h3>Sport</h3>
-              <p class="setting-hint">A programme counts as sport when its guide category is a sport, when its title or category
-                names a league an account follows, or when it is on a channel in a Sport category (Manage content) and its title
-                reads like a live event ("Live", "vs", "v"). Each is then an event (a match-up or a session), a replay of a game,
-                a show (magazines, highlights, pre and post shows) or a placeholder (empty PPV slots, old listings, 24/7 replay
-                channels). Listings of the same game on different channels are merged. The Apple TV lists events and replays.</p>
-              <h4>Leagues that count as sport</h4>
-              <div id="sports-follow-chips" class="epg-candidates sports-chips"></div>
-              <span id="sports-status" class="lineup-status"></span>
-              <h4>Recognised in the next 72 hours</h4>
-              <div class="user-list-container lineup-table-container">
-                <table class="user-table lineup-table">
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Title</th>
-                      <th>League</th>
-                      <th>Matched by</th>
-                      <th>Channels</th>
-                    </tr>
-                  </thead>
-                  <tbody id="sports-preview-list">
-                    <tr class="state-row">
-                      <td colspan="5"><div class="state-block state-loading" role="status"><span class="state-block-spinner" aria-hidden="true"></span><p class="state-block-title">Loading…</p></div></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
           </div>
 
           <!-- Users Tab (Admin Only) -->
@@ -1049,6 +1041,7 @@
               </div>
             </div>
           </div>
+          </div>
         </div>
       </div>
 
@@ -1119,7 +1112,7 @@
 
   <!-- JavaScript -->
   <script src="/js/icons.js?v=1"></script>
-  <script src="/js/api.js?v=28"></script>
+  <script src="/js/api.js?v=29"></script>
   <script src="/js/ui.js?v=3"></script>
   <script src="/js/favouriteStore.js?v=1"></script>
   <script src="/js/components/VideoPlayer.js?v=21"></script>
@@ -1168,23 +1161,25 @@
   <script src="/js/pages/recordings/Player.js?v=1"></script>
   <script src="/js/pages/ProvidersSettings.js?v=9"></script>
   <script src="/js/pages/BackupLinksSettings.js?v=5"></script>
-  <script src="/js/pages/SportSettings.js?v=8"></script>
-  <script src="/js/pages/Settings.js?v=21"></script>
+  <script src="/js/pages/SportSettings.js?v=9"></script>
+  <script src="/js/pages/Settings.js?v=22"></script>
+  <script src="/js/pages/settings/Menu.js?v=1"></script>
+  <script src="/js/pages/settings/GuideCategories.js?v=1"></script>
   <script src="/js/pages/settings/Player.js?v=2"></script>
   <script src="/js/pages/settings/Transcoding.js?v=2"></script>
   <script src="/js/pages/settings/Hardware.js?v=2"></script>
   <script src="/js/pages/settings/Lineup.js?v=2"></script>
   <script src="/js/pages/settings/EpgMatching.js?v=2"></script>
-  <script src="/js/pages/settings/SportPreview.js?v=2"></script>
+  <script src="/js/pages/settings/SportPreview.js?v=3"></script>
   <script src="/js/pages/settings/Recording.js?v=3"></script>
-  <script src="/js/pages/settings/Appearance.js?v=2"></script>
-  <script src="/js/pages/settings/Devices.js?v=2"></script>
-  <script src="/js/pages/settings/Users.js?v=2"></script>
+  <script src="/js/pages/settings/Appearance.js?v=3"></script>
+  <script src="/js/pages/settings/Devices.js?v=3"></script>
+  <script src="/js/pages/settings/Users.js?v=3"></script>
   <script src="/js/pages/settings/ImportExclusions.js?v=5"></script>
-  <script src="/js/pages/StatusPage.js?v=10"></script>
+  <script src="/js/pages/StatusPage.js?v=11"></script>
   <script src="/js/providerReminders.js?v=3"></script>
   <script src="/js/recordingsFeed.js?v=1"></script>
-  <script src="/js/app.js?v=24" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
+  <script src="/js/app.js?v=25" onerror="document.querySelector('#app-splash .splash-text').textContent = 'PigTV didn’t load fully. Reload the page to try again.'"></script>
 </body>
 
 </html>

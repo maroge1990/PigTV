@@ -1,5 +1,5 @@
 /**
- * Settings › System › Users (admin): add, edit and delete accounts.
+ * Settings › Users (admin): add, edit and delete accounts.
  * A panel of its own, made by SettingsPage (pages/Settings.js) as `users`; `page` is that page (#64).
  */
 class UserSettings {

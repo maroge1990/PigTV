@@ -68,7 +68,7 @@ before(async () => {
 
     // A live session on that channel. Its "ffmpeg" is node idling, so it is really running.
     session = await transcodeSession.createSession(STREAM_URL, {
-        ffmpegPath: process.execPath, owner: `user:${admin.id}`, live: true, videoMode: 'copy', segmentType: 'fmp4',
+        ffmpegPath: process.execPath, owner: `user:${admin.id}`, live: true, videoMode: 'copy', segmentType: 'fmp4', height: 1080,
         stallMs: 60000, startupMs: 60000
     });
     session.buildFFmpegArgs = () => ['-e', 'setTimeout(() => {}, 30000)'];
@@ -121,6 +121,7 @@ test('the status document has the build, live sessions, recordings, recent plays
     assert.equal(s.owner, `user:${admin.id}`);
     assert.equal(s.video, 'copy');
     assert.equal(s.segmentType, 'fmp4');
+    assert.equal(s.height, 1080, 'the picture height, for the Quality column');
     assert.equal(typeof s.uptimeSec, 'number');
     assert.equal(typeof s.idleSec, 'number');
     assert.match(s.ffmpeg, /^running/);

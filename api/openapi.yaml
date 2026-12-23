@@ -1472,6 +1472,7 @@ paths:
         - Library
       x-pigtv-clients:
         - apple
+        - web
       requestBody:
         required: true
         content:

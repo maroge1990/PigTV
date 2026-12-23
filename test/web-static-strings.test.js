@@ -20,8 +20,6 @@ const ROWS = [
     // public/css/main.css
     { file: 'css/main.css', text: 'epg-channel-info {', why: '0017: guide cell + transcode + uncategorized: whole-cell cursor' },
     { file: 'css/main.css', text: 'btn-go-live', why: '0019: category order preserved client-side: live button styles' },
-    { file: 'css/main.css', bre: 'lockup-horizontal-light.svg', why: '0021: PigTV rebrand + recording fix: navbar lockup, light theme' },
-    { file: 'css/main.css', bre: 'lockup-horizontal-dark.svg', why: '0021: PigTV rebrand + recording fix: navbar lockup, dark theme' },
     { file: 'css/main.css', text: 'EF7AAE', why: '0021: PigTV rebrand + recording fix: accent retuned (the 3 Oct brand refresh)' },
     { file: 'css/main.css', text: 'pig-canvas: var(--color-bg-primary)', why: '0021: PigTV rebrand + recording fix: --pig-* aliases bridge the vendored CSS' },
     { file: 'css/main.css', bre: 'data-theme=.light', why: '0022: HE-AAC, categories, themes, compression: light tokens' },
@@ -33,11 +31,9 @@ const ROWS = [
     { file: 'index.html', text: 'recording-conflict-banner', why: '0007: Recording banner: banner markup' },
     { file: 'index.html', text: 'data-tab="recording"', why: '0017: settings reorganisation: Recording tab' },
     { file: 'index.html', text: 'id="tab-ui"', why: '0017: settings reorganisation: UI panel (under System)' },
-    { file: 'index.html', text: 'data-tab="system"', why: '0017: settings reorganisation: System tab' },
     { file: 'index.html', text: 'setting-vaapi-hw-decode', why: '0018: transcode strategy: hw decode toggle' },
     { file: 'index.html', text: 'btn-stop', why: '0019: category order preserved client-side: stop button markup' },
     { file: 'index.html', text: 'btn-go-live', why: '0019: category order preserved client-side: go-live button markup' },
-    { file: 'index.html', text: 'brand-lockup', why: '0021: PigTV rebrand + recording fix: product lockup in navbar' },
     { file: 'index.html', text: 'pig-canvas-bloom', why: '0021: PigTV rebrand + recording fix: corner bloom on the app canvas' },
     { file: 'index.html', text: 'pig-glass', why: '0021: PigTV rebrand + recording fix: glass navbar' },
     { file: 'index.html', text: 'pig-splash', why: '0021: PigTV rebrand + recording fix: loading splash' },
@@ -61,9 +57,9 @@ const ROWS = [
     { file: 'index.html', text: 'id="page-watch"', absent: true, why: '0122: the fork\'s leftovers removed (W2.1): no VOD watch page markup' },
     { file: 'index.html', text: 'data-subtab="lineup"', why: '0123: channel-number editor (Settings -> Channel numbers): the Settings view exists (under Channels, 0182)' },
     { file: 'index.html', text: 'id="lineup-list"', why: '0123: channel-number editor (Settings -> Channel numbers): with its list' },
-    { file: 'index.html', text: 'data-page="status"', why: '0124: admin status page (W2.2): with an admin nav entry' },
+    { file: 'index.html', text: 'data-tab="status"', why: '0124: admin status page (W2.2): a page of Settings' },
     { file: 'index.html', text: 'data-subtab="epg">EPG matching', why: '0134: EPG matching (S4.2): Settings has an EPG matching view (under Channels, 0182)' },
-    { file: 'index.html', text: 'data-tab="sports">Sport</button>', why: '0149: web Settings -> Sports (C-I): a Sport tab (#276: "Sport" everywhere a person reads, never "Sports")' },
+    { file: 'index.html', text: 'data-tab="sport"><span class="settings-row-name">Sport</span>', why: '0149: web Settings -> Sports (C-I): a Sport tab (#276: "Sport" everywhere a person reads, never "Sports")' },
     { file: 'index.html', text: 'id="sports-preview-list"', why: '0149: web Settings -> Sports (C-I): with the preview table' },
     { file: 'index.html', bre: '<script src="/js/pages/SportSettings.js', why: '0149: web Settings -> Sports (C-I): Settings › Your sport is loaded' },
     { file: 'index.html', text: 'Recognised in the next 72 hours', why: '0153: the sport horizon is a whole weekend (C-I): the web preview says so' },
@@ -71,7 +67,7 @@ const ROWS = [
     { file: 'index.html', text: 'id="tab-providers"', why: '0172: the provider admin pages (multi-provider P4): the Providers tab has its section' },
     { file: 'index.html', text: 'id="tab-backuplinks"', why: '0172: the provider admin pages (multi-provider P4): and so does Backup links' },
     { file: 'index.html', bre: 'pages/BackupLinksSettings.js', why: '0172: the provider admin pages (multi-provider P4): its script is loaded (before Settings.js builds it)' },
-    { file: 'index.html', text: 'data-tab="channels">Channels', why: '0182-0187: one Providers section, six tabs, sport lists, the build number: six tabs: Channels' },
+    { file: 'index.html', text: 'data-tab="channels"><span class="settings-row-name">Channels</span>', why: '0182-0187: one Providers section, six tabs, sport lists, the build number: six tabs: Channels' },
     { file: 'index.html', text: 'id="subtabs-channels"', why: '0182-0187: one Providers section, six tabs, sport lists, the build number: with its three views on a strip' },
     { file: 'index.html', text: 'data-tab="sources"', absent: true, why: '0182-0187: one Providers section, six tabs, sport lists, the build number: the Sources tab is gone' },
     { file: 'index.html', text: 'id="tab-debug"', absent: true, why: '0182-0187: one Providers section, six tabs, sport lists, the build number: the Debug tab is gone' },
@@ -204,7 +200,7 @@ const ROWS = [
     { file: 'js/pages/Settings.js', bre: 'if (panel === \'lineup\' && !this.lineup.lineupEdits?.size) this.lineup.loadLineup();', why: '0123: channel-number editor (Settings -> Channel numbers): and loads when the panel opens (unless numbers are typed but unsaved, #128)' },
     { file: 'js/pages/settings/Lineup.js', bre: 'this.setLineupStatus(UI.errorText(err', why: '0123: channel-number editor (Settings -> Channel numbers): the server\'s validation error is shown' },
     { file: 'js/pages/settings/EpgMatching.js', text: 'async loadEpgMatching()', why: '0134: EPG matching (S4.2): which loads the unmatched list' },
-    { file: 'js/pages/Settings.js', bre: 'if (this.isAdmin()) this.sportPreview.loadSports();', why: '0149: web Settings -> Sports (C-I): loaded when the tab opens (the preview is admin-only)' },
+    { file: 'js/pages/StatusPage.js', bre: 'sportPreview?.loadSports()', why: '0149: web Settings -> Sports (C-I): loaded when Status opens (the preview is admin-only)' },
     { file: 'js/pages/Settings.js', bre: 'this.sportFollow.load();', why: '0149: web Settings -> Sports (C-I): and filled when the tab opens' },
     { file: 'js/pages/settings/SportPreview.js', bre: 'await this.loadSportsPreview();', why: '0149: web Settings -> Sports (C-I): the preview loads with the tab' },
     { file: 'js/pages/settings/SportPreview.js', bre: 'this.sportsOpenKinds = new Set(\\[\'event\', \'replay\'\\]);', why: '0151: web Settings -> Sports preview grouped by kind: events and replays open, the rest collapsed' },
@@ -498,20 +494,20 @@ test('#276 dates and times: one format (UI.time, UI.dateTime, UI.dateRange, UI.c
 
 test('#276 one rose button (btn-primary) per screen; a per-row action is never rose', () => {
     const html = read('index.html');
-    const at = (id) => html.indexOf(`id="${id}"`);
-    // A screen is a page, or a Settings tab (Playback, System: their panels sit one under the other).
+    const cut = (from, to) => { const a = html.indexOf(from), b = to ? html.indexOf(to, a + 1) : html.length; assert.ok(a > 0 && b > a, from); return html.slice(a, b); };
+    // A screen is a page, or a page of Settings (Playback: its two panels sit one under the other).
     const screens = {
-        'page-live': ['page-live', 'page-guide'], 'page-guide': ['page-guide', 'page-recordings'], 'page-recordings': ['page-recordings', 'page-status'],
-        'Settings > Playback': ['tab-player', 'tab-content'], 'Settings > Manage content': ['tab-content', 'tab-providers'], 'Settings > Providers': ['tab-providers', 'tab-backuplinks'],
-        'Settings > Backup links': ['tab-backuplinks', 'tab-lineup'], 'Settings > Channel numbers': ['tab-lineup', 'tab-epg'], 'Settings > EPG matching': ['tab-epg', 'tab-sports'],
-        'Settings > Sport': ['tab-sports', 'tab-recording'], 'Settings > Recording': ['tab-recording', 'tab-ui'], 'Settings > System': ['tab-ui', 'edit-user-modal'],
-        'Edit user dialog': ['edit-user-modal', 'app.js']
+        'page-live': cut('id="page-live"', 'id="page-guide"'), 'page-guide': cut('id="page-guide"', 'id="page-recordings"'),
+        'page-recordings': cut('id="page-recordings"', 'id="page-settings"'), 'Edit user dialog': cut('id="edit-user-modal"')
     };
+    const panels = cut('id="settings-body"', 'id="edit-user-modal"').split(/(?=<div id="tab-\w+" )/).slice(1);
+    for (const panel of panels) {
+        const id = /id="tab-(\w+)"/.exec(panel)[1], name = `Settings > ${id === 'player' ? 'transcode' : id}`;
+        screens[name] = (screens[name] || '') + panel;
+    }
     const counts = {};
-    for (const [name, [from, to]] of Object.entries(screens)) {
-        const a = at(from), b = to === 'app.js' ? html.length : at(to);
-        assert.ok(a > 0 && b > a, name);
-        counts[name] = (html.slice(a, b).match(/btn-primary/g) || []).length;
+    for (const [name, markup] of Object.entries(screens)) {
+        counts[name] = (markup.match(/btn-primary/g) || []).length;
         assert.ok(counts[name] <= 1, `${name} has ${counts[name]} btn-primary`);
     }
     assert.ok(Object.values(counts).filter((n) => n === 1).length >= 6, 'the extractor found the primaries');

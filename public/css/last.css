@@ -6,14 +6,13 @@
   outline: var(--focus-ring); outline-offset: var(--focus-offset);
 }
 /* R16, #276: inside a box that clips (the navbar, the menus, the TV Guide grid) the same ring is drawn inside the control. */
-.nav-link:focus-visible, .mobile-menu-toggle:focus-visible, .nav-search-btn:focus-visible,
+.nav-link:focus-visible, .nav-search-btn:focus-visible,
 .captions-option:focus-visible, .overflow-menu-item:focus-visible, .context-item:focus-visible, .ui-menu-item:focus-visible,
 .epg-program:focus-visible, .epg-channel-name:focus-visible {
   outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); border-radius: var(--radius-sm);
 }
 /* A favourite heart hidden until hover shows when it has keyboard focus. */
 .favorite-btn:focus-visible, .channel-item:focus-within .favorite-btn { opacity: 1; }
-.nav-link[aria-current="page"] { color: var(--color-accent-text); }
 .captions-option {
   display: block;
   width: 100%;
@@ -173,7 +172,6 @@ input[aria-invalid] { border-color: var(--color-error); }
   font-weight: 700;
 }
 
-.settings-container > .page-header,
 #page-sports > .page-header {
   padding-left: 0;
   padding-right: 0;
@@ -216,7 +214,7 @@ input[aria-invalid] { border-color: var(--color-error); }
 }
 
 .nav-link:active,
-.tab:active,
+.settings-row:active,
 .subtab:active {
   opacity: 0.75;
 }
@@ -334,7 +332,7 @@ input[aria-invalid] { border-color: var(--color-error); }
     outline: 3px solid Highlight;
   }
 
-  .tab.active,
+  .settings-row.active,
   .subtab.active,
   .channel-item.active {
     outline: 2px solid Highlight;
@@ -430,23 +428,21 @@ input[aria-invalid] { border-color: var(--color-error); }
    results on the right on a wide window, one above the other on a narrow one.
    ===================================================== */
 .nav-search-btn {
-  order: 3;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-  width: 40px;
-  height: 40px;
-  margin-left: var(--space-sm);
+  justify-self: end;
+  width: 48px;
+  height: 48px;
   padding: 0;
-  color: var(--color-text-secondary);
-  background: transparent;
+  color: var(--color-text-primary);
+  background: var(--color-fill-secondary);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 50%;
   cursor: pointer;
-  transition: color var(--transition-fast), background-color var(--transition-fast);
+  transition: background-color var(--transition-fast);
 }
-.nav-search-btn:hover { color: var(--color-text-primary); background: var(--color-bg-tertiary); }
+.nav-search-btn:hover { background: var(--color-fill-secondary-hover); }
 .nav-search-btn .icon { width: 22px; height: 22px; }
 
 .ui-dialog.search-window { width: min(64rem, calc(100vw - 32px)); max-width: none; }
@@ -529,6 +525,6 @@ input[aria-invalid] { border-color: var(--color-error); }
   .search-hit-actions .btn { min-height: 44px; }
 }
 @media (max-width: 480px) {
-  .nav-search-btn { width: 44px; height: 44px; margin-left: auto; margin-right: var(--space-xs); }
+  .nav-search-btn { width: 44px; height: 44px; }
   .ui-dialog.search-window { width: 100vw; }
 }

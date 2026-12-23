@@ -127,9 +127,10 @@ const SportFollowModel = {
 };
 
 class SportFollowSettings {
-    constructor(root, { currentUser = () => null } = {}) {
+    constructor(root, { currentUser = () => null, onState = null } = {}) {
         this.root = root;
         this.currentUser = currentUser;
+        this.onState = onState; // told what is followed, each time it is drawn
         this.catalog = [];
         this.state = { spoilerFree: false, sports: [] };
         this.names = new Map(); // league -> [names] (absent: not asked yet)
@@ -509,6 +510,7 @@ class SportFollowSettings {
 
     render() {
         if (!this.root || this.loadFailed) return;
+        this.onState?.(this.state);
         const e = UI.escape, M = SportFollowModel;
         const me = this.currentUser()?.username;
         const unfollowed = this.catalog.filter(c => !this.state.sports.some(s => s.sport === c.sport));

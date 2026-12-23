@@ -88,6 +88,7 @@ test('B9: only the named exceptions are denser than 16 px: the Guide grid, the L
         '.channel-list .group-name, .channel-list .channel-name': 'var(--text-sm)',
         '.channel-list .channel-program': 'var(--text-xs)',
         '.user-table th': 'var(--text-sm)',
+        '.settings-section .user-table th': 'var(--text-sm)',
         '.user-table td': 'var(--text-sm)',
         '.status-table td': 'var(--text-sm)',
         '.links-table td': 'var(--text-sm)',
@@ -104,7 +105,7 @@ test('B9: only the named exceptions are denser than 16 px: the Guide grid, the L
         .flatMap((r) => decls(r.body, 'font-size').filter((v) => /--text-(xs|sm)\)/.test(v)).map((v) => `${r.sel}: ${v}`));
     assert.deepEqual(extra, []);
     // Body-like controls and rows stay at 16 px.
-    for (const sel of ['.btn', '.tab', '.subtab', '.form-input', '.search-input', '.source-select', '.context-item', '.overflow-menu-item', '.captions-option', '.checkbox-label.channel-item']) {
+    for (const sel of ['.btn', '.nav-link', '.settings-row-name', '.subtab', '.form-input', '.search-input', '.source-select', '.context-item', '.overflow-menu-item', '.captions-option', '.checkbox-label.channel-item']) {
         const r = ALL.find((x) => x.sel === sel && !x.media.length && decls(x.body, 'font-size').length);
         assert.deepEqual(decls(r.body, 'font-size'), ['var(--text-md)'], sel);
     }
@@ -148,9 +149,9 @@ test('B7: disabled buttons, fields and switches look disabled and have no hover'
     }
 });
 
-test('B7: the Settings tab strips are ARIA tablists with selected state and arrow keys', () => {
+test('B7: the strip in Settings › Channels is an ARIA tablist with selected state and arrow keys', () => {
     const html = read('index.html');
-    assert.match(html, /<div class="tabs" role="tablist" aria-label="Settings">/);
+    assert.match(html, /<nav class="settings-menu" id="settings-menu" aria-label="Settings">/);
     assert.match(html, /<div class="subtabs hidden" id="subtabs-channels" role="tablist" aria-label="Channels">/);
     const js = read('js/pages/Settings.js');
     assert.match(js, /setAttribute\('role', 'tab'\)/);
@@ -163,8 +164,8 @@ test('B10: on a coarse pointer every control in the audit is at least 44 x 44 px
     const sized = (sel) => coarse.some((r) => r.sel.split(',').map((s) => s.trim()).includes(sel)
         && /(min-height|height):\s*44px/.test(r.body));
     const hit = (sel) => coarse.some((r) => r.sel.split(',').map((s) => s.trim()).includes(`${sel}::after`) && /width:\s*44px/.test(r.body) && /height:\s*44px/.test(r.body));
-    const MIN44 = ['.btn', '.tab', '.subtab', '.btn-close', '.sidebar-collapse-btn', '.sidebar-expand-btn', '.recording-player-close',
-        '.ui-toast-action', '.ui-toast-close', '.mobile-menu-toggle', '.group-header', '.context-item', '.overflow-menu-item',
+    const MIN44 = ['.btn', '.nav-link', '.settings-row', '.subtab', '.btn-close', '.sidebar-collapse-btn', '.sidebar-expand-btn', '.recording-player-close',
+        '.ui-toast-action', '.ui-toast-close', '.group-header', '.context-item', '.overflow-menu-item',
         '.captions-option', '.ui-menu-item', '.checkbox-label', '.search-input', '.form-input', '.source-select',
         '.settings-section select', '.watch-volume'];
     assert.deepEqual(MIN44.filter((s) => !sized(s)), []);
@@ -184,15 +185,13 @@ test('B2: colours come from the roles: no hex outside the token blocks, no retir
     for (const f of ['css/main.css', 'login.html', 'index.html', ...jsFiles('js')]) assert.doesNotMatch(read(f), retired, f);
     assert.doesNotMatch(CSS, /156,\s*39,\s*176|158,\s*158,\s*158/, 'no purple Upscaling or grey quality badge');
     assert.ok(!ALL.some((r) => /\.transcode-status\.(transcoding|upscaling)/.test(r.sel)), 'Transcoding and Upscaling are the neutral badge');
-    const badge = ALL.find((r) => r.sel === '.version-badge');
-    assert.doesNotMatch(badge.body, /background|--color-accent|border-radius/, 'B4: the build number is text, not a rose pill');
-    assert.deepEqual(decls(badge.body, 'color'), ['var(--color-text-secondary)']);
+    assert.match(read('index.html'), /<span class="settings-value" id="version-badge">/, 'B4: the build number is text, not a rose pill');
 });
 
-test('B8: no hand-made glass; settings and status sections are the shared opaque Surface card', () => {
+test('B8: no hand-made glass; a recording is the opaque Surface card', () => {
     assert.deepEqual(ALL.filter((r) => /backdrop-filter/.test(r.body)).map((r) => r.sel), [], 'glass is only pig-glass.css\'s .pig-glass');
-    const card = ALL.find((r) => r.sel === '.rec-card, .settings-section');
-    assert.ok(card, 'one Surface card rule shared with Recordings');
+    const card = ALL.find((r) => r.sel === '.rec-card');
+    assert.ok(card, 'one Surface card rule');
     assert.deepEqual(decls(card.body, 'background'), ['var(--color-surface)']);
     const media = ALL.find((r) => r.sel.includes('.now-playing-overlay') && /--color-text-primary:\s*var\(--media-text\)/.test(r.body));
     assert.ok(media && media.sel.includes('.watch-captions-menu') && media.sel.includes('.player-overflow-menu'), 'player panels keep the protected dark palette');
@@ -214,7 +213,7 @@ test('B11: Reduce Motion, Reduce Transparency, Increase Contrast and forced colo
     assert.ok(contrast.some((r) => /--color-border:\s*var\(--color-control-border\)/.test(r.body) && /--color-text-secondary:\s*var\(--color-text-primary\)/.test(r.body)));
     const forced = block(/forced-colors: active/);
     assert.ok(forced.some((r) => r.sel.includes(':focus-visible') && /Highlight/.test(r.body)));
-    assert.ok(forced.some((r) => r.sel.includes('.tab.active') && /Highlight/.test(r.body)));
+    assert.ok(forced.some((r) => r.sel.includes('.settings-row.active') && /Highlight/.test(r.body)));
     assert.ok(!ALL.some((r) => r.sel.split(',').map((s) => s.trim()).includes('*') && /user-select:\s*none/.test(r.body)), 'no user-select: none on *');
     const ui = read('js/ui.js');
     assert.match(ui, /scrollBehavior\(\) \{[\s\S]*prefers-reduced-motion: reduce/);
@@ -240,10 +239,8 @@ test('C1/C4/C5/C6/C8: motion tokens, named transitions, pressed states, two-way 
     assert.ok(ALL.some((r) => r.sel.includes('.nav-link:active')));
     assert.ok(ALL.some((r) => inMedia(r, /@starting-style/) && r.sel.includes('.watch-captions-menu')));
     assert.ok(ALL.some((r) => r.sel.includes('.context-menu') && /allow-discrete/.test(r.body)));
-    const menu = ALL.find((r) => r.sel === '.navbar-menu' && inMedia(r, /max-width: 480px/));
-    assert.match(menu.body, /visibility 0s linear var\(--duration-move\)/, 'the phone menu animates closed too');
-    assert.doesNotMatch(menu.body, /border-bottom/);
-    assert.deepEqual(decls(ALL.find((r) => r.sel === '#app .navbar.pig-glass').body, 'border-width'), ['0']);
+    const bar = ALL.find((r) => r.sel === '#app .navbar-menu.pig-glass' && inMedia(r, /max-width: 767px/));
+    assert.deepEqual(decls(bar.body, 'border-width'), ['0'], 'the phone tab bar has no line above it');
 });
 
 // pig-glass.css and pig-radiance.css are the kit's tokens/ files byte for byte (PigBrand origin/main, 11 Nov 2026).

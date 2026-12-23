@@ -1,20 +1,26 @@
 /**
- * Settings Page Controller: the tabs, the address, the one save model and which panel loads what. Each panel is a class
- * of its own (pages/settings/, ProvidersSettings, BackupLinksSettings, SportSettings), made here (#64).
+ * Settings Page Controller: the menu (two groups: Yours, and Server for admins), the address, the one save model and which
+ * panel loads what. Each panel is a class of its own (pages/settings/, ProvidersSettings, BackupLinksSettings, SportSettings,
+ * and StatusPage), made here (#64). On a phone the menu is a screen of its own and a row opens its page over it.
  */
 
 class SettingsPage {
     constructor(app) {
         this.app = app;
-        this.tabs = document.querySelectorAll('.tabs .tab');
+        this.tabs = document.querySelectorAll('.settings-menu [data-tab]');
         this.tabContents = document.querySelectorAll('.tab-content');
 
         this.makePanels();
         this.init();
     }
 
+    /** #settings itself is a place: the menu, on a phone (App.navigateTo). */
+    get opensRoot() { return true; }
+
     /** The panels of pages/settings/. Each finds its own part of the page, and none does anything until init(). */
     makePanels() {
+        this.menu = new SettingsMenu(this);
+        this.guideCategories = new GuideCategorySettings(this);
         this.player = new PlayerSettings(this);
         this.transcoding = new TranscodingSettings(this);
         this.hardware = new HardwareSettings(this);
@@ -33,13 +39,15 @@ class SettingsPage {
         this.tabs.forEach(tab => {
             tab.addEventListener('click', () => this.switchTab(tab.dataset.tab));
         });
+        document.getElementById('settings-back')?.addEventListener('click', () => this.openMenu());
+        document.getElementById('logout-btn')?.addEventListener('click', () => this.app.signOut());
         document.querySelectorAll('.subtabs .subtab').forEach(sub => {
             sub.addEventListener('click', () => this.switchTab(sub.dataset.subtab));
         });
-        // #276 (B7): the tab strips are ARIA tablists (role in index.html; each tab's role and state here, since other tests
+        // #276 (B7): the strip in Channels is an ARIA tablist (role in index.html; each tab's role and state here, since other tests
         // pin the buttons' markup): one Tab stop each, arrow keys (and Home/End) move and select.
         document.querySelectorAll('#page-settings [role="tablist"]').forEach(list => {
-            list.querySelectorAll('.tab, .subtab').forEach(t => {
+            list.querySelectorAll('.subtab').forEach(t => {
                 t.setAttribute('role', 'tab');
                 t.setAttribute('aria-selected', String(t.classList.contains('active')));
                 t.tabIndex = t.classList.contains('active') ? 0 : -1;
@@ -75,13 +83,15 @@ class SettingsPage {
         this.devices.initDevices();
         this.recording.initRecordingSettings();
         this.appearance.initUiSettings();
+        this.guideCategories.initGuideCategories();
         this.lineup.initLineup();
         this.epgMatching.initEpgMatching();
         this.sportPreview.initSports();
         this.providers = new ProvidersSettings();
         this.backupLinks = new BackupLinksSettings();
         // #199 (D-41): what this account follows, a panel of its own (#64)
-        this.sportFollow = new SportFollowSettings(document.getElementById('sport-follow-settings'), { currentUser: () => this.app.currentUser });
+        this.sportFollow = new SportFollowSettings(document.getElementById('sport-follow-settings'), { currentUser: () => this.app.currentUser,
+            onState: (follows) => this.menu.set('sport', SettingsMenu.sport(follows)) });
         document.getElementById('links-back')?.addEventListener('click', () => this.switchTab('providers'));
     }
 
@@ -156,50 +166,77 @@ class SettingsPage {
     }
 
     /**
-     * 0182: six tabs over the same panels. `name` is a tab or one of its panels:
-     *   channels  one panel at a time, picked on the strip under the tabs
-     *   playback, system  their panels one under the other
+     * Open a page of the menu. `name` is a page (SettingsPage.PAGES) or one of its panels:
+     *   channels  one panel at a time, picked on the strip above them
+     *   playback  its panels one under the other
      *   backuplinks  belongs to Providers (opened from a backup's card)
+     * An admin's page asked for by anyone else is Sport.
      */
     switchTab(name, { history = 'push' } = {}) {
-        const groups = SettingsPage.GROUPS;
-        const tab = groups[name] ? name
-            : (Object.keys(groups).find(g => groups[g].includes(name)) || (name === 'backuplinks' ? 'providers' : name));
-        let panels = [name];
+        const pages = SettingsPage.PAGES;
+        let tab = pages[name] ? name : Object.keys(pages).find(p => pages[p].panels.includes(name));
+        if (!tab || (pages[tab].admin && !this.isAdmin())) name = tab = 'sport';
+        let panels = pages[tab].panels.includes(name) && name !== tab ? [name] : pages[tab].panels;
         if (tab === 'channels') {
-            this.channelsPanel = groups.channels.includes(name) ? name : (this.channelsPanel || groups.channels[0]);
+            this.channelsPanel = panels.length === 1 ? panels[0] : (this.channelsPanel || panels[0]);
             panels = [this.channelsPanel];
-        } else if (groups[tab]) {
-            panels = groups[tab].filter(p => p !== 'users' || this.isAdmin());
-        }
+        } else if (tab === 'providers') panels = [panels.length === 1 ? panels[0] : 'providers'];
+        else panels = pages[tab].panels;
+        if (tab !== 'status') this.app.status?.hide();
         panels.forEach(panel => this.loadPanel(panel));
-        const select = (el, on) => {
-            el.classList.toggle('active', on);
-            el.setAttribute('aria-selected', String(on));
-            el.tabIndex = on ? 0 : -1;
-        };
-        this.tabs.forEach(t => select(t, t.dataset.tab === tab));
+        this.tabs.forEach(t => {
+            t.classList.toggle('active', t.dataset.tab === tab);
+            if (t.dataset.tab === tab) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+        });
         this.tabContents.forEach(c => c.classList.toggle('active', panels.some(p => c.id === `tab-${p}`)));
         document.getElementById('subtabs-channels')?.classList.toggle('hidden', tab !== 'channels');
-        document.querySelectorAll('.subtabs .subtab').forEach(sub => select(sub, panels.includes(sub.dataset.subtab)));
-        // #276 (C14): the tab is in the address (#settings/recording), so a reload and Back return to it.
-        this.path = SettingsPage.pathFor(tab, tab === 'channels' ? this.channelsPanel : name);
+        document.querySelectorAll('.subtabs .subtab').forEach(sub => {
+            const on = panels.includes(sub.dataset.subtab);
+            sub.classList.toggle('active', on);
+            sub.setAttribute('aria-selected', String(on));
+            sub.tabIndex = on ? 0 : -1;
+        });
+        // #276 (C14): the page is in the address (#settings/recording), so a reload and Back return to it.
+        const path = SettingsPage.pathFor(tab, panels[0]);
+        const moved = path !== this.path;
+        this.path = path;
+        const title = document.getElementById('settings-page-title');
+        if (title) title.textContent = pages[tab].label;
+        const body = document.getElementById('settings-body');
+        if (body && moved) body.scrollTop = 0;
+        this.showMenu(false);
         if (history !== 'none') this.app?.setLocation?.('settings', this.path, history);
         else if (this.app?.setLocation && typeof document !== 'undefined') document.title = this.app.titleFor('settings', this.path);
     }
 
-    /** The tab open now as it reads in the address: "recording", "channels/lineup", "providers/backup-links". */
-    currentPath() { return this.path || (this.isAdmin() ? 'providers' : 'playback'); }
+    /** On a phone the menu and the page take turns; wider, both show and this changes nothing to see. */
+    showMenu(on) { document.getElementById('page-settings')?.classList.toggle('on-menu', on); }
 
-    /** Open the tab an address names (Back, Forward, a link); an unknown one opens the default. */
-    openPath(path) {
-        const name = SettingsPage.PATHS[path] || SettingsPage.PATHS[this.currentPath()];
-        this.switchTab(name, { history: 'none' });
+    /** The phone's way back from a page to the menu: the row it came from keeps the focus. */
+    openMenu(history = 'push') {
+        this.app.status?.hide();
+        this.showMenu(true);
+        this.menu.load();
+        if (history !== 'none') this.app.setLocation?.('settings', undefined, history);
+        [...this.tabs].find(t => t.classList.contains('active'))?.focus({ preventScroll: true });
+    }
+
+    /** The page open now as it reads in the address: "recording", "channels/lineup", "providers/backup-links". */
+    currentPath() { return this.isPhone() ? undefined : this.path || 'sport'; }
+
+    isPhone() { return !!window.matchMedia?.('(max-width: 767px)').matches; }
+
+    /** Open the page an address names (Back, Forward, a link); an unknown one opens the page left last. */
+    openPath(path, history = 'none') {
+        if (!path && this.isPhone()) { this.openMenu(history); return; }
+        this.switchTab(SettingsPage.PATHS[path] || SettingsPage.PATHS[this.path] || 'sport', { history: 'none' });
     }
 
     /** What the title adds after "Settings": "Channels", "Channel numbers". */
     titleParts(path) {
-        const [tab, sub] = String(path || this.currentPath()).split('/');
+        const wanted = path || this.currentPath();
+        if (!wanted) return [];
+        const [tab, sub] = String(wanted).split('/');
         const labels = SettingsPage.LABELS;
         return [labels[tab], sub && labels[`${tab}/${sub}`]].filter(Boolean);
     }
@@ -220,28 +257,30 @@ class SettingsPage {
         if (panel === 'devices') this.devices.loadDevices();
         if (panel === 'recording') this.recording.loadRecordingSettings();
         if (panel === 'ui') this.appearance.loadUiSettings();
+        if (panel === 'categories') this.guideCategories.loadGuideCategories();
+        if (panel === 'account') this.showAccount();
+        if (panel === 'status') this.app.status.show();
         if (panel === 'lineup' && !this.lineup.lineupEdits?.size) this.lineup.loadLineup(); // #128: typed numbers survive a tab switch
         if (panel === 'epg') this.epgMatching.loadEpgMatching();
-        if (panel === 'sports') { this.sportFollow.load(); if (this.isAdmin()) this.sportPreview.loadSports(); }
+        if (panel === 'sports') this.sportFollow.load();
         if (panel === 'providers') { this.providers.load(); if (this.isAdmin()) this.importExclusions.loadImportExclusions(); }
         if (panel === 'backuplinks') { if (this.backupLinks.stale) this.backupLinks.load(); else this.backupLinks.reload(); }
         if (panel === 'content') this.app.sourceManager.loadContentSources();
         if (panel === 'users') this.users.loadUsers();
     }
 
+    showAccount() {
+        const user = this.app.currentUser || {};
+        document.getElementById('account-name').textContent = user.username || '';
+        document.getElementById('account-role').textContent = user.role === 'admin' ? 'Admin' : 'Viewer';
+    }
+
     async show(path) {
-        // 0182: an admin lands on Providers the first time, a viewer on Playback; after that, on the tab they left.
-        // #276: or on the tab the address names (a reload, a link, Back).
-        const wanted = SettingsPage.PATHS[path] ? path : null;
-        if (this.isAdmin()) {
-            document.querySelectorAll('.tabs .admin-tab').forEach(t => { t.style.display = ''; });
-            if (wanted && (wanted !== this.path || !this.openedOnce)) this.openPath(wanted);
-            else if (!this.openedOnce) this.switchTab('providers', { history: 'none' });
-            else if (document.getElementById('tab-providers')?.classList.contains('active')) this.providers.load();
-        } else if (!this.openedOnce) {
-            this.switchTab('playback', { history: 'none' });
-        }
-        this.openedOnce = true;
+        const admin = document.getElementById('settings-group-admin');
+        if (admin) admin.hidden = !this.isAdmin();
+        // The page the address names, else the one left last (Sport the first time); on a phone, the menu.
+        this.openPath(path);
+        if (!this.isPhone() || path) this.menu.load(); // the phone's menu reads its own lines
         this.showAdminOnly();
 
         // Refresh ALL player settings from server
@@ -261,7 +300,7 @@ class SettingsPage {
     }
 
     hide() {
-        // Page is hidden
+        this.app.status?.hide(); // Status asks the server every 5 s while it is on screen
     }
 }
 
@@ -276,24 +315,35 @@ SettingsPage.notSavedText = (err, tail) => {
     return `${UI.errorText(err, why)}${tail ? ` ${tail}` : ''}`;
 };
 
-/** #276 (C14): Settings places as they read in the address, and the tab or panel each one opens. */
+/** The menu's pages: the panels each one shows, and which are for admins only (the server's own checks stand behind this). */
+SettingsPage.PAGES = {
+    sport: { label: 'Sport', panels: ['sports'] },
+    guide: { label: 'TV Guide', panels: ['categories'] },
+    appearance: { label: 'Appearance', panels: ['ui'] },
+    account: { label: 'Account', panels: ['account'] },
+    about: { label: 'About', panels: ['about'] },
+    status: { label: 'Status', panels: ['status'], admin: true },
+    providers: { label: 'Providers', panels: ['providers', 'backuplinks'], admin: true },
+    channels: { label: 'Channels', panels: ['content', 'lineup', 'epg'], admin: true },
+    recording: { label: 'Recording', panels: ['recording'], admin: true },
+    playback: { label: 'Playback', panels: ['player', 'transcode'], admin: true },
+    devices: { label: 'Devices', panels: ['devices'], admin: true },
+    users: { label: 'Users', panels: ['users'], admin: true }
+};
+/** #276 (C14): Settings places as they read in the address, and the page or panel each one opens. */
 SettingsPage.PATHS = {
-    providers: 'providers', 'providers/backup-links': 'backuplinks',
-    channels: 'channels', 'channels/content': 'content', 'channels/lineup': 'lineup', 'channels/epg': 'epg',
-    playback: 'playback', recording: 'recording', sport: 'sports', system: 'system'
+    ...Object.fromEntries(Object.keys(SettingsPage.PAGES).map(p => [p, p])),
+    'providers/backup-links': 'backuplinks', 'channels/content': 'content', 'channels/lineup': 'lineup', 'channels/epg': 'epg',
+    system: 'appearance' // before the menu: Appearance, Devices and Users on one tab
 };
 SettingsPage.LABELS = {
-    providers: 'Providers', 'providers/backup-links': 'Backup links', channels: 'Channels',
-    'channels/content': 'Manage content', 'channels/lineup': 'Channel numbers', 'channels/epg': 'EPG matching',
-    playback: 'Playback', recording: 'Recording', sport: 'Sport', system: 'System'
+    ...Object.fromEntries(Object.entries(SettingsPage.PAGES).map(([p, { label }]) => [p, label])),
+    'providers/backup-links': 'Backup links', 'channels/content': 'Manage content', 'channels/lineup': 'Channel numbers', 'channels/epg': 'EPG matching'
 };
-/** The address part for a tab (and, in Channels, its panel). */
+/** The address part for a page (and, in Channels and Providers, its panel). */
 SettingsPage.pathFor = (tab, panel) => {
-    if (tab === 'channels') return `channels/${['content', 'lineup', 'epg'].includes(panel) ? panel : 'content'}`;
-    if (panel === 'backuplinks') return 'providers/backup-links';
-    return tab === 'sports' ? 'sport' : tab;
+    if (tab === 'channels') return `channels/${panel}`;
+    return panel === 'backuplinks' ? 'providers/backup-links' : tab;
 };
-
-SettingsPage.GROUPS = { channels: ['content', 'lineup', 'epg'], playback: ['player', 'transcode'], system: ['ui', 'devices', 'users'] };
 
 window.SettingsPage = SettingsPage;

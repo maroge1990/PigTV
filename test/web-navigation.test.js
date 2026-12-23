@@ -143,11 +143,12 @@ test('F3: Back/Forward (popstate) changes page without writing history; clicks p
     assert.deepEqual(calls, [['push', 'guide'], ['push', 'settings'], ['replace', 'live']]);
     assert.equal(app.currentPage, 'live');
 
-    // A non-admin sent to Settings is redirected by replacing, never by adding an entry.
+    // Settings is everyone's; an old #status entry in the history is its Status page.
     calls.length = 0;
     Object.assign(app, { currentPage: 'guide', currentUser: { role: 'viewer' } });
-    app.navigateTo('settings', 'none');
-    assert.deepEqual(calls, [['replace', 'live']]);
+    app.navigateTo('status', 'none');
+    assert.equal(app.currentPage, 'settings');
+    assert.deepEqual(calls, []);
 });
 
 // F4: the main viewing actions are reachable and usable from the keyboard.
