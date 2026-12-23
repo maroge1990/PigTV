@@ -12,3 +12,5 @@ Chromium against a server with made-up channels and programmes; no real provider
   longer one; when the channels cannot be loaded it says that, not that the channel is missing.
 - Third review, fixed: Cancel, then Record within the 10 s of Undo, left nothing booked. Record on any page now counts as that Undo, or
   waits for a cancel already on its way; a cancel says which channel and airing it is for and is refused once that has started or moved.
+- Fourth check, fixed: a page still reading its list no longer holds Record up; Record every episode sends a waiting cancel first, so the rule
+  decides about that episode itself; a listing starting within the same minute is not taken for the one cancelled.

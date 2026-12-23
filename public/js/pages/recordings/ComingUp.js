@@ -106,7 +106,7 @@ Object.assign(RecordingsPage.prototype, {
         const word = item.status === 'recording' ? 'Stop recording' : !byRule ? 'Cancel recording'
             : !rule ? 'Skip this recording' : rule.kind === 'series' ? 'Skip this episode' : 'Skip this game';
         this.popUp({ ...this.popUpHead(item, [[item.channel_name, when].filter(Boolean).join(' · '), this.clashText(item)]), rows: [
-            { label: word, danger: item.status === 'recording', run: () => this.cancelScheduled(id, { skip: !!byRule }) },
+            { label: word, danger: item.status === 'recording', run: () => this.cancelScheduled(id, { skip: !!byRule, shown: item }) },
             this.isBeaten(item) && item.status !== 'recording' && { label: 'Record this one instead', run: () => this.chooseScheduled(id, winners) }
         ] });
     },

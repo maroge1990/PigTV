@@ -342,7 +342,7 @@ Object.assign(SportsPage.prototype, {
         const primary = changing ? 'Done' : what && what.kind !== 'this' ? 'Record every game' : going ? 'Cancelling…' : 'Record game';
         const off = st.busy || (!changing && (!!going || (!chosen && (!what || what.kind === 'this'))));
         const second = changing
-            ? P.footerButton(status === 'recording' ? 'Stop recording' : 'Cancel recording', 'btn btn-danger', 'r-cancel', st.busy || st.gone)
+            ? P.footerButton(status === 'recording' ? 'Stop recording' : 'Cancel recording', 'btn btn-danger', 'r-cancel', st.busy || st.gone || (!st.schedule && status !== 'recording'))
             : P.footerButton('Cancel', 'btn btn-secondary', 'r-close', st.busy);
         return { body: html, footer: [second, P.footerButton(primary, 'btn btn-primary', 'r-save', off)] };
     },
@@ -471,7 +471,11 @@ Object.assign(SportsPage.prototype, {
             this.render();
         };
         const entry = { id, gameId: SportsPage.cancelKey(g), notice: null, sending: null };
-        const booking = () => st.schedule || null; // read meanwhile, perhaps
+        // The booking as it is at the press: the window's, or (from a menu, which has not read it) read now. Not one read after
+        // the Undo: it may have moved to another channel or airing by then.
+        let row = st.schedule || null;
+        const known = row ? Promise.resolve() : API.recordings.getScheduled()
+            .then((rows) => { row = (Array.isArray(rows) ? rows : []).find(r => r && r.id === id) || null; }).catch(() => {});
         entry.send = (ctl = {}) => {
             if (!entry.sending) {
                 // #417: the cancel-only route, never the DELETE (which would remove a booking that failed or was missed
@@ -479,15 +483,16 @@ Object.assign(SportsPage.prototype, {
                 // not an error: the page shows what the server holds now.
                 const done = () => { Promise.resolve(this.refresh()).finally(() => this.cancels.delete(id)); };
                 const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
-                entry.sending = this.hasStarted(id, st, ctl).then((started) => {
+                entry.sending = this.hasStarted(id, known, () => row, ctl).then((started) => {
+                    if (ctl.withdrawn) { restore(); return undefined; } // recorded again meanwhile, on another page
                     if (started !== false) {
                         if (started) recording.status = 'recording';
                         restore();
                         UI.toast(started ? `${g.title} has started recording, so it was not cancelled.` : `The recording of ${g.title} could not be checked, so it was not cancelled.`);
                         return this.refresh();
                     }
-                    const sent = API.recordings.cancelScheduled(id, { keepalive: true, booking: booking() });
-                    ctl.dispatched?.();
+                    const sent = API.recordings.cancelScheduled(id, { keepalive: true, booking: row });
+                    ctl.dispatched?.(sent);
                     return sent.then(done, (err) => {
                         if (ended(err)) return done();
                         restore();
@@ -505,7 +510,7 @@ Object.assign(SportsPage.prototype, {
         this.render();
         entry.notice = UI.undoable(`Recording of ${g.title} cancelled.`, {
             undo: () => { if (!entry.sending) restore(); },
-            failText: 'The recording could not be cancelled.', booking,
+            failText: 'The recording could not be cancelled.', booking: () => row,
             commit: (ctl) => entry.send(ctl) });
         return undefined;
     },
@@ -513,16 +518,17 @@ Object.assign(SportsPage.prototype, {
     /**
      * Whether a booking whose cancel is about to be sent has begun in its 10 s Undo: then only Stop, which asks, ends it.
      * Asked again of the server; with the page going (`ctl`, UI.undoable's), or no answer, its start less its
-     * lead-in having passed says so. Null: not known (its booking was never read either), so nothing is sent.
+     * lead-in having passed says so. Null: not known (its booking, `row()` once `known`, could not be read), so nothing is sent.
      */
-    async hasStarted(id, st, ctl = {}) {
+    async hasStarted(id, known, row, ctl = {}) {
         ctl.hold?.();
+        await Promise.race([known, ...(ctl.left ? [ctl.left] : [])]);
+        if (!row()) return null;
         if (!(ctl.leaving ?? ctl.keepalive)) {
             const rows = await Promise.race([API.recordings.getScheduled().catch(() => null), ...(ctl.left ? [ctl.left.then(() => null)] : [])]);
             if (Array.isArray(rows)) return rows.some(r => r && r.id === id && r.status === 'recording');
         }
-        const { schedule } = st; // read meanwhile, perhaps
-        const start = schedule ? Number(schedule.program_start) - (Number(schedule.pre_buffer_min) || 0) * 60000 : NaN;
+        const start = Number(row().program_start) - (Number(row().pre_buffer_min) || 0) * 60000;
         return Number.isFinite(start) ? start <= Date.now() : null;
     },
 

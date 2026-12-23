@@ -115,6 +115,7 @@ Object.assign(EpgGuide.prototype, {
                         this.cancelled.delete(scheduled.id);
                         const leaving = () => !!(ctl.leaving ?? ctl.keepalive);
                         const read = !leaving() && await Promise.race([this.loadSchedules(), ...(ctl.left ? [ctl.left.then(() => false)] : [])]);
+                        if (ctl.withdrawn) { ctl.dispatched?.(); return; } // recorded again meanwhile
                         const now = this.schedules.find((r) => r.id === scheduled.id) || booking;
                         const begins = Number(now.program_start) - (Number(now.pre_buffer_min) || 0) * 60000;
                         // a fresh answer says whether it records; without one, its start having passed does
@@ -125,7 +126,7 @@ Object.assign(EpgGuide.prototype, {
                             return;
                         }
                         const sent = API.recordings.cancelScheduled(scheduled.id, { keepalive: true, booking });
-                        ctl.dispatched?.();
+                        ctl.dispatched?.(sent);
                         try { await sent; }
                         catch (err) {
                             const kept = API.recordings.notCancelled(err, data.title);
@@ -171,12 +172,15 @@ Object.assign(EpgGuide.prototype, {
                 const chosen = buffers();
                 if (!chosen) return;
                 const { preBufferMin, postBufferMin } = chosen;
-                const kept = await this.keepBooking(data);
+                // Its cancel still waiting for the Undo goes first, so the new rule books this one or leaves it out by itself.
+                // Booked by a rule, its cancel would be a no to that episode for good: it is put back once the rule is there.
+                const byRule = !!UI.waitingCancel(this.airingOf(data))?.rule_id;
+                if (!byRule) await UI.settleBooking(this.airingOf(data));
                 try {
                     const rule = await API.recordings.addRule({ kind: 'series', match: data.title, sourceId: parseInt(data.sourceId, 10),
                         channelId: data.channelId, ...(data.stableId ? { stableId: data.stableId } : {}), channelName: data.channelName, preBufferMin, postBufferMin, newOnly });
                     UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''} (${rule.scheduled || 0} scheduled)`);
-                    await this.changeKept(kept, typed());
+                    if (byRule) await this.changeKept(await this.keepBooking(data), typed());
                 } catch (err) {
                     UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
                 }
