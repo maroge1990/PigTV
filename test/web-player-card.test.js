@@ -42,6 +42,18 @@ test('scores hidden, or the game recording: no score anywhere on the card, "v" i
     }
 });
 
+test('extra time and penalties say it was level: not on the card or in Live games while scores are hidden or the game records', () => {
+    for (const [why, prefs, recording] of [['shown', { known: true, spoilerFree: false }], ['hidden', { known: true, spoilerFree: true }], ['recording', { known: true, spoilerFree: false }, { scheduleId: 9, status: 'recording', ruleId: null }]]) {
+        const front = answer(), game = front.games.find(g => g.id === 'ars');
+        Object.assign(game, { progress: { period: 5, clock: "120'" }, ...(recording ? { recording } : {}) });
+        const { player, cl, end } = card({ front, prefs });
+        const says = (html) => /Pens/.test(html);
+        assert.equal(says(player.gameHtml(game)), why === 'shown', `the card, ${why}`);
+        assert.equal(says(cl.gameItemHtml(game, { hide: prefs.spoilerFree, front, now: front.now })), why === 'shown', `the list, ${why}`);
+        end();
+    }
+});
+
 test('a game the feed no longer has keeps its sides, with no clock and no score', () => {
     const { player, cl, end } = card();
     const next = answer(); next.games = next.games.filter(g => g.id !== 'ars');

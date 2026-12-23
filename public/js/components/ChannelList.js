@@ -194,10 +194,12 @@ class ChannelList {
         if (!force && this._drawn && this._drawn.from === from && this._drawn.to === to) return;
         this._drawn = { from, to };
         const focused = Number(document.activeElement?.getAttribute?.('data-channel-row') ?? NaN);
+        const held = !Number.isNaN(focused) || document.activeElement === this.container;
         let html = '';
         for (let i = from; i < to; i++) html += this.channelRowHtml(list[i], i);
         box.innerHTML = html;
         if (focused >= from && focused < to) this.focusRow(focused);
+        else if (held) this.container.focus?.({ preventScroll: true }); // scrolled away from it: the list keeps the keys
     }
 
     /** One channel: its logo (its name where there is none), the name with a ★ for a favourite, and what is on. */
@@ -238,12 +240,17 @@ class ChannelList {
             return;
         }
         const at = Number(e.target?.getAttribute?.('data-channel-row') ?? NaN);
-        const next = Math.min(this.getVisibleChannels().length - 1, Math.max(0, (Number.isNaN(at) ? this.playingIndex() - step : at) + step));
+        const next = Math.min(this.getVisibleChannels().length - 1, Math.max(0, (Number.isNaN(at) ? this.firstInView() - step : at) + step));
         const y = next * ChannelList.ROW, room = this.container.clientHeight || 0;
         if (y < this.container.scrollTop) this.container.scrollTop = y;
         else if (y + ChannelList.ROW > this.container.scrollTop + room) this.container.scrollTop = y + ChannelList.ROW - room;
         this.drawVisibleRows();
         this.focusRow(next);
+    }
+
+    /** The first whole row on screen: where the keys go on after the list was scrolled past the focused one. */
+    firstInView() {
+        return Math.ceil((this.container.scrollTop || 0) / ChannelList.ROW);
     }
 
     /** Codex 9: the player's lifecycle says what plays (a channel) or that nothing does (null: idle, stopped, Resume). */

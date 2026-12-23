@@ -126,7 +126,7 @@ Object.assign(VideoPlayer.prototype, {
 
     async watchAgain(saved) {
         const app = window.app;
-        await app.navigateTo('live');
+        if (!(await app.openPlayer())) return undefined;
         if (app.channelList.findChannel(saved.sourceId, saved.id)) return app.channelList.selectChannel({ sourceId: saved.sourceId, channelId: saved.id });
         UI.toast('That channel isn’t in your channel list any more.', { kind: 'error' });
         return app.leavePlayer();

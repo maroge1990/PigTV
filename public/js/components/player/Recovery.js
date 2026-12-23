@@ -376,7 +376,9 @@ Object.assign(VideoPlayer.prototype, {
         this._retryGame = window.app?.channelList?.playEnded?.() || null;
         // #321: on another page the player (and its error) is out of sight: the notice says it there.
         if (this._away && typeof UI !== 'undefined' && UI.toast) UI.toast(String(message ?? ''), { kind: 'error' });
+        if (this.floating?.()) document.exitPictureInPicture?.()?.catch?.(() => { }); // an empty window says nothing
         this.overlay.classList.remove('hidden');
+        this.controlsOverlay?.classList.add('hidden'); // or they would lie over Try again
         // #60 (0475 Codex round 1): the message can be the server's own sentence: set as text, never as markup.
         const doc = this._document || document;
         const content = this.overlay.querySelector('.overlay-content');

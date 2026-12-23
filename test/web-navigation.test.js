@@ -172,6 +172,68 @@ test('leaving the player goes back to the page it was opened over; opened by add
     assert.equal(app.currentPage, 'sports');
 });
 
+test('the player closed while the channels were still loading: the channel asked for never starts; the latest one asked for does', async () => {
+    const c = load(['app.js', 'components/EpgGuide.js'], { history: { pushState() {}, replaceState() {}, back() {} } });
+    const app = vm.runInContext('Object.create(App.prototype)', c);
+    let loading = deferred();
+    const played = [], list = { channels: [], loadChannels: () => loading.promise.then(() => { list.channels = [{ id: 'a', sourceId: 1 }, { id: 'b', sourceId: 1 }]; }),
+        findChannel: (s, id) => list.channels.find(x => x.id === id), selectChannel: async ({ channelId }) => { played.push(channelId); } };
+    Object.assign(app, { currentPage: 'guide', currentUser: {}, pages: { live: {}, guide: {}, sports: {} }, channelList: list });
+    c.window.app = app;
+    const guide = Object.create(c.window.EpgGuide.prototype);
+    const closed = guide.playChannel('A', 'a', 1);
+    app.leavePlayer(); // the page before comes back a moment later
+    loading.resolve();
+    await closed;
+    assert.deepEqual(played, []);
+    app.navigateTo('guide', 'none');
+    list.channels = []; loading = deferred();
+    const first = guide.playChannel('A', 'a', 1);
+    app.leavePlayer(); app.navigateTo('guide', 'none');
+    const second = guide.playChannel('B', 'b', 1);
+    loading.resolve();
+    await Promise.all([first, second]);
+    assert.deepEqual(played, ['b']);
+});
+
+test('closing the player gives the focus back to what opened it, also when the page has drawn itself again', () => {
+    const c = load(['app.js'], { history: { pushState() {}, replaceState() {}, back() {} } });
+    const app = vm.runInContext('Object.create(App.prototype)', c), focused = [];
+    const button = { isConnected: true, focus: () => focused.push('button'), getAttribute: () => null };
+    Object.assign(app, { currentPage: 'recordings', currentUser: {}, pages: { live: {}, guide: { show: () => focused.push('drawn') }, sports: {}, recordings: {} } });
+    c.document.activeElement = button;
+    app.navigateTo('live'); app.navigateTo('recordings', 'none');
+    assert.deepEqual(focused.splice(0), ['button']);
+    app.currentPage = 'guide';
+    app.epgGuide = { focusIdentity: () => ({ channelId: '7' }), restoreFocus: (id) => focused.push(id.channelId) };
+    app.navigateTo('live'); app.navigateTo('guide', 'none');
+    assert.deepEqual(focused.splice(0), ['drawn', '7'], 'the Guide finds the programme again');
+    app.currentPage = 'sports';
+    c.document.activeElement = { isConnected: false, getAttribute: () => 'card:ars' };
+    c.document.querySelectorAll = (sel) => (sel === '[data-key]' ? [{ getAttribute: () => 'card:ars', focus: () => focused.push('card') }] : []);
+    app.navigateTo('live'); app.navigateTo('sports', 'none');
+    assert.deepEqual(focused, ['card']);
+});
+
+test('Forward onto a channel that was closed is Sport, not an empty player', () => {
+    const c = load(['app.js'], { history: { pushState() {}, replaceState() {}, back() {} } });
+    const app = vm.runInContext('Object.create(App.prototype)', c);
+    Object.assign(app, { currentPage: 'guide', currentUser: {}, pages: { live: {}, sports: {}, guide: {} }, player: { _playing: false, _reconnecting: false } });
+    app.navigateTo('live', 'none');
+    assert.equal(app.currentPage, 'sports');
+});
+
+test('\u2191 and \u2193 change the channel, but not under an open list or a waiting question', () => {
+    const c = load(['pages/LivePage.js']);
+    const steps = [], player = { settings: { arrowKeysChangeChannel: true } };
+    const page = new c.window.LivePage({ player, channelList: { step: (d) => steps.push(d) } });
+    const press = () => page.handleKeydown({ key: 'ArrowDown', target: {}, preventDefault() {} });
+    press();
+    player._list = 'channels'; press();
+    player._list = null; player._prompt = {}; press();
+    assert.deepEqual(steps, [1]);
+});
+
 // F4: the main viewing actions are reachable and usable from the keyboard.
 test('F4: programmes are keyboard buttons, and a row of the player\'s Channels is a button', () => {
     const c = load(['components/ChannelList.js', 'components/EpgGuide.js'], {
