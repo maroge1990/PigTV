@@ -11,7 +11,7 @@ import { recordingWindow, stopOf } from './recordingWindow.mts';
 import { clashOutcome, shutOut, storedHolds } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
-import { channelIdentity, openRow, waitsForChannel } from './recordingRoute.mts';
+import { channelIdentity, openRow, noChannel } from './recordingRoute.mts';
 import { active } from './recordingCapture.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as notify from './notify.mts';
@@ -243,7 +243,7 @@ function listScheduled({ includeRecent = false, settings = null }: { includeRece
     const rows = scheduledDb.listUpcoming();
     const known = settings || db.settings.getSync();
     const found = clashOutcome(rows, known).conflicts;
-    const beatenBy = new Map([...shutOut(rows.filter(r => !waitsForChannel(r)), known), ...holds(rows, known)]);
+    const beatenBy = new Map([...shutOut(rows.filter(r => !noChannel(r)), known), ...holds(rows, known)]);
     const upcoming = rows.map((r): Clashing => found.has(r.id) || beatenBy.has(r.id)
         ? { ...r, conflictsWith: found.get(r.id) || beatenBy.get(r.id), ...(beatenBy.has(r.id) ? { beatenBy: beatenBy.get(r.id) } : {}) } : r)
         .map(withEndView(rows)).map(withImage) as Listed<Clashing & EndView>[];
@@ -415,7 +415,7 @@ let choiceEpoch = 0;
  * judged to `floor`, not an overrun (`stopsAt`): a schedule due during a winner's overtime is not held for it and starts late.
  */
 function holds(rows: ScheduledRow[], settings: Partial<Settings>): Map<number, number[]> & { epoch?: number } {
-    const out = new Map(clashOutcome(rows.filter(r => !waitsForChannel(r)), settings, { hard: true }).beatenBy);
+    const out = new Map(clashOutcome(rows.filter(r => !noChannel(r)), settings, { hard: true }).beatenBy);
     for (const [id, winner] of storedHolds(rows, out, openRow)) out.set(id, [winner]);
     return out;
 }

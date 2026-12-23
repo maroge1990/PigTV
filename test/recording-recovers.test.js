@@ -624,6 +624,22 @@ test('#580: a folder with footage and no mark, or an empty one, is kept, though 
     assert.deepEqual([keptOf(none).length, keptOf(empty).length], [1, 1]);
 });
 
+test('#582: nobody waits, not for one check, for a booking that has no channel', async () => {
+    for (const startsIn of [-900, 30000]) { // due with it, and not due yet
+        const { book, done } = await oneConnection();
+        const relist = unlist();
+        try {
+            const gone = book(1, startsIn, 120000);  // made first
+            const other = book(3, -500, 60000);
+            await engine.tick();
+            await sleep(60);
+            assert.equal(scheduled.getById(other.id).status, 'recording', `the other starts in ${startsIn} ms: one check`);
+            await engine.cancelScheduled(other.id);
+            for (const s of [gone, other]) scheduled.setStatus(s.id, 'cancelled');
+        } finally { relist(); await done(); }
+    }
+});
+
 test('#580: a folder is its recording\'s by its identity, not its number alone', async () => {
     const made = (title) => segments.newRecording({ scheduled_id: null, title, channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() });
     const footage = (dir) => {

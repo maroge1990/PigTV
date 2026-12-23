@@ -40,7 +40,7 @@ import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHA
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
 import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider, keyToJoin,
-    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, CHANNEL_GONE, isChannelMissing, channelsBack } from './recordingRoute.mts';
+    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, CHANNEL_GONE, lookForChannels, noChannel } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
     captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
@@ -984,8 +984,8 @@ async function tick(): Promise<void> {
         try { recordingRules.checkOffGames(now, { tick: true }); } catch (err) { console.warn('[Recordings] Called-off games not checked:', (err as Error).message); }
 
         const due = scheduledDb.findDueToStart(now);
-        // #582: a channel a sync has just brought back counts again before any other booking is weighed against it
-        for (const row of await channelsBack(due)) waitForSlot(row);
+        // #582: who has no channel, or has it back after a sync, is known before any booking is weighed against another
+        for (const row of await lookForChannels(due.length ? scheduledDb.listUpcoming() : [])) waitForSlot(row);
         // #12 (D-42): who wins each clash, once per tick (only when something is due).
         let outcome: (Map<number, number[]> & { epoch?: number }) | null = null;
         for (const listed of due) {
@@ -1021,12 +1021,9 @@ async function tick(): Promise<void> {
                 }
                 const atCap = recordingConnections() >= recordingSlots(settings);
                 if (winner || (!joins && atCap)) {
-                    // #582: one with no channel left waits for that, not for a connection: a later booking must not wait for it
-                    const missing = await isChannelMissing(schedule);
-                    const now = stillPending(schedule.id);
-                    if (!now || movedFrom(now, schedule)) continue;
-                    if (missing) outcome = null; // and what this tick worked out with it in no longer holds
-                    waitForSlot(now, missing ? CHANNEL_GONE : winner ? clashReason(winner) : undefined, missing ? null : winner?.id);
+                    // #582: one with no channel left waits for that, not for a connection, and remembers what it lost to
+                    if (noChannel(schedule)) waitForSlot(schedule, CHANNEL_GONE, winner?.id ?? null);
+                    else if (winner) waitForSlot(schedule, clashReason(winner), winner.id); else waitForSlot(schedule);
                     continue;
                 }
 
