@@ -133,7 +133,7 @@ before(async () => {
     sqlite.getDb().prepare(`INSERT INTO backup_channels (source_id, stream_id, name, url_data) VALUES (?, '901', 'TNT Sports 1', ?)`).run(B.id, `${base}/real.ts`);
     sqlite.getDb().prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, updated_at)
                             VALUES (?, 's101', ?, '901', 'exact', 'auto', 1, ?)`).run(A.id, B.id, Date.now());
-    await db.settings.update({ maxProviderStreams: 2, sharedIngestEnabled: true, relayEnabled: false });
+    await db.settings.update({ maxProviderStreams: 2, relayEnabled: false });
 
     const app = express();
     app.use(express.json());

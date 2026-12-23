@@ -1892,7 +1892,7 @@ test('DVR-4: cancelled while a resumed segmented recording awaits its shared fee
     const real = ingest.subscribe;
     const held = {};
     replaceExport(ingest, 'subscribe', () => new Promise((resolve) => Object.assign(held, { resolve, asked: true })));
-    await db.settings.update({ sharedIngestEnabled: true });
+    db.settings._fixedForTests({ sharedIngestEnabled: true });
     try {
         tuning.endGraceMs = 0;
         const { s, rec, workDir } = leftByACrash({ windowMs: 20000 });
@@ -1916,7 +1916,7 @@ test('DVR-4: cancelled while a resumed segmented recording awaits its shared fee
         assert.notEqual(recordings.getById(rec.id).segment_state, 'capturing');
     } finally {
         replaceExport(ingest, 'subscribe', real);
-        await db.settings.update({ sharedIngestEnabled: false });
+        db.settings._fixedForTests({ sharedIngestEnabled: false });
     }
 });
 
