@@ -332,6 +332,27 @@ test('fixtures unread for three days are told once more, as critical, whatever i
     assert.equal(texts().filter(t => t === OVER).length, 1);
 });
 
+test('an outage is called critical once: not each day a recording is due, nor again as another competition passes three days', async () => {
+    const d = sqlite.getDb(), read = (league, at) => d.prepare('INSERT OR REPLACE INTO sport_fixture_reads (league, read_at, answered) VALUES (?, ?, 1)').run(league, at);
+    load('services/recordingRules.mts').list();
+    load('services/sportPagePrefs.mts').setFollows(mark.id, { sports: [{ sport: 'Australian football', leagues: ['AFL'], teams: [] }, { sport: 'Basketball', leagues: ['NBA'], teams: [] }] });
+    d.prepare('DELETE FROM recording_rules').run();
+    for (const l of ['AFL', 'NBA']) d.prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES ('sport', ?, 1, 1)").run(l);
+    const due = at => { d.prepare('DELETE FROM scheduled_recordings').run(); scheduled.create({ title: 'x', description: null, source_id: main.id, channel_item_id: 'c', channel_name: 'x', channel_logo: null, program_start: at, program_end: at + HOUR, pre_buffer_min: 0, post_buffer_min: 0, created_by: mark.id, created_at: NOW }); };
+    const critical = () => texts().filter(t => /^Critical/.test(t)).length;
+    read('AFL', NOW); read('NBA', NOW + 30 * HOUR); await listen();
+    for (const h of [25, 50, 73, 97, 98]) { due(NOW + (h + 5) * HOUR); await pass(NOW + h * HOUR); }
+    assert.equal(critical(), 1, 'a recording due each day');
+    read('AFL', NOW + 98 * HOUR); // answered again; the NBA is not, for 69 hours
+    for (const h of [99, 99.5, 103, 121, 122]) { due(NOW + (h + 5) * HOUR); await pass(NOW + h * HOUR); }
+    assert.equal(critical(), 1, 'the NBA passes three days in the same outage');
+    for (const l of ['AFL', 'NBA']) read(l, NOW + 122 * HOUR);
+    await pass(NOW + 122 * HOUR + MIN); await pass(NOW + 122 * HOUR + 12 * MIN);
+    assert.equal(texts().at(-1), 'Sport fixtures are updating again.');
+    await pass(NOW + 122 * HOUR + 74 * HOUR);
+    assert.equal(critical(), 2, 'another outage is told');
+});
+
 test('the real disk, guide and backup checks answer', () => {
     system.uptime.ms = uptime;
     assert.equal(real.backup(NOW), null); // this server has only just started
