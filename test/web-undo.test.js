@@ -239,35 +239,3 @@ test('one commit that throws, or never settles, does not stop the others; sign-o
     mock.timers.tick(5100); await new Promise(setImmediate);
     assert.equal(done, true, 'past the bound, sign-out goes on (its request was sent, keepalive)');
 });
-
-// #564: two tabs: the cancel held in one removed what the other had just been told was booked.
-test('#564 a Record in another tab takes back the cancel this one holds for its Undo, or is still checking', async () => {
-    const heard = [];
-    class Channel {
-        constructor(name) { this.name = name; heard.push(this); }
-        postMessage(data) { for (const c of heard) if (c !== this && c.name === this.name) setImmediate(() => c.onmessage?.({ data: structuredClone(data) })); }
-    }
-    const tab = () => {
-        const context = vm.createContext({ console, setTimeout, clearTimeout, document: createDocument(), BroadcastChannel: Channel });
-        context.window = context;
-        return loadUi(context);
-    };
-    const one = tab(), two = tab(), did = [], at = Date.now() + 3600000;
-    const booking = (id, channel) => ({ id, source_id: 1, channel_item_id: channel, program_start: at });
-    const hold = (id, channel, checking) => one.UI.undoable('Recording cancelled', { booking: booking(id, channel), undo: () => did.push(['undo', id]), commit: async (ctl) => {
-        if (checking) { ctl.hold(); await new Promise((r) => setTimeout(r, 10)); if (ctl.withdrawn) { did.push(['withdrawn', id]); ctl.dispatched(); return; } }
-        did.push(['cancel', id]);
-    } });
-    hold(41, 'pos_4');
-    const first = one.toasts.at(-1)[1];
-    hold(42, 'pos_5', true);
-    one.toasts.at(-1)[1].onEnd('timeout');
-    hold(43, 'pos_6');
-    const other = one.toasts.at(-1)[1];
-    for (const channelItemId of ['pos_4', 'pos_5']) await two.UI.keepBooking({ sourceId: 1, channelItemId, programStart: at });
-    await new Promise((r) => setTimeout(r, 30));
-    first.onEnd('timeout');
-    other.onEnd('timeout');
-    await new Promise((r) => setTimeout(r, 5));
-    assert.deepEqual(did, [['undo', 41], ['withdrawn', 42], ['cancel', 43]]);
-});

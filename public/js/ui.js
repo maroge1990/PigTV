@@ -536,14 +536,7 @@ const Pending = (() => {
             : String(row.channel_item_id) === String(airing.channelItemId);
     }
 
-    // #564: a cancel waiting in another tab or window of this browser would remove what this one books (the server answers
-    // a Record with the booking it still has), so a Record here is its Undo too. Another device cannot be told.
-    const Channel = typeof window !== 'undefined' ? window.BroadcastChannel : null;
-    const tabs = Channel ? new Channel('pigtv-undo') : null;
-    if (tabs) tabs.onmessage = (e) => { if (e.data?.keep) withdraw(e.data.keep); };
-
-    /** Take back every cancel of `airing` not yet sent. -> the booking of one, or null. */
-    function withdraw(airing) {
+    async function keep(airing) {
         let kept = null;
         for (const entry of [...waiting.values()]) {
             const row = rowOf(entry);
@@ -558,12 +551,6 @@ const Pending = (() => {
             flight.withdrawn = true;
             kept = row;
         }
-        return kept;
-    }
-
-    async function keep(airing) {
-        tabs?.postMessage({ keep: airing });
-        const kept = withdraw(airing);
         await answers(airing);
         return kept;
     }
