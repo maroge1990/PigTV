@@ -583,6 +583,24 @@ test('#582: a channel that has just come back keeps its provider from a later bo
     } finally { await done(); }
 });
 
+test('#581: a link rejected before the feed is opened makes no connection to that provider', async () => {
+    await linkedBackup();
+    due();
+    const relist = unlist();
+    const ingest = load('services/ingest.mts');
+    const realSubscribe = ingest.subscribe, decided = coordinator.takeoverDecided;
+    const asked = [];
+    replaceExport(ingest, 'subscribe', (ask) => { asked.push(new URL(ask.url).hostname); return realSubscribe(ask); });
+    replaceExport(coordinator, 'takeoverDecided', async (lease) => {
+        d().prepare("UPDATE channel_links SET status = 'rejected' WHERE primary_key = 's101'").run();
+        return decided(lease);
+    });
+    try {
+        await waited();
+        assert.deepEqual(asked.filter(h => h === 'trex.invalid'), []);
+    } finally { replaceExport(ingest, 'subscribe', realSubscribe); replaceExport(coordinator, 'takeoverDecided', decided); relist(); await noBackup(); }
+});
+
 // ---- #570: an older backup was restored: recordings-work holds what this database does not know ----
 function strangersFolder(id) {
     const dir = path.join(workRoot, `rec-${id}`, 'e1');

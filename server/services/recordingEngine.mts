@@ -387,7 +387,7 @@ async function startLeased(schedule: ScheduledRow, route: Route, index: number, 
     const candidate = route.candidates[index]!;
     // #519: a viewer being let in may take this connection: nothing is opened, nor captured, before that is decided.
     await coordinator.takeoverDecided(lease);
-    if (!startStillWanted(schedule, owner)) return false;
+    if (!startStillWanted(schedule, owner) || ruledOut(schedule, candidate)) return false; // #581: not even a connection for a rejected link
     const feed = await feedFor(settings, candidate, route, schedule, joinId); // Wave 5
     await coordinator.takeoverDecided(lease);
     if (!startStillWanted(schedule, owner) || ruledOut(schedule, candidate)) return abandonStart(schedule, feed);
@@ -778,7 +778,7 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
         lease = way?.lease ?? null;
         await coordinator.takeoverDecided(lease);
         const lost = (): boolean => !!lease && !coordinator.leaseAlive(lease);
-        if (way && ours() && !lost()) feed = await feedFor(settings, candidate, route, schedule, way.joinId, { noteTaken: () => { taken = true; }, noteRefused: () => { refused = true; } }); // Wave 5
+        if (way && ours() && !lost() && !ruledOut(schedule, candidate)) feed = await feedFor(settings, candidate, route, schedule, way.joinId, { noteTaken: () => { taken = true; }, noteRefused: () => { refused = true; } }); // Wave 5
         await coordinator.takeoverDecided(lease);
         if (!ours()) { removeEmpty(folder.dir); return abandonStart(schedule, feed); }
         // #510: a viewer took its connection while it was opening: never a direct capture beside them.
