@@ -90,6 +90,15 @@ test('once play has begun, the one on air is joined, not one that joins the game
     }
 });
 
+test('a short block beside the game itself is never taken for it', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); espn(20);
+    for (const from of [-10, 5]) { // on air, or still to start
+        sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
+        guide = [listing('one', from, 140), listing('two', 21, 28)];
+        assert.deepEqual(await booked(), [`one ${from}`]);
+    }
+});
+
 test('one the viewer stopped is not started again', async () => {
     rule('team', 'Arsenal', { sport: 'Football' }); espn(-30, { state: 'live' }); guide = [listing('one', -40, 90)];
     assert.deepEqual(await booked(), ['one -40']);
