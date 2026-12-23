@@ -306,17 +306,24 @@ test('#276: the "⋯" menu holds Download, Find breaks and Delete; a failed reco
     assert.match(cardOf(html, 4), /btn-secondary" data-action="delete" data-id="4">Delete</);
 });
 
-test('#554: a recording that changed format says so on its card, and its original can be downloaded', () => {
+test('#554: a recording that changed format says so on its card, and is downloaded in parts where a player shows only one', () => {
     const elements = makeElements();
     const { context } = makeContext(elements, () => jsonResponse([]));
     const page = new context.RecordingsPage({});
     const row = LIBRARY.find(r => r.id === 2);
-    const said = 'The recording went on in another format: in a browser the picture stops at 0:20:00; it plays whole on Apple TV, iPad and iPhone. The original is kept.';
+    const said = 'The recording went on in another format: in a browser the picture stops at 0:20:00, and plays on on Apple TV, iPad and iPhone (downloaded, in VLC). The original is kept.';
     page.renderRecordings([{ ...row, file_path: '/r/a.mp4', segment_original: '/r/a.ts', error: `Gaps: 1, 9 s in all. ${said}` }]);
     assert.ok(cardOf(elements['recordings-list'].innerHTML, 2).includes(`<p class="rec-note">${said}</p>`));
-    const links = [...page.menuItems(2)].filter(i => i.href).map(i => [i.label, i.href]);
-    assert.equal(links.map(l => l[0]).join(), 'Download,Download original');
-    assert.match(links[1][1], /^\/api\/recordings\/2\/download\?original=1/);
+    const links = () => [...page.menuItems(2)].filter(i => i.href);
+    assert.equal(links().map(l => l.label).join(), 'Download', 'the MP4 holds all of it');
+    const segment_parts = JSON.stringify([{ from: 0, bytes: 5, startSec: 0, seconds: 1200 }, { from: 5, bytes: 5, startSec: 1200, seconds: 60 }]);
+    page.renderRecordings([{ ...row, file_path: '/r/a.mp4', segment_original: '/r/a.ts', segment_parts }]);
+    assert.equal(links().map(l => l.label).join('; '), 'Download; Download part 1, from 0:00:00; Download part 2, from 0:20:00');
+    assert.match(links()[2].href, /^\/api\/recordings\/2\/download\?part=2/);
+    page.renderRecordings([{ ...row, file_path: '/r/a.ts', segment_original: '/r/a.ts', segment_parts }]);
+    assert.equal(links().length, 2, 'not the .ts that shows one of them');
+    page.renderRecordings([{ ...row, file_path: '/r/a.mp4', segment_original: null, segment_parts }]);
+    assert.equal(links().length, 1, 'not before the original is in its place');
     page.renderRecordings([{ ...row, file_path: '/r/a.ts', segment_original: '/r/a.ts', error: 'Gaps: 1, 9 s in all.' }]);
     assert.doesNotMatch(cardOf(elements['recordings-list'].innerHTML, 2), /Gaps|another format/);
     assert.equal(page.menuItems(2).filter(i => i.href).length, 1, 'the file is the original');

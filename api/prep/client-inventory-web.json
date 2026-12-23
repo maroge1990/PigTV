@@ -630,7 +630,7 @@
       "method": "GET?",
       "path": "/api/recordings/{p}/download",
       "queries": [
-        "original=1"
+        "part={p}"
       ],
       "kinds": [
         "literal"

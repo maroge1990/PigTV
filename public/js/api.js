@@ -319,7 +319,7 @@ const API = {
         playback: (id) => API.request('GET', `/recordings/${id}/playback?async=1&audio=1`),
         watch: (id) => API.request('GET', `/recordings/${id}/watch`),
         downloadUrl: (id) => API.withStreamToken(`/api/recordings/${id}/download`),
-        originalUrl: (id) => API.withStreamToken(`/api/recordings/${id}/download?original=1`)
+        partUrl: (id, part) => API.withStreamToken(`/api/recordings/${id}/download?part=${part}`)
     },
 
     // Users (admin only)
