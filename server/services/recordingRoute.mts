@@ -317,9 +317,9 @@ function nextCandidate(route: Route, settings: Settings, rec: LastPart, schedule
         const same = route.candidates.findIndex(c => wasOn(c) && !providerRouting.lastFailedAt(c, Date.now()) && isFree(c, settings) && ok(c));
         return same >= 0 ? same : freeCandidate(route, settings, ok);
     };
-    // #288: when every one has just failed, they are tried round in the route's order until one is back, whatever each would cost.
-    if (route.candidates.every(c => failedAt(c) > 0)) return pick(ANY);
-    for (const ok of inOrder(route, costOn(schedule, settings), !stays)) { const index = pick(ok); if (index >= 0) return index; }
+    // One that has just failed only after every one that has not, whatever those cost; then they are tried round in the route's order until one is back (#288).
+    const sound: Test = c => !(failedAt(c) > 0);
+    for (const ok of [...inOrder(route, costOn(schedule, settings), !stays), ANY]) { const index = pick(c => sound(c) && ok(c)); if (index >= 0) return index; }
     return pick(ANY);
 }
 
