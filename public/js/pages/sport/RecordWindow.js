@@ -454,9 +454,10 @@ Object.assign(SportsPage.prototype, {
         if (this.window === w) w.redraw();
     },
 
-    /** Cancel recording (Stop recording): at once, with the 10 s Undo; the window closes first. */
+    /** Cancel recording: at once, with the 10 s Undo; the window closes first. Stopping one in progress asks first. */
     cancelRecording(st) {
-        if (!st.rec || st.gone) return;
+        if (!st.rec || st.gone) return undefined;
+        if (st.rec.status === 'recording') return this.stopRecording(st);
         const g = st.g, id = st.rec.id, recording = { scheduleId: id, status: st.rec.status };
         this.closeWindow();
         // Opus review of #327: the card loses its recording at once and keeps it lost through refreshes until the cancel
@@ -484,10 +485,25 @@ Object.assign(SportsPage.prototype, {
         this.cancels.set(id, entry);
         this.hideCancelled();
         this.render();
-        entry.notice = UI.undoable(`Recording of ${g.title} ${recording.status === 'recording' ? 'stopped' : 'cancelled'}.`, {
+        entry.notice = UI.undoable(`Recording of ${g.title} cancelled.`, {
             undo: () => { if (!entry.sending) restore(); },
             failText: 'The recording could not be cancelled.',
             commit: ({ keepalive } = {}) => entry.send(keepalive) });
+        return undefined;
+    },
+
+    async stopRecording(st) {
+        const { g, rec } = st;
+        this.closeWindow();
+        if (!await PopUp.askStop(g.title)) return;
+        try {
+            await API.recordings.cancelScheduled(rec.id);
+            UI.toast(`Recording of ${g.title} stopped.`);
+        } catch (err) {
+            if (API.recordings.nothingToCancel(err)) UI.toast(`${g.title} had already ended, so there was nothing to stop.`);
+            else UI.toast(UI.errorText(err, 'The recording could not be stopped.'), { kind: 'error' });
+        }
+        await this.refresh();
     },
 
     /**

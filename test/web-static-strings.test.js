@@ -182,11 +182,11 @@ const ROWS = [
 
     // public/js/pages/RecordingsPage.js
     { file: 'js/pages/RecordingsPage.js', text: 'startBreaksWatch', why: '0023: light theme fix + manual compress: compression polling' },
-    { file: 'js/pages/RecordingsPage.js', bre: 'this.recordings = items', why: '0023: light theme fix + manual compress: recordings list stored' },
+    { file: 'js/pages/RecordingsPage.js', text: 'this.data.recordings = items', why: '0023: light theme fix + manual compress: recordings list stored' },
     { file: 'js/pages/RecordingsPage.js', text: 'resumeBreaksWatchIfNeeded', why: '0025: CQP fallback + status: resumes watching' },
-    { file: 'js/pages/RecordingsPage.js', bre: 'recordingsList.offsetParent', why: '0025: CQP fallback + status: pauses when off screen' },
+    { file: 'js/pages/RecordingsPage.js', text: 'this.lists.recorded.offsetParent', why: '0025: CQP fallback + status: pauses when off screen' },
     { file: 'js/pages/RecordingsPage.js', text: 'attachAdSkipping', why: '0032: ad detection: player skip support' },
-    { file: 'js/pages/RecordingsPage.js', text: 'waiting: \'Waiting for viewer\'', why: '0082: a recording waiting for a viewer is listed, cancellable and not duplicated: the web page labels it instead of showing the raw status' },
+    { file: 'js/pages/RecordingsPage.js', text: 'Waiting for a provider someone is watching', why: '0082: a recording waiting for a viewer is listed, cancellable and not duplicated: the web page labels it instead of showing the raw status' },
     { file: 'js/pages/RecordingsPage.js', text: 'renderRecentProblems(items)', why: '0156: schedule observability and recent problems: the web Recordings page has a Recent problems section' },
 
     // public/js/pages/Settings.js
@@ -410,14 +410,14 @@ const offences = (rows, test) => rows.filter(test).map((r) => `${r.where}  ${r.t
 
 test('#276 corpus: the pages and scripts yielded the text a person reads (a dead extractor would pass every rule)', () => {
     assert.ok(CORPUS.length > 800, `only ${CORPUS.length} pieces of text`);
-    for (const must of ['Live TV', 'Recording rules', 'Loading…', 'Sign in']) assert.ok(CORPUS.some((r) => r.text.includes(must)), must);
+    for (const must of ['TV Guide', 'Recording rule', 'Loading…', 'Sign in']) assert.ok(CORPUS.some((r) => r.text.includes(must)), must);
 });
 
 // The glossary: the word to use, and the words that mean the same thing.
 const GLOSSARY = [
     { use: 'provider', banned: /\b[Ss]ources?\b/, why: 'a provider is never a "source"' },
     { use: 'provider / M3U address', banned: /\b[Pp]laylists?\b(?!\.m3u)/, why: 'a provider is never a "playlist"' },
-    { use: 'Sport', banned: /\bSports\b/, why: '"Sport" is the page and the tab' },
+    { use: 'Sport', banned: /\bSports\b(?! teams\b)/, why: '"Sport" is the page and the tab; "Sports teams" is a heading of Recordings (the approved design)' },
     { use: 'Sign in / Sign out', banned: /\b(?:Logout|Log out|Log in|Sign In|Sign Out)\b/, why: 'Sign in and Sign out' },
     { use: 'favourite', banned: /\b[Ff]avorites?\b/, why: 'favourite(s), in words' },
     { use: 'Hide scores / Scores hidden', banned: /spoiler/i, why: 'the setting is "Hide scores" on every platform (code identifiers such as avoidSpoilers are not words a person reads)' },
@@ -510,7 +510,7 @@ test('#276 one rose button (btn-primary) per screen; a per-row action is never r
     assert.ok(Object.values(counts).filter((n) => n === 1).length >= 6, 'the extractor found the primaries');
     // Scripts that draw buttons: at most this many btn-primary in the file, and why (each is its own screen or exclusive with the others).
     const SCRIPT_PRIMARIES = {
-        'pages/RecordingsPage.js': [2, 'Play on the page (one recording at a time); Resume in the player dialog'],
+        'pages/RecordingsPage.js': [0, 'the empty page\'s and the load error\'s button is a state block\'s primary: true'],
         'pages/SportsPage.js': [1, 'the record dialog\'s Record this game or Save recording (a screen of its own); the empty page\'s button is a state block\'s primary: true'],
         'pages/SportView.js': [0, 'the Sport pages\' rose button is the hero\'s Watch or Remind me (.pill.primary)'],
         'pages/ProvidersSettings.js': [1, 'Add provider on the one new card; a saved card\'s Save is secondary'],

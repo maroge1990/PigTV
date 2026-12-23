@@ -8,9 +8,11 @@
 /* R16, #276: inside a box that clips (the navbar, the menus, the TV Guide grid) the same ring is drawn inside the control. */
 .nav-link:focus-visible, .nav-search-btn:focus-visible,
 .captions-option:focus-visible, .ui-menu-item:focus-visible,
-.epg-program:focus-visible, .epg-channel-info:focus-visible, .pl-row:focus-visible {
+.epg-program:focus-visible, .epg-channel-info:focus-visible, .pl-row:focus-visible,
+.popup-row:focus-visible {
   outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); border-radius: var(--radius-sm);
 }
+.gcard-hit:focus-visible, .gcard-more:focus-visible { outline-offset: -3px; } /* the card clips; it keeps its corners */
 .captions-option {
   display: block;
   width: 100%;
@@ -71,6 +73,10 @@
   border-width: 1px;
   font-size: var(--text-md);
   font-family: inherit;
+}
+@media (pointer: coarse) {
+  .settings-section input:is([type="text"], [type="number"], [type="password"], [type="email"], [type="url"]):not([class]),
+  .settings-section select:not([class]) { min-height: 44px; }
 }
 .record-options input[type="number"] {
   background: var(--color-bg-tertiary);
