@@ -1,0 +1,257 @@
+/**
+ * Finds the advert breaks in a finished recording from its key frames and its sound. Used only by adBreaksChild.mts, in a
+ * process of its own; nothing here touches a file.
+ *
+ * A broadcaster's own marks (its logo, a score box) stay in one place on the screen and go during adverts. So:
+ *  1. Marks: edges that lie in the same place, pointing the same way, through a 20 minute stretch, grouped into boxes.
+ *  2. How strongly each mark shows in every key frame. One that also stays through fast-cut stretches where all the others
+ *     are gone (a second logo some channels keep up in adverts) says nothing, and is left out.
+ *  3. A break: 50 s to 11 min without any useful mark, where most pictures differ from the one before and with at least 3 cut
+ *     points (a silence, a black picture), trimmed to the first and last of them.
+ *  4. Or: at least a minute of the picture shrunk between black sides, which is how some channels show their adverts.
+ *
+ * It says "not judged" when it has nothing to go by (too short to learn a mark, no mark that ever goes, no sound): Comskip
+ * is asked then. The limits come from six recordings (24 Dec 2026): docs/architecture/recording.md.
+ */
+import zlib from 'node:zlib';
+
+export interface Span { start: number; end: number }
+export interface Verdict { judged: boolean; why?: string; breaks: Span[] }
+
+export const WIDTH = 384;
+export const HEIGHT = 216;
+export const FRAME_BYTES = WIDTH * HEIGHT;
+export const SOUND_RATE = 8000;
+const SOUND_STEP = SOUND_RATE / 10; // one loudness reading per 0.1 s
+const DIRECTIONS = 64;
+const BORDER = 4;
+const WINDOW_SEC = 1200, WINDOW_STEP = 600, SAMPLE_SEC = 11, MIN_SAMPLES = 40;
+const MIN_BREAK = 50, MIN_SHRUNK = 60, MAX_BREAK = 660, MIN_CUT_RATE = 0.4, MIN_CUT_POINTS = 3;
+const MAX_SHARE = 0.5; // more of a recording than this called adverts: the marks were not the broadcaster's
+const MAX_FRAME_GAP = 6; // key frames further apart than this cannot place a break
+
+const COS = Float32Array.from({ length: DIRECTIONS + 1 }, (_, k) => Math.cos((k - 1) * 2 * Math.PI / DIRECTIONS));
+const SIN = Float32Array.from({ length: DIRECTIONS + 1 }, (_, k) => Math.sin((k - 1) * 2 * Math.PI / DIRECTIONS));
+COS[0] = SIN[0] = 0; // 0: no edge there
+
+interface Window { from: number; samples: number; last: number; x: Float32Array; y: Float32Array }
+interface Mark { box: [number, number, number, number]; size: number; at: Int32Array; x: Float32Array; y: Float32Array }
+
+export const median = (values: ArrayLike<number>): number => {
+    const s = Float64Array.from(values).sort();
+    const m = s.length >> 1;
+    return s.length === 0 ? 0 : s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+};
+
+/** The stretches [from, to) where `on` holds. */
+function runs(length: number, on: (i: number) => boolean): [number, number][] {
+    const out: [number, number][] = [];
+    let from = -1;
+    for (let i = 0; i <= length; i++) {
+        const now = i < length && on(i);
+        if (now && from < 0) from = i;
+        if (!now && from >= 0) { out.push([from, i]); from = -1; }
+    }
+    return out;
+}
+
+/** The share of `on` among the `size` values around each place; past an end the values are mirrored. */
+function shareAround(on: Uint8Array, size: number): Float32Array {
+    const n = on.length, before = size >> 1;
+    const at = (i: number): number => { const p = ((i % (2 * n)) + 2 * n) % (2 * n); return on[p < n ? p : 2 * n - 1 - p]!; };
+    const out = new Float32Array(n);
+    let sum = 0;
+    for (let i = -before; i < size - before; i++) sum += at(i);
+    for (let i = 0; i < n; i++) { out[i] = sum / size; sum += at(i + size - before) - at(i - before); }
+    return out;
+}
+
+/** Whether most of the 5 key frames around each one show the mark. */
+const steady = (seen: Uint8Array): Uint8Array => Uint8Array.from(shareAround(seen, 5), s => (s > 0.5 ? 1 : 0));
+
+/** Mean brightness of a part of the picture. */
+function mean(p: Uint8Array, y0: number, y1: number, x0: number, x1: number, step = 1): number {
+    let sum = 0, n = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x += step) { sum += p[y * WIDTH + x]!; n++; }
+    return sum / n;
+}
+
+/** Takes the pictures and the sound as they are decoded, keeping only what the verdict needs. */
+export class Watcher {
+    times: number[] = [];
+    changed: number[] = [];   // 1: this picture differs from the one before
+    black: number[] = [];
+    shrunk: number[] = [];
+    level: number[] = [];     // dB, one per 0.1 s
+    #edges: Buffer[] = [];    // each picture's edge directions, packed
+    #before: Uint8Array | null = null;
+    #open: Window[] = [];
+    #nextWindow = 0;
+    #marks: Mark[] = [];
+    #sum = 0;
+    #count = 0;
+    #odd: number | null = null;
+
+    picture(t: number, p: Uint8Array): void {
+        this.times.push(t);
+        // How much of it changed, on every 4th pixel of the middle.
+        const grid = new Uint8Array(38 * 84);
+        for (let y = 20, k = 0; y < 172; y += 4) for (let x = 24; x < 360; x += 4) grid[k++] = p[y * WIDTH + x]!;
+        let diff = 0;
+        if (this.#before) for (let k = 0; k < grid.length; k++) diff += Math.abs(grid[k]! - this.#before[k]!);
+        this.#before = grid;
+        this.changed.push(diff / grid.length > 18 ? 1 : 0);
+        this.black.push(mean(p, 8, 190, 0, WIDTH, 7) < 20 ? 1 : 0);
+        const sides = Math.max(mean(p, 10, 180, 0, 3), mean(p, 10, 180, WIDTH - 3, WIDTH));
+        this.shrunk.push(sides < 22 && mean(p, 10, 180, 0, WIDTH) > 28 ? 1 : 0);
+
+        const edges = new Uint8Array(FRAME_BYTES);
+        for (let y = BORDER; y < HEIGHT - BORDER; y++) {
+            for (let i = y * WIDTH + BORDER, end = (y + 1) * WIDTH - BORDER; i < end; i++) {
+                const a = p[i - WIDTH - 1]!, b = p[i - WIDTH + 1]!, c = p[i + WIDTH - 1]!, d = p[i + WIDTH + 1]!;
+                const gx = b - a + 2 * (p[i + 1]! - p[i - 1]!) + d - c;
+                const gy = c - a + 2 * (p[i + WIDTH]! - p[i - WIDTH]!) + d - b;
+                if (gx * gx + gy * gy > 3600) edges[i] = 1 + (Math.round(Math.atan2(gy, gx) * DIRECTIONS / (2 * Math.PI)) + DIRECTIONS) % DIRECTIONS;
+            }
+        }
+        this.#edges.push(zlib.deflateRawSync(edges, { level: 1 }));
+
+        while (t >= this.#nextWindow) {
+            this.#open.push({ from: this.#nextWindow, samples: 0, last: -Infinity, x: new Float32Array(FRAME_BYTES), y: new Float32Array(FRAME_BYTES) });
+            this.#nextWindow += WINDOW_STEP;
+        }
+        this.#open = this.#open.filter(w => { if (t < w.from + WINDOW_SEC) return true; this.#learn(w); return false; });
+        for (const w of this.#open) {
+            if (t - w.last < SAMPLE_SEC) continue;
+            w.last = t;
+            w.samples++;
+            for (let i = 0; i < FRAME_BYTES; i++) { const e = edges[i]!; if (e) { w.x[i]! += COS[e]!; w.y[i]! += SIN[e]!; } }
+        }
+    }
+
+    /** 16-bit mono samples at SOUND_RATE, in pieces of any size. */
+    sound(chunk: Buffer): void {
+        let i = 0;
+        const add = (s: number): void => {
+            this.#sum += s * s;
+            if (++this.#count === SOUND_STEP) { this.level.push(20 * Math.log10(Math.sqrt(this.#sum / SOUND_STEP) + 1)); this.#sum = this.#count = 0; }
+        };
+        if (this.#odd !== null && chunk.length) { add(((this.#odd | (chunk[0]! << 8)) << 16) >> 16); this.#odd = null; i = 1; }
+        for (; i + 1 < chunk.length; i += 2) add(chunk.readInt16LE(i));
+        if (i < chunk.length) this.#odd = chunk[i]!;
+    }
+
+    /** The marks of one stretch: groups of edges that stayed where they were. */
+    #learn({ samples, x, y }: Window): void {
+        if (samples < MIN_SAMPLES) return;
+        const held = new Uint8Array(FRAME_BYTES);
+        for (let i = 0; i < FRAME_BYTES; i++) if (Math.hypot(x[i]!, y[i]!) / samples > 0.45) held[i] = 1;
+        // Held edges with no more than 8 pixels between them are one mark: spread each by 4, then join what touches.
+        const near = new Uint8Array(FRAME_BYTES);
+        for (let i = 0; i < FRAME_BYTES; i++) if (held[i]) for (let dy = -4; dy <= 4; dy++) near.fill(1, i + dy * WIDTH - 4, i + dy * WIDTH + 5);
+        const stack: number[] = [];
+        for (let s = 0; s < FRAME_BYTES; s++) {
+            if (!near[s]) continue;
+            const at: number[] = [];
+            near[s] = 0; stack.push(s);
+            while (stack.length) {
+                const i = stack.pop()!, cx = i % WIDTH;
+                if (held[i]) at.push(i);
+                for (let dy = -WIDTH; dy <= WIDTH; dy += WIDTH) for (let dx = -1; dx <= 1; dx++) {
+                    const j = i + dy + dx;
+                    if (cx + dx >= 0 && cx + dx < WIDTH && near[j]) { near[j] = 0; stack.push(j); }
+                }
+            }
+            if (at.length < 25) continue;
+            at.sort((a, b) => a - b);
+            const xs = at.map(i => i % WIDTH);
+            const box: Mark['box'] = [Math.min(...xs), Math.floor(at[0]! / WIDTH), Math.max(...xs), Math.floor(at.at(-1)! / WIDTH)];
+            if (this.#marks.some(m => m.box.every((v, k) => Math.abs(v - box[k]!) < 10))) continue; // known from the stretch before
+            const use = at.length <= 400 ? at : Array.from({ length: 400 }, (_, k) => at[Math.floor(k * (at.length - 1) / 399)]!);
+            this.#marks.push({ box, size: at.length, at: Int32Array.from(use),
+                x: Float32Array.from(use, i => x[i]! / Math.hypot(x[i]!, y[i]!)), y: Float32Array.from(use, i => y[i]! / Math.hypot(x[i]!, y[i]!)) });
+        }
+    }
+
+    verdict(): Verdict {
+        for (const w of this.#open.splice(0)) this.#learn(w);
+        const marks = this.#marks.filter(({ box }) => Math.min(box[2] - box[0], box[3] - box[1]) >= 5);
+        const seen = marks.map(() => new Uint8Array(this.times.length));
+        if (marks.length) this.#edges.forEach((packed, f) => {
+            const edges = zlib.inflateRawSync(packed);
+            marks.forEach((m, k) => {
+                let sum = 0;
+                for (let n = 0; n < m.at.length; n++) { const e = edges[m.at[n]!]!; if (e) sum += COS[e]! * m.x[n]! + SIN[e]! * m.y[n]!; }
+                seen[k]![f] = sum / m.at.length > 0.35 ? 1 : 0;
+            });
+        });
+        return judge(this, seen);
+    }
+}
+
+export interface Seen { times: number[]; changed: number[]; black: number[]; shrunk: number[]; level: number[] }
+
+/** The breaks, from what was seen and heard; `marks[k][f]`: mark k shows in picture f. */
+export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uint8Array[]): Verdict {
+    const n = times.length, end = level.length / 10;
+    const no = (why: string): Verdict => ({ judged: false, why, breaks: [] });
+    if (n < 2) return no('no pictures');
+    if (!level.length) return no('no sound');
+    const gap = median(times.slice(1).map((t, i) => t - times[i]!));
+    if (!(gap > 0) || gap > MAX_FRAME_GAP) return no('key frames too far apart');
+    const at = (i: number): number => (i < n ? times[i]! : end);
+
+    const quiet = median(level) - 22;
+    const cuts = [...runs(level.length, i => level[i]! < quiet).filter(([a, b]) => b - a >= 2).map(([a, b]) => (a + b) / 20),
+        ...runs(n, i => black[i] === 1).map(([a]) => times[a]!)].sort((a, b) => a - b);
+    /** Changes of picture and cut points between a and b: adverts have many of both. */
+    const busy = (a: number, b: number): boolean => {
+        let differ = 0, all = 0;
+        for (let i = 0; i < n; i++) if (times[i]! > a + 3 && times[i]! < b - 3) { all++; differ += changed[i]!; }
+        return all > 0 && differ / all >= MIN_CUT_RATE;
+    };
+    const found: Span[] = [];
+
+    const shown = marks.map(steady).filter(m => { const s = m.reduce((a, b) => a + b, 0) / n; return s > 0.05 && s < 0.97; });
+    const fast = shareAround(Uint8Array.from(changed), Math.max(1, Math.floor(45 / gap)));
+    const useful = shown.filter((m, k) => {
+        let alone = 0, stays = 0;
+        for (let i = 0; i < n; i++) if (fast[i]! > 0.5 && !shown.some((o, j) => j !== k && o[i])) { alone++; stays += m[i]!; }
+        return alone === 0 || stays / alone < 0.5;
+    });
+    const any = Uint8Array.from({ length: n }, (_, i) => (useful.some(m => m[i]) ? 1 : 0));
+    const known = any.reduce((a, b) => a + b, 0) / n > 0.5;
+    if (known) {
+        const gone: Span[] = [];
+        for (const [a, b] of runs(n, i => !any[i])) {
+            const last = gone.at(-1);
+            if (last && at(a) - last.end < 6) last.end = at(b); else gone.push({ start: at(a), end: at(b) });
+        }
+        for (const { start, end: stop } of gone) {
+            if (stop - start < MIN_BREAK) continue;
+            const inside = cuts.filter(c => c >= start - 3 && c <= stop + 3);
+            if (start < 5) inside.unshift(start);
+            if (stop > end - 5) inside.push(stop);
+            const chains: number[][] = [];
+            for (const c of inside) { const last = chains.at(-1); if (last && c - last.at(-1)! <= 65) last.push(c); else chains.push([c]); }
+            const good = chains.filter(c => c.at(-1)! - c[0]! >= 45);
+            if (!good.length) continue;
+            const a = Math.max(start, good[0]![0]!), b = Math.min(stop, good.at(-1)!.at(-1)!);
+            const points = cuts.filter(c => c >= start - 3 && c <= stop + 3).length;
+            if (b - a <= MAX_BREAK && busy(start, stop) && points >= MIN_CUT_POINTS) found.push({ start: a, end: b });
+        }
+    }
+    const small = shareAround(Uint8Array.from(shrunk), Math.floor(31 / gap) | 1);
+    for (const [a, b] of runs(n, i => small[i]! > 0.5)) {
+        if (at(b) - at(a) >= MIN_SHRUNK && at(b) - at(a) <= MAX_BREAK && busy(at(a), at(b))) found.push({ start: at(a), end: at(b) });
+    }
+
+    const breaks: Span[] = [];
+    for (const f of found.sort((a, b) => a.start - b.start)) {
+        const last = breaks.at(-1);
+        if (last && f.start <= last.end) last.end = Math.max(last.end, f.end); else breaks.push({ ...f });
+    }
+    if (!known && !breaks.length) return no('no mark that goes during adverts');
+    if (breaks.reduce((s, b) => s + b.end - b.start, 0) > MAX_SHARE * end) return no('too much of it looked like adverts');
+    return { judged: true, breaks };
+}

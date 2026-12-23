@@ -1,0 +1,113 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+const { Watcher, WIDTH: W, HEIGHT: H } = require('../server/services/adBreaks.mts');
+
+// The advert-break finder on made-up television: one small grey picture every 2 seconds, and its sound.
+const EVERY = 2;
+
+/** A repeatable random number, 0 to 1. */
+const random = (seed) => { let s = seed; return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; };
+const inside = (spans, t) => spans.some(([a, b]) => t >= a && t < b);
+
+/**
+ * `seconds` of a programme with a logo at the top right. `ads`: there the logo is gone, every picture is a new one and each
+ * 30 s advert ends in half a second of silence. `stay`: a second mark that is always there. `shrink`: adverts between black sides.
+ * `calm`: stretches without the logo where the picture stays (an interview on a white wall).
+ */
+function* television({ seconds, ads = [], calm = [], logo = true, stay = false, shrink = false }) {
+    const rnd = random(7);
+    let scene = null;
+    for (let t = 0; t < seconds; t += EVERY) {
+        const ad = inside(ads, t);
+        if (!scene || ad || t % 40 === 0) scene = { dx: Math.floor(rnd() * 96), dy: Math.floor(rnd() * 72), grey: Array.from({ length: 20 }, () => 40 + Math.floor(rnd() * 170)) };
+        const p = Buffer.alloc(W * H);
+        for (let y = 0; y < H; y++) for (let x = -scene.dx, k = Math.floor((y + scene.dy) / 72) * 5; x < W; x += 96) p.fill(scene.grey[k++], y * W + Math.max(x, 0), y * W + Math.min(x + 96, W));
+        const mark = (x0, y0) => { for (let y = y0; y < y0 + 14; y++) for (let x = x0; x < x0 + 30; x++) p[y * W + x] = (x - x0) % 10 < 5 ? 255 : 0; };
+        if (logo && !ad && !inside(calm, t)) mark(330, 14);
+        if (stay) mark(20, 190);
+        if (ad && shrink) for (let y = 0; y < H; y++) { p.fill(0, y * W, y * W + 6); p.fill(0, (y + 1) * W - 6, (y + 1) * W); }
+        yield { t, p };
+    }
+}
+function sound({ seconds, ads = [] }) {
+    const b = Buffer.alloc(seconds * 8000 * 2);
+    const quiet = ads.flatMap(([a, z]) => Array.from({ length: (z - a) / 30 + 1 }, (_, k) => [a + k * 30 - 0.25, a + k * 30 + 0.25]));
+    for (let i = 0; i < seconds * 8000; i++) if (!inside(quiet, i / 8000)) b.writeInt16LE(i % 16 < 8 ? 6000 : -6000, i * 2);
+    return b;
+}
+function look(tv) {
+    const w = new Watcher();
+    for (const { t, p } of television(tv)) w.picture(t, p);
+    const s = sound(tv);
+    for (let i = 0; i < s.length; i += 65537) w.sound(s.subarray(i, i + 65537)); // pieces that split a sample
+    return w.verdict();
+}
+const near = (breaks, ads) => {
+    assert.equal(breaks.length, ads.length, JSON.stringify(breaks));
+    breaks.forEach((b, i) => assert.ok(Math.abs(b.start - ads[i][0]) <= 3 && Math.abs(b.end - ads[i][1]) <= 3, `${JSON.stringify(b)} for ${ads[i]}`));
+};
+const ADS = [[300, 420], [840, 1020]];
+
+test('breaks are the stretches without the logo, from their first silence to their last', () => {
+    const v = look({ seconds: 1200, ads: ADS });
+    assert.equal(v.judged, true);
+    near(v.breaks, ADS);
+});
+
+test('a second mark that stays on through adverts does not hide them', () => {
+    near(look({ seconds: 1200, ads: ADS, stay: true }).breaks, ADS);
+});
+
+test('the logo hidden while the picture hardly changes is not a break', () => {
+    const v = look({ seconds: 1200, ads: ADS, calm: [[500, 700]] });
+    near(v.breaks, ADS);
+});
+
+test('adverts shown in a shrunk picture are found with no mark to go by', () => {
+    const v = look({ seconds: 1200, ads: ADS, logo: false, shrink: true });
+    assert.equal(v.judged, true);
+    near(v.breaks, ADS);
+});
+
+test('it does not judge what it has nothing to go by', () => {
+    assert.deepEqual(look({ seconds: 300, ads: [[100, 190]] }).judged, false, 'too short to learn the logo');
+    assert.deepEqual(look({ seconds: 1200, logo: false }).judged, false, 'no logo');
+    assert.deepEqual(look({ seconds: 1200 }).judged, false, 'a logo that never goes: a channel without adverts looks the same as one that keeps it up');
+    const silent = new Watcher();
+    for (const { t, p } of television({ seconds: 1200, ads: ADS })) silent.picture(t, p);
+    assert.deepEqual(silent.verdict(), { judged: false, why: 'no sound', breaks: [] });
+});
+
+const ffmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+test('from a file: ffmpeg reads the key frames and the sound once, and the verdict is the same', { skip: !ffmpeg && 'no ffmpeg' }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ad-breaks-'));
+    try {
+        const tv = { seconds: 1200, ads: ADS };
+        fs.writeFileSync(path.join(dir, 's.raw'), sound(tv));
+        const file = path.join(dir, 'tv.mkv');
+        const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${W}x${H}`, '-r', `1/${EVERY}`, '-i', 'pipe:0',
+            '-f', 's16le', '-ar', '8000', '-ac', '1', '-i', path.join(dir, 's.raw'), '-pix_fmt', 'yuv420p', '-c:v', 'mpeg4', '-q:v', '2', '-g', '1', '-c:a', 'aac', file],
+        { input: Buffer.concat([...television(tv)].map(f => f.p)), maxBuffer: 1e9 });
+        assert.equal(made.status, 0, String(made.stderr));
+        // As the server starts it: its standard input stays open, and closing that (the server ended) ends it.
+        const child = (job, { left = false } = {}) => new Promise((resolve) => {
+            const proc = spawn(process.execPath, [require.resolve('../server/services/adBreaksChild.mts'), JSON.stringify({ ffmpeg: 'ffmpeg', seconds: 1200, ...job })]);
+            const said = { out: '', err: '' };
+            proc.stdout.on('data', d => { said.out += d; });
+            proc.stderr.on('data', d => { said.err += d; });
+            proc.on('close', code => resolve({ code, ...said }));
+            if (left) proc.stdin.end();
+        });
+        const run = await child({ file });
+        assert.equal(run.code, 0, run.err);
+        near(JSON.parse(run.out).breaks, ADS);
+        const bad = await child({ file: path.join(dir, 'none.mkv') });
+        assert.equal(bad.code, 1);
+        assert.match(bad.err, /No such file|Error opening/);
+        assert.deepEqual(await child({ file }, { left: true }), { code: 1, out: '', err: '' });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
