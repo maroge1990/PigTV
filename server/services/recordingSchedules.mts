@@ -70,6 +70,17 @@ function listingOf(sourceId: number, itemId: string, stableId: string | null = n
     return at || (rows.length ? { itemId: rows[0]!.itemId, guideId: null } : null);
 }
 
+/**
+ * D-42: the place among clashes of a booking that replaces another (`old`): the old one's, but behind those only the new one
+ * clashes with, which nothing stood in the way of. A tie goes to the lower id: theirs.
+ */
+function placeOf(old: ScheduledRow, made: WindowRow): number {
+    const to = recordingWindow(made), was = recordingWindow(old);
+    const meets = (a: { startsAt: number; stopsAt: number }, b: { startsAt: number; stopsAt: number }): boolean => a.startsAt < b.stopsAt && b.startsAt < a.stopsAt;
+    const newly = scheduledDb.listPending().filter(s => s.id !== old.id).filter(s => { const w = recordingWindow(s); return meets(w, to) && !meets(w, was); });
+    return Math.max(old.created_at, ...newly.map(s => s.created_at));
+}
+
 /** The slot a rule asks for is booked for another game (scheduleFromProgram). */
 class SlotTaken extends Error {}
 
@@ -150,7 +161,7 @@ async function scheduleFromProgram({
             pre_buffer_min: pre!,
             post_buffer_min: post!,
             created_by: createdBy || null,
-            created_at: replaced?.created_at ?? Date.now(), // its place among clashes (D-42)
+            created_at: replaced ? placeOf(replaced, { program_start: programStart, program_end: programEnd, pre_buffer_min: pre, post_buffer_min: post }) : Date.now(),
             // #409 (Codex fix check on 1118, high): a rule's pass: its rule_id and its schedule_rule_made entry with the insert itself, never
             // stamped afterwards (a later stamp could take a row it only found)
             rule_id: Number.isInteger(ruleId) ? ruleId : null
