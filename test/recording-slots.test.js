@@ -382,6 +382,32 @@ for (const [channel, watched] of [[1, false], [11, true]]) for (const lasts of [
     });
 }
 
+// Held back by a booking that will not record, but only until that one is missed: a recording that can go elsewhere leaves its provider to it.
+test('a booking held back for now keeps its only provider while another is free, and records there once it is let go', async () => {
+    const MIN = 60000;
+    const winner = book(2, { startIn: -20 * MIN, lasts: 17 * MIN });
+    const holder = book(1, { startIn: -5 * MIN, lasts: 15 * MIN }), held = book(13, { startIn: 5 * MIN, lasts: 50 * MIN });
+    scheduled.setStatus(winner.id, 'completed');
+    scheduled.setStatus(holder.id, 'waiting', { clash_winner: winner.id });
+    const now = book(11, { startIn: -1000, lasts: 85 * MIN }), c = await choose(now);
+    assert.deepEqual([c.on, c.verdict.allowed], [B.id, true], 'on the provider that costs nobody');
+    coordinator.releaseLease(c.verdict.lease);
+    scheduled.setStatus(now.id, 'recording');
+    running.push({ ...now, providerId: B.id });
+    coordinator.setRecordingsSource(() => running);
+    scheduled.setStatus(holder.id, 'missed');
+    const later = await choose(held);
+    assert.deepEqual([later.on, later.verdict.allowed, later.beatenBy], [A.id, true, undefined]);
+});
+
+test('a booking that waits for its winner is left its only provider while another is free, too', async () => {
+    const winner = book(2, { startIn: -HOUR / 2, lasts: HOUR / 2 + 60000 }), held = book(1, { startIn: -2000 });
+    scheduled.setStatus(held.id, 'waiting', { clash_winner: winner.id });
+    scheduled.setStatus(winner.id, 'completed');
+    const c = await choose(book(11, { startIn: -1000 }));
+    assert.deepEqual([c.on, c.verdict.allowed], [B.id, true]);
+});
+
 test('the question moves to another provider: its viewers are asked afresh, with their whole time to answer', async () => {
     const s = scheduled.getById(book(12, { startIn: -1000 }).id), settings = await db.settings.get();
     await viewer(A); await viewer(B);

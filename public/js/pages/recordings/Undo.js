@@ -70,10 +70,11 @@ Object.assign(RecordingsPage.prototype, {
             ctl.hold?.();
             let started;
             try { started = await this.hasStarted(entry.id, { fresh: !leaving(), left: ctl.left }); } catch { started = true; }
-            if (started) {
+            if (started || ctl.withdrawn) {
                 ctl.dispatched?.();
                 this.pending.delete(key);
                 this.draw();
+                if (ctl.withdrawn) return; // recorded again meanwhile, on another page
                 UI.toast(`${entry.title ? `${entry.title} has` : 'It has'} started recording, so it was not cancelled.`);
                 return;
             }
@@ -81,7 +82,7 @@ Object.assign(RecordingsPage.prototype, {
         // #417: a cancel goes to the cancel-only route (POST), never the DELETE: one that failed or was missed during the
         // Undo would otherwise be deleted with its failed recordings and their files. Only deletes send the DELETE.
         const request = entry.send({ keepalive: true });
-        ctl.dispatched?.();
+        ctl.dispatched?.(request);
         try {
             await request;
         } catch (err) {
@@ -228,9 +229,10 @@ Object.assign(RecordingsPage.prototype, {
     },
 
     // Cancel and Skip have Undo; stopping a recording in progress cannot be undone, so it asks first.
-    // #417: both go to the cancel-only route, which never deletes.
-    async cancelScheduled(id, { skip = false } = {}) {
-        const item = (this.data.upcoming || []).find(x => String(x.id) === String(id));
+    // #417: both go to the cancel-only route, which never deletes. `shown`: the booking as its pop-up was opened with it, which
+    // is what is cancelled: a refresh behind the pop-up may have brought it moved to another channel or airing.
+    async cancelScheduled(id, { skip = false, shown = null } = {}) {
+        const item = (this.data.upcoming || []).find(x => String(x.id) === String(id)) || shown, booking = shown || item || null;
         if (item && item.status === 'recording') {
             if (!await PopUp.askStop(item.title)) return;
             try {
@@ -246,6 +248,6 @@ Object.assign(RecordingsPage.prototype, {
             return;
         }
         this.defer({ key: `schedule:${id}`, message: skip ? `${item ? item.title : 'Recording'} skipped` : 'Recording cancelled', failText: 'Could not cancel it',
-            send: (options) => API.recordings.cancelScheduled(id, { ...options, booking: item || null }), cancel: { id, title: item && item.title, booking: item || null } });
+            send: (options) => API.recordings.cancelScheduled(id, { ...options, booking }), cancel: { id, title: item && item.title, booking } });
     }
 });

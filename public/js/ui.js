@@ -192,11 +192,17 @@ const UI = {
 
     /**
      * Before an airing is set to record, on whichever page: a cancel of its booking still waiting for its Undo is undone
-     * (Record counts as Undo), and one already on its way is waited for. Else the server would answer with the booking it
+     * (Record counts as Undo), and one already on its way is waited for, or not sent if it still can be. Else the server would answer with the booking it
      * has, which the cancel then removes. `airing`: { sourceId, channelItemId, stableId, programStart, programEnd, gameId }. Resolves
      * to the booking put back, or null.
      */
     keepBooking(airing) { return Pending.keep(airing); },
+
+    /** The booking of `airing` whose cancel waits for its Undo, or null. */
+    waitingCancel(airing) { return Pending.waitingFor(airing); },
+
+    /** A cancel of `airing` that waits is sent now and its answer waited for: before a rule, which then books it or not by itself. */
+    settleBooking(airing) { return Pending.settle(airing); },
 
     /**
      * #276: send every change still waiting for its Undo notice now, with keepalive, and close its notice (its Undo is
@@ -508,7 +514,8 @@ const Toast = (() => {
  *   leaving     (getter) true once the page is going or sign-out has begun, even if that happened after it started
  *   left        a promise that resolves at that moment: a commit waiting on something (a fresh read) stops waiting
  *   hold()      the commit will dispatch its request later (after an await): it then calls dispatched()
- *   dispatched() the request has been handed to the browser, or the commit decided not to send one
+ *   dispatched(request) the request (its promise) has been handed to the browser, or the commit decided not to send one
+ *   withdrawn   (getter) true once the person has asked for the opposite (UI.keepBooking) while it held its request: not to be sent
  * Mutations are sent with keepalive always, so a page left mid-request does not drop them.
  */
 const Pending = (() => {
@@ -524,7 +531,7 @@ const Pending = (() => {
     function books(row, airing) {
         if (!row) return false;
         if (row.gameId && row.gameId === airing.gameId && Number(row.program_start) < airing.programEnd && Number(row.program_end) > airing.programStart) return true;
-        if (String(row.source_id) !== String(airing.sourceId) || Math.abs(Number(row.program_start) - Number(airing.programStart)) >= 60000) return false;
+        if (String(row.source_id) !== String(airing.sourceId) || Number(row.program_start) !== Number(airing.programStart)) return false;
         return row.channel_stable_id && airing.stableId ? String(row.channel_stable_id) === String(airing.stableId)
             : String(row.channel_item_id) === String(airing.channelItemId);
     }
@@ -535,10 +542,31 @@ const Pending = (() => {
             const row = rowOf(entry);
             if (!books(row, airing)) continue;
             kept = row;
-            try { await entry.takeBack(); } catch (err) { console.error('An Undo did not finish:', err); }
+            // put back at once; the page's own refresh after it is not waited for
+            Promise.resolve().then(entry.takeBack).catch((err) => console.error('An Undo did not finish:', err));
         }
-        await Promise.all([...inFlight.values()].filter(f => books(rowOf(f), airing)).map(f => f.settled));
+        for (const flight of inFlight.values()) {
+            const row = rowOf(flight);
+            if (flight.sent || !books(row, airing)) continue;
+            flight.withdrawn = true;
+            kept = row;
+        }
+        await answers(airing);
         return kept;
+    }
+
+    /** The answers of the cancels of `airing` already sent (not what their pages do with them). */
+    const answers = (airing) => Promise.all([...inFlight.values()].filter(f => f.sent && books(rowOf(f), airing)).map(f => f.answer || f.settled));
+
+    function waitingFor(airing) { return [...waiting.values()].map(rowOf).find(row => books(row, airing)) || null; }
+
+    async function settle(airing) {
+        for (const [id, entry] of [...waiting]) {
+            if (!books(rowOf(entry), airing)) continue;
+            run(id, { keepalive: true }); // at once: the server refuses it by itself if it has started or moved
+            if (entry.notice) entry.notice.close();
+        }
+        await answers(airing);
     }
     /** Undo: it will never be sent. False when it has been run already (in flight or done). */
     function drop(id) { return waiting.delete(id); }
@@ -557,13 +585,18 @@ const Pending = (() => {
             get leaving() { return leaving; },
             left,
             hold() { held = true; },
-            dispatched() { markDispatched(); }
+            get withdrawn() { return flight.withdrawn; },
+            dispatched(request) {
+                flight.sent = true;
+                if (request) flight.answer = Promise.resolve(request).catch(() => {});
+                markDispatched();
+            }
         };
-        const flight = { booking: entry.booking, leave() { if (!leaving) { leaving = true; signal(); } }, dispatched: dispatchedP, settled: null };
+        const flight = { booking: entry.booking, sent: false, withdrawn: false, answer: null, leave() { if (!leaving) { leaving = true; signal(); } }, dispatched: dispatchedP, settled: null };
         inFlight.set(id, flight);
         let result;
         try { result = entry.send(ctl); } catch (err) { result = Promise.reject(err); }
-        if (!held) markDispatched();
+        if (!held) ctl.dispatched();
         flight.settled = Promise.resolve(result).catch(() => {}).finally(() => { markDispatched(); inFlight.delete(id); });
         return flight.settled;
     }
@@ -608,7 +641,7 @@ const Pending = (() => {
         win.addEventListener('pagehide', () => { leave(); });
         win.addEventListener('visibilitychange', () => { if (typeof document !== 'undefined' && document.hidden) leave(); });
     }
-    return { add, describe, keep, drop, run, flush, flushFor, size };
+    return { add, describe, keep, waitingFor, settle, drop, run, flush, flushFor, size };
 })();
 
 /** #276: where focus goes around a notice, and whether the last thing the person did was with the keyboard. */

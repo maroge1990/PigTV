@@ -130,9 +130,32 @@ test('one that begins during its Undo is not cancelled: it is back on the game, 
     assert.equal(later.deletes().length, 1);
 });
 
+test('Cancel waits for the booking to be read, and cancels it as it was then', async () => {
+    let answer;
+    const slow = await harness({ press: false, list: () => new Promise((r) => { answer = r; }) });
+    const button = () => slow.b.document.body.querySelector('dialog [data-act="r-cancel"]');
+    assert.ok(button().disabled || button().getAttribute('disabled') !== null, 'off until then');
+    const at = Date.now() + 3600000, row = { id: 4, status: 'scheduled', source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2', program_start: at, program_end: at + 7200000 };
+    answer([row]);
+    await slow.settle();
+    assert.ok(!button().disabled && button().getAttribute('disabled') === null);
+
+    // From a menu nothing has been read: it is read at the press, never only after the Undo, when it may have moved.
+    const h = await harness({ press: false }), listed = [[row], [{ ...row, channel_item_id: '107', channel_stable_id: 's7' }]];
+    h.b.context.API.recordings.getScheduled = async () => listed.shift();
+    const sent = [];
+    h.b.context.API.recordings.cancelScheduled = async (id, options) => { sent.push(options.booking.channel_stable_id); return {}; };
+    const g = h.p.game('nxt');
+    h.p.cancelRecording({ g, rec: { id: 4, status: 'scheduled' }, schedule: null, gone: false });
+    await h.settle();
+    await h.undo().commit({});
+    assert.deepEqual(sent, ['s2']);
+});
+
 test('its booking never read, and no answer or no time for one: not sent, since its lead-in may have begun', async () => {
     for (const ctl of [{}, { keepalive: true }]) {
-        const h = await harness({ list: () => { throw new Error('offline'); } });
+        const h = await harness({ press: false, list: () => { throw new Error('offline'); } });
+        h.p.cancelRecording({ g: h.p.game('nxt'), rec: { id: 4, status: 'scheduled' }, schedule: null, gone: false }); // from a menu
         await h.undo().commit(ctl);
         await h.settle();
         assert.equal(h.deletes().length, 0);

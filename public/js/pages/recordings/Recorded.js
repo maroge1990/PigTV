@@ -234,7 +234,7 @@ Object.assign(RecordingsPage.prototype, {
             }
         }
         rows.push({ label: 'Delete', run: () => this.deleteEntry(one ? entry : this.only(entry, seen)), danger: true });
-        if (!home) rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key) });
+        if (!home) rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key, seen) });
         return rows;
     },
 
@@ -255,11 +255,11 @@ Object.assign(RecordingsPage.prototype, {
     /** Not one with a part still recording: stopping that asks first. */
     pickable(entry) { return !this.isRecording(entry); },
 
-    startSelecting(key) {
+    startSelecting(key, seen = this.drawn.get(key)) {
         this.view.selecting = true;
         this.view.selected = new Map();
         const entry = key && this.entryOf(key);
-        if (entry && this.pickable(entry)) this.view.selected.set(key, this.drawn.get(key) || []);
+        if (entry && this.pickable(entry)) this.view.selected.set(key, seen || []);
         this.draw();
         const at = this.buttonOf('pick', key) || this.buttonOf('stop-selecting', 'cancel');
         if (at && at.focus) at.focus({ preventScroll: true });

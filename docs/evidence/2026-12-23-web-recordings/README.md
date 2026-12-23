@@ -16,3 +16,5 @@ Chromium against a server with made-up recordings, bookings and rules; no real p
   again in Chromium: the double click, a page left while it is looked up or asks, resume and Try again, the first and second tap.
 - Third review, fixed: Delete on chosen cards, or from a card's menu, could take a recording that a refresh had just added to the card: only
   those the card was drawn with go. Its cancels carry the same conditions as the Guide's.
+- Fourth check, fixed: a booking is cancelled as its pop-up showed it, also when a refresh brought it moved behind the pop-up; in Sport Cancel is
+  off until the booking has been read; Select several chooses what the card showed.

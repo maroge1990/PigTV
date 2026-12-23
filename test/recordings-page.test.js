@@ -693,6 +693,35 @@ test('Delete, on several or from one card\'s menu, takes only the recordings the
     assert.deepEqual([...page.pending.keys()].sort(), ['recording:1', 'recording:2'], 'from the menu, and the one being recorded goes on');
 });
 
+test('Select several from a card\'s menu chooses what the card showed; a booking is cancelled as its pop-up showed it', async () => {
+    const part = (id) => REC({ id, title: 'Collingwood v Carlton', gameId: 'espn:australian-football/afl:1', started_at: id, scheduled_id: id });
+    const { page } = recordingsPage();
+    page.renderRecordings([part(1), part(2)]);
+    const { key } = page.allEntries()[0], select = page.menuItems(key).find(r => r.label === 'Select several');
+    page.renderRecordings([part(1), part(2), part(3)]); // drawn again behind the open menu
+    select.run();
+    await page.deleteSelected();
+    assert.deepEqual([...page.pending.keys()].sort(), ['recording:1', 'recording:2']);
+
+    const start = Date.now() + 3600e3, row = { id: 5, title: 'Later', status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', program_start: start, program_end: start + 1 };
+    const bodies = [];
+    let rows = [row];
+    const { context } = makeContext(makeElements(), (url) => jsonResponse(url.includes('/scheduled') ? rows : []));
+    const fetch = context.fetch;
+    context.fetch = (url, opts = {}) => { if (opts.method === 'POST') bodies.push(JSON.parse(opts.body)); return fetch(url, opts); };
+    const there = new context.RecordingsPage({ recordingsFeed: { latest: [] } });
+    await there.loadScheduled();
+    let shown;
+    there.popUp = (spec) => { shown = spec; };
+    there.openBooking('5');
+    rows = [{ ...row, channel_item_id: 'pos_7', channel_stable_id: 's7' }]; // moved elsewhere, and read behind the pop-up
+    await there.loadScheduled();
+    shown.rows[0].run();
+    lastToast(context)[1].onEnd('timeout');
+    for (let i = 0; i < 12; i++) await new Promise(setImmediate);
+    assert.equal(bodies[0].expect.stableId, 's1');
+});
+
 test('a cancel says which channel and airing it is for; refused as started or moved meanwhile, it says so and shows the list again', async () => {
     const start = Date.now() + 3600e3, row = { id: 5, title: 'Later', status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', program_start: start, program_end: start + 1 };
     for (const [code, words] of [['started', 'Later has started recording, so it was not cancelled.'], ['moved', 'Later is no longer set to record there, so nothing was cancelled.']]) {
