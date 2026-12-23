@@ -74,6 +74,7 @@ class App {
 
         // Handle browser back/forward buttons
         window.addEventListener('popstate', (e) => {
+            this.closePopUps();
             // A state-less entry (the first one, or a hand-typed hash) is read from the hash like a start-up.
             // An entry naming a page that no longer exists ({page:'home'}, written before 0535) goes to Sport (navigateTo).
             const route = e.state?.page ? { page: e.state.page, sub: e.state.sub } : this.parseHash(window.location.hash.slice(1));
@@ -302,6 +303,11 @@ class App {
      * entry), 'none' (Back/Forward: the browser has already moved, so writing an
      * entry here would cut off the forward history it is traversing).
      */
+    /** The browser's Back and Forward leave no pop-up of the page before over the one shown (#576). */
+    closePopUps() {
+        document.querySelectorAll('dialog.popup[open]').forEach((d) => d.close());
+    }
+
     navigateTo(pageName, historyMode = 'push', sub) {
         if (pageName === 'status') { pageName = 'settings'; sub = 'status'; } // an old history entry
         // #276 review: a page that does not exist (an old {page:'home'} history entry, a typo) is Sport, in place;

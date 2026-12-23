@@ -499,3 +499,12 @@ test('channels that cannot be loaded: back on the page before, and it is told; n
     assert.equal(app.currentPage, 'settings');
     assert.deepEqual(went, ['back']);
 });
+
+test('#576 Back or Forward closes the pop-ups that were open over the page left', () => {
+    const closed = [], asked = [];
+    const c = load(['app.js'], { document: { addEventListener() {}, getElementById: () => null, querySelectorAll: (q) => { asked.push(q); return [{ close: () => closed.push(q) }]; } } });
+    const app = vm.runInContext('Object.create(App.prototype)', c);
+    app.closePopUps();
+    assert.deepEqual([asked, closed.length], [['dialog.popup[open]'], 1]);
+    assert.match(webSource('js/app.js'), /addEventListener\('popstate', \(e\) => \{\s*this\.closePopUps\(\);/);
+});
