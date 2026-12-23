@@ -42,10 +42,12 @@ function rules() {
 const ALL = rules();
 const find = (selector, mediaRe) => ALL.filter(r => r.selectors.includes(selector) && (mediaRe ? mediaRe.test(r.media) : true));
 
-test('#295: the top bar fits from 481 px (tighter link sides up to 768 px)', () => {
-    const links = find('.nav-link', /max-width:\s*768px/).filter(r => /flex-direction:\s*column/.test(r.body));
-    assert.ok(links.length, 'the 768 px nav-link rule');
-    assert.match(links[0].body, /padding:\s*var\(--space-sm\) var\(--space-xs\)/);
+test('below 768 px the tabs are a bar at the foot, each an equal share, clear of the phone\'s home indicator', () => {
+    const [bar] = find('#app .navbar-menu.pig-glass', /max-width:\s*767px/);
+    assert.match(bar.body, /position:\s*fixed/);
+    assert.match(bar.body, /padding:\s*0 0 var\(--safe-area-inset-bottom\)/);
+    assert.match(find('.nav-link', /max-width:\s*767px/)[0].body, /flex:\s*1/);
+    assert.match(find('#app', /max-width:\s*767px/)[0].body, /padding-bottom:\s*var\(--tabbar-height\)/, 'the page ends above it');
 });
 
 const phone = /max-width:\s*480px/;
@@ -131,10 +133,6 @@ test('rig: Recordings\' Delete selected is a neutral button with red text, never
     const body = all.map(r => r.body).join(';');
     assert.match(body, /background:\s*var\(--color-bg-tertiary\)/, 'neutral background');
     assert.match(body, /color:\s*var\(--color-error-text\)/, 'status text red');
-});
-test('rig: the build label leaves the top bar below 768 px, so the nav fits from 481 px', () => {
-    const r = rules().find(x => /max-width:\s*768px/.test(x.media) && x.selectors.includes('.version-badge'));
-    assert.ok(r && /display:\s*none/.test(r.body), '.version-badge hidden at 768 px and below');
 });
 test('rig: bare Settings fields are 44 px on touch, after the 36 px base rule', () => {
     const idxBase = css.indexOf('min-height: 36px');

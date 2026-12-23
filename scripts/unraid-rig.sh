@@ -29,7 +29,8 @@
 #   PIGTV_RIG_IMAGE       runtime image, used as it is on the box (ghcr.io/maroge1990/pigtv:latest)
 #   PIGTV_RIG_PORT        staging server's port on the box (3100)
 #   PIGTV_RIG_FAKE_PORT   fake provider, profile a (8290); PIGTV_RIG_FAKE_B_PORT profile b, the backup (8291; 0 = none)
-#   PIGTV_RIG_LAN_IP      the box's LAN address, which the staging server uses to reach the fakes (detected)
+#   PIGTV_RIG_LAN_IP      the box's LAN address (192.168.1.235): the only address the rig's ports answer on, and the one
+#                         the staging server uses to reach the fakes
 #   PIGTV_RIG_CREDS       local file for the staging admin made by `up` (~/.local/state/pigtv-rig/staging-admin.env).
 #                         A throwaway login for the staging server only, generated on first `up`; keep it out of the repo.
 #   PIGTV_RIG_FAKE_FLAGS  extra fake-provider flags (default: a CPU-frugal picture)
@@ -54,7 +55,7 @@ IMAGE="${PIGTV_RIG_IMAGE:-ghcr.io/maroge1990/pigtv:latest}"
 PORT="${PIGTV_RIG_PORT:-3100}"
 FAKE_PORT="${PIGTV_RIG_FAKE_PORT:-8290}"
 FAKE_B_PORT="${PIGTV_RIG_FAKE_B_PORT:-8291}"
-LAN_IP="${PIGTV_RIG_LAN_IP:-}"
+LAN_IP="${PIGTV_RIG_LAN_IP:-192.168.1.235}"
 CREDS="${PIGTV_RIG_CREDS:-${XDG_STATE_HOME:-$HOME/.local/state}/pigtv-rig/staging-admin.env}"
 FAKE_FLAGS="${PIGTV_RIG_FAKE_FLAGS:---fps 15 --size 480x270 --uhd-size 640x360 --video-kbps 400}"
 PROD="${PIGTV_RIG_PROD:-PigTV}"
@@ -84,6 +85,7 @@ say() { echo "== $*"; }
 for v in "$HOST" "$ROOT" "$IMAGE" "$PORT" "$FAKE_PORT" "$FAKE_B_PORT" "$PROD" "$TZ_RIG" "$LAN_IP" "$SCORES"; do
     [[ "$v" =~ ^[A-Za-z0-9_./:@+-]*$ ]] || die "unsafe setting: '$v'"
 done
+[[ "$LAN_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && "$LAN_IP" != 0.0.0.0 ]] || die "PIGTV_RIG_LAN_IP must be one IPv4 address of the box"
 [[ "$SCORES" =~ ^(|fake)$ ]] || die "PIGTV_RIG_SCORES must be fake or unset"
 for v in "$GAME_LEAD_MIN" "$GAME_GUIDE_MIN" "$GAME_FINAL_MIN"; do [[ "$v" =~ ^[0-9]{1,3}$ ]] || die "game minutes must be numbers"; done
 [[ "$FAKE_FLAGS" =~ ^[A-Za-z0-9_.=x\ -]*$ ]] || die "unsafe PIGTV_RIG_FAKE_FLAGS"
@@ -92,13 +94,6 @@ for v in "$GAME_LEAD_MIN" "$GAME_GUIDE_MIN" "$GAME_FINAL_MIN"; do [[ "$v" =~ ^[0
 SRC="$ROOT/src"
 # Docker's "no swap limit" notice on Unraid is noise; everything else on stderr is kept.
 rsh() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "$@" 2> >(grep -v 'swap limit capabilities' >&2); }
-
-lan_ip() {
-    if [ -z "$LAN_IP" ]; then
-        LAN_IP="$(rsh "ip -4 route get 1.1.1.1" | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
-        [ -n "$LAN_IP" ] || die "could not detect the box's LAN address; set PIGTV_RIG_LAN_IP"
-    fi
-}
 
 # ------------------------------------------------------------------ sync ---
 cmd_sync() {
@@ -127,7 +122,7 @@ run_fake() { # name port profile
     local name="$1" port="$2" profile="$3" game=""
     [ -z "$GAME_AT" ] || game="--game-at $GAME_AT --game-guide-min $GAME_GUIDE_MIN"
     rsh "docker run -d --name $name ${CAPS[*]} --no-healthcheck --cpus 1.5 --memory 512m --user $RUNTIME_UID \
-           -e HOME=/tmp -e TZ=$TZ_RIG -p $port:$port -v '$SRC':/src:ro -w /src --entrypoint node '$IMAGE' \
+           -e HOME=/tmp -e TZ=$TZ_RIG -p $LAN_IP:$port:$port -v '$SRC':/src:ro -w /src --entrypoint node '$IMAGE' \
            scripts/fake-provider.js --host 0.0.0.0 --port $port --profile $profile $FAKE_FLAGS $game >/dev/null"
 }
 
@@ -164,7 +159,6 @@ run_scores() {
 
 cmd_up() {
     cmd_sync
-    lan_ip
     rsh "docker rm -f $STAGING $FAKE_A $FAKE_B $SCORES_C >/dev/null 2>&1 || true"
     GAME_AT="" STAGING_NET="" FIXTURES="${PIGTV_RIG_SPORT_FIXTURES:-0}"
     if [ "$SCORES" = fake ]; then
@@ -195,7 +189,7 @@ cmd_up() {
          chown $RUNTIME_UID '$ROOT/staging/data' '$ROOT/staging/recordings'
          # The entry file of the mounted server/, not the image's command: index.js up to 4.4.0, index.mts after it.
          entry=server/index.mts; [ -e '$SRC/server/index.mts' ] || entry=server/index.js
-         docker run -d --name $STAGING ${CAPS[*]} --cpus 3 --memory 4g -p $PORT:3000 \
+         docker run -d --name $STAGING ${CAPS[*]} --cpus 3 --memory 4g -p $LAN_IP:$PORT:3000 \
            -e TZ=$TZ_RIG -e PUID=99 -e PGID=100 -e NODE_ENV=production $STAGING_NET -e PIGTV_SPORT_FIXTURES=$FIXTURES \
            -e PIGTV_COMMIT='rig-$rev' -e PIGTV_BUILT_AT=\$(date -u +%FT%TZ) \
            -v '$SRC/server':/app/server:ro -v '$SRC/public':/app/public:ro \
@@ -504,7 +498,6 @@ seed() {
 
 cmd_check() {
     [ -f "$CREDS" ] || die "no $CREDS: run '$0 up' first"
-    lan_ip
     say "check staging"
     staging_node check
 }
@@ -547,7 +540,6 @@ cmd_test() {
 
 # ---------------------------------------------------------- status, down ---
 cmd_status() {
-    lan_ip
     rsh "docker ps -a --filter name=pigtv-test- --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
          ids=\$(docker ps -q --filter name=pigtv-test-); [ -z \"\$ids\" ] || docker stats --no-stream \$ids
          echo; du -sh '$ROOT' 2>/dev/null; du -sh '$ROOT'/* 2>/dev/null

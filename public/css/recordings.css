@@ -5,15 +5,10 @@
    supports the word. Figures (dates, sizes, counts) are .pig-amount and never wrap. */
 .rec-wrap { max-width: 1320px; margin: 0 auto; padding: 0 var(--space-lg) var(--space-2xl); }
 .rec-wrap > .page-header { padding-left: 0; padding-right: 0; }
-/* The opaque Surface card, shared (#276, B8): Recordings' sections, and every Settings and Status section, so no form or
-   reading text sits on the corner bloom. Inside one, what was a Surface box is Raised. */
-.rec-card, .settings-section { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+/* The opaque Surface card (#276, B8): Recordings' sections. */
+.rec-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
   padding: var(--space-lg); margin-bottom: var(--space-lg); min-width: 0; }
-[data-theme="light"] :is(.rec-card, .settings-section) { box-shadow: var(--shadow-md); }
-.settings-section:empty { display: none; }
-.settings-section :is(.setting-item, .shortcut, .add-user-section, .user-table, .content-browser-header, .content-tree,
-  .hw-info-item, .provider-card, .state-block, .resume-choice) { background: var(--color-bg-tertiary); }
-.settings-section .user-table thead { background: var(--color-hover-raised); }
+[data-theme="light"] .rec-card { box-shadow: var(--shadow-md); }
 .rec-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-xs) var(--space-md);
   flex-wrap: wrap; margin-bottom: var(--space-md); }
 .rec-card-head h3 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
@@ -102,7 +97,6 @@
 }
 /* Rig T3: below 768 px the build label wrapped and pushed the nav out of the bar (481 to 520 px); Status has the build. */
 @media (max-width: 768px) {
-  .version-badge { display: none; }
 }
 
 /* Rules and recent problems: rows */
@@ -147,8 +141,7 @@
 }
 @media (max-width: 480px) {
   .rec-wrap { padding: 0 var(--space-md) var(--space-xl); }
-  .rec-card, .settings-section { padding: var(--space-md); margin-bottom: var(--space-md); }
-  .settings-section { padding-inline: var(--space-sm); } /* more width for the admin tables */
+  .rec-card { padding: var(--space-md); margin-bottom: var(--space-md); }
   .rec-two { gap: var(--space-md); margin-bottom: var(--space-md); }
   .rec-grid, .rec-strip { grid-template-columns: minmax(0, 1fr); }
   .rec-tile .rec-art { aspect-ratio: 21 / 9; }

@@ -69,10 +69,11 @@ test('the Status page renders /api/status and refreshes every 5 seconds only whi
     assert.deepEqual(cleared.slice(-1), [42], 'the timer stops when the page is left');
 });
 
-test('the Status nav entry and page are admin only', () => {
+test('Status is a page of Settings, in the Server group that only admins see', () => {
     const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
-    assert.match(html, /class="nav-link admin-only" data-page="status"[^>]*style="display:none;"/);
-    assert.match(js('app.js'), /\(pageName === 'settings' \|\| pageName === 'status'\) && this\.currentUser\?\.role !== 'admin'/);
+    assert.match(html, /id="settings-group-admin" hidden>[\s\S]*data-tab="status"/);
+    assert.doesNotMatch(html, /data-page="status"|id="page-status"/);
+    assert.match(js('pages/Settings.js'), /status: \{ label: 'Status', panels: \['status'\], admin: true \}/);
 });
 
 // ---- R16 ----
@@ -154,7 +155,7 @@ test('bug 9: a shared use reads "· shared"; the recording banner drops its one-
     const html = h.page.render({ providers: [{ name: 'Strong8K', role: 'primary', state: 'up', connections: { used: 1, limit: 1 }, uses: [
         { purpose: 'viewer', channel: 'Sky Sports', shared: true }, { purpose: 'recording', channel: 'Sky Sports', shared: true }] }] });
     assert.ok(html.includes('viewer · Sky Sports · shared') && html.includes('recording · Sky Sports · shared'));
-    assert.ok(html.includes('1/1'), 'one connection');
+    assert.ok(html.includes('1 of 1'), 'one connection');
 
     const banner = (active) => {
         const el = { banner: { style: {} }, text: { textContent: '' } };
@@ -176,19 +177,17 @@ test('bug 9: a shared use reads "· shared"; the recording banner drops its one-
     assert.ok(own.text.textContent.includes('Live playback may fail'), 'a recording on its own connection still warns');
 });
 
-test('R16: every nav link has a name and a tooltip, aria-current moves with the active page, the menu button reports expanded', () => {
+test('R16: every nav link has a name, aria-current moves with the active page', () => {
     const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
     const links = [...html.matchAll(/<a [^>]*class="nav-link[^"]*"[^>]*>/g)].map(m => m[0]);
     assert.deepEqual(links.map(l => /data-page="([^"]+)"/.exec(l)[1]),
-        ['live', 'guide', 'sports', 'recordings', 'status', 'settings']);
-    for (const l of links) assert.match(l, /aria-label="[^"]+"/), assert.match(l, /title="[^"]+"/);
+        ['live', 'guide', 'sports', 'recordings', 'settings']);
+    for (const name of ['Live TV', 'TV Guide', 'Sport', 'Recordings', 'Settings']) assert.ok(html.includes(`<span>${name}</span>\n        </a>`), name);
     assert.equal(links.filter(l => l.includes('aria-current="page"')).length, 1);
-    assert.match(html, /id="mobile-menu-toggle" aria-label="Menu" aria-expanded="false"/);
     const app = js('app.js');
     assert.match(app, /setAttribute\('aria-current', 'page'\)/);
     assert.match(app, /removeAttribute\('aria-current'\)/);
-    assert.match(app, /setAttribute\('aria-expanded'/);
-    assert.match(app, /logoutLink\.setAttribute\('aria-label', 'Sign out'\)/);
+    assert.match(html, /<button[^>]* id="logout-btn"[^>]*>Sign out<\/button>/);
     assert.match(webSource('css/main.css'), /\.nav-link:focus-visible/);
 });
 

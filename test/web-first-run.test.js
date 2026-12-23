@@ -166,7 +166,7 @@ test('#63: guide matching and pairing tick off from the server, and their button
     await settle();
     await list.firstRun.act('guide', container);
     await list.firstRun.act('device', container);
-    assert.deepEqual(JSON.parse(JSON.stringify(navigations)), [['settings', 'push', 'channels/epg'], ['settings', 'push', 'system']]);
+    assert.deepEqual(JSON.parse(JSON.stringify(navigations)), [['settings', 'push', 'channels/epg'], ['settings', 'push', 'devices']]);
 });
 
 test('#63: with channels listed, the full checklist is not drawn', async () => {

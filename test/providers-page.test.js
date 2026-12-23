@@ -37,18 +37,19 @@ function harness(replies = {}) {
 }
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
-test('0182: Providers is the one tab for content input; Sources and the Backup links tab are gone', () => {
-    assert.match(html, /data-tab="providers"[^>]*>Providers<\/button>/);
+test('0182: Providers is the one page for content input; Sources and the Backup links tab are gone', () => {
+    assert.match(html, /data-tab="providers"><span class="settings-row-name">Providers</);
     assert.doesNotMatch(html, /data-tab="sources"/);
     assert.doesNotMatch(html, /data-tab="backuplinks"/, 'Backup links opens from a backup card');
     assert.doesNotMatch(html, /id="(add-xtream|add-m3u|add-epg|xtream-list|m3u-list|epg-list)"/);
     assert.match(html, /id="tab-providers"[\s\S]*id="epg-refresh-interval"[\s\S]*id="tab-backuplinks"/, 'the sync interval sits with the providers');
     assert.match(html, /id="tab-backuplinks"[\s\S]*id="links-back"/);
-    const tabs = [...html.matchAll(/<button class="tab[^"]*" data-tab="(\w+)"/g)].map(m => m[1]);
-    assert.deepEqual(tabs, ['providers', 'channels', 'playback', 'recording', 'sports', 'system'], 'six tabs');
+    const tabs = [...html.matchAll(/<button[^>]* class="settings-row" data-tab="(\w+)"/g)].map(m => m[1]);
+    assert.deepEqual(tabs, ['sport', 'guide', 'appearance', 'account', 'about', 'status', 'providers', 'channels', 'recording', 'playback', 'devices', 'users'],
+        'Yours, then Server');
     assert.deepEqual([...html.matchAll(/class="subtab[^"]*" data-subtab="(\w+)"/g)].map(m => m[1]), ['content', 'lineup', 'epg']);
     assert.doesNotMatch(html, /id="tab-debug"|id="kill-all-streams"|setting-stream-format|Stream Processing/, 'Debug moved to Status; the dead stream format setting is gone');
-    assert.match(js('pages/Settings.js'), /GROUPS = \{ channels: \['content', 'lineup', 'epg'\], playback: \['player', 'transcode'\], system: \['ui', 'devices', 'users'\] \}/);
+    assert.match(js('pages/Settings.js'), /panels: \['content', 'lineup', 'epg'\][\s\S]*panels: \['player', 'transcode'\]/);
     assert.match(html, /pages\/ProvidersSettings\.js/);
     assert.match(html, /pages\/BackupLinksSettings\.js[^>]*>[\s\S]*pages\/Settings\.js/, 'loaded before Settings.js, which builds them');
 });

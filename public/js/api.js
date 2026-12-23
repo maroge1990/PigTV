@@ -139,6 +139,7 @@ const API = {
         // C-AB (1027): every category, the ones this account hides from its Apple TV Guide too: the web's Guide, Live TV
         // and admin pages name every group the full channel feed lists (the web does not hide categories yet).
         categories: () => API.request('GET', '/library/categories?all=1'),
+        saveCategories: (lists) => API.request('PUT', '/me/guide-categories', lists), // C-AB: { order, hidden }, the whole list
         setCategorySport: (sourceId, categoryId, sport) => API.request('PUT', '/library/categories/sport', { sourceId, categoryId, sport }), // 0146 (C-H)
         channels: ({ limit = 200, offset = 0, category = null, search = null } = {}) => {
             const params = [`limit=${limit}`, `offset=${offset}`];
@@ -205,6 +206,7 @@ const API = {
         follows: () => API.request('GET', '/sports/follows'),
         setFollows: (follows) => API.request('PUT', '/sports/follows', follows),
         names: (league) => API.request('GET', `/sports/names?league=${encodeURIComponent(league)}`),
+        searchNames: (q) => API.request('GET', `/sports/names/search?q=${encodeURIComponent(q)}`), // 1.16.0 (C-U)
         suggestions: () => API.request('GET', '/sports/suggestions'),
         declineSuggestion: (team, league) => API.request('POST', '/sports/suggestions/decline', { team, league }),
         preferences: () => API.request('GET', '/sports/preferences'),

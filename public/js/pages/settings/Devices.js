@@ -1,5 +1,5 @@
 /**
- * Settings › System › Devices: pairing a TV app by its code, and the signed-in devices.
+ * Settings › Devices: pairing a TV app by its code, and the signed-in devices.
  * A panel of its own, made by SettingsPage (pages/Settings.js) as `devices`; `page` is that page (#64).
  */
 class DeviceSettings {

@@ -12,55 +12,16 @@
     --epg-sidebar-width: 200px;
   }
 
-  /* #276: seven labelled links do not fit beside the lockup at 16 px root under 1025 px: icons only (each link keeps its
-     aria-label and title), as on tablets. The phone dropdown (<= 480 px) shows the words again. */
-  .navbar-menu .nav-link span:not(.nav-icon) {
-    display: none;
-  }
-
-  .nav-link {
-    padding: var(--space-sm);
-  }
-
 }
 
 @media (max-width: 768px) {
 
   /* Tablet/Mobile landscape */
   :root {
-    --navbar-height: 56px;
     --sidebar-width: 320px;
     --space-lg: 16px;
     --space-xl: 24px;
     --epg-sidebar-width: 180px;
-  }
-
-  /* Navigation - Hide text labels, show only icons */
-  .navbar {
-    padding: 0 var(--space-md);
-  }
-
-  .navbar-menu {
-    flex: 1;
-    justify-content: space-around;
-    gap: 0;
-  }
-
-  /* Hide nav link text on mobile, but keep Now Playing visible */
-  .navbar-menu .nav-link span:not(.nav-icon) {
-    display: none;
-  }
-
-  /* #295: tighter sides, so the seven icons fit beside the lockup and the build number from 481 px (they ran into the
-     window's edge up to about 520 px); the links share the width out evenly. */
-  .nav-link {
-    padding: var(--space-sm) var(--space-xs);
-    flex-direction: column;
-    gap: var(--space-2xs);
-  }
-
-  .nav-icon {
-    font-size: var(--text-xl);
   }
 
   /* Home Layout - Full screen video with drawer */
@@ -184,21 +145,11 @@
   }
 
   .epg-grid {
-    height: calc(100vh - var(--navbar-height) - 120px);
+    height: calc(100vh - var(--bars-height) - 120px);
   }
 
   .epg-channel-info {
     width: var(--epg-sidebar-width);
-  }
-
-  /* Settings */
-  .settings-container {
-    padding: var(--space-md);
-  }
-
-  .tabs {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
   }
 
 }
@@ -207,69 +158,12 @@
 
   /* Mobile portrait - phones */
   :root {
-    --navbar-height: 48px;
     --space-md: 12px;
     --space-lg: 16px;
   }
 
   body {
     font-size: var(--text-md);
-  }
-
-  /* Navigation - Compact with hamburger menu */
-  .navbar {
-    padding: 0 var(--space-sm);
-    height: var(--navbar-height);
-  }
-
-  /* Show mobile menu toggle */
-  .mobile-menu-toggle {
-    display: flex;
-  }
-
-  /* Mobile dropdown menu */
-  .navbar-menu {
-    position: fixed;
-    top: var(--navbar-height);
-    left: 0;
-    right: 0;
-    flex-direction: column;
-    /* Deliberately not .pig-glass: this dropdown is nested inside the glass navbar, whose backdrop-filter
-       is a backdrop root and the containing block for this fixed box, so glass here could not blur the
-       page behind it. An opaque Surface instead (#276, B8), so its labels stay legible over any content. */
-    background: var(--color-bg-secondary);
-    padding: var(--space-sm) 0;
-    gap: 0;
-    box-shadow: var(--shadow-lg);
-    opacity: 0;
-    transform: translateY(calc(-1 * var(--space-sm)));
-    transition: opacity var(--transition-move), transform var(--transition-move), visibility 0s linear var(--duration-move);
-    z-index: 100;
-    visibility: hidden;
-  }
-
-  .navbar-menu.active {
-    opacity: 1;
-    transform: none;
-    visibility: visible;
-    transition: opacity var(--transition-move), transform var(--transition-move), visibility 0s;
-  }
-
-  .nav-link {
-    padding: var(--space-md) var(--space-lg);
-    width: 100%;
-    flex-direction: row;
-    justify-content: flex-start;
-    gap: var(--space-md);
-    border-radius: 0;
-  }
-
-  .nav-link span:not(.nav-icon) {
-    display: inline !important;
-  }
-
-  .nav-icon {
-    font-size: var(--text-lg);
   }
 
   /* Channel Sidebar - Drawer on mobile */
@@ -391,39 +285,6 @@
 
   /* Favorite button - always visible on mobile */
 
-  /* Settings Page - Mobile optimized */
-  .settings-container {
-    padding: var(--space-sm);
-    height: calc(100vh - var(--navbar-height));
-  }
-
-  .settings-section h3 {
-    font-size: var(--text-md);
-  }
-
-  .tabs {
-    gap: var(--space-2xs);
-    margin-bottom: var(--space-md);
-    flex-wrap: wrap; /* six tabs at 16 px do not fit 390 px: two rows, none scrolled out of sight */
-  }
-
-  .tab {
-    padding: var(--space-xs) var(--space-sm);
-    white-space: nowrap;
-  }
-
-  .setting-item {
-    flex-direction: column;
-    align-items: stretch;
-    padding: var(--space-sm);
-    gap: var(--space-sm);
-  }
-
-  .setting-info {
-    order: -1;
-    /* Move label to top */
-  }
-
   /* #295: Providers > "Groups never imported": the tick box stays beside the group's name, with its size under it. */
   .setting-item.import-exclusion {
     display: grid;
@@ -540,14 +401,78 @@
   }
 }
 
+/* The phone's bars (up to 767 px: the iPhone design): the pig and Search on top, the tabs at the foot. */
+@media (max-width: 767px) {
+  :root {
+    --navbar-height: 56px;
+    --tabbar-height: calc(56px + var(--safe-area-inset-bottom));
+  }
+
+  .navbar {
+    grid-template-columns: 1fr auto;
+    padding: 0 var(--space-md);
+  }
+
+  .nav-pig {
+    width: 44px;
+    height: 44px;
+  }
+
+  #app .navbar-menu.pig-glass {
+    position: fixed;
+    inset: auto 0 0;
+    height: var(--tabbar-height);
+    padding: 0 0 var(--safe-area-inset-bottom);
+    border-radius: 0;
+    border-width: 0;
+    background: var(--color-bg-secondary);
+  }
+
+  .nav-link {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-2xs);
+    padding: 0;
+    font-size: var(--text-xs);
+    border-radius: 0;
+  }
+
+  .nav-link.active {
+    color: var(--color-accent-text);
+    background: none;
+  }
+
+  .nav-icon {
+    display: block;
+    font-size: var(--text-lg);
+  }
+
+  #app {
+    padding-bottom: var(--tabbar-height);
+  }
+}
+
+/* A window under 480 px high (a phone on its side): the bar takes less of it. */
+@media (max-height: 480px) and (min-width: 768px) {
+  :root {
+    --navbar-height: 56px;
+  }
+
+  .navbar-menu {
+    height: 44px;
+  }
+
+  .nav-pig {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 /* Landscape orientation adjustments for phones */
 @media (max-height: 480px) and (orientation: landscape) { /* phones, landscape (was max-width 896) */
   .channel-sidebar {
     width: 280px;
-  }
-
-  .navbar-menu {
-    gap: var(--space-xs);
   }
 
   .now-playing-overlay {
@@ -573,7 +498,7 @@
   .btn,
 .nav-link,
 .channel-item,
-.tab {
+.settings-row {
     min-height: 44px;
     /* iOS recommended touch target */
   }
@@ -598,7 +523,6 @@
    area (padding, a minimum box, or a transparent ::after); the TV Guide grid's cells are the recorded density exception. */
 @media (pointer: coarse) {
   .btn,
-  .tab,
   .subtab,
   .btn-close,
   .sidebar-collapse-btn,
@@ -616,12 +540,6 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-  }
-
-  .mobile-menu-toggle {
-    width: 44px;
-    height: 44px;
-    padding: var(--space-sm);
   }
 
   .group-header,

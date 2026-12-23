@@ -244,7 +244,7 @@ type, status, code, route pattern), never the error itself: a JSON body that did
 
 ## Status page and channel health
 
-**Status page** (0124): the admin page "Status" = `GET /api/status` (admin): live sessions with channel names, active
+**Status page** (0124): the admin page Settings › Status = `GET /api/status` (admin): live sessions with channel names, active
 and next 5 recordings, the last 50 plays (first-picture time, cold/warm/profile, failure text; in memory, `playbackEvents.mts`),
 sync per source, free disk (transcode tmpfs, recordings), build. Never a URL: fields are whitelisted and the document is
 scrubbed. Look here before `docker logs`. Since 0288 it opens on providers, what is playing and recording, the last 7 days

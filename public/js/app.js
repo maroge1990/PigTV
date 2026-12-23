@@ -21,8 +21,8 @@ class App {
         this.pages.guide = new GuidePage(this);
         this.pages.sports = new SportsPage(this);
         this.pages.recordings = new RecordingsPage(this);
-        this.pages.settings = new SettingsPage(this);
-        this.pages.status = new StatusPage(this);
+        this.status = new StatusPage(this); // a page of Settings
+        this.pages.settings = App.panelsNotLoaded().length ? App.settingsNotLoaded() : new SettingsPage(this);
 
         this.init();
     }
@@ -34,12 +34,6 @@ class App {
         if (this.currentUser.role === 'admin') {
             this.showProviderReminders();
         }
-
-        // Mobile menu toggle
-        const mobileMenuToggle = document.getElementById('mobile-menu-toggle');
-        const navbarMenu = document.getElementById('navbar-menu');
-
-        if (mobileMenuToggle && navbarMenu) this.wireMobileMenu(mobileMenuToggle, navbarMenu);
 
         // Channel drawer toggle (mobile)
         const channelToggleBtn = document.getElementById('channel-toggle-btn');
@@ -167,17 +161,18 @@ class App {
 
     /**
      * #276 (C14): "settings/channels/lineup" is the page "settings" and, for a page that has places inside it, the
-     * place "channels/lineup" ("sub"). Unknown pages, and #home, are Live TV.
+     * place "channels/lineup" ("sub"). Unknown pages, and #home, are Live TV; #status is a page of Settings.
      */
     parseHash(hash) {
         const [first, ...rest] = String(hash || '').split('/');
+        if (first === 'status') return { page: 'settings', sub: 'status' };
         if (!first || !Object.prototype.hasOwnProperty.call(this.pages, first)) return { page: 'live', sub: undefined };
         return { page: first, sub: rest.join('/') || undefined };
     }
 
     /** "Settings · Recording · PigTV": what the browser tab, history and bookmarks call this place. */
     titleFor(pageName, sub) {
-        const names = { live: 'Live TV', guide: 'TV Guide', sports: 'Sport', recordings: 'Recordings', status: 'Status', settings: 'Settings' };
+        const names = { live: 'Live TV', guide: 'TV Guide', sports: 'Sport', recordings: 'Recordings', settings: 'Settings' };
         const inner = (this.pages[pageName] && this.pages[pageName].titleParts && this.pages[pageName].titleParts(sub)) || [];
         return [names[pageName] || 'PigTV', ...inner, 'PigTV'].join(' \u00b7 ');
     }
@@ -278,20 +273,6 @@ class App {
             window.location.replace('/login.html');
             return;
         }
-
-        // Hide settings for viewers; the Status page is for admins only
-        if (this.currentUser.role === 'viewer') {
-            const settingsLink = document.querySelector('.nav-link[data-page="settings"]');
-            if (settingsLink) {
-                settingsLink.style.display = 'none';
-            }
-        }
-        if (this.currentUser.role === 'admin') {
-            document.querySelectorAll('.nav-link.admin-only').forEach(link => { link.style.display = ''; });
-        }
-
-        // Add logout button to navbar
-        this.addLogoutButton();
     }
 
     /**
@@ -317,31 +298,6 @@ class App {
             if (tries === App.SIGN_IN_OFFER_AFTER) App.offerSignIn();
             await new Promise(resolve => setTimeout(resolve, App.SIGN_IN_RETRY_MS));
         }
-    }
-
-    addLogoutButton() {
-        const navbar = document.querySelector('.navbar-menu');
-        if (!navbar || document.getElementById('logout-btn')) return;
-
-        const logoutLink = document.createElement('a');
-        logoutLink.href = '#';
-        logoutLink.className = 'nav-link';
-        logoutLink.id = 'logout-btn';
-        logoutLink.setAttribute('aria-label', 'Sign out');
-        logoutLink.title = 'Sign out';
-        logoutLink.innerHTML = `
-            <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="icon">
-                <path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/>
-            </svg></span>
-            <span>Sign out</span>
-        `;
-
-        logoutLink.addEventListener('click', (e) => {
-            e.preventDefault();
-            this.signOut();
-        });
-
-        navbar.appendChild(logoutLink);
     }
 
     /**
@@ -379,39 +335,6 @@ class App {
         window.location.replace('/login.html');
     }
 
-    /**
-     * The phone menu (the button and #navbar-menu): the button opens and closes it; a link chosen, a click outside,
-     * Escape (focus back on the button) and Tab out of it (#276 review) close it.
-     */
-    wireMobileMenu(toggle, menu) {
-        const isOpen = () => menu.classList.contains('active');
-        const close = () => {
-            toggle.classList.remove('active');
-            menu.classList.remove('active');
-            toggle.setAttribute('aria-expanded', 'false');
-        };
-        toggle.addEventListener('click', () => {
-            toggle.classList.toggle('active');
-            menu.classList.toggle('active');
-            toggle.setAttribute('aria-expanded', String(isOpen()));
-        });
-        menu.querySelectorAll('.nav-link').forEach(link => link.addEventListener('click', close));
-        document.addEventListener('click', (e) => { if (!e.target.closest || !e.target.closest('.navbar')) close(); });
-        const inside = (el) => !!el && (menu.contains(el) || toggle.contains(el));
-        const onKey = (e) => {
-            if (e.key !== 'Escape' || !isOpen()) return;
-            e.preventDefault();
-            close();
-            toggle.focus();
-        };
-        toggle.addEventListener('keydown', onKey);
-        menu.addEventListener('keydown', onKey);
-        // Focus leaving the button and the menu (Tab past the last link, Shift+Tab before the button) closes it.
-        const onFocusOut = (e) => { if (isOpen() && !inside(e.relatedTarget)) close(); };
-        toggle.addEventListener('focusout', onFocusOut);
-        menu.addEventListener('focusout', onFocusOut);
-    }
-
     /** Enter or Space on a [data-key-activate] element clicks it (see init). */
     activateFromKeyboard(e) {
         if (e.key !== 'Enter' && e.key !== ' ') return false;
@@ -429,13 +352,9 @@ class App {
      * entry here would cut off the forward history it is traversing).
      */
     navigateTo(pageName, historyMode = 'push', sub) {
+        if (pageName === 'status') { pageName = 'settings'; sub = 'status'; } // an old history entry
         // #276 review: a page that does not exist (an old {page:'home'} history entry, a typo) is Live TV, in place.
         if (!Object.prototype.hasOwnProperty.call(this.pages, pageName)) {
-            pageName = 'live';
-            historyMode = 'replace';
-            sub = undefined;
-        }
-        if ((pageName === 'settings' || pageName === 'status') && this.currentUser?.role !== 'admin') {
             pageName = 'live';
             historyMode = 'replace';
             sub = undefined;
@@ -493,7 +412,7 @@ class App {
 }
 
 /**
- * Every script the app cannot start without, and something only that script defines. A file that did not arrive (a dropped
+ * Every script the app needs, and something only that script defines. A file that did not arrive (a dropped
  * connection, or an update of the server while the page was loading) would otherwise leave the splash up for good.
  * A new script gets its line here (test/web-parts.test.js). If it is app.js itself that is missing, its tag in index.html says so.
  */
@@ -550,6 +469,8 @@ App.FILES = {
     'pages/BackupLinksSettings.js': () => BackupLinksSettings,
     'pages/SportSettings.js': () => SportFollowSettings,
     'pages/Settings.js': () => SettingsPage,
+    'pages/settings/Menu.js': () => SettingsMenu,
+    'pages/settings/GuideCategories.js': () => GuideCategorySettings,
     'pages/settings/Player.js': () => PlayerSettings,
     'pages/settings/Transcoding.js': () => TranscodingSettings,
     'pages/settings/Hardware.js': () => HardwareSettings,
@@ -594,6 +515,15 @@ App.offerSignIn = () => {
 App.filesNotLoaded = () => Object.keys(App.FILES).filter(file => {
     try { return !App.FILES[file](); } catch { return true; }
 });
+/** Settings' panels are the exception: with one missing, Settings says so and the rest of PigTV works. */
+App.panelsNotLoaded = () => App.filesNotLoaded().filter(file => file.startsWith('pages/settings/'));
+App.settingsNotLoaded = () => ({
+    menu: { set() { } },
+    show() {
+        console.error('Settings did not load fully. Missing:', App.panelsNotLoaded().join(', '));
+        UI.setState(document.getElementById('page-settings'), 'error', 'Settings didn’t load fully.', { label: 'Reload', run: () => window.location.reload() });
+    }
+});
 /** In place of the splash's "Loading": what happened, and a way out. Uses nothing from the other files, which may be the missing ones. */
 App.showNotLoaded = (files) => {
     console.error('PigTV did not load fully. Missing:', files.join(', '));
@@ -615,16 +545,17 @@ App.showNotLoaded = (files) => {
 
 // Start app when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
-    const missing = App.filesNotLoaded();
+    const panels = App.panelsNotLoaded(), missing = App.filesNotLoaded().filter(file => !panels.includes(file));
     if (missing.length) { App.showNotLoaded(missing); return; }
     window.app = new App();
 
-    // The badge says which build is running ("v3.7.0 · build 0048"), as the server words it.
+    // Settings › About says which build is running ("v3.7.0 · build 0048"), as the server words it.
     fetch('/api/version')
         .then(res => res.json())
         .then(data => {
             const badge = document.getElementById('version-badge');
             if (badge && data.display) badge.textContent = data.display;
+            if (data.version) window.app.pages.settings.menu.set('about', `Version ${data.version}`);
         })
         .catch(() => { });
 });

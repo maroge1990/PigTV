@@ -50,6 +50,8 @@
   /* D-85 (rule 33, Q4 A): a secondary control is a translucent fill, never outlined: 10 % white on dark. */
   --color-fill-secondary: rgba(255, 255, 255, 0.10);
   --color-fill-secondary-hover: rgba(255, 255, 255, 0.16);
+  --color-fill-row: rgba(255, 255, 255, 0.07); /* a card or a row on the canvas */
+  --color-fill-selected: rgba(255, 255, 255, 0.18); /* the open tab in the top bar */
 
   --color-success: #10b981;
   --color-warning: #f59e0b;
@@ -93,7 +95,7 @@
 
   /* Spacing */
   /* #241: spacing only from --space-*; type only from --text-* (six sizes). Breakpoints are three, by width:
-     480 (phones; landscape phones by height), 768 (tablets; 769 its complement), 1024 (small desktops). */
+     480 (phones; landscape phones by height), 768 (tablets; 769 its complement, 767 the phone design's end), 1024 (small desktops). */
   --space-2xs: 2px;
   --space-xs: 4px;
   --space-sm: 8px;
@@ -101,6 +103,7 @@
   --space-lg: 24px;
   --space-xl: 32px;
   --space-2xl: 48px;
+  --space-page: 40px; /* a page's side margins (the top bar too) */
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-md: 1rem;
@@ -137,7 +140,9 @@
   --transition-move: var(--duration-move) var(--ease-out);
 
   /* Layout */
-  --navbar-height: 60px;
+  --navbar-height: 88px;
+  --tabbar-height: 0px; /* the phone's tab bar, at the foot */
+  --bars-height: calc(var(--navbar-height) + var(--tabbar-height));
   --sidebar-width: 320px;
   --epg-sidebar-width: 250px;
 
@@ -179,6 +184,8 @@
   /* D-85 (Q4 A): 6 % black on light. */
   --color-fill-secondary: rgba(28, 22, 32, 0.06);
   --color-fill-secondary-hover: rgba(28, 22, 32, 0.10);
+  --color-fill-row: rgba(28, 22, 32, 0.05);
+  --color-fill-selected: rgba(28, 22, 32, 0.14);
 
   --color-success: #0F8A5F;
   --color-warning: #B4690E;
@@ -240,7 +247,7 @@ body {
   button,
   .btn,
   .navbar,
-  .tab,
+  .settings-row,
   .subtab,
   .channel-item,
   .group-header,
@@ -307,119 +314,58 @@ h4 {
 /* =====================================================
    Navbar
    ===================================================== */
+/* The window's top: the pig, the tabs in one glass pill in the middle, Search on the right. The page's own canvas shows behind it. */
 .navbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
+  flex-shrink: 0;
   height: var(--navbar-height);
-  padding: 0 var(--space-lg);
-  padding-left: max(var(--space-lg), var(--safe-area-inset-left));
-  padding-right: max(var(--space-lg), var(--safe-area-inset-right));
-  /* Glass (background, blur, edge, shadow) comes from .pig-glass in pig-glass.css. */
+  padding: 0 var(--space-page);
+  padding-left: max(var(--space-page), var(--safe-area-inset-left));
+  padding-right: max(var(--space-page), var(--safe-area-inset-right));
   z-index: 100;
 }
 
-/* The bar spans the window: no edge lines, only the glass's soft shadow under it (brand guide 9: no hard divider under
-   bars; the id raises specificity over the vendored .pig-glass border shorthand, which loads after this file). */
-#app .navbar.pig-glass {
-  border-width: 0;
-}
-
-.navbar-brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-}
-
-.brand-lockup {
-  /* Horizontal lockup (570 x 254): intrinsic proportions, theme-switched. The artwork carries its own
-     clear space, so on the shortest navbars the box may overhang by a few transparent px. */
-  display: block;
-  flex-shrink: 0;
-  width: 120px;
-  aspect-ratio: 570 / 254;
-  background: url('/img/brand/lockup-horizontal-dark.svg') center / contain no-repeat;
-}
-[data-theme="light"] .brand-lockup { background-image: url('/img/brand/lockup-horizontal-light.svg'); }
-
-/* #276 (B4): the build number is information, not an action: secondary text, never a rose pill. */
-.version-badge {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-secondary);
-  line-height: 1.2;
-  margin-left: var(--space-sm);
-  vertical-align: middle;
+.nav-pig {
+  width: 56px;
+  height: 56px;
+  background: url('/img/brand/mark.svg') center / 145% no-repeat;
 }
 
 .navbar-menu {
   display: flex;
-  gap: var(--space-xs);
-  order: 2; /* #57: before the search button */
-}
-
-/* Mobile Menu Toggle Button */
-.mobile-menu-toggle {
-  display: none;
-  flex-direction: column;
-  justify-content: space-around;
-  width: 28px;
-  height: 28px;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-  z-index: 110;
-  order: 4; /* #57: after the search button */
-}
-
-.mobile-menu-toggle span {
-  width: 100%;
-  height: 2px;
-  background: var(--color-text-primary);
-  border-radius: 2px;
-  transition: transform var(--transition-move), opacity var(--transition-move);
-}
-
-.mobile-menu-toggle.active span:nth-child(1) {
-  transform: rotate(45deg) translate(7px, 7px);
-}
-
-.mobile-menu-toggle.active span:nth-child(2) {
-  opacity: 0;
-}
-
-.mobile-menu-toggle.active span:nth-child(3) {
-  transform: rotate(-45deg) translate(7px, -7px);
+  height: 52px;
+  padding: var(--space-xs);
+  border-radius: var(--radius-full);
 }
 
 .nav-link {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
-  padding: var(--space-sm) calc(var(--space-sm) + var(--space-xs));
-  font-size: var(--text-sm); /* a bar label beside its icon, like a tab bar's: secondary size, so seven fit from 1025 px */
+  padding: 0 var(--space-lg);
+  font-size: var(--text-md);
+  font-weight: 500;
   white-space: nowrap;
   color: var(--color-text-secondary);
   text-decoration: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-full);
   transition: color var(--transition-fast), background-color var(--transition-fast), opacity var(--transition-press);
 }
 
 .nav-link:hover {
   color: var(--color-text-primary);
-  background: var(--color-bg-tertiary);
 }
 
 .nav-link.active {
-  position: relative;
-  color: var(--color-accent-text);
-  background: var(--color-accent-dim);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  background: var(--color-fill-selected);
 }
 
+/* The icons are for the phone's tab bar. */
 .nav-icon {
-  font-size: var(--text-md);
+  display: none;
 }
 
 /* =====================================================

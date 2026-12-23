@@ -10,7 +10,7 @@ Plain scripts in `public/`, no build step. `index.html` lists them in load order
 | Guide | `js/pages/Guide.js`, `js/components/EpgGuide.js`, `js/components/guide/` |
 | Recordings | `js/pages/RecordingsPage.js`, `js/pages/recordings/`, `js/recordingsFeed.js` |
 | Sport | `js/pages/SportsPage.js`, `js/pages/SportView.js`, `js/pages/sport/` |
-| Settings | `js/pages/Settings.js`, `js/pages/settings/`, `SportSettings.js`, `ProvidersSettings.js`, `BackupLinksSettings.js` |
+| Settings (menu, Status, every panel) | `js/pages/Settings.js`, `js/pages/settings/`, `SportSettings.js`, `ProvidersSettings.js`, `BackupLinksSettings.js` |
 | Search, sources, status, first run | `js/components/SearchPanel.js`, `SourceManager.js`, `js/pages/StatusPage.js`, `js/components/FirstRun.js` |
 | Looks | `css/main.css` (tokens, base), then one file per page; `css/pig-*.css` come from the brand kit |
 
