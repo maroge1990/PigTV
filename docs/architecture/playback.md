@@ -286,7 +286,7 @@ discontinuity exactly at each leg change, every leg stopped, no timer left).
 | Event (where it is seen) | Action |
 |---|---|
 | The playing leg writes (`tick` → `ingest`) | Its segments join the list; `starting` → `playing`. Nothing else |
-| Leg lost: stall, exit, broken timestamps, repeating clip, placeholder (`tick`, `leg.lost`) | `switchOver`: a ready standby is promoted (`promoted`); else the old leg is retired first, the providers are planned again and the first that starts is the next leg (cold). Nothing starts: `failed` (`no-candidate`). Leg 0 as the placeholder: `failed` at once |
+| Leg lost: stall, exit, broken timestamps, repeating clip, placeholder (`tick`, `leg.lost`) | `switchOver`: a ready standby is promoted (`promoted`); else the old leg is retired first, the providers are planned again and the first that starts is the next leg (cold). From the third loss in 2 minutes that is not the provider's fault, each less than a minute into a leg, the other providers go before the one just lost, which is not quarantined (#586). Nothing starts: `failed` (`no-candidate`). Leg 0 as the placeholder: `failed` at once |
 | The playing leg writes nothing for 10 s with a standby ready (`tick`) | The standby is promoted (`stalled`); never without a ready one |
 | Standby due (20 s in, then every 60 s while there is none) | `startStandby`: a lease on a free connection in another pool (or one a warm channel holds), then a standby leg; nothing free, nothing started |
 | Standby lost, or its connection taken (`tendStandby`) | Dropped (`failed` / `reclaimed` shown), retried in 60 s; the play goes on |

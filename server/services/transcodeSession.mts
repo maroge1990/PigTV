@@ -169,6 +169,8 @@ class TranscodeSession extends EventEmitter {
     declare feed: Subscription | null;
     declare ingestKey: string | null;
     declare feedLost: EndReason | null;
+    /** #38: it was lost because the transcode folder was full. */
+    declare diskFull?: boolean;
     /** Never set either: the Status page asks for it, and falls back to warm, standby or viewer. */
     declare purpose?: string;
     declare plannedRestart?: ReconnectInfo;
@@ -598,7 +600,7 @@ class TranscodeSession extends EventEmitter {
         if (this._lostNoted) return;
         this._lostNoted = true;
         // #38: a full local disk also stops the segments (a stall to the watchdog): never the provider's fault.
-        const diskFull = localDiskFull(this.stderrTail);
+        const diskFull = this.diskFull = localDiskFull(this.stderrTail);
         if (diskFull) console.warn(`[TranscodeSession ${this.id}] Ended: the transcode folder is full (no space left on device)`);
         const providerReason = !diskFull && (how === 'stall' || how === 'timestamps' || !!providerFailureIn(this.stderrTail) || this.feedLost?.providerReason === true);
         try {

@@ -1830,3 +1830,54 @@ test('a standby is never started on a provider found sending its placeholder, no
         await silently(() => r.close('test over'));
     } finally { replaceExport(coordinator, 'samePool', samePool); }
 });
+
+// #586: a loss that is not the provider's fault quarantines nothing, so the plan names the same provider first every time.
+const loseLeg = async (r, extra = {}) => {
+    Object.assign(r.active.session, extra);
+    r.active.session.emit('lost', { how: 'exit', providerReason: false });
+    await silently(() => r.tick());
+};
+
+test('#586: the third quick loss in a row that is not the provider\'s fault goes to another provider, and none is quarantined', async () => {
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 3; i++) await loseLeg(r);
+    assert.deepEqual(started.map(x => x.provider), [1, 1, 2]);
+    await loseLeg(r);
+    assert.equal(started.at(-1).provider, 1, 'lost there too: the other one again');
+    assert.deepEqual(quarantined, []);
+    assert.equal(routing.isQuarantined(A.providerId, A.channelKey), false);
+    assert.equal(r.closed, false);
+});
+
+test('#586: with no other provider the same one is still started again', async () => {
+    replaceExport(routing, 'plan', async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }));
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 5; i++) await loseLeg(r);
+    assert.deepEqual(started.map(x => x.provider), [1, 1, 1, 1, 1]);
+    assert.equal(r.closed, false);
+});
+
+test('#586: losses far apart, or of a leg that had played for a while, stay on the first provider', async () => {
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 4; i++) { r.active.startedAt = Date.now() - 61 * 1000; await loseLeg(r); }
+    for (let i = 0; i < 4; i++) { r.ownLosses = r.ownLosses.map(at => at - 2 * 60 * 1000); await loseLeg(r); }
+    assert.deepEqual([...new Set(started.map(x => x.provider))], [1]);
+});
+
+test('#586: the interruption says a slow reader or a full disk ended the leg', async () => {
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    await loseLeg(r); // leg 0's row is the resolve route's
+    await loseLeg(r, { feedLost: { reason: 'slow-consumer', providerReason: false } });
+    await loseLeg(r, { diskFull: true });
+    await loseLeg(r);
+    assert.deepEqual(interruptions.summary().recent.map(x => x.reason).sort(), ['disk-full', 'lost', 'too-slow']);
+    assert.equal(interruptions.reasonOf('exit', { feedLost: { reason: 'slow-consumer' } }), 'too-slow', 'as leg 0\'s row reads');
+});
