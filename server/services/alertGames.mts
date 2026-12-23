@@ -18,7 +18,7 @@ import * as sportsEvents from './sportsEvents.mts';
 import * as transcodeSession from './transcodeSession.mts';
 import { MOTOR } from './gameJoin.mts';
 import { stableChannelId } from './stableIds.mts';
-import { clock, day, hidesScores, safeTitle, several, stageOnly } from './alertWords.mts';
+import { cap, clock, day, hidesScores, safeTitle, several, stageOnly, tidy } from './alertWords.mts';
 import type { Fact, Kind, Listeners, Words } from './alerts.mts';
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -101,8 +101,8 @@ function nameOf(g: OfficialGame, userId: string): string {
     const only = stageOnly(g.stage, hidesScores(userId));
     if (only) return only;
     const sides = g.competitors.map(c => c.name);
-    if (sides.length === 2 && sides.every(n => n && !officialGames.undecided(n))) return safeTitle(sides.join(' v '), 'Your game');
-    return safeTitle([g.title, g.session].filter(Boolean).join(': '), 'Your game');
+    if (sides.length === 2 && sides.every(n => n && !officialGames.undecided(n))) return tidy(sides.join(' v '));
+    return safeTitle([g.title, g.session].filter(Boolean).join(': '), 'your game');
 }
 /** Both sides' badges as ESPN serves them to anyone, for the app to draw beside the words; none when a side has none, or may not be named. */
 function badgesOf(g: OfficialGame, userId: string): { badges?: string[] } {
@@ -138,13 +138,13 @@ async function startingWords(kind: string, items: GameItem[], userId: string, no
         .filter(({ card }) => !card?.channels?.some(c => c.stableId && screen.has(c.stableId)));
     if (!games.length) return null;
     if (games.length > 1) {
-        return { title: `${games.length} games starting soon`, body: `${several(games.map(({ game }) => `${nameOf(game, userId)} at ${clock(game.start)}`))}.`,
+        return { title: `${games.length} games starting soon`, body: cap(`${several(games.map(({ game }) => `${nameOf(game, userId)} at ${clock(game.start)}`))}.`),
             about: { kind, count: games.length }, category: 'GAMES' };
     }
     const { game, card } = games[0]!, watch = Boolean(card?.channels?.length), records = Boolean(card?.recording && !card.recording.clashesWith?.length);
     // with no card (the page could not be read, or lacks the game) nothing is claimed, and there is no button
     const more = !card ? '' : records ? ' Set to record.' : watch ? '' : ' None of your channels lists it.';
-    return { title: nameOf(game, userId), body: `Starts at ${clock(game.start)}.${more}`, about: { kind, gameId: game.id, ...badgesOf(game, userId) },
+    return { title: cap(nameOf(game, userId)), body: `Starts at ${clock(game.start)}.${more}`, about: { kind, gameId: game.id, ...badgesOf(game, userId) },
         category: !watch ? 'GAME' : records ? 'GAME_WATCH' : 'GAME_WATCH_RECORD' };
 }
 
@@ -175,9 +175,9 @@ const changed: Kind<GameItem> = {
     words(items, userId) {
         const games = items.map(i => officialGames.game(i.game)!);
         const what = (g: OfficialGame): string => (g.state === 'postponed' ? 'postponed' : g.state === 'cancelled' ? 'called off' : g.startKnown ? `now ${day(g.start)}, ${clock(g.start)}` : 'moved, with no new time yet');
-        if (games.length > 1) return { title: `${games.length} games changed`, body: `${several(games.map(g => `${nameOf(g, userId)}: ${what(g)}`))}.`, about: { kind: 'gameChanged', count: games.length } };
+        if (games.length > 1) return { title: `${games.length} games changed`, body: cap(`${several(games.map(g => `${nameOf(g, userId)}: ${what(g)}`))}.`), about: { kind: 'gameChanged', count: games.length } };
         const text = what(games[0]!);
-        return { title: nameOf(games[0]!, userId), body: `${text[0]!.toUpperCase()}${text.slice(1)}.`, about: { kind: 'gameChanged', gameId: games[0]!.id, ...badgesOf(games[0]!, userId) } };
+        return { title: cap(nameOf(games[0]!, userId)), body: cap(`${text}.`), about: { kind: 'gameChanged', gameId: games[0]!.id, ...badgesOf(games[0]!, userId) } };
     }
 };
 const weekendGames = ({ from, to }: WeekendItem, follows: Follower, now: number): OfficialGame[] => between(Math.max(from, now), to).filter(g => timed(g) && follows(g));
@@ -186,7 +186,7 @@ const weekend: Kind<WeekendItem> = {
     still: (i, userId, now) => weekendGames(i, followers()(userId), now).length > 0,
     words(items, userId, now) {
         const games = weekendGames(items[0]!, followers()(userId), now);
-        return { title: 'Your sports this weekend', body: `${several(games.map(g => `${nameOf(g, userId)}, ${day(g.start, false)} ${clock(g.start)}`))}.`, about: { kind: 'sportWeekend', count: games.length } };
+        return { title: 'Your sports this weekend', body: cap(`${several(games.map(g => `${nameOf(g, userId)}, ${day(g.start, false)} ${clock(g.start)}`))}.`), about: { kind: 'sportWeekend', count: games.length } };
     }
 };
 

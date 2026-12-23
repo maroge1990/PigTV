@@ -20,7 +20,7 @@ import * as folderHealth from './recordingFolderHealth.mts';
 import { workRoot } from './recordingEpochs.mts';
 import { getFreeSpaceGB } from './recordingMedia.mts';
 import { WARN_AFTER_MS } from './fixtureWatch.mts';
-import { day, safeTitle } from './alertWords.mts';
+import { day, tidy } from './alertWords.mts';
 import type { Fact, Kind, Listeners } from './alerts.mts';
 
 const lazyRequire = createRequire(import.meta.url);
@@ -183,7 +183,7 @@ function facts(now: number, { admins, users }: Listeners): Fact<Item>[] {
     const own = store().prepare<[string], { user_id: string }>('SELECT user_id FROM push_devices WHERE device_id = ?');
     for (const d of newDevices(now)) {
         const key = `device:${d.id}`, itself = own.get(d.id)?.user_id; // who is holding it knows
-        out.push({ key, kind: 'newDevice', item: { key, since: now, text: `“${safeTitle(d.name, 'A device')}” can now use your PigTV server. If that wasn’t you, remove it in Settings.` }, users: listening.filter(u => u !== itself), expiresAt: now + NEWS_MS });
+        out.push({ key, kind: 'newDevice', item: { key, since: now, text: `“${tidy(d.name) || 'A device'}” can now use your PigTV server. If that wasn’t you, remove it in Settings.` }, users: listening.filter(u => u !== itself), expiresAt: now + NEWS_MS });
     }
     return out;
 }

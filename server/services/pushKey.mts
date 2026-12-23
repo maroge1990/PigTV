@@ -55,7 +55,7 @@ function read(): { key: PushKey; state: 'ready' } | { key: null; state: KeyState
         // only this server's user may read it, however it was copied in
         if (st.mode & 0o077) { try { fs.chmodSync(file, 0o600); } catch { console.warn('[Alerts] Other users of this machine can read the push key: set its file mode to 600'); } }
         const key = crypto.createPrivateKey(fs.readFileSync(file));
-        if (key.asymmetricKeyType !== 'ec') throw new Error('not an EC key');
+        if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('not a P-256 key');
         held = { keyId, teamId, topic, mark, key };
     } catch {
         return problem('unreadable', 'The push key could not be read: app alerts are off.');

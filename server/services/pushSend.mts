@@ -30,7 +30,7 @@ const MAX_BYTES = 4096;
 /** Tests point `origin` at a stand-in; `timeoutMs` bounds a connection and each request. */
 export const tuning = { origin: 'https://api.push.apple.com', timeoutMs: 15000 };
 
-const DEAD = new Set(['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered', 'ExpiredToken']);
+const DEAD = new Set(['BadDeviceToken', 'Unregistered', 'ExpiredToken']);
 /** The key, the team or the app's name is wrong: every alert would be refused the same way. */
 const SETUP = new Set(['BadTopic', 'MissingTopic', 'TopicDisallowed']);
 
@@ -38,6 +38,9 @@ function outcomeOf(status: number, reason: string): Outcome {
     if (status === 200) return { result: 'sent' };
     if (status === 410 || DEAD.has(reason)) return { result: 'gone', reason };
     if (reason === 'TooManyProviderTokenUpdates') return { result: 'later', reason, waitMs: 20 * MIN, stop: true };
+    // the app's name here is another app's (PIGTV_PUSH_TOPIC), or the device has another build: never the address's fault, so it
+    // is kept; the others are still tried
+    if (reason === 'DeviceTokenNotForTopic') return { result: 'later', reason, waitMs: 60 * MIN, stop: false };
     if (status === 403 || SETUP.has(reason)) return { result: 'later', reason, waitMs: 60 * MIN, stop: true };
     if (status === 429) return { result: 'later', reason, waitMs: 15 * MIN, stop: false };
     if (status >= 500) return { result: 'later', reason, waitMs: 15 * MIN, stop: true };

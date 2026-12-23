@@ -172,8 +172,25 @@ test('with scores hidden a finals game is its stage alone, without badges', asyn
     game(1, t(23, 13), { stage: 'Preliminary Final' });
     follow(mark, AFL(['Geelong Cats']), true);
     await pass(t(23, 12, 50));
-    assert.deepEqual(texts(), [{ title: 'Preliminary Final', body: 'Starts at 1:00 pm.' }]);
+    assert.deepEqual(texts(), [{ title: 'Your preliminary final', body: 'Starts at 1:00 pm.' }]);
     assert.ok(!/Carlton|Geelong|espncdn/.test(JSON.stringify(asked[0].body)));
+});
+
+test('what ESPN says of a tie, or in a title, never reaches an alert', async () => {
+    await listen();
+    game(1, t(23, 13), { stage: 'Semifinals - 2nd Leg - Geelong advance on penalties' });
+    game(2, t(23, 13, 5), { a: 'Geelong Cats', b: 'Sydney Swans', stage: 'Geelong lead series 3-1' });
+    follow(mark, AFL(['Geelong Cats']), true);
+    await pass(t(23, 12, 50));
+    assert.deepEqual(texts(), [{ title: '2 games starting soon', body: 'Your semi-final at 1:00 pm and your game at 1:05 pm.' }]);
+    // two sides are named as they are, numbers and all; a title is not when it could tell a result
+    follow(mark, AFL(['Geelong Cats']), false);
+    asked = [];
+    game(3, t(23, 15), { b: 'Edge Hill 05', a: 'Geelong Cats' });
+    await pass(t(23, 14, 50));
+    game(4, t(23, 16), { sides: ['Geelong Cats', 'TBD'], title: 'Geelong Cats 3-1 v TBD' });
+    await pass(t(23, 15, 50));
+    assert.deepEqual(texts().map(x => x.title), ['Geelong Cats v Edge Hill 05', 'Your game']);
 });
 
 test('“recording ready” takes the place of “starting soon” for the same game', async () => {

@@ -1991,11 +1991,15 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 - The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
   (`time-sensitive` only for Remind me and a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` or `{ kind, gameId, badges? }` for one (the server's own: `{ kind }`), `{ kind, count }`
   for several, `{ kind: "test" }`.
-- **Never a score or a result.** A game is its two sides, or with Hide scores on and in a finals game only its stage. No length of a
-  recording, picture, channel, provider or error text either.
+- **Never a score or a result.** A game is its two sides, or "your game" when they are not known. With Hide scores on, a finals game is
+  only its stage, in this server's own words ("your semi-final"; "your game" for a stage it does not know), never the feed's. Any other
+  recording is its title, or "your recording" when the title could carry a result or, with Hide scores on, names a match or a
+  final. No length of a recording, picture, channel, provider or error text either.
 - One alert a thing. Recordings of a kind within 30 minutes share one, which takes the first one's place on the device. In quiet
   hours it waits for their end, and says then what is still true: one already watched, deleted or dismissed is left out. One about
-  a recording the account has on screen is not sent.
+  a recording the account has on screen is not sent. A clash found in quiet hours whose later start comes before they end is not
+  told: a recording that is missed for it is, in the morning. Who books by hand what clashes is told by the app then, so only the
+  other recording's owner gets an alert.
 - Games: `category` is `GAME_WATCH_RECORD` (a channel lists it), `GAME_WATCH` (and it is set to record, which the words say), `GAME`
   (no channel lists it, which the words say, or the server could not tell), `GAMES` (several that start within 15 minutes).
   `badges`: both sides' crests in the card's order, public ESPN addresses (`https://a.espncdn.com/…`), sent with
