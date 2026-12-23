@@ -13,3 +13,5 @@ audit
 # Secrets never go into an image (server/index.mts loads .env if present).
 .env
 .env.*
+# Nor Apple's push key
+*.p8

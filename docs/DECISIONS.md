@@ -1098,3 +1098,12 @@ reviews.
 - **Choice:** it goes to an independent Opus reviewer, never the one who wrote the fix, until the highs are resolved. It is held for Mark
   only if Opus can't resolve it. Amends D-46 and D-51; the rest of both stands.
 - **Consequence:** AGENTS.md › Reviews.
+
+### D-91. The app's own alerts are looked for once a minute, beside what they report on (23 Dec 2026; Claude, scope Mark's)
+
+- **Context:** Mark wants alerts on the iPhone and iPad, every kind on with a switch each. They must not hold up a recording,
+  reveal a score, or be sent twice or lost in a restart.
+- **Choice:** one look a minute at the schedules; what is new is written down with who it is for, then sent. Nothing in the recorder
+  calls it. Words are fixed sentences made as it is sent. Without a push key and a registered device it does nothing.
+- **Consequence:** an alert can be up to a minute late. Quiet hours (10 pm to 7 am) start on and can be changed: Claude's proposal,
+  not confirmed by Mark. The key is a file on the server only.

@@ -701,6 +701,49 @@ export function initSchema(): void {
         try { db.exec(`ALTER TABLE ${table} ADD COLUMN app_client TEXT`); } catch (e) { /* present */ }
     }
 
+    // App alerts (services/alerts.mts). `push_devices`: where Apple reaches an app that asked for alerts, by the id the app
+    // made for itself. `alert_prefs`: an account's switches and quiet hours. `alert_facts`: what has been looked at, so
+    // nothing is told twice. `alerts` and `alert_sends`: what is told to whom, written before it is sent.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS push_devices (
+            install_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            epoch INTEGER NOT NULL,       -- the account's sign-in epoch when it registered
+            device_id TEXT,               -- the paired device it signed in as; null after a password sign-in
+            token TEXT NOT NULL UNIQUE,   -- Apple's address for it: never logged, never sent to a client
+            name TEXT,
+            platform TEXT NOT NULL,
+            enabled INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
+        CREATE TABLE IF NOT EXISTS alert_prefs (user_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS alert_facts (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            uuid TEXT NOT NULL,           -- what lets Apple replace an alert already shown
+            user_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            items TEXT NOT NULL,          -- JSON: what it is about; its words are made when it is sent
+            rev INTEGER NOT NULL DEFAULT 1,
+            urgent INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            not_before INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_alerts_user ON alerts(user_id, kind, created_at);
+        CREATE TABLE IF NOT EXISTS alert_sends (
+            alert_id INTEGER NOT NULL,
+            install_id TEXT NOT NULL,
+            state TEXT NOT NULL,          -- pending | sent | dropped | refused
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_at INTEGER NOT NULL,
+            PRIMARY KEY (alert_id, install_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_alert_sends_due ON alert_sends(state, next_at);
+    `);
+
     // User Favorites (per-user)
     db.exec(`
         CREATE TABLE IF NOT EXISTS favorites (

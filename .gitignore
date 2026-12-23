@@ -15,3 +15,5 @@ CLAUDE.local.md
 .gate-logs/
 .test-impact.json
 scripts/.test-impact-pinned.*
+# Apple's push key is never committed
+*.p8

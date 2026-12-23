@@ -88,6 +88,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `recordingChooseChecked` | 1.18.0 | `POST /api/recordings/scheduled/:id/choose/checked { beatenBy }`: chosen only over the winners named, else 409 `clashChanged` with the current ones; 410 gone (C-M, Checked choice) | Apple 1.18.0 sends every "Record this one instead" there and asks again on 409 |
 | `sportUpcoming` | 3.14.0 | `GET /api/sports/upcoming` (C-AC): the account's coming games to the end of each followed season, paged by cursor | Upcoming pop-up: loads more as it scrolls; a 404 keeps the near window from `/front` |
 | `recordingThumbnails` | #378 | `GET /api/recordings/:id/thumbnails` and its sheets (§2) | Preview above the knob while scrubbing a finished recording |
+| `alerts` | C-AD | `/api/alerts` exists; its `available` says whether this server can send any | Not read yet: Settings › Notifications |
 
 Never sent since 0204 (the tuner model was removed): `timeshift`, `recordingHls`. The client still decodes them as absent.
 
@@ -1949,3 +1950,36 @@ client that gets 404 keeps building Upcoming from `/front` as before.
   whose first session is inside the horizon has only those, so a race just past it appears as the horizon reaches it.
 - A postponed or cancelled game leaves at the next daily read; until then it can show at its old time.
 - Recording from a `schedule` or `calendar` card is not offered in 3.14.0: the client waits for listings (`listed`).
+
+### C-AD. App alerts. Flag: `alerts`
+
+PigTV's own alerts on the iPhone and iPad, sent through Apple. The account has a switch for each kind (all on until switched
+off) and quiet hours; each device has its own on and off. The Apple TV and the web register nothing.
+
+- `GET /api/alerts` → `{ available, kinds: [{ id, group, on }], quietHours: { on, from, to }, devices: [{ installId, name,
+  platform, on }] }`. `available` false: this server has no push key, so hide the page. `kinds` are the ones this account can
+  have, in order; a client shows those it has words for, and a new kind starts on. `quietHours` are `HH:MM` by the server's
+  clock, 22:00 to 07:00 at first.
+- `PUT /api/alerts` `{ kinds?: { <id>: bool }, quietHours?: { on?, from?, to? } }`: only what is named changes; the answer is as GET.
+- `PUT /api/alerts/devices/:installId` `{ token, platform: "iPhone" | "iPad", name?, on? }`: at every launch once the person has
+  allowed alerts, and when Apple gives another address. `installId` is a UUID the app makes once and keeps to itself; `token` is
+  Apple's address in hex. Whoever is signed in on the app gets its alerts. 409 `{ code: "unavailable" }` without a push key.
+- `DELETE /api/alerts/devices/:installId` when signing out. A new password, a removed paired device and a deleted account stop
+  its alerts by themselves: it registers again at the next sign-in.
+- `POST /api/alerts/devices/:installId/test` → `{ sent, reason? }`: a test now, whatever the switches. `reason`: `unavailable`,
+  `notReached` (Apple could not be reached or refused the key), `registerAgain` (the address is dead), `refused`.
+
+| `kinds[].id` | When | To | `category` |
+|---|---|---|---|
+| `recordingReady` | It can be played | who booked it | `RECORDING_READY` |
+| `recordingProblem` | It failed, was missed or was cut short | who booked it, and admins | `RECORDING_PROBLEM` |
+| `recordingClash` | Two do not both fit and nobody has chosen, while the later start is still to come | who booked either | `RECORDING_CLASH` |
+
+- The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
+  (`time-sensitive` only for a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` for one, `{ kind, count }`
+  for several, `{ kind: "test" }`.
+- **Never a score or a result.** A game is its two sides, or with Hide scores on and in a finals game only its stage. No length of a
+  recording, picture, channel, provider or error text either.
+- One alert a thing. Recordings of a kind within 30 minutes share one, which takes the first one's place on the device. In quiet
+  hours it waits for their end, and says then what is still true: one already watched, deleted or dismissed is left out. One about
+  a recording the account has on screen is not sent.

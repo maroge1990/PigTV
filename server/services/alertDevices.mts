@@ -1,0 +1,113 @@
+/**
+ * The iPhones and iPads that asked for PigTV's own alerts (C-AD), and each account's switches and quiet hours.
+ *
+ * An app registers with an id it makes for itself (`installId`) and the address Apple gave it (`token`), again whenever
+ * that address changes and at each launch. One address has one row, and one app has one account: whoever signed in on it
+ * last. A new password, a revoked device and a deleted account remove their rows in the same write (deviceAuth.mts);
+ * the sender checks the account once more before each alert. An address is never logged or sent to a client.
+ */
+import * as sqlite from '../db/sqlite.mts';
+import type { Db } from '../db/types.mts';
+
+export interface PushDevice {
+    install_id: string; user_id: string; epoch: number; device_id: string | null; token: string;
+    name: string | null; platform: string; enabled: number; created_at: number; updated_at: number;
+}
+export interface Registration { installId: string; userId: number | string; epoch: number; deviceId: string | null; token: string; name: string | null; platform: string; on: boolean }
+export interface QuietHours { on: boolean; from: string; to: string }
+export interface Prefs { /** the kinds switched off: a kind added later starts on */ off: string[]; quietHours: QuietHours }
+
+/** An account's oldest registrations go past this many: an app deleted and installed again leaves one behind until Apple says so. */
+const MAX_DEVICES = 20;
+const QUIET: QuietHours = { on: true, from: '22:00', to: '07:00' };
+
+const getDb = (): Db => sqlite.getDb();
+
+function register(r: Registration, now = Date.now()): void {
+    const db = getDb(), user = String(r.userId);
+    db.transaction(() => {
+        const held = db.prepare<[string], PushDevice>('SELECT * FROM push_devices WHERE install_id = ?').get(r.installId);
+        db.prepare('DELETE FROM push_devices WHERE install_id = ? OR token = ?').run(r.installId, r.token);
+        // another account's: what was waiting for the last one is not for whoever holds the phone now
+        if (held && held.user_id !== user) db.prepare('DELETE FROM alert_sends WHERE install_id = ?').run(r.installId);
+        db.prepare(`INSERT INTO push_devices (install_id, user_id, epoch, device_id, token, name, platform, enabled, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(r.installId, user, r.epoch, r.deviceId, r.token, r.name, r.platform, r.on ? 1 : 0, held?.user_id === user ? held.created_at : now, now);
+        db.prepare(`DELETE FROM push_devices WHERE user_id = ? AND install_id NOT IN
+            (SELECT install_id FROM push_devices WHERE user_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ${MAX_DEVICES})`).run(user, user);
+    })();
+}
+
+/** Signing out: the account's own registration only. */
+function remove(installId: string, userId: number | string): boolean {
+    return getDb().prepare('DELETE FROM push_devices WHERE install_id = ? AND user_id = ?').run(installId, String(userId)).changes > 0;
+}
+/** Apple says this address is dead: gone, unless the app has registered another since. */
+function removeToken(installId: string, token: string): void {
+    getDb().prepare('DELETE FROM push_devices WHERE install_id = ? AND token = ?').run(installId, token);
+}
+const list = (userId: number | string): PushDevice[] =>
+    getDb().prepare<[string], PushDevice>('SELECT * FROM push_devices WHERE user_id = ? ORDER BY created_at, install_id').all(String(userId));
+const get = (installId: string): PushDevice | undefined =>
+    getDb().prepare<[string], PushDevice>('SELECT * FROM push_devices WHERE install_id = ?').get(installId);
+/** Every device with alerts on, by account. */
+function listening(): Map<string, PushDevice[]> {
+    const by = new Map<string, PushDevice[]>();
+    for (const d of getDb().prepare<[], PushDevice>('SELECT * FROM push_devices WHERE enabled = 1').all()) by.set(d.user_id, [...(by.get(d.user_id) ?? []), d]);
+    return by;
+}
+
+function forgetPaired(deviceId: string): void { getDb().prepare('DELETE FROM push_devices WHERE device_id = ?').run(deviceId); }
+/** `account`: it is deleted, so its switches and what it was told go too. */
+function forgetUser(userId: number | string, { account = false }: { account?: boolean } = {}): void {
+    const db = getDb(), user = String(userId);
+    db.prepare('DELETE FROM push_devices WHERE user_id = ?').run(user);
+    db.prepare('DELETE FROM alert_sends WHERE alert_id IN (SELECT id FROM alerts WHERE user_id = ?)').run(user);
+    if (!account) return;
+    db.prepare('DELETE FROM alert_prefs WHERE user_id = ?').run(user);
+    db.prepare('DELETE FROM alerts WHERE user_id = ?').run(user);
+}
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const isTime = (v: unknown): v is string => typeof v === 'string' && TIME.test(v);
+
+function prefs(userId: number | string): Prefs {
+    const row = getDb().prepare<[string], { data: string }>('SELECT data FROM alert_prefs WHERE user_id = ?').get(String(userId));
+    let held: Partial<Prefs> = {};
+    try { held = row ? JSON.parse(row.data) as Partial<Prefs> : {}; } catch { /* unreadable: as never set */ }
+    const quiet = held.quietHours;
+    return {
+        off: Array.isArray(held.off) ? held.off.filter(k => typeof k === 'string') : [],
+        quietHours: quiet && typeof quiet.on === 'boolean' && isTime(quiet.from) && isTime(quiet.to) ? { on: quiet.on, from: quiet.from, to: quiet.to } : { ...QUIET }
+    };
+}
+function setPrefs(userId: number | string, change: { kinds?: Record<string, boolean>; quietHours?: Partial<QuietHours> }): void {
+    const db = getDb();
+    db.transaction(() => {
+        const now = prefs(userId), off = new Set(now.off);
+        for (const [kind, on] of Object.entries(change.kinds ?? {})) { if (on) off.delete(kind); else off.add(kind); }
+        db.prepare('INSERT OR REPLACE INTO alert_prefs (user_id, data) VALUES (?, ?)')
+            .run(String(userId), JSON.stringify({ off: [...off].sort(), quietHours: { ...now.quietHours, ...change.quietHours } }));
+    })();
+}
+
+/**
+ * When an alert made now may go out: now, or the end of the quiet hours it falls in, by the server's clock (TZ). Hours
+ * that start and end at the same time are none.
+ */
+function afterQuiet(quiet: QuietHours, now: number): number {
+    if (!quiet.on || quiet.from === quiet.to) return now;
+    const at = (time: string, day: number): number => {
+        const d = new Date(now), [h, m] = time.split(':').map(Number);
+        d.setDate(d.getDate() + day);
+        d.setHours(h!, m!, 0, 0);
+        return d.getTime();
+    };
+    for (const day of [-1, 0]) {
+        const from = at(quiet.from, day), to = at(quiet.to, quiet.to > quiet.from ? day : day + 1);
+        if (now >= from && now < to) return to;
+    }
+    return now;
+}
+
+export { register, remove, removeToken, list, get, listening, forgetPaired, forgetUser, prefs, setPrefs, isTime, afterQuiet, MAX_DEVICES };

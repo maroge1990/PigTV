@@ -8,7 +8,7 @@ info:
 
     - Paths are written in full (`/api/...`); a client puts its server's address in front.
     - `x-pigtv-clients` says who calls an operation: `apple` (today's app), `apple-legacy` (only older builds still in use,
-      `test/helpers/apple-client-routes.js`), `web`, `media` (reached through a URL the server handed out, such as a
+      `test/helpers/apple-client-routes.js`), `apple-next` (the app's part is still to come), `web`, `media` (reached through a URL the server handed out, such as a
       playlist's segments) or `ops` (the container's health check). `x-pigtv-caller` says what reaches `media` and `ops`.
     - `x-pigtv-admin: true`: only an admin account may call it (403 otherwise).
     - `x-pigtv-no-body: true`: a success with no body.
@@ -22,6 +22,7 @@ servers:
     description: A PigTV server; clients use their own address
 tags:
   - name: Admin
+  - name: Alerts
   - name: Auth
   - name: Devices
   - name: Library
@@ -33,6 +34,196 @@ tags:
 security:
   - bearer: []
 paths:
+  /api/alerts:
+    get:
+      operationId: getAlerts
+      summary: The account's alert switches, quiet hours and devices (C-AD)
+      tags:
+        - Alerts
+      x-pigtv-clients:
+        - apple-next
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      operationId: putAlerts
+      summary: Change switches or quiet hours; what is not named stays as it is (C-AD)
+      tags:
+        - Alerts
+      x-pigtv-clients:
+        - apple-next
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kinds:
+                  type: object
+                  additionalProperties:
+                    type: boolean
+                quietHours:
+                  type: object
+                  properties:
+                    "on":
+                      type: boolean
+                    from:
+                      type: string
+                    to:
+                      type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertSettings"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/alerts/devices/{installId}:
+    put:
+      operationId: putAlertsDevice
+      summary: Register this app for alerts, or change its address or its own on and off (C-AD)
+      tags:
+        - Alerts
+      x-pigtv-clients:
+        - apple-next
+      parameters:
+        - name: installId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                  description: The address Apple gave the app, in hex
+                platform:
+                  type: string
+                  enum:
+                    - iPhone
+                    - iPad
+                name:
+                  type: string
+                "on":
+                  type: boolean
+                  default: true
+              required:
+                - token
+                - platform
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertSettings"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: "The server has no push key (`code: unavailable`)"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                required:
+                  - error
+                  - code
+    delete:
+      operationId: deleteAlertsDevice
+      summary: Stop alerts to this app, as when signing out (C-AD)
+      tags:
+        - Alerts
+      x-pigtv-clients:
+        - apple-next
+      parameters:
+        - name: installId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                required:
+                  - success
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/alerts/devices/{installId}/test:
+    post:
+      operationId: postAlertsDeviceTest
+      summary: Send this app a test alert now (C-AD)
+      tags:
+        - Alerts
+      x-pigtv-clients:
+        - apple-next
+      parameters:
+        - name: installId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent:
+                    type: boolean
+                  reason:
+                    type: string
+                    enum:
+                      - unavailable
+                      - notReached
+                      - registerAgain
+                      - refused
+                required:
+                  - sent
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
   /api/auth/login:
     post:
       operationId: postAuthLogin
@@ -4574,6 +4765,64 @@ paths:
                 $ref: "#/components/schemas/Version"
 components:
   schemas:
+    AlertSettings:
+      type: object
+      properties:
+        available:
+          type: boolean
+        kinds:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              group:
+                type: string
+              "on":
+                type: boolean
+            required:
+              - id
+              - group
+              - "on"
+        quietHours:
+          type: object
+          properties:
+            "on":
+              type: boolean
+            from:
+              type: string
+            to:
+              type: string
+          required:
+            - "on"
+            - from
+            - to
+        devices:
+          type: array
+          items:
+            type: object
+            properties:
+              installId:
+                type: string
+              name:
+                type:
+                  - string
+                  - "null"
+              platform:
+                type: string
+              "on":
+                type: boolean
+            required:
+              - installId
+              - name
+              - platform
+              - "on"
+      required:
+        - available
+        - kinds
+        - quietHours
+        - devices
     ProviderRemovalItems:
       type: object
       required:

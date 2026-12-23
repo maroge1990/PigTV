@@ -145,7 +145,8 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
             // 1.18.0 (C-M): POST /api/recordings/scheduled/:id/choose/checked { beatenBy } (409 clashChanged, 410 gone).
             recordingChooseChecked: true,
             recordingThumbnails: true, // #378: GET /api/recordings/:id/thumbnails (sprite sheets for the scrubbing preview)
-            librarySearch: true // #57 (C-Y): GET /api/library/search
+            librarySearch: true, // #57 (C-Y): GET /api/library/search
+            alerts: true // C-AD: /api/alerts, the app's own alerts (its `available` says whether a push key is installed)
         },
 
         // R12: whether the admin has switched channel warming on (the warmNextChannel setting).
