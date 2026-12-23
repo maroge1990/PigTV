@@ -380,7 +380,7 @@ export function initSchema(): void {
             rank INTEGER NOT NULL,
             score INTEGER,
             updated_at INTEGER,
-            backup_identity TEXT, -- #567: what the backup's stream was called at the last relink with the channel listed
+            backup_identity TEXT, -- #567: what the backup's stream was when last matched, or chosen by a person
             UNIQUE (primary_source_id, primary_key, backup_source_id, rank)
         );
         CREATE INDEX IF NOT EXISTS idx_channel_links_backup ON channel_links(backup_source_id, status);

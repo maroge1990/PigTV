@@ -194,6 +194,34 @@ test('#567: a kept link is never used once the backup gives its stream number to
     } finally { rename('Fox Sports 505'); relist(); tvg.main.run(null); tvg.copy.run(null); await noBackup(); }
 });
 
+test('#567: nor is a link a person approved or made, however many syncs come between, until it is approved again', async () => {
+    const links = load('services/channelLinks.mts');
+    await linkedBackup();
+    const rename = (name) => d().prepare("UPDATE backup_channels SET name = ? WHERE stream_id = '5001'").run(name);
+    const link = () => d().prepare("SELECT * FROM channel_links WHERE primary_key = 's101' AND backup_stream_id = '5001'").get();
+    const ways = async (s) => { const relist = unlist(); try { return (await engine._routeFor(scheduled.getById(s.id))).candidates.length; } catch { return 0; } finally { relist(); } };
+    const s = due();
+    try {
+        for (const how of ['approved', 'manual', 'approved in bulk']) {
+            rename('Fox Sports 505');
+            if (how === 'manual') links.addManual({ primarySourceId: A.id, primaryKey: 's101', backupSourceId: B.id, streamId: '5001' });
+            else if (how === 'approved') links.setStatus(link().id, 'approved');
+            else {
+                d().prepare("UPDATE channel_links SET status = 'pending', method = 'name', backup_identity = NULL").run();
+                assert.equal(links.approvePending({ categoryId: 'Sport' }).approved, 1);
+            }
+            assert.equal(await ways(s), 1, how);
+            rename('Cartoon Network');
+            await links.relinkAll();
+            await links.relinkAll();
+            assert.equal(link().backup_identity, 'Fox Sports 505\n', how);
+            assert.equal(await ways(s), 0, `${how}: another channel now`);
+        }
+        links.setStatus(link().id, 'approved');
+        assert.equal(await ways(s), 1, 'approved as what it is now');
+    } finally { rename('Fox Sports 505'); scheduled.setStatus(s.id, 'cancelled'); await noBackup(); }
+});
+
 test('#567: a link rejected while the recording gets ready is not recorded from', async () => {
     await linkedBackup();
     const s = due();

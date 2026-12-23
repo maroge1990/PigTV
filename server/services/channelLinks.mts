@@ -31,11 +31,11 @@ export type LinkStatus = 'auto' | 'pending' | 'approved' | 'manual' | 'rejected'
 export interface LinkRow {
     id: number; primary_source_id: number; primary_key: string; backup_source_id: number; backup_stream_id: string;
     method: string; status: LinkStatus; rank: number; score: number | null; updated_at: number | null;
-    /** #567: what the backup's stream was (identityOf) at the last relink that saw the channel itself; null when not known. */
+    /** #567: what the backup's stream was (identityOf) when it was last matched to the channel, or a person chose it; null when not known. */
     backup_identity?: string | null;
 }
 /** A link a relink will write, its place in the list being its rank. */
-type PlannedLink = Pick<LinkRow, 'backup_stream_id' | 'method' | 'status' | 'score' | 'updated_at'> & { id: number | null };
+type PlannedLink = Pick<LinkRow, 'backup_stream_id' | 'method' | 'status' | 'score' | 'updated_at' | 'backup_identity'> & { id: number | null };
 
 /** A provider as the linker reads it (db.sources.listParsed). */
 interface Provider { id: number; name: string; type: string; role?: string; enabled?: boolean; priority?: number | null }
@@ -171,6 +171,10 @@ function bookedChannels(): Set<string> {
 /** #567: a backup's stream by its name and guide id: a provider can give a stream number to another channel. */
 const identityOf = (r: { name: string; tvg_id: string | null }): string => `${r.name}\n${r.tvg_id ?? ''}`;
 
+/** The same in SQL, for a link a person has just approved or made: the stream they chose is what it is now. */
+const CHOSEN_SQL = `backup_identity = (SELECT b.name || char(10) || COALESCE(b.tvg_id, '') FROM backup_channels b
+    WHERE b.source_id = channel_links.backup_source_id AND b.stream_id = channel_links.backup_stream_id)`;
+
 /** #567: the usable links of a channel its own provider doesn't list now: only to a stream that is still what it was when the channel was. */
 export function linksWhileMissing(primarySourceId: number | string, primaryKey: string): ReturnType<typeof usableLinks> {
     const now = getDb().prepare<[number, string, number, string], { backup_identity: string | null; name: string; tvg_id: string | null }>(`
@@ -198,17 +202,21 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, i
     }
     const out: NewLink[] = [];
     const counts: StatusCounts = { auto: 0, pending: 0, approved: 0, manual: 0, rejected: 0, broken: 0 };
-    const emit = (primarySourceId: number, primaryKey: string, planned: PlannedLink[], said: (streamId: string) => string | null): void => rankedOrder(planned).forEach(([r, rank]) => {
+    const emit = (primarySourceId: number, primaryKey: string, planned: PlannedLink[], said: (r: PlannedLink) => string | null): void => rankedOrder(planned).forEach(([r, rank]) => {
         counts[r.status] = (counts[r.status] || 0) + 1;
         out.push({
             id: r.id ?? null, primary_source_id: primarySourceId, primary_key: primaryKey, backup_source_id: backupSourceId,
             backup_stream_id: r.backup_stream_id, method: r.method, status: r.status, rank,
-            score: r.score ?? null, updated_at: r.updated_at ?? now, backup_identity: said(r.backup_stream_id)
+            score: r.score ?? null, updated_at: r.updated_at ?? now, backup_identity: said(r)
         });
     });
     for (const p of channels) {
         const k = `${p.sourceId}\u0000${p.key}`;
-        emit(p.sourceId, p.key, planLinks(byChannel.get(k) || [], candidates(p), exists, now), identity);
+        const fresh = candidates(p);
+        const matched = new Set(fresh.filter(c => c.status === 'auto').map(c => c.streamId));
+        // A person's link outlives a change of what its stream is: what it was when they chose it stays, unless it matches by itself.
+        emit(p.sourceId, p.key, planLinks(byChannel.get(k) || [], fresh, exists, now), r =>
+            (KEPT.has(r.status) && !matched.has(r.backup_stream_id) && r.backup_identity) || identity(r.backup_stream_id));
         byChannel.delete(k);
     }
     // Channels not visible now keep their decisions (a hidden category may come back). #567: one with a recording to come
@@ -219,7 +227,7 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, i
         const still = booked.has(k) ? rows.filter(r => r.status === 'auto' && r.primary_source_id !== r.backup_source_id && r.backup_identity && r.backup_identity === identity(r.backup_stream_id)) : [];
         const links = still.sort((a, b) => a.rank - b.rank).map(r => ({ streamId: r.backup_stream_id, method: r.method, status: r.status, score: r.score ?? 0 }));
         emit(rows[0]!.primary_source_id, rows[0]!.primary_key, planLinks(rows, links as Candidate[], exists, now),
-            id => rows.find(r => r.backup_stream_id === id)?.backup_identity ?? null);
+            p => rows.find(r => r.backup_stream_id === p.backup_stream_id)?.backup_identity ?? null);
     }
     writeRows(where, params, out);
     return counts;
@@ -454,7 +462,7 @@ function setStatusUnguarded(id: number | string, status: LinkStatus, now = Date.
     if (status === 'pending' && row.method === 'manual') {
         db.prepare('DELETE FROM channel_links WHERE id = ?').run(row.id);
     } else {
-        db.prepare('UPDATE channel_links SET status = ?, updated_at = ? WHERE id = ?').run(status, now, row.id);
+        db.prepare(`UPDATE channel_links SET status = ?, updated_at = ?${status === 'approved' ? `, ${CHOSEN_SQL}` : ''} WHERE id = ?`).run(status, now, row.id);
     }
     rerank(row.primary_source_id, row.primary_key, row.backup_source_id, now);
     return linkById(row.id) || { ...row, status: 'removed' };
@@ -500,6 +508,7 @@ function addManualUnguarded({ primarySourceId, primaryKey, backupSourceId, strea
         id = db.prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
             VALUES (?, ?, ?, ?, 'manual', 'manual', ?, NULL, ?)`).run(pid, String(primaryKey), bid, sid, max + 1, now).lastInsertRowid;
     }
+    db.prepare(`UPDATE channel_links SET ${CHOSEN_SQL} WHERE id = ?`).run(id);
     rerank(pid, String(primaryKey), bid, now);
     return { row: linkById(id) };
 }
@@ -515,7 +524,7 @@ function approvePendingUnguarded({ categoryId, backupSourceId = null }: { catego
     const db: Db = getDb();
     const pick = db.prepare<(string | number)[], { id: number }>(`SELECT id FROM channel_links WHERE primary_source_id = ? AND primary_key = ? AND rank = 1
         AND status = 'pending' AND backup_source_id != primary_source_id ${backupSourceId == null ? '' : 'AND backup_source_id = ?'}`);
-    const set = db.prepare("UPDATE channel_links SET status = 'approved', updated_at = ? WHERE id = ?");
+    const set = db.prepare(`UPDATE channel_links SET status = 'approved', updated_at = ?, ${CHOSEN_SQL} WHERE id = ?`);
     let approved = 0;
     db.transaction(() => {
         for (const c of channels) {
