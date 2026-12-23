@@ -184,11 +184,10 @@ test('B2: colours come from the roles: no hex outside the token blocks, no retir
     assert.match(read('index.html'), /<span class="settings-value" id="version-badge">/, 'B4: the build number is text, not a rose pill');
 });
 
-test('B8: no hand-made glass; a recording is the opaque Surface card', () => {
-    assert.deepEqual(ALL.filter((r) => /backdrop-filter/.test(r.body)).map((r) => r.sel), [], 'glass is only pig-glass.css\'s .pig-glass');
-    const card = ALL.find((r) => r.sel === '.rec-card');
-    assert.ok(card, 'one Surface card rule');
-    assert.deepEqual(decls(card.body, 'background'), ['var(--color-surface)']);
+test('B8: no hand-made glass; only the page behind a pop-up is blurred, by 6 px under a 15 % scrim (Mark, 14 Dec 2026)', () => {
+    const blurred = ALL.filter((r) => /backdrop-filter/.test(r.body));
+    assert.deepEqual(blurred.map((r) => r.sel), ['.popup::backdrop'], 'glass is only pig-glass.css\'s .pig-glass');
+    assert.match(blurred[0].body, /background:\s*rgba\(0, 0, 0, \.15\)[\s\S]*(?<!-)backdrop-filter:\s*blur\(6px\)/);
     const media = ALL.find((r) => r.sel === '.video-container' && /--color-text-primary:\s*var\(--media-text\)/.test(r.body));
     assert.ok(media, 'everything over the picture keeps the protected dark palette');
     assert.match(CSS, /--media-panel:\s*rgba\(30, 25, 37, 0\.(8[2-9]|9\d)\)/, 'player panels are at least 82 % opaque');

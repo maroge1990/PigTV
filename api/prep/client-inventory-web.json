@@ -21,7 +21,7 @@
         "literal"
       ],
       "sites": [
-        "public/login.html:296"
+        "public/login.html:297"
       ]
     },
     {
@@ -54,7 +54,7 @@
         "fetch"
       ],
       "sites": [
-        "public/login.html:263"
+        "public/login.html:264"
       ]
     },
     {
@@ -65,7 +65,7 @@
         "literal"
       ],
       "sites": [
-        "public/login.html:296"
+        "public/login.html:297"
       ]
     },
     {
@@ -1345,7 +1345,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:554"
+        "public/js/app.js:557"
       ]
     }
   ]

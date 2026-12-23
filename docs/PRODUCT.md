@@ -28,7 +28,7 @@ exists, not built).
 | Shared provider connection | One connection per stream, shared by viewers, recordings, the probe, relay legs and standbys | — | — | — | shipped (on by default) |
 | In-stream recovery and hot standby | A relay that splices a new leg or a ready standby into a play when the feed stops | — | ✓ | ✓ | gated (Settings → Playback) |
 | Relay timeline renewal | A fresh leg after a shared-connection reconnect | — | — | — | on by default since 0924 when in-stream recovery is on (D-81) |
-| Recordings | Scheduled from the guide, made on the server, ad-break detection (Comskip), playback with break skipping; on the web, picture cards with Coming up, rules and recent problems on one page, and delete or cancel with a 10-second Undo | ✓ | ✓ | ✓ | shipped |
+| Recordings | Scheduled from the guide, made on the server, ad-break detection (Comskip), playback with break skipping; on the web, Recorded (Continue watching, the Library with a filter), Scheduled and Recurring, watched marks, choosing several, and delete or cancel with a 10-second Undo | ✓ | ✓ | ✓ | shipped |
 | Segmented recordings | Watch a recording from the start while it records; survives restarts and failover | — | ✓ | ✓ | always on (D-48) |
 | Offline downloads | A finished recording downloaded to the iPad or iPhone over Wi-Fi, in the background (resumes after an interruption), to play with no connection, also from the Offline screen; Sign out deletes them (#374) | — | — | ✓ | implemented |
 | Recording rules | Sport follow and series rules, de-duplicated | ✓ | ✓ | ✓ | shipped |
