@@ -20,6 +20,7 @@ const accounts = load('services/providerAccounts.mts');
 const ingest = load('services/ingest.mts');
 const routing = load('services/providerRouting.mts');
 const route = load('services/recordingRoute.mts');
+const schedules = load('services/recordingSchedules.mts');
 const transcodeSession = load('services/transcodeSession.mts');
 const real = { liveFor: ingest.liveFor, openId: ingest.openId };
 const { scheduled } = load('db/recordingsDb.mts');
@@ -85,6 +86,7 @@ function book(channel, { startIn = HOUR, lasts = HOUR, status = null, on = null 
     if (on) { running.push({ ...s, providerId: on.id }); coordinator.setRecordingsSource(() => running); }
     return s;
 }
+const holds = async () => new Map(schedules.holds(scheduled.listUpcoming(), await db.settings.get()));
 const listed = async () => new Map(engine.listScheduled({ settings: await db.settings.get() }).map(r => [r.id, r]));
 
 test('the connections of the enabled providers added up, one kept for watching, never below one', async () => {
@@ -366,21 +368,42 @@ test('a booking that waits for the winner it already lost to costs nothing: nobo
     assert.equal(coordinator._prompts.size, 0);
 });
 
-// Both lost to a recording that has ended, so the first never records and the second is held back by the first. Counted as a
-// booking to leave the provider to, the second and the one due waited for each other, and nothing recorded on an idle provider.
+// #575: the first lost to a recording that has ended, so it never records. It held back the second all the same, and that
+// one was missed, or started once the first's time was over, on an idle provider.
 for (const [channel, watched] of [[1, false], [11, true]]) for (const lasts of [HOUR, 2 * HOUR]) {
-    test(`one held back by a booking that will not record costs nothing either (channel ${channel}, ${lasts / HOUR} h)`, async () => {
+    test(`#575: a booking that will not record holds nobody back: the next in line records (then channel ${channel}, ${lasts / HOUR} h)`, async () => {
         const winner = book(2, { startIn: -HOUR / 2, lasts: HOUR / 2 + 60000 });
         const first = book(1, { startIn: -3000, lasts }), second = book(13, { startIn: -2000, lasts });
         scheduled.setStatus(winner.id, 'completed');
         scheduled.setStatus(first.id, 'waiting', { clash_winner: winner.id });
-        scheduled.setStatus(second.id, 'waiting', { clash_winner: first.id });
+        scheduled.setStatus(second.id, 'waiting', { clash_winner: first.id }); // as noted before, by a server that held it
         if (watched) await viewer(B);
-        const c = await choose(book(channel, { startIn: -1000 }));
-        assert.deepEqual([c.on, c.verdict.allowed, c.beatenBy], [A.id, true, undefined], 'on the main provider, which nobody uses');
-        assert.equal(coordinator._prompts.size, 0, 'no viewer is asked');
+        const last = book(channel, { startIn: -1000 });
+        const held = await holds();
+        assert.deepEqual(held.get(first.id), [winner.id], 'still not the part after the winner');
+        assert.equal(held.has(second.id), false);
+        const list = await listed();
+        assert.equal(list.get(second.id).beatenBy, undefined, 'nor is it said to lose');
+        const c = await choose(last);
+        assert.equal(c.verdict.allowed, false, 'the second was booked before this one');
+        if (watched) assert.equal(c.on, B.id, 'so the viewer elsewhere is asked');
+        else assert.equal(c.beatenBy?.id, second.id);
+        const next = await choose(second);
+        assert.deepEqual([next.on, next.verdict.allowed, next.beatenBy], [A.id, true, undefined], 'on the main provider, which nobody uses');
     });
 }
+
+test('#575: nor does one that lost to a recording that failed, or that only comes to wait for it once another lets it go', async () => {
+    const winner = book(2, { startIn: -HOUR / 2, lasts: HOUR / 2 + 60000 });
+    const first = book(1, { startIn: -3000 }), second = book(1, { startIn: -2000 }), third = book(13, { startIn: -1000 });
+    scheduled.setStatus(first.id, 'waiting', { clash_winner: winner.id });
+    scheduled.setStatus(second.id, 'waiting', { clash_winner: winner.id });
+    scheduled.setStatus(winner.id, 'failed');
+    assert.deepEqual([...await holds()], [[first.id, [winner.id]], [second.id, [winner.id]]]);
+    engine.chooseScheduled(first.id); // chosen after all: it records, and holds the third again
+    assert.deepEqual((await holds()).get(third.id), [first.id]);
+    assert.equal((await holds()).has(first.id), false);
+});
 
 // Held back by a booking that will not record, but only until that one is missed: a recording that can go elsewhere leaves its provider to it.
 test('a booking held back for now keeps its only provider while another is free, and records there once it is let go', async () => {
