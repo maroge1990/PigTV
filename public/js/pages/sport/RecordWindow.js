@@ -128,7 +128,8 @@ Object.assign(SportsPage.prototype, {
         const rec = pick ? null : SportsPage.recordingOf(g);
         // Opus review of #327: the chosen channel is never switched silently: one whose airing has ended by now leaves
         // the choice to the person
-        const index = channel ? airings.findIndex(a => a.key === channel) : 0;
+        const other = pick && SportsPage.recordingOf(g) ? airings.findIndex(a => !SportView.sameDay(a.start, ev.start)) : 0; // Record another day: that day
+        const index = channel ? airings.findIndex(a => a.key === channel) : Math.max(0, other);
         const lost = index < 0 ? (g.channels || []).find(c => SportsPage.channelKey(c) === channel) : null;
         // #358: `screen` the window's page: main (the two rows), channel or extra (Extra time)
         const st = { g, airings, index, what: 0, whats: rec ? [] : this.recordWhats(g), screen: 'main',
@@ -457,6 +458,7 @@ Object.assign(SportsPage.prototype, {
             const fresh = this.front && SportView.game(this.front, g.id);
             if (fresh && !fresh.recording) fresh.recording = recording;
             this.render();
+            this.sessions?.draw();
         };
         const entry = { id, gameId: g.id, notice: null, sending: null };
         entry.send = (ctl = {}) => {
@@ -483,6 +485,7 @@ Object.assign(SportsPage.prototype, {
         this.cancels.set(id, entry);
         this.hideCancelled();
         this.render();
+        this.sessions?.draw();
         entry.notice = UI.undoable(`Recording of ${g.title} cancelled.`, {
             undo: () => { if (!entry.sending) restore(); },
             failText: 'The recording could not be cancelled.',

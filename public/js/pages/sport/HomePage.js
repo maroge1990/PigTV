@@ -118,7 +118,7 @@ Object.assign(SportsPage.prototype, {
     openUnlisted(g) {
         const V = SportView, waits = this.listedItem(g);
         const when = V.isNextRound(g) || g.timeValid === false || g.source === 'calendar' ? UI.date(g.start) : UI.dateTime(g.start);
-        this.popUp = PopUp.open({ ...this.popUpHead(g, [`${SportView.label(g.league, this.labels)} · ${when}`, 'Not on your channels yet']), rows: [waits] });
+        this.popUp = PopUp.open({ careful: true, ...this.popUpHead(g, [`${SportView.label(g.league, this.labels)} · ${when}`, 'Not on your channels yet']), rows: [waits] });
         return this.popUp;
     },
     /** Record when it's listed, or stop waiting for it; null for what can't wait (a race, a game under way). */
@@ -148,7 +148,7 @@ Object.assign(SportsPage.prototype, {
             const st = { g, rec, schedule: null, gone: false };
             rows.push({ label: 'Change recording', run: () => this.openRecord(id) });
             // a Test on for days: the recording is of one of them
-            if (ev && (g.channels || []).some(c => { const a = this.airing(g, c); return a.end > now && !V.sameDay(a.start, ev.start); })) rows.push({ label: 'Record another day', run: () => this.openRecord(id, { pick: true }) });
+            if (ev && P.slotsOf(g).some(c => { const a = this.airing(g, c); return a.end > now && !V.sameDay(a.start, ev.start); })) rows.push({ label: 'Record another day', run: () => this.openRecord(id, { pick: true }) });
             rows.push({ label: rec.status === 'recording' ? 'Stop recording' : 'Cancel recording', danger: true, run: () => this.cancelRecording(st) });
         } else if (ev && !V.terminal(g) && ev.end > now) {
             rows.push(P.cancellingFor(g, ev) ? { label: 'Cancelling…', run: () => UI.toast(P.CANCELLING) } : { label: 'Record', run: () => this.openRecord(id) });
@@ -169,17 +169,23 @@ Object.assign(SportsPage.prototype, {
 
     /** A race weekend, or another event of several sessions: a press records a session, or takes it off again. */
     openSessions(id) {
-        const V = SportView, P = SportsPage;
+        const V = SportView, P = SportsPage, sending = new Set();
+        // one at a time for a session: until its answer is in, the row still says what it was
+        const once = (sid, run) => async () => {
+            if (sending.has(sid)) return;
+            sending.add(sid);
+            try { await run(); } finally { sending.delete(sid); }
+        };
         const spec = () => {
             const g = this.game(id);
             if (!g) return null;
             const sessions = this.sessionsFor(g).map(s => this.game(s.id) || s), now = this.now();
             const first = V.dayWords(sessions[0].start), last = V.dayWords(sessions[sessions.length - 1].start);
-            return { side: true, ...this.popUpHead(g, [`${V.label(g.league, this.labels)} · ${first === last ? first : `${first} – ${last}`}`, typeof g.venue === 'string' ? g.venue : g.venue && g.venue.name]),
+            return { side: true, single: true, ...this.popUpHead(g, [`${V.label(g.league, this.labels)} · ${first === last ? first : `${first} – ${last}`}`, typeof g.venue === 'string' ? g.venue : g.venue && g.venue.name]),
                 rows: sessions.map((s) => {
                     const ev = V.event(s), over = V.terminal(s) || (ev && ev.end <= now), rec = P.recordingOf(s), mark = V.markOf([s]);
                     const run = over ? undefined : V.action(s, now) === 'watch' ? () => this.press(s.id)
-                        : rec ? () => this.cancelRecording({ g: s, rec, schedule: null, gone: false }) : ev ? () => this.record(s.id) : undefined;
+                        : rec ? once(s.id, () => this.cancelRecording({ g: s, rec, schedule: null, gone: false })) : ev ? once(s.id, () => this.record(s.id)) : undefined;
                     return { label: s.session, sub: ev ? [VideoPlayer.qualityWords(V.qualityOf(ev.channel)), ev.channel.name].join(' · ') : over ? '' : 'Not on your channels yet',
                         value: `${V.weekday(s.start)} ${V.lowClock(s.start)}`, mark, dim: !!over, stay: true, run };
                 }) };
