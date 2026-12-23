@@ -278,6 +278,9 @@ are in their own rows).
 Step 1 of ROADMAP › Parity for the iPad, first half: read from the code. The second half (simulator screenshots of
 every screen, portrait and landscape, against the fake provider) settles the "check on screen" cells.
 
+**Retired in app 1.26.0:** the pages per sport and league on the Apple TV and iPad (Mark, 21 Dec); rows about them, such as
+section K's C1-C8, F6 and the back-port table's T1, T8 and T9, are history there. The iPhone's go with its new Sport home.
+
 **What the iPad draws today.** Sport home in landscape is the Apple TV page (`SportFrontTVPage`) at iOS sizes, under
 the iOS header row; in portrait it is the iPhone page widened (`SportFrontPhonePage`). Sport pages are shared with the
 TV. The Guide, Recordings, players, Settings and Search are the iOS (1.0-era) screens: every 1.2.0, 1.3.0 and 1.5.0
