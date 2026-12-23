@@ -1,4 +1,4 @@
-From dbe341c049c736b68134a2e562e0837687c8fc8f Mon Sep 17 00:00:00 2001
+From ef34718a97ba02e1586c1a358504d8f04b24612a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:19:56 +0000
 Subject: [PATCH 2/7] test: the Sport tests wait for the first change, not for

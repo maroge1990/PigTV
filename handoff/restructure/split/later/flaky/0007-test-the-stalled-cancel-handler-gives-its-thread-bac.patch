@@ -1,4 +1,4 @@
-From b2c651ca4e3633a4ed7b4494287f30686e1df72e Mon Sep 17 00:00:00 2001
+From 5a09b73a9d76d6719b6bb875516422e85bf43fb7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 00:45:42 +0000
 Subject: [PATCH 7/7] test: the stalled cancel handler gives its thread back

@@ -1,4 +1,4 @@
-From df0e4f9acb24d633bcdbb616d648ffbae8cc49ad Mon Sep 17 00:00:00 2001
+From bb662be331a741e4a284972f673a7fed92160816 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:19:56 +0000
 Subject: [PATCH 3/7] test: the Record tests hold an answer until the test
@@ -12,18 +12,33 @@ Refs maroge1990/PigTV#444
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
 ---
- PigTVTests/QuickRecordPressReadTests.swift    | 12 ++++++----
- PigTVTests/RecordAfterHeldCancelTests.swift   |  6 ++---
- .../RecordPressSupersededReadTests.swift      | 24 ++++++++++++-------
- PigTVTests/RecordingDownloadsTests.swift      | 10 ++++----
+ PigTVTests/QuickRecordPressReadTests.swift    | 19 +++++++----
+ PigTVTests/RecordAfterHeldCancelTests.swift   |  6 ++--
+ .../RecordPressSupersededReadTests.swift      | 34 ++++++++++++-------
+ PigTVTests/RecordingDownloadsTests.swift      | 10 +++---
  PigTVTests/ScheduleReadAfterWriteTests.swift  |  2 +-
- 5 files changed, 31 insertions(+), 23 deletions(-)
+ 5 files changed, 43 insertions(+), 28 deletions(-)
 
 diff --git a/PigTVTests/QuickRecordPressReadTests.swift b/PigTVTests/QuickRecordPressReadTests.swift
-index d920943c..8b7b7af9 100644
+index d920943c..e15a5cd8 100644
 --- a/PigTVTests/QuickRecordPressReadTests.swift
 +++ b/PigTVTests/QuickRecordPressReadTests.swift
-@@ -54,29 +54,31 @@ final class QuickRecordPressReadTests: XCTestCase {
+@@ -32,9 +32,12 @@ final class QuickRecordPressReadTests: XCTestCase {
+         return (flow, browse, event, http)
+     }
+ 
+-    /// Until `done` or 5 s (CI's 2 vCPUs need room).
++    private struct NotReached: Error {}
++
++    /// Until `done` (CI's 2 vCPUs need room). Throws after 10 s, so that the test ends and lets go of the answer it holds.
+     private func waitUntil(_ done: () -> Bool) async throws {
+-        for _ in 0..<500 where !done() { try await Task.sleep(for: .milliseconds(10)) }
++        for _ in 0..<1000 where !done() { try await Task.sleep(for: .milliseconds(10)) }
++        guard done() else { throw NotReached() }
+     }
+ 
+     func testQuickRecordDuringAScheduledListOutageSendsNothing() async throws {
+@@ -54,29 +57,31 @@ final class QuickRecordPressReadTests: XCTestCase {
      }
  
      func testQuickRecordReadsAgainWhenItsPressReadIsSuperseded() async throws {
@@ -92,11 +107,26 @@ index e6774150..3d98e20d 100644
          let fox = try rig.airing(request, "fox")
          XCTAssertTrue(rig.browse.cancellingEarlier(request, airing: fox, exceptHeld: true), "Cancelling… on the pop-up")
 diff --git a/PigTVTests/RecordPressSupersededReadTests.swift b/PigTVTests/RecordPressSupersededReadTests.swift
-index 91000ebc..df4b1888 100644
+index 91000ebc..24fc799d 100644
 --- a/PigTVTests/RecordPressSupersededReadTests.swift
 +++ b/PigTVTests/RecordPressSupersededReadTests.swift
-@@ -32,17 +32,18 @@ final class RecordPressSupersededReadTests: XCTestCase {
-         XCTAssertGreaterThanOrEqual(http.requests(path: "/api/recordings/scheduled").count, count)
+@@ -24,25 +24,30 @@ final class RecordPressSupersededReadTests: XCTestCase {
+         return (browse, try XCTUnwrap(browse.recordRequest(event: event, card: "espn:afl:B")), http)
+     }
+ 
+-    /// Until the server has had `count` scheduled-list reads (polled; CI's 2 vCPUs need room).
++    private struct NotReached: Error { let what: String }
++
++    /// Until the server has had `count` scheduled-list reads (polled; CI's 2 vCPUs need room). Throws when they
++    /// do not come, so that the test ends and lets go of the answers it holds.
+     private func waitForReads(_ http: LocalHTTPServer, _ count: Int) async throws {
+-        for _ in 0..<500 where http.requests(path: "/api/recordings/scheduled").count < count {
++        for _ in 0..<1000 where http.requests(path: "/api/recordings/scheduled").count < count {
+             try await Task.sleep(for: .milliseconds(10))
+         }
+-        XCTAssertGreaterThanOrEqual(http.requests(path: "/api/recordings/scheduled").count, count)
++        let had = http.requests(path: "/api/recordings/scheduled").count
++        guard had >= count else { throw NotReached(what: "\(count) reads: only \(had) came") }
      }
  
 -    /// `slow`: the reads (1-based) answered late, with the row being cancelled; every other read answers at once with the
@@ -119,7 +149,7 @@ index 91000ebc..df4b1888 100644
                  return late
              case ("POST", "/api/recordings/schedule"): posted.value = true; return .json(row, status: 201)
              case ("GET", "/api/recordings"): return .json("[]")
-@@ -55,11 +56,13 @@ final class RecordPressSupersededReadTests: XCTestCase {
+@@ -55,11 +60,13 @@ final class RecordPressSupersededReadTests: XCTestCase {
          let posted = Locked(false)
          // Read 1 (the press) shows the cancel but answers late; read 2 (a poll) answers first with the older empty list;
          // read 3 (the press's second read) is the server's state now.
@@ -135,7 +165,7 @@ index 91000ebc..df4b1888 100644
          XCTAssertTrue(polled, "the poll answers first and is published")
          let made = await press.value
          XCTAssertFalse(made)
-@@ -71,13 +74,16 @@ final class RecordPressSupersededReadTests: XCTestCase {
+@@ -71,13 +78,16 @@ final class RecordPressSupersededReadTests: XCTestCase {
      func testTwoSupersededPressReadsFailClosed() async throws {
          let posted = Locked(false)
          // Both press reads (1 and 3) are overtaken by polls (2 and 4).

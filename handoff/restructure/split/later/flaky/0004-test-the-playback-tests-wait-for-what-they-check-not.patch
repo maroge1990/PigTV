@@ -1,4 +1,4 @@
-From c785d9a985eb11278df331bc294b8fdb62d0647a Mon Sep 17 00:00:00 2001
+From 06289f3369a137729ee9061ecc23c55d3818f517 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:19:56 +0000
 Subject: [PATCH 4/7] test: the playback tests wait for what they check, not

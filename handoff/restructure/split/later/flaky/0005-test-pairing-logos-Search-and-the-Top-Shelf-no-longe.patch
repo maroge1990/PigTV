@@ -1,4 +1,4 @@
-From 6bd2cf7762c6121926f0cdfa19203a51cb568d6b Mon Sep 17 00:00:00 2001
+From 8293691c718d8352c0962469d19bd7c8f34545f6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:19:56 +0000
 Subject: [PATCH 5/7] test: pairing, logos, Search and the Top Shelf no longer
@@ -15,19 +15,19 @@ Refs maroge1990/PigTV#444
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
 ---
- PigTVTests/CacheTests.swift          | 53 +++++++++++++++-------------
- PigTVTests/ChannelArtworkTests.swift |  9 ++---
+ PigTVTests/CacheTests.swift          | 64 ++++++++++++++++------------
+ PigTVTests/ChannelArtworkTests.swift |  9 ++--
  PigTVTests/LibrarySearchTests.swift  |  2 +-
- PigTVTests/SignInFlowTests.swift     | 26 ++++++++++----
- PigTVTests/TopShelfCardTests.swift   | 10 +++---
+ PigTVTests/SignInFlowTests.swift     | 26 ++++++++---
+ PigTVTests/TopShelfCardTests.swift   | 10 ++---
  PigTVTests/TopShelfGamesTests.swift  |  2 +-
- 6 files changed, 60 insertions(+), 42 deletions(-)
+ 6 files changed, 67 insertions(+), 46 deletions(-)
 
 diff --git a/PigTVTests/CacheTests.swift b/PigTVTests/CacheTests.swift
-index 5d1d09bf..d006f37e 100644
+index 5d1d09bf..2f4ba8c7 100644
 --- a/PigTVTests/CacheTests.swift
 +++ b/PigTVTests/CacheTests.swift
-@@ -222,13 +222,15 @@ final class CacheTests: XCTestCase {
+@@ -222,30 +222,25 @@ final class CacheTests: XCTestCase {
      func testWritesPastTheCapArePrunedWithoutANewStoreAndPrunesAreCoalesced() async throws {
          let store = ArtworkDiskStore(directory: temp.appendingPathComponent("budget"), limit: 10_000)
          let release = DispatchSemaphore(value: 0)
@@ -40,17 +40,20 @@ index 5d1d09bf..d006f37e 100644
 -        defer { ArtworkBudget.afterPass = nil }
 +        // Held at the first file it removes. The hook is global, and the app's own store prunes in the background whenever the
 +        // system gets to it: only a removal in this test's folder is held (#444).
-+        let mine = temp.lastPathComponent
++        let mine = temp.lastPathComponent, gaveUp = Locked(false)
 +        ArtworkDiskStore.beforeRemoving = { url in
 +            guard url.pathComponents.contains(mine) else { return }
-+            _ = release.wait(timeout: .now() + 60)
++            if release.wait(timeout: .now() + 60) == .timedOut { gaveUp.value = true }
 +            release.signal()
 +        }
 +        defer { ArtworkDiskStore.beforeRemoving = nil; release.signal() }
          for i in 0..<40 { store.write(Data(repeating: UInt8(i), count: 1_000), key: "logo\(i)") }
          release.signal()
          await store.budget.idle()
-@@ -238,14 +240,6 @@ final class CacheTests: XCTestCase {
++        XCTAssertFalse(gaveUp.value, "the first pass was held until every write was in")
+         XCTAssertLessThanOrEqual(folderBytes(store), 10_000, "the cap holds while the app runs")
+         XCTAssertNotNil(store.read(key: "logo39"), "the newest is kept")
+         XCTAssertLessThanOrEqual(store.budget.prunes, 3, "the folder is listed per prune, not per image (\(store.budget.prunes))")
          XCTAssertEqual(store.budget.counted, folderBytes(store), "the running count matches the disk")
      }
  
@@ -65,7 +68,22 @@ index 5d1d09bf..d006f37e 100644
      func testConcurrentWritesStayBoundedAndARecentlyReadLogoSurvives() async throws {
          let store = ArtworkDiskStore(directory: temp.appendingPathComponent("budget-concurrent"), limit: 20_000)
          store.write(Data(repeating: 7, count: 1_000), key: "favourite")
-@@ -289,6 +283,9 @@ final class CacheTests: XCTestCase {
+@@ -274,12 +269,12 @@ final class CacheTests: XCTestCase {
+         private var armed = true
+ 
+         init(key: String) {
+-            ArtworkDiskStore.beforeReplacing = { [unowned self] written in
++            ArtworkDiskStore.beforeReplacing = { [self] written in
+                 guard written == key, self.lock.withLock({ () -> Bool in defer { self.armed = false }; return self.armed }) else { return }
+                 self.arrived.signal()
+                 self.resume.wait()
+             }
+-            ArtworkBudget.waitingForFiles = { [unowned self] in self.progress.signal() }
++            ArtworkBudget.waitingForFiles = { [self] in self.progress.signal() }
+         }
+ 
+         func remove() {
+@@ -289,6 +284,9 @@ final class CacheTests: XCTestCase {
      }
  
      private nonisolated static func block(_ semaphore: DispatchSemaphore) { semaphore.wait() }
@@ -75,10 +93,11 @@ index 5d1d09bf..d006f37e 100644
  
      private func wait(_ semaphore: DispatchSemaphore) async {
          await Task.detached { Self.block(semaphore) }.value
-@@ -364,17 +361,20 @@ final class CacheTests: XCTestCase {
+@@ -363,22 +361,26 @@ final class CacheTests: XCTestCase {
+         let store = ArtworkDiskStore(directory: directory, limit: 1_500)
          try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
          try Data(repeating: 1, count: 1_000).write(to: store.fileURL(forKey: "first")) // left by the previous launch
-         let arrived = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
+-        let arrived = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
 -        // The hook is global: the app's own store prunes in the background once it is first used (any client made
 -        // without a store, as in an earlier test), and a pass of it arriving here would take the hook's one hold. That
 -        // prune finishes first (on a loaded simulator it ran late: this test failed on the iPad).
@@ -86,12 +105,13 @@ index 5d1d09bf..d006f37e 100644
 -        let once = OnceFlag()
 -        ArtworkBudget.afterPass = { if once.take() { arrived.signal(); resume.wait() } }
 -        defer { ArtworkBudget.afterPass = nil }
++        let arrived = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0), gaveUp = Locked(false)
 +        // The hook is global, and the app's own store prunes in the background whenever the system gets to it: only the
 +        // prune this test starts is held (#444).
 +        ArtworkBudget.afterPass = {
 +            guard PruneUnderTest.running else { return }
 +            arrived.signal()
-+            _ = resume.wait(timeout: .now() + 60)
++            if resume.wait(timeout: .now() + 60) == .timedOut { gaveUp.value = true }
 +            resume.signal()
 +        }
 +        defer { ArtworkBudget.afterPass = nil; resume.signal() }
@@ -105,7 +125,22 @@ index 5d1d09bf..d006f37e 100644
          store.write(Data(repeating: 2, count: 1_000), key: "second") // crosses the cap; its own claim is refused
          XCTAssertEqual(store.budget.counted, 2_000)
          resume.signal()
-@@ -462,6 +462,11 @@ final class CacheTests: XCTestCase {
+         await pruning.value
++        XCTAssertFalse(gaveUp.value, "the pass was held until the write was in")
+         await store.budget.idle()
+ 
+         XCTAssertLessThanOrEqual(folderBytes(store), store.limit, "the cap holds on disk")
+@@ -396,7 +398,8 @@ final class CacheTests: XCTestCase {
+         try Data(repeating: 1, count: listed).write(to: store.fileURL(forKey: "a"), options: .atomic) // left by the previous launch
+         let arrived = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
+         let once = OnceFlag()
+-        ArtworkDiskStore.beforeRemoving = { _ in if once.take() { arrived.signal(); resume.wait() } }
++        let mine = temp.lastPathComponent // not a removal by the app's own store (#444)
++        ArtworkDiskStore.beforeRemoving = { url in if url.pathComponents.contains(mine), once.take() { arrived.signal(); resume.wait() } }
+         defer { ArtworkDiskStore.beforeRemoving = nil }
+ 
+         XCTAssertTrue(store.budget.begin()) // the launch prune: counts the folder, lists "a", decides to remove it
+@@ -462,6 +465,11 @@ final class CacheTests: XCTestCase {
      }
  }
  
