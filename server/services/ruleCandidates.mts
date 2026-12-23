@@ -36,7 +36,8 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
     // by the listing alone: as far as pairEvents looks. #207 (as gameAirings): the best channel whose own airing is still
     // to start, on that airing's times
     const byListing = (ev: SportEvent, game: officialGames.OfficialGame | null = null): void => {
-        const pick = (ev.channels || []).map(ch => airingOf(ev, ch)).find(a => a.start > now && a.end > a.start && !(game && notOf(game, a.start, a.end)));
+        const airings = (ev.channels || []).map(ch => airingOf(ev, ch)).filter(a => a.end > a.start && !(game && notOf(game, a.start, a.end)));
+        const pick = airings.find(a => a.start > now) ?? airings.find(a => game && onAir(game, a, now) && !hadOne(game.id, a));
         if (!pick || pick.start > now + SPORT_HOURS * 3600 * 1000) return;
         const { ch } = pick;
         out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
@@ -116,6 +117,25 @@ const airingOf = (e: SportEvent, ch: EventChannel): { e: SportEvent; ch: EventCh
     start: Number.isFinite(ch.start) ? ch.start! : e.start, end: Number.isFinite(ch.end) ? ch.end! : e.end });
 
 /**
+ * Mark, 24 Dec 2026: a broadcast already on air is recorded from now, before its game begins and until it ends (part of a game is
+ * better than none). Found that late by a rule just made, a listing just in, or a server that was off. Never one
+ * whose time is not settled: nobody knows whether it is on; nor a programme over within NEAR_MS of the start (it only leads up to the game).
+ */
+const onAir = (g: officialGames.OfficialGame, a: { start: number; end: number }, now: number): boolean =>
+    a.start <= now && a.end > now && a.end > g.start + NEAR_MS && g.startKnown && g.state !== 'finished' && !officialGames.isOff(g.state);
+/** The booking `s` was over this time: for more than half of the shorter, by the end it was made with (the guide may have moved it into the next session). */
+const SAME_TIME = 'MIN(COALESCE(s.program_end_original, s.program_end), @end) - MAX(s.program_start, @start) > MIN(COALESCE(s.program_end_original, s.program_end) - s.program_start, @end - @start) / 2';
+/** Whether a day or session of this game (a Test, a race) had a booking over this time, one a viewer cancelled too: such a game has no booking of its own to go by (noteFixture), and its listing changes in the guide while it is on. */
+const hadOne = (gameId: string, a: { start: number; end: number }): boolean => Boolean(db().prepare(`SELECT 1 FROM scheduled_recordings s WHERE ${SAME_TIME}
+    AND (s.status <> 'cancelled' OR s.rule_id IS NOT NULL) AND (s.sport_game_id = @gameId OR EXISTS (SELECT 1 FROM schedule_fixture f WHERE f.schedule_id = s.id AND f.game_id = @gameId)) LIMIT 1`).get({ gameId, start: a.start, end: a.end }));
+/** A viewer cancelled this game's booking over this time, or stopped it: another rule does not start it again. One before it is on is a rule's to book, as ever. */
+const saidNo = (gameId: string, a: { start: number; end: number }): boolean => Boolean(db().prepare(`SELECT 1 FROM scheduled_recordings s WHERE ${SAME_TIME}
+    AND s.sport_game_id = @gameId AND ((s.status = 'cancelled' AND s.rule_id IS NOT NULL) OR s.status = 'completed') LIMIT 1`).get({ gameId, start: a.start, end: a.end }));
+/** Does the showing on air have about as much of the game as the one to come (from the start of play, or its own), without a gap between them? */
+const worth = (g: officialGames.OfficialGame, on: { start: number; end: number }, next: { start: number; end: number }): boolean =>
+    on.end >= next.start && on.end - Math.max(on.start, g.start) >= (next.end - Math.max(next.start, g.start)) * 0.75;
+
+/**
  * #198 Team: the team's games in the fixture, each on the channel the guide airs it on. Leagues: those of the rule's
  * sport its maker follows, else all of the sport's. A game without a matched airing yet is left for a later evaluation.
  */
@@ -147,7 +167,7 @@ export async function gameCandidates(rule: Rule, now: number, { games = null, ev
     const read = async (): Promise<Joined> => joinOf(own, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events);
     const kept = pass.games ??= new Map();
     if (!kept.has(game.league)) kept.set(game.league, read());
-    return gameAirings([game], await kept.get(game.league)!, now);
+    return gameAirings([game], await kept.get(game.league)!, now, false);
 }
 
 /**
@@ -206,9 +226,9 @@ export async function teamCandidates(rule: Rule, now: number, { games = null, ev
 /**
  * Each of `games` still to air, on one of its own listings (`joined`: teamCandidates, gameCandidates, sportCandidates). A
  * team's or one game's rule never takes a `loose` listing: several games fit it, so it may be another team's, or a
- * round-up of them all.
+ * round-up of them all. `anyRule`: false for a rule that asks for this one game.
  */
-function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Joined, now: number): AiringCandidate[] {
+function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Joined, now: number, anyRule = true): AiringCandidate[] {
     const out: AiringCandidate[] = [];
     for (const g of games) {
         // 1.6.1 (A6, Codex fix check on 1045): a game the collector says is cancelled or postponed is never scheduled
@@ -217,8 +237,12 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         if (calledOff(g.id)) continue;
         // 0417 (0416 Codex round 2, high): each channel by its own airing (C-I merges overlapping broadcasts into one
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
-        const pick = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => a.start > now && !notOf(g, a.start, a.end))
-            .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start))[0];
+        const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end))
+            .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
+        // one still to start; else one on air. Before play, one on air also goes before one that starts well into the game
+        const next = airings.find(a => a.start > now), playing = now >= g.start;
+        const pick = next && (playing || next.start <= g.start + NEAR_MS) ? next
+            : airings.find(a => onAir(g, a, now) && !(next && !worth(g, a, next)) && !(anyRule && saidNo(g.id, a))) ?? next;
         if (!pick) continue;
         const { e, ch } = pick;
         out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: e.title, titles: [e.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
