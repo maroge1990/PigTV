@@ -318,8 +318,8 @@ function captureEndWhy(entry: CaptureEntry, exitCode: number | null | undefined)
     return parts.join('; ');
 }
 
-/** #558: did a capture end for want of room here? Never its provider's doing. Other write errors are not taken for it: bad input causes them too. */
-const localFault = (entry: CaptureEntry): boolean => (entry.stderrTail || []).some(l => /No space left on device|Disk quota exceeded|Read-only file system/i.test(l));
+/** #558, #586: did a capture end for want of room here, or because it was too slow for its feed? Never its provider's doing. Other write errors are not taken for it: bad input causes them too. */
+const localFault = (entry: CaptureEntry): boolean => entry.feedLost?.reason === 'slow-consumer' || (entry.stderrTail || []).some(l => /No space left on device|Disk quota exceeded|Read-only file system/i.test(l));
 
 /**
  * What a capture that ended early is held against (#304, #288, #324): 'channel' (quarantined on its provider only),

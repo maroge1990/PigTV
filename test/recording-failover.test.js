@@ -1228,6 +1228,11 @@ test('#558: only a full or read-only disk is no provider\'s fault; another write
     }
     for (const line of ['av_interleaved_write_frame(): No space left on device', 'Disk quota exceeded', 'Read-only file system']) assert.equal(held(entry(line, 'Connection reset by peer')), null, line);
     assert.equal(held({ ...entry('Connection reset by peer'), moveTo: {} }), null, 'nor is a move');
+    for (const stalled of [false, true]) {
+        const slow = { ...entry('Error writing trailer: Input/output error'), stalled, feedLost: { reason: 'slow-consumer', providerReason: false } };
+        assert.equal(localFault(slow), true, '#586: nor a capture too slow for its feed');
+        assert.equal(held(slow), null);
+    }
 });
 
 test('#558: a viewer who wants the copy\'s connection gets it during the trial, and the copy is tried again after them; a stop or delete ends the trial', async () => {
