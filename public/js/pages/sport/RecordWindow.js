@@ -144,8 +144,10 @@ Object.assign(SportsPage.prototype, {
         if (this.window !== w || st.busy) return;
         if (st.index === was && !st.chosen && Array.isArray(rows)) {
             const free = (a) => !this.scheduleForAiring(st.g, a, rows);
-            const next = free(st.airings[was]) ? -1 : st.airings.findIndex(free);
-            if (next >= 0) st.index = next;
+            if (!free(st.airings[was])) {
+                st.index = st.airings.findIndex(free);
+                if (st.index < 0) st.error = 'Every day shown is already set to record.';
+            }
         } else if (!st.chosen && !Array.isArray(rows)) {
             // not known which day is set already: nothing is saved until one is chosen
             st.index = -1;
