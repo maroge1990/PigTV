@@ -550,3 +550,31 @@ test('while something is sent nothing else is, and Extra time stays as it was se
     await sent;
     assert.equal(dialogEl(document), undefined);
 });
+
+// #582: the Undo of a rule's booking ran out, its cancel was still checking (or ran out while the rule was being asked
+// for): the cancel went out during the request, a no to that episode which the new rule then counted as booked.
+test('#582 a rule\'s cancel cannot go out while a new series rule is being added; without a rule it still does', async () => {
+    for (const fails of [false, true]) {
+        const { document, guide, calls, context } = browser();
+        context.API.recordings.nothingToCancel = () => false;
+        const p = programme({ ...SOON, stableId: 's1' });
+        const row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', title: p.title, program_start: Date.parse(p.start), rule_id: 3 };
+        guide.schedules = [row];
+        context.API.recordings.getScheduledWithRecent = async () => [row];
+        let held;
+        context.API.recordings.addRule = async () => {
+            calls.push(['addRule']);
+            held.onEnd('timeout'); // the Undo runs out while the rule is being asked for
+            await new Promise((r) => setTimeout(r, 5));
+            if (fails) throw new Error('No.');
+            return { scheduled: 1 };
+        };
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-cancel-recording').onclick({});
+        held = context.toasts.at(-1)[1];
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-record-series-new').onclick({});
+        await new Promise((r) => setTimeout(r, 10));
+        assert.deepEqual(calls.map(c => c[0]), fails ? ['addRule', 'cancel'] : ['addRule'], fails ? 'no rule: cancelled after all' : 'no cancel');
+    }
+});

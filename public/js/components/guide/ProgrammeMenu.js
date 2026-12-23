@@ -164,16 +164,25 @@ Object.assign(EpgGuide.prototype, {
             // R5: every airing of this title on this channel; #62: `newOnly` is always sent, as the Apple app sends it.
             const addSeries = (newOnly) => alone(async () => {
                 // Its cancel still waiting for the Undo goes first, so the new rule books this one or leaves it out by itself.
-                // Booked by a rule, its cancel would be a no to that episode for good: it is put back once the rule is there.
+                // Booked by a rule, its cancel would be a no to that episode for good, and it may be about to go out: it is
+                // taken back BEFORE the rule is asked for (#582), and sent after all when no rule could be added.
                 const byRule = !!UI.waitingCancel(this.airingOf(data))?.rule_id;
-                if (!byRule) await UI.settleBooking(this.airingOf(data));
+                let kept = null;
+                if (byRule) kept = await this.keepBooking(data);
+                else await UI.settleBooking(this.airingOf(data));
                 try {
                     const rule = await API.recordings.addRule({ kind: 'series', match: data.title, sourceId: parseInt(data.sourceId, 10),
                         channelId: data.channelId, ...(data.stableId ? { stableId: data.stableId } : {}), channelName: data.channelName, ...changed(), newOnly });
                     UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''} (${rule.scheduled || 0} scheduled)`);
-                    if (byRule) await this.changeKept(await this.keepBooking(data), changed());
+                    if (kept) await this.changeKept(kept, changed());
                 } catch (err) {
                     UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
+                    if (kept) {
+                        try { await API.recordings.cancelScheduled(kept.id, { booking: kept }); }
+                        catch (e) {
+                            if (!API.recordings.nothingToCancel(e)) UI.toast(API.recordings.notCancelled(e, data.title) || UI.errorText(e, 'Could not cancel the recording.'), { kind: 'error' });
+                        }
+                    }
                 }
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();
