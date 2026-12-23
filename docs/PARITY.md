@@ -49,7 +49,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 |---|---|---|---|---|---|---|
 | F1 | Header: pig 66 + Sport-style header on tab roots. **Superseded in 1.1.0 by D2/D3: no header row, pig in the corner.** | superseded | unchanged | unchanged | unchanged | tv-pages-review/round53/ |
 | F2 | Guide: display-only details panel above the grid (x 1270–1840) | 1.2.0 restyles (C8/C10) | N/A (not mocked) | not started (details panel is tvOS only) | not mocked | round53/R53F2* |
-| F3 | Guide time: day strip chips (Now, Tonight, Tomorrow…), rec dots (REMOVED 1.4.2: labels only) | 1.2.0 (C8: one-line chips 206x62) | not mocked | not started (day strip is tvOS only) | not mocked | GC7Symmetry.png |
+| F3 | Guide time: day strip chips (Now, Tonight, Tomorrow…), rec dots (REMOVED 1.4.2: labels only) | 1.2.0 (C8: one-line chips 206x62) | not mocked | not started (day strip is tvOS only) | built, unreleased (Dec 2026 web design): Now, Tonight, Tomorrow, the next weekday | GC7Symmetry.png |
 | F4 | Recordings: 116 pt two-line rows, 2 columns, status column, rec mark top-right, "All N ›", banner hero | shipped 1.1.0 (hero at y 140) | not mocked | shipped 1.11.0, without the banner (a full-width Continue row instead; T7) | not mocked | round53/R53F4* |
 | F5 | Settings: summary on focus, Select opens | shipped | N/A | N/A | N/A | round53/R53F5* |
 | F6 | Record page: centred card, rose-tint chosen option, no Cancel on TV | shipped | N/A (Cancel stays on touch) | N/A | N/A | round53/R53F6* |
@@ -85,7 +85,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | C1 | Hide = hide from my Guide (Search/Sport/favourites/recordings ignore it) | shipped | menu picker reads hidden set: not started | shipped (1.9.0 G3: the iPad leaves hidden categories out, as the TV) | not started | round1/GC1Remove.png |
 | C2 | Per-account, synced to all devices (server table + `PUT /api/me/guide-categories`) | shipped (server + TV) | server serves it; client not started | not started (server ready) | same | GC2Whose.png |
 | C3 | TV only shows/hides; adding stays web admin Sources | shipped | same | same | admin unchanged | GC3Add.png |
-| C4 | Category button + list card replaces the pill line | shipped | keeps Menu picker (+ "Edit categories…" at bottom): not mocked | shipped (1.9.0 G3: category button in the band, 420-wide list card under it) | not mocked | GC4Look.png |
+| C4 | Category button + list card replaces the pill line | shipped | keeps Menu picker (+ "Edit categories…" at bottom): not mocked | shipped (1.9.0 G3: category button in the band, 420-wide list card under it) | built, unreleased (Dec 2026 web design) | GC4Look.png |
 | C5 | Settings › TV Guide › Categories page; "Edit categories…" jumps to it | shipped | not mocked | shipped (1.9.0 touch page; 1.11.0: two columns, a switch and ≡ per category, edited in place inside Settings) | built, unreleased (Dec 2026 web design): Settings › TV Guide | GC5Where.png |
 | C6 | Full reorder (hold Select); All and Favourites stay first | shipped | not mocked (touch drag) | shipped (1.9.0: drag handles on the Settings page; All and Favourites stay first) | built, unreleased: ≡ handle, drag or arrow keys | GC6Order.png |
 | C8 | Top band: two equal halves, rows 62 high, grid from 374 | shipped | N/A | 1.9.0 G1 instead: one 44-pt band (category + four day chips) at 80, times at 140, grid from 168 | N/A | round2/GC7Symmetry.png |
@@ -199,12 +199,12 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 
 | # | Element | Apple TV | iPhone | iPad | Web | Board |
 |---|---|---|---|---|---|---|
-| G1 | One screen: band (category + Now / Tonight-or-Tomorrow / two days) at 80, times at 140, grid from 168; cells 96 per half hour, rows 62; 2 h across in landscape, 90 min in portrait; channel column 102 | N/A (own layout) | N/A | shipped; 1.11.1 R1: band at 100, times at 160, grid from 188 | N/A | 190 board |
-| G1 | Programme card (520 wide): art 200×112, status line, story, Watch live / Record / Channel, "Next on …"; tap a live cell plays, tap a later one or hold opens the card | shipped 1.12.0 (T2, Q1 B: a 1120 card in the Record family, art 384×216) | not mocked | shipped | not mocked | 190 board |
-| G2 | Channel card (560 wide, ~70 % of the screen high): logo, Watch live, Favourite, on now with progress, then Later today / Tomorrow / days, scrolling inside | shipped 1.12.0 (T3: 900 high, rows 64) | not mocked | shipped | not mocked | 190 board |
-| G3 | Category list card (420 wide, rows 44, ✓ on the chosen one, "Edit categories…" pinned at the foot) and Settings › TV Guide › Categories on touch | shipped (C4/C5) | not mocked | shipped | not mocked | 190 board |
+| G1 | One screen: band (category + Now / Tonight-or-Tomorrow / two days) at 80, times at 140, grid from 168; cells 96 per half hour, rows 62; 2 h across in landscape, 90 min in portrait; channel column 102 | N/A (own layout) | N/A | shipped; 1.11.1 R1: band at 100, times at 160, grid from 188 | built, unreleased (Dec 2026 web design): 3 h across, tiles 132 × 70 | 190 board |
+| G1 | Programme card (520 wide): art 200×112, status line, story, Watch live / Record / Channel, "Next on …"; tap a live cell plays, tap a later one or hold opens the card | shipped 1.12.0 (T2, Q1 B: a 1120 card in the Record family, art 384×216) | not mocked | shipped | built, unreleased: the clicks; the window keeps its old look until the pop-ups are rebuilt | 190 board |
+| G2 | Channel card (560 wide, ~70 % of the screen high): logo, Watch live, Favourite, on now with progress, then Later today / Tomorrow / days, scrolling inside | shipped 1.12.0 (T3: 900 high, rows 64) | not mocked | shipped | built, unreleased: Watch, Favourite and the programmes loaded | 190 board |
+| G3 | Category list card (420 wide, rows 44, ✓ on the chosen one, "Edit categories…" pinned at the foot) and Settings › TV Guide › Categories on touch | shipped (C4/C5) | not mocked | shipped | built, unreleased (Dec 2026 web design) | 190 board |
 | G4 | Search tab on the iPad (results open the cards; no Jump to); the header magnifier switches to it | shipped (D5) | N/A | shipped | N/A | 190 board |
-| Now | Rose "now" pill on the time strip, the now line above the cells | shipped | — | shipped; 1.11.1 (item 12): the line moved from behind the cells to above them, as on the TV | — | — |
+| Now | Rose "now" pill on the time strip, the now line above the cells | shipped | — | shipped; 1.11.1 (item 12): the line moved from behind the cells to above them, as on the TV | built, unreleased (Dec 2026 web design) | — |
 | Pig | The pig in the corner (1.8.0 A4) on the Guide and Search | N/A | N/A | shipped | N/A | — |
 
 ---

@@ -116,12 +116,6 @@ test('the Favourites group title is the normal text colour, not the error colour
     assert.doesNotMatch(header, /color-error/, 'no error-red edge or wash either');
 });
 
-test('the guide already has a Favourites filter (its group menu), shown only when favourites exist', () => {
-    const src = webSource('js/components/EpgGuide.js');
-    assert.match(src, /hasFavorites/);
-    assert.match(src, /value="Favorites"[^>]*>Favourites<\/option>/);
-});
-
 // #276 review (Opus M1): a tab open before 0535 holds entries the old start-up wrote as {page:'home'}, and they survive
 // a reload after the deploy. Back onto one drew no page at all, titled "PigTV · PigTV". Any page that does not exist
 // is Live TV, replacing the entry.

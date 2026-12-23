@@ -142,7 +142,7 @@ test('D-85 (Q5 C): the programme on now carries how much of it has gone (--elaps
     assert.doesNotMatch(next, /--elapsed/, 'a later programme has none');
     const css = webSource('css/main.css');
     const rule = (css.match(/\n\.epg-program\.current \{([^}]*)\}/) || [])[1] || '';
-    assert.match(rule, /background: linear-gradient\(to right, var\(--color-epg-elapsed\) var\(--elapsed, 0%\), var\(--color-bg-tertiary\) var\(--elapsed, 0%\)\);/, 'darker up to --elapsed, the usual cell after');
+    assert.match(rule, /background-image: linear-gradient\(to right, var\(--color-epg-elapsed\) var\(--elapsed, 0%\), var\(--color-epg-now\) var\(--elapsed, 0%\)\);/, 'darker up to --elapsed, a step lighter than the other cells after');
     assert.doesNotMatch(rule, /--color-accent/);
 });
 

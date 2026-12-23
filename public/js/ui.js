@@ -28,6 +28,9 @@ const UI = {
     /** Hours and minutes as dateTime writes them ("10:15 pm"). */
     clock(date, options) { return DateFormat.clock(date, options); },
 
+    /** The weekday in full ("Saturday"), for a button that names one of the next few days. */
+    weekday(date) { return new Date(date).toLocaleDateString([], { weekday: 'long' }); },
+
     /** The day alone, as dateTime writes it ("Sat 7 Nov"; the year when it is not this year); '' for a missing or bad date. */
     date(date, options) { return DateFormat.date(date, options); },
 
@@ -710,16 +713,17 @@ const Menu = (() => {
     }
 
     function place() {
-        const { button, menu } = current;
+        const { button, menu, under } = current;
         if (!menu.style || !button.getBoundingClientRect) return;
         const w = win() || {};
         const vw = (typeof document !== 'undefined' && document.documentElement && document.documentElement.clientWidth) || w.innerWidth || 1024;
         const vh = w.innerHeight || 768;
         const b = button.getBoundingClientRect();
+        if (under) menu.style.minWidth = `${Math.round(b.right - b.left)}px`; // a list that belongs to a wide button takes its width
         const m = menu.getBoundingClientRect ? menu.getBoundingClientRect() : { width: 0, height: 0 };
         const width = m.width || (m.right - m.left) || 0, height = m.height || (m.bottom - m.top) || 0;
         const gap = 4, edge = 8;
-        const left = Math.max(edge, Math.min(b.right - width, vw - width - edge));
+        const left = Math.max(edge, Math.min(under ? b.left : b.right - width, vw - width - edge));
         let top = b.bottom + gap;
         if (top + height > vh - edge && b.top - height - gap >= edge) top = b.top - height - gap;
         menu.style.left = `${Math.round(left)}px`;
@@ -806,7 +810,7 @@ const Menu = (() => {
         document.body.appendChild(menu);
         button.setAttribute('aria-expanded', 'true');
         button.setAttribute('aria-controls', menu.id);
-        current = { button, menu, rows, index: 0, onClose: options.onClose };
+        current = { button, menu, rows, index: 0, under: !!options.under, onClose: options.onClose };
         place();
         document.addEventListener('pointerdown', onOutside, true);
         document.addEventListener('scroll', onMove, true);

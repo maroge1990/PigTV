@@ -57,14 +57,6 @@
 /* =====================================================
    Controls and icons
    ===================================================== */
-/* Unified Control Sizing */
-.guide-controls .source-select {
-  min-width: 150px;
-}
-
-.guide-controls .search-wrapper {
-  width: 220px;
-}
 
 /* Icons */
 .icon {

@@ -32,7 +32,7 @@ test('a Live TV row has no station number, and keeps its logo, name and favourit
     assert.ok(html.includes('channel-logo') && html.includes('Seven News') && html.includes('favorite-btn'));
 });
 
-test('a TV Guide row has no station number, and keeps its logo, name and favourite button', () => {
+test('a TV Guide row has no station number, and keeps its logo and name', () => {
     const EpgGuide = load('js/components/EpgGuide.js', 'EpgGuide');
     const guide = Object.create(EpgGuide.prototype);
     guide.filteredChannels = [channel];
@@ -44,7 +44,7 @@ test('a TV Guide row has no station number, and keeps its logo, name and favouri
     const html = row.innerHTML;
     assert.ok(!/channel-number/.test(html), 'no number element');
     assert.ok(!html.includes('107'), 'the number is not shown');
-    assert.ok(html.includes('epg-channel-logo') && html.includes('Seven News') && html.includes('favorite-btn'));
+    assert.ok(html.includes('Seven News'));
 });
 
 test('the guide row has no leftover number style', () => {

@@ -81,46 +81,46 @@ test('F1: a failed load keeps the guide that was already showing', async () => {
     assert.deepEqual([...epg.rows.map(r => r.id)], ['kept']);
 });
 
-test('W1: Later, then Back to the window already loaded - the later answer arriving last is not published', async () => {
+test('W1: Tomorrow, then Now, which is already loaded - the later answer arriving last is not published', async () => {
     const c = load(['components/EpgGuide.js']);
     const later = deferred();
     c.API = { library: { categories: async () => [], favourites: async () => [], guide: () => later.promise } };
     const g = Object.create(c.window.EpgGuide.prototype);
-    g.timeOffset = 0;
+    g.jump = null; g.drawBand = () => {};
     g.window = { start: 0, end: 86400000 };
     g.rows = [{ id: 'current' }];
-    g.renderWindow = () => ({ start: g.timeOffset * 3600000, end: g.timeOffset * 3600000 + 86400000 });
+    g.renderWindow = () => ({ start: g.jump || 0, end: (g.jump || 0) + 86400000 });
     let renders = 0;
     g.render = () => { renders++; };
-    const forward = g.navigate(3);
+    const forward = g.goTo(3 * 3600000);
     await tick();
-    await g.navigate(-3); // back to the loaded window: no fetch needed
+    await g.goTo(null); // back to the loaded window: no fetch needed
     later.resolve({ channels: [{ id: 'future', sourceId: 1, name: 'Future' }], nextCursor: null });
     await forward;
-    assert.equal(g.timeOffset, 0);
+    assert.equal(g.jump, null);
     assert.equal(g.window.start, 0, 'the window on screen is the one shown');
     assert.deepEqual([...g.rows.map(r => r.id)], ['current'], 'the later window\'s rows never replace it');
-    assert.equal(renders, 1, 'only the Back move drew');
+    assert.equal(renders, 1, 'only the move back drew');
 });
 
-test('W1: Later twice then Back once - only the window landed on is published', async () => {
+test('W1: two days pressed, then the first again - only the window landed on is published', async () => {
     const c = load(['components/EpgGuide.js']);
     const answers = new Map();
     c.API = { library: { categories: async () => [], favourites: async () => [],
         guide: ({ start }) => { const d = deferred(); answers.set(start, [...(answers.get(start) || []), d]); return d.promise; } } };
     const g = Object.create(c.window.EpgGuide.prototype);
-    g.timeOffset = 0;
+    g.jump = null; g.drawBand = () => {};
     g.window = { start: 0, end: 86400000 };
     g.rows = [{ id: 'now' }];
-    g.renderWindow = () => ({ start: g.timeOffset * 3600000, end: g.timeOffset * 3600000 + 86400000 });
+    g.renderWindow = () => ({ start: g.jump || 0, end: (g.jump || 0) + 86400000 });
     g.render = () => {};
-    const one = g.navigate(3); await tick();
-    const two = g.navigate(3); await tick();
-    const back = g.navigate(-3); await tick();
+    const one = g.goTo(3 * 3600000); await tick();
+    const two = g.goTo(6 * 3600000); await tick();
+    const back = g.goTo(3 * 3600000); await tick();
     for (const d of answers.get(6 * 3600000)) d.resolve({ channels: [{ id: 'six', sourceId: 1, name: '6' }], nextCursor: null });
     for (const d of answers.get(3 * 3600000)) d.resolve({ channels: [{ id: 'three', sourceId: 1, name: '3' }], nextCursor: null });
     await Promise.all([one, two, back]);
-    assert.equal(g.timeOffset, 3);
+    assert.equal(g.jump, 3 * 3600000);
     assert.equal(g.window.start, 3 * 3600000);
     assert.deepEqual([...g.rows.map(r => r.id)], ['three']);
 });
@@ -172,8 +172,8 @@ test('F4: live rows, group headers, guide names and programmes are keyboard butt
     const now = Date.now();
     const cells = guide.renderProgrammes([{ title: 'News', description: '', start: new Date(now).toISOString(), stop: new Date(now + 3600000).toISOString(), startMs: now, stopMs: now + 3600000 }],
         new Date(now - 60000), new Date(now + 7200000), { id: 'pos_1', sourceId: 1, name: 'One' });
-    assert.ok(isButton(tag(cells, 'epg-program current')), 'a programme opens its details from the keyboard');
-    assert.match(cells, /aria-label="News, [^"]+: details"/);
+    assert.ok(isButton(tag(cells, 'epg-program current')), 'a programme on now plays from the keyboard');
+    assert.match(cells, /aria-label="News, [^"]+: watch"/);
 });
 
 test('F4: Enter and Space click a keyboard button; other keys and other targets are left alone', () => {
@@ -315,16 +315,16 @@ test('Live TV, left while it loads, overtakes the Guide\'s first load: the Guide
     }
 });
 
-test('Later, overtaken by a check that then fails, still moves the grid to the hours asked for', async () => {
+test('a day button, overtaken by a check that then fails, still moves the grid to the hours asked for', async () => {
     const { epg, calls, server, c } = guideWithServer();
-    Object.assign(epg, { loadSchedules: async () => false, timeOffset: 0, renderWindow() { const start = 1000 + this.timeOffset * 3600000; return { start, end: start + 86400000 }; } });
+    Object.assign(epg, { loadSchedules: async () => false, jump: null, drawBand() {}, renderWindow() { const start = 1000 + (this.jump || 0); return { start, end: start + 86400000 }; } });
     epg.render = function () { calls.push('render'); this.startTime = new Date(this.renderWindow().start); };
     await epg.refreshIfChanged({ force: true });
     epg.render();
     const answers = [];
     c.API.library.guide = () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); });
     const settled = () => new Promise(resolve => setImmediate(resolve));
-    const later = epg.navigate(3);
+    const later = epg.goTo(3 * 3600000);
     await settled();
     server.version = 'v2';
     const check = epg.refreshTick({ arriving: true });
@@ -349,8 +349,8 @@ test('new guide data under somebody scrolling leaves the grid where it was; open
     let grid = null; // each redraw makes a new one, at the top left
     const node = () => ({ scrollTop: 0, scrollLeft: 0, addEventListener() {}, removeEventListener() {} });
     epg.container = { set innerHTML(html) { grid = node(); }, querySelector: (q) => (q === '.epg-scroll-container' ? grid : node()), contains: () => false };
-    Object.assign(epg, { visibleRows: new Map(), selectedGroup: '', favorites: new Set(), categories: [], rowHeight: 60, pixelsPerMinute: 5, timeOffset: 0,
-        updateVisibleRows() {}, updateDateDisplay() {}, syncHeaderCornerWidth() {}, updateNowIndicator() {}, syncNowIndicatorTimer() {}, loadSchedules: async () => false });
+    Object.assign(epg, { visibleRows: new Map(), selectedGroup: '', favorites: new Set(), categories: [], jump: 1, drawBand() {},
+        layout: () => ({ list: false, rowHeight: 78, column: 140, pixelsPerMinute: 5 }), updateVisibleRows() {}, updateNowIndicator() {}, syncNowIndicatorTimer() {}, loadSchedules: async () => false });
     await epg.refreshIfChanged({ force: true });
     epg.render();
     const change = async (version) => { server.version = version; Object.assign(grid, { scrollTop: 5000, scrollLeft: 600 }); assert.equal(await epg.refreshTick({ arriving: true }), true); };
@@ -358,7 +358,7 @@ test('new guide data under somebody scrolling leaves the grid where it was; open
     assert.deepEqual([grid.scrollTop, grid.scrollLeft], [5000, 600]);
     start += 3600000;
     await change('v3');
-    assert.deepEqual([grid.scrollTop, grid.scrollLeft], [5000, 0], 'the grid starts at a later hour: sideways it starts again');
+    assert.deepEqual([grid.scrollTop, grid.scrollLeft], [5000, 300], 'the grid starts an hour later: it stays at the time it was showing');
     Object.assign(grid, { scrollTop: 5000 });
     epg.render();
     assert.equal(grid.scrollTop, 0, 'as before for every other redraw');

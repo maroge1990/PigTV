@@ -18,8 +18,9 @@ function page(id) {
     return html.slice(start, next > 0 ? next : undefined);
 }
 
-test('Guide and Recordings open with the one page header and an h2 title', () => {
-    for (const [id, title] of [['guide', 'TV Guide'], ['recordings', 'Recordings']]) {
+test('Recordings opens with the one page header; the Guide\'s h2 is for assistive technology (its tab names it)', () => {
+    assert.match(page('guide'), /<h2 class="visually-hidden">TV Guide<\/h2>/);
+    for (const [id, title] of [['recordings', 'Recordings']]) {
         const markup = page(id);
         const header = markup.match(/<div class="page-header[^"]*">\s*<h2>([^<]+)<\/h2>/);
         assert.ok(header, `#page-${id} has a .page-header with an h2`);

@@ -167,11 +167,11 @@ test('S4 (Q1 A): a favourite channel has the follow tint and a star right after 
     const dark = body('main', ':root');
     assert.match(decl(dark, '--color-follow-tint').join(), /color-mix\(in srgb, var\(--color-accent\) 10%/);
     assert.deepEqual(decl(body('main', '.channel-item:has(> .favorite-btn.active)'), 'background'), ['var(--color-follow-tint)']);
-    assert.deepEqual(decl(body('main', '.epg-channel-info:has(> .favorite-btn.active)'), 'background'), ['var(--color-follow-tint)']);
+    assert.deepEqual(decl(body('main', '.epg-channel-row.is-favourite .epg-channel-info'), 'background'), ['var(--color-follow-tint)']);
     const star = body('main', '.channel-item:has(> .favorite-btn.active) .channel-name::after');
     assert.match(star, /content:\s*"\\2605"/);
     assert.match(star, /color:\s*var\(--color-accent-text\)/);
-    assert.match(body('main', '.epg-channel-info:has(> .favorite-btn.active)::after'), /content:\s*"\\2605"/);
+    assert.match(body('main', '.epg-channel-row.is-favourite .epg-channel-info::after'), /content:\s*"\\2605"/);
     assert.doesNotMatch(star + body('main', '.channel-item:has(> .favorite-btn.active)'), /border|outline/, 'no outline');
     assert.deepEqual(decl(body('main', '.sport-result-list .is-followed'), 'background'), ['var(--color-follow-tint)']);
     assert.match(body('main', '.sport-star'), /color:\s*var\(--color-accent-text\)/);
@@ -195,15 +195,14 @@ test('rule 26: Live TV says which channel plays with aria-current (no tint); the
     assert.doesNotMatch(cl.channelItemHtml(ch), /aria-current/);
 });
 
-test('Q5 C: the TV Guide programme on now is not rose-tinted; a rose "now" pill heads the now-line', () => {
+test('Q5 C: the TV Guide programme on now is not rose-tinted; the time in a rose pill heads the now-line', () => {
     const tint = SHEETS.main.filter(r => r.selectors.includes('.epg-program.current') && /background[^;]*--color-accent/.test(r.body));
     assert.deepEqual(tint, [], 'no rose tint on the programme on now');
-    const pill = body('main', '.epg-now-line::before');
-    assert.match(pill, /content:\s*"Now"/);
+    const pill = body('main', '.epg-now-pill');
     assert.deepEqual(decl(pill, 'background'), ['var(--color-accent)']);
     assert.deepEqual(decl(pill, 'color'), ['var(--color-on-accent)']);
     assert.match(decl(pill, 'border-radius').join(), /--radius-full/);
-    assert.deepEqual(decl(pill, 'position'), ['sticky'], 'kept in view under the time header');
+    assert.deepEqual(decl(body('main', '.epg-time-header'), 'position'), ['sticky'], 'it sits among the times, which stay in view');
 });
 
 test('D-85 (Q8 A): a game whose channel is unavailable says so with a grey dot and the words, never red', () => {
@@ -219,9 +218,8 @@ test('D-85 (Q8 A): a game whose channel is unavailable says so with a grey dot a
     assert.doesNotMatch(adot + ((css.match(/\.sp \.unav \{([^}]*)\}/) || [])[1] || ''), /--color-error/);
 });
 
-test('Codex 2: the now line and its Now pill let taps through to the programme under them', () => {
-    assert.deepEqual(decl(body('main', '.epg-now-line'), 'pointer-events'), ['none']);
-    assert.deepEqual(decl(body('main', '.epg-now-line::before'), 'pointer-events'), [], 'the pill inherits it');
+test('Codex 2: the now line lets taps through to the programme under them', () => {
+    assert.deepEqual(decl(body('main', '.epg-now-layer'), 'pointer-events'), ['none']);
 });
 
 // WCAG relative luminance and contrast of #rrggbb colours (alpha composited first where given)

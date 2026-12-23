@@ -75,6 +75,10 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
   Devices, Users), each row with one short state line; on a phone the menu is its own screen and a row opens its page.
   There is no Home page (#276, option C): the app opens on Live TV, an old `#home` link lands there, and the favourites
   are the first group of the channel list. With none, one hint above the groups says how to add one.
+- TV Guide (Dec 2026 web design): one band (the category list; Now, Tonight, Tomorrow and the next weekday in full), logo tiles
+  132 × 70, about 3 hours across, now 20 minutes in. A click on what is on now watches it, on a later programme opens its
+  window, on a logo lists that channel's programmes; ⋯ (pointing), a right-click, the menu key or a held finger opens the
+  window at any time, and Favourite on a logo. The wheel, a trackpad or a drag moves it. Below 768 px: one row per channel, on now and next.
 - Text: body, labels, form fields, buttons and list rows are 16 px; secondary text (captions, tags, counts, times) 14 or
   12 px, never under 12. Two recorded exceptions, denser but never under 12 px: the TV Guide grid (Mark, 10 Nov;
   recorded 11 Nov 2026), and the Live TV channel list and admin tables at 14 px, the channel list's programme line
@@ -101,7 +105,7 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
 - Secondary buttons are a translucent white fill (`--color-fill-secondary`: 10% white on dark, 6% black on light), never
   outlined; the keyboard ring is drawn on `:focus-visible` only and hover never draws one (D-85).
 - No selected rows (D-85, rule 26): the channel playing in Live TV is marked by a rose play glyph, a favourite channel by
-  the follow tint and a star after its name; the TV Guide marks now with the rose "now" pill and shades the part of an
+  the follow tint and a star after its name; the TV Guide marks now with the time in a rose pill and shades the part of an
   on-now programme already gone. Selection is a tint on pills and chips only.
 - A failed action says what could not be done, in plain words, and adds the server's sentence only when the server worded
   it for people (a 4xx answer); anything else is a fixed sentence and the detail goes to the console (`UI.errorText`).

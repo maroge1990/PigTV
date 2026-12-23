@@ -9,7 +9,6 @@
   /* Tablet adjustments */
   :root {
     --sidebar-width: 280px;
-    --epg-sidebar-width: 200px;
   }
 
 }
@@ -21,7 +20,6 @@
     --sidebar-width: 320px;
     --space-lg: 16px;
     --space-xl: 24px;
-    --epg-sidebar-width: 180px;
   }
 
   /* Home Layout - Full screen video with drawer */
@@ -119,39 +117,6 @@
     width: 100%;
   }
 
-  /* EPG Guide */
-  .guide-header {
-    flex-direction: column;
-    gap: var(--space-md);
-    align-items: stretch;
-  }
-
-  .guide-controls {
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-
-  /* The filters share a row; the pager takes the next row whole. */
-  .guide-header .guide-controls .source-select,
-  .guide-header .guide-controls .search-wrapper {
-    flex: 1 1 9rem;
-    min-width: 0;
-    width: auto;
-  }
-
-  .guide-pager {
-    flex: 1 1 100%;
-    justify-content: space-between;
-  }
-
-  .epg-grid {
-    height: calc(100vh - var(--bars-height) - 120px);
-  }
-
-  .epg-channel-info {
-    width: var(--epg-sidebar-width);
-  }
-
 }
 
 @media (max-width: 480px) { /* phones, portrait (was 640) */
@@ -224,63 +189,6 @@
   .up-next {
     display: none;
     /* Hide "Up Next" on very small screens */
-  }
-
-  /* EPG Guide - Mobile optimized */
-  .guide-header {
-    padding: var(--space-sm);
-  }
-
-  .guide-controls {
-    gap: var(--space-xs);
-  }
-
-  .guide-controls .btn {
-    padding: var(--space-xs) var(--space-sm);
-  }
-
-  .epg-channel-info {
-    width: 120px;
-    padding: var(--space-xs);
-  }
-
-  .epg-channel-logo {
-    width: 24px;
-    height: 24px;
-  }
-
-  /* #295: at 120 px the heart and the logo left the name one letter: the logo goes (the name is what you read in a
-     guide this narrow) and the name may take two lines. */
-  .epg-channel-info .epg-channel-logo {
-    display: none;
-  }
-
-  .epg-channel-name {
-    font-size: var(--text-xs);
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .epg-time-slot {
-    min-width: 120px;
-    padding: var(--space-xs) var(--space-sm);
-    font-size: var(--text-xs);
-  }
-
-  .epg-program {
-    padding: var(--space-xs);
-  }
-
-  .epg-program-title {
-    font-size: var(--text-xs);
-  }
-
-  .epg-program-time {
-    font-size: var(--text-xs);
   }
 
   /* Favorite button - always visible on mobile */
@@ -549,17 +457,12 @@
     min-height: 44px;
   }
 
-  /* #295: the disclosure toggles and the guide's programme cells (the guide's rows are 60 px, so 44 px fits). */
+  /* #295: the disclosure toggles. */
   summary {
     display: list-item;
     box-sizing: border-box;
     min-height: 44px;
     padding-block: var(--space-sm);
-  }
-
-  .epg-program {
-    box-sizing: border-box;
-    min-height: 44px;
   }
 
   /* Hit area only: the heart, the search clear and the switch keep their drawn size. */

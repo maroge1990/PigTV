@@ -1878,7 +1878,7 @@ anything a sync writes.
   otherwise, changing nothing. `order` is the account's order (shown and hidden); `hidden` the ones it hides; categories
   the admin does not offer and repeats are dropped. A category the lists do not name (away for now, or back since the
   client read the list) keeps its stored choice and place (1026, 1027). Answers the `?all=1` list. The web reads `?all=1`
-  for its group names (it does not hide categories yet).
+  and its Guide filters All and the category list itself from `hidden`, as the Apple app does (Favourites ignore hiding).
 - The Guide's All, on request: `library/guide` and `library/channels` with `hidden=omit` and no `category` (and, for
   `/channels`, no `search`) leave out the rows in the account's hidden categories; a channel also listed in a shown
   category keeps that row; `total` and cursors follow. Without `hidden=omit` both answer every row as before (1026):

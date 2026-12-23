@@ -72,8 +72,9 @@ test('#295: the off switch has the control border, not the hairline', () => {
 test('#295: on touch, <summary> toggles, guide cells and bare Settings fields are 44 px', () => {
     const summary = ALL.find(r => coarse.test(r.media) && r.selectors.includes('summary'));
     assert.ok(summary && /min-height:\s*44px/.test(summary.body), 'summary');
-    const cell = ALL.find(r => coarse.test(r.media) && r.selectors.includes('.epg-program'));
-    assert.ok(cell && /min-height:\s*44px/.test(cell.body), 'guide cell');
+    // The TV Guide's cells fill their rows, which are at least 46 px on every screen.
+    const rows = ALL.filter(r => r.selectors.includes('.epg-channel-row')).map(r => Number((r.body.match(/(?:^|[\s;])height:\s*(\d+)px/) || [])[1]));
+    assert.deepEqual(rows, [70, 46, 88]);
     const bare = ALL.find(r => coarse.test(r.media) && r.selectors.includes('.settings-section select:not([class])'));
     assert.ok(bare && /min-height:\s*44px/.test(bare.body), 'bare field');
 });
@@ -92,11 +93,10 @@ test('#295: the Sport bar link has an icon of its own like the others (the old g
     assert.ok(!sport.includes('◉'), 'no text glyph');
 });
 
-test('#295: in the phone guide the channel name is not squeezed to a letter', () => {
-    const logo = ALL.find(r => phone.test(r.media) && r.selectors.includes('.epg-channel-info .epg-channel-logo'));
-    assert.ok(logo && /display:\s*none/.test(logo.body), 'the logo goes');
-    const name = ALL.filter(r => phone.test(r.media) && r.selectors.includes('.epg-channel-name')).pop();
-    assert.ok(name && /white-space:\s*normal/.test(name.body) && /-webkit-line-clamp:\s*2/.test(name.body), 'the name may take two lines');
+test('#295: in the phone guide the channel name has the row\'s own line, beside its logo', () => {
+    const tile = ALL.find(r => /max-width: 767px/.test(r.media) && r.selectors.includes('.epg-channel-info'));
+    assert.match(tile.body, /width:\s*66px/);
+    assert.ok(ALL.some(r => /max-width: 767px/.test(r.media) && r.selectors.includes('.epg-list-channel')));
 });
 
 // #295 point 2 (PigBrand 1.9.1): status words and tags use the text shades; icons, dots and fills keep the bright colours.
