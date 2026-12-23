@@ -311,9 +311,13 @@ test('#554: a recording that changed format says so on its card, and is download
     const { context } = makeContext(elements, () => jsonResponse([]));
     const page = new context.RecordingsPage({});
     const row = LIBRARY.find(r => r.id === 2);
-    const said = 'The recording went on in another format: in a browser the picture stops at 0:20:00, and plays on on Apple TV, iPad and iPhone (downloaded, in VLC). The original is kept.';
+    const said = 'The recording went on in another format: in a browser the picture stops at 0:20:00; it continues on Apple TV, iPad and iPhone (downloaded, in VLC). The original is kept.';
     page.renderRecordings([{ ...row, file_path: '/r/a.mp4', segment_original: '/r/a.ts', error: `Gaps: 1, 9 s in all. ${said}` }]);
     assert.ok(cardOf(elements['recordings-list'].innerHTML, 2).includes(`<p class="rec-note">${said}</p>`));
+    const old = 'The recording may have gone on in another format: some of it may not play here. The original is kept too, so it takes up space twice; Download gives the original.';
+    page.renderRecordings([{ ...row, file_path: '/r/a.ts', error: `Gaps: 1, 9 s in all. ${old}` }]);
+    assert.ok(cardOf(elements['recordings-list'].innerHTML, 2).includes(`<p class="rec-note">${old}</p>`), 'an old .ts kept beside its MP4 says so too');
+    page.renderRecordings([{ ...row, file_path: '/r/a.mp4', segment_original: '/r/a.ts', error: said }]);
     const links = () => [...page.menuItems(2)].filter(i => i.href);
     assert.equal(links().map(l => l.label).join(), 'Download', 'the MP4 holds all of it');
     const segment_parts = JSON.stringify([{ from: 0, bytes: 5, startSec: 0, seconds: 1200 }, { from: 5, bytes: 5, startSec: 1200, seconds: 60 }]);

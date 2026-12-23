@@ -219,7 +219,7 @@ Object.assign(RecordingsPage.prototype, {
         }
         if (item.status === 'failed' && item.error) notes.push(`<p class="rec-err">${e(item.error)}</p>`);
         // #554: what a recording that changed format lacks, here or everywhere (docs/CLIENT-CONTRACT.md). Gaps, before it, are not shown.
-        const format = item.status === 'completed' && /The recording went on in another format.*/.exec(item.error || '');
+        const format = item.status === 'completed' && /The recording (went|may have gone) on in another format.*/.exec(item.error || '');
         if (format) notes.push(`<p class="rec-note">${e(format[0])}</p>`);
         if (item.ad_detect_status === 'unavailable' && item.ad_detect_error) notes.push(`<p class="rec-note"><b>Break detection unavailable:</b> ${e(item.ad_detect_error)}</p>`);
         if (item.ad_detect_status === 'failed' && item.ad_detect_error) notes.push(`<p class="rec-err"><b>Break detection failed:</b> ${e(item.ad_detect_error)}</p>`);
