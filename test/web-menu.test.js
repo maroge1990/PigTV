@@ -95,6 +95,16 @@ test('a click outside closes it and gives focus back; a second click on the butt
     assert.equal(menu(), null);
 });
 
+test('a menu with nothing in it does not open: nothing waits for it to close', () => {
+    const { UI, document } = browser();
+    const other = document.createElement('button');
+    document.body.appendChild(other);
+    UI.menu.attach(other, () => [null]);
+    other.click();
+    assert.equal(UI.menu.isOpen(), false);
+    assert.equal(document.body.querySelector('.ui-menu'), null);
+});
+
 test('only one menu is open at a time', () => {
     const { UI, button, document } = browser();
     const other = document.createElement('button');

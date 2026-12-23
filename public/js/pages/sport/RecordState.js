@@ -22,7 +22,7 @@ Object.assign(SportsPage.prototype, {
                 title: g.title, programStart: ev.start, programEnd: ev.end, gameId: g.id });
             const clash = Array.isArray(made?.conflictsWith) && made.conflictsWith.length;
             UI.toast(SportsPage.already(made) || (clash ? `Set to record. It clashes with ${made.conflictsWith.map(x => x.title || x).join(', ')}.` : `Set to record: ${g.title}.`));
-            this.refresh();
+            await this.refresh(); // then the game says so itself
         } catch (err) {
             // #347 (C-M): refused as still being cancelled: said so, and the card's next answer shows Cancelling…
             if (err && err.status === 409 && err.code === 'cancelling') { UI.toast(SportsPage.CANCELLING); this.refresh(); return; }

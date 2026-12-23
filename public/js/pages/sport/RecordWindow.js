@@ -19,7 +19,7 @@ Object.assign(SportsPage.prototype, {
         const d = UI.dialog.create({ title, className: 'popup popup-form',
             onClose: () => { if (this.window && this.window.d === d) { clearTimeout(this.window.timer); this.window = null; } } });
         if (label) { d.el.removeAttribute('aria-labelledby'); d.el.setAttribute('aria-label', label); }
-        const w = { kind, id, d, timer: null }, heading = PopUp.heading(d);
+        const w = { kind, id, d, timer: null }, heading = PopUp.heading(d), tooSoon = PopUp.careful(d);
         // `focus`: the control to focus after (#358: a page of the record window opened or left), else the one focused now
         w.redraw = (focus = null) => {
             const key = focus || (typeof document !== 'undefined' && d.el.contains?.(document.activeElement) ? document.activeElement?.getAttribute?.('data-key') : null);
@@ -27,11 +27,12 @@ Object.assign(SportsPage.prototype, {
             heading(head);
             d.body.innerHTML = body;
             d.footer.replaceChildren(...(footer || []));
+            if (w.st?.busy) d.body.setAttribute('aria-busy', 'true'); else d.body.removeAttribute('aria-busy');
             if (key) [...(d.el.querySelectorAll?.('[data-key]') || [])].find(n => n.getAttribute('data-key') === key)?.focus?.({ preventScroll: true });
         };
         d.el.addEventListener('click', (e) => {
             const el = e.target?.closest?.('[data-act]');
-            if (!el || !d.el.contains(el) || el.disabled) return;
+            if (!el || !d.el.contains(el) || el.disabled || tooSoon(e)) return;
             act(el.getAttribute('data-act'), el, e);
         });
         this.window = w;
@@ -64,7 +65,7 @@ Object.assign(SportsPage.prototype, {
 
     /** #358: one minute more or less (`field` pre or post), within the server's ranges (0-60, 0-180); false when it can't. */
     stepPad(st, field, delta) {
-        if (SportsPage.padLocks(st)[field]) return false;
+        if (st.busy || SportsPage.padLocks(st)[field]) return false;
         const p = this.recordPad(st), next = ExtraTime.step(p, field, delta);
         if (next === null) return false;
         st[field] = next;
@@ -86,7 +87,8 @@ Object.assign(SportsPage.prototype, {
         const rec = pick ? null : SportsPage.recordingOf(g);
         // Opus review of #327: the chosen channel is never switched silently: one whose airing has ended by now leaves
         // the choice to the person
-        const index = channel ? airings.findIndex(a => a.key === channel) : 0;
+        const other = pick && SportsPage.recordingOf(g) ? airings.findIndex(a => !SportView.sameDay(a.start, ev.start)) : 0; // Record another day: that day
+        const index = channel ? airings.findIndex(a => a.key === channel) : Math.max(0, other);
         const lost = index < 0 ? (g.channels || []).find(c => SportsPage.channelKey(c) === channel) : null;
         // #358: `screen` the window's page: main (the two rows), quality or extra (Extra time)
         const st = { g, airings, index, screen: 'main',
@@ -273,6 +275,7 @@ Object.assign(SportsPage.prototype, {
 
     recordAct(name, el, st) {
         const w = this.window;
+        if (st.busy) return undefined; // what is being sent is what is shown: nothing changes until its answer
         switch (name) {
             case 'r-on': st.index = Number(el.getAttribute('data-index')) || 0; st.error = null; st.screen = 'main'; return w?.redraw('r:row:quality');
             case 'r-screen': {
@@ -319,6 +322,7 @@ Object.assign(SportsPage.prototype, {
             const fresh = this.front && SportView.game(this.front, g.id);
             if (fresh && !fresh.recording) fresh.recording = recording;
             this.render();
+            this.sessions?.draw();
         };
         const entry = { id, gameId: g.id, notice: null, sending: null };
         entry.send = (ctl = {}) => {
@@ -345,6 +349,7 @@ Object.assign(SportsPage.prototype, {
         this.cancels.set(id, entry);
         this.hideCancelled();
         this.render();
+        this.sessions?.draw();
         entry.notice = UI.undoable(`Recording of ${g.title} cancelled.`, {
             undo: () => { if (!entry.sending) restore(); },
             failText: 'The recording could not be cancelled.',

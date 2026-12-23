@@ -43,7 +43,22 @@ const PopUp = (() => {
         };
     }
 
-    /** Opens it; answers { close, update(spec) }. A row's `run` happens once it has closed, or in it with `stay: true`. */
+    /**
+     * For a dialog about to open: a press in it is one of its own, never the end of the double-click or the held key that opened it.
+     * Answers whether a press came too soon to be that.
+     */
+    function careful(dialog) {
+        const opened = typeof performance === 'undefined' ? 0 : performance.now();
+        dialog.el.addEventListener('keydown', (ev) => {
+            if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ') && !ev.target?.closest?.('[data-act="r-step"]')) ev.preventDefault();
+        });
+        return (ev) => ev.timeStamp - opened < 400;
+    }
+
+    /**
+     * Opens it; answers { close, update(spec) }. `careful`: no press in its first moments; `single`: a double click is one press.
+     * A row's `run` happens once it has closed, or in it with `stay: true`.
+     */
     function open(spec) {
         let rows = [];
         const dialog = UI.dialog.create({ title: spec.title, className: `popup${spec.side ? ' popup-side' : ''}`, onClose: () => { if (spec.onClose) spec.onClose(); } });
@@ -68,14 +83,11 @@ const PopUp = (() => {
         dialog.body.addEventListener('click', (ev) => {
             const hit = ev.target && ev.target.closest && ev.target.closest('[data-row]');
             const row = hit && rows[Number(hit.dataset ? hit.dataset.row : hit.getAttribute('data-row'))];
-            if (!row || (spec.careful && tooSoon(ev))) return;
+            if (!row || tooSoon?.(ev) || (spec.single && ev.detail > 1)) return;
             if (!row.stay) dialog.close();
             if (row.run) row.run();
         });
-        // A question is answered by a press of its own, never by the end of the double-click or the held key that opened it
-        const opened = typeof performance === 'undefined' ? 0 : performance.now();
-        const tooSoon = (ev) => ev.timeStamp - opened < 400;
-        if (spec.careful) dialog.el.addEventListener('keydown', (ev) => { if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ')) ev.preventDefault(); });
+        const tooSoon = spec.careful ? careful(dialog) : null;
         draw(spec);
         dialog.open();
         return { close: () => dialog.close(), update: draw, el: dialog.el };
@@ -101,7 +113,7 @@ const PopUp = (() => {
     const CHEVRON = icon('M9 6l6 6-6 6');
     const backHtml = (title) => `<button type="button" class="popup-back" data-act="r-screen" data-to="main" data-key="r:back" aria-label="${UI.escape(title)}, back">${icon('M15 6l-6 6 6 6')}<span>${UI.escape(title)}</span></button>`;
 
-    return { open, ask, askStop, heading, CHEVRON, backHtml };
+    return { open, ask, askStop, heading, careful, CHEVRON, backHtml };
 })();
 
 window.PopUp = PopUp;

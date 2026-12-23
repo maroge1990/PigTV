@@ -284,10 +284,12 @@ class App {
         window.location.replace('/login.html');
     }
 
-    /** Enter or Space on a [data-key-activate] element clicks it (see init). */
+    /** Enter or Space on a [data-key-activate] element clicks it (see init), once however long it is held. */
     activateFromKeyboard(e) {
         if (e.key !== 'Enter' && e.key !== ' ') return false;
         const el = e.target;
+        // Held down, it presses a button once: a card or a row would set and cancel its recording over and over. Not − and +.
+        if (e.repeat && el?.closest?.('button, [data-key-activate]') && !el.closest('[data-act="r-step"]')) { e.preventDefault(); return true; }
         if (!el || !el.hasAttribute || !el.hasAttribute('data-key-activate')) return false;
         e.preventDefault();
         el.click();

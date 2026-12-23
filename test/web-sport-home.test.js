@@ -205,6 +205,57 @@ test('a race weekend\'s sessions: a press records one, or takes it off again wit
     assert.match(h.b.context.toasts.at(-1)[0], /cancelled/);
 });
 
+test('a session is one press at a time, and the panel says at once what a press did', async () => {
+    const f = answer(), booked = () => f.games.find(g => g.id === 'm1');
+    f.games = [...f.games.filter(g => g.id !== 'f1'), session('m1', 'Qualifying', NOW + 3 * H), session('m2', 'Race', NOW + DAY)];
+    let read;
+    const h = await home({ front: f, request: (m, url) => (url === '/recordings/scheduled' ? new Promise(r => { read = () => r([]); }) : undefined) });
+    const row = () => panel.spec.rows.find(r => r.label === 'Qualifying'), writes = () => h.calls.filter(c => c[0] === 'schedule' || c[0] === 'POST').length;
+    h.p.press('m1');
+    const [panel] = h.popups;
+    assert.equal(panel.spec.single, true);
+    const first = row().run(), again = row().run();
+    await settle();
+    booked().recording = { scheduleId: 8, status: 'scheduled' };
+    read();
+    await Promise.all([first, again]);
+    assert.equal(writes(), 1, 'the second press waits for nothing and sends nothing');
+    assert.equal(row().mark, 'set');
+    await row().run();
+    assert.equal(row().mark, null, 'cancelled: the ring goes at once');
+    assert.match(h.b.context.toasts.at(-1)[0], /cancelled/);
+});
+
+test('a game that is over and was not recorded says so when pressed', async () => {
+    const f = answer();
+    f.games.push(...['finished', 'postponed'].map(status => ({ ...f.games.find(g => g.id === 'nxt'), id: status, title: status, recording: null, status })));
+    const h = await home({ front: f, request: (m, url) => (url === '/recordings' ? [] : undefined) });
+    for (const [id, words] of [['finished', 'finished has finished.'], ['postponed', 'postponed was postponed.']]) {
+        h.p.press(id);
+        await settle();
+        assert.equal(h.b.context.toasts.at(-1)[0], words);
+    }
+});
+
+test('a game not in the guide yet: its pop-up takes no press left over from the one that opened it', async () => {
+    const f = answer();
+    f.games.push({ ...f.games.find(g => g.id === 'nxt'), id: 'far', recording: null, channels: [], events: [], start: NOW + 2 * DAY });
+    const h = await home({ front: f });
+    h.p.press('far');
+    assert.deepEqual(h.popups[0].labels(), ['Record when it’s listed']);
+    assert.equal(h.popups[0].spec.careful, true);
+});
+
+test('a Test on one channel: with day 1 set, day 2 can still be recorded, and is the one offered', async () => {
+    const f = answer(), g = f.games.find(x => x.id === 'nxt'), c = g.channels[0];
+    const slot = (n) => ({ ...c, start: g.start + n * DAY, end: g.start + n * DAY + 7 * H });
+    Object.assign(g, { recording: { scheduleId: 4, status: 'scheduled' }, channels: [slot(0)], slots: [slot(0), slot(1)] });
+    const h = await home({ front: f });
+    assert.ok(h.menu('nxt').includes('Record another day'));
+    h.p.gameMenu('nxt').find(r => r.label === 'Record another day').run();
+    assert.equal(h.p.window.st.airings[h.p.window.st.index].start, g.start + DAY);
+});
+
 test('an old sport page\'s address opens the home and is replaced', async () => {
     const h = await home();
     h.went.length = 0;

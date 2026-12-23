@@ -76,10 +76,10 @@ function watching(on) {
 }
 const choose = async (s) => { const c = await engine._chooseProvider(scheduled.getById(s.id), await db.settings.get()); return { ...c, on: c.route.candidates[c.index].providerId }; };
 let made = 0;
-function book(channel, { startIn = HOUR, status = null, on = null } = {}) {
+function book(channel, { startIn = HOUR, lasts = HOUR, status = null, on = null } = {}) {
     const now = Date.now();
     const s = scheduled.create({ title: `Channel ${channel}`, description: null, source_id: A.id, channel_item_id: String(channel), channel_stable_id: `s${channel}`,
-        channel_name: `Channel ${channel}`, channel_logo: null, program_start: now + startIn, program_end: now + startIn + HOUR,
+        channel_name: `Channel ${channel}`, channel_logo: null, program_start: now + startIn, program_end: now + startIn + lasts,
         pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now + made++ });
     if (status) scheduled.setStatus(s.id, status);
     if (on) { running.push({ ...s, providerId: on.id }); coordinator.setRecordingsSource(() => running); }
@@ -303,4 +303,121 @@ test('a viewer is never asked, and no connection taken, on a provider whose only
     verdict = await coordinator.requestForRecording(s, settings, A.id);
     assert.equal(verdict.allowed, true, 'the second connection is there to take');
     assert.equal(coordinator.leftByRecordings(A.id, settings), 0, 'and counts once it is promised');
+});
+
+// Review round 2. K records channel 11 on the main provider; R, booked first, can go only there and starts once K has ended; L is
+// booked on K's channel and goes on into R.
+test('a recording that would outlast the one it joins is weighed by itself: it opens another provider, or waits, for one booked first', async () => {
+    const R = book(1, { startIn: HOUR / 2 + 60000 });
+    const K = book(11, { startIn: -HOUR / 2, status: 'recording', on: A });
+    const L = book(11, { startIn: -1000 });
+    watching(A);
+    const key = ingest.keyOf(coordinator.poolOf(A.id), (await route.routeFor(scheduled.getById(L.id))).candidates.find(c => c.providerId === A.id).url);
+    const settings = await db.settings.get();
+    const joining = async (how) => { const c = await engine._chooseProvider(scheduled.getById(L.id), settings, key, how); return { ...c, on: c.route.candidates[c.index].providerId }; };
+    let c = await joining({ outlasts: true });
+    assert.equal(c.on, B.id);
+    assert.equal(c.verdict.allowed, true);
+    assert.equal(c.joinId, undefined, 'a connection of its own');
+    coordinator.releaseLease(c.verdict.lease);
+    // no slot left for one: it may only join, which would cost R its recording
+    c = await joining({ outlasts: true, full: true });
+    assert.equal(c.verdict.allowed, false);
+    assert.equal(c.beatenBy?.id, R.id);
+    c = await joining({});
+    assert.equal(c.joinId, 5, 'over before K is: it joins');
+    scheduled.setStatus(R.id, 'cancelled');
+    c = await joining({ outlasts: true, full: true });
+    assert.equal(c.joinId, 5, 'and with nobody to lose by it');
+    // the tick asks it that way
+    scheduled.setStatus(R.id, 'scheduled');
+    engine._active.set(K.id, { schedule: scheduled.getById(K.id), ingestKey: key, providerId: A.id });
+    const opened = [];
+    replaceExport(ingest, 'subscribe', async ({ providerId }) => { opened.push(providerId); throw new Error('nothing is captured here'); });
+    const realRequest = coordinator.requestForRecording;
+    replaceExport(coordinator, 'requestForRecording', async (s, set, providerId) => { opened.push(providerId); return { allowed: false, reason: 'stopped here' }; });
+    try { await engine.tick(); } finally {
+        replaceExport(coordinator, 'requestForRecording', realRequest);
+        engine._active.delete(K.id);
+    }
+    assert.equal(opened[0], B.id);
+});
+
+test('recordings of one channel on two providers are two connections, and one booked on it shares whichever is there', async () => {
+    connections(A.id, 1); connections(B.id, 1); connections(C.id, 1);
+    const K = book(11, { startIn: -HOUR / 2, status: 'recording', on: A }), L = book(11, { startIn: -1000, status: 'recording', on: B });
+    const next = book(11, { startIn: 60000 }), other = book(12, { startIn: 60000 });
+    const list = await listed();
+    assert.deepEqual(list.get(other.id).beatenBy, [K.id, L.id], 'the third connection is kept for watching');
+    assert.equal(list.get(next.id).beatenBy, undefined, 'shares');
+});
+
+test('a booking that waits for the winner it already lost to costs nothing: nobody waits, and no viewer is asked, for it', async () => {
+    const W = book(2, { startIn: -HOUR / 2, lasts: HOUR / 2 + 60000 });
+    const R = book(1, { startIn: -2000 });
+    scheduled.setStatus(R.id, 'waiting', { clash_winner: W.id });
+    scheduled.setStatus(W.id, 'completed');
+    await viewer(B);
+    const c = await choose(book(11, { startIn: -1000 }));
+    assert.equal(c.on, A.id);
+    assert.equal(c.verdict.allowed, true);
+    assert.equal(coordinator._prompts.size, 0);
+});
+
+test('the question moves to another provider: its viewers are asked afresh, with their whole time to answer', async () => {
+    const s = scheduled.getById(book(12, { startIn: -1000 }).id), settings = await db.settings.get();
+    await viewer(A); await viewer(B);
+    await coordinator.requestForRecording(s, settings, A.id);
+    const asked = coordinator._prompts.get(s.id);
+    Object.assign(asked, { dueSince: Date.now() - HOUR });
+    const verdict = await coordinator.requestForRecording(s, settings, B.id);
+    assert.equal(verdict.allowed, false, 'nobody on it was asked: their stream is not taken');
+    assert.equal(verdict.prompted, true);
+    const now = coordinator._prompts.get(s.id);
+    assert.equal(now.providerId, B.id);
+    assert.ok(Date.now() - now.dueSince < 5000);
+    // the same provider again: the same question, its time running on
+    Object.assign(now, { dueSince: Date.now() - HOUR });
+    assert.equal((await coordinator.requestForRecording(s, settings, B.id)).allowed, true);
+});
+
+test('#549: a good provider that costs only a later booking comes before one with wrong sound; that one before costing one booked first', async () => {
+    const now = book(11, { startIn: -1000 });
+    const { candidates } = await route.routeFor(scheduled.getById(now.id));
+    route.noteWrongSound(candidates.find(c => c.providerId === B.id));
+    try {
+        const later = book(1, { startIn: 60000 });
+        let c = await choose(now);
+        assert.equal(c.on, A.id);
+        coordinator.releaseLease(c.verdict.lease);
+        watching(B);
+        c = await choose(now);
+        assert.equal(c.on, A.id, 'nor is the open one with wrong sound taken');
+        assert.equal(c.joinId, undefined);
+        coordinator.releaseLease(c.verdict.lease);
+        replaceExport(ingest, 'liveFor', real.liveFor);
+        scheduled.setStatus(later.id, 'cancelled');
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET created_at = ? WHERE id = ?').run(Date.now() - HOUR, book(1, { startIn: 60000 }).id);
+        c = await choose(now);
+        assert.equal(c.on, B.id, 'poor sound is better than no recording of the other');
+    } finally { sqlite.getDb().prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run(); }
+});
+
+test('a viewer already asked is asked no more once the recording waits for a booking instead', async () => {
+    const now = book(11, { startIn: -1000 });
+    await viewer(A); await viewer(B);
+    assert.equal((await choose(now)).verdict.prompted, true);
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET created_at = ? WHERE id = ?').run(Date.now() - HOUR, book(1, { startIn: 60000 }).id);
+    const { candidates } = await route.routeFor(scheduled.getById(now.id));
+    routing.quarantine(B.id, candidates.find(c => c.providerId === B.id).channelKey);
+    const c = await choose(now);
+    assert.ok(c.beatenBy);
+    assert.equal(coordinator._prompts.get(now.id).paused, true);
+});
+
+test('a linked backup whose account has expired is no way out of a clash', async () => {
+    connections(A.id, 1); connections(C.id, 3); connections(B.id, 1, Math.floor((Date.now() - HOUR) / 1000));
+    const all = [book(1), book(11)]; // 11 is on Second too, which has expired
+    const list = await listed();
+    assert.deepEqual(all.map(s => list.get(s.id).conflictsWith?.length), [1, 1]);
 });
