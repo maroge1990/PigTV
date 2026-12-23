@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 17:47:45 +0000
+Subject: [PATCH] tools: pictures in light mode too, when asked for
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSGdVKaUzg8VtEcfX8
+---
+ TESTING.md              |  2 +-
+ Tools/snapshot-store.py |  2 +-
+ Tools/snapshots.sh      | 11 +++++++++--
+ Tools/snapshots_test.py | 22 ++++++++++++++++++----
+ 4 files changed, 29 insertions(+), 8 deletions(-)
+
+diff --git a/TESTING.md b/TESTING.md
+index 1d24fd72..82ba61b4 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -103,7 +103,7 @@ every offline screen (`SnapshotBaselineUITests`, dark; the 13-inch iPad in lands
+ set by commit in `~/pigtv-build/pictures`; `check` photographs a later build once and compares it with that set; `accept` makes the
+ pictures that differed the stored ones when every difference is as intended, taking them a second time first. `check` takes only the screens the change can reach, by area
+ (`Tools/snapshot-select.py`, `Tools/snapshot-areas.json`; tests, no Mac needed: `python3 Tools/snapshot_select_test.py`, `python3 Tools/snapshots_test.py`; on a Mac also `python3 Tools/snapshot_diff_test.py`: what a mask may hide), and a few key ones; shared code, assets and
+-fixtures take every screen. **A new screen in the suite goes in that table.** It follows a file to the areas that name what it declares, one
++fixtures take every screen. Light mode is a run of its own with its own kept pictures: `PIGTV_SNAPSHOT_APPEARANCE=light` before the command. **A new screen in the suite goes in that table.** It follows a file to the areas that name what it declares, one
+ step, so a change that reaches another area some other way is seen only when every screen is taken (`PIGTV_SNAPSHOT_ALL=1`).
+ The app runs on a fixed clock and time zone (`Tools/snapshot-clock.c`, loaded into the simulator's app at launch, never linked), so the
+ hour of the run changes nothing, and stands still, so a slow launch doesn't move the Guide or a countdown; where a spinner turns is left out
+diff --git a/Tools/snapshot-store.py b/Tools/snapshot-store.py
+index aae94091..b2b1f459 100644
+--- a/Tools/snapshot-store.py
++++ b/Tools/snapshot-store.py
+@@ -25,7 +25,7 @@ import sys
+ 
+ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ SUITE = "PigTVUITests/SnapshotBaselineUITests.swift"
+-APPEARANCE = "dark"
++APPEARANCE = os.environ.get("PIGTV_SNAPSHOT_APPEARANCE") or "dark"
+ LANDSCAPE = ("ipad13",)  # Tools/snapshots.sh runs the landscape test on these
+ PNG = b"\x89PNG\r\n\x1a\n"
+ 
+diff --git a/Tools/snapshots.sh b/Tools/snapshots.sh
+index 261cecbf..5df10088 100644
+--- a/Tools/snapshots.sh
++++ b/Tools/snapshots.sh
+@@ -23,6 +23,7 @@
+ #                                                   this commit's pictures: those, and the stored pairs of all that matched
+ # Every picture that should be there is accounted for, on both sides, before anything is compared or kept (Tools/snapshot-store.py).
+ # PIGTV_SNAPSHOT_ALL=1: check takes every screen. The store: PIGTV_SNAPSHOT_STORE, default ~/pigtv-build/pictures.
++# PIGTV_SNAPSHOT_APPEARANCE=light: reference, check and accept in light mode, with pictures of their own (<store>/light); a run each.
+ #
+ # The app runs on a fixed clock and time zone (Tools/snapshot-clock.c), so a picture is the same at any hour; a run whose
+ # app did not have that clock fails. PIGTV_SNAPSHOT_CLOCK=real turns it off (capture only).
+@@ -271,6 +272,12 @@ compare() {
+ 
+ # The store: <commit>/shots and <commit>/again (a pair of captures of one build for each picture), conditions.txt.
+ STORE="${PIGTV_SNAPSHOT_STORE:-$HOME/pigtv-build/pictures}"
++export PIGTV_SNAPSHOT_APPEARANCE="${PIGTV_SNAPSHOT_APPEARANCE:-dark}"
++case "$PIGTV_SNAPSHOT_APPEARANCE" in
++    dark) SUITE_TEST=testEveryFixtureScreenDark ;;
++    light) SUITE_TEST=testEveryFixtureScreenLight; STORE="$STORE/light" ;;
++    *) echo "snapshots: PIGTV_SNAPSHOT_APPEARANCE is dark or light" >&2; exit 2 ;;
++esac
+ store() { /usr/bin/python3 Tools/snapshot-store.py "$@"; }
+ # The checkout is still exactly the commit the run began with (new files count: the package builds what it finds).
+ unmoved() { [ "$(git rev-parse HEAD)" = "$HEAD" ] && changes="$(git status --porcelain --untracked-files=normal)" && [ -z "$changes" ]; }
+@@ -282,9 +289,9 @@ standard() {
+     [ "$CLOCK" = fixed ] || { echo "snapshots: only pictures on the fixed clock are kept" >&2; exit 2; }
+     HEAD="$(git rev-parse HEAD)"
+     unmoved || { echo "snapshots: commit first: pictures are kept by commit" >&2; exit 2; }
+-    PIGTV_SNAPSHOT_ONLY="SnapshotBaselineUITests/testEveryFixtureScreenDark"
++    PIGTV_SNAPSHOT_ONLY="SnapshotBaselineUITests/$SUITE_TEST"
+     LANDSCAPE="SnapshotBaselineUITests/testEveryFixtureScreenInLandscapeOnIPad"
+-    export TEST_RUNNER_PIGTV_SNAPSHOT_APPEARANCES=dark
++    export TEST_RUNNER_PIGTV_SNAPSHOT_APPEARANCES="$PIGTV_SNAPSHOT_APPEARANCE"
+     WHOLE=1
+ }
+ 
+diff --git a/Tools/snapshots_test.py b/Tools/snapshots_test.py
+index 89b19ea6..579834ae 100644
+--- a/Tools/snapshots_test.py
++++ b/Tools/snapshots_test.py
+@@ -38,14 +38,16 @@ if tool == "xcodebuild":
+     screens = re.findall(r'"([\w-]+)"', re.search(r"static let screens = \[(.*?)\]", open("PigTVUITests/SnapshotBaselineUITests.swift").read(), re.S).group(1))
+     chosen = [s for s in env.get("TEST_RUNNER_PIGTV_SNAPSHOT_SCREENS", "").split(",") if s] or screens
+     result = after("-resultBundlePath"); os.makedirs(result)
++    look = env["TEST_RUNNER_PIGTV_SNAPSHOT_APPEARANCES"]
++    assert any("Screen" + look.capitalize() in a for a in args), args
+     for way in ["", "landscape-"][:1 + any("Landscape" in a for a in args)]:
+         for s in chosen:
+-            with open("%s/%s-%s-%sdark.png" % (result, device, s, way), "wb") as f:
++            with open("%s/%s-%s-%s%s.png" % (result, device, s, way, look), "wb") as f:
+                 f.write(PNG + (open("PigKit/Sources/SettingsUI/SignInView.swift", "rb").read() if s == "onboarding" else b"same"))
+             if s == "player":
+-                for n in "12": open("%s/%s-player-%sdark-moving-%s.png" % (result, device, way, n), "wb").write(PNG + n.encode())
++                for n in "12": open("%s/%s-player-%s%s-moving-%s.png" % (result, device, way, look, n), "wb").write(PNG + n.encode())
+             if s != env.get("FAKE_NO_CLOCK"):
+-                with open(app["PIGTV_CLOCK_PROOF"], "a") as f: f.write("%s %s dark\n" % (app["PIGTV_CLOCK_AT"], s))
++                with open(app["PIGTV_CLOCK_PROOF"], "a") as f: f.write("%s %s %s\n" % (app["PIGTV_CLOCK_AT"], s, look))
+     sys.exit()
+ if args[0] == "simctl":
+     if "--json" in args: print(json.dumps({"devices": {"SimRuntime." + r: [{"name": n, "udid": r}] for n, r in NAMES.items()}}))
+@@ -69,7 +71,7 @@ if tool == "snapshot-diff":
+     base, cand, again, only = read(args[0]), read(args[1]), read(after("--noise")) if "--noise" in args else {}, after("--screens").split(",") if "--screens" in args else None
+     if env.get("FAKE_DIFF_FAILS"): sys.exit(2)
+     if env.get("FAKE_RETAKEN"): open(sorted(glob.glob(args[0] + "/*.png"))[0], "ab").write(b"retaken")
+-    screen = lambda k: re.sub(r"(-landscape)?-dark$", "", k.split("-", 1)[1])
++    screen = lambda k: re.sub(r"(-landscape)?-(dark|light)$", "", k.split("-", 1)[1])
+     lines = []
+     for k, v in base.items():
+         if only and screen(k) not in only: continue
+@@ -168,6 +170,18 @@ class Snapshots(unittest.TestCase):
+             f.write(b"retaken")
+         self.assertIn("run check again", self.expect(2, "accept"))
+ 
++    def test_light_mode_has_pictures_of_its_own(self):
++        light = {"PIGTV_SNAPSHOT_APPEARANCE": "light"}
++        self.assertIn("no pictures", self.expect(2, "check", **light))  # the dark ones are no answer
++        self.expect(0, "reference", **light)
++        self.edit()
++        self.expect(1, "check", **light)
++        self.expect(2, "accept")  # a light check is not accepted as a dark one
++        self.expect(0, "accept", **light)
++        self.assertEqual(len(glob.glob(self.at + "/store/light/*/shots/tv/*-light.png")), 78)
++        self.expect(1, "check")  # the dark reference is still the first commit's
++        self.expect(2, "check", PIGTV_SNAPSHOT_APPEARANCE="blue")
++
+     def test_only_docs_take_nothing_and_say_so(self):
+         self.edit("x\n", "Tools/notes.md")
+         self.assertIn("nothing to take", self.expect(3, "check"))
+-- 
+2.43.0
+

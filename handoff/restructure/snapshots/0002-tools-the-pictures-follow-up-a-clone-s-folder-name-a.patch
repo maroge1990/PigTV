@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 14:44:25 +0000
+Subject: [PATCH] tools: the pictures' follow-up: a clone's folder name, a
+ crash's reason, a blinking cursor
+
+A clone under a folder called pictures-* finds its test run; a run that fails prints the app's crash report; the iPad's Search
+cursor counts as movement, so that picture can be compared again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSGdVKaUzg8VtEcfX8
+---
+ PigTVUITests/SnapshotBaselineUITests.swift | 17 ++++++++++++-----
+ Tools/snapshots.sh                         | 21 ++++++++++++++++++++-
+ Tools/snapshots_test.py                    |  2 +-
+ 3 files changed, 33 insertions(+), 7 deletions(-)
+
+diff --git a/PigTVUITests/SnapshotBaselineUITests.swift b/PigTVUITests/SnapshotBaselineUITests.swift
+index 9e5fdfa2..a289ac8b 100644
+--- a/PigTVUITests/SnapshotBaselineUITests.swift
++++ b/PigTVUITests/SnapshotBaselineUITests.swift
+@@ -40,13 +40,20 @@ final class SnapshotBaselineUITests: XCTestCase {
+ 
+     /// A shot once two in a row are the same (up to `timeout`); `moving` holds the last few before it when the screen
+     /// kept changing: one other picture can show a spinner at the same moment of its turn, and so not that it turns.
+-    private func settledShot(timeout: TimeInterval = 12) -> (XCUIScreenshot, moving: [XCUIScreenshot]) {
+-        var last = XCUIScreen.main.screenshot(), earlier: [XCUIScreenshot] = []
++    /// `caret`: a text cursor may be blinking, and two shots can catch it in the same state: seven in a row then, at uneven steps.
++    private func settledShot(timeout: TimeInterval = 12, caret: Bool = false) -> (XCUIScreenshot, moving: [XCUIScreenshot]) {
++        var last = XCUIScreen.main.screenshot(), earlier: [XCUIScreenshot] = [], same = 0, step = 0
+         let deadline = Date().addingTimeInterval(timeout)
+         while Date() < deadline {
+-            Thread.sleep(forTimeInterval: 0.8)
++            Thread.sleep(forTimeInterval: caret ? [0.1, 0.1, 0.5][step % 3] : 0.8)
++            step += 1
+             let next = XCUIScreen.main.screenshot()
+-            if next.pngRepresentation == last.pngRepresentation { return (next, []) }
++            if next.pngRepresentation == last.pngRepresentation {
++                same += 1
++                if same >= (caret ? 6 : 1) { return (next, []) }
++            } else {
++                same = 0
++            }
+             earlier = (earlier + [last]).suffix(6)
+             last = next
+         }
+@@ -62,7 +69,7 @@ final class SnapshotBaselineUITests: XCTestCase {
+         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "\(screen) did not launch")
+         Thread.sleep(forTimeInterval: 1.5)
+         if landscape { XCTAssertGreaterThan(app.frame.width, app.frame.height, "\(screen) is not in landscape") }
+-        let (shot, moving) = settledShot()
++        let (shot, moving) = settledShot(caret: screen.contains("search"))
+         let plain = "\(device)-\(screen)-\(landscape ? "landscape-" : "")\(appearance)"
+         let name = plain + (moving.isEmpty ? "" : "-unsettled")
+         attach(shot, name)
+diff --git a/Tools/snapshots.sh b/Tools/snapshots.sh
+index 23334e7b..261cecbf 100644
+--- a/Tools/snapshots.sh
++++ b/Tools/snapshots.sh
+@@ -76,6 +76,23 @@ import json, sys
+ for f in json.load(sys.stdin).get("testFailures", [])[:20]: print("   FAILED %s: %s" % (f.get("testName"), f.get("failureText", "")[:500]))' || true
+ }
+ 
++# Why the app crashed, if it did since the file $1 was written: its reports' reason and the crashed thread's first frames.
++crashes() {
++    find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name 'PigTV-*.ips' -newer "$1" 2>/dev/null | head -5 | while read -r report; do
++        /usr/bin/python3 - "$report" <<'PY' || true
++import json, sys
++with open(sys.argv[1], encoding="utf-8") as f:
++    f.readline()
++    r = json.load(f)
++print("   CRASHED %s: %s %s" % (sys.argv[1], r.get("exception"), r.get("asi", "")))
++images = r.get("usedImages", [])
++for t in r.get("threads", []):
++    for frame in t.get("frames", [])[:15] if t.get("triggered") else []:
++        print("      %s %s" % (images[frame["imageIndex"]].get("name"), frame.get("symbol", frame.get("imageOffset"))))
++PY
++    done
++}
++
+ # This checkout's own products, so a picture can only be of the app just built.
+ DERIVED="$(pwd)/$ROOT/derived"
+ 
+@@ -83,7 +100,7 @@ DERIVED="$(pwd)/$ROOT/derived"
+ # file each launch writes the time it read to.
+ clocked_run() {
+     products="$DERIVED/Build/Products"
+-    built="$(ls "$products"/*"$1"*.xctestrun 2>/dev/null | grep -v /pictures-)"
++    built="$(ls "$products"/*"$1"*.xctestrun 2>/dev/null | grep -v '/pictures-[^/]*$' || true)"
+     [ "$(echo "$built" | grep -c .)" = 1 ] || { echo "snapshots: not one .xctestrun for $1 in $products: $built" >&2; return 1; }
+     lib="$(pwd)/$ROOT/clock-$1.dylib"
+     case "$1" in appletvsimulator) os=tvos ;; *) os=ios ;; esac
+@@ -142,6 +159,7 @@ capture() {
+         set --
+         for s in $visual; do set -- "$@" "-only-testing:PigTVUITests/$s"; done
+         if [ -n "${LANDSCAPE:-}" ] && [ "$device" = ipad13 ]; then set -- "$@" "-only-testing:PigTVUITests/$LANDSCAPE"; fi
++        : > "$out/$device.began"
+         result="$out/$device.xcresult"; proof="$(pwd)/$out/$device.clock"
+         if [ "$CLOCK" = fixed ]; then
+             case " $ready " in *" $sdk "*) ;; *)
+@@ -169,6 +187,7 @@ capture() {
+         fi
+         ended="$(date +%s)"
+         failures "$result"
++        crashes "$out/$device.began"
+         xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+         mkdir -p "$out/$device/raw"
+         xcrun xcresulttool export attachments --path "$result" --output-path "$out/$device/raw" >/dev/null || status=1
+diff --git a/Tools/snapshots_test.py b/Tools/snapshots_test.py
+index a5fe2df9..89b19ea6 100644
+--- a/Tools/snapshots_test.py
++++ b/Tools/snapshots_test.py
+@@ -83,7 +83,7 @@ if tool == "snapshot-diff":
+ class Snapshots(unittest.TestCase):
+     @classmethod
+     def setUpClass(cls):
+-        cls.folder = tempfile.mkdtemp()
++        cls.folder = tempfile.mkdtemp(prefix="pictures-")  # a folder above may be called like the file the run adds
+         cls.first = os.path.join(cls.folder, "first")
+         repo, fakes = os.path.join(cls.first, "repo"), os.path.join(cls.folder, "bin")
+         os.makedirs(fakes)
+-- 
+2.43.0
+

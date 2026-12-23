@@ -1,0 +1,498 @@
+From 5d8929b3c069a613b23aa42717962c0c04894672 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:16 +0000
+Subject: [PATCH 2/2] Sport: icons that show the ball, the star beside an
+ event's name, names whole on an upright iPad
+
+"Start again" on the banners, words alone on buttons.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../PlayerUI/SportLineArt+PlayerUI.swift      | 25 ++++++++--
+ .../SportCore/SportFrontBannerRules.swift     |  2 +-
+ PigKit/Sources/SportUI/SportChannelCard.swift |  2 +-
+ PigKit/Sources/SportUI/SportGameCard.swift    | 19 ++++----
+ PigKit/Sources/SportUI/SportHoldMenu.swift    |  8 ----
+ PigKit/Sources/SportUI/SportHomeCards.swift   | 20 ++++----
+ PigKit/Sources/SportUI/SportHomePage.swift    | 47 ++++++++++++++-----
+ PigKit/Sources/SportUI/SportPages.swift       | 19 ++++++--
+ .../Sources/SportUI/SportScheduleViews.swift  |  2 +-
+ PigTVTests/SportFrontBannersTests.swift       |  2 +-
+ PigTVTests/SportFrontPhoneTests.swift         |  4 +-
+ PigTVTests/SportLookTests.swift               | 47 +++++++++++++++++++
+ PigTVUITests/SportPhoneFrontUITests.swift     |  2 +-
+ 13 files changed, 142 insertions(+), 57 deletions(-)
+ create mode 100644 PigTVTests/SportLookTests.swift
+
+diff --git a/PigKit/Sources/PlayerUI/SportLineArt+PlayerUI.swift b/PigKit/Sources/PlayerUI/SportLineArt+PlayerUI.swift
+index f2355e1..0a48ccb 100644
+--- a/PigKit/Sources/PlayerUI/SportLineArt+PlayerUI.swift
++++ b/PigKit/Sources/PlayerUI/SportLineArt+PlayerUI.swift
+@@ -4,7 +4,7 @@ import PigBase
+ import SportCore
+ 
+ /// #448 item 3 (1.20.1, Board E): with no team or competition logo, our line art for the sport stands in the badge's
+-/// slot: the whole drawing fitted to `badgeShare` of the badge, centred, in the text colour at 80 %, a stroke a badge
++/// slot: its main object fitted to `badgeShare` of the badge, centred, in the text colour at 80 %, a stroke a badge
+ /// can carry (`badgeStroke`). Never initials.
+ nonisolated extension SportLineArtRules {
+     static let badgeShare: CGFloat = 0.8
+@@ -13,9 +13,26 @@ nonisolated extension SportLineArtRules {
+     /// The stroke on a badge `side` points square.
+     static func badgeStroke(_ side: CGFloat) -> CGFloat { max(1.5, (side / 22 * 10).rounded() / 10) }
+ 
+-    /// The drawing's bounds in the canvas (every stroke's points); nil for a sport with no drawing.
++    /// Look review: a badge draws the drawing's main object alone, by stroke number in `SportLineArtData` (the ball; the
++    /// stumps and bat; the posts and ball; a wheel). Fitted whole, long pitch, net and grid lines shrank it to a fragment.
++    /// The other sports' drawings are one object already.
++    static let badgeStrokes: [String: [Int]] = [
++        "Football": Array(20...27) + Array(29...37) + Array(39...44) + Array(46...61) + [63],
++        "Cricket": [5, 7, 8, 10, 11] + Array(13...19) + Array(23...27),
++        "Australian football": [1, 3] + Array(6...14) + [16, 17, 19, 20],
++        "Rugby league": Array(4...9) + [12, 13, 14],
++        "Motorsport": [71, 72, 73],
++    ]
++
++    static func badgeArt(_ sport: String) -> [[CGPoint]] {
++        let all = strokes(sport)
++        guard let chosen = badgeStrokes[sport] else { return all }
++        return chosen.filter(all.indices.contains).map { all[$0] }
++    }
++
++    /// The badge drawing's bounds in the canvas (every stroke's points); nil for a sport with no drawing.
+     static func bounds(_ sport: String) -> CGRect? {
+-        let points = strokes(sport).flatMap { $0 }
++        let points = badgeArt(sport).flatMap { $0 }
+         guard let first = points.first else { return nil }
+         return points.dropFirst().reduce(CGRect(origin: first, size: .zero)) { box, point in
+             box.union(CGRect(origin: point, size: .zero))
+@@ -30,7 +47,7 @@ nonisolated extension SportLineArtRules {
+         let dx = (side - box.width * scale) / 2 - box.minX * scale
+         let dy = (side - box.height * scale) / 2 - box.minY * scale
+         var path = Path()
+-        for stroke in strokes(sport) {
++        for stroke in badgeArt(sport) {
+             guard let first = stroke.first else { continue }
+             path.move(to: first)
+             for point in stroke.dropFirst() { path.addLine(to: point) }
+diff --git a/PigKit/Sources/SportCore/SportFrontBannerRules.swift b/PigKit/Sources/SportCore/SportFrontBannerRules.swift
+index 11c0c3e..fcf2e40 100644
+--- a/PigKit/Sources/SportCore/SportFrontBannerRules.swift
++++ b/PigKit/Sources/SportCore/SportFrontBannerRules.swift
+@@ -111,7 +111,7 @@ nonisolated package enum SportFrontBannerRules {
+             case .unwatched: return [Button(label: noun.map { "Watch \($0)" } ?? "Watch", action: .fromStart)]
+             case .partial:
+                 return [Button(label: noun.map { "Resume \($0)" } ?? "Resume", action: .resume),
+-                        Button(label: "From start", action: .fromStart)]
++                        Button(label: RecordingActions.startAgain, action: .fromStart)]
+             case .watched: return [Button(label: "Watch again", action: .fromStart)]
+             case .none: return []
+             }
+diff --git a/PigKit/Sources/SportUI/SportChannelCard.swift b/PigKit/Sources/SportUI/SportChannelCard.swift
+index 235b18f..d3fefc9 100644
+--- a/PigKit/Sources/SportUI/SportChannelCard.swift
++++ b/PigKit/Sources/SportUI/SportChannelCard.swift
+@@ -259,7 +259,7 @@ struct SportChannelCard: View {
+             HStack(alignment: .firstTextBaseline, spacing: PigSpacing.s) {
+                 Text(best.name).font(DetailType.rowTitle).lineLimit(1).layoutPriority(1)
+                 if let number = best.number {
+-                    ChannelNumberText(number: String(number), font: DetailType.rowDetail).fixedSize()
++                    SportChannelNumber(number: number)
+                 }
+                 if action == .ended {
+                     Text("Not on now").font(DetailType.rowDetail).foregroundStyle(Color.pigSecondary).lineLimit(1)
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index 6ece133..e6820a7 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -195,10 +195,8 @@ struct SportRecordMenu: View {
+                         let run: @MainActor () -> Void = { flow.run(item, event: event, game: game, team: team, card: card, pages: pages) }
+                         if let gate { gate(run) } else { run() }
+                     } label: {
+-                        Label {
+-                            Text(item.title)
+-                            if let detail = item.detail { Text(detail) }
+-                        } icon: { Image(systemName: item.systemImage) }
++                        Text(item.title)
++                        if let detail = item.detail { Text(detail) }
+                     }
+                     .accessibilityIdentifier("menu.\(item.id)")
+                 }
+@@ -332,7 +330,7 @@ struct SportCardMenu: View {
+             let feeds = SportHoldMenu.feedsOnAir(watching, now: now)
+             let quality = presenter == nil ? [] : SportHoldMenu.qualityRows(feeds, event: watching)
+             ForEach(SportHoldMenu.rows(recordItems: items, qualityRows: quality), id: \.id) { row in
+-                Button(row.title, systemImage: row.systemImage) {
++                Button(row.title) {
+                     let open: @MainActor () -> Void
+                     switch row {
+                     case .record, .changeRecording:
+@@ -345,13 +343,13 @@ struct SportCardMenu: View {
+                 .accessibilityIdentifier("menu.\(row.id)")
+             }
+             if hold.remind {
+-                Button("Remind me", systemImage: "bell") { flow.remind(shown) }
++                Button("Remind me") { flow.remind(shown) }
+                     .accessibilityIdentifier("menu.remind")
+             }
+         } else if let shown {
+             // 1.12.0 (item 12, Q7 B): not on Apple TV (Select plays the best feed; the player's Quality list chooses).
+             if hold.watchAnother, SportPage.offersChoice, let presenter {
+-                Button("Watch another channel", systemImage: "play.rectangle.on.rectangle") {
++                Button("Watch another channel") {
+                     let open: @MainActor () -> Void = { presenter.open(watchEvent ?? shown, .channels, gameID: game?.id ?? card) }
+                     if let gate { gate(open) } else { open() }
+                 }
+@@ -359,7 +357,7 @@ struct SportCardMenu: View {
+             }
+             if hold.record { SportRecordMenu(flow: flow, event: shown, game: game, team: team, card: card) }
+             if hold.remind {
+-                Button("Remind me", systemImage: "bell") { flow.remind(shown) }
++                Button("Remind me") { flow.remind(shown) }
+                     .accessibilityIdentifier("menu.remind")
+             }
+         } else if let game, hold.record {
+@@ -381,10 +379,9 @@ private struct SportListingMenu: View {
+         if let presenter, let offer = presenter.futureOffer(game) {
+             Section("Record") {
+                 Button(offer == .record ? SportFutureRecord.recordTitle : SportFutureRecord.cancelTitle,
+-                       systemImage: offer == .record ? "record.circle" : "xmark.circle",
+                        role: offer == .record ? nil : .destructive) { presenter.answerFuture(game) }
+                     .accessibilityIdentifier("menu.recordWhenListed")
+-                Button(ProgrammeMenuItem.moreOptions.title, systemImage: ProgrammeMenuItem.moreOptions.systemImage) {
++                Button(ProgrammeMenuItem.moreOptions.title) {
+                     let open: @MainActor () -> Void = { flow.recordWhenListed(game, team: team, presenter: presenter) }
+                     if let gate { gate(open) } else { open() }
+                 }
+@@ -482,7 +479,7 @@ struct SportGameCard: View {
+         .buttonStyle(PigSurfaceButtonStyle(cornerRadius: SportCardMetrics.radius))
+         .contextMenu {
+             if let flow { SportCardMenu(flow: flow, game: game) }
+-            if let onPin { Button("Make this the hero", systemImage: "star") { onPin() } }
++            if let onPin { Button("Make this the hero") { onPin() } }
+         }
+         .accessibilityIdentifier("sport.front.game.\(game.id)")
+     }
+diff --git a/PigKit/Sources/SportUI/SportHoldMenu.swift b/PigKit/Sources/SportUI/SportHoldMenu.swift
+index 4d1ce18..acd4f23 100644
+--- a/PigKit/Sources/SportUI/SportHoldMenu.swift
++++ b/PigKit/Sources/SportUI/SportHoldMenu.swift
+@@ -31,14 +31,6 @@ nonisolated enum SportHoldMenu {
+             }
+         }
+ 
+-        var systemImage: String {
+-            switch self {
+-            case .record: "record.circle"
+-            case .changeRecording: "checkmark.circle"
+-            case .chooseQuality: "dial.medium"
+-            }
+-        }
+-
+         var id: String {
+             switch self {
+             case .record: "record"
+diff --git a/PigKit/Sources/SportUI/SportHomeCards.swift b/PigKit/Sources/SportUI/SportHomeCards.swift
+index 2018dc7..dc512bc 100644
+--- a/PigKit/Sources/SportUI/SportHomeCards.swift
++++ b/PigKit/Sources/SportUI/SportHomeCards.swift
+@@ -284,6 +284,7 @@ struct SportHomeSideRow: View {
+                        ground: .leagueCard, surface: surface, fallback: fallback)
+                 .sportLiveGridProbe(probe.map { "\($0).badge" })
+             Text(name).font(.system(size: nameSize, weight: .bold)).lineLimit(1).truncationMode(.tail)
++                .pigMinimumScale(0.8, size: nameSize) // an upright iPad cut "Liverpool"
+                 .sportLiveGridProbe(probe.map { "\($0).name" })
+             if followed {
+                 Image(systemName: "star.fill").font(.system(size: nameSize * 0.6)).foregroundStyle(Color.pigAccentText)
+@@ -319,7 +320,8 @@ struct SportHomeEventLines: View {
+     let logo: String?
+     let client: APIClient?
+     let metrics: SportHomeCardMetrics
+-    /// #448 (E2): a followed driver's or player's event: the rose star after the session line.
++    /// #448 (E2): a followed driver's or player's event: the rose star after its name (S4), not after the
++    /// session line ("Race").
+     var followed = false
+     /// #448 item 3: with no competition logo (or one that fails), the sport's line art in its slot.
+     var lineArt: String? = nil
+@@ -333,16 +335,16 @@ struct SportHomeEventLines: View {
+                 SportLineArtBadge(sport: lineArt, size: metrics.logoHeight)
+             }
+             VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                Text(title).font(.system(size: metrics.title, weight: .bold)).lineLimit(2).pigMinimumScale(0.85, size: metrics.title)
+-                if let subtitle {
+-                    HStack(spacing: PigSpacing.xs) {
+-                        Text(subtitle).font(.system(size: metrics.subtitle)).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                        if followed {
+-                            Image(systemName: "star.fill").font(.system(size: metrics.subtitle * 0.8))
+-                                .foregroundStyle(Color.pigAccentText).accessibilityHidden(true)
+-                        }
++                HStack(spacing: PigSpacing.xs) {
++                    Text(title).font(.system(size: metrics.title, weight: .bold)).lineLimit(2).pigMinimumScale(0.85, size: metrics.title)
++                    if followed {
++                        Image(systemName: "star.fill").font(.system(size: metrics.title * 0.6))
++                            .foregroundStyle(Color.pigAccentText).accessibilityHidden(true)
+                     }
+                 }
++                if let subtitle {
++                    Text(subtitle).font(.system(size: metrics.subtitle)).foregroundStyle(Color.pigSecondary).lineLimit(1)
++                }
+             }
+         }
+     }
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index 1c0aa04..6ed8a94 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -778,16 +778,16 @@ struct SportHomePage: View {
+         .focused($focus, equals: SportHomeRules.cardID(.catchUp, String(recording.id)))
+         #endif
+         .contextMenu {
+-            Button("Start again", systemImage: "arrow.counterclockwise") {
++            Button("Start again") {
+                 SportGamePress.playRecording(.fromStart, gameId: gameId, recordingId: recording.id, exact: true, app: app)
+             }
+             .accessibilityIdentifier("menu.startAgain")
+-            Button("Watched", systemImage: "checkmark.circle") {
++            Button(RecordingActions.watchedLabel(watched: false)) {
+                 SportGamePress.recordingAction(.toggleWatched, gameId: gameId, recordingId: recording.id, app: app,
+                                                watched: true)
+             }
+             .accessibilityIdentifier("menu.watched")
+-            Button("Delete", systemImage: "trash", role: .destructive) {
++            Button("Delete", role: .destructive) {
+                 SportGamePress.recordingAction(.delete, gameId: gameId, recordingId: recording.id, app: app,
+                                                asksFirst: { deleting = $0 })
+             }
+@@ -1077,24 +1077,45 @@ struct SportHomeLaneButtonStyle: ButtonStyle {
+     }
+ }
+ 
+-/// The page while its first answer comes: the three columns' card shapes.
++/// The page while its first answer comes: the card shapes of its three columns, or stacked on an upright iPad (it always
++/// drew columns, so the page jumped when it loaded).
+ struct SportHomePlaceholder: View {
+     let layout: SportHomeLayout
+ 
+     var body: some View {
+         PigLoadingPage(identifier: "sport.front.loading") {
+-            HStack(alignment: .top, spacing: CGFloat(layout.gap)) {
+-                ForEach(0..<3, id: \.self) { _ in
+-                    VStack(alignment: .leading, spacing: CGFloat(SportHomeLayout.cardGap)) {
+-                        PigPlaceholderBar(width: CGFloat(layout.cardWidth) * 0.4)
+-                            .frame(height: CGFloat(layout.headingHeight), alignment: .bottomLeading)
+-                        ForEach(0..<layout.rows, id: \.self) { _ in
+-                            PigPlaceholderBlock(width: CGFloat(layout.cardWidth), height: CGFloat(layout.cardHeight))
++            if layout.stacked {
++                VStack(alignment: .leading, spacing: CGFloat(SportHomeLayout.cardGap)) {
++                    ForEach(0..<3, id: \.self) { _ in
++                        VStack(alignment: .leading, spacing: CGFloat(SportHomeLayout.cardGap)) {
++                            PigPlaceholderBar(width: CGFloat(layout.cardWidth) * 0.4)
++                                .frame(height: CGFloat(layout.headingHeight), alignment: .bottomLeading)
++                            HStack(spacing: CGFloat(layout.gap)) {
++                                ForEach(0..<layout.perRow, id: \.self) { _ in
++                                    PigPlaceholderBlock(width: CGFloat(layout.cardWidth), height: CGFloat(layout.cardHeight))
++                                }
++                            }
+                         }
+-                        // #432: the lane's button.
+-                        PigPlaceholderBlock(width: CGFloat(layout.cardWidth), height: CGFloat(SportHomeLayout.button))
+                     }
+                 }
++            } else {
++                columns
++            }
++        }
++    }
++
++    private var columns: some View {
++        HStack(alignment: .top, spacing: CGFloat(layout.gap)) {
++            ForEach(0..<3, id: \.self) { _ in
++                VStack(alignment: .leading, spacing: CGFloat(SportHomeLayout.cardGap)) {
++                    PigPlaceholderBar(width: CGFloat(layout.cardWidth) * 0.4)
++                        .frame(height: CGFloat(layout.headingHeight), alignment: .bottomLeading)
++                    ForEach(0..<layout.rows, id: \.self) { _ in
++                        PigPlaceholderBlock(width: CGFloat(layout.cardWidth), height: CGFloat(layout.cardHeight))
++                    }
++                    // #432: the lane's button.
++                    PigPlaceholderBlock(width: CGFloat(layout.cardWidth), height: CGFloat(SportHomeLayout.button))
++                }
+             }
+         }
+     }
+diff --git a/PigKit/Sources/SportUI/SportPages.swift b/PigKit/Sources/SportUI/SportPages.swift
+index 180c1fd..6b73fec 100644
+--- a/PigKit/Sources/SportUI/SportPages.swift
++++ b/PigKit/Sources/SportUI/SportPages.swift
+@@ -363,13 +363,13 @@ extension View {
+             get: { choosing.wrappedValue != nil }, set: { if !$0 { choosing.wrappedValue = nil } }
+         ), titleVisibility: .visible, presenting: choosing.wrappedValue) { channel in
+             if !browse.isScheduled(event, on: channel) {
+-                Button("Record on \(channel.name)", systemImage: "record.circle") {
++                Button("Record on \(channel.name)") {
+                     choosing.wrappedValue = nil
+                     // Apple 114: the record page, on this channel (it lists the others too); this page closes first.
+                     play { app.record(event, onChannel: channel.id, card: gameID) }
+                 }
+             }
+-            Button("Watch \(channel.name) when it starts", systemImage: "alarm") {
++            Button("Watch \(channel.name) when it starts") {
+                 choosing.wrappedValue = nil
+                 play { app.watchWhenStarts(event, channel: channel, now: clock) }
+             }
+@@ -380,6 +380,15 @@ extension View {
+     }
+ }
+ 
++/// A channel's number in the channel picker: secondary, not the tertiary of `ChannelNumberText`, which was too pale on the
++/// recommended row's rose tint.
++struct SportChannelNumber: View {
++    let number: Int
++    var body: some View {
++        Text(verbatim: String(number)).font(DetailType.rowDetail).pigFigures().foregroundStyle(Color.pigSecondary).fixedSize()
++    }
++}
++
+ /// The row's words: name (and number), Recommended, Recording scheduled, Not on now.
+ private struct SportChannelTitle: View {
+     let channel: SportEventChannel
+@@ -396,7 +405,7 @@ private struct SportChannelTitle: View {
+             HStack(alignment: .firstTextBaseline, spacing: PigSpacing.s) {
+                 Text(channel.name).font(DetailType.rowTitle).lineLimit(1).pigMinimumScale(0.75, size: PigType.cardTitle).layoutPriority(1)
+                 if let number = channel.number {
+-                    ChannelNumberText(number: String(number), font: DetailType.rowDetail).fixedSize()
++                    SportChannelNumber(number: number)
+                 }
+             }
+             if compact, chip != nil || isBest {
+@@ -587,11 +596,11 @@ struct SportChannelPhoneRow: View {
+                 }
+                 if bestAction != .ended {
+                     HStack(spacing: PigSpacing.m) {
+-                        Button("Record…", systemImage: "record.circle") { open = false; record(best) }
++                        Button("Record…") { open = false; record(best) }
+                             .pigSecondaryButton()
+                             .accessibilityIdentifier("sport.channel.\(best.id).record")
+                         if bestAction == .wait {
+-                            Button("Watch at \(startText)", systemImage: "alarm") { open = false; watchAtStart(best) }
++                            Button("Watch at \(startText)") { open = false; watchAtStart(best) }
+                                 .pigSecondaryButton()
+                                 .accessibilityIdentifier("sport.channel.\(best.id).watchAt")
+                         }
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index f50b1a3..e4396fa 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -614,7 +614,7 @@ struct SportUpcomingCard: View {
+             } else if case .ask(_, let offer) = plannedPress(row) {
+                 // #540: a planned row's menu is Record alone, and only when the press would record.
+                 let item: SportHoldMenu.Row = offer == .record ? .record : .changeRecording
+-                Button(item.title, systemImage: item.systemImage) {
++                Button(item.title) {
+                     if let menuThen { menuThen(place) { pressPlanned(row) } } else { closeThen { pressPlanned(row) } }
+                 }
+                 .accessibilityIdentifier("menu.\(item.id)")
+diff --git a/PigTVTests/SportFrontBannersTests.swift b/PigTVTests/SportFrontBannersTests.swift
+index f553cf4..5a2b3df 100644
+--- a/PigTVTests/SportFrontBannersTests.swift
++++ b/PigTVTests/SportFrontBannersTests.swift
+@@ -215,7 +215,7 @@ final class SportFrontBannersTests: XCTestCase {
+         func touch(_ state: SportBanners.WatchState) -> [String] {
+             R.buttons(status: .finished, watch: .init(state: state), recording: nil, noun: nil, actions: false).map(\.label)
+         }
+-        XCTAssertEqual(touch(.partial), ["Resume", "From start"])
++        XCTAssertEqual(touch(.partial), ["Resume", "Start again"])
+         XCTAssertEqual(touch(.unwatched), ["Watch"])
+         XCTAssertEqual(touch(.watched), ["Watch again"])
+         #if os(tvOS)
+diff --git a/PigTVTests/SportFrontPhoneTests.swift b/PigTVTests/SportFrontPhoneTests.swift
+index c6589a3..c70af29 100644
+--- a/PigTVTests/SportFrontPhoneTests.swift
++++ b/PigTVTests/SportFrontPhoneTests.swift
+@@ -49,7 +49,7 @@ final class SportFrontPhoneTests: XCTestCase {
+         XCTAssertEqual(chosen.eventIndex, 1)
+         XCTAssertEqual(chosen.top?.kicker, "Premier League · 34 of 112 min")
+         XCTAssertEqual(chosen.top?.title, "Arsenal v Brentford")
+-        XCTAssertEqual(chosen.buttons.map(\.label), ["Resume", "From start"], "a recording plays without C-R's card")
++        XCTAssertEqual(chosen.buttons.map(\.label), ["Resume", "Start again"], "a recording plays without C-R's card")
+         XCTAssertEqual(chosen.actsOn, "espn:soccer/eng.1:11")
+         XCTAssertEqual(chosen.recordingId, 31)
+ 
+@@ -79,7 +79,7 @@ final class SportFrontPhoneTests: XCTestCase {
+         XCTAssertEqual(fp3.session?.name, "FP3")
+         XCTAssertEqual(fp3.markedSession, 0)
+         XCTAssertEqual(fp3.top?.kicker, "FP3 · 10 of 60 min")
+-        XCTAssertEqual(fp3.buttons.map(\.label), ["Resume FP3", "From start"])
++        XCTAssertEqual(fp3.buttons.map(\.label), ["Resume FP3", "Start again"])
+         XCTAssertEqual(fp3.actsOn, "espn:racing/f1:1:fp3")
+         XCTAssertEqual(fp3.recordingId, 40)
+ 
+diff --git a/PigTVTests/SportLookTests.swift b/PigTVTests/SportLookTests.swift
+new file mode 100644
+index 0000000..45f5cfe
+--- /dev/null
++++ b/PigTVTests/SportLookTests.swift
+@@ -0,0 +1,47 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PlayerUI
++@testable import SportCore
++@testable import SportUI
++
++/// The look review's Sport fixes (22 Dec 2026, app-review/FIXES-BY-SCREEN.md, "Sport").
++final class SportLookTests: XCTestCase {
++    /// A badge draws the drawing's main object alone: a ball is round, a wheel tall or round, never a wide pitch.
++    func testABadgeDrawsTheMainObjectOfTheLineArt() throws {
++        for (sport, chosen) in SportLineArtRules.badgeStrokes {
++            let all = SportLineArtRules.strokes(sport)
++            XCTAssertTrue(chosen.allSatisfy(all.indices.contains), "\(sport): every stroke exists")
++            XCTAssertEqual(Set(chosen).count, chosen.count, "\(sport): each once")
++            XCTAssertLessThan(chosen.count, all.count, "\(sport): not the whole drawing")
++        }
++        let ball = try XCTUnwrap(SportLineArtRules.bounds("Football"))
++        XCTAssertEqual(ball.width / ball.height, 1, accuracy: 0.1, "the ball, not the pitch")
++        XCTAssertEqual(SportLineArtRules.badgeArt("Golf").count, SportLineArtRules.strokes("Golf").count, "one object already: whole")
++    }
++
++    /// Mark, 23 Dec: the hold menu says what the press does, as the Recordings menu.
++    func testTheHoldMenuSaysMarkAsWatched() throws {
++        let page = try SourceFiles.text("SportHomePage.swift")
++        XCTAssertFalse(page.contains("Button(\"Watched\")"))
++        XCTAssertTrue(page.contains("Button(RecordingActions.watchedLabel(watched: false))"))
++    }
++
++    /// The star stands beside the event's name, not after its session line.
++    func testAFollowedEventsStarIsBesideItsName() throws {
++        let source = try SourceFiles.text("SportHomeCards.swift")
++        let start = try XCTUnwrap(source.range(of: "struct SportHomeEventLines"))
++        let lines = source[start.upperBound...]
++        let star = try XCTUnwrap(lines.range(of: "star.fill")), subtitle = try XCTUnwrap(lines.range(of: "if let subtitle"))
++        XCTAssertLessThan(star.lowerBound, subtitle.lowerBound)
++    }
++
++    /// The channel picker's numbers read on the recommended row's tint.
++    func testTheChannelPickersNumbersAreNotTertiary() throws {
++        for file in ["SportPages.swift", "SportChannelCard.swift"] {
++            let text = try SourceFiles.text(file)
++            XCTAssertTrue(text.contains("SportChannelNumber(number: number)"), file)
++            XCTAssertFalse(text.contains("ChannelNumberText(number:"), file)
++        }
++    }
++}
+diff --git a/PigTVUITests/SportPhoneFrontUITests.swift b/PigTVUITests/SportPhoneFrontUITests.swift
+index 2e8372c..513c81b 100644
+--- a/PigTVUITests/SportPhoneFrontUITests.swift
++++ b/PigTVUITests/SportPhoneFrontUITests.swift
+@@ -111,7 +111,7 @@ final class SportPhoneFrontUITests: XCTestCase {
+         let resume = app.buttons["sport.front.banner.button.0"]
+         let fromStart = app.buttons["sport.front.banner.button.1"]
+         XCTAssertEqual(resume.label, "Resume")
+-        XCTAssertEqual(fromStart.label, "From start")
++        XCTAssertEqual(fromStart.label, "Start again")
+         XCTAssertEqual(resume.frame.width, fromStart.frame.width, accuracy: 1, "\(resume.frame) and \(fromStart.frame)")
+         XCTAssertEqual(resume.frame.midY, fromStart.frame.midY, accuracy: 2, "side by side")
+         shot(app, "phone-front-follow-card")
+-- 
+2.43.0
+

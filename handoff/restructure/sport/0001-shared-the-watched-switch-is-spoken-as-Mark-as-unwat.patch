@@ -1,0 +1,56 @@
+From d73e16c2d11fe317c4988e5e7b7273a17204465b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 06:14:14 +0000
+Subject: [PATCH 1/2] shared: the watched switch is spoken as "Mark as
+ unwatched"
+
+---
+ PigKit/Sources/PigBase/RecordingActions+PigBase.swift | 4 ++--
+ PigTVTests/RecordingActionsTests.swift                | 2 +-
+ PigTVTests/SportFrontBannersTests.swift               | 2 +-
+ 3 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/RecordingActions+PigBase.swift b/PigKit/Sources/PigBase/RecordingActions+PigBase.swift
+index 605f75c..f938726 100644
+--- a/PigKit/Sources/PigBase/RecordingActions+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordingActions+PigBase.swift
+@@ -35,8 +35,8 @@ nonisolated package enum RecordingActions {
+         let toggle = [watchedTitle(watched: false), watchedTitle(watched: true)]
+         return toggle.contains(title) ? toggle : [title]
+     }
+-    /// VoiceOver: what the toggle does.
+-    package static func watchedLabel(watched: Bool) -> String { watched ? "Mark as not watched" : "Mark as watched" }
++    /// What the toggle does: a menu's words (Mark, 23 Dec 2026), and VoiceOver's for the short words on a button.
++    package static func watchedLabel(watched: Bool) -> String { watched ? "Mark as unwatched" : "Mark as watched" }
+ 
+     /// What the toggle sends (`PUT recordings/:id/position`): the position kept (the server needs one), and the flag
+     /// forced. 1.6.2 (item 27, Mark): Unwatched puts it back at the start (position 0), so Watch plays from the start
+diff --git a/PigTVTests/RecordingActionsTests.swift b/PigTVTests/RecordingActionsTests.swift
+index 06588e3..e856a3a 100644
+--- a/PigTVTests/RecordingActionsTests.swift
++++ b/PigTVTests/RecordingActionsTests.swift
+@@ -44,7 +44,7 @@ final class RecordingActionsTests: XCTestCase {
+         XCTAssertEqual(RecordingActions.watchedTitle(watched: false), "Watched")
+         XCTAssertEqual(RecordingActions.watchedTitle(watched: true), "Unwatched")
+         XCTAssertEqual(RecordingActions.watchedLabel(watched: false), "Mark as watched")
+-        XCTAssertEqual(RecordingActions.watchedLabel(watched: true), "Mark as not watched")
++        XCTAssertEqual(RecordingActions.watchedLabel(watched: true), "Mark as unwatched")
+ 
+         let partly = try recording(position: 2480)
+         let mark = RecordingActions.toggleBody(partly, progress: partly.progress())
+diff --git a/PigTVTests/SportFrontBannersTests.swift b/PigTVTests/SportFrontBannersTests.swift
+index 9d35233..f553cf4 100644
+--- a/PigTVTests/SportFrontBannersTests.swift
++++ b/PigTVTests/SportFrontBannersTests.swift
+@@ -227,7 +227,7 @@ final class SportFrontBannersTests: XCTestCase {
+         XCTAssertEqual(R.watchedTarget(R.Button(label: "Watched", action: .toggleWatched)), true)
+         XCTAssertEqual(R.watchedTarget(R.Button(label: "Unwatched", action: .toggleWatched)), false)
+         XCTAssertNil(R.watchedTarget(R.Button(label: "Watch", action: .watch)))
+-        XCTAssertEqual(R.spoken(R.Button(label: "Unwatched", action: .toggleWatched)), "Mark as not watched")
++        XCTAssertEqual(R.spoken(R.Button(label: "Unwatched", action: .toggleWatched)), "Mark as unwatched")
+         XCTAssertEqual(R.spoken(R.Button(label: "Watch race", action: .watch)), "Watch race")
+         XCTAssertEqual(R.noun("Race"), "race")
+         XCTAssertEqual(R.noun("Day 3"), "day 3")
+-- 
+2.43.0
+
