@@ -89,7 +89,7 @@ beforeEach(async () => {
     fs.writeFileSync(keyFile, pem, { mode: 0o600 });
     process.env.PIGTV_PUSH_TEAM_ID = TEAM;
     pushKey._reset(); alerts._reset();
-    sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
+    sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM push_retired; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
         DELETE FROM recordings; DELETE FROM scheduled_recordings; DELETE FROM recording_positions;`);
 });
 
@@ -177,6 +177,19 @@ test('a finished recording is told once, as Apple asks for it', async () => {
     assert.equal(body.pigtv.to, install(1)); // the registration it is for
     assert.equal(body.pigtv.scheduleId, id);
     assert.ok(Number.isInteger(body.pigtv.recordingId));
+});
+
+test('a registration that arrives late cannot take the address back', async () => {
+    const put = (user, n, seq) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(1), platform: 'iPhone', name: 'Phone', seq });
+    assert.equal((await put(mark, 1, 10)).status, 200);
+    assert.equal((await call(mark, 'DELETE', `/devices/${install(1)}?seq=20`)).status, 200);
+    const after = await put(mark, 1, 15); // sent before the removal
+    assert.deepEqual([after.status, after.body.code], [409, 'stale']);
+    assert.equal((await put(anna, 2, 30)).status, 200); // the next account on the phone
+    const late = await put(mark, 3, 25);
+    assert.deepEqual([late.status, late.body.code], [409, 'stale']);
+    assert.deepEqual((await call(anna, 'GET')).body.devices.map(d => d.installId), [install(2)]);
+    assert.equal((await put(mark, 1, 40)).status, 200); // made after both: asked for again
 });
 
 test('what was there before the first device registered is never told, and signing out and in again does not bring it back', async () => {

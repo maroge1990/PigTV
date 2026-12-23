@@ -41,6 +41,8 @@ const view = (req: Request) => {
         reminders: alertGames.reminders(req.user!.id)
     };
 };
+/** A write's number: undefined when none is sent, null when it is not one. */
+const seqOf = (v: unknown): number | undefined | null => (v === undefined ? undefined : Number.isSafeInteger(v) && (v as number) >= 0 ? v as number : null);
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 const bad = (res: Response, error: string) => res.status(400).json({ error });
 /** The id in the address, or null once a 400 has been sent. */
@@ -76,14 +78,17 @@ router.put('/reminders', (req, res) => {
 router.put('/devices/:installId', async (req, res) => {
     const installId = installOf(req, res);
     if (!installId) return;
-    const { token, platform, name, on = true } = (isObject(req.body) ? req.body : {}) as { token?: unknown; platform?: unknown; name?: unknown; on?: unknown };
+    const { token, platform, name, on = true, seq: given } = (isObject(req.body) ? req.body : {}) as { token?: unknown; platform?: unknown; name?: unknown; on?: unknown; seq?: unknown };
+    const seq = seqOf(given);
+    if (seq === null) return bad(res, 'seq must be a whole number');
     if (typeof token !== 'string' || !TOKEN.test(token)) return bad(res, 'token must be the address Apple gave the app, in hex');
     if (typeof platform !== 'string' || !PLATFORMS.includes(platform)) return bad(res, 'platform must be iPhone or iPad');
     if (typeof on !== 'boolean') return bad(res, 'on must be true or false');
     if (!alerts.available()) return res.status(409).json({ error: 'This server has no push key, so it cannot send alerts', code: 'unavailable' });
     const { id, sessionEpoch = 0, deviceId = null } = req.user!;
-    const registered = alertDevices.register({ installId, userId: id, epoch: sessionEpoch, deviceId, token: token.toLowerCase(), name: cleanLabel(name, 64), platform, on });
-    if (!registered) return res.status(409).json({ error: 'Another app is registered with this installId: make a new one and register again', code: 'newId' });
+    const registered = alertDevices.register({ installId, userId: id, epoch: sessionEpoch, deviceId, token: token.toLowerCase(), name: cleanLabel(name, 64), platform, on, seq });
+    if (registered === 'newId') return res.status(409).json({ error: 'Another app is registered with this installId: make a new one and register again', code: 'newId' });
+    if (registered === 'stale') return res.status(409).json({ error: 'A later change of this registration has already arrived', code: 'stale' });
     await alerts.joined();
     res.json(view(req));
 });
@@ -91,7 +96,9 @@ router.put('/devices/:installId', async (req, res) => {
 router.delete('/devices/:installId', (req, res) => {
     const installId = installOf(req, res);
     if (!installId) return;
-    alertDevices.remove(installId, req.user!.id); // already gone is as good
+    const seq = seqOf(typeof req.query.seq === 'string' && /^\d{1,16}$/.test(req.query.seq) ? Number(req.query.seq) : req.query.seq);
+    if (seq === null) return bad(res, 'seq must be a whole number');
+    alertDevices.remove(installId, req.user!.id, seq); // already gone is as good
     res.json({ success: true });
 });
 

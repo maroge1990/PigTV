@@ -2010,6 +2010,9 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   for several, `{ kind: "test" }`. Every one also has `to`: the `installId` it was sent to. The app acts on an alert only
   while it still holds that id (it makes a new one at sign-out); one without `to` only opens a page. Several recordings ready
   at once have the category `RECORDINGS_READY`, which has no buttons.
+- `PUT` and `DELETE` of a device take `seq`, a number higher than the app's last write (a time in milliseconds). A `PUT`
+  older than a write already seen for that id or address, or than the id's removal, answers 409 `stale`. The app makes a
+  new `installId` whenever alerts go off or the account changes.
 - **Never a score or a result.** A game is its two sides, or "your game" when they are not known. With Hide scores on, a finals game is
   only its stage, in this server's own words ("your semi-final"), never the feed's; a game whose stage
   is not known is "your game", unless its competition has no finals. Any other

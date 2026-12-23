@@ -173,6 +173,9 @@ paths:
                 "on":
                   type: boolean
                   default: true
+                seq:
+                  type: integer
+                  description: This write's number, higher than the app's last
               required:
                 - token
                 - platform
@@ -188,7 +191,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "409":
-          description: "The server has no push key (`code: unavailable`), or another account's app has this installId (`code: newId`)"
+          description: "The server has no push key (`code: unavailable`), another account's app has this installId (`code: newId`), or a later write has arrived (`code: stale`)"
           content:
             application/json:
               schema:
@@ -215,6 +218,11 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: seq
+          in: query
+          description: This write's number; a registration with an earlier one is refused from now on
+          schema:
+            type: integer
       responses:
         "200":
           description: OK

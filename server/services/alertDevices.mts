@@ -5,45 +5,66 @@
  * that address changes and at each launch. One address has one row, and one app has one account: whoever signed in on it
  * last. A new password, a revoked device and a deleted account remove their rows in the same write (deviceAuth.mts);
  * the sender checks the account once more before each alert. An address is never logged or sent to a client.
+ *
+ * Each write carries the app's `seq`, higher than its last: one that arrives late (a registration overtaken by a
+ * sign-out, or by the next account on the phone) is refused, so it cannot take the address back.
  */
 import * as sqlite from '../db/sqlite.mts';
 import type { Db } from '../db/types.mts';
 
 export interface PushDevice {
     install_id: string; user_id: string; epoch: number; device_id: string | null; token: string;
-    name: string | null; platform: string; enabled: number; created_at: number; updated_at: number;
+    name: string | null; platform: string; enabled: number; created_at: number; updated_at: number; seq: number;
 }
-export interface Registration { installId: string; userId: number | string; epoch: number; deviceId: string | null; token: string; name: string | null; platform: string; on: boolean }
+export interface Registration { installId: string; userId: number | string; epoch: number; deviceId: string | null; token: string; name: string | null; platform: string; on: boolean; seq?: number | undefined }
 export interface QuietHours { on: boolean; from: string; to: string }
 export interface Prefs { /** the kinds switched off: a kind added later starts on */ off: string[]; quietHours: QuietHours }
 
 /** An account's oldest registrations go past this many: an app deleted and installed again leaves one behind until Apple says so. */
 const MAX_DEVICES = 20;
+/** How long a removed `installId` is remembered, to refuse a registration of it still on its way. */
+const RETIRED_MS = 30 * 24 * 60 * 60 * 1000;
 const QUIET: QuietHours = { on: true, from: '22:00', to: '07:00' };
 
 const getDb = (): Db => sqlite.getDb();
 
-/** False: another account's app has this `installId`, at another address. Only the same phone, which sends both, changes hands. */
-function register(r: Registration, now = Date.now()): boolean {
+/**
+ * `newId`: another account's app has this `installId`, at another address (only the same phone, which sends both,
+ * changes hands). `stale`: a later write has been here, or the id was removed after this one was made.
+ */
+function register(r: Registration, now = Date.now()): 'ok' | 'newId' | 'stale' {
     const db = getDb(), user = String(r.userId);
     return db.transaction(() => {
         const held = db.prepare<[string], PushDevice>('SELECT * FROM push_devices WHERE install_id = ?').get(r.installId);
-        if (held && held.user_id !== user && held.token !== r.token) return false;
+        if (held && held.user_id !== user && held.token !== r.token) return 'newId';
+        if (r.seq !== undefined) {
+            const gone = db.prepare<[string, string], { seq: number }>('SELECT seq FROM push_retired WHERE install_id = ? AND user_id = ?').get(r.installId, user);
+            const later = db.prepare<[string, string, number], { n: number }>('SELECT COUNT(*) AS n FROM push_devices WHERE (install_id = ? OR token = ?) AND seq > ?').get(r.installId, r.token, r.seq)!.n;
+            if ((gone && gone.seq >= r.seq) || later) return 'stale';
+        }
         db.prepare('DELETE FROM push_devices WHERE install_id = ? OR token = ?').run(r.installId, r.token);
         // another account's: what was waiting for the last one is not for whoever holds the phone now
         if (held && held.user_id !== user) db.prepare('DELETE FROM alert_sends WHERE install_id = ?').run(r.installId);
-        db.prepare(`INSERT INTO push_devices (install_id, user_id, epoch, device_id, token, name, platform, enabled, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .run(r.installId, user, r.epoch, r.deviceId, r.token, r.name, r.platform, r.on ? 1 : 0, held?.user_id === user ? held.created_at : now, now);
+        db.prepare(`INSERT INTO push_devices (install_id, user_id, epoch, device_id, token, name, platform, enabled, created_at, updated_at, seq)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(r.installId, user, r.epoch, r.deviceId, r.token, r.name, r.platform, r.on ? 1 : 0, held?.user_id === user ? held.created_at : now, now, r.seq ?? 0);
         db.prepare(`DELETE FROM push_devices WHERE user_id = ? AND install_id NOT IN
             (SELECT install_id FROM push_devices WHERE user_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ${MAX_DEVICES})`).run(user, user);
-        return true;
+        return 'ok';
     })();
 }
 
-/** Signing out: the account's own registration only. */
-function remove(installId: string, userId: number | string): boolean {
-    return getDb().prepare('DELETE FROM push_devices WHERE install_id = ? AND user_id = ?').run(installId, String(userId)).changes > 0;
+/** Signing out: the account's own registration only. With `seq`, an earlier registration of it that arrives later is refused. */
+function remove(installId: string, userId: number | string, seq?: number, now = Date.now()): boolean {
+    const db = getDb(), user = String(userId);
+    return db.transaction(() => {
+        if (seq !== undefined) {
+            db.prepare('DELETE FROM push_retired WHERE at < ?').run(now - RETIRED_MS);
+            db.prepare(`INSERT INTO push_retired (install_id, user_id, seq, at) VALUES (?, ?, ?, ?)
+                ON CONFLICT (install_id, user_id) DO UPDATE SET seq = MAX(seq, excluded.seq), at = excluded.at`).run(installId, user, seq, now);
+        }
+        return db.prepare('DELETE FROM push_devices WHERE install_id = ? AND user_id = ?').run(installId, user).changes > 0;
+    })();
 }
 /** Apple says this address is dead: gone, unless the app has registered another since. */
 function removeToken(installId: string, token: string): void {
