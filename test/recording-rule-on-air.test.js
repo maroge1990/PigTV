@@ -221,7 +221,7 @@ for (const [league, id, title, name, start, session] of [['PGA Tour', 'espn:golf
             guide = [{ ...a, end: NOW + two[1] * M, channels: [{ ...a.channels[0], start: a.start, end: a.end }, { ...b, start: NOW + two[0] * M, end: NOW + two[1] * M }] }]; };
         rule('sport', league); espn(start, { id, league, sides: [], title, session: session ?? null, state: 'live' });
         sqlite.getDb().prepare("UPDATE sport_games SET data = json_set(data, '$.end', ?)").run(NOW + 2 * 24 * H);
-        for (const [one, two, found] of [[[-30, 30], [24, 24 + 300], 'two 24'], [[-30, 150], [144, 144 + 330], session ? 'one -30' : 'two 144'], [[-30, 150], [60, 60 + 20 * 60], 'one -30']]) {
+        for (const [one, two, found] of [[[-30, 30], [24, 24 + 300], 'two 24'], [[-30, 150], [144, 144 + 330], session ? 'one -30' : 'two 144'], [[-30, 150], [60, 60 + 20 * 60], 'one -30'], [[-10, 60], [54, 54 + 13 * 60], session ? 'one -10' : 'two 54']]) {
             again(); put(one, two);
             assert.deepEqual(await booked(), [found], `${one} or ${two}`);
         }

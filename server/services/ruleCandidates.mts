@@ -153,7 +153,7 @@ const saidNo = (gameId: string, a: Airing): boolean => booking(`${VIEWER_NO} OR 
  */
 function lengths(g: officialGames.OfficialGame): { usual: number; block: number; timed: boolean } {
     const match = oneMatch(g), timed = match || MOTOR.has(g.league), usual = (timed ? Math.min(usualHours(g.league, g.format), 8) : 8) * 3600e3;
-    return { usual, block: usual * (timed && !match ? 3 : 1.5), timed }; // a race's broadcast has much before and after it
+    return { usual, block: usual * (match ? 1.5 : timed ? 3 : 2), timed }; // a race's broadcast has much before and after it; a day of tennis runs to 14 h
 }
 /** How much of the game a showing still to come has, from its start. A block has only what is live, and nothing where nobody knows when that is. */
 function has(g: officialGames.OfficialGame, a: { start: number; end: number }): number {
