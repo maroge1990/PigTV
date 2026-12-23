@@ -228,6 +228,17 @@ test('one the viewer booked by hand and cancelled is not started by a rule, what
     assert.deepEqual(await booked(), ['one -40']);
 });
 
+test('another programme the viewer cancelled on that channel does not hold back the game', async () => {
+    espn(-30, { state: 'live' }); rule('team', 'Arsenal', { sport: 'Football' });
+    guide = [{ ...listing('one', -40, 90), aliases: ['EPL: Arsenal v Chelsea'] }];
+    for (const [title, from, to, found] of [['Preview', -45, -15, 1], ['Snooker', -60, 60, 1], ['EPL:  arsenal v Chelsea', -45, 85, 0]]) {
+        again();
+        const { id } = await engine.scheduleFromProgram({ sourceId: source.id, channelItemId: 'pos_one', channelName: 'one', title, programStart: NOW + from * M, programEnd: NOW + to * M });
+        await engine.cancelScheduled(id, { byViewer: true });
+        assert.equal((await booked()).length, found, title);
+    }
+});
+
 test('a cancel that lands while the rule is booking counts', async () => {
     espn(-30, { state: 'live' }); guide = [listing('one', -40, 90)]; rule('team', 'Arsenal', { sport: 'Football' });
     const { id } = await byHand(-40, 90), settings = db.settings.get;
