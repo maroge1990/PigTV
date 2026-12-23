@@ -197,8 +197,12 @@ export function linksWhileMissing(primarySourceId: number | string, primaryKey: 
     });
 }
 
-/** Does a match rest on the channel's name, not on its guide id alone? (An automatic raw-epg match has compared the names.) */
-const namesAgree = (c: Candidate | SiblingCandidate): boolean => c.method === 'raw-name' || c.method === 'raw-epg' || ('sameName' in c && c.sameName);
+/**
+ * Does a match rest on the channel's full name, not on its guide id alone? The matching itself leaves words out of the names it compares
+ * ("Nine Sydney", "Nine Melbourne"), which is enough for a link but not to say that its stream is still the same channel.
+ */
+const namesAgree = (p: PrimaryChannel, c: Candidate | SiblingCandidate): boolean => c.method === 'raw-name'
+    || (!!plainName(p.name) && plainName(p.name) === plainName(c.row.f.name) && (!p.region || !c.row.f.region || p.region === c.row.f.region));
 
 /** Plan and write the links of one provider. `candidates(p)` gives a channel's fresh candidates. */
 function commit({ where, params, backupSourceId, channels, candidates, exists, identity = () => null, now }: {
@@ -227,7 +231,7 @@ function commit({ where, params, backupSourceId, channels, candidates, exists, i
     for (const p of channels) {
         const k = `${p.sourceId}\u0000${p.key}`;
         const fresh = candidates(p);
-        const matched = new Set(fresh.filter(c => c.status === 'auto' && namesAgree(c)).map(c => c.streamId));
+        const matched = new Set(fresh.filter(c => c.status === 'auto' && namesAgree(p, c)).map(c => c.streamId));
         const rows = byChannel.get(k) || [];
         // What a stream was when it was linked stays noted, whatever it is now, unless it matches by its name too: a person's link
         // outlives the change, and (#581) a provider can give the number to another channel and leave the old guide id on it.

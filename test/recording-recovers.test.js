@@ -246,6 +246,27 @@ test('#581: a guide id alone does not say that a stream whose name changed is st
     } finally { guide.run(null); copy.run('Fox Sports 505', null); scheduled.setStatus(s.id, 'cancelled'); await noBackup(); }
 });
 
+test('#581: nor does a name that differs only in its city, with the guide id left on it', async () => {
+    const links = load('services/channelLinks.mts');
+    const main = d().prepare("UPDATE playlist_items SET name = ?, tvg_id = ? WHERE item_id = 'pos_1'"), copy = d().prepare("UPDATE backup_channels SET name = ?, tvg_id = ? WHERE stream_id = '5001'");
+    const was = d().prepare("SELECT name, tvg_id FROM playlist_items WHERE item_id = 'pos_1'").get();
+    const noted = () => d().prepare("SELECT backup_identity AS i FROM channel_links WHERE primary_key = 's101' AND rank = 1").get().i;
+    try {
+        await linkedBackup();
+        main.run('Nine Sydney', 'nine.au');
+        copy.run('Nine Sydney', 'nine.au');
+        d().prepare('UPDATE channel_links SET backup_identity = NULL').run();
+        await links.relinkAll();
+        assert.equal(noted(), 'Nine Sydney\nnine.au');
+        copy.run('Nine Melbourne', 'nine.au');
+        await links.relinkAll();
+        await links.relinkAll();
+        assert.equal(noted(), 'Nine Sydney\nnine.au');
+        const relist = unlist();
+        try { assert.deepEqual(links.linksWhileMissing(A.id, 's101'), []); } finally { relist(); }
+    } finally { main.run(was.name, was.tvg_id); copy.run('Fox Sports 505', null); await noBackup(); }
+});
+
 test('#567: nor is a link a person approved or made, however many syncs come between, until it is approved again', async () => {
     const links = load('services/channelLinks.mts');
     await linkedBackup();
