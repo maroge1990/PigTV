@@ -242,6 +242,12 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   - A capture under way is never stopped or shortened. When it is not of its game after all, the game is booked beside it
     (`releaseHits`). Known limit: begun before ESPN corrected the time, it can keep the game waiting when there is one slot.
 
+- **A booking made by hand follows its programme** (D-97, `recordingGuideStart.mts`): after a guide update, one that has not begun and whose
+  title is no longer at its time goes to the airing of that title on its channel, within 6 h, that the guide did not list before
+  (`schedule_airing` keeps what it listed). It keeps its paddings and at least its length. It stays when two fit about as well, when the
+  guide has a hole at the old time, when another booking has the new airing, or when it was never seen at a time of the guide's. The episode, else the
+  description, decides between several. Limit: one already recording is not moved, and a guide that is wrong for one update moves it until the next.
+
 - **One game, one active schedule** (#329; C-M). `scheduleFromProgram`, which the route and every rule use, checks for an
   active schedule of the same `gameId` (household-wide) and inserts in one synchronous SQLite transaction; a hit is
   answered as `alreadyScheduled` and creates nothing. A rule that hits one records it as its hit without taking it over

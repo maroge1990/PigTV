@@ -1155,3 +1155,11 @@ reviews.
   calls it. Words are fixed sentences made as it is sent. Without a push key and a registered device it does nothing.
 - **Consequence:** an alert can be up to a minute late. Quiet hours (10 pm to 7 am) start on and can be changed: Claude's proposal,
   not confirmed by Mark. The key is a file on the server only.
+
+### D-97. A recording booked by hand follows its programme when the guide moves it (24 Dec 2026; Mark)
+
+- **Context:** only its end followed the guide. A programme moved to another time was missed, and what replaced it was recorded. A rule's
+  bookings already followed.
+- **Choice:** Mark: it follows, earlier or later. Claude's rules: the same title on the same channel within 6 hours, at a time the guide did not
+  list before; when that is not clear, it stays.
+- **Consequence:** a moved booking can clash with another, which the clash rules settle as for any booking (D-42, D-93). It keeps a choice made for it in a clash.
