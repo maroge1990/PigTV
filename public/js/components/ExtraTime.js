@@ -45,25 +45,32 @@ const ExtraTime = {
 
     /**
      * Presses of − and + in `el`: `step(field, delta)` once a press, and again and again while it is held, until it is let
-     * go or answers false. The click that ends a hold steps no more; a single press is the click, so a keyboard works the same.
+     * go, the pointer leaves the button, or it answers false. The click that ends a hold steps no more; a single press is the click, so a keyboard works the same.
      */
     listen(el, step) {
-        let timer = null, held = false;
+        let timer = null, held = false, box = null;
         const at = (e) => { const b = e.target?.closest?.('[data-act="r-step"]'); return b && !b.disabled ? [b.getAttribute('data-field'), Number(b.getAttribute('data-delta')) || 0] : null; };
         // let go anywhere (the pressed button is redrawn as it repeats, so the release may land elsewhere); the click
         // that follows a hold, if any, comes in the same turn: after it, a press (or a key) steps again
         const stop = () => {
             const was = timer !== null || held;
             clearTimeout(timer); timer = null;
-            document.removeEventListener('pointerup', stop); document.removeEventListener('pointercancel', stop);
+            for (const type of ['pointerup', 'pointercancel']) document.removeEventListener(type, stop);
+            document.removeEventListener('pointermove', moved);
+            window.removeEventListener?.('blur', stop);
             if (was) setTimeout(() => { held = false; }, 0);
         };
+        // by its place, as the button itself is redrawn while it repeats
+        const moved = (e) => { if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) stop(); };
         el.addEventListener('pointerdown', (e) => {
             stop();
             held = false;
             const press = at(e);
-            if (!press) return;
-            document.addEventListener('pointerup', stop); document.addEventListener('pointercancel', stop);
+            if (!press || e.button) return; // the main button only
+            box = e.target.closest('[data-act="r-step"]').getBoundingClientRect?.() || null;
+            for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, stop);
+            if (box) document.addEventListener('pointermove', moved);
+            window.addEventListener?.('blur', stop);
             const tick = (ms) => {
                 timer = setTimeout(() => {
                     held = true;

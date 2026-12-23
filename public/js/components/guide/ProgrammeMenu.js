@@ -14,7 +14,13 @@ Object.assign(EpgGuide.prototype, {
         const origin = this.focusIdentity();
         const opener = document.activeElement;
         const dialog = UI.dialog.create({ title: data.title || 'Programme details', className: 'popup popup-form', onClose: () => this.restoreFocus(origin) });
-        const { body, footer } = dialog;
+        const { body, footer } = dialog, tooSoon = PopUp.careful(dialog);
+        // One thing at a time: while something is being sent nothing here can change or be sent too.
+        let busy = false;
+        const alone = (run) => async () => {
+            busy = true; body.setAttribute('aria-busy', 'true');
+            try { return await run(); } finally { busy = false; body.removeAttribute('aria-busy'); }
+        };
 
         const start = new Date(data.start);
         const stop = new Date(data.stop);
@@ -32,9 +38,10 @@ Object.assign(EpgGuide.prototype, {
         const main = onAir ? ['modal-watch', 'Watch now'] : canRecord && !scheduled ? ['modal-record', 'Record'] : null;
         const rows = [];
         if (canRecord && !scheduled && onAir) rows.push(['modal-record', 'Record']);
+        // Cancel first: it has the focus when the window opens, and an Undo.
+        if (scheduled) rows.push(['modal-cancel-recording', scheduled.status === 'recording' ? 'Stop recording' : 'Cancel recording', true]);
         // #62: as the Apple app's Record page: every new episode (newOnly true) or every episode, repeats too (false).
         if (canRecord) rows.push(['modal-record-series-new', 'Record every new episode'], ['modal-record-series', 'Record every episode']);
-        if (scheduled) rows.push(['modal-cancel-recording', scheduled.status === 'recording' ? 'Stop recording' : 'Cancel recording', true]);
 
         // Extra time: only what was changed is sent, the server applies the usual (Settings' padding) for the rest.
         const st = { screen: 'main', pre: null, post: null, usual: { pre: null, post: null } };
@@ -48,18 +55,18 @@ Object.assign(EpgGuide.prototype, {
                 + (canRecord && !scheduled ? `<button type="button" class="popup-row" id="modal-extra" data-act="r-screen" data-to="extra" data-key="r:row:extra"><span class="popup-words"><span class="popup-label">Extra time</span></span><span class="popup-value pig-amount" id="modal-extra-value">${e(ExtraTime.words(pad()))}</span>${PopUp.CHEVRON}</button>` : '')
                 + rows.map(([id, label, danger]) => `<button type="button" class="popup-row${danger ? ' is-danger' : ''}" id="${id}"><span class="popup-label">${label}</span></button>`).join('');
             footer.innerHTML = main && !extra ? `<button type="button" class="btn btn-primary" id="${main[0]}">${main[1]}</button>` : '';
-            for (const [id, run] of Object.entries(actions)) { const b = dialog.el.querySelector(`#${id}`); if (b) b.onclick = run; }
+            for (const [id, run] of Object.entries(actions)) { const b = dialog.el.querySelector(`#${id}`); if (b) b.onclick = (ev) => (tooSoon(ev) || (busy && id !== 'modal-watch') ? undefined : run()); }
             if (focus) dialog.el.querySelector(`[data-key="${focus}"]`)?.focus?.();
         };
         body.addEventListener('click', (e) => {
             const to = e.target?.closest?.('[data-act="r-screen"]')?.getAttribute('data-to');
-            if (!to) return;
+            if (!to || busy || tooSoon(e)) return;
             st.screen = to;
             draw(to === 'extra' ? 'r:back' : 'r:row:extra');
         });
         ExtraTime.listen(dialog.el, (field, delta) => {
             const next = ExtraTime.step(pad(), field, delta);
-            if (next === null || !dialog.isOpen()) return false;
+            if (next === null || busy || !dialog.isOpen()) return false;
             st[field] = next === st.usual[field] ? null : next;
             draw();
             return true;
@@ -79,10 +86,8 @@ Object.assign(EpgGuide.prototype, {
             // plainly and the Guide shows what the server holds.
             const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
             const endedText = `${data.title} had already ended, so there was nothing to cancel.`;
-            let asked = false; // a second press while the first is being checked would cancel it twice, and lose its Undo
-            actions['modal-cancel-recording'] = async () => {
-                if (asked) return;
-                asked = true;
+            // (a second press while the first is being checked would cancel it twice, and lose its Undo: alone)
+            actions['modal-cancel-recording'] = alone(async () => {
                 if (scheduled.status === 'recording') {
                     // Stopping ends a recording for good, so it asks first; then it happens at once.
                     close();
@@ -100,7 +105,7 @@ Object.assign(EpgGuide.prototype, {
                 }
                 // Moved to another channel or airing since this menu opened (it keeps its id): not this programme's to cancel.
                 // Not known (the read failed): nothing is sent, and the menu stays to try again. Gone from the list: the server says it ended.
-                if (!await this.loadSchedules()) { asked = false; if (dialog.isOpen()) UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
+                if (!await this.loadSchedules()) { if (dialog.isOpen()) UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
                 // Closed meanwhile: nothing is cancelled. Opened again and cancelled there, that one has the Undo.
                 if (!dialog.isOpen()) return;
                 const row = this.schedules.find((r) => r.id === scheduled.id);
@@ -146,17 +151,17 @@ Object.assign(EpgGuide.prototype, {
                         finally { if (!leaving()) { await this.loadSchedules(); this.syncRecordingMarks?.(); } }
                     }
                 });
-            };
+            });
         }
         if (canRecord) {
-            actions['modal-record'] = async () => {
+            actions['modal-record'] = alone(async () => {
                 await this.scheduleRecording({ ...data, ...changed(), typed: changed() });
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();
                 close();
-            };
+            });
             // R5: every airing of this title on this channel; #62: `newOnly` is always sent, as the Apple app sends it.
-            const addSeries = (newOnly) => async () => {
+            const addSeries = (newOnly) => alone(async () => {
                 const kept = await this.keepBooking(data);
                 try {
                     const rule = await API.recordings.addRule({ kind: 'series', match: data.title, sourceId: parseInt(data.sourceId, 10),
@@ -169,7 +174,7 @@ Object.assign(EpgGuide.prototype, {
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();
                 close();
-            };
+            });
             actions['modal-record-series-new'] = addSeries(true);
             actions['modal-record-series'] = addSeries(false);
         }
