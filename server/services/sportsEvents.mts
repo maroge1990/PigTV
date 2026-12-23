@@ -1335,7 +1335,7 @@ function eventOut(ev: SportEvent, now: number, isFav: FavTest, withRule = false)
 function competitionOf(built: Built, now: number): (ev: SportEvent) => string {
     if (!built.named) {
         built.named = new Map();
-        try { if (sportsFixtures.enabled()) built.named = fixtureListings.competitionsOf(built.events, officialGames.games(now, WINDOW_MS)); }
+        try { if (sportsFixtures.enabled()) built.named = fixtureListings.competitionsOf(built.events, () => officialGames.games(now, WINDOW_MS)); }
         catch (err: any) { console.warn('[Sports] listings that name no competition:', err.message); }
     }
     const named = built.named;

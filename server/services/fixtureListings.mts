@@ -319,20 +319,20 @@ async function unnamedListings<E extends GuideEvent>(games: JoinCandidate[], eve
 /**
  * #590: the events that name no competition ("Hull City vs Liverpool", its league only the guide's category, "Sport"), each
  * with the competition of the one game it is of, as a recording rule finds it: the pages join within a competition.
- * `games`: every competition's, or a listing two games fit would look like one's.
+ * `games`: every competition's, or a listing two games fit would look like one's; asked for only if there is such an event.
  */
-function competitionsOf<E extends GuideEvent>(events: Iterable<E>, games: JoinCandidate[]): Map<E, string> {
+function competitionsOf<E extends GuideEvent>(events: Iterable<E>, games: () => JoinCandidate[]): Map<E, string> {
     const out = new Map<E, string>();
     let gameOf: ReturnType<typeof onlyGame> | null = null;
     for (const e of events) {
         if ((e.kind && e.kind !== 'event') || classify.canonicalLeague(e.league)) continue;
-        const game = (gameOf ??= onlyGame(games))(e);
+        const game = (gameOf ??= onlyGame(games()))(e);
         if (game) out.set(e, game.league);
     }
     return out;
 }
 /** The same events, those with their competition. */
-function withCompetitions<E extends GuideEvent>(events: E[], games: JoinCandidate[]): E[] {
+function withCompetitions<E extends GuideEvent>(events: E[], games: () => JoinCandidate[]): E[] {
     const known = competitionsOf(events, games);
     return known.size ? events.map(e => (known.has(e) ? { ...e, league: known.get(e)! } : e)) : events;
 }
