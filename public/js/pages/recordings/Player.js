@@ -35,6 +35,7 @@ Object.assign(RecordingsPage.prototype, {
 
         document.body.appendChild(overlay);
         this._playerOverlay = overlay;
+        overlay._at = this.addressNow();
         // Escape closes it, and focus returns to what opened it when it closes.
         this._playerOpener = document.activeElement;
         const controls = overlay._controls = new RecordingControls(overlay, { id, watching: watch, close: () => this.closePlayer(), clock: (sec) => this.formatClock(sec) });
@@ -43,7 +44,7 @@ Object.assign(RecordingsPage.prototype, {
         overlay.setAttribute('tabindex', '-1');
         overlay.focus?.(); // Tab goes on to Close
         // The page behind takes no focus while the player covers it; a floating picture gives it back.
-        controls.onFloat = (floating) => { this.coverPage(!floating); if (floating) this.focusPlayerOpener(); };
+        controls.onFloat = (floating) => { if (!floating) overlay._at = this.addressNow(); this.coverPage(!floating); if (floating) this.focusPlayerOpener(); };
         this.coverPage(true);
         if (this.app?.player?._playing) this.app.player.userStop(); // a floating channel ends: one thing plays
 
@@ -59,6 +60,24 @@ Object.assign(RecordingsPage.prototype, {
         else area.innerHTML = '';
         overlay.querySelector('.recording-player-box')?.classList?.toggle('has-status', !!kind);
         overlay._controls?.show();
+    },
+
+    /** The history entry the page under the player is at. */
+    addressNow() {
+        return window.history ? { state: window.history.state, url: window.location.href } : null;
+    },
+
+    /**
+     * #564: Back with a recording covering the page closes it and leaves the page as it was, its address put back.
+     * False when there is none to close (a floating picture covers nothing).
+     */
+    backClosesPlayer() {
+        const overlay = this._playerOverlay;
+        if (!overlay || overlay.hidden) return false;
+        const at = overlay._at;
+        this.closePlayer();
+        if (at) window.history.pushState(at.state, '', at.url);
+        return true;
     },
 
     coverPage(covered) {
