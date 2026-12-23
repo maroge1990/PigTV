@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn } from './childSpawn.mts';
 import * as db from '../db.mts';
 import { getUserAgent } from '../db.mts';
 import { scheduled as scheduledDb, recordings as recordingsDb, initSchema } from '../db/recordingsDb.mts';

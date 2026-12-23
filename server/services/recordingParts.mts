@@ -6,7 +6,8 @@
  * only finds the words for the recording's note: a few seconds of each part, played from its own pieces and from the MP4.
  */
 import fs from 'node:fs';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { spawn } from './childSpawn.mts';
 import * as media from './recordingMedia.mts';
 import { epochs, epochSeconds } from './recordingEpochs.mts';
 import path from 'node:path';
