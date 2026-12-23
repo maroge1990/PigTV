@@ -259,7 +259,8 @@ the previous image first):
   A leftover folder with footage but no mark of this database is kept the same way, also one from before build 1213 whose
   recording was deleted. Nothing limits how much they take, and only the log and this folder list them.
 - At a start, a folder whose mark is another recording's is kept the same way. The recording that had its number goes on without
-  what it had recorded so far (its gap says how much), or shows as failed if its time was over.
+  what it had recorded so far (its gap says how much), or shows as failed if its time was over. While a mark cannot be read, nothing is
+  recorded into, made from or deleted in that folder; it is looked at again.
 
 **Rolling back that restore** (from the same folder, `before-restore-<date-time>`):
 

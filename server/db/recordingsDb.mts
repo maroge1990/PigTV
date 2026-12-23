@@ -872,6 +872,11 @@ const recordings = {
         initSchema();
         return !!getDb().prepare('SELECT 1 FROM recording_folders WHERE identity = ?').get(identity);
     },
+    /** Its folder has no mark that counts: until it has one, the number alone says whose it is. */
+    folderUnmarked(id: number): void {
+        initSchema();
+        getDb().prepare('UPDATE recording_folders SET recording_id = NULL WHERE recording_id = ?').run(id);
+    },
     /** The mark is in the recording's folder: from here a folder of its number without it is another's. */
     folderMarked(identity: string, id: number): void {
         getDb().prepare('UPDATE recording_folders SET recording_id = ? WHERE identity = ?').run(id, identity);

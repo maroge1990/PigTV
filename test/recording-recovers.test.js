@@ -860,6 +860,99 @@ test('#580: a recording whose folder is gone goes on in a new one that is its ow
     assert.equal(keptOf(id).length, 0);
 });
 
+// Codex round 1 on the marks: what cannot be read or written now.
+/** Run `fn` with every read of this folder's mark refused. */
+async function unreadable(workDir, fn) {
+    const read = fs.readFileSync;
+    fs.readFileSync = (file, ...a) => { if (String(file) === path.join(workDir, 'identity')) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return read(file, ...a); };
+    try { return await fn(); } finally { fs.readFileSync = read; }
+}
+
+for (const state of ['finishing', 'capturing']) test(`#580: with a mark that cannot be read a recording is not finished, nor its folder deleted (${state}, its time over)`, async () => {
+    const { id, workDir } = stopped({ state, its: 'of-another-database', windowMs: -1000 });
+    const real = Date.now;
+    try {
+        await unreadable(workDir, async () => {
+            await engine._reconcileOnStartup();
+            for (let i = 0; i < 5; i++) await segments.processQueue();
+            assert.deepEqual([recordings.getById(id).status, recordings.getById(id).segment_state], ['recording', 'finishing']);
+            assert.equal(piece(workDir), 'ANOTHER PROGRAMME');
+        });
+        Date.now = () => real() + 3600e3; // it can be read again when it is next looked at
+        await drainSegmentQueue(segments, recordings);
+    } finally { Date.now = real; }
+    assert.equal(recordings.getById(id).status, 'failed');
+    assert.equal(piece(path.join(workRoot, keptOf(id)[0])), 'ANOTHER PROGRAMME');
+});
+
+test('#580: with a mark that cannot be read a recording does not go on until it can', async () => {
+    const { id, workDir } = stopped();
+    await unreadable(workDir, async () => {
+        await engine._reconcileOnStartup();
+        await waited();
+        assert.equal(captures().length, 0);
+        assert.equal(recordings.getById(id).segment_state, 'capturing');
+    });
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(captures()[0].at(-1), new RegExp(`rec-${id}.e2.archive\\.m3u8$`));
+    assert.equal(piece(workDir), 'ITS OWN');
+});
+
+test('#580: deleting a recording whose mark cannot be read leaves the folder until it can', async () => {
+    const { id, workDir } = stopped({ state: 'finishing', its: 'of-another-database' });
+    await unreadable(workDir, () => engine.deleteRecording(id));
+    assert.equal(recordings.getById(id), null);
+    assert.equal(piece(workDir), 'ANOTHER PROGRAMME');
+    assert.ok(fs.existsSync(path.join(workDir, 'e1', 'archive.m3u8')));
+    await segments.removeOrphanWork(Date.now() + 3600e3);
+    assert.equal(keptOf(id).length, 1);
+});
+
+test('#580: a database that refuses a write about one folder does not keep the recorder from starting', async () => {
+    const bad = stopped({ state: 'finishing', its: 'of-another-database' });
+    const good = stopped();
+    const set = recordings.setSegmentFields;
+    recordings.setSegmentFields = (id, ...a) => { if (id === bad.id) throw new Error('database or disk is full'); return set.call(recordings, id, ...a); };
+    try {
+        await engine._reconcileOnStartup();
+        await until(() => captures().length === 1, 'the other goes on');
+        assert.match(captures()[0].at(-1), new RegExp(`rec-${good.id}.e2`));
+        assert.equal(piece(bad.workDir), 'ANOTHER PROGRAMME');
+    } finally { recordings.setSegmentFields = set; }
+    await engine._reconcileOnStartup();
+    assert.equal(recordings.getById(bad.id).status, 'failed');
+    assert.equal(keptOf(bad.id).length, 1);
+});
+
+for (const [what, call] of [['written', 'writeFileSync'], ['given its name', 'renameSync']]) test(`#580: a folder whose mark could not be ${what} stays its recording's, and is marked with the next part`, async () => {
+    const real = fs[call];
+    let made;
+    fs[call] = (file, ...a) => {
+        if (/identity(\.new)?$/.test(String(file))) { if (call === 'writeFileSync') real(file, ''); throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); }
+        return real(file, ...a);
+    };
+    try { made = stopped(); } finally { fs[call] = real; }
+    assert.equal(fs.existsSync(path.join(made.workDir, 'identity')), false);
+    await engine._reconcileOnStartup();
+    assert.equal(keptOf(made.id).length, 0);
+    await until(() => captures().length === 1, 'it goes on');
+    assert.match(captures()[0].at(-1), /e2.archive\.m3u8$/);
+    assert.equal(piece(made.workDir), 'ITS OWN');
+    assert.equal(recordings.ownsFolder(made.id, fs.readFileSync(path.join(made.workDir, 'identity'), 'utf8')), true);
+    assert.equal(recordings.ownsFolder(made.id, null), false, 'noted');
+});
+
+for (const [when, ago] of [['before', 3 * 3600e3], ['after', -10 * 3600e3]]) test(`#580: a folder and a recording from before the marks: pieces written ${when} it ran are another's`, async () => {
+    const { id, workDir } = stopped({ state: 'finishing', its: 'none' });
+    d().prepare('DELETE FROM recording_folders WHERE recording_id = ?').run(id);
+    recordings.setSegmentFields(id, { ended_at: Date.now() });
+    const at = new Date(Date.now() - ago);
+    fs.utimesSync(path.join(workDir, 'e1', 'a000000.ts'), at, at);
+    await engine._reconcileOnStartup();
+    assert.equal(recordings.getById(id).status, 'failed');
+    assert.equal(piece(path.join(workRoot, keptOf(id)[0])), 'ANOTHER PROGRAMME');
+});
+
 // ---- #570: an older backup was restored: recordings-work holds what this database does not know ----
 function strangersFolder(id) {
     const dir = path.join(workRoot, `rec-${id}`, 'e1');

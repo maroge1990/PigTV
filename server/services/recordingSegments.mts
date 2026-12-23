@@ -34,7 +34,9 @@ import { randomUUID } from 'node:crypto';
 import * as media from './recordingMedia.mts';
 import { getDb } from '../db/sqlite.mts';
 import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
-import { workRoot, workDirFor, isWorkDir, epochs, archiveOf, sealAll, stitchArchive } from './recordingEpochs.mts';
+import { workRoot, workDirFor, isWorkDir, epochs, archiveOf, sealAll, stitchArchive, nextEpoch as makeEpoch } from './recordingEpochs.mts';
+import { floorOf } from './recordingWindow.mts';
+import { OVERRUN_MAX } from './sportOverrun.mts';
 import { stopFollowers, videoInfo } from './recordingWatchCopy.mts';
 import type { Stitched } from './recordingEpochs.mts';
 import * as shareFs from './shareFs.mts'; // #8
@@ -42,7 +44,7 @@ import * as pieces from './recordingPieces.mts';
 import * as recordingParts from './recordingParts.mts';
 import type { Part } from './recordingParts.mts';
 import { uniqueFilePathAsync } from './recordingNames.mts';
-import { recordings as recordingsDb } from '../db/recordingsDb.mts';
+import { scheduled as scheduledDb, recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as owners from './recordingOwners.mts';
 import { owned, write } from './recordingOwners.mts'; // R4-D2, 0264: recordings being deleted
 import type { ShareError } from './shareFs.mts';
@@ -140,6 +142,8 @@ async function removeWork(rec: RecordingRow): Promise<void> {
     finishHeld.delete(rec.id);
     refusedRounds.delete(rec.id);
     if (!isWorkDir(rec.work_dir)) return;
+    const fate = settleFolder(rec); // #580: never another recording's
+    if (fate === 'unsure' || fate === 'lost') return; // once its row is gone, the look for leftover folders asks again
     try { await fsp.rm(rec.work_dir, { recursive: true, force: true }); } catch (err) {
         console.warn(`[Recordings] Could not delete the work folder of #${rec.id}: ${(err as Error).message}`);
     }
@@ -433,6 +437,9 @@ async function finishWithCopyLeft(rec: RecordingRow, stitched: Stitched): Promis
 
 async function finishNow(rec: RecordingRow): Promise<void> {
     await owners.whenSwept(); // 0279
+    const fate = settleFolder(rec); // #580
+    if (fate === 'unsure') throw new Error(UNSURE);
+    if (fate !== 'own') return;
     const unsealed = sealAll(rec.work_dir!, { quiet: true });
     // Pieces no list names (appdata still full, say): made now, the MP4 would lack them and they would go with the folder.
     if (pieces.footageLeft(rec.work_dir!)) throw new Error(`its pieces are not all listed yet (${unsealed || 'its folder cannot be read'})`);
@@ -719,6 +726,7 @@ const moveOne = (rec: RecordingRow): Promise<void> => exclusive(rec.id, () => mo
 async function moveNow(rec: RecordingRow): Promise<void> {
     await owners.whenSwept(); // 0279
     lastMoveTry.set(rec.id, Date.now());
+    if (settleFolder(rec) !== 'own') return; // #580: another's is not moved; one that cannot be told is asked again
     // #287: what an earlier attempt left on the way goes first (see finishOne).
     try { await owners.takeBack(rec.id, ioFor); } catch (err) {
         if (!unresponsive(err)) throw err;
@@ -802,6 +810,7 @@ async function moveNow(rec: RecordingRow): Promise<void> {
  */
 async function recoverLegacyOriginals(): Promise<void> {
     for (const rec of recordingsDb.findUnprovenOriginals()) {
+        if (settleFolder(rec) !== 'own') continue; // #580
         const conventional = keptOriginalPath(rec.file_path);
         const io = ioFor(conventional);
         const files = segmentFiles(rec);
@@ -852,45 +861,100 @@ const identityFile = (dir: string): string => path.join(dir, 'identity');
 function identityOf(dir: string): string | null {
     try { return fs.readFileSync(identityFile(dir), 'utf8').trim() || null; } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
 }
+/**
+ * Put a mark of the recording's own in its folder. While it is made, and when it cannot be (appdata full), nothing says that the
+ * folder has one, and no other mark is left there: it is the recording's by its number, and marked before its next part (nextEpoch).
+ */
 function markFolder(dir: string, id: number): void {
+    recordingsDb.folderUnmarked(id); // not written: this throws, and nothing is recorded into a folder that would be taken for another's
+    const made = `${identityFile(dir)}.new`;
     try {
         fs.mkdirSync(dir, { recursive: true });
         const identity = randomUUID();
         recordingsDb.noteFolder(identity);
-        fs.writeFileSync(identityFile(dir), identity, { flush: true }); // on the disk before the database counts on it: a power cut must not leave it empty
+        fs.writeFileSync(made, identity, { flush: true }); // whole and on the disk before it has its name, and before the database counts on it
+        fs.renameSync(made, identityFile(dir));
         recordingsDb.folderMarked(identity, id);
-    } catch (err) { console.warn(`[Recordings] ${path.basename(dir)} could not be marked as this recording's: ${(err as Error).message}`); } // judged by its number
-}
-/**
- * #580: at a start, before anything goes on in a work folder, is finished from it or deletes it: one that is another recording's (two
- * restored backups can give its number to both) is kept aside, and the recording goes on without it. -> the recordings
- * still being made, whose footage so far is not here. A mark that cannot be read says nothing: its pieces cannot be either.
- */
-function keepStrangersApart(): Set<number> {
-    const without: Set<number> = new Set();
-    for (const rec of recordingsDb.findWithWorkDir()) {
-        const dir = rec.work_dir;
-        if (!isWorkDir(dir)) continue;
-        if (!fs.existsSync(dir)) { if (rec.segment_state === 'capturing') markFolder(dir, rec.id); continue; } // made again as it goes on
-        try { if (recordingsDb.ownsFolder(rec.id, identityOf(dir))) continue; } catch (err) {
-            console.warn(`[Recordings] ${path.basename(dir)}: its mark could not be read (${(err as Error).message}); taken for #${rec.id}'s`);
-            continue;
-        }
-        let aside = true;
-        try { setAside(dir); } catch (err) {
-            aside = false;
-            console.error(`[Recordings] ${path.basename(dir)} is not of recording #${rec.id} and could not be renamed (${(err as Error).message}); #${rec.id} no longer uses it`);
-        }
-        if (aside && rec.segment_state === 'capturing') { markFolder(dir, rec.id); without.add(rec.id); continue; }
-        const lost = inWork(rec) && ['capturing', 'finishing', 'moving'].includes(rec.segment_state ?? '');
-        recordingsDb.setSegmentFields(rec.id, {
-            ...(aside ? {} : { work_dir: null, ...(inWork(rec) ? { file_path: '' } : {}) }), // or deleting it would take the other's
-            ...(lost ? { status: 'failed', segment_state: 'failed', error: 'What was recorded is not here: its folder held another recording, which was kept.' }
-                : rec.segment_state === 'moving' ? { segment_state: 'done' } : {}) // its MP4 is on the share; the original it was to keep is gone
-        });
+    } catch (err) {
+        for (const file of [made, identityFile(dir)]) try { fs.rmSync(file, { force: true }); } catch (e) { /* nothing can be written there either */ }
+        console.warn(`[Recordings] ${path.basename(dir)} could not be marked as this recording's: ${(err as Error).message}; tried again with its next part`);
     }
-    return without;
 }
+
+const CLOCK_SLACK_MS = 60000;
+/** A folder and a recording from before the marks have the number alone in common: was its first piece written while the recording ran? */
+function fitsItsTime(rec: RecordingRow): boolean {
+    const [first] = epochs(rec.work_dir!).flatMap(e => fs.readdirSync(e.dir).filter(f => /^a\d+\.ts(\.tmp)?$/.test(f)).sort().map(f => path.join(e.dir, f)));
+    if (!first) return true;
+    const schedule = rec.scheduled_id ? scheduledDb.getById(rec.scheduled_id) : null;
+    const at = fs.statSync(first).mtimeMs, end = rec.ended_at ?? (schedule ? floorOf(schedule) + OVERRUN_MAX : null); // the latest it can go on: its game may move its stop
+    return at >= (rec.started_at ?? 0) - CLOCK_SLACK_MS && (end === null || at <= end + CLOCK_SLACK_MS);
+}
+
+/**
+ * Whose folder is it? `own`; `aside`: it was another recording's and is kept aside, and this one, still being made, has a new one;
+ * `lost`: the same, but this one was over: it failed; `unsure`: that cannot be read, or not be written down, now. Nothing may go on in
+ * the folder, be finished from it or be deleted then: whoever asks asks again later.
+ */
+export type Fate = 'own' | 'aside' | 'lost' | 'unsure';
+const untold: Set<number> = new Set(); // by the last look
+function settleFolder(rec: RecordingRow): Fate {
+    const dir = rec.work_dir;
+    if (!isWorkDir(dir)) return 'own';
+    try {
+        try { fs.statSync(dir); } catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 'own'; throw err; }
+        const mark = identityOf(dir);
+        if (recordingsDb.ownsFolder(rec.id, mark) && (mark || fitsItsTime(rec))) { untold.delete(rec.id); return 'own'; }
+        const running = rec.segment_state === 'capturing';
+        const lost: SegmentFields = inWork(rec) && ['capturing', 'finishing', 'moving'].includes(rec.segment_state ?? '')
+            ? { status: 'failed', segment_state: 'failed', error: 'What was recorded is not here: its folder held another recording, which was kept.' }
+            : rec.segment_state === 'moving' ? { segment_state: 'done' } : {}; // its MP4 is on the share; the original it was to keep is gone
+        if (!running) recordingsDb.setSegmentFields(rec.id, lost); // first: with the folder gone and this not written, it would wait for ever
+        try { setAside(dir); } catch (err) {
+            console.error(`[Recordings] ${path.basename(dir)} is not of recording #${rec.id} and could not be renamed (${(err as Error).message}); #${rec.id} no longer uses it`);
+            recordingsDb.setSegmentFields(rec.id, { ...lost, work_dir: null, ...(inWork(rec) ? { file_path: '' } : {}) }); // or deleting it would take the other's
+            return 'lost';
+        }
+        if (!running) return 'lost';
+        markFolder(dir, rec.id);
+        return 'aside';
+    } catch (err) {
+        if (!untold.has(rec.id)) console.warn(`[Recordings] ${path.basename(dir)}: whether it is #${rec.id}'s cannot be told now (${(err as Error).message}); it is left alone and looked at again`);
+        untold.add(rec.id);
+        return 'unsure';
+    }
+}
+const UNSURE = 'whose folder it has cannot be told now';
+
+/**
+ * #580: at a start, before anything goes on in a work folder, is finished from it or deletes it: two restored backups can give its
+ * number to two recordings. -> what came of each recording's folder that is not simply its own.
+ */
+function keepStrangersApart(): Map<number, Fate> {
+    const out: Map<number, Fate> = new Map();
+    for (const rec of recordingsDb.findWithWorkDir()) {
+        const fate = settleFolder(rec);
+        if (fate !== 'own') out.set(rec.id, fate);
+    }
+    return out;
+}
+
+/** The folder of a recording's next part, in a work folder that is its own and marked so. Throws while that cannot be told. */
+function nextEpoch(workDir: string): ReturnType<typeof makeEpoch> {
+    const rec = isWorkDir(workDir) ? recordingsDb.getById(Number(path.basename(workDir).slice('rec-'.length))) : null;
+    if (rec && rec.work_dir === workDir) {
+        const wasUntold = untold.has(rec.id), fate = settleFolder(rec);
+        if (fate === 'unsure') throw new Error(UNSURE);
+        if (fate === 'lost') throw new Error('its folder is another recording\'s');
+        if (fate === 'aside') recordingsDb.markPartial(rec.id, Math.max(0, Date.now() - (rec.started_at ?? Date.now())));
+        if (wasUntold) sealAll(workDir); // the start left it as it was
+        if (identityOf(workDir) === null) markFolder(workDir, rec.id);
+    }
+    return makeEpoch(workDir);
+}
+/** Whether the last look could not tell whose folder a recording has: it is not read, added to or finished from until one can. */
+const folderUnsure = (id: number): boolean => untold.has(id);
+
 /** A recording's new row and its work folder: a number whose folder holds another's pieces, and keeps its name, is passed over. */
 function newRecording(fields: Parameters<typeof recordingsDb.create>[0]): { recording: RecordingRow; workDir: string } {
     for (;;) {
@@ -898,13 +962,14 @@ function newRecording(fields: Parameters<typeof recordingsDb.create>[0]): { reco
         const workDir = workDirFor(recording.id);
         try {
             if (holdsFootage(workDir)) setAside(workDir);
-            markFolder(workDir, recording.id);
-            return { recording, workDir };
         } catch (err) {
             console.error(`[Recordings] ${path.basename(workDir)} holds another recording's pieces and could not be renamed (${(err as Error).message}); the next number is used`);
             recordingsDb.delete(recording.id);
             writeKept([...keptFolders(), recording.id]);
+            continue;
         }
+        markFolder(workDir, recording.id);
+        return { recording, workDir };
     }
 }
 async function removeOrphanWork(now = Date.now()): Promise<number> {
@@ -1003,11 +1068,11 @@ function status() {
     };
 }
 
-export { ioFor, configure, processQueue, removeOrphanWork, newRecording, keepStrangersApart, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
+export { ioFor, configure, processQueue, removeOrphanWork, newRecording, keepStrangersApart, folderUnsure, nextEpoch, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
     publishNoReplace as _publishNoReplace, _resetFreeBytes };
 // The work folder and the watch copy, under the names their callers know.
 export {
-    SEGMENT_SEC, workRoot, _setWorkRoot, workDirFor, isWorkDir, epochs, folderProblem, nextEpoch, captureInput, captureArgs, captureBytes,
+    SEGMENT_SEC, workRoot, _setWorkRoot, workDirFor, isWorkDir, epochs, folderProblem, captureInput, captureArgs, captureBytes,
     captureGrowth, sealEpoch, sealAll, stitchArchive, recordedSeconds, archiveSegmentCount, epochSegmentCount, epochKbps, epochSeconds,
     trailingLowRate, trimEpoch
 } from './recordingEpochs.mts';
