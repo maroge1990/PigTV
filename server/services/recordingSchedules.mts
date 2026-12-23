@@ -8,6 +8,7 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
+import { noteAiring } from './recordingGuideStart.mts';
 import { clashOutcome, shutOut, waitsNow } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
@@ -168,6 +169,7 @@ async function scheduleFromProgram({
         if (err instanceof SlotTaken) return { refused: true };
         throw err;
     }
+    if (!answer.refused && !answer.alreadyScheduled && answer.rule_id === null) noteAiring(getDb(), answer);
     if (replaced) saidUnbooked(replaced, ruleId, 'game moved to another channel');
     return answer;
 }
@@ -380,6 +382,7 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
     })();
     if (result.error) return result;
     if (result.same) return { row: listScheduled().find(r => r.id === id) || withImage(result.same) };
+    noteAiring(getDb(), result.to!);
     forgetGone(id);
     coordinator.clearPrompt(id); // a viewer asked for the old channel's connection is asked no more
     choiceEpoch++; // a start under way re-checks (startStillWanted: the row no longer names its channel)
@@ -441,6 +444,8 @@ function clashReason(winner: ScheduledRow): string {
 }
 const CLASH_PREFIX = 'Clashes with ';
 let choiceEpoch = 0;
+/** The guide moved a booking (recordingGuideStart): nobody is asked for its old time, and a start under way looks again at who records. */
+function movedInGuide(id: number): void { coordinator.clearPrompt(id); choiceEpoch++; }
 
 /**
  * 0411 (0410 Codex round 1, high): the schedules each one waits for, by id: those that win its clash now (clashOutcome,
@@ -462,5 +467,5 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 export {
     unbook, saidUnbooked,
     wire, scheduleFromProgram, linkGame, chooseScheduled, chooseChecked, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
-    clashReason, CLASH_PREFIX, choiceEpoch, waitsToSpare, holds, holderOf
+    clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, waitsToSpare, holds, holderOf
 };
