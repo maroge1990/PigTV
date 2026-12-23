@@ -190,3 +190,16 @@ test('#564 at 320 px the player\'s top row wraps, so Full screen is not cut off'
     const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/player.css'), 'utf8');
     assert.match(css, /@media \(max-width: 359px\) \{\s*\.recording-player-box \.pl-top \{\s*flex-wrap: wrap;/);
 });
+
+test('floating: its window closed closes the player; paused earlier and sent back, it stays, paused', async () => {
+    for (const [pausedAgo, stays] of [[0, false], [60000, true]]) {
+        const t = make();
+        t.controls.floating = true;
+        t.video.paused = true;
+        t.video.fire('pause');
+        t.controls.pausedAt -= pausedAgo;
+        t.video.fire('leavepictureinpicture');
+        t.timers.filter(x => x.ms === 0).forEach(x => x.fn());
+        assert.equal(t.closed.length, stays ? 0 : 1);
+    }
+});
