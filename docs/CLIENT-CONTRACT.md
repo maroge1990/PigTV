@@ -522,7 +522,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
 - **Who wins a clash (0410, additive; #12, D-42).** The recording scheduled first wins and keeps the connection: a
   recording already running first (a choice never stops one), then a schedule someone chose, then the earliest made.
   A row that loses carries `beatenBy: [id]` (those that win, at most ten; for the recording limit, and since D-93 for providers too when no linked
-  backup has room, or a running recording holds the only ones it can use) and, once due, waits whole (never a part, even after the winner
+  backup has room, or a running recording holds the only ones it can use; and for a due row that waits so that one made first keeps the only
+  provider free for both: it starts by itself once another is free, the choice works for it too, and offering it says the other may be lost) and, once due, waits whole (never a part, even after the winner
   ends) with `error` "Clashes with “<title>”, which was scheduled first." (or "which is recording." / "which recorded
   instead." / "which was chosen instead."); if its window passes it is `missed` with "Not recorded. " before that. `POST
   /api/recordings/scheduled/:id/choose` ("Record this one instead") made a schedule that has not started win its

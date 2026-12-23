@@ -229,6 +229,29 @@ test('with the only other provider held back, it waits and says for which; once 
     assert.equal(c.verdict.allowed, true);
 });
 
+test('one that waits only to spare a booking made first says so in the list, and can be recorded instead (#575)', async () => {
+    const first = book(1, { startIn: 60000 }), now = book(11, { startIn: -1000 });
+    const { candidates } = await route.routeFor(scheduled.getById(now.id));
+    routing.quarantine(B.id, candidates.find(c => c.providerId === B.id).channelKey);
+    await engine.tick();
+    let list = await listed();
+    assert.deepEqual([list.get(now.id).beatenBy, list.get(now.id).conflictsWith, list.get(first.id).conflictsWith], [[first.id], [first.id], [now.id]]);
+    assert.equal(list.get(first.id).beatenBy, undefined);
+    assert.equal(scheduled.getById(now.id).clash_winner, null, 'not for good');
+    // no longer said once it waits for something else, or the other is gone
+    scheduled.setStatus(now.id, 'waiting', { error: 'Waiting: another' });
+    assert.equal((await listed()).get(now.id).beatenBy, undefined);
+    await engine.tick();
+    assert.deepEqual((await listed()).get(now.id).beatenBy, [first.id]);
+    assert.deepEqual(engine.chooseScheduled(now.id, { expectBeatenBy: [] }), { changed: true, beatenBy: [first.id] });
+    assert.equal(engine.chooseScheduled(now.id, { expectBeatenBy: [first.id] }).status, 'scheduled');
+    list = await listed();
+    assert.deepEqual([list.get(now.id).beatenBy, list.get(first.id).conflictsWith], [undefined, undefined]);
+    const c = await choose(now);
+    coordinator.releaseLease(c.verdict.lease);
+    assert.deepEqual([c.on, c.verdict.allowed], [A.id, true]);
+});
+
 test('a booking that is lost whatever this one does holds nobody back', async () => {
     book(12, { startIn: -1000, status: 'recording', on: A }); // the main provider is taken
     book(1, { startIn: 60000 });
