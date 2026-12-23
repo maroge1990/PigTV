@@ -234,7 +234,11 @@ class Subscription extends Readable {
         if (this.recording) return;
         burstReaders.delete(this);
         this.discarding = true;
-        while (this.read() !== null) { /* 'end' follows, as after the last byte */ }
+        this.discard();
+    }
+    /** Small reads, one a turn: a read of the whole queue would copy it first. 'end' follows, as after the last byte. */
+    discard(): void {
+        if (this.read(64 * 1024) !== null) setImmediate(() => this.discard());
     }
     override emit(event: string | symbol, ...args: unknown[]): boolean {
         return event === 'data' && this.discarding ? false : super.emit(event, ...args);

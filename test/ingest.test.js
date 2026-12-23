@@ -240,9 +240,13 @@ test('#585: a viewer ended as too slow lets go of what it had not read, and what
     let taken = 0;
     const ffmpeg = new Writable({ highWaterMark: 1024, write(chunk, enc, done) { taken += chunk.length; this.goOn = done; } }); // hangs
     stuck.pipe(ffmpeg);
+    const read = stuck.read;
+    let most = 0;
+    stuck.read = function (n) { const chunk = read.call(this, n); if (this.endReason && chunk) most = Math.max(most, chunk.length); return chunk; };
     await once(stuck, 'ingest-end');
     const had = taken;
-    assert.equal(stuck.readableLength, 0, 'nothing of it is kept');
+    await until(() => stuck.readableLength === 0, 'nothing of it is kept');
+    assert.ok(most <= 64 * 1024, `never copied whole (${most})`);
     const ended = once(ffmpeg, 'finish');
     for (let i = 0; i < 100 && !ffmpeg.writableFinished; i++) { ffmpeg.goOn?.(); await sleep(10); }
     await ended;
