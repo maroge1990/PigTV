@@ -1,0 +1,167 @@
+From 91661ef1f88db1123a8e758e0a140c28ced228b5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:09:10 +0000
+Subject: [PATCH 508/510] refactor: the forwards nobody uses go from
+ BrowseModel
+
+And RecordingsData's row lookup is loadedGuideRow, so the area picker does not take it for GuideData's guideChannel.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWBG8khjVk6kEuM37c
+---
+ PigKit/Sources/PigState/BrowseModel.swift     | 19 +------------------
+ .../RecordingsCore/RecordingsData.swift       |  8 ++++----
+ PigTVTests/BrowseModelCrossingTests.swift     | 10 +++++-----
+ 3 files changed, 10 insertions(+), 27 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index cac8da4..817ce80 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -38,7 +38,7 @@ final package class BrowseModel: ObservableObject {
+     package init(client: APIClient, accountID: Int? = nil, guideCacheDirectory: URL = GuideCacheStore.defaultDirectory) {
+         session = AccountSession(client: client)
+         guideData = GuideData(session: session, cache: GuideCacheStore(scope: CacheScope(address: client.address, accountID: accountID), directory: guideCacheDirectory))
+-        recordingsData = RecordingsData(session: session, guideChannel: { [guideData] in guideData.guideChannel(id: $0) })
++        recordingsData = RecordingsData(session: session, loadedGuideRow: { [guideData] in guideData.guideChannel(id: $0) })
+         sportData = SportData(session: session)
+         guideData.exportTopShelf = { [weak self] in self?.exportTopShelf() }
+         sportData.ruleOwner = self
+@@ -73,13 +73,11 @@ final package class BrowseModel: ObservableObject {
+     package func loadGuide(reset: Bool = true, keepVisible: Bool = false, preview: Bool = false, swap: Bool = false, day: Date? = nil) async { await guideData.loadGuide(reset: reset, keepVisible: keepVisible, preview: preview, swap: swap, day: day) }
+     #if DEBUG
+     package static var extendMergeObserver: (@Sendable (_ onMainThread: Bool) -> Void)? { get { GuideData.extendMergeObserver } set { GuideData.extendMergeObserver = newValue } }
+-    nonisolated package static func noteExtendMerge() { GuideData.noteExtendMerge() }
+     package static var guidePageRetryDelaysOverride: [TimeInterval]? { get { GuideData.guidePageRetryDelaysOverride } set { GuideData.guidePageRetryDelaysOverride = newValue } }
+     #endif
+     package func retryGuide() async { await guideData.retryGuide() }
+     package func extendGuideForward() async { await guideData.extendGuideForward() }
+     package func loadInitialGuide() async { await guideData.loadInitialGuide() }
+-    package func loadCachedGuide() async { await guideData.loadCachedGuide() }
+     #if DEBUG
+     package static var cacheReadGateForTesting: (@Sendable () -> Void)? { get { GuideData.cacheReadGateForTesting } set { GuideData.cacheReadGateForTesting = newValue } }
+     #endif
+@@ -103,7 +101,6 @@ final package class BrowseModel: ObservableObject {
+     package var guideCategories: GuideCategoriesModel { guideData.guideCategories }
+     #if DEBUG
+     package func setGuideLoadedUntilForFixture(_ date: Date) { guideData.setGuideLoadedUntilForFixture(date) }
+-    package var fixtureHoldsGuide: Bool { guideData.fixtureHoldsGuide }
+     package func setGuideFixtureState(_ state: String) { guideData.setGuideFixtureState(state, retryAfter: AppFreshness.interval) }
+     #endif
+ 
+@@ -142,24 +139,18 @@ final package class BrowseModel: ObservableObject {
+     package func isScheduled(_ event: SportEvent, on channel: SportEventChannel) -> Bool { recordingsData.isScheduled(event, on: channel) }
+     package func schedule(channel: GuideChannel, programme: GuideProgramme, guideEnd: Double? = nil, before: Int?, after: Int?, gameId: String? = nil, context: (request: RecordRequest, airing: RecordRequest.Airing)? = nil, ownsSlot: Bool = false) async -> Bool { await recordingsData.schedule(channel: channel, programme: programme, guideEnd: guideEnd, before: before, after: after, gameId: gameId, context: context, ownsSlot: ownsSlot) }
+     package func record(_ request: RecordRequest, airing: RecordRequest.Airing, before: Int?, after: Int?, keepsBooking: Bool = false) async -> Bool { await recordingsData.record(request, airing: airing, before: before, after: after, keepsBooking: keepsBooking) }
+-    package typealias ScheduleReadOutcome = RecordingsData.ScheduleReadOutcome
+     @discardableResult package func readSchedulesNow() async -> Bool { await recordingsData.readSchedulesNow() }
+-    package func readSchedulesOnce() async -> ScheduleReadOutcome { await recordingsData.readSchedulesOnce() }
+     package static var cancelNeedsUpdate: String { RecordingsData.cancelNeedsUpdate }
+     package static var chooseNeedsUpdate: String { RecordingsData.chooseNeedsUpdate }
+     package func cancel(_ item: ScheduledRecording) async { await recordingsData.cancel(item) }
+     package static var cannotChangeText: String { RecordingsData.cannotChangeText }
+     package func changeSchedule(_ item: ScheduledRecording, _ change: ScheduleChangeBody) async -> Bool { await recordingsData.changeSchedule(item, change) }
+-    package func moveSchedule(_ schedule: ScheduledRecording, to airing: RecordRequest.Airing, ownsSlot: Bool = false) async -> Bool { await recordingsData.moveSchedule(schedule, to: airing, ownsSlot: ownsSlot) }
+     package func cancelCommitted(_ item: ScheduledRecording) async { await recordingsData.cancelCommitted(item) }
+-    package func waitForMutation() async { await recordingsData.waitForMutation() }
+     package var removalLog: PendingRemovalLog { get { recordingsData.removalLog } set { recordingsData.removalLog = newValue } }
+     package var presenter: AppPresenter? { get { recordingsData.presenter } set { recordingsData.presenter = newValue } }
+     package var removalScope: String? { recordingsData.removalScope }
+     package func cancellationInProgress(_ schedule: ScheduledRecording, exceptHeld: Bool = false) -> Bool { recordingsData.cancellationInProgress(schedule, exceptHeld: exceptHeld) }
+-    package func cancellingHere(_ schedule: ScheduledRecording, exceptHeld: Bool = false) -> Bool { recordingsData.cancellingHere(schedule, exceptHeld: exceptHeld) }
+     package func heldHere(_ schedule: ScheduledRecording) -> Bool { recordingsData.heldHere(schedule) }
+-    package func heldCancel(_ request: RecordRequest, airing: RecordRequest.Airing) -> ScheduledRecording? { recordingsData.heldCancel(request, airing: airing) }
+     package func cancellingEarlier(gameId: String?, channel: GuideChannel, start: Double, end: Double, onlyHere: Bool = false, slots: [RecordRequest.Airing] = [], exceptHeld: Bool = false) -> Bool { recordingsData.cancellingEarlier(gameId: gameId, channel: channel, start: start, end: end, onlyHere: onlyHere, slots: slots, exceptHeld: exceptHeld) }
+     package func scheduleGuideEnd(_ schedule: ScheduledRecording, channel: GuideChannel? = nil, slots: [RecordRequest.Airing] = []) -> Double { recordingsData.scheduleGuideEnd(schedule, channel: channel, slots: slots) }
+     nonisolated package static func sameChannel(_ schedule: ScheduledRecording, _ channel: GuideChannel) -> Bool { RecordingsData.sameChannel(schedule, channel) }
+@@ -167,24 +158,16 @@ final package class BrowseModel: ObservableObject {
+     package func cancellingEarlier(_ request: RecordRequest) -> Bool { recordingsData.cancellingEarlier(request) }
+     package func quickRecordWaits(_ request: RecordRequest) -> Bool { recordingsData.quickRecordWaits(request) }
+     package var reconcileRetry: Duration { get { recordingsData.reconcileRetry } set { recordingsData.reconcileRetry = newValue } }
+-    package var reconcileTries: Int { get { recordingsData.reconcileTries } set { recordingsData.reconcileTries = newValue } }
+-    package var reconcileMaxRetry: Duration { get { recordingsData.reconcileMaxRetry } set { recordingsData.reconcileMaxRetry = newValue } }
+-    package func reconcileWait(before attempt: Int) -> Duration { recordingsData.reconcileWait(before: attempt) }
+-    package typealias ScheduleRead = RecordingsData.ScheduleRead
+     package func replayPendingRemovals() { recordingsData.replayPendingRemovals() }
+-    package typealias RemovalOutcome = RecordingsData.RemovalOutcome
+     package func deleteWithUndo(_ item: Recording, presenter: AppPresenter) { recordingsData.deleteWithUndo(item, presenter: presenter) }
+     package func deleteSeveralWithUndo(_ items: [Recording], presenter: AppPresenter, confirmedLive: Bool = false) { recordingsData.deleteSeveralWithUndo(items, presenter: presenter, confirmedLive: confirmedLive) }
+-    package var signingOut: Bool { recordingsData.signingOut }
+     package func markSigningOut() { recordingsData.markSigningOut() }
+     package static var keptForReplay: (@MainActor () -> Void)? { get { RecordingsData.keptForReplay } set { RecordingsData.keptForReplay = newValue } }
+-    package typealias BatchRemoval = RecordingsData.BatchRemoval
+     package func cancelWithUndo(_ item: ScheduledRecording, presenter: AppPresenter) { recordingsData.cancelWithUndo(item, presenter: presenter) }
+     @discardableResult package func cancelWithUndo(_ item: ScheduledRecording, message: String, presenter: AppPresenter) -> Bool { recordingsData.cancelWithUndo(item, message: message, presenter: presenter) }
+     package func deleteScheduleWithUndo(_ item: ScheduledRecording, presenter: AppPresenter) { recordingsData.deleteScheduleWithUndo(item, presenter: presenter) }
+     package func removeRuleWithUndo(_ rule: RecordingRule, presenter: AppPresenter) { recordingsData.removeRuleWithUndo(rule, presenter: presenter) }
+     package func chooseWhenFree(_ item: ScheduledRecording) async { await recordingsData.chooseWhenFree(item) }
+-    package static var chooseGone: String { RecordingsData.chooseGone }
+     package static var chooseChanged: String { RecordingsData.chooseChanged }
+     package func choose(_ item: ScheduledRecording) async { await recordingsData.choose(item) }
+     package func deleteSchedule(_ item: ScheduledRecording) async { await recordingsData.deleteSchedule(item) }
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index 08f78d4..9394a5d 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -45,11 +45,11 @@ final package class RecordingsData {
+     private var isFixture: Bool { session.isFixture }
+     private var isRetired: Bool { session.isRetired }
+     /// The loaded guide's row for a channel id (`BrowseModel`): a schedule's own guide slot is read from it.
+-    private let guideChannel: @MainActor (String) -> GuideChannel?
++    private let loadedGuideRow: @MainActor (String) -> GuideChannel?
+ 
+-    package init(session: AccountSession, guideChannel: @escaping @MainActor (String) -> GuideChannel?) {
++    package init(session: AccountSession, loadedGuideRow: @escaping @MainActor (String) -> GuideChannel?) {
+         self.session = session
+-        self.guideChannel = guideChannel
++        self.loadedGuideRow = loadedGuideRow
+         marks = ScheduleMarks(following: recordingStore)
+     }
+ 
+@@ -864,7 +864,7 @@ final package class RecordingsData {
+             return own.endTime
+         }
+         if let source = schedule.source_id, let item = schedule.channel_item_id, !item.isEmpty,
+-           let listed = guideChannel( "\(source):\(item)"),
++           let listed = loadedGuideRow("\(source):\(item)"),
+            let own = listed.programmes.first(where: { Int64($0.startTime) == start }) {
+             return own.endTime
+         }
+diff --git a/PigTVTests/BrowseModelCrossingTests.swift b/PigTVTests/BrowseModelCrossingTests.swift
+index b65c33a..b934023 100644
+--- a/PigTVTests/BrowseModelCrossingTests.swift
++++ b/PigTVTests/BrowseModelCrossingTests.swift
+@@ -4,9 +4,9 @@ import XCTest
+ @testable import RecordingsCore
+ @testable import SportCore
+ 
+-/// What the parts of `BrowseModel` (guide, recordings, sport) share, written before they became separate objects: one
+-/// sign-out ends them all, one fixture flag quiets them all, and each keeps its own age. A part holding a copy of any of
+-/// these instead of the one the others read fails here.
++/// What the parts of `BrowseModel` (guide, recordings, sport) share, written before they became separate objects: the
++/// session's end and its fixture flag reach the recordings, sign-out reaches the saved guide, and each keeps its own age.
++/// A part holding a copy of any of these instead of the one the others read fails here.
+ @MainActor
+ final class BrowseModelCrossingTests: XCTestCase {
+     private func model(_ handler: @escaping LocalHTTPServer.Handler) throws -> (BrowseModel, LocalHTTPServer) {
+@@ -40,7 +40,7 @@ final class BrowseModelCrossingTests: XCTestCase {
+         XCTAssertNil(model.recordingsError, "a sign-out is not a failure")
+     }
+ 
+-    func testAfterSignOutNoPartStartsARequest() async throws {
++    func testAfterSignOutTheRecordingsPartStartsNoRequest() async throws {
+         let log = Locked<[String]>([])
+         let (model, http) = try model { request in log.value.append("\(request.method) \(request.path)"); return .json("[]") }
+         defer { http.stop() }
+@@ -60,7 +60,7 @@ final class BrowseModelCrossingTests: XCTestCase {
+         XCTAssertEqual(log.value, [])
+     }
+ 
+-    func testTheOfflineFixtureMakesNoRequestInAnyPart() async throws {
++    func testTheOfflineFixtureFlagReachesTheRecordingsPart() async throws {
+         let log = Locked<[String]>([])
+         let (model, http) = try model { request in log.value.append("\(request.method) \(request.path)"); return .json("[]") }
+         defer { http.stop() }
+-- 
+2.43.0
+

@@ -1,0 +1,55 @@
+From 2a9c178b534bf9b0ff0a456942d8e414c6caec04 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 08:56:58 +0000
+Subject: [PATCH 506/510] docs: who owns the session's data by area
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWBG8khjVk6kEuM37c
+---
+ docs/ARCHITECTURE.md | 9 ++++++++-
+ docs/areas/README.md | 2 --
+ 2 files changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 6bf603f..56dcaed 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -722,6 +722,13 @@ From the 3 Oct audit (`../PigTV/docs/archive/audit-2026-10-03/ROADMAP.md`) and t
+   from `SIMULATOR_MODEL_IDENTIFIER`). The server keeps it on the paired device for Status and Settings → Devices; media
+   and artwork requests do not send it, and the server keeps the last value it had.
+ 
++- **Each area owns its session data.** `BrowseModel` is the session's front door: it makes `GuideData` (GuideCore: the guide's
++  loading, paging, saving and lookups), `RecordingsData` (RecordingsCore: the lists, schedules, rules, Undo, removal log and
++  the one change slot) and `SportData` (SportCore: the pages' models and Settings › Sport), and forwards its older members to
++  them. New state and behaviour go in the area's object, never in `BrowseModel`; what one part needs of another arrives as a
++  closure or `ruleOwner` set in `BrowseModel.init`. All three read one `AccountSession` (client, offline fixture, signed out);
++  none keeps its own copy. `retirePrivateCaches` ends them in order: the session first, then the guide's saved copy, the
++  recordings' reads, the Top Shelf. Favourites and what joins two areas (`playable`, `notePolls`) stay in `BrowseModel`.
+ - **Screens observe only what they show (R05, #51).** `BrowseModel` publishes nothing itself; its state lives in small
+   `@Observable` stores (`BrowseStores.swift`): `GuideStore` (channels, window, paging), `RecordingsStore`, `LibraryStore`
+   (favourites), `ScheduleMarks` (changed only when the sets change; the recordings store tells it of each schedules or
+@@ -901,7 +908,7 @@ with `BrandLayout.swift`). `AppIcon.icon/icon.json` is hand-maintained in Icon C
+ | `PlaybackModel.swift`, `ContentView.swift`, `CustomPlayer.swift`, `PlayerShared.swift` (both platforms), `PlayerExtras.swift` (iOS channel panel and info overlay) | Player lifecycle, presentation, prompts and controls. `ready` means item installed; actual `.playing` supplies prior-play evidence (`hasPlayed`). Since build 64 (#6) the tuning card covers the installed player until that first `.playing` (the player stays underneath so it loads; since 65 it is disabled meanwhile and the card holds focus and Menu, #132 (on touch with its Close; on the Apple TV with nothing under it since 1.12.0, Menu closing the player), and the player takes focus at the picture); a mid-play `waitingToPlayAtSpecifiedRate` shows a "Buffering…" pill after 1.5 s (`buffering`, `BufferingPill`); 20 s with no picture after install sends `start-timeout` and fails the start (Retry; a pause before the picture suspends that deadline, #131); a 35 s mid-play wait is a failure (`StallTimeout` media error) that goes to the recovery. A pause times nothing. Fixtures `player-starting` (installed, no picture) and `player-buffering`. Recovery clears the item without permanently ending the model; `stop()` is terminal. Guards coalesce failures and reject stale callbacks/repeated appearances. Late resolve sessions still get released. A1.2: `AppModel.previousChannel` remembers the channel `switchPlayback(to:)` last switched away from; `returnToPreviousChannel()` swaps back to it. Exposed in the tvOS info overlay's action row as "Last channel" (hidden when there is none, or it equals the current channel); no remote shortcut — a long-press-Select alternative was considered and rejected as too fragile against the Button's own Select handling (see the comment in `CustomPlayer.swift`). |
+ | `RecordingPlayback.swift`, `RecordingPlayer.swift` | Recording preparation/playback and skip/resume (tvOS custom recording player; iOS AVKit). Startup Task is retained/cancelled, checked after suspension points, and awaited before audio teardown. Generation checks reject stale callbacks after retry. **C-L (build 44):** `RecordingPlayerModel(fromStart:)` asks `recordings/{id}/watch` (polls its 202), plays the live master from the beginning with no resume question and the display mode from the answer (never awaited from the asset); when the live playlist fails or goes away it asks again and carries on in the finished file at the same position (≤ 3 times, then Retry). `handleLiveStreamEnded()` is the test seam. |
+ | `GuideGrid*.swift` (A2.1) | UIKit guide grid, the only grid (tvOS since build 27; iPad since build 29, unlocked for touch). Keep navigation rules in `GuideGridMath` (unit-tested); horizontal offset changes only through `GuideGridCollectionView.setX` / the grid's animator. |
+-| `BrowseModel.swift`, `GuideView.swift`, `ChannelArtwork.swift` | Guide/cache/artwork; avoid cross-row scroll feedback (previous rendering instability) and full guide reloads while navigating forward — the loaded window now **extends** in the background (`extendGuideForward`, build 33) instead. Preserve lightweight logo fetching. A1.1: guide paging is cursor-based (`limit=500`+`cursor`); pages merge into `guide` via a persistent id set, not a per-page rebuild. `refreshGuideIfStale` and the cached-guide launch path fetch `GET /api/library/guide/version` and skip the full reload when it matches the version saved with the guide (captured before that load started) and the loaded window still covers the next 12 hours (`GuideNavigation.guideStillCovers`, a pure function). |
++| `GuideData.swift`, `GuideView.swift`, `ChannelArtwork.swift` | Guide/cache/artwork; avoid cross-row scroll feedback (previous rendering instability) and full guide reloads while navigating forward — the loaded window now **extends** in the background (`extendGuideForward`, build 33) instead. Preserve lightweight logo fetching. A1.1: guide paging is cursor-based (`limit=500`+`cursor`); pages merge into `guide` via a persistent id set, not a per-page rebuild. `refreshGuideIfStale` and the cached-guide launch path fetch `GET /api/library/guide/version` and skip the full reload when it matches the version saved with the guide (captured before that load started) and the loaded window still covers the next 12 hours (`GuideNavigation.guideStillCovers`, a pure function). |
+ | `DVRModels.swift`, `RecordingsView.swift`, `ScheduledPage.swift`, `RecordingView.swift`, `RecordingsHome.swift` | Recording states/actions and guide schedule identity; preserve milliseconds versus seconds. Build 45: `RecordingRule`/`RuleBody`, `RuleChoices.sport` (league + both sides of "A v B", pure), the rules (since Apple 120 inline on Scheduled), and `image` artwork filling recording art (channel logo as fallback). "Watch from start" (44) is on the recording's page and the programme page while it records; "Record series" on the programme page and "Record every game" on a Sport event (45). Build 68 (server 0324, #12): a scheduled row shows `conflictsWith` as "Clashes with … : one will wait or be missed" (`ScheduledRecording.clashText`), Record's message says the clash at once (the player's Record too, `BrowseModel.scheduleClash`, build 69, #148), and a wait for the recording slot reads "Waiting — another recording has the slot". |
+ | `PigTVTests/ContractChecks.swift`, `Tools/test-contracts.sh` | Synthetic contract fixtures and local runner. Targeted simulator lifecycle tests live in `PigTVTests/PlaybackLifecycleTests.swift`; the standalone runner covers API/model fixtures. `PIGTV_SYNTHETIC_TESTS=1` is listed in the scheme but not applied (the Run action's environment overrides it); the test plans set nothing. |
+ 
+diff --git a/docs/areas/README.md b/docs/areas/README.md
+index d3d969e..1b4d888 100644
+--- a/docs/areas/README.md
++++ b/docs/areas/README.md
+@@ -8,8 +8,6 @@ you search the code**, then go straight to the file.
+ 
+ - **Finding a file:** the pages name files, not folders: `git ls-files '*/GuideView.swift'`. Each area has its own
+   folders in `PigKit/Sources` (`SportCore`, `SportUI`, …), and `X+Area.swift` is the part of `X.swift` that belongs to that area.
+-  `GuideData`, `RecordingsData`, `SportData` and `AccountSession` come with the page data's split; until then that code is in
+-  `BrowseModel.swift` (and `BrowseModelCrossingTests` does not exist).
+ - The pages point; they hold no history and set no rules: a "Watch for" only reminds. The rules are in
+   [`AGENTS.md`](../../AGENTS.md), which wins.
+ - [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) is long (about 36,000 tokens): `grep -n '^##' docs/ARCHITECTURE.md`, then read the
+-- 
+2.43.0
+

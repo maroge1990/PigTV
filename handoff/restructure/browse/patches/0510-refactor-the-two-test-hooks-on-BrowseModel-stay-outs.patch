@@ -1,0 +1,39 @@
+From 13486e490352782cea13435a9fea3e749bd3c281 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 19:33:10 +0000
+Subject: [PATCH 510/510] refactor: the two test hooks on BrowseModel stay
+ outside the main actor
+
+Codex round 1: the forwards of extendMergeObserver and cacheReadGateForTesting had become main-actor isolated, while the
+hooks they reach, and BrowseModel before the split, are not.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWBG8khjVk6kEuM37c
+---
+ PigKit/Sources/PigState/BrowseModel.swift | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index 817ce80..76111d9 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -72,14 +72,14 @@ final package class BrowseModel: ObservableObject {
+     package var guideAskedWindow: Date? { guideData.guideAskedWindow }
+     package func loadGuide(reset: Bool = true, keepVisible: Bool = false, preview: Bool = false, swap: Bool = false, day: Date? = nil) async { await guideData.loadGuide(reset: reset, keepVisible: keepVisible, preview: preview, swap: swap, day: day) }
+     #if DEBUG
+-    package static var extendMergeObserver: (@Sendable (_ onMainThread: Bool) -> Void)? { get { GuideData.extendMergeObserver } set { GuideData.extendMergeObserver = newValue } }
++    nonisolated package static var extendMergeObserver: (@Sendable (_ onMainThread: Bool) -> Void)? { get { GuideData.extendMergeObserver } set { GuideData.extendMergeObserver = newValue } }
+     package static var guidePageRetryDelaysOverride: [TimeInterval]? { get { GuideData.guidePageRetryDelaysOverride } set { GuideData.guidePageRetryDelaysOverride = newValue } }
+     #endif
+     package func retryGuide() async { await guideData.retryGuide() }
+     package func extendGuideForward() async { await guideData.extendGuideForward() }
+     package func loadInitialGuide() async { await guideData.loadInitialGuide() }
+     #if DEBUG
+-    package static var cacheReadGateForTesting: (@Sendable () -> Void)? { get { GuideData.cacheReadGateForTesting } set { GuideData.cacheReadGateForTesting = newValue } }
++    nonisolated package static var cacheReadGateForTesting: (@Sendable () -> Void)? { get { GuideData.cacheReadGateForTesting } set { GuideData.cacheReadGateForTesting = newValue } }
+     #endif
+     package func refreshGuideIfStale(maxAge: TimeInterval = 4 * 3600) async { await guideData.refreshGuideIfStale(maxAge: maxAge) }
+     package func guideChannel(id: String) -> GuideChannel? { guideData.guideChannel(id: id) }
+-- 
+2.43.0
+

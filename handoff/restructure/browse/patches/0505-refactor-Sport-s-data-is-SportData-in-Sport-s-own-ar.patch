@@ -1,0 +1,193 @@
+From fb3079b65527117b5d690939cea1d09f8fc2400e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 08:52:58 +0000
+Subject: [PATCH 505/510] refactor: Sport's data is SportData, in Sport's own
+ area
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The sport pages' models, the front page's, the tab's path, Settings › Sport and which of them the server has move from
+BrowseModel to SportCore/SportData.swift, their one owner, still made when first asked for. BrowseModel makes it, answers
+its rule and Top Shelf hooks, and forwards its old members. Moved lines otherwise.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWBG8khjVk6kEuM37c
+---
+ PigKit/Sources/PigState/BrowseModel.swift | 71 +++++++++--------------
+ PigKit/Sources/SportCore/SportData.swift  | 63 ++++++++++++++++++++
+ 2 files changed, 90 insertions(+), 44 deletions(-)
+ create mode 100644 PigKit/Sources/SportCore/SportData.swift
+
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index aba0054..cac8da4 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -16,6 +16,8 @@ final package class BrowseModel: ObservableObject {
+     package let guideData: GuideData
+     /// The recordings' data, its one owner; the members below that name recordings, schedules and rules forward to it.
+     package let recordingsData: RecordingsData
++    /// Sport's data, its one owner; the members below that name a sport page or its settings forward to it.
++    package let sportData: SportData
+     package let library = LibraryStore()
+ 
+     package var favourites: [Channel] { get { library.favourites } set { library.favourites = newValue } }
+@@ -37,7 +39,14 @@ final package class BrowseModel: ObservableObject {
+         session = AccountSession(client: client)
+         guideData = GuideData(session: session, cache: GuideCacheStore(scope: CacheScope(address: client.address, accountID: accountID), directory: guideCacheDirectory))
+         recordingsData = RecordingsData(session: session, guideChannel: { [guideData] in guideData.guideChannel(id: $0) })
++        sportData = SportData(session: session)
+         guideData.exportTopShelf = { [weak self] in self?.exportTopShelf() }
++        sportData.ruleOwner = self
++        sportData.exportTopShelf = { [weak self] in self?.exportTopShelf() }
++        sportData.hideShelfScores = { [weak self] in
++            guard let self, self.publishesTopShelf else { return }
++            TopShelfExport.hideScores(generation: self.topShelfGeneration)
++        }
+         // 1.4.2 (item 14): a schedule or rule made, changed or cancelled anywhere reloads the Sport front at once.
+         client.recordingsChangedHandler = { [weak self] in self?.sportFront.recordingsChanged() }
+     }
+@@ -265,53 +274,27 @@ final package class BrowseModel: ObservableObject {
+         }
+     }
+ 
+-    // MARK: Sport (C-I)
++    // MARK: Sport (C-I; SportCore/SportData.swift)
++
++    package var sport: SportModel { sportData.sport }
++    package var sportEnabled: Bool { sportData.sportEnabled }
++    package var f1Page: F1PageModel { sportData.f1Page }
++    package var sportPagesEnabled: Bool { sportData.sportPagesEnabled }
++    package var nflPage: NFLPageModel { sportData.nflPage }
++    package var nflPageEnabled: Bool { sportData.nflPageEnabled }
++    package var cricketPage: CricketPageModel { sportData.cricketPage }
++    package var cricketPageEnabled: Bool { sportData.cricketPageEnabled }
++    package var leaguePages: LeaguePageModel { sportData.leaguePages }
++    package var leaguePageLeagues: [String] { sportData.leaguePageLeagues }
++    package var eventPages: SportEventsPageModel { sportData.eventPages }
++    package var eventPagesEnabled: Bool { sportData.eventPagesEnabled }
++    package var sportFront: SportFrontModel { sportData.sportFront }
++    package var sportNavigation: SportNavigation { sportData.sportNavigation }
++    package var sportFollows: SportFollowSettingsModel { sportData.sportFollows }
++    package var sportFollowsEnabled: Bool { sportData.sportFollowsEnabled }
+ 
+-    /// Sport events (the Guide's "Watch on…").
+-    private(set) lazy package var sport = SportModel(client: client)
+-    package var sportEnabled: Bool { client.info?.features.sportsEvents == true }
+-    /// C-P (#21): the Formula 1 page, only with the server's `sportPages` flag.
+-    private(set) lazy package var f1Page = F1PageModel(client: client)
+-    package var sportPagesEnabled: Bool { client.info?.features.sportPages == true }
+-    /// C-Q (#21): the NFL page, only with the server's `sportPageNfl` flag.
+-    private(set) lazy package var nflPage = NFLPageModel(client: client)
+-    package var nflPageEnabled: Bool { client.info?.features.sportPageNfl == true }
+-    /// C-S (#21): the Cricket page, only with the server's `sportPageCricket` flag.
+-    private(set) lazy package var cricketPage = CricketPageModel(client: client)
+-    package var cricketPageEnabled: Bool { client.info?.features.sportPageCricket == true }
+-    /// C-T (#21, D-43): any team league's page, only for the leagues the server's `sportPageLeagues` lists.
+-    private(set) lazy package var leaguePages = LeaguePageModel(client: client)
+-    package var leaguePageLeagues: [String] { client.info?.features.sportPageLeagues?.items ?? [] }
+-    /// C-V (#197, D-43): the tennis, golf, UFC, IndyCar and NASCAR pages, only with the server's `sportPageEvents` flag.
+-    private(set) lazy package var eventPages = SportEventsPageModel(client: client)
+-    package var eventPagesEnabled: Bool { client.info?.features.sportPageEvents == true }
+-    /// C-R (#21, D-39): the Sport front page (the Sport tab).
+-    private(set) lazy package var sportFront = SportFrontModel(client: client)
+     /// #232: the minute pass has asked for the account's Hide scores for the Top Shelf this session (`AppFreshness`).
+     package var topShelfPreferencesAsked = false
+-    /// #214: the Sport tab's pushed sport pages (the tab bar returns it to the front page).
+-    private(set) lazy package var sportNavigation = SportNavigation()
+-    /// C-U (#200): Settings › Sport, only with the server's `sportFollows` flag. A spoiler-free change saved there makes
+-    /// the sport pages (whose preferences the F1 page model holds) ask for the choice again.
+-    private(set) lazy package var sportFollows: SportFollowSettingsModel = {
+-        let model = SportFollowSettingsModel(client: client)
+-        // #278: its "Record every game" switches read and change the one set of rules (Scheduled's).
+-        model.ruleOwner = self
+-        model.onSpoilerFreeChange = { [weak self] in
+-            guard let self else { return }
+-            let pages = self.f1Page
+-            pages.invalidatePreferences()
+-            // #232 (D-66): the saved Top Shelf drops its scores at once (the choice is unknown until it is read again, and
+-            // unknown hides); the next export, once the choice is read, writes what it allows.
+-            if self.publishesTopShelf { TopShelfExport.hideScores(generation: self.topShelfGeneration) }
+-            Task { [weak self] in
+-                await pages.revalidatePreferences()
+-                self?.exportTopShelf()
+-            }
+-        }
+-        return model
+-    }()
+-    package var sportFollowsEnabled: Bool { client.info?.features.sportFollows == true }
+ 
+     /// The Channel the player needs for one of an event's channels: its
+     /// guide row when loaded (logo fallback, stable identity), else the
+diff --git a/PigKit/Sources/SportCore/SportData.swift b/PigKit/Sources/SportCore/SportData.swift
+new file mode 100644
+index 0000000..5f9d827
+--- /dev/null
++++ b/PigKit/Sources/SportCore/SportData.swift
+@@ -0,0 +1,63 @@
++import Foundation
++import PigBase
++
++/// Sport's data: each sport page's model, the front page's, the tab's path and Settings › Sport, made when first asked for,
++/// and which of them the server has. Its one owner; `BrowseModel` makes it and forwards to it. The models are what screens
++/// observe; this object publishes nothing.
++@MainActor
++final package class SportData {
++    /// The client, the offline fixture's flag and whether this session has ended, as every part reads them.
++    private let session: AccountSession
++    private var client: APIClient { session.client }
++    /// Who answers Settings › Sport's "Record every game" (`BrowseModel`, for the recordings' data).
++    weak package var ruleOwner: RecordingRuleOwner?
++    /// The saved Top Shelf's scores: hidden at once, and its cards written again (`BrowseModel`).
++    package var hideShelfScores: @MainActor () -> Void = {}
++    package var exportTopShelf: @MainActor () -> Void = {}
++
++    package init(session: AccountSession) { self.session = session }
++
++    /// Sport events (the Guide's "Watch on…").
++    private(set) lazy package var sport = SportModel(client: client)
++    package var sportEnabled: Bool { client.info?.features.sportsEvents == true }
++    /// C-P (#21): the Formula 1 page, only with the server's `sportPages` flag.
++    private(set) lazy package var f1Page = F1PageModel(client: client)
++    package var sportPagesEnabled: Bool { client.info?.features.sportPages == true }
++    /// C-Q (#21): the NFL page, only with the server's `sportPageNfl` flag.
++    private(set) lazy package var nflPage = NFLPageModel(client: client)
++    package var nflPageEnabled: Bool { client.info?.features.sportPageNfl == true }
++    /// C-S (#21): the Cricket page, only with the server's `sportPageCricket` flag.
++    private(set) lazy package var cricketPage = CricketPageModel(client: client)
++    package var cricketPageEnabled: Bool { client.info?.features.sportPageCricket == true }
++    /// C-T (#21, D-43): any team league's page, only for the leagues the server's `sportPageLeagues` lists.
++    private(set) lazy package var leaguePages = LeaguePageModel(client: client)
++    package var leaguePageLeagues: [String] { client.info?.features.sportPageLeagues?.items ?? [] }
++    /// C-V (#197, D-43): the tennis, golf, UFC, IndyCar and NASCAR pages, only with the server's `sportPageEvents` flag.
++    private(set) lazy package var eventPages = SportEventsPageModel(client: client)
++    package var eventPagesEnabled: Bool { client.info?.features.sportPageEvents == true }
++    /// C-R (#21, D-39): the Sport front page (the Sport tab).
++    private(set) lazy package var sportFront = SportFrontModel(client: client)
++    /// #214: the Sport tab's pushed sport pages (the tab bar returns it to the front page).
++    private(set) lazy package var sportNavigation = SportNavigation()
++    /// C-U (#200): Settings › Sport, only with the server's `sportFollows` flag. A spoiler-free change saved there makes
++    /// the sport pages (whose preferences the F1 page model holds) ask for the choice again.
++    private(set) lazy package var sportFollows: SportFollowSettingsModel = {
++        let model = SportFollowSettingsModel(client: client)
++        // #278: its "Record every game" switches read and change the one set of rules (Scheduled's).
++        model.ruleOwner = ruleOwner
++        model.onSpoilerFreeChange = { [weak self] in
++            guard let self else { return }
++            let pages = self.f1Page
++            pages.invalidatePreferences()
++            // #232 (D-66): the saved Top Shelf drops its scores at once (the choice is unknown until it is read again, and
++            // unknown hides); the next export, once the choice is read, writes what it allows.
++            self.hideShelfScores()
++            Task { [weak self] in
++                await pages.revalidatePreferences()
++                self?.exportTopShelf()
++            }
++        }
++        return model
++    }()
++    package var sportFollowsEnabled: Bool { client.info?.features.sportFollows == true }
++}
+-- 
+2.43.0
+

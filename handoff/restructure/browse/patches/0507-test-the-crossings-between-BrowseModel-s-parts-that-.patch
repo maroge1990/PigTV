@@ -1,0 +1,77 @@
+From f997fef58ca4effec10e146769ce78ab0abc450d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:09:10 +0000
+Subject: [PATCH 507/510] test: the crossings between BrowseModel's parts that
+ planted faults slipped through
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The saved guide goes at sign-out, Settings › Sport asks this model for the rules, favourites just loaded are not asked for
+again, and the player's channels leave out the guide's headings.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWBG8khjVk6kEuM37c
+---
+ PigTVTests/BrowseModelCrossingTests.swift | 47 +++++++++++++++++++++++
+ 1 file changed, 47 insertions(+)
+
+diff --git a/PigTVTests/BrowseModelCrossingTests.swift b/PigTVTests/BrowseModelCrossingTests.swift
+index c8f3d86..b65c33a 100644
+--- a/PigTVTests/BrowseModelCrossingTests.swift
++++ b/PigTVTests/BrowseModelCrossingTests.swift
+@@ -104,4 +104,51 @@ final class BrowseModelCrossingTests: XCTestCase {
+         XCTAssertNil(model.actions.actionError)
+         XCTAssertFalse(model.actions.mutationBusy)
+     }
++
++    /// Sign-out reaches the guide's own part too: this account's saved guide goes.
++    func testSignOutDeletesTheSavedGuide() async throws {
++        let http = try LocalHTTPServer { _ in .json("[]") }
++        defer { http.stop() }
++        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("crossing-\(UUID().uuidString)")
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let address = try ServerAddress(http.baseURL)
++        let store = GuideCacheStore(scope: CacheScope(address: address, accountID: 1), directory: directory)
++        store.save(Data("{}".utf8))
++        XCTAssertNotNil(store.load())
++        let model = BrowseModel(client: APIClient(address: address, token: "fixture", accountID: 1), accountID: 1, guideCacheDirectory: directory)
++        model.publishesTopShelf = false
++        model.retirePrivateCaches()
++        XCTAssertNil(store.load())
++    }
++
++    /// Settings › Sport's "Record every game" is answered by the one set of rules, through this model.
++    func testSportsSettingsAskThisModelForTheRules() throws {
++        let (model, http) = try model { _ in .json("[]") }
++        defer { http.stop() }
++        XCTAssertTrue(model.sportFollows.ruleOwner === model)
++        XCTAssertTrue(model.sportFollows.ruleStore === model.recordingStore)
++        XCTAssertTrue(model.sportFront === model.sportFront, "a page's model is made once")
++    }
++
++    func testFavouritesJustLoadedAreNotAskedForAgain() async throws {
++        let log = Locked<[String]>([])
++        let (model, http) = try model { request in log.value.append(request.path); return .json("[]") }
++        defer { http.stop() }
++        await model.loadFavourites()
++        await model.loadFavouritesIfStale()
++        XCTAssertEqual(log.value, ["/api/library/favourites"])
++    }
++
++    /// The player's channels leave out the guide's divider rows.
++    func testThePlayersChannelsLeaveOutTheGuidesHeadings() throws {
++        let (model, http) = try model { _ in .json("[]") }
++        defer { http.stop() }
++        let now = Date().timeIntervalSince1970 * 1000
++        func row(_ id: String, _ name: String, _ title: String) -> GuideChannel {
++            GuideChannel(rawID: id, sourceId: 1, name: name, logo: nil, category: nil,
++                         programmes: [GuideProgramme(title: title, description: nil, startTime: now, endTime: now + 3_600_000)])
++        }
++        model.guide = [row("a", "### NEWS ###", "###"), row("b", "One", "News")]
++        XCTAssertEqual(model.playableChannels(model.guide).map(\.name), ["One"])
++    }
+ }
+-- 
+2.43.0
+

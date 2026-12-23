@@ -1,0 +1,1537 @@
+From a76c513f31a5d10085a8b94f462975af85aefda8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 08:39:40 +0000
+Subject: [PATCH 501/510] refactor: the types BrowseModel's parts need move
+ down to their areas
+
+RecordPlan, PositionSends, RecordingsNavigation, ActionState and ScheduleTickets to RecordingsCore; SportRoute,
+SportListRoute and SportNavigation to SportCore; GuideStore, the category model and the chips to GuideCore; the recording
+position read to PigBase. Moved as they were, with written initialisers where another area makes one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWBG8khjVk6kEuM37c
+---
+ PigKit/Package.swift                          |   2 +-
+ .../GuideCore/BrowseStores+GuideCore.swift    |  61 +++
+ .../GuideCategories+GuideCore.swift}          |   0
+ .../GuideChrome+GuideCore.swift}              |   0
+ PigKit/Sources/GuideUI/GuideCategories.swift  |   1 +
+ .../PigBase/RecordingResume+PigBase.swift     |   7 +
+ PigKit/Sources/PigKit/LibraryView.swift       |   2 +
+ PigKit/Sources/PigState/AppModel.swift        |   1 +
+ PigKit/Sources/PigState/BrowseModel.swift     |  22 +-
+ PigKit/Sources/PigState/BrowseStores.swift    |  64 ---
+ .../PigState/RecordPage+PigState.swift        | 416 -----------------
+ .../Sources/PlayerCore/RecordingResume.swift  |   5 -
+ .../BrowseModel+RecordingsCore.swift          |  24 +
+ .../BrowseStores+RecordingsCore.swift         |  14 +
+ .../RecordPage+RecordingsCore.swift           | 424 ++++++++++++++++++
+ .../RecordingPlayback+RecordingsCore.swift}   |   0
+ .../RecordingsView+RecordingsCore.swift}      |   2 +
+ PigKit/Sources/SearchUI/SearchTab.swift       |   1 +
+ PigKit/Sources/SettingsUI/SettingsView.swift  |   1 +
+ .../SportFixtureSkeleton+SportCore.swift}     |   0
+ .../SportPageView+SportCore.swift}            |   2 +
+ PigKit/Sources/SportUI/SportGameCard.swift    |   1 +
+ PigTVTests/AiringChoiceTests.swift            |   1 +
+ PigTVTests/BrowseModelCrossingTests.swift     |   1 +
+ PigTVTests/CardSlotsCancellingTests.swift     |   1 +
+ PigTVTests/ChannelGroupingTests.swift         |   1 +
+ PigTVTests/GuidePerfTests.swift               |   1 +
+ PigTVTests/GuideRefreshSwapTests.swift        |   1 +
+ PigTVTests/ObservationTests.swift             |   1 +
+ PigTVTests/PageStatesTests.swift              |   1 +
+ PigTVTests/RecordSheetTests.swift             |   1 +
+ PigTVTests/RecordingMoveTests.swift           |   1 +
+ PigTVTests/RecordingRuleActionTests.swift     |   1 +
+ .../RecordingsHomeResetSourceTests.swift      |   1 +
+ PigTVTests/RecordingsHomeResetTests.swift     |   2 +
+ PigTVTests/ScheduleTicketsTests.swift         |   1 +
+ PigTVTests/SettingsMenuTests.swift            |   1 +
+ PigTVTests/SettingsPadTests.swift             |   1 +
+ PigTVTests/SportCardRulesTests.swift          |   1 +
+ PigTVTests/StoreObservationTests.swift        |   2 +
+ PigTVTests/Support/Invalidations.swift        |   1 +
+ 41 files changed, 564 insertions(+), 507 deletions(-)
+ create mode 100644 PigKit/Sources/GuideCore/BrowseStores+GuideCore.swift
+ rename PigKit/Sources/{PigState/GuideCategories+PigState.swift => GuideCore/GuideCategories+GuideCore.swift} (100%)
+ rename PigKit/Sources/{PigState/GuideChrome+PigState.swift => GuideCore/GuideChrome+GuideCore.swift} (100%)
+ create mode 100644 PigKit/Sources/RecordingsCore/BrowseModel+RecordingsCore.swift
+ create mode 100644 PigKit/Sources/RecordingsCore/BrowseStores+RecordingsCore.swift
+ create mode 100644 PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift
+ rename PigKit/Sources/{PigState/RecordingPlayback+PigState.swift => RecordingsCore/RecordingPlayback+RecordingsCore.swift} (100%)
+ rename PigKit/Sources/{PigState/RecordingsView+PigState.swift => RecordingsCore/RecordingsView+RecordingsCore.swift} (98%)
+ rename PigKit/Sources/{PigState/SportFixtureSkeleton+PigState.swift => SportCore/SportFixtureSkeleton+SportCore.swift} (100%)
+ rename PigKit/Sources/{PigState/SportPageView+PigState.swift => SportCore/SportPageView+SportCore.swift} (99%)
+
+diff --git a/PigKit/Package.swift b/PigKit/Package.swift
+index c1bba41..76d7345 100644
+--- a/PigKit/Package.swift
++++ b/PigKit/Package.swift
+@@ -30,7 +30,7 @@ let areas: [(name: String, uses: [String])] = [
+     ("RecordingsUI", ["PigBase", "SportCore", "RecordingsCore", "PlayerCore", "GuideCore", "PigState", "PlayerUI", "SportUI"]),
+     ("GuideUI", ["PigShared", "PigBase", "SportCore", "RecordingsCore", "PlayerCore", "GuideCore", "SearchCore", "PigState", "PlayerUI", "SportUI", "RecordingsUI"]),
+     ("SearchUI", ["PigBase", "SportCore", "PlayerCore", "GuideCore", "SearchCore", "PigState", "SportUI", "RecordingsUI", "GuideUI"]),
+-    ("SettingsUI", ["PigShared", "PigBase", "SportCore", "PlayerCore", "PigState", "PlayerUI", "SportUI", "GuideUI"]),
++    ("SettingsUI", ["PigShared", "PigBase", "SportCore", "PlayerCore", "GuideCore", "PigState", "PlayerUI", "SportUI", "GuideUI"]),
+     ("PigKit", ["PigShared", "PigBase", "SportCore", "RecordingsCore", "PlayerCore", "PigState", "PlayerUI", "SportUI", "RecordingsUI", "GuideUI", "SearchUI", "SettingsUI"]),
+ ]
+ 
+diff --git a/PigKit/Sources/GuideCore/BrowseStores+GuideCore.swift b/PigKit/Sources/GuideCore/BrowseStores+GuideCore.swift
+new file mode 100644
+index 0000000..d4a619a
+--- /dev/null
++++ b/PigKit/Sources/GuideCore/BrowseStores+GuideCore.swift
+@@ -0,0 +1,61 @@
++import Foundation
++import Observation
++import PigBase
++import SportCore
++
++/// The guide: its channels and programmes, the window it covers and the
++/// paging state. Changes a lot while a load pages in.
++@MainActor @Observable
++final package class GuideStore: ChangeSuppressing {
++    package var guide: [GuideChannel] = [] { didSet { guideIndex = nil; headings = nil } }
++    // Channel id → position in `guide`, built lazily after each change. The
++    // full guide is ~18 000 channels, so per-render `first(where:)` scans in
++    // the guide header and player channel list were measurable work.
++    @ObservationIgnored private var guideIndex: [String: Int]?
++    /// #372 (Codex review of 404): the ids of the guide's divider channels (GuideHeading), found once after each change,
++    /// so the lists that leave them out (zapping, Search, the Top Shelf) never read programme titles on a press.
++    @ObservationIgnored private var headings: Set<String>?
++    package var guideBusy = false
++    package var guideError: String?
++    package var guideHasMore = false
++    /// Later pages are being fetched now (the first page's load, or the paging after it). `guideHasMore` is only the
++    /// cursor a retry resumes from: it stays when paging stopped on a failure (#342, Codex sign-off of 325).
++    package var guidePaging = false
++    package var window = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970 / 1800) * 1800)
++    package var guideTotal = 0
++    package var guideLoadedAt: Date?
++    package var fromCache = false
++    // Build 33: how far ahead programme data actually reaches (initially
++    // `window + GuideNavigation.loadedDuration`, then pushed forward as
++    // `extendGuideForward()` merges in more slices). GuideGridLayout draws
++    // content this wide; GuideView compares the viewport against it instead
++    // of always assuming exactly one day is loaded.
++    package var guideLoadedUntil = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970 / 1800) * 1800)
++        .addingTimeInterval(GuideNavigation.loadedDuration)
++    // True once a forward slice came back with no programmes at all (the
++    // provider's guide has ended): stops further extension attempts.
++    package var guideEnded = false
++    // Bumped whenever programmes are merged into (or trimmed from) existing
++    // rows in place: `guide.count`/first/last id do not change, so this is
++    // what tells GuideView's row-filter memoisation to recompute.
++    package var guideProgrammesVersion = 0
++    /// #280 (one retry clock): the app's next freshness pass (AppFreshness), which is what retries a guide that failed;
++    /// published only while it has failed, for the error's countdown.
++    package var schedule: RefreshSchedule?
++
++    package var headingIDs: Set<String> {
++        if let headings { return headings }
++        let found = Set(guide.lazy.filter(GuideHeading.isHeading).map(\.id))
++        headings = found
++        return found
++    }
++
++    package func channel(id: String) -> GuideChannel? {
++        if guideIndex == nil {
++            guideIndex = Dictionary(guide.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
++        }
++        return guideIndex?[id].map { guide[$0] }
++    }
++
++    package init() {}
++}
+diff --git a/PigKit/Sources/PigState/GuideCategories+PigState.swift b/PigKit/Sources/GuideCore/GuideCategories+GuideCore.swift
+similarity index 100%
+rename from PigKit/Sources/PigState/GuideCategories+PigState.swift
+rename to PigKit/Sources/GuideCore/GuideCategories+GuideCore.swift
+diff --git a/PigKit/Sources/PigState/GuideChrome+PigState.swift b/PigKit/Sources/GuideCore/GuideChrome+GuideCore.swift
+similarity index 100%
+rename from PigKit/Sources/PigState/GuideChrome+PigState.swift
+rename to PigKit/Sources/GuideCore/GuideChrome+GuideCore.swift
+diff --git a/PigKit/Sources/GuideUI/GuideCategories.swift b/PigKit/Sources/GuideUI/GuideCategories.swift
+index 012572f..a718bee 100644
+--- a/PigKit/Sources/GuideUI/GuideCategories.swift
++++ b/PigKit/Sources/GuideUI/GuideCategories.swift
+@@ -1,5 +1,6 @@
+ import Combine
+ import SwiftUI
++import GuideCore
+ import PigBase
+ import PigState
+ import PlayerCore
+diff --git a/PigKit/Sources/PigBase/RecordingResume+PigBase.swift b/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
+index f0621b3..3c25083 100644
+--- a/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordingResume+PigBase.swift
+@@ -125,3 +125,10 @@ nonisolated package enum RecordingResume {
+         return now - lastSaved >= 10 || now < lastSaved
+     }
+ }
++
++extension APIClient {
++    package func recordingPosition(id: Int) async -> RecordingPosition? {
++        guard let reply = try? await response("recordings/\(id)/position", timeout: 5) else { return nil }
++        return try? JSONDecoder().decode(RecordingPosition.self, from: reply.data)
++    }
++}
+diff --git a/PigKit/Sources/PigKit/LibraryView.swift b/PigKit/Sources/PigKit/LibraryView.swift
+index 600bba6..d8b04f2 100644
+--- a/PigKit/Sources/PigKit/LibraryView.swift
++++ b/PigKit/Sources/PigKit/LibraryView.swift
+@@ -3,9 +3,11 @@ import GuideUI
+ import PigBase
+ import PigState
+ import PlayerUI
++import RecordingsCore
+ import RecordingsUI
+ import SearchUI
+ import SettingsUI
++import SportCore
+ import SportUI
+ 
+ struct LibraryView: View {
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index fefcbfb..ba1a8fc 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import Observation
++import GuideCore
+ import PigBase
+ import PigShared
+ import PlayerCore
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index 49c7ae7..6d1b54c 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import Combine
++import GuideCore
+ import PigBase
+ import PigShared
+ import PlayerCore
+@@ -2454,24 +2455,3 @@ extension BrowseModel: RecordingRuleOwner {
+         return true
+     }
+ }
+-
+-/// The scheduled list's read tickets (Codex check of 320; Codex sign-off of #347): each read takes a number when it is
+-/// asked for; an answer is published only if it was asked after the last one published, and only publishing advances
+-/// that watermark, so an answer its reader drops (no longer its own) never refuses an older one still to be published.
+-/// Pure (`ScheduleTicketsTests`).
+-nonisolated package struct ScheduleTickets: Sendable, Equatable {
+-    private(set) package var asked = 0
+-    private(set) package var published = 0
+-
+-    mutating package func ask() -> Int {
+-        asked += 1
+-        return asked
+-    }
+-
+-    /// True when `ticket`'s answer is newer than every one published: it is published, and the watermark moves to it.
+-    mutating package func publish(_ ticket: Int) -> Bool {
+-        guard ticket > published else { return false }
+-        published = ticket
+-        return true
+-    }
+-}
+diff --git a/PigKit/Sources/PigState/BrowseStores.swift b/PigKit/Sources/PigState/BrowseStores.swift
+index be7d018..ec187a1 100644
+--- a/PigKit/Sources/PigState/BrowseStores.swift
++++ b/PigKit/Sources/PigState/BrowseStores.swift
+@@ -1,64 +1,8 @@
+ import Foundation
+ import Observation
+-import GuideCore
+ import PigBase
+ import SportCore
+ 
+-/// The guide: its channels and programmes, the window it covers and the
+-/// paging state. Changes a lot while a load pages in.
+-@MainActor @Observable
+-final package class GuideStore: ChangeSuppressing {
+-    package var guide: [GuideChannel] = [] { didSet { guideIndex = nil; headings = nil } }
+-    // Channel id → position in `guide`, built lazily after each change. The
+-    // full guide is ~18 000 channels, so per-render `first(where:)` scans in
+-    // the guide header and player channel list were measurable work.
+-    @ObservationIgnored private var guideIndex: [String: Int]?
+-    /// #372 (Codex review of 404): the ids of the guide's divider channels (GuideHeading), found once after each change,
+-    /// so the lists that leave them out (zapping, Search, the Top Shelf) never read programme titles on a press.
+-    @ObservationIgnored private var headings: Set<String>?
+-    package var guideBusy = false
+-    package var guideError: String?
+-    package var guideHasMore = false
+-    /// Later pages are being fetched now (the first page's load, or the paging after it). `guideHasMore` is only the
+-    /// cursor a retry resumes from: it stays when paging stopped on a failure (#342, Codex sign-off of 325).
+-    package var guidePaging = false
+-    package var window = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970 / 1800) * 1800)
+-    package var guideTotal = 0
+-    package var guideLoadedAt: Date?
+-    package var fromCache = false
+-    // Build 33: how far ahead programme data actually reaches (initially
+-    // `window + GuideNavigation.loadedDuration`, then pushed forward as
+-    // `extendGuideForward()` merges in more slices). GuideGridLayout draws
+-    // content this wide; GuideView compares the viewport against it instead
+-    // of always assuming exactly one day is loaded.
+-    package var guideLoadedUntil = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970 / 1800) * 1800)
+-        .addingTimeInterval(GuideNavigation.loadedDuration)
+-    // True once a forward slice came back with no programmes at all (the
+-    // provider's guide has ended): stops further extension attempts.
+-    package var guideEnded = false
+-    // Bumped whenever programmes are merged into (or trimmed from) existing
+-    // rows in place: `guide.count`/first/last id do not change, so this is
+-    // what tells GuideView's row-filter memoisation to recompute.
+-    package var guideProgrammesVersion = 0
+-    /// #280 (one retry clock): the app's next freshness pass (AppFreshness), which is what retries a guide that failed;
+-    /// published only while it has failed, for the error's countdown.
+-    package var schedule: RefreshSchedule?
+-
+-    package var headingIDs: Set<String> {
+-        if let headings { return headings }
+-        let found = Set(guide.lazy.filter(GuideHeading.isHeading).map(\.id))
+-        headings = found
+-        return found
+-    }
+-
+-    package func channel(id: String) -> GuideChannel? {
+-        if guideIndex == nil {
+-            guideIndex = Dictionary(guide.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+-        }
+-        return guideIndex?[id].map { guide[$0] }
+-    }
+-}
+-
+ /// Favourites. Nothing draws the load's busy state, so it is a plain property: a load that finds nothing new publishes
+ /// nothing. The error is published: the Guide's Favourites chip shows it (#355).
+ @MainActor @Observable
+@@ -69,11 +13,3 @@ final package class LibraryStore: ChangeSuppressing {
+     @ObservationIgnored package var favouritesBusy = false
+     package var favouritesError: String?
+ }
+-
+-/// The transient result of a schedule, cancel or delete.
+-@MainActor @Observable
+-final package class ActionState: ChangeSuppressing {
+-    package var mutationBusy = false
+-    package var actionMessage: String?
+-    package var actionError: String?
+-}
+diff --git a/PigKit/Sources/PigState/RecordPage+PigState.swift b/PigKit/Sources/PigState/RecordPage+PigState.swift
+index 7339323..4f88c89 100644
+--- a/PigKit/Sources/PigState/RecordPage+PigState.swift
++++ b/PigKit/Sources/PigState/RecordPage+PigState.swift
+@@ -3,422 +3,6 @@ import PigBase
+ import RecordingsCore
+ import SportCore
+ 
+-/// The page's choices. Pure; tested.
+-nonisolated package enum RecordPlan {
+-    package enum What: Hashable, Sendable {
+-        case this
+-        case everyNewEpisode
+-        case everyEpisode
+-        case everyTeam(String)
+-        case everyLeague(String)
+-    }
+-
+-    /// The What choices: this one, then the rules. A game: every game of the followed team
+-    /// (else of each side), then every game of its league. A programme: every new episode, every episode. Change
+-    /// recording has none (it is one schedule).
+-    package static func whats(_ request: RecordRequest) -> [What] {
+-        guard request.schedule == nil else { return [] }
+-        var out: [What] = [.this]
+-        if request.isGame || request.league != nil {
+-            // #49: the team named or the one followed side; both sides when both (or neither) are followed.
+-            let teams = request.followedTeam.map { [$0] } ?? request.teams.prefix(2).map(\.name)
+-            out += teams.map(What.everyTeam)
+-            if let league = request.league?.trimmingCharacters(in: .whitespaces), !league.isEmpty,
+-               league.lowercased() != "sport" {
+-                out.append(.everyLeague(league))
+-            }
+-        } else {
+-            out += [.everyNewEpisode, .everyEpisode]
+-        }
+-        return out
+-    }
+-
+-    /// 1.12.0 (items 2 and 12, Mark 06:04Z): the choices the pop-up shows. A game's pop-up on the Apple TV shows none (it
+-    /// records this game alone: `.this`, the single-game schedule); a show keeps its three; Change recording has none.
+-    /// `gamePills`: the look's (`RecordPopUpLook.gamePlanPills`: the iPhone alone keeps a game's pills since 1.12.1).
+-    package static func shownWhats(_ request: RecordRequest, gamePills: Bool) -> [What] {
+-        let choices = Self.whats(request)
+-        let isGame = request.isGame || request.league != nil
+-        return RecordPopUpRules.offersPlans(isGame: isGame, choices: choices.count, gamePills: gamePills) ? choices : []
+-    }
+-
+-    /// A What choice's words on the switch (#358: the date and time are the header's alone). `short`: the iPhone's
+-    /// narrow switch ("All Bulls", "All NBA", Mark's iPhone design).
+-    package static func title(_ what: What, request: RecordRequest, leagueLabel: String? = nil, short: Bool = false) -> String {
+-        switch what {
+-        case .this:
+-            return request.isGame || request.league != nil ? "This game" : "This programme"
+-        case .everyNewEpisode:
+-            return "Every new episode"
+-        case .everyEpisode:
+-            return "Every episode"
+-        case .everyTeam(let team):
+-            let named = shortTeam(team, league: request.league)
+-            return short ? "All \(named)" : "Every \(named) game"
+-        case .everyLeague(let league):
+-            let name = leagueLabel ?? league
+-            if short { return "All \(name)" }
+-            return request.teams.count == 2 ? "Every \(name) game" : "Everything in \(name)"
+-        }
+-    }
+-
+-    /// The header's one date line (#358: shown once, never under the rows): the chosen airing's day and times, or a game
+-    /// the guide does not list yet's day and start.
+-    package static func when(_ request: RecordRequest, airing: RecordRequest.Airing?, now: Date) -> String? {
+-        if let airing {
+-            return "\(DetailText.day(airing.programme.start, now: now)) · \(airing.programme.timeRange)"
+-        }
+-        guard let listing = request.listing else { return nil }
+-        let start = SportFrontText.date(listing.game.start)
+-        return "\(DetailText.day(start, now: now)) · \(start.formatted(date: .omitted, time: .shortened))"
+-    }
+-
+-    /// The rule a What makes (nil for "this one").
+-    package static func rule(_ what: What, request: RecordRequest, before: Int?, after: Int?) -> RuleBody? {
+-        let channel = request.airings.first?.channel
+-        switch what {
+-        case .this:
+-            return nil
+-        case .everyNewEpisode, .everyEpisode:
+-            return RuleBody(kind: "series", match: request.title, sourceId: channel?.sourceId, channelId: channel?.rawID,
+-                            channelName: channel?.name, preBufferMin: before, postBufferMin: after,
+-                            newOnly: what == .everyNewEpisode)
+-        case .everyTeam(let team):
+-            // C-M `team` (0414) needs the team's sport; without it, a keyword `sport` rule on the name.
+-            if let sport = request.sport, !sport.isEmpty {
+-                return RuleBody(kind: "team", match: team, preBufferMin: before, postBufferMin: after, sport: sport)
+-            }
+-            return RuleBody(kind: "sport", match: team, preBufferMin: before, postBufferMin: after)
+-        case .everyLeague(let league):
+-            return RuleBody(kind: "sport", match: league, preBufferMin: before, postBufferMin: after)
+-        }
+-    }
+-
+-    // MARK: Extra time (#358)
+-
+-    /// The server's ranges (C-M since 0444: whole minutes, 0-60 and 0-180, as a rule's).
+-    package static let maxStartEarly = 60
+-    package static let maxFinishLate = 180
+-
+-    /// The usual Start early and Finish late: what the server applies when the page sends none; nil while not known.
+-    package struct Usual: Equatable, Sendable {
+-        package var before: Int?
+-        package var after: Int?
+-
+-        package init(before: Int? = nil, after: Int? = nil) {
+-            self.before = before
+-            self.after = after
+-        }
+-    }
+-
+-    /// Settings' padding as the server has it (`GET /api/settings`, C-M #358: `defaultPreBufferMin`, `defaultPostBufferMin`;
+-    /// any signed-in user or paired device may read it). Codex review of 366 (high): the steppers started from the
+-    /// server's shipped 1 and 5, so with Settings' Finish late 30 one + sent 6 and shortened the recording.
+-    package struct PadDefaults: Equatable, Sendable {
+-        package let before: Int
+-        package let after: Int
+-
+-        /// The two fields from the settings answer: whole minutes within the server's ranges, else nil (not known).
+-        package static func decode(_ data: Data) -> PadDefaults? {
+-            struct Body: Decodable {
+-                let defaultPreBufferMin: Lenient<Double>?
+-                let defaultPostBufferMin: Lenient<Double>?
+-            }
+-            guard let body = try? JSONDecoder().decode(Body.self, from: data),
+-                  let pre = body.defaultPreBufferMin?.value, let post = body.defaultPostBufferMin?.value,
+-                  pre.isFinite, post.isFinite, pre == pre.rounded(), post == post.rounded(),
+-                  (0...Double(maxStartEarly)).contains(pre), (0...Double(maxFinishLate)).contains(post) else { return nil }
+-            return PadDefaults(before: Int(pre), after: Int(post))
+-        }
+-    }
+-
+-    /// #358 (C-M "a game's usual Finish late is 0"): what the server stops at ESPN's end, with no Finish late, when the
+-    /// page sends none: a Sport card's game recorded on its own (its id is sent; a game the guide does not list yet is its
+-    /// `game` rule), a `team` rule's games, and a schedule made for a game. A keyword `sport` rule (a league, a team whose
+-    /// sport is not known) and a guide programme keep Settings' Finish late.
+-    package static func followsGame(_ what: What, request: RecordRequest) -> Bool {
+-        if let schedule = request.schedule { return schedule.game != nil }
+-        switch what {
+-        case .this: return request.gameId != nil
+-        case .everyTeam: return rule(what, request: request, before: nil, after: nil)?.kind == "team"
+-        case .everyNewEpisode, .everyEpisode, .everyLeague: return false
+-        }
+-    }
+-
+-    /// The usual padding for this choice: Settings' Start early, and Finish late 0 for a game ESPN follows, else Settings';
+-    /// nil where it depends on Settings and they are not known (the stepper waits).
+-    package static func usual(_ what: What, request: RecordRequest, settings: PadDefaults?) -> Usual {
+-        Usual(before: settings?.before, after: followsGame(what, request: request) ? 0 : settings?.after)
+-    }
+-
+-    /// The Extra time row's value: "Usual" while both are the usual, else "2 min early, 8 min late" (the web's words).
+-    /// `before`/`after`: the values shown (the edit, the schedule's, or the usual), nil while not known; a side not
+-    /// known is left out.
+-    package static func extraWords(before: Int?, after: Int?, usual: Usual) -> String {
+-        let early = before ?? usual.before, late = after ?? usual.after
+-        if early == usual.before && late == usual.after { return "Usual" }
+-        return [early.map { "\($0) min early" }, late.map { "\($0) min late" }].compactMap { $0 }.joined(separator: ", ")
+-    }
+-
+-    /// A stepper's value in words ("8 min").
+-    package static func minutes(_ value: Int) -> String { "\(value) min" }
+-
+-    /// One press of − or + (`delta` ±1): the new value, within 0 and `limit`. A new recording's value that comes back to
+-    /// the usual is nil again, so nothing is sent and a later switch to a rule with another usual follows that rule
+-    /// (Codex on the web window, #358); Change recording keeps the number (it is compared with the schedule's).
+-    /// `shown`: the value the stepper shows (nil while none is known: nothing changes).
+-    package static func stepped(_ shown: Int?, by delta: Int, usual: Int?, limit: Int, keepsValue: Bool) -> Int? {
+-        guard let shown else { return nil }
+-        let next = min(limit, max(0, shown + delta))
+-        return !keepsValue && next == usual ? nil : next
+-    }
+-
+-    /// Whether − (`delta` < 0) or + can still move the value shown (never while it is not known).
+-    package static func canStep(_ shown: Int?, by delta: Int, limit: Int) -> Bool {
+-        guard let shown else { return false }
+-        return delta < 0 ? shown > 0 : shown < limit
+-    }
+-
+-    /// The Extra time draft: what the person changed, per field (nil: untouched). Codex review of 366 (high): Set to
+-    /// record's draft was seeded from the schedule as the page opened, so once the list refreshed (another device changed
+-    /// Finish late) every difference counted as an edit and Done sent the old value back. Now nothing is seeded: an
+-    /// untouched field shows the schedule as the list has it now and is never sent.
+-    package struct PadDraft: Equatable, Sendable {
+-        package var before: Int? = nil
+-        package var after: Int? = nil
+-
+-        /// The draft a page opens with, a new recording and Set to record alike: nothing changed.
+-        package static func opening(_ request: RecordRequest) -> PadDraft { PadDraft() }
+-
+-        /// A stepper's value: the person's edit, else the schedule's as the list has it now (Set to record), else the
+-        /// usual; nil while none is known.
+-        package static func shown(_ edit: Int?, schedule: Int?, usual: Int?) -> Int? { edit ?? schedule ?? usual }
+-
+-        /// What Done sends: only the fields the person changed, and of those only what differs from the schedule now.
+-        package func change(_ live: ScheduledRecording) -> ScheduleChangeBody? { RecordPlan.change(live, before: before, after: after) }
+-    }
+-
+-    /// Start early can change only before it records.
+-    package static func canChangeStartEarly(_ schedule: ScheduledRecording) -> Bool { schedule.status != "recording" }
+-
+-    /// What Done sends: only what changed (Start early not once it records); nil when nothing has.
+-    package static func change(_ schedule: ScheduledRecording, before: Int?, after: Int?) -> ScheduleChangeBody? {
+-        var body = ScheduleChangeBody()
+-        if canChangeStartEarly(schedule), let before, before != schedule.startEarly { body.preBufferMin = before }
+-        if let after, after != schedule.finishLate { body.postBufferMin = after }
+-        return body == ScheduleChangeBody() ? nil : body
+-    }
+-
+-    /// The line where What is when it is already set to record (the web's words).
+-    package static func stateWords(_ schedule: ScheduledRecording?, gone: Bool) -> String {
+-        if gone { return "Ended" }
+-        switch schedule?.status {
+-        case "recording": return "Recording now"
+-        case "waiting": return "Waiting to record"
+-        default: return "Set to record"
+-        }
+-    }
+-
+-    // MARK: Channel (#358)
+-
+-    /// Whether the Channel row opens the Channel page: when there is more than one airing to choose. Set to record, it
+-    /// records where it was set; a sport request's airings stay choosable while one of them is set to record (Codex review
+-    /// of #347: another day of a Test stays recordable), as before.
+-    package static func channelChoosable(_ opened: RecordRequest, changing: Bool) -> Bool {
+-        opened.airings.count > 1 && (!changing || opened.airingSchedules != nil)
+-    }
+-
+-    /// Whether the airings differ in time (a Test's two days, a later showing): only then does the Channel page show each
+-    /// row's day and times.
+-    package static func channelsTimed(_ request: RecordRequest) -> Bool {
+-        guard let first = request.airings.first else { return false }
+-        return request.airings.contains {
+-            $0.programme.startTime != first.programme.startTime || $0.programme.endTime != first.programme.endTime
+-        }
+-    }
+-
+-    /// A Channel page row's second line: its day and times when the airings differ in time, else nothing.
+-    package static func channelDetail(_ airing: RecordRequest.Airing, timed: Bool, now: Date) -> String? {
+-        timed ? "\(DetailText.day(airing.programme.start, now: now)) \(airing.programme.timeRange)" : nil
+-    }
+-
+-    /// 1.12.0 (item 12, S17, Q6 A): the Apple TV's Quality list, one row per feed (quality first, the channel's name
+-    /// under it, no numbers), best first (the airings' order); the ✓ starts on the best (`openingAiring`).
+-    package static func qualityRows(_ request: RecordRequest) -> [FeedQualityLabel.Row] {
+-        FeedQualityLabel.rows(request.airings.map {
+-            FeedQualityLabel.Feed(measured: $0.measured, server: $0.quality, channelName: $0.channel.name,
+-                                  start: $0.programme.startTime)
+-        })
+-    }
+-
+-    /// 1.12.0 (item 12, Q6 A): whether the Quality row opens the list: a choice to make (`channelChoosable`) of more than
+-    /// one row. A single feed shows its quality and takes no focus.
+-    package static func qualityChoosable(_ opened: RecordRequest, changing: Bool) -> Bool {
+-        channelChoosable(opened, changing: changing) && FeedQualityLabel.isChoice(qualityRows(opened))
+-    }
+-
+-    /// The copy a Channel page row shows and selects: the chosen one when it is in the row, else the row's best. Codex
+-    /// review of 366 (medium): the row showed the chosen copy (a later HD airing, the bound schedule) but selected the
+-    /// row's best (an earlier UHD airing), so pressing the ticked row switched airing and turned Set to record into Record.
+-    package static func rowCopy(_ group: ChannelNameGroup<Int>, chosen: Int) -> Int {
+-        group.indices.contains(chosen) ? chosen : group.best.copy
+-    }
+-
+-    /// D-65 (#266): the Channel page's rows: one per channel name, its copies' qualities as chips (best first; copies with
+-    /// the same name and quality fold into one chip). Each copy is its index in `request.airings`; a chip selects its first.
+-    package static func channelGroups(_ request: RecordRequest) -> [ChannelNameGroup<Int>] {
+-        // C-R #353 `slots`: a channel with several airings (a Test's two days) is a row per airing, each with its day.
+-        let repeated = Set(Dictionary(grouping: request.airings, by: \.channel.id).filter { $0.value.count > 1 }.keys)
+-        return ChannelGrouping.group(Array(request.airings.indices), name: { request.airings[$0].channel.name },
+-                              serverKey: { index in
+-                                  let airing = request.airings[index]
+-                                  guard repeated.contains(airing.channel.id) else { return airing.nameKey }
+-                                  return "\(airing.nameKey ?? airing.channel.name)@\(Int64(airing.programme.startTime))"
+-                              },
+-                              airing: { (start: request.airings[$0].programme.startTime, end: request.airings[$0].programme.endTime) },
+-                              chip: { request.airings[$0].chip })
+-    }
+-
+-    // MARK: Binding the page to its schedule
+-
+-    /// Codex 5a round 1 (medium): which schedule the page is about. A channel chosen explicitly (`preferred`) is that
+-    /// channel's schedule, or a new recording when it has none; otherwise the first channel that has one, and the page
+-    /// shows that channel (its id is returned), so Change recording never shows one channel and changes another.
+-    /// A channel can carry several airings (C-R `slots`): the airing returned (`index`) is the one whose schedule is bound,
+-    /// so the page opens on it (a Test's scheduled day two, not day one), matched by channel plus guide start.
+-    package static func bind(schedules: [ScheduledRecording?], channels: [String], preferred: String?)
+-        -> (schedule: ScheduledRecording?, channel: String?, index: Int?) {
+-        if let preferred {
+-            let indices = channels.indices.filter { channels[$0] == preferred }
+-            if let first = indices.first {
+-                let index = indices.first { schedules.indices.contains($0) && schedules[$0] != nil } ?? first
+-                return (schedules.indices.contains(index) ? schedules[index] : nil, preferred, index)
+-            }
+-        }
+-        for (index, schedule) in schedules.enumerated() where schedule != nil && channels.indices.contains(index) {
+-            return (schedule, channels[index], index)
+-        }
+-        return (nil, nil, nil)
+-    }
+-
+-    /// The request as the page shows it for the airing at `index` (Codex review of #347): with several airings, Change
+-    /// recording when that airing has its schedule, else Record (another day of a Test stays recordable while one day is
+-    /// set to record); a guide programme's request as it is.
+-    package static func forAiring(_ opened: RecordRequest, _ index: Int) -> RecordRequest {
+-        guard let perAiring = opened.airingSchedules, opened.airings.indices.contains(index) else { return opened }
+-        var shown = opened
+-        shown.schedule = perAiring[opened.airings[index].id]
+-        return shown
+-    }
+-
+-    /// 1.6.2 (item 29, #329): what Record on `airing` does when this game is already set to record on another of its
+-    /// airings at the same time (another channel, or another quality of it): that schedule moves to `airing` ("Record on B
+-    /// instead", as the web), or, once it is recording, cannot. Nil: record as usual (no such schedule, `airing` is the
+-    /// one set to record, another day of a Test, or the schedule has gone or is being cancelled). `schedules`: the list
+-    /// as read at the press.
+-    package enum Move: Equatable, Sendable {
+-        case move(ScheduledRecording)
+-        case recordingNow(ScheduledRecording)
+-    }
+-
+-    /// 1.15.0 (Codex R2 high): what a create-only press says when it finds the game already booked (`move` found it).
+-    package static func keptText(_ found: Move) -> String {
+-        let live: ScheduledRecording
+-        switch found {
+-        case .move(let row), .recordingNow(let row): live = row
+-        }
+-        guard let name = live.channel_name, !name.isEmpty else { return "Already set to record." }
+-        return live.status == "recording" ? "Already recording on \(name)." : "Already set to record on \(name)."
+-    }
+-
+-    package static func move(_ request: RecordRequest, to airing: RecordRequest.Airing, schedules: [ScheduledRecording]) -> Move? {
+-        // Codex 1.6.2 round 1 (medium): decided on the press-time list, never on the bindings the page opened with: a
+-        // schedule another device made since then is found by its game, and a bound row is checked where it is now.
+-        guard let gameId = request.gameId else { return nil }
+-        let bound = request.airingSchedules ?? [:]
+-        let boundAiring = Dictionary(bound.map { ($0.value.id, $0.key) }, uniquingKeysWith: { a, _ in a })
+-        let chosen = airing.guideBounds
+-        for live in schedules where live.isActive && live.game == gameId {
+-            let start = live.program_start, end = live.guideEnd // ms, as the guide's times
+-            guard start < chosen.end, chosen.start < end else { continue } // another day: a recording of its own
+-            // Codex 1.6.2 round 2 (medium): the row as read at the press says where it is now (another device may have
+-            // moved it since the page opened): on the chosen airing already, nothing is sent.
+-            // Codex fix check: the feed by its identity (two qualities of a channel can share a name); by name only for a row
+-            // the server gave no identity.
+-            let sameFeed = live.channel_stable_id.map { stable in
+-                live.source_id == airing.channel.sourceId && stable == airing.channel.stableId
+-            } ?? (live.channel_name == airing.channel.name)
+-            if sameFeed, abs(start - airing.programme.startTime) < 1000 { return nil }
+-            if boundAiring[live.id] == airing.id, live.channel_name == nil { return nil } // no name to go by: the binding
+-            return live.status == "recording" ? .recordingNow(live) : .move(live)
+-        }
+-        return nil
+-    }
+-
+-    /// The airing the page opens on: the bound airing (`preferredAiring`), else the first of `preferredChannel`, else the best.
+-    package static func openingAiring(_ request: RecordRequest) -> Int {
+-        request.preferredAiring.flatMap { id in request.airings.firstIndex { $0.id == id } }
+-            ?? request.preferredChannel.flatMap { id in request.airings.firstIndex { $0.channel.id == id } }
+-            ?? 0
+-    }
+-
+-    /// Codex 5a round 1 (medium): the schedule as the refreshed list has it now, while the page is open; nil once it has
+-    /// finished, been cancelled or gone (the page then changes nothing).
+-    package static func live(_ opened: ScheduledRecording, in schedules: [ScheduledRecording]) -> ScheduledRecording? {
+-        schedules.first { $0.id == opened.id && $0.isActive }
+-    }
+-
+-    package static let goneText = "This recording has finished or no longer exists, so it cannot be changed."
+-
+-    /// It stops when the game ends: a Sport card's game (its id is sent), or a schedule the server links to one.
+-    package static func stopsWithGame(_ request: RecordRequest) -> Bool {
+-        if let schedule = request.schedule { return schedule.stopsWithEvent }
+-        return request.gameId != nil
+-    }
+-
+-    /// #345: the note under a game the guide does not list yet (the words of #234's question).
+-    /// #341: only the offer to record says anything; a game already set to record has no note.
+-    package static func listingNote(_ listing: RecordRequest.Listing) -> String? {
+-        listing.offer == .record
+-            ? "It isn't in the TV guide yet. PigTV records it on its best channel as soon as it's listed."
+-            : nil
+-    }
+-
+-    /// The primary button. 1.5.0 (R5): its words follow the chosen pill (Record game, Record every Bulls game, Record
+-    /// every NBA game).
+-    package static func primaryTitle(_ what: What, request: RecordRequest, leagueLabel: String? = nil) -> String {
+-        if request.schedule != nil { return "Done" }
+-        if what == .this, let listing = request.listing {
+-            return listing.offer == .record ? SportFutureRecord.recordTitle : SportFutureRecord.cancelTitle
+-        }
+-        switch what {
+-        case .this: return request.isGame || request.league != nil ? "Record game" : "Record programme"
+-        case .everyNewEpisode, .everyEpisode, .everyTeam, .everyLeague:
+-            let pill = title(what, request: request, leagueLabel: leagueLabel)
+-            return "Record " + pill.prefix(1).lowercased() + pill.dropFirst()
+-        }
+-    }
+-
+-    /// 1.5.0 (R5): a team's name in a pill and its Record button: the nickname of a North American club ("Chicago
+-    /// Bulls" → "Bulls", "Boston Red Sox" → "Red Sox"), else the name as given ("Real Madrid", "Arsenal").
+-    package static func shortTeam(_ name: String, league: String?) -> String {
+-        let leagues: Set<String> = ["NBA", "NFL", "MLB", "NHL", "MLS", "WNBA"]
+-        guard let league = league?.uppercased(), leagues.contains(league) else { return name }
+-        let words = name.split(separator: " ").map(String.init)
+-        guard words.count > 1 else { return name }
+-        let twoWord: Set<String> = ["Red Sox", "White Sox", "Blue Jays", "Trail Blazers", "Maple Leafs", "Red Wings",
+-                                    "Blue Jackets", "Golden Knights", "Red Bulls"]
+-        let lastTwo = words.suffix(2).joined(separator: " ")
+-        return twoWord.contains(lastTwo) ? lastTwo : words[words.count - 1]
+-    }
+-
+-    /// A programme already on air: only the rest of it is recorded. #341: no line about waiting for a provider connection.
+-    package static func streamNote(_ airing: RecordRequest.Airing?, now: Date) -> String? {
+-        guard let programme = airing?.programme, programme.start <= now else { return nil }
+-        return "It has started: only the rest of it is recorded."
+-    }
+-}
+-
+ // MARK: Building a request
+ 
+ extension BrowseModel {
+diff --git a/PigKit/Sources/PlayerCore/RecordingResume.swift b/PigKit/Sources/PlayerCore/RecordingResume.swift
+index 28f246f..9b05887 100644
+--- a/PigKit/Sources/PlayerCore/RecordingResume.swift
++++ b/PigKit/Sources/PlayerCore/RecordingResume.swift
+@@ -5,11 +5,6 @@ import SportCore
+ private nonisolated struct PositionBody: Encodable { let position_sec: Double }
+ 
+ extension APIClient {
+-    package func recordingPosition(id: Int) async -> RecordingPosition? {
+-        guard let reply = try? await response("recordings/\(id)/position", timeout: 5) else { return nil }
+-        return try? JSONDecoder().decode(RecordingPosition.self, from: reply.data)
+-    }
+-
+     /// #374 (Codex sign-off of 412, M6): the same save, saying whether the server took it (2xx).
+     package func sendRecordingPosition(id: Int, seconds: Double) async -> Bool {
+         guard RecordingResume.shouldSave(seconds),
+diff --git a/PigKit/Sources/RecordingsCore/BrowseModel+RecordingsCore.swift b/PigKit/Sources/RecordingsCore/BrowseModel+RecordingsCore.swift
+new file mode 100644
+index 0000000..acc9d09
+--- /dev/null
++++ b/PigKit/Sources/RecordingsCore/BrowseModel+RecordingsCore.swift
+@@ -0,0 +1,24 @@
++import Foundation
++
++/// The scheduled list's read tickets (Codex check of 320; Codex sign-off of #347): each read takes a number when it is
++/// asked for; an answer is published only if it was asked after the last one published, and only publishing advances
++/// that watermark, so an answer its reader drops (no longer its own) never refuses an older one still to be published.
++/// Pure (`ScheduleTicketsTests`).
++nonisolated package struct ScheduleTickets: Sendable, Equatable {
++    private(set) package var asked = 0
++    private(set) package var published = 0
++
++    mutating package func ask() -> Int {
++        asked += 1
++        return asked
++    }
++
++    /// True when `ticket`'s answer is newer than every one published: it is published, and the watermark moves to it.
++    mutating package func publish(_ ticket: Int) -> Bool {
++        guard ticket > published else { return false }
++        published = ticket
++        return true
++    }
++
++    package init() {}
++}
+diff --git a/PigKit/Sources/RecordingsCore/BrowseStores+RecordingsCore.swift b/PigKit/Sources/RecordingsCore/BrowseStores+RecordingsCore.swift
+new file mode 100644
+index 0000000..8eecb89
+--- /dev/null
++++ b/PigKit/Sources/RecordingsCore/BrowseStores+RecordingsCore.swift
+@@ -0,0 +1,14 @@
++import Foundation
++import Observation
++import PigBase
++import SportCore
++
++/// The transient result of a schedule, cancel or delete.
++@MainActor @Observable
++final package class ActionState: ChangeSuppressing {
++    package var mutationBusy = false
++    package var actionMessage: String?
++    package var actionError: String?
++
++    package init() {}
++}
+diff --git a/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift b/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift
+new file mode 100644
+index 0000000..765fbee
+--- /dev/null
++++ b/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift
+@@ -0,0 +1,424 @@
++import SwiftUI
++import PigBase
++import SportCore
++
++/// The page's choices. Pure; tested.
++nonisolated package enum RecordPlan {
++    package enum What: Hashable, Sendable {
++        case this
++        case everyNewEpisode
++        case everyEpisode
++        case everyTeam(String)
++        case everyLeague(String)
++    }
++
++    /// The What choices: this one, then the rules. A game: every game of the followed team
++    /// (else of each side), then every game of its league. A programme: every new episode, every episode. Change
++    /// recording has none (it is one schedule).
++    package static func whats(_ request: RecordRequest) -> [What] {
++        guard request.schedule == nil else { return [] }
++        var out: [What] = [.this]
++        if request.isGame || request.league != nil {
++            // #49: the team named or the one followed side; both sides when both (or neither) are followed.
++            let teams = request.followedTeam.map { [$0] } ?? request.teams.prefix(2).map(\.name)
++            out += teams.map(What.everyTeam)
++            if let league = request.league?.trimmingCharacters(in: .whitespaces), !league.isEmpty,
++               league.lowercased() != "sport" {
++                out.append(.everyLeague(league))
++            }
++        } else {
++            out += [.everyNewEpisode, .everyEpisode]
++        }
++        return out
++    }
++
++    /// 1.12.0 (items 2 and 12, Mark 06:04Z): the choices the pop-up shows. A game's pop-up on the Apple TV shows none (it
++    /// records this game alone: `.this`, the single-game schedule); a show keeps its three; Change recording has none.
++    /// `gamePills`: the look's (`RecordPopUpLook.gamePlanPills`: the iPhone alone keeps a game's pills since 1.12.1).
++    package static func shownWhats(_ request: RecordRequest, gamePills: Bool) -> [What] {
++        let choices = Self.whats(request)
++        let isGame = request.isGame || request.league != nil
++        return RecordPopUpRules.offersPlans(isGame: isGame, choices: choices.count, gamePills: gamePills) ? choices : []
++    }
++
++    /// A What choice's words on the switch (#358: the date and time are the header's alone). `short`: the iPhone's
++    /// narrow switch ("All Bulls", "All NBA", Mark's iPhone design).
++    package static func title(_ what: What, request: RecordRequest, leagueLabel: String? = nil, short: Bool = false) -> String {
++        switch what {
++        case .this:
++            return request.isGame || request.league != nil ? "This game" : "This programme"
++        case .everyNewEpisode:
++            return "Every new episode"
++        case .everyEpisode:
++            return "Every episode"
++        case .everyTeam(let team):
++            let named = shortTeam(team, league: request.league)
++            return short ? "All \(named)" : "Every \(named) game"
++        case .everyLeague(let league):
++            let name = leagueLabel ?? league
++            if short { return "All \(name)" }
++            return request.teams.count == 2 ? "Every \(name) game" : "Everything in \(name)"
++        }
++    }
++
++    /// The header's one date line (#358: shown once, never under the rows): the chosen airing's day and times, or a game
++    /// the guide does not list yet's day and start.
++    package static func when(_ request: RecordRequest, airing: RecordRequest.Airing?, now: Date) -> String? {
++        if let airing {
++            return "\(DetailText.day(airing.programme.start, now: now)) · \(airing.programme.timeRange)"
++        }
++        guard let listing = request.listing else { return nil }
++        let start = SportFrontText.date(listing.game.start)
++        return "\(DetailText.day(start, now: now)) · \(start.formatted(date: .omitted, time: .shortened))"
++    }
++
++    /// The rule a What makes (nil for "this one").
++    package static func rule(_ what: What, request: RecordRequest, before: Int?, after: Int?) -> RuleBody? {
++        let channel = request.airings.first?.channel
++        switch what {
++        case .this:
++            return nil
++        case .everyNewEpisode, .everyEpisode:
++            return RuleBody(kind: "series", match: request.title, sourceId: channel?.sourceId, channelId: channel?.rawID,
++                            channelName: channel?.name, preBufferMin: before, postBufferMin: after,
++                            newOnly: what == .everyNewEpisode)
++        case .everyTeam(let team):
++            // C-M `team` (0414) needs the team's sport; without it, a keyword `sport` rule on the name.
++            if let sport = request.sport, !sport.isEmpty {
++                return RuleBody(kind: "team", match: team, preBufferMin: before, postBufferMin: after, sport: sport)
++            }
++            return RuleBody(kind: "sport", match: team, preBufferMin: before, postBufferMin: after)
++        case .everyLeague(let league):
++            return RuleBody(kind: "sport", match: league, preBufferMin: before, postBufferMin: after)
++        }
++    }
++
++    // MARK: Extra time (#358)
++
++    /// The server's ranges (C-M since 0444: whole minutes, 0-60 and 0-180, as a rule's).
++    package static let maxStartEarly = 60
++    package static let maxFinishLate = 180
++
++    /// The usual Start early and Finish late: what the server applies when the page sends none; nil while not known.
++    package struct Usual: Equatable, Sendable {
++        package var before: Int?
++        package var after: Int?
++
++        package init(before: Int? = nil, after: Int? = nil) {
++            self.before = before
++            self.after = after
++        }
++    }
++
++    /// Settings' padding as the server has it (`GET /api/settings`, C-M #358: `defaultPreBufferMin`, `defaultPostBufferMin`;
++    /// any signed-in user or paired device may read it). Codex review of 366 (high): the steppers started from the
++    /// server's shipped 1 and 5, so with Settings' Finish late 30 one + sent 6 and shortened the recording.
++    package struct PadDefaults: Equatable, Sendable {
++        package let before: Int
++        package let after: Int
++
++        package init(before: Int, after: Int) {
++            self.before = before
++            self.after = after
++        }
++
++        /// The two fields from the settings answer: whole minutes within the server's ranges, else nil (not known).
++        package static func decode(_ data: Data) -> PadDefaults? {
++            struct Body: Decodable {
++                let defaultPreBufferMin: Lenient<Double>?
++                let defaultPostBufferMin: Lenient<Double>?
++            }
++            guard let body = try? JSONDecoder().decode(Body.self, from: data),
++                  let pre = body.defaultPreBufferMin?.value, let post = body.defaultPostBufferMin?.value,
++                  pre.isFinite, post.isFinite, pre == pre.rounded(), post == post.rounded(),
++                  (0...Double(maxStartEarly)).contains(pre), (0...Double(maxFinishLate)).contains(post) else { return nil }
++            return PadDefaults(before: Int(pre), after: Int(post))
++        }
++    }
++
++    /// #358 (C-M "a game's usual Finish late is 0"): what the server stops at ESPN's end, with no Finish late, when the
++    /// page sends none: a Sport card's game recorded on its own (its id is sent; a game the guide does not list yet is its
++    /// `game` rule), a `team` rule's games, and a schedule made for a game. A keyword `sport` rule (a league, a team whose
++    /// sport is not known) and a guide programme keep Settings' Finish late.
++    package static func followsGame(_ what: What, request: RecordRequest) -> Bool {
++        if let schedule = request.schedule { return schedule.game != nil }
++        switch what {
++        case .this: return request.gameId != nil
++        case .everyTeam: return rule(what, request: request, before: nil, after: nil)?.kind == "team"
++        case .everyNewEpisode, .everyEpisode, .everyLeague: return false
++        }
++    }
++
++    /// The usual padding for this choice: Settings' Start early, and Finish late 0 for a game ESPN follows, else Settings';
++    /// nil where it depends on Settings and they are not known (the stepper waits).
++    package static func usual(_ what: What, request: RecordRequest, settings: PadDefaults?) -> Usual {
++        Usual(before: settings?.before, after: followsGame(what, request: request) ? 0 : settings?.after)
++    }
++
++    /// The Extra time row's value: "Usual" while both are the usual, else "2 min early, 8 min late" (the web's words).
++    /// `before`/`after`: the values shown (the edit, the schedule's, or the usual), nil while not known; a side not
++    /// known is left out.
++    package static func extraWords(before: Int?, after: Int?, usual: Usual) -> String {
++        let early = before ?? usual.before, late = after ?? usual.after
++        if early == usual.before && late == usual.after { return "Usual" }
++        return [early.map { "\($0) min early" }, late.map { "\($0) min late" }].compactMap { $0 }.joined(separator: ", ")
++    }
++
++    /// A stepper's value in words ("8 min").
++    package static func minutes(_ value: Int) -> String { "\(value) min" }
++
++    /// One press of − or + (`delta` ±1): the new value, within 0 and `limit`. A new recording's value that comes back to
++    /// the usual is nil again, so nothing is sent and a later switch to a rule with another usual follows that rule
++    /// (Codex on the web window, #358); Change recording keeps the number (it is compared with the schedule's).
++    /// `shown`: the value the stepper shows (nil while none is known: nothing changes).
++    package static func stepped(_ shown: Int?, by delta: Int, usual: Int?, limit: Int, keepsValue: Bool) -> Int? {
++        guard let shown else { return nil }
++        let next = min(limit, max(0, shown + delta))
++        return !keepsValue && next == usual ? nil : next
++    }
++
++    /// Whether − (`delta` < 0) or + can still move the value shown (never while it is not known).
++    package static func canStep(_ shown: Int?, by delta: Int, limit: Int) -> Bool {
++        guard let shown else { return false }
++        return delta < 0 ? shown > 0 : shown < limit
++    }
++
++    /// The Extra time draft: what the person changed, per field (nil: untouched). Codex review of 366 (high): Set to
++    /// record's draft was seeded from the schedule as the page opened, so once the list refreshed (another device changed
++    /// Finish late) every difference counted as an edit and Done sent the old value back. Now nothing is seeded: an
++    /// untouched field shows the schedule as the list has it now and is never sent.
++    package struct PadDraft: Equatable, Sendable {
++        package var before: Int? = nil
++        package var after: Int? = nil
++
++        /// The draft a page opens with, a new recording and Set to record alike: nothing changed.
++        package static func opening(_ request: RecordRequest) -> PadDraft { PadDraft() }
++
++        /// A stepper's value: the person's edit, else the schedule's as the list has it now (Set to record), else the
++        /// usual; nil while none is known.
++        package static func shown(_ edit: Int?, schedule: Int?, usual: Int?) -> Int? { edit ?? schedule ?? usual }
++
++        /// What Done sends: only the fields the person changed, and of those only what differs from the schedule now.
++        package func change(_ live: ScheduledRecording) -> ScheduleChangeBody? { RecordPlan.change(live, before: before, after: after) }
++    }
++
++    /// Start early can change only before it records.
++    package static func canChangeStartEarly(_ schedule: ScheduledRecording) -> Bool { schedule.status != "recording" }
++
++    /// What Done sends: only what changed (Start early not once it records); nil when nothing has.
++    package static func change(_ schedule: ScheduledRecording, before: Int?, after: Int?) -> ScheduleChangeBody? {
++        var body = ScheduleChangeBody()
++        if canChangeStartEarly(schedule), let before, before != schedule.startEarly { body.preBufferMin = before }
++        if let after, after != schedule.finishLate { body.postBufferMin = after }
++        return body == ScheduleChangeBody() ? nil : body
++    }
++
++    /// The line where What is when it is already set to record (the web's words).
++    package static func stateWords(_ schedule: ScheduledRecording?, gone: Bool) -> String {
++        if gone { return "Ended" }
++        switch schedule?.status {
++        case "recording": return "Recording now"
++        case "waiting": return "Waiting to record"
++        default: return "Set to record"
++        }
++    }
++
++    // MARK: Channel (#358)
++
++    /// Whether the Channel row opens the Channel page: when there is more than one airing to choose. Set to record, it
++    /// records where it was set; a sport request's airings stay choosable while one of them is set to record (Codex review
++    /// of #347: another day of a Test stays recordable), as before.
++    package static func channelChoosable(_ opened: RecordRequest, changing: Bool) -> Bool {
++        opened.airings.count > 1 && (!changing || opened.airingSchedules != nil)
++    }
++
++    /// Whether the airings differ in time (a Test's two days, a later showing): only then does the Channel page show each
++    /// row's day and times.
++    package static func channelsTimed(_ request: RecordRequest) -> Bool {
++        guard let first = request.airings.first else { return false }
++        return request.airings.contains {
++            $0.programme.startTime != first.programme.startTime || $0.programme.endTime != first.programme.endTime
++        }
++    }
++
++    /// A Channel page row's second line: its day and times when the airings differ in time, else nothing.
++    package static func channelDetail(_ airing: RecordRequest.Airing, timed: Bool, now: Date) -> String? {
++        timed ? "\(DetailText.day(airing.programme.start, now: now)) \(airing.programme.timeRange)" : nil
++    }
++
++    /// 1.12.0 (item 12, S17, Q6 A): the Apple TV's Quality list, one row per feed (quality first, the channel's name
++    /// under it, no numbers), best first (the airings' order); the ✓ starts on the best (`openingAiring`).
++    package static func qualityRows(_ request: RecordRequest) -> [FeedQualityLabel.Row] {
++        FeedQualityLabel.rows(request.airings.map {
++            FeedQualityLabel.Feed(measured: $0.measured, server: $0.quality, channelName: $0.channel.name,
++                                  start: $0.programme.startTime)
++        })
++    }
++
++    /// 1.12.0 (item 12, Q6 A): whether the Quality row opens the list: a choice to make (`channelChoosable`) of more than
++    /// one row. A single feed shows its quality and takes no focus.
++    package static func qualityChoosable(_ opened: RecordRequest, changing: Bool) -> Bool {
++        channelChoosable(opened, changing: changing) && FeedQualityLabel.isChoice(qualityRows(opened))
++    }
++
++    /// The copy a Channel page row shows and selects: the chosen one when it is in the row, else the row's best. Codex
++    /// review of 366 (medium): the row showed the chosen copy (a later HD airing, the bound schedule) but selected the
++    /// row's best (an earlier UHD airing), so pressing the ticked row switched airing and turned Set to record into Record.
++    package static func rowCopy(_ group: ChannelNameGroup<Int>, chosen: Int) -> Int {
++        group.indices.contains(chosen) ? chosen : group.best.copy
++    }
++
++    /// D-65 (#266): the Channel page's rows: one per channel name, its copies' qualities as chips (best first; copies with
++    /// the same name and quality fold into one chip). Each copy is its index in `request.airings`; a chip selects its first.
++    package static func channelGroups(_ request: RecordRequest) -> [ChannelNameGroup<Int>] {
++        // C-R #353 `slots`: a channel with several airings (a Test's two days) is a row per airing, each with its day.
++        let repeated = Set(Dictionary(grouping: request.airings, by: \.channel.id).filter { $0.value.count > 1 }.keys)
++        return ChannelGrouping.group(Array(request.airings.indices), name: { request.airings[$0].channel.name },
++                              serverKey: { index in
++                                  let airing = request.airings[index]
++                                  guard repeated.contains(airing.channel.id) else { return airing.nameKey }
++                                  return "\(airing.nameKey ?? airing.channel.name)@\(Int64(airing.programme.startTime))"
++                              },
++                              airing: { (start: request.airings[$0].programme.startTime, end: request.airings[$0].programme.endTime) },
++                              chip: { request.airings[$0].chip })
++    }
++
++    // MARK: Binding the page to its schedule
++
++    /// Codex 5a round 1 (medium): which schedule the page is about. A channel chosen explicitly (`preferred`) is that
++    /// channel's schedule, or a new recording when it has none; otherwise the first channel that has one, and the page
++    /// shows that channel (its id is returned), so Change recording never shows one channel and changes another.
++    /// A channel can carry several airings (C-R `slots`): the airing returned (`index`) is the one whose schedule is bound,
++    /// so the page opens on it (a Test's scheduled day two, not day one), matched by channel plus guide start.
++    package static func bind(schedules: [ScheduledRecording?], channels: [String], preferred: String?)
++        -> (schedule: ScheduledRecording?, channel: String?, index: Int?) {
++        if let preferred {
++            let indices = channels.indices.filter { channels[$0] == preferred }
++            if let first = indices.first {
++                let index = indices.first { schedules.indices.contains($0) && schedules[$0] != nil } ?? first
++                return (schedules.indices.contains(index) ? schedules[index] : nil, preferred, index)
++            }
++        }
++        for (index, schedule) in schedules.enumerated() where schedule != nil && channels.indices.contains(index) {
++            return (schedule, channels[index], index)
++        }
++        return (nil, nil, nil)
++    }
++
++    /// The request as the page shows it for the airing at `index` (Codex review of #347): with several airings, Change
++    /// recording when that airing has its schedule, else Record (another day of a Test stays recordable while one day is
++    /// set to record); a guide programme's request as it is.
++    package static func forAiring(_ opened: RecordRequest, _ index: Int) -> RecordRequest {
++        guard let perAiring = opened.airingSchedules, opened.airings.indices.contains(index) else { return opened }
++        var shown = opened
++        shown.schedule = perAiring[opened.airings[index].id]
++        return shown
++    }
++
++    /// 1.6.2 (item 29, #329): what Record on `airing` does when this game is already set to record on another of its
++    /// airings at the same time (another channel, or another quality of it): that schedule moves to `airing` ("Record on B
++    /// instead", as the web), or, once it is recording, cannot. Nil: record as usual (no such schedule, `airing` is the
++    /// one set to record, another day of a Test, or the schedule has gone or is being cancelled). `schedules`: the list
++    /// as read at the press.
++    package enum Move: Equatable, Sendable {
++        case move(ScheduledRecording)
++        case recordingNow(ScheduledRecording)
++    }
++
++    /// 1.15.0 (Codex R2 high): what a create-only press says when it finds the game already booked (`move` found it).
++    package static func keptText(_ found: Move) -> String {
++        let live: ScheduledRecording
++        switch found {
++        case .move(let row), .recordingNow(let row): live = row
++        }
++        guard let name = live.channel_name, !name.isEmpty else { return "Already set to record." }
++        return live.status == "recording" ? "Already recording on \(name)." : "Already set to record on \(name)."
++    }
++
++    package static func move(_ request: RecordRequest, to airing: RecordRequest.Airing, schedules: [ScheduledRecording]) -> Move? {
++        // Codex 1.6.2 round 1 (medium): decided on the press-time list, never on the bindings the page opened with: a
++        // schedule another device made since then is found by its game, and a bound row is checked where it is now.
++        guard let gameId = request.gameId else { return nil }
++        let bound = request.airingSchedules ?? [:]
++        let boundAiring = Dictionary(bound.map { ($0.value.id, $0.key) }, uniquingKeysWith: { a, _ in a })
++        let chosen = airing.guideBounds
++        for live in schedules where live.isActive && live.game == gameId {
++            let start = live.program_start, end = live.guideEnd // ms, as the guide's times
++            guard start < chosen.end, chosen.start < end else { continue } // another day: a recording of its own
++            // Codex 1.6.2 round 2 (medium): the row as read at the press says where it is now (another device may have
++            // moved it since the page opened): on the chosen airing already, nothing is sent.
++            // Codex fix check: the feed by its identity (two qualities of a channel can share a name); by name only for a row
++            // the server gave no identity.
++            let sameFeed = live.channel_stable_id.map { stable in
++                live.source_id == airing.channel.sourceId && stable == airing.channel.stableId
++            } ?? (live.channel_name == airing.channel.name)
++            if sameFeed, abs(start - airing.programme.startTime) < 1000 { return nil }
++            if boundAiring[live.id] == airing.id, live.channel_name == nil { return nil } // no name to go by: the binding
++            return live.status == "recording" ? .recordingNow(live) : .move(live)
++        }
++        return nil
++    }
++
++    /// The airing the page opens on: the bound airing (`preferredAiring`), else the first of `preferredChannel`, else the best.
++    package static func openingAiring(_ request: RecordRequest) -> Int {
++        request.preferredAiring.flatMap { id in request.airings.firstIndex { $0.id == id } }
++            ?? request.preferredChannel.flatMap { id in request.airings.firstIndex { $0.channel.id == id } }
++            ?? 0
++    }
++
++    /// Codex 5a round 1 (medium): the schedule as the refreshed list has it now, while the page is open; nil once it has
++    /// finished, been cancelled or gone (the page then changes nothing).
++    package static func live(_ opened: ScheduledRecording, in schedules: [ScheduledRecording]) -> ScheduledRecording? {
++        schedules.first { $0.id == opened.id && $0.isActive }
++    }
++
++    package static let goneText = "This recording has finished or no longer exists, so it cannot be changed."
++
++    /// It stops when the game ends: a Sport card's game (its id is sent), or a schedule the server links to one.
++    package static func stopsWithGame(_ request: RecordRequest) -> Bool {
++        if let schedule = request.schedule { return schedule.stopsWithEvent }
++        return request.gameId != nil
++    }
++
++    /// #345: the note under a game the guide does not list yet (the words of #234's question).
++    /// #341: only the offer to record says anything; a game already set to record has no note.
++    package static func listingNote(_ listing: RecordRequest.Listing) -> String? {
++        listing.offer == .record
++            ? "It isn't in the TV guide yet. PigTV records it on its best channel as soon as it's listed."
++            : nil
++    }
++
++    /// The primary button. 1.5.0 (R5): its words follow the chosen pill (Record game, Record every Bulls game, Record
++    /// every NBA game).
++    package static func primaryTitle(_ what: What, request: RecordRequest, leagueLabel: String? = nil) -> String {
++        if request.schedule != nil { return "Done" }
++        if what == .this, let listing = request.listing {
++            return listing.offer == .record ? SportFutureRecord.recordTitle : SportFutureRecord.cancelTitle
++        }
++        switch what {
++        case .this: return request.isGame || request.league != nil ? "Record game" : "Record programme"
++        case .everyNewEpisode, .everyEpisode, .everyTeam, .everyLeague:
++            let pill = title(what, request: request, leagueLabel: leagueLabel)
++            return "Record " + pill.prefix(1).lowercased() + pill.dropFirst()
++        }
++    }
++
++    /// 1.5.0 (R5): a team's name in a pill and its Record button: the nickname of a North American club ("Chicago
++    /// Bulls" → "Bulls", "Boston Red Sox" → "Red Sox"), else the name as given ("Real Madrid", "Arsenal").
++    package static func shortTeam(_ name: String, league: String?) -> String {
++        let leagues: Set<String> = ["NBA", "NFL", "MLB", "NHL", "MLS", "WNBA"]
++        guard let league = league?.uppercased(), leagues.contains(league) else { return name }
++        let words = name.split(separator: " ").map(String.init)
++        guard words.count > 1 else { return name }
++        let twoWord: Set<String> = ["Red Sox", "White Sox", "Blue Jays", "Trail Blazers", "Maple Leafs", "Red Wings",
++                                    "Blue Jackets", "Golden Knights", "Red Bulls"]
++        let lastTwo = words.suffix(2).joined(separator: " ")
++        return twoWord.contains(lastTwo) ? lastTwo : words[words.count - 1]
++    }
++
++    /// A programme already on air: only the rest of it is recorded. #341: no line about waiting for a provider connection.
++    package static func streamNote(_ airing: RecordRequest.Airing?, now: Date) -> String? {
++        guard let programme = airing?.programme, programme.start <= now else { return nil }
++        return "It has started: only the rest of it is recorded."
++    }
++}
+diff --git a/PigKit/Sources/PigState/RecordingPlayback+PigState.swift b/PigKit/Sources/RecordingsCore/RecordingPlayback+RecordingsCore.swift
+similarity index 100%
+rename from PigKit/Sources/PigState/RecordingPlayback+PigState.swift
+rename to PigKit/Sources/RecordingsCore/RecordingPlayback+RecordingsCore.swift
+diff --git a/PigKit/Sources/PigState/RecordingsView+PigState.swift b/PigKit/Sources/RecordingsCore/RecordingsView+RecordingsCore.swift
+similarity index 98%
+rename from PigKit/Sources/PigState/RecordingsView+PigState.swift
+rename to PigKit/Sources/RecordingsCore/RecordingsView+RecordingsCore.swift
+index 7b81592..50ebfaf 100644
+--- a/PigKit/Sources/PigState/RecordingsView+PigState.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsView+RecordingsCore.swift
+@@ -25,4 +25,6 @@ final package class RecordingsNavigation: ObservableObject {
+         #endif
+         return .recorded
+     }
++
++    package init() {}
+ }
+diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
+index 6649872..343a34d 100644
+--- a/PigKit/Sources/SearchUI/SearchTab.swift
++++ b/PigKit/Sources/SearchUI/SearchTab.swift
+@@ -1,4 +1,5 @@
+ import SwiftUI
++import GuideCore
+ import GuideUI
+ import PigBase
+ import PigState
+diff --git a/PigKit/Sources/SettingsUI/SettingsView.swift b/PigKit/Sources/SettingsUI/SettingsView.swift
+index c0070a3..07f0dad 100644
+--- a/PigKit/Sources/SettingsUI/SettingsView.swift
++++ b/PigKit/Sources/SettingsUI/SettingsView.swift
+@@ -1,5 +1,6 @@
+ import SwiftUI
+ import Combine
++import GuideCore
+ import GuideUI
+ import PigBase
+ import PigShared
+diff --git a/PigKit/Sources/PigState/SportFixtureSkeleton+PigState.swift b/PigKit/Sources/SportCore/SportFixtureSkeleton+SportCore.swift
+similarity index 100%
+rename from PigKit/Sources/PigState/SportFixtureSkeleton+PigState.swift
+rename to PigKit/Sources/SportCore/SportFixtureSkeleton+SportCore.swift
+diff --git a/PigKit/Sources/PigState/SportPageView+PigState.swift b/PigKit/Sources/SportCore/SportPageView+SportCore.swift
+similarity index 99%
+rename from PigKit/Sources/PigState/SportPageView+PigState.swift
+rename to PigKit/Sources/SportCore/SportPageView+SportCore.swift
+index 1469b07..6c3c397 100644
+--- a/PigKit/Sources/PigState/SportPageView+PigState.swift
++++ b/PigKit/Sources/SportCore/SportPageView+SportCore.swift
+@@ -41,4 +41,6 @@ final package class SportNavigation: ObservableObject {
+ 
+     /// Back to the front page (publishes nothing when already there).
+     package func showFront() { if !path.isEmpty { path = [] } }
++
++    package init() {}
+ }
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index 0dc6c0d..6ece133 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -4,6 +4,7 @@ import PigBase
+ import PigState
+ import PlayerCore
+ import PlayerUI
++import RecordingsCore
+ import SportCore
+ 
+ // D-43 (1 Nov): what the Apple TV front page and the sport pages share below and inside the banner: a game card (the
+diff --git a/PigTVTests/AiringChoiceTests.swift b/PigTVTests/AiringChoiceTests.swift
+index 4f21654..2f2cacc 100644
+--- a/PigTVTests/AiringChoiceTests.swift
++++ b/PigTVTests/AiringChoiceTests.swift
+@@ -1,6 +1,7 @@
+ import XCTest
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SettingsUI
+ @testable import SportCore
+ 
+diff --git a/PigTVTests/BrowseModelCrossingTests.swift b/PigTVTests/BrowseModelCrossingTests.swift
+index 28bd3a6..c8f3d86 100644
+--- a/PigTVTests/BrowseModelCrossingTests.swift
++++ b/PigTVTests/BrowseModelCrossingTests.swift
+@@ -1,6 +1,7 @@
+ import XCTest
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SportCore
+ 
+ /// What the parts of `BrowseModel` (guide, recordings, sport) share, written before they became separate objects: one
+diff --git a/PigTVTests/CardSlotsCancellingTests.swift b/PigTVTests/CardSlotsCancellingTests.swift
+index 465d9c7..9dcf8ad 100644
+--- a/PigTVTests/CardSlotsCancellingTests.swift
++++ b/PigTVTests/CardSlotsCancellingTests.swift
+@@ -1,6 +1,7 @@
+ import XCTest
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SportCore
+ 
+ // C-R since #353 (server 0862+, additive; production's 0861 sends none of these): a card's `slots` (each later airing of
+diff --git a/PigTVTests/ChannelGroupingTests.swift b/PigTVTests/ChannelGroupingTests.swift
+index f3d8560..3081c2e 100644
+--- a/PigTVTests/ChannelGroupingTests.swift
++++ b/PigTVTests/ChannelGroupingTests.swift
+@@ -1,6 +1,7 @@
+ import XCTest
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SportCore
+ 
+ // D-65 (#266): an F1 race listed Sky Sports F1 about a dozen times. The pickers (the Sport event page's channel list,
+diff --git a/PigTVTests/GuidePerfTests.swift b/PigTVTests/GuidePerfTests.swift
+index b4e05c9..fa25421 100644
+--- a/PigTVTests/GuidePerfTests.swift
++++ b/PigTVTests/GuidePerfTests.swift
+@@ -1,5 +1,6 @@
+ import ImageIO
+ import XCTest
++@testable import GuideCore
+ @testable import GuideUI
+ @testable import PigBase
+ @testable import PigShared
+diff --git a/PigTVTests/GuideRefreshSwapTests.swift b/PigTVTests/GuideRefreshSwapTests.swift
+index f0ab257..36928e1 100644
+--- a/PigTVTests/GuideRefreshSwapTests.swift
++++ b/PigTVTests/GuideRefreshSwapTests.swift
+@@ -1,5 +1,6 @@
+ import Combine
+ import XCTest
++@testable import GuideCore
+ @testable import PigBase
+ @testable import PigState
+ @testable import SportCore
+diff --git a/PigTVTests/ObservationTests.swift b/PigTVTests/ObservationTests.swift
+index 7bd2cd9..1720967 100644
+--- a/PigTVTests/ObservationTests.swift
++++ b/PigTVTests/ObservationTests.swift
+@@ -1,4 +1,5 @@
+ import XCTest
++@testable import GuideCore
+ @testable import PigBase
+ @testable import PigState
+ @testable import RecordingsCore
+diff --git a/PigTVTests/PageStatesTests.swift b/PigTVTests/PageStatesTests.swift
+index 159d1a1..5997513 100644
+--- a/PigTVTests/PageStatesTests.swift
++++ b/PigTVTests/PageStatesTests.swift
+@@ -1,4 +1,5 @@
+ import XCTest
++@testable import GuideCore
+ @testable import PigBase
+ @testable import PigState
+ @testable import RecordingsUI
+diff --git a/PigTVTests/RecordSheetTests.swift b/PigTVTests/RecordSheetTests.swift
+index 1819834..7dfc255 100644
+--- a/PigTVTests/RecordSheetTests.swift
++++ b/PigTVTests/RecordSheetTests.swift
+@@ -1,6 +1,7 @@
+ import XCTest
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SettingsUI
+ 
+ /// #358 (Mark's final design, 20 Nov 2026; the web's Record window, server 0881–0882): the record page's two rows and the
+diff --git a/PigTVTests/RecordingMoveTests.swift b/PigTVTests/RecordingMoveTests.swift
+index 6fe7a81..3c64c38 100644
+--- a/PigTVTests/RecordingMoveTests.swift
++++ b/PigTVTests/RecordingMoveTests.swift
+@@ -1,6 +1,7 @@
+ import XCTest
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SettingsUI
+ @testable import SportCore
+ 
+diff --git a/PigTVTests/RecordingRuleActionTests.swift b/PigTVTests/RecordingRuleActionTests.swift
+index 9005022..86a25d7 100644
+--- a/PigTVTests/RecordingRuleActionTests.swift
++++ b/PigTVTests/RecordingRuleActionTests.swift
+@@ -1,6 +1,7 @@
+ import XCTest
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SettingsUI
+ @testable import SportCore
+ @testable import SportUI
+diff --git a/PigTVTests/RecordingsHomeResetSourceTests.swift b/PigTVTests/RecordingsHomeResetSourceTests.swift
+index b0310c3..8f0d57d 100644
+--- a/PigTVTests/RecordingsHomeResetSourceTests.swift
++++ b/PigTVTests/RecordingsHomeResetSourceTests.swift
+@@ -1,4 +1,5 @@
+ import XCTest
++@testable import RecordingsCore
+ 
+ /// 1.12.0 (fix 4): the Recordings tab returns to its home page when you come back to it (like Sport, #214). The wiring is
+ /// scanned here (runs off the Mac); the behaviour is RecordingsHomeResetTests.
+diff --git a/PigTVTests/RecordingsHomeResetTests.swift b/PigTVTests/RecordingsHomeResetTests.swift
+index 42e137b..5cd7a60 100644
+--- a/PigTVTests/RecordingsHomeResetTests.swift
++++ b/PigTVTests/RecordingsHomeResetTests.swift
+@@ -2,6 +2,8 @@ import XCTest
+ @testable import PigBase
+ @testable import PigKit
+ @testable import PigState
++@testable import RecordingsCore
++@testable import SportCore
+ 
+ /// 1.12.0 (fix 4): selecting the Recordings tab (again while on it, or coming back from another tab) asks its page for
+ /// the home page, as Sport does (`LibraryView.tabSelected`, #214). Another tab leaves the request alone.
+diff --git a/PigTVTests/ScheduleTicketsTests.swift b/PigTVTests/ScheduleTicketsTests.swift
+index 5ec0b00..91946af 100644
+--- a/PigTVTests/ScheduleTicketsTests.swift
++++ b/PigTVTests/ScheduleTicketsTests.swift
+@@ -1,6 +1,7 @@
+ import XCTest
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ 
+ // Codex sign-off of #347 (medium): a lost cancellation's own read of the scheduled list (a higher ticket) that its reader
+ // then dropped (the attempt was no longer its own) had already advanced the watermark when it arrived, so a valid
+diff --git a/PigTVTests/SettingsMenuTests.swift b/PigTVTests/SettingsMenuTests.swift
+index af047df..24e6a9b 100644
+--- a/PigTVTests/SettingsMenuTests.swift
++++ b/PigTVTests/SettingsMenuTests.swift
+@@ -1,4 +1,5 @@
+ import XCTest
++@testable import GuideCore
+ @testable import GuideUI
+ @testable import PigBase
+ @testable import PigState
+diff --git a/PigTVTests/SettingsPadTests.swift b/PigTVTests/SettingsPadTests.swift
+index 5eaba62..4cbb3eb 100644
+--- a/PigTVTests/SettingsPadTests.swift
++++ b/PigTVTests/SettingsPadTests.swift
+@@ -1,4 +1,5 @@
+ import XCTest
++@testable import GuideCore
+ @testable import GuideUI
+ @testable import PigBase
+ @testable import PigState
+diff --git a/PigTVTests/SportCardRulesTests.swift b/PigTVTests/SportCardRulesTests.swift
+index 14988dd..769f193 100644
+--- a/PigTVTests/SportCardRulesTests.swift
++++ b/PigTVTests/SportCardRulesTests.swift
+@@ -2,6 +2,7 @@ import XCTest
+ @testable import GuideUI
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SportCore
+ @testable import SportUI
+ 
+diff --git a/PigTVTests/StoreObservationTests.swift b/PigTVTests/StoreObservationTests.swift
+index 25405ee..eac4d63 100644
+--- a/PigTVTests/StoreObservationTests.swift
++++ b/PigTVTests/StoreObservationTests.swift
+@@ -1,6 +1,8 @@
+ import XCTest
++@testable import GuideCore
+ @testable import PigBase
+ @testable import PigState
++@testable import RecordingsCore
+ @testable import SportCore
+ 
+ /// maroge1990/PigTV#51: each Browse store is @Observable, so a view is re-evaluated by the properties it reads, not by
+diff --git a/PigTVTests/Support/Invalidations.swift b/PigTVTests/Support/Invalidations.swift
+index 6844ab0..b976812 100644
+--- a/PigTVTests/Support/Invalidations.swift
++++ b/PigTVTests/Support/Invalidations.swift
+@@ -1,6 +1,7 @@
+ import Combine
+ import Foundation
+ import Observation
++@testable import GuideCore
+ @testable import PigBase
+ @testable import PigState
+ @testable import PlayerCore
+-- 
+2.43.0
+
