@@ -4,6 +4,7 @@ import * as sportsFixtures from './sportsFixtures.mts';
 import * as fixtureListings from './fixtureListings.mts';
 import { notOf, oneMatch } from './fixtureListings.mts';
 import * as officialGames from './officialGames.mts';
+import { usualHours } from './sportCatalog.mts';
 import * as sportsClassify from './sportsClassify.mts';
 import * as eventList from './sportsEvents.mts';
 import * as textFold from './textFold.mts';
@@ -139,12 +140,20 @@ const hadOne = (gameId: string, a: Airing): boolean => booking(`s.status <> 'can
 /** A viewer cancelled this game's booking over this time, or stopped it: a rule does not start it again. One before it is on is a rule's to book, as ever. */
 const saidNo = (gameId: string, a: Airing): boolean => booking(`${VIEWER_NO} OR s.status = 'completed'`, gameId, a);
 /**
+ * How much of the game a showing still to come has: from its start, at most a usual game's length (a day's play for longer ones),
+ * so a long listing counts for no more. One far longer than a game is a channel's block, not a full showing of it: only what is live.
+ */
+function has(g: officialGames.OfficialGame, a: { start: number; end: number }): number {
+    const usual = Math.min(usualHours(g.league, g.format), 8) * 3600e3, from = Math.max(a.start, g.start);
+    return Math.min(a.end, (a.end - a.start > usual * 1.5 ? g.start : from) + usual) - from;
+}
+/**
  * Is the showing on air to be recorded, though another is to come? When it has about as much of the game still to be played (three
  * quarters). Before play also only without a gap between them, and not for one that starts with the game (NEAR_MS); once play has
  * begun, waiting loses what is played meanwhile.
  */
 const beats = (g: officialGames.OfficialGame, on: { start: number; end: number }, next: { start: number; end: number }, now: number): boolean =>
-    on.end - Math.max(now, g.start) >= (next.end - Math.max(next.start, g.start)) * 0.75 && (now >= g.start || (on.end >= next.start && next.start > g.start + NEAR_MS));
+    on.end - Math.max(now, g.start) >= has(g, next) * 0.75 && (now >= g.start || (on.end >= next.start && next.start > g.start + NEAR_MS));
 
 /**
  * #198 Team: the team's games in the fixture, each on the channel the guide airs it on. Leagues: those of the rule's
@@ -251,7 +260,7 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
         const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (a.start > now || (onAir(g, a, now) && !(anyRule && saidNo(g.id, a)))))
             .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
-        const most = Math.max(...airings.map(left)), real = airings.filter(a => left(a) >= most / 4); // not a news block or a preview beside the game itself
+        const most = Math.min(Math.max(...airings.map(left)), 2 * 3600e3), real = airings.filter(a => left(a) >= most / 4); // not a news block or a preview beside the game itself; one with half an hour of it always counts
         const next = real.find(a => a.start > now), pick = real.find(a => a.start <= now && (!next || beats(g, a, next, now))) ?? next;
         if (!pick) continue;
         const { e, ch } = pick;

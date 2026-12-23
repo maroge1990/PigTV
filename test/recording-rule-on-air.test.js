@@ -69,24 +69,44 @@ test('a game being played is joined, until ESPN says it is over or off; one stil
         assert.equal((await booked()).length, found, `${state} ${settled}`);
     }
     again(); sqlite.getDb().exec('DELETE FROM sport_games');
-    espn(-30, { state: 'live' }); guide = [listing('one', -40, 90), listing('two', 30, 180)];
+    espn(-30, { state: 'live' }); guide = [listing('one', -40, 80), listing('two', 30, 180)];
     assert.deepEqual(await booked(), ['two 30']);
 });
 
 test('once play has begun, the one on air is joined, not one that joins the game later', async () => {
     rule('team', 'Arsenal', { sport: 'Football' }); espn(-10, { state: 'live' });
     const one = listing('one', -20, 110);
-    for (const [later, found] of [[listing('two', 35, 110), 'one -20'], [listing('two', 5, 115), 'one -20'], [listing('two', 35, 200), 'two 35']]) {
+    for (const [later, found] of [[listing('two', 35, 110), 'one -20'], [listing('two', 5, 115), 'one -20'], [listing('two', 35, 24 * 60), 'one -20'], [listing('two', 35, 10 * 60), 'one -20']]) {
         sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
         guide = [one, later];
         assert.deepEqual(await booked(), [found]);
         assert.deepEqual(await booked(), [found]);
     }
     // one that ends before the other begins still has what is played meanwhile; a minute of it is not worth the rest
-    for (const [end, found] of [[70, 'one -20'], [6, 'two 80']]) {
+    for (const [end, found] of [[70, 'one -20'], [30, 'two 80'], [6, 'two 80']]) {
         sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
         guide = [listing('one', -20, end), listing('two', 80, 130)];
         assert.deepEqual(await booked(), [found], `until ${end}`);
+    }
+});
+
+test('late in a game, a full showing still to come goes first, and an all-day block does not', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); espn(-40, { state: 'live' });
+    for (const [end, found] of [[175, 'two 15'], [24 * 60, 'one -50']]) {
+        sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
+        guide = [listing('one', -50, 50), listing('two', 15, end)];
+        assert.deepEqual(await booked(), [found], `until ${end}`);
+    }
+});
+
+test('a very long listing does not take the place of the game\'s own, booked already or not', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); espn(120);
+    const own = listing('one', 120, 240);
+    for (const [from, to] of [[135, 135 + 24 * 60], [135, 135 + 9 * 60], [135, 135 + 11 * 60], [60, 60 + 24 * 60]]) for (const first of [false, true]) {
+        sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits');
+        if (first) { guide = [own]; await booked(); }
+        guide = [own, listing('two', from, to)];
+        assert.deepEqual(await booked(), ['one 120'], `${from} to ${to}`);
     }
 });
 
@@ -186,11 +206,11 @@ test('... but does not push out one the old booking never clashed with', async (
 
 test('a race under way is joined on the channel that has it now, not one that joins it later', async () => {
     rule('sport', 'F1'); espn(-10, { id: 'espn:racing/f1:9', league: 'F1', sides: [], title: 'Italian Grand Prix', session: 'Race', state: 'live' });
-    const race = later => { const one = listing('one', -20, 110, 'Formula 1: Italian Grand Prix - Race', 'F1'), [two] = listing('two', ...later).channels;
+    const race = (later, end = 110) => { const one = listing('one', -20, end, 'Formula 1: Italian Grand Prix - Race', 'F1'), [two] = listing('two', ...later).channels;
         return [{ ...one, end: NOW + later[1] * M, channels: [{ ...one.channels[0], start: one.start, end: one.end }, { ...two, start: NOW + later[0] * M, end: NOW + later[1] * M }] }]; };
     guide = race([35, 115]);
     assert.deepEqual(await booked(), ['one -20']); assert.deepEqual(await booked(), ['one -20']);
-    again(); guide = race([35, 240]);
+    again(); guide = race([35, 150], 60);
     assert.deepEqual(await booked(), ['two 35']); assert.deepEqual(await booked(), ['two 35']);
 });
 
