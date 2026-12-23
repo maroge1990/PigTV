@@ -168,6 +168,8 @@ const MOVIE_TICKS = 10000;
 /** The index box of `t`, whose time zero is `zero` seconds on the recording's clock. */
 function trakOf(t: Track, id: number, zero: number): { trak: Buffer; ticks: number } {
     const n = t.dts.length, ticks = t.head.ticks;
+    // A part with sound alone leaves the picture before it standing still. Not a gap in the edit list: Chromium shows the still
+    // picture all the same, and ffmpeg (its players, our thumbnails) shows the part before the gap over again (23 Dec 2026).
     const durations = t.dts.map((d, i) => (i + 1 < n ? t.dts[i + 1]! - d : t.last || 1));
     // To the end of what is shown last: with pictures out of order that is later than the end of the last one stored.
     let end = 0;
@@ -217,22 +219,23 @@ const roomFor = (seconds: number): number => 65536 + Math.ceil(seconds * 2200);
  * none). `seconds`: its length, for the room its index is given.
  */
 async function join(out: string, pictures: (() => Fragments)[], sound: Fragments | null, seconds: number): Promise<void> {
-    const fd = fs.openSync(out, 'w');
+    // Never a blocking write: on a share that hangs, this process must still see that it is to end (recordingJoinChild).
+    const fd = await fs.promises.open(out, 'w');
     try {
         let at = 0;
-        const write = (b: Buffer, where = at): void => {
-            for (let done = 0; done < b.length;) done += fs.writeSync(fd, b, done, b.length - done, where + done);
+        const write = async (b: Buffer, where = at): Promise<void> => {
             if (where === at) at += b.length;
+            for (let done = 0; done < b.length;) done += (await fd.write(b, done, b.length - done, where + done)).bytesWritten;
         };
-        write(box('ftyp', Buffer.from('isom\x00\x00\x02\x00isomiso2mp41', 'latin1')));
+        await write(box('ftyp', Buffer.from('isom\x00\x00\x02\x00isomiso2mp41', 'latin1')));
         const room = { at, size: roomFor(seconds) };
-        write(box('free', Buffer.alloc(room.size - 8)));
+        await write(box('free', Buffer.alloc(room.size - 8)));
         const data = at;
-        write(Buffer.concat([u32(1), Buffer.from('mdat', 'latin1'), u64(16)]));
+        await write(Buffer.concat([u32(1), Buffer.from('mdat', 'latin1'), u64(16)]));
 
         const tracks: Track[] = [];
         let first: Head | null = null;
-        const place = (f: Fragment, head: Head, own: Map<number, Track>): void => {
+        const place = async (f: Fragment, head: Head, own: Map<number, Track>): Promise<void> => {
             for (const h of head.tracks) {
                 const samples = f.samples.get(h.id);
                 if (!samples?.length) continue;
@@ -242,7 +245,7 @@ async function join(out: string, pictures: (() => Fragments)[], sound: Fragments
                 const from = samples[0]!.from, end = samples.at(-1)!.from + samples.at(-1)!.size;
                 if (samples.reduce((t, s) => t + s.size, 0) !== end - from) throw new Error('a fragment\'s samples do not lie together');
                 const where = at;
-                write(f.data.subarray(from, end));
+                await write(f.data.subarray(from, end));
                 track.add(samples, where, track.describe(h));
             }
         };
@@ -250,7 +253,7 @@ async function join(out: string, pictures: (() => Fragments)[], sound: Fragments
         const soundTracks: Map<number, Track> = new Map(), picture: Map<number, Track> = new Map();
         let heard = sound ? await sound.next() : null;
         const soundUpTo = async (time: number): Promise<void> => {
-            while (heard && startOf(heard, sound!.head!) <= time) { place(heard, sound!.head!, soundTracks); heard = await sound!.next(); }
+            while (heard && startOf(heard, sound!.head!) <= time) { await place(heard, sound!.head!, soundTracks); heard = await sound!.next(); }
         };
         let picTrack: Track | null = null;
         for (const open of pictures) {
@@ -261,7 +264,7 @@ async function join(out: string, pictures: (() => Fragments)[], sound: Fragments
                 if (picTrack) picture.set(h.id, picTrack); // every part's picture is one track here
                 first ??= head;
                 await soundUpTo(startOf(f, head));
-                place(f, head, picture);
+                await place(f, head, picture);
                 picTrack = picture.get(h.id)!;
                 picture.clear();
                 count++;
@@ -271,7 +274,7 @@ async function join(out: string, pictures: (() => Fragments)[], sound: Fragments
         await soundUpTo(Infinity);
         first ??= sound?.head ?? null;
         if (!first || !tracks.length) throw new Error('nothing to join');
-        write(u64(at - data), data + 8);
+        await write(u64(at - data), data + 8);
 
         tracks.sort((a, b) => Number(b.head.kind === 'vide') - Number(a.head.kind === 'vide'));
         const zero = Math.min(...tracks.map(t => t.begins));
@@ -284,11 +287,11 @@ async function join(out: string, pictures: (() => Fragments)[], sound: Fragments
         const moov = box('moov', box('mvhd', mvhd), ...made.map(m => m.trak));
         const left = room.size - moov.length;
         if (left === 0 || left >= 8) {
-            write(moov, room.at);
-            if (left) write(Buffer.concat([u32(left), Buffer.from('free', 'latin1')]), room.at + moov.length);
-        } else write(moov);
-        fs.fsyncSync(fd);
-    } finally { fs.closeSync(fd); }
+            await write(moov, room.at);
+            if (left) await write(Buffer.concat([u32(left), Buffer.from('free', 'latin1')]), room.at + moov.length);
+        } else await write(moov);
+        await fd.sync();
+    } finally { await fd.close(); }
 }
 
 /**
@@ -306,6 +309,7 @@ function cut(file: string, out: string, from: number, seconds: number, kind = 'v
             const h = read(at, 8);
             const size = h.readUInt32BE(0) === 1 ? Number(read(at + 8, 8).readBigUInt64BE(0)) : h.readUInt32BE(0);
             if (size < 8) throw new Error('the MP4 is not readable');
+            if (h.toString('latin1', 4) === 'moov' && size > MOST_BYTES) throw new Error('the MP4\'s index is not readable');
             if (h.toString('latin1', 4) === 'moov') moov = read(at + 8, size - 8);
             at += size;
         }

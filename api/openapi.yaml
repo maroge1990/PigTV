@@ -1938,9 +1938,9 @@ paths:
           required: true
           schema:
             type: string
-        - name: original
+        - name: part
           in: query
-          description: 1 for the original kept beside the MP4 (segment_original); 404 when it has none.
+          description: "A part of the kept original, from 1, as a file of its own (segment_parts); 404 when there is none."
           schema:
             type: string
       responses:
@@ -7084,6 +7084,11 @@ components:
             - string
             - "null"
         segment_original: {}
+        segment_parts:
+          description: "JSON text or null: [{from, bytes, startSec, seconds}], the parts of the kept original that are downloaded one by one (/download?part=N, from 1)"
+          type:
+            - string
+            - "null"
         segment_state:
           type:
             - string
@@ -7179,6 +7184,7 @@ components:
         - segment_keep
         - segment_name
         - segment_original
+        - segment_parts
         - segment_state
         - source_id
         - started_at

@@ -38,13 +38,14 @@ import type { Stitched } from './recordingEpochs.mts';
 import * as shareFs from './shareFs.mts'; // #8
 import * as pieces from './recordingPieces.mts';
 import * as recordingParts from './recordingParts.mts';
+import type { Part } from './recordingParts.mts';
 import { uniqueFilePathAsync } from './recordingNames.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as owners from './recordingOwners.mts';
 import { owned, write } from './recordingOwners.mts'; // R4-D2, 0264: recordings being deleted
 import type { ShareError } from './shareFs.mts';
 import type { FileIo } from './shareFs.mts';
-import type { RecordingRow, SegmentFields } from '../db/recordingsDb.mts';
+import type { PartRange, RecordingRow, SegmentFields } from '../db/recordingsDb.mts';
 import type { Until } from './recordingOwners.mts';
 
 interface SegmentDeps { recordingsRoot(): Promise<string>; minFreeGB(): Promise<number> }
@@ -258,6 +259,24 @@ async function sameBytesAsSegments(file: string, rec: RecordingRow): Promise<boo
  *  recordingEngine.deleteRecording removes with the recording). */
 const keptOriginalPath = (mp4: string): string => path.join(path.dirname(mp4), `${path.basename(mp4, path.extname(mp4))}.ts`);
 
+/**
+ * #554: where each run of parts in one format lies in the recording's joined pieces (joinSegments), as the row's segment_parts: a player
+ * shows only one format of a .ts, so each is sent as a file of its own (/:id/download?part=N). Every piece is in one of them.
+ */
+async function partRanges(rec: RecordingRow, parts: Part[]): Promise<string> {
+    const ranges: PartRange[] = [];
+    let at = 0, before: string | null = null;
+    for (const file of segmentFiles(rec)) {
+        const { size } = await fsp.stat(file), part = parts.find(p => path.dirname(p.list) === path.dirname(file));
+        if (!ranges.length || (part && part.format !== before)) ranges.push({ from: at, bytes: 0, startSec: part?.startSec ?? 0, seconds: 0 });
+        if (part) before = part.format;
+        at += size;
+        ranges.at(-1)!.bytes = at - ranges.at(-1)!.from;
+        if (part) ranges.at(-1)!.seconds = part.startSec + part.seconds - ranges.at(-1)!.startSec;
+    }
+    return JSON.stringify(ranges);
+}
+
 /** #554: a note in the row after what it says already (the gaps between its parts), once. */
 function noteOn(rec: RecordingRow, note: string): string {
     const said = recordingsDb.getById(rec.id)?.error || '';
@@ -278,6 +297,7 @@ async function deliverTs(rec: RecordingRow, stitched: Stitched): Promise<void> {
     const name = rec.segment_name || `Recording ${rec.id}`;
     const parts = await recordingParts.partsOf(rec.work_dir!);
     const mixed = recordingParts.differ(parts) ? recordingParts.formatsOf(parts) : null;
+    const ranges = mixed ? await partRanges(rec, parts) : '[]';
     // 0264: a writer of the recording (a deletion stops it and waits); deleted meanwhile, its copy goes.
     const done = await write(rec.id, async (signal, made, until) => {
         const t: string = await joinSegments(rec, dir, `${name}.ts`, n => `${name} (${n}).ts`, signal, made, until,
@@ -295,9 +315,9 @@ async function deliverTs(rec: RecordingRow, stitched: Stitched): Promise<void> {
     // #554: parts in different formats: this file is the only whole copy, so it is its own kept original and preparation
     // never deletes it (recordingMedia.prepareRecording), whatever the MP4 made from it seems to hold.
     const original: SegmentFields = mixed ? { segment_original: target, segment_keep: `its parts differ in format (${mixed})`,
-        error: noteOn(rec, 'The recording went on in another format, and no file that plays could be made of it. All of it is kept as it was recorded.') } : {};
+        error: noteOn(rec, 'The recording went on in another format, and no file that plays could be made of it. All of it is kept: its parts can be downloaded one by one.') } : {};
     try {
-        completed(rec, target, done.size, { duration_sec: Math.round(stitched.durationSec), segment_state: 'done', ...original });
+        completed(rec, target, done.size, { duration_sec: Math.round(stitched.durationSec), segment_state: 'done', segment_parts: ranges, ...original });
         owners.committed(target);
     } finally {
         owners.release(target);
@@ -406,8 +426,9 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
 
     const parts = await recordingParts.partsOf(rec.work_dir!);
     const mixed = recordingParts.differ(parts) ? recordingParts.formatsOf(parts) : null;
-    // #554: sound that changes format is put in one first, and a picture that does gets a description for each. The last attempt does neither.
-    const together = Boolean(mixed) && attempts < MAX_FINISH_ATTEMPTS;
+    // #554: sound that changes format is put in one first, and a picture that does gets a description for each. The last attempt does neither,
+    // unless a part has sound alone: made plainly, that sound would be in the picture's track.
+    const together = Boolean(mixed) && (attempts < MAX_FINISH_ATTEMPTS || recordingParts.soundAlone(parts));
     const roomy = together && hasRoom(rec.work_dir!, (await deps.minFreeGB()) * 1024 ** 3 + stitched.durationSec * SOUND_BYTES_PER_SEC);
     const sound = roomy ? await write(rec.id, async (signal) => recordingParts.oneSound(rec.work_dir!, parts, signal)) : null;
     if (!owned(rec.id)) return;
@@ -430,7 +451,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 join: pictures && { pictures, seconds: stitched.durationSec } });
             let problem: string | null = null;
             let keep: string | null = null;
-            let note: string | null = null; // #554
+            let note: string | null = null, ranges: string | null = null; // #554
             if (result.code !== 0 || !(await io.exists(partial))) {
                 if (result.tail.some(line => FULL.test(line))) throw noRoom(`no space left ${dir ? 'in the recordings folder' : 'in appdata'}`);
                 problem = result.tail.slice(-3).join(' | ') || `ffmpeg exited with code ${result.code}`;
@@ -443,7 +464,8 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 if (!problem && mixed) { // #554: always kept; what is played here only says what to tell
                     const missing = await recordingParts.unplayed(parts, partial, signal, { alike: Boolean(sound) });
                     const stops = pictures ? recordingParts.browserStops(parts) : null;
-                    const said = [missing, stops && `in a browser the picture stops at ${stops}${missing ? '' : '; it plays whole on Apple TV, iPad and iPhone'}`].filter(Boolean).join('; ');
+                    const said = [...recordingParts.unsent(parts), missing, stops && `in a browser the picture stops at ${stops}${missing ? '' : ', and plays on on Apple TV, iPad and iPhone (downloaded, in VLC)'}`].filter(Boolean).join('; ');
+                    if (missing) ranges = await partRanges(rec, parts);
                     if (said) note = `The recording went on in another format: ${said}. The original is kept.`;
                     keep = `its parts differ in format (${mixed})${missing ? `: ${missing}` : ''}`;
                 }
@@ -457,7 +479,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 try { await owners.withdrawBounded(published, rec.id, 'MP4', ioFor(published)); } finally { owners.release(published); }
                 return {};
             }
-            return { target: published, size, keep, note };
+            return { target: published, size, keep, note, ranges };
         } catch (err) {
             // A stall keeps it (taken back by the next attempt); any other failure removes it before the writer ends.
             if ((err as ShareError).hidingStereo) goesOnceSettled(rec.id, partial, err as ShareError, until);
@@ -466,7 +488,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
         }
     });
     if (sound) await fsp.rm(path.dirname(sound.file), { recursive: true, force: true }).catch(() => {}); // appdata's room is the captures'
-    const { problem, keep, note } = outcome;
+    const { problem, keep, note, ranges } = outcome;
     if (problem && owned(rec.id)) {
         console.error(`[Recordings] Could not make the MP4 of #${rec.id} (attempt ${attempts}): ${problem}`);
         if (attempts < MAX_FINISH_ATTEMPTS) return;
@@ -482,7 +504,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
         // F2 (0243): with an original to keep the row says 'moving' until that original is published,
         // so a restart mid-copy finds it in findSegmentWork() and finishes the move.
         completed(rec, target, outcome.size, { duration_sec: Math.round(stitched.durationSec), segment_state: dir && !keep ? 'done' : 'moving', segment_keep: keep!,
-            ...(note ? { error: noteOn(rec, note) } : {}) });
+            ...(note ? { error: noteOn(rec, note) } : {}), ...(ranges ? { segment_parts: ranges } : {}) });
         owners.committed(target);
     } finally {
         owners.release(target); // #287: recorded or withdrawn: takeBack may see it again

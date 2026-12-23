@@ -77,7 +77,7 @@ function encodeAs(codec: string, channels: number, hz: number): string[] {
 async function oneSound(workDir: string, parts: Part[], signal: Signal = null): Promise<{ file: string; codecs: Codecs } | null> {
     const heard = parts.filter(p => p.audio);
     // A part without a picture has its sound where the others have their picture (a file's first track): read as one list, it would be lost.
-    const mislaid = heard.some(p => !p.video) && parts.some(p => p.video);
+    const mislaid = soundAlone(parts);
     if (!heard.length || (parts[0]!.audio && !mislaid && new Set(heard.map(p => p.sound)).size < 2)) return null;
     const secondsOf = (sound: string): number => heard.filter(p => p.sound === sound).reduce((t, p) => t + p.seconds, 0);
     const main = heard.reduce((best, p) => (secondsOf(p.sound) > secondsOf(best.sound) ? p : best));
@@ -108,10 +108,14 @@ async function oneSound(workDir: string, parts: Part[], signal: Signal = null): 
     }
 }
 
-/** The parts' pictures, for an MP4 with a description for each (recordingMedia.makeMp4); null when one description does for all. */
+/** Does a part have sound alone, while others have a picture? */
+const soundAlone = (parts: Part[]): boolean => parts.some(p => !p.video && p.audio) && parts.some(p => p.video);
+
+/** The parts' pictures, for an MP4 with a description for each (recordingMedia.makeMp4); null when one description does for all.
+ * Also when a part has sound alone: ffmpeg, making one track of all, writes that sound into the picture's. */
 function pictures(parts: Part[]): Join['pictures'] | null {
     const seen = parts.filter(p => p.video);
-    return new Set(seen.map(p => p.look)).size > 1 ? seen.map(p => ({ list: p.list, codec: p.video! })) : null;
+    return new Set(seen.map(p => p.look)).size > 1 || soundAlone(parts) ? seen.map(p => ({ list: p.list, codec: p.video! })) : null;
 }
 
 /** "h264 640x360 High yuv420p, ac3 6 channels 48000 Hz; then h264 640x360 High yuv420p, aac" */
@@ -170,9 +174,12 @@ function placesIn(seconds: number): number[] {
 /** The picture or sound of `mp4` around `from`, alone in a file ffmpeg can play (mp4Join.cut), and where that begins; null when it could not be made, or in time. */
 function cutOut(mp4: string, kind: Kind, out: string, from: number, seconds: number, signal: Signal, waitMs: number): Promise<number | null | 'out of time'> {
     return new Promise((resolve) => {
-        const options = { timeout: waitMs, killSignal: 'SIGKILL' as const, ...(signal ? { signal } : {}) };
-        execFile(process.execPath, [media.JOIN_CHILD, JSON.stringify({ cut: mp4, out, from, seconds, kind: kind === 'picture' ? 'vide' : 'soun' })], options, (err, stdout) => {
-            resolve(err ? (err.killed ? 'out of time' : null) : JSON.parse(String(stdout)) as number | null);
+        const options = { killSignal: 'SIGKILL' as const, ...(signal ? { signal } : {}) };
+        // As in `play`: a read the share never answers can leave it past killing, and the answer does not wait for it.
+        const timer = setTimeout(() => { proc.kill('SIGKILL'); resolve('out of time'); }, waitMs);
+        const proc = execFile(process.execPath, [media.JOIN_CHILD, JSON.stringify({ cut: mp4, out, from, seconds, kind: kind === 'picture' ? 'vide' : 'soun' })], options, (err, stdout) => {
+            clearTimeout(timer);
+            resolve(err ? null : JSON.parse(String(stdout)) as number | null);
         });
     });
 }
@@ -223,16 +230,20 @@ async function unplayed(parts: Part[], mp4: string, signal: Signal = null, { ali
         for (const kind of ['picture', 'sound'] as const) {
             const answer = await plays(part, kind, mp4, signal, until, part.video !== first);
             if (answer === 'out of time') return [...found, `not checked from ${clock(part.startSec)} on`].join('; ');
-            // ffmpeg plays AC-3 and E-AC-3 from one track; a player that goes by the track's description may not.
-            const other = !alike && kind === 'sound' && media.isDolby(parts[0]!.audio) && media.isDolby(part.audio) && part.audio !== parts[0]!.audio;
+            // ffmpeg plays AC-3 and E-AC-3, or other channels, from one track; a player that goes by the track's description may not.
+            const other = !alike && kind === 'sound' && media.isDolby(parts[0]!.audio) && media.isDolby(part.audio) && part.sound !== parts[0]!.sound;
             if (answer === 'lost') lost.push(kind);
             else if (answer === 'unsure' || other) unsure.push(kind);
         }
-        if (!part.video && parts.some(p => p.video)) found.push(`no picture was sent ${where}`); // the last one before it stands still
         if (lost.length) found.push(`no ${lost.join(' or ')} ${where}`);
         if (unsure.length) found.push(`perhaps no ${unsure.join(' or ')} ${where}`);
     }
     return found.length ? found.join('; ') : null;
+}
+
+/** Where the recording itself has no picture: its parts with sound alone, in words. No check is needed for it. */
+function unsent(parts: Part[]): string[] {
+    return soundAlone(parts) ? parts.filter(p => !p.video).map(p => `no picture was sent from ${clock(p.startSec)} to ${clock(p.startSec + p.seconds)}`) : [];
 }
 
 /**
@@ -244,4 +255,4 @@ function browserStops(parts: Part[]): string | null {
     return other ? clock(other.startSec) : null;
 }
 
-export { partsOf, differ, oneSound, pictures, browserStops, formatsOf, unplayed, limits };
+export { partsOf, differ, oneSound, pictures, browserStops, unsent, soundAlone, formatsOf, unplayed, limits };

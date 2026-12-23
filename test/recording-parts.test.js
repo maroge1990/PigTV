@@ -66,6 +66,20 @@ async function finish(id) {
     for (let i = 0; i < 4 && recordings.getById(id).segment_state === 'finishing'; i++) await segments.finishOne(recordings.getById(id));
     return recordings.getById(id);
 }
+/** Each part the row lists, taken out of its kept original, is a file that plays: all of `kinds`, in order. */
+function partsPlay(rec, kinds) {
+    const list = JSON.parse(rec.segment_parts), whole = fs.readFileSync(rec.segment_original);
+    assert.equal(list.length, kinds.length);
+    assert.equal(list.reduce((at, r) => (assert.equal(r.from, at), at + r.bytes), 0), whole.length, 'every byte is in one of them');
+    for (const [i, r] of list.entries()) {
+        const file = path.join(sandbox, 'one-part.ts');
+        fs.writeFileSync(file, whole.subarray(r.from, r.from + r.bytes));
+        assert.ok(Math.abs(r.startSec - i * 12) < 0.2 && Math.abs(r.seconds - 12) < 0.2);
+        const codecs = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', file], { encoding: 'utf8' }).stdout;
+        for (const codec of kinds[i].split('+')) assert.match(codecs, new RegExp(codec));
+        assert.equal(played(file, '-map', '0:v:0', '-fps_mode', 'passthrough', '-vf', 'scale=2:2', '-pix_fmt', 'gray', '-f', 'rawvideo').length / 4, 300, 'all its pictures');
+    }
+}
 /** Run `fn` as before #554's second step: no sound put in another format, no picture with a description for each part. */
 async function asBefore(fn) {
     const plain = { oneSound: parts.oneSound, pictures: parts.pictures };
@@ -110,6 +124,7 @@ for (const [first, next, lost] of [['h264+aac', 'h264+ac3', 'sound'], ['h264+ac3
         assert.ok(kept(rec, pieces), `the pieces are gone: ${rec.file_path}, ${rec.segment_keep}`);
         assert.match(rec.error, /^Gaps: 1, 9 s in all \(the last: the provider failed\)\. /, 'what the row said before stays');
         assert.match(rec.error, path.extname(rec.file_path) === '.mp4' ? new RegExp(`no ${lost} from 0:00:12 to 0:00:24`) : /went on in another format, and no file that plays/);
+        if (first !== 'h264') partsPlay(rec, [first, next]);
         assert.equal(fs.existsSync(workDir), false, 'they are on the share, not in appdata');
         await engine.deleteRecording(id);
         assert.deepEqual(fs.readdirSync(path.join(share, 'Nine')), [], 'deleting the recording deletes them');
@@ -138,7 +153,7 @@ for (const [name, list, sound, formats] of [
         const starts = (await parts.partsOf(workDir)).map(p => p.startSec);
         const rec = await finish(id);
         assert.equal(path.extname(rec.file_path), '.mp4');
-        assert.equal(rec.error, stops && `The recording went on in another format: in a browser the picture stops at ${stops}; it plays whole on Apple TV, iPad and iPhone. The original is kept.`, 'nothing is missing but in a browser');
+        assert.equal(rec.error, stops && `The recording went on in another format: in a browser the picture stops at ${stops}, and plays on on Apple TV, iPad and iPhone (downloaded, in VLC). The original is kept.`, 'nothing is missing but in a browser');
         assert.ok(kept(rec, pieces));
         assert.equal(fs.existsSync(workDir), false);
         const { audio, audioChannels } = await media.probeCodecs(rec.file_path);
@@ -218,15 +233,26 @@ test('the last pictures are shown, also when they are stored out of order', { sk
     await engine.deleteRecording(id);
 });
 
-test('a part with sound alone: the picture before it stands still, and the row says that none was sent', { skip }, async () => {
+test('a part with sound alone: its sound is heard and in no other track, the picture before it stands still, and the row says that none was sent', { skip }, async () => {
     const sound = path.join(sandbox, 'sound-only.ts');
     ff(['-f', 'lavfi', '-i', 'sine=frequency=500:sample_rate=48000', '-t', '12', '-c:a', 'aac', '-ac', '2', '-f', 'mpegts', sound]);
     const { id, pieces } = captured([source('h264+aac'), fs.readFileSync(sound), source('hevc+aac')]);
     const rec = await finish(id);
     assert.equal(path.extname(rec.file_path), '.mp4');
-    assert.match(rec.error, /: no picture was sent from 0:00:12 to 0:00:24; in a browser the picture stops at 0:00:24\. The original/);
+    assert.match(rec.error, /: no picture was sent from 0:00:12 to 0:00:24; in a browser the picture stops at 0:00:24, and plays on/);
     assert.ok(kept(rec, pieces));
     await engine.deleteRecording(id);
+    // The parts with a picture alike, and at the third attempt too: never one plain track.
+    const alike = captured([source('h264+aac', b), fs.readFileSync(sound), source('h264+aac', b)]);
+    recordings.setSegmentFields(alike.id, { segment_attempts: 2 });
+    const made = await finish(alike.id);
+    assert.equal(made.error, 'The recording went on in another format: no picture was sent from 0:00:12 to 0:00:24. The original is kept.');
+    assert.equal(played(made.file_path, '-map', '0:v:0', '-fps_mode', 'passthrough', '-vf', 'scale=2:2', '-pix_fmt', 'gray', '-f', 'rawvideo').length / 4, 600, 'every picture once, and nothing that is none');
+    const times = String(spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', made.file_path]).stdout).trim().split('\n').map(parseFloat).sort((x, y) => x - y);
+    assert.ok(times[300] - times[299] > 11.9 && times[300] - times[299] < 12.3, 'the last part begins in its place');
+    const heard = played(made.file_path, '-map', '0:a:0', '-af', 'atrim=14:22', '-ac', '1', '-ar', '8000', '-f', 's16le');
+    assert.ok(Math.sqrt(heard.reduce((t, _, i) => (i % 2 ? t : t + heard.readInt16LE(i) ** 2), 0) / (heard.length / 2)) > 500, 'its sound is there');
+    await engine.deleteRecording(alike.id);
 });
 
 test('an HEVC part of a few seconds is seen to play', { skip }, async () => {
@@ -434,14 +460,47 @@ test('the MP4 cannot be made: the .ts holding every piece is never replaced by w
                 await assert.rejects(media.ensureNativePlayback(rec), /changes format part-way/);
                 const answer = await media.startNativePlaybackAndWait(rec);
                 assert.deepEqual([answer.state, answer.reason], ['failed', 'remux-failed']);
-                assert.match(answer.why, /Download it/);
+                assert.match(answer.why, /downloaded one by one/);
                 assert.equal(fs.existsSync(beside), left);
             }
             assert.match(note, /went on in another format, and no file that plays/, '#559: it does not say that it plays');
+            partsPlay(rec, [first, next]);
             await engine.deleteRecording(id);
             assert.deepEqual(fs.readdirSync(path.join(share, 'Nine')), []);
         }
     } finally { Object.assign(media.nativeTools, real); }
+});
+
+test('a .ts from before parts in different formats were looked for is never given up for its MP4; one known to be alike is', { skip }, async () => {
+    const real = media.nativeTools.duration;
+    for (const [kinds, before] of [[['h264+aac', 'hevc+aac'], true], [['h264+aac', 'h264+aac'], true], [['h264+aac', 'h264+aac'], false]]) {
+        const { id, pieces } = captured(kinds.map(k => source(k)));
+        media.nativeTools.duration = async (file) => (file.endsWith('.partial') ? 1 : real(file));
+        let rec;
+        try { rec = await finish(id); } finally { media.nativeTools.duration = real; }
+        const ts = rec.file_path;
+        assert.equal(path.extname(ts), '.ts');
+        if (before) recordings.setSegmentFields(id, { segment_original: null, segment_keep: null, segment_parts: null, error: 'Gaps: 1, 9 s in all.' });
+        recordings.setNativeStatus(id, 'pending');
+        await media.prepareRecording(recordings.getById(id));
+        rec = recordings.getById(id);
+        assert.equal(rec.native_status, 'ready');
+        assert.equal(fs.existsSync(ts), before);
+        assert.equal(rec.file_path, before ? ts : ts.replace(/ts$/, 'mp4'));
+        if (before) {
+            assert.ok(fs.readFileSync(ts).equals(pieces));
+            assert.match(rec.error, /^Gaps: 1, 9 s in all\. If it went on in another format, some of it may not play here\. The original is kept/);
+        }
+        await engine.deleteRecording(id);
+        assert.deepEqual(fs.readdirSync(path.join(share, 'Nine')), []);
+    }
+});
+
+test('Dolby with other channels that could not be put in one format: the row says the sound may be missing', { skip }, async () => {
+    const { id } = captured([source('h264+ac3'), source('h264+ac3', { channels: 2 })]);
+    const rec = await asBefore(() => finish(id));
+    assert.match(rec.error, /: perhaps no sound from 0:00:12 to 0:00:24\. The original/);
+    await engine.deleteRecording(id);
 });
 
 test('#555: a .ts is not given a name whose MP4s would be another recording\'s', { skip }, async () => {

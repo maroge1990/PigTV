@@ -2779,6 +2779,8 @@ export interface components {
             segment_keep?: unknown;
             segment_name?: string | null;
             segment_original?: unknown;
+            /** @description JSON text or null: [{from, bytes, startSec, seconds}], the parts of the kept original that are downloaded one by one (/download?part=N, from 1) */
+            segment_parts?: string | null;
             segment_state?: string | null;
             source_id?: number | null;
             sport?: string | null;
@@ -5283,8 +5285,8 @@ export interface operations {
     getRecordingsDownload: {
         parameters: {
             query?: {
-                /** @description 1 for the original kept beside the MP4 (segment_original); 404 when it has none. */
-                original?: string;
+                /** @description A part of the kept original, from 1, as a file of its own (segment_parts); 404 when there is none. */
+                part?: string;
             };
             header?: never;
             path: {

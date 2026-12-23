@@ -170,18 +170,29 @@ test('a missing file on /download returns 404', async () => {
     assert.equal(response.status, 404, 'should return 404 for missing file');
 });
 
-test('#554: /download?original=1 sends the original kept beside the MP4, and is a 404 without one', async () => {
+test('#554: /download?part=N sends that part of the kept original as a file of its own', async () => {
     const { recordings: recordingsDb } = require(path.join(sandbox, 'server/db/recordingsDb.mts'));
     const mp4 = path.join(recordingDir, 'kept.mp4'), ts = path.join(recordingDir, 'kept.ts');
     fs.writeFileSync(mp4, 'the mp4');
-    fs.writeFileSync(ts, 'the pieces');
+    fs.writeFileSync(ts, 'first,second');
     const rec = recordingsDb.create({ scheduled_id: 5, title: 'Kept', channel_name: 'Test Channel', channel_logo: null, source_id: 1, channel_item_id: 'test_5', file_path: mp4, started_at: Date.now() });
     recordingsDb.finish(rec.id, { status: 'completed', ended_at: Date.now(), file_size_bytes: 7, duration_sec: 1 });
-    const get = (query = '') => fetch(`${base}/api/recordings/${rec.id}/download${query}`);
-    assert.equal((await get('?original=1')).status, 404);
+    const get = (query = '', headers = {}) => fetch(`${base}/api/recordings/${rec.id}/download${query}`, { headers });
+    assert.equal((await get('?part=1')).status, 404);
+    recordingsDb.setSegmentFields(rec.id, { segment_parts: JSON.stringify([{ from: 0, bytes: 6, startSec: 0, seconds: 1 }, { from: 6, bytes: 6, startSec: 1, seconds: 1 }]) });
+    assert.equal((await get('?part=1')).status, 404, 'the original is not in its place yet');
     recordingsDb.setSegmentFields(rec.id, { segment_original: ts });
-    const original = await get('?original=1');
-    assert.equal(await original.text(), 'the pieces');
-    assert.match(original.headers.get('content-disposition'), /Kept\.ts/);
+    const one = await get('?part=1'), two = await get('?part=2');
+    assert.equal(await one.text(), 'first,');
+    assert.equal(await two.text(), 'second');
+    assert.equal(two.headers.get('content-length'), '6');
+    assert.match(two.headers.get('content-disposition'), /Kept \(part 2 of 2\)\.ts/);
+    assert.notEqual(one.headers.get('etag'), two.headers.get('etag'), 'a resumed download never joins two parts');
+    const rest = await get('?part=2', { Range: 'bytes=2-', 'If-Range': two.headers.get('etag') });
+    assert.equal(rest.status, 206);
+    assert.equal(rest.headers.get('content-range'), 'bytes 2-5/6');
+    assert.equal(await rest.text(), 'cond');
+    assert.equal(await (await get('?part=2', { Range: 'bytes=2-', 'If-Range': one.headers.get('etag') })).text(), 'second');
+    for (const bad of ['0', '3', 'x', '-1', '1.5']) assert.equal((await get(`?part=${bad}`)).status, 404, bad);
     assert.equal(await (await get()).text(), 'the mp4');
 });

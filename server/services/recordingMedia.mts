@@ -513,7 +513,8 @@ async function nativeFileIsComplete(file: string): Promise<boolean> {
 
 /** #559: a .ts of parts in different formats, kept because no MP4 of all of it could be made: one made now would lack a part. */
 const unplayable = (rec: RecordingRow): boolean => rec.segment_original === rec.file_path && path.extname(rec.file_path).toLowerCase() !== '.mp4';
-const UNPLAYABLE = 'This recording changes format part-way and can\'t be played here. Download it to watch all of it.';
+const UNPLAYABLE = 'This recording changes format part-way and can\'t be played here. Its parts can be downloaded one by one in PigTV on the web.';
+const UNSEEN = 'If it went on in another format, some of it may not play here. The original is kept: Download gives it.';
 
 async function ensureNativePlayback(rec: RecordingRow): Promise<string> {
     if (unplayable(rec)) throw new Error(UNPLAYABLE); // also where an earlier version's Play left one beside it
@@ -897,11 +898,15 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
             throw new Error(`Prepared file failed its check: ${check.reason}`);
         }
         // #554: a file that is its own kept original (parts in different formats) is never replaced by the MP4 made from it.
-        const kept = check.keepOriginal ? check.reason : rec.segment_original === original ? rec.segment_keep || 'it is the only whole copy' : null;
+        // One delivered as a .ts before that was looked for (segment_parts) can hold such parts too, and its MP4 lack them.
+        const unseen = Boolean(rec.segment_name) && rec.segment_parts === null;
+        const kept = check.keepOriginal ? check.reason : rec.segment_original === original ? rec.segment_keep || 'it is the only whole copy' : unseen ? 'it was made before parts in different formats were looked for' : null;
         if (kept) {
             console.warn(`[Recordings] #${rec.id} is ready, but its original is kept: ${kept}`);
             recordingsDb.setNativeStatus(rec.id, 'ready', { error: `Original kept: ${kept}` });
             recordingsDb.setNativeVersion(rec.id, NATIVE_VERSION);
+            const said = recordingsDb.getById(rec.id)?.error || '';
+            if (unseen && !said.includes(UNSEEN)) recordingsDb.setSegmentFields(rec.id, { error: `${said} ${UNSEEN}`.trim() });
             return;
         }
         await adoptPrepared(recordingsDb.getById(rec.id) || rec, prepared);

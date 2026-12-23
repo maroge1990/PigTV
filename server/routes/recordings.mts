@@ -17,6 +17,7 @@ import * as rules from '../services/recordingRules.mts';
 import { minutes } from '../services/recordingRules.mts';
 import * as sportsDashboard from '../services/sportsDashboard.mts';
 import * as sportFrontBanners from '../services/sportFrontBanners.mts';
+import type { PartRange } from '../db/recordingsDb.mts';
 import type { Request, Response } from 'express';
 import type { RecordingRow, ScheduledRow } from '../db/recordingsDb.mts';
 import type { ScheduleGame } from '../services/ruleShared.mts';
@@ -168,11 +169,14 @@ router.get('/:id/download', recordingSendLog, async (req, res) => {
         if (rec.status === 'recording' && rec.work_dir) {
             return res.status(409).json({ error: 'Recording is not finished yet' });
         }
-        // #554: ?original=1: the pieces kept beside the MP4, for a player that can't show all of that one.
-        const file = req.query.original === '1' ? rec.segment_original : rec.file_path;
-        if (!file) return res.status(404).json({ error: 'This recording has no original of its own' });
-        const downloadName = `${rec.title || 'recording'}${path.extname(file)}`;
-        await serveDownload(req, res, file, downloadName);
+        // #554: ?part=2: that part of the kept original as a file of its own, where a player shows only one of them.
+        if (req.query.part !== undefined) {
+            const parts = JSON.parse(rec.segment_parts || '[]') as PartRange[], part = parts[Number(req.query.part) - 1];
+            if (!part || !rec.segment_original) return res.status(404).json({ error: 'This recording has no such part' });
+            return await serveWithRangeSupport(req, res, rec.segment_original, 'video/mp2t', { part: { ...part, name: `${rec.title || 'recording'} (part ${Number(req.query.part)} of ${parts.length}).ts` } });
+        }
+        const downloadName = `${rec.title || 'recording'}${path.extname(rec.file_path)}`;
+        await serveDownload(req, res, rec.file_path, downloadName);
     } catch (err) {
         if (res.headersSent) return;
         if (isUnresponsive(err)) return res.status(503).json({ error: NOT_RESPONDING });
@@ -433,6 +437,7 @@ router.get('/:id/playback', async (req, res) => {
                 return res.status(500).json({
                     status: 'failed',
                     reason: status.reason,
+                    ...(status.why ? { code: 'parts-only' } : {}), // #559: trying again can't help
                     error: status.why ?? 'The server could not prepare this recording for playback'
                 });
             }
