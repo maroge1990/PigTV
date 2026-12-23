@@ -651,6 +651,9 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   for it before it answers (0264), so it can take a few seconds longer - at most 30 s: a writer stuck on a share that
   stopped answering is left, and what it made is removed when it ends or at the next start (0270). A native-playback request waiting for it then
   fails (`playback?async=1`: 500 `{status: "failed", reason: "file-missing"}`); the recording is 404 from then on.
+- A recording's id can go in its first seconds (#549): one found on a stream with wrong sound within 20 s of its start begins again on another
+  provider's copy, as a new recording of the same schedule. The old id is then unknown (404, a `DELETE` too, and an error for someone watching it in those seconds) while the schedule goes on recording
+  under a new `recording_id`: read it from the schedule or the list again. To stop it, cancel the schedule.
 - The Apple client (124) treats a `DELETE` of `recordings/:id`, `recordings/scheduled/:id` or `recordings/rules/:id`
   that answers 404, or 500 with `error` exactly "Recording not found" / "Scheduled recording not found", as already
   done (it replays removals committed before the app was stopped). Keep those texts. Since 0453 (#220) a `DELETE` of

@@ -40,7 +40,7 @@ import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHA
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
 import { bookingWaits, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
-    announceProviderFor, finiteAnswers } from './recordingRoute.mts';
+    announceProviderFor, finiteAnswers, noteStream } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
     captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap } from './recordingCapture.mts';
@@ -514,6 +514,7 @@ function spawnEpoch(schedule: ScheduledRow, settings: Settings, { recordingId, w
         // #333: the shared ingest refused this candidate as a file with a length; set once the part reads a file (fastReadOf).
         finiteAnswer: !feed && finiteAnswers.delete(candidate), fastRead: null
     };
+    noteStream(workDir, candidate);
     active.set(schedule.id, entry);
     continuations.delete(schedule.id); // from here on it runs: never queued as well
     watchForStall(entry);
@@ -611,7 +612,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         console.log(`[Recordings] #${entry.recordingId}: the server is stopping; it continues in the same recording when the server is back`);
         return;
     }
-    if (entry.beginAgain && !entry.stopRequested && await beginAgain(entry)) return void tickSoon(); // #549: as if it had not started
+    if (entry.beginAgain && !entry.stopRequested && beginAgain(entry, currentStopTime)) return void tickSoon(); // #549: as if it had not started
     const unrequested = !entry.stopRequested && now < currentStopTime(schedule) - failoverTuning.endGraceMs;
     // #333: a direct capture that read a file faster than real time over the whole part (the placeholder sent at once).
     if (unrequested && !entry.fastRead) {
@@ -773,7 +774,7 @@ async function continuePart(scheduleId: number, now = Date.now()): Promise<unkno
         let route = null;
         try { route = await routeFor(schedule, cont.resume.before); } catch (e) { route = null; }
         // (Backups removed meanwhile: the route is the primary alone, tried the same way.)
-        let index = route ? nextCandidate(route, settings, recordingsDb.getById(cont.resume.recordingId)?.provider_id ?? null) : -1;
+        let index = route ? nextCandidate(route, settings, recordingsDb.getById(cont.resume.recordingId)) : -1;
         // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).
         const mustJoin = cont.notStarted && recordingConnections() >= recordingSlots(settings) ? await sharedRecordingKey(schedule, settings) : undefined;
         if (route && mustJoin !== undefined) index = mustJoin ? route.candidates.findIndex(c => ingestKeyOf(c) === mustJoin) : -1;
@@ -976,8 +977,7 @@ function keepWatchCopies(): void {
 /** A tick now, or as soon as the one under way is done; none once the server is stopping. */
 function tickSoon(generation = stopAllGeneration): void {
     if (generation !== stopAllGeneration) return;
-    if (tickRunning) setTimeout(tickSoon, 200, generation).unref();
-    else tick().catch((err: Error) => console.error('[Recordings] Tick failed:', err.message));
+    if (tickRunning) setTimeout(tickSoon, 200, generation).unref(); else tick().catch((err: Error) => console.error('[Recordings] Tick failed:', err.message));
 }
 async function tick(): Promise<void> {
     // Guard against overlap: if a previous tick is still resolving stream

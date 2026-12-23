@@ -10,10 +10,13 @@ import type { ScheduledRow } from '../db/recordingsDb.mts';
 import * as segments from './recordingSegments.mts';
 import { setScheduleStatus } from './recordingSchedules.mts';
 import { SoundClock } from './soundClock.mts';
+import { checkRecordingsFolder } from './recordingsFolder.mts';
+import { minFreeGBOf } from './recordingFolderHealth.mts';
 import { routeFor, noteWrongSound, hasGoodCopy } from './recordingRoute.mts';
 import type { Candidate } from './recordingRoute.mts';
 import { active, closeCapture, stopStallWatch } from './recordingCapture.mts';
 import type { CaptureEntry } from './recordingCapture.mts';
+import type { Settings } from '../db.mts';
 
 type StopTime = (schedule: ScheduledRow) => number;
 
@@ -37,6 +40,11 @@ export function soundClockFor(entry: CaptureEntry, candidate: Candidate, stopTim
     });
 }
 
+/** Whether appdata would take a start now: that needs the whole minimum free, a running recording only half of it. */
+function roomToStart(settings: Settings): boolean {
+    return checkRecordingsFolder(segments.workRoot(), minFreeGBOf(settings)).ok && !segments.folderProblem();
+}
+
 /** Ends a recording that has just started when another copy of its channel is free: onCaptureExit then begins it again (beginAgain). */
 export async function lookForAnother(entry: CaptureEntry, stopTime: StopTime): Promise<void> {
     const { schedule } = entry;
@@ -47,7 +55,7 @@ export async function lookForAnother(entry: CaptureEntry, stopTime: StopTime): P
     try {
         if (stays()) return;
         const settings = await settingsDb.get(), route = await routeFor(schedule);
-        if (stays() || !hasGoodCopy(route, settings)) return;
+        if (stays() || !hasGoodCopy(route, settings) || !roomToStart(settings)) return;
         begunAgain.add(schedule.id);
         entry.beginAgain = true;
         stopStallWatch(entry);
@@ -56,14 +64,16 @@ export async function lookForAnother(entry: CaptureEntry, stopTime: StopTime): P
     } catch (err) { console.error(`[Recordings] #${entry.recordingId} could not look for better sound: ${(err as Error).message}`); }
 }
 
-/** Its capture has ended: the recording goes, and its schedule is due again. False when the schedule is no longer recording. */
-export async function beginAgain(entry: CaptureEntry): Promise<boolean> {
-    const { id } = entry.schedule, rec = recordingsDb.getById(entry.recordingId);
-    if (!rec || scheduledDb.getById(id)?.status !== 'recording') return false;
-    getDb().transaction(() => { // both or neither: a kill between them would leave a schedule nothing starts
-        recordingsDb.delete(rec.id);
-        setScheduleStatus(id, 'scheduled', { recording_id: null });
-    })();
-    await segments.removeWork(rec);
+/** Its capture has ended: the recording goes, and its schedule is due again. False when it no longer records, or its end came near: it then keeps what it has. */
+export function beginAgain(entry: CaptureEntry, stopTime: StopTime): boolean {
+    const rec = getDb().transaction(() => { // both or neither: a kill between them would leave a schedule nothing starts
+        const now = scheduledDb.getById(entry.schedule.id), row = recordingsDb.getById(entry.recordingId);
+        if (!row || now?.status !== 'recording' || now.cancelling || stopTime(now) - Date.now() < tuning.leftMs) return null;
+        recordingsDb.delete(row.id);
+        setScheduleStatus(now, 'scheduled', { recording_id: null });
+        return row;
+    }).immediate();
+    if (!rec) return false;
+    segments.removeWork(rec).catch((err: Error) => console.warn(`[Recordings] The first start of #${rec.id} is still in appdata: ${err.message}`));
     return true;
 }

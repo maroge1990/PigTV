@@ -51,6 +51,8 @@ function packet(pid, n) {
     return p;
 }
 let server, base;
+const TABLE = Buffer.alloc(188, 0xff); // a PMT: H.264 (256) and E-AC-3 (257)
+TABLE.set([0x47, 0x40, 1, 0x10, 0, 2, 0xb0, 23, 0, 1, 0xc1, 0, 0, 0xe1, 0, 0xf0, 0, 0x1b, 0xe1, 0, 0xf0, 0, 0x87, 0xe1, 1, 0xf0, 0]);
 
 // ---- ffmpeg: a segmented capture (-f hls) like ffmpeg's; from pipe:0 every byte of stdin goes into its segment ----
 const argsLog = path.join(sandbox, 'ffmpeg-args.log');
@@ -114,7 +116,7 @@ before(async () => {
         const first = connections[p] === 1;
         if (first) sent[p] = [];
         if (p.startsWith('/clock') || p.startsWith('/right')) { // #549: sound stamped by a clock of its own (or right), 0.4 s of it every 40 ms
-            const feed = handmade(60, k => (p.startsWith('/clock') ? 94249 + k * 0.063 : 10 + k * 0.096), () => packet(0, 0)), step = Math.ceil(feed.length / 150 / 188) * 188;
+            const feed = handmade(60, k => (p.startsWith('/clock') ? 94249 + k * 0.063 : 10 + k * 0.096), () => TABLE), step = Math.ceil(feed.length / 150 / 188) * 188;
             let at = 0;
             const timer = setInterval(() => { const chunk = feed.subarray(at, at += step); if (chunk.length) { sent[p].push(chunk); res.write(chunk); } }, 40);
             return res.on('close', () => clearInterval(timer));
@@ -283,7 +285,7 @@ test('#549: a recording whose sound has a clock of its own begins again on anoth
         assert.equal(scheduled.getById(s.id).recording_id, row.id);
         assert.equal(epochsOf(s), 1, 'nothing is joined');
         assert.ok(!row.error && !row.gap_count && !row.partial, 'a whole recording');
-        assert.ok(!fs.existsSync(first.work_dir), 'the start is thrown away');
+        await until(() => !fs.existsSync(first.work_dir), 'the start is thrown away');
         assert.deepEqual(asked, [A.id, B.id], 'its connection is asked for as at any start: a paused or idle viewer there gives way');
         assert.equal(routing.lastFailedAt(onA(), Date.now()), 0, 'not held against its provider');
         await engine.cancelScheduled(s.id);
@@ -370,6 +372,7 @@ test('#549: it begins again only at its start, with time left, when nobody else 
         await stays('under two minutes left', left(110000));
         routing.quarantine(B.id, '9'); await stays('the copy just failed');
         routing.quarantine(A.id, 'clock'); await stays('both did: the route lists them all'); routing.reset();
+        await db.settings.update({ minFreeSpaceGB: 1e6 }); await stays('appdata has no room for a start'); await db.settings.update({ minFreeSpaceGB: 0 });
         const waits = due('pos_2', 'fl', LONG);
         scheduled.setStatus(waits.id, 'waiting'); await stays('another waits for a turn'); scheduled.setStatus(waits.id, 'cancelled');
         await stays('an error is said, never thrown', () => { throw new Error('database is locked'); });
@@ -410,11 +413,44 @@ test('#549: a schedule cancelled as its capture ended is not made due again', as
     await onTheFaultyOne(async (s) => {
         const entry = active(s), { id } = rowOf(s);
         scheduled.setStatus(s.id, 'cancelled');
-        assert.equal(await sound.beginAgain(entry), false);
+        assert.equal(sound.beginAgain(entry, () => Date.now() + LONG), false);
         assert.equal(rowOf(s).id, id);
         assert.equal(scheduled.getById(s.id).status, 'cancelled');
         scheduled.setStatus(s.id, 'recording');
+        assert.equal(sound.beginAgain(entry, () => Date.now() + 110000), false, 'its end was moved near meanwhile');
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET cancelling = 1 WHERE id = ?').run(s.id);
+        assert.equal(sound.beginAgain(entry, () => Date.now() + LONG), false, 'being cancelled');
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET cancelling = 0 WHERE id = ?').run(s.id);
+        assert.equal(rowOf(s).id, id);
     });
+});
+
+test('#549: when its schedule cannot be made due again, the recording keeps what it has and goes on', async () => {
+    await withCopy('/right.ts');
+    const d = sqlite.getDb();
+    await onTheFaultyOne(async (s, free) => {
+        const { id } = rowOf(s);
+        free();
+        d.exec(`CREATE TRIGGER no_due BEFORE UPDATE ON scheduled_recordings WHEN NEW.status = 'scheduled' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
+        try {
+            await sound.lookForAnother(active(s), () => Date.now() + LONG);
+            await until(() => epochsOf(s) === 2 && sizeOf(segmentOf(s, 2)) > 20000, 'it goes on');
+        } finally { d.exec('DROP TRIGGER no_due'); }
+        assert.equal(rowOf(s).id, id);
+        assert.ok(sizeOf(segmentOf(s)) > 60000, 'its start is kept');
+        assert.equal(fs.readFileSync(path.join(rowOf(s).work_dir, 'stream'), 'utf8'), `${A.id}|clock`);
+    });
+});
+
+test('#549: once it begins again its schedule is due, names no recording, and one tick later it records', async () => {
+    await withCopy('/right.ts');
+    const named = [], getById = scheduled.getById, set = scheduled.setStatus;
+    scheduled.setStatus = function (id, status, extra) { const row = set.call(this, id, status, extra); if (status === 'scheduled') named.push(getById.call(this, id).recording_id); return row; };
+    try {
+        const s = due('pos_17', 'clock', LONG);
+        await until(() => active(s)?.providerId === B.id, 'on the copy');
+        assert.deepEqual(named, [null]);
+    } finally { scheduled.setStatus = set; }
 });
 
 test('#549: a stream is known to have wrong sound for a week, over a restart too; one that just failed is never preferred', async () => {
@@ -423,10 +459,17 @@ test('#549: a stream is known to have wrong sound for a week, over a restart too
     route.noteWrongSound(onA(), Date.now() - 6.9 * day);
     assert.equal(route.hasWrongSound(onA()), true);
     assert.match(sqlite.getDb().prepare("SELECT value FROM meta WHERE key = 'wrong_sound'").get().value, /^\{"\d+\|clock":\d+\}$/); // no address
-    assert.equal(route.nextCandidate(both, settings, B.id), 1, 'after a break on the good one: not the faulty one');
-    assert.equal(route.nextCandidate(both, settings, A.id), 0, 'after a break on the faulty one: there');
+    const work_dir = fs.mkdtempSync(path.join(sandbox, 'work-')), rec = (provider_id) => ({ work_dir, provider_id });
+    assert.equal(route.nextCandidate(both, settings, rec(B.id)), 1, 'after a break on the good one: not the faulty one');
+    assert.equal(route.nextCandidate(both, settings, rec(A.id)), 0, 'after a break on the faulty one: there');
+    const second = { providerId: A.id, channelKey: 'clock-hd' }, own = { candidates: [onA(), second], multi: true, primaryKey: 'clock' };
+    route.noteStream(work_dir, second);
+    assert.equal(route.nextCandidate(own, settings, rec(A.id)), 1, 'on the same provider\'s good copy: it stays there');
+    route.noteStream(work_dir, onA());
+    assert.equal(route.nextCandidate(own, settings, rec(A.id)), 0);
+    route.noteStream(work_dir, onB());
     routing.quarantine(B.id, '9');
-    assert.equal(route.nextCandidate(both, settings, B.id), 0, 'the good one just failed');
+    assert.equal(route.nextCandidate(both, settings, rec(B.id)), 0, 'the good one just failed');
     forget();
     route.noteWrongSound(onA(), Date.now() - 7.1 * day);
     assert.equal(route.hasWrongSound(onA()), false);

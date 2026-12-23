@@ -243,7 +243,7 @@ test('it says whether the wrong sound is the feed\'s first one, whatever else th
     const two = [[256, 257], [256, 258]], good2 = n => 10 + n * 0.096;
     const table = kinds => () => { // the picture, then the others in this order
         const p = Buffer.alloc(188, 0xff), list = [[0x1b, 256], ...kinds];
-        p.set([0x47, 0x40, 1, 0x10, 0, 2, 0xb0, 13 + list.length * 5, 0, 1, 0xc1, 0, 0, 0xe1, 0, 0xf0, 0, ...list.flatMap(([kind, id]) => [kind, 0xe0 | (id >> 8), id & 255, 0xf0, 0])]);
+        p.set([0x47, 0x40, 1, 0x10, 0, 2, 0xb0, 13 + list.reduce((n, l) => n + 3 + l.length, 0), 0, 1, 0xc1, 0, 0, 0xe1, 0, 0xf0, 0, ...list.flatMap(([kind, id, ...about]) => [kind, 0xe0 | (id >> 8), id & 255, 0xf0, about.length, ...about])]);
         return p;
     };
     const said = async (kinds, first, second) => {
@@ -259,6 +259,16 @@ test('it says whether the wrong sound is the feed\'s first one, whatever else th
     assert.deepEqual(await said([[0x0f, 300], [0x87, 257]], strange, () => null), [false], 'AAC before it');
     assert.deepEqual(await said([[6, 300], [0x87, 257]], strange, () => null), [true], 'only subtitles before it');
     assert.deepEqual((await said(dolby, strange, strange)).sort(), [false, true]);
+    // the first track has not begun yet: its table says what it is
+    const later = n => (n < 100 ? null : good2(n));
+    for (const about of [[0x6a, 1, 0], [0x7a, 1, 0], [5, 4, ...Buffer.from('EAC3')], [0x0a, 4, 1, 2, 3, 0, 0x7a, 0]]) assert.deepEqual(await said([[6, 257, ...about], [6, 258]], later, strange), [false], String(about));
+    // found before any table: said once one names it
+    const sounds = handmade(20, strange), clock = [], early = await clocked(Buffer.concat([sounds.subarray(0, 188 * 400), table(dolby)(), sounds.subarray(188 * 400)]), 65000, isFirst => clock.push(isFirst));
+    assert.ok(early.length);
+    assert.deepEqual(clock, [true]);
+    const none = [];
+    await clocked(sounds, 65000, isFirst => none.push(isFirst));
+    assert.deepEqual(none, [], 'never named');
 });
 
 test('a wrong clock is moved at once when the picture jumps, or the sound has a gap', async () => {

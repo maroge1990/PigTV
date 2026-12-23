@@ -157,6 +157,7 @@ class Sound {
 
 export class SoundClock extends Transform {
     declare carry: Buffer; declare synced: boolean; declare broken: boolean; declare sounds: Map<number, Sound>; declare found: (pid: number) => void;
+    /** Sounds timed by the picture before a table named them: told once one does. */ declare untold: Set<number>;
     /** What the tables say of each packet id: its program and its kind (a feed can carry several programs, each with a clock of its own). */
     declare streams: Map<number, { program: number; kind: number }>;
     /** Each program's picture; 0 until a table says. */
@@ -169,7 +170,8 @@ export class SoundClock extends Transform {
         super({ highWaterMark: 16 * 1024 }); // what ffmpeg has not read waits in the feed, which counts and bounds it
         this.carry = Buffer.alloc(0); this.synced = false; this.broken = false; this.sounds = new Map(); this.streams = new Map(); this.pictures = new Map();
         this.waitingSince = null; this.now = () => performance.now();
-        this.found = pid => onFound?.(this.isFirst(pid));
+        this.untold = new Set();
+        this.found = pid => { if (this.streams.has(pid)) onFound?.(this.isFirst(pid)); else this.untold.add(pid); };
     }
 
     override _transform(chunk: Buffer, _encoding: BufferEncoding, done: TransformCallback): void {
@@ -245,7 +247,7 @@ export class SoundClock extends Transform {
         return true;
     }
 
-    /** Whether no other sound comes before this one in the tables (as ffmpeg orders them). Private data is sound only when it was seen to be. */
+    /** Whether no other sound comes before this one in the tables (as ffmpeg orders them). Private data is sound when the table or its bytes say so. */
     isFirst(pid: number): boolean {
         for (const [id, { kind }] of this.streams) {
             if (id === pid) return true;
@@ -312,11 +314,12 @@ export class SoundClock extends Transform {
         const early = this.pictures.get(0);
         if (early && !this.pictures.has(program)) { this.pictures.delete(0); this.pictures.set(program, early); } // seen before the first table
         for (let q = t + 12 + (((b[t + 10]! & 0x0f) << 8) | b[t + 11]!); q + 5 <= last; q += 5 + (((b[q + 3]! & 0x0f) << 8) | b[q + 4]!)) {
-            const pid = ((b[q + 1]! & 0x1f) << 8) | b[q + 2]!, kind = b[q]!, was = this.streams.get(pid);
+            const pid = ((b[q + 1]! & 0x1f) << 8) | b[q + 2]!, kind = b[q] === 0x06 && saysDolby(b.subarray(q + 5, Math.min(last, q + 5 + (((b[q + 3]! & 0x0f) << 8) | b[q + 4]!)))) ? 0x81 : b[q]!, was = this.streams.get(pid);
             if (was && was.program === program && was.kind === kind) continue;
             if (was) this.sounds.delete(pid); // another stream now: it starts afresh
             this.streams.set(pid, { program, kind });
         }
+        for (const pid of this.untold) if (this.streams.has(pid)) { this.untold.delete(pid); this.found(pid); }
     }
 
     seePicture(b: Buffer, at: number, end: number, pid: number): void {
@@ -328,6 +331,14 @@ export class SoundClock extends Transform {
         picture.time = time;
         this.pictures.set(program, picture);
     }
+}
+
+/** Whether a stream's descriptors in a table say that its private data is AC-3 or E-AC-3. */
+function saysDolby(d: Buffer): boolean {
+    for (let i = 0; i + 2 <= d.length; i += 2 + d[i + 1]!) {
+        if (d[i] === 0x6a || d[i] === 0x7a || (d[i] === 0x05 && /^(AC-3|EAC3)/.test(d.toString('latin1', i + 2, i + 6)))) return true;
+    }
+    return false;
 }
 
 /** Whether a PES header holds a time, and the decode time beside it when it says so. */

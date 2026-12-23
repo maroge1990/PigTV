@@ -4,6 +4,8 @@
  * Split out of recordingEngine.mts (audit, Dec 2026); the engine re-exports what the API and tests use. It holds no
  * state of the engine's: what it reads is the coordinator, the shared ingest and providerRouting.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { sources as sourcesDb, getUserAgent } from '../db.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import * as routing from './providerRouting.mts';
@@ -247,9 +249,17 @@ function hasGoodCopy(route: Route, settings: Settings): boolean {
     return !!c && !hasWrongSound(c) && !providerRouting.lastFailedAt(c, Date.now());
 }
 
+// Which stream a recording's last part read, kept in its work folder for a restart too: a provider can have two copies of a channel.
+const streamFile = (workDir: string): string => path.join(workDir, 'stream');
+function noteStream(workDir: string, c: Candidate): void {
+    try { fs.writeFileSync(streamFile(workDir), streamKey(c)); } catch (e) { /* appdata full: judged by its provider */ }
+}
 /** For a recording that goes on after a break: a copy with wrong sound comes last only when it was not on one, so it never changes streams for its sound. */
-function nextCandidate(route: Route, settings: Settings, providerId: number | null): number {
-    return route.candidates.some(c => c.providerId === providerId && hasWrongSound(c)) ? freeCandidate(route, settings) : bestCandidate(route, settings);
+function nextCandidate(route: Route, settings: Settings, rec: { work_dir: string | null; provider_id: number | null } | null | undefined): number {
+    let last: string | null = null;
+    try { last = fs.readFileSync(streamFile(rec!.work_dir!), 'utf8'); } catch (e) { /* not noted */ }
+    const wasOn = (c: Candidate): boolean => (last ? streamKey(c) === last : c.providerId === rec?.provider_id);
+    return route.candidates.some(c => wasOn(c) && hasWrongSound(c)) ? freeCandidate(route, settings) : bestCandidate(route, settings);
 }
 
 function ingestKeyOf(candidate: Candidate): string | null {
@@ -357,5 +367,5 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 
 export {
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    chooseProvider, announceProviderFor, finiteAnswers, noteWrongSound, hasWrongSound, hasGoodCopy
+    chooseProvider, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };
