@@ -526,7 +526,7 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   provider free for both: it starts by itself once another is free, the choice works for it too) and, once due, waits whole (never a part, even after the winner
   ends) with `error` "Clashes with “<title>”, which was scheduled first." (or "which is recording." / "which recorded
   instead." / "which was chosen instead."): `beatenBy` can so name one that has finished and is no longer listed. A client that offers the choice
-  names as at risk only those still `scheduled` or `waiting`, and says that others at the same time may have to wait: the server doesn't name those. If its window passes it is `missed` with "Not recorded. " before that. `POST
+  names as at risk only those still `scheduled` or `waiting`, and says "Other recordings at the same time may start late or be missed.": the server doesn't name those. If its window passes it is `missed` with "Not recorded. " before that. `POST
   /api/recordings/scheduled/:id/choose` ("Record this one instead") made a schedule that has not started win its
   clashes from then on; retired in 1161, use `/choose/checked` (Checked choice), whose choice has the same effect. Cancelling the winner lets it record.
 - **Since 0440 (#217, additive): a sport recording ends with its event.** Every `recordings/scheduled` row (and the
