@@ -126,7 +126,7 @@ test('a provider that cannot be had back: every subscriber ends with upstream-lo
 });
 
 test('a subscriber that does not read is evicted; the others are not slowed', async () => {
-    T.slowBytes = 64 * 1024;
+    Object.assign(T, { slowBytes: 64 * 1024, slowMs: 300 });
     const reader = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
     const got = collect(reader);
     const idle = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
@@ -157,6 +157,49 @@ test('#568: a recording reads its way through a burst, every packet of it, and i
     assert.ok(n.length > 2000);
     assert.ok(n.every((x, i) => i === 0 || x === n[i - 1] + 1), 'nothing of it is missing');
     sub.leave();
+});
+
+test('#585: a viewer and a standby read their way through a burst too, every packet of it', async () => {
+    for (const purpose of ['viewer', 'standby']) {
+        Object.assign(T, LIMIT);
+        const sub = await ingest.subscribe({ pool: `burst-${purpose}`, url: `${base}/burst`, purpose });
+        await until(() => sub.readableLength > 376000, 'the burst waits unread'); // ffmpeg is starting
+        assert.equal(sub.endReason, null, `${purpose}: not ended while it starts`);
+        const got = collect(sub);
+        await until(() => sub.slowSince === null, 'back under the limit');
+        await sleep(200);
+        assert.equal(sub.endReason, null);
+        const n = countersOf(got());
+        assert.ok(n.length > 2000 && n.every((x, i) => i === 0 || x === n[i - 1] + 1), `${purpose}: nothing of it is missing`);
+        sub.leave();
+        ingest.closeAll('next reader'); // its feed would go on counting packets
+    }
+});
+
+test('#585: a viewer that stays behind is ended after a while, and the log says why', async () => {
+    Object.assign(T, LIMIT);
+    const said = [], real = console.log;
+    console.log = (...a) => { said.push(a.join(' ')); };
+    try {
+        const stuck = await ingest.subscribe({ pool: 'stuck', url: `${base}/burst`, purpose: 'viewer' });
+        const at = Date.now();
+        assert.deepEqual((await once(stuck, 'ingest-end'))[0], { reason: 'slow-consumer', providerReason: false });
+        assert.ok(Date.now() - at >= 1000, 'not at once');
+        assert.equal(said.filter(l => /a reader \(viewer\) is ended as too slow: [\d.]+ MB unread/.test(l)).length, 1, said.join('\n'));
+        stuck.leave();
+    } finally { console.log = real; }
+});
+
+test('#585: viewers that use up their allowance leave the recordings theirs', async () => {
+    Object.assign(T, { ...LIMIT, slowMs: 60000, burstBytes: 1024 * 1024 });
+    const viewers = [];
+    for (const pool of ['v1', 'v2', 'v3']) viewers.push(await ingest.subscribe({ pool, url: `${base}/burst`, purpose: 'viewer' }));
+    await until(() => viewers.some(v => v.endReason), 'the viewers used theirs up', 5000);
+    const rec = await ingest.subscribe({ pool: 'rec', url: `${base}/burst`, purpose: 'recording' });
+    await until(() => rec.slowSince !== null, 'the recording is over the limit');
+    await sleep(100);
+    assert.equal(rec.endReason, null);
+    for (const s of [...viewers, rec]) s.leave();
 });
 
 test('#568: a recording that stays behind is ended after a while', async () => {

@@ -73,8 +73,9 @@ const tuning = {
     bufferBytes: num('PIGTV_INGEST_BUFFER_MB', 48, 4) * 1024 * 1024,
     bufferMs: num('PIGTV_INGEST_BUFFER_SEC', 20, 4) * 1000,
     slowBytes: num('PIGTV_INGEST_SLOW_MB', 16, 1) * 1024 * 1024,
-    // #568: a recording over that limit is still ended only when it stays there this long (a burst it is reading its way
-    // through is not lag), or once all such recordings together hold burstBytes: more than 60 s of one 4K channel, sent at once.
+    // #568, #585: a reader over that limit is still ended only when it stays there this long (a burst it is reading its way
+    // through is not lag), or once all such readers of its kind (recordings; everything else) together hold burstBytes:
+    // more than 60 s of one 4K channel, sent at once.
     slowMs: 15000,
     burstBytes: 128 * 1024 * 1024,
     reconnectMs: num('PIGTV_INGEST_RECONNECT_MS', 10000, 1000),
@@ -150,7 +151,7 @@ function alignedPatOffset(buf: Buffer): number {
     return -1;
 }
 
-/** #568: the recordings over the slow-reader limit now: they share one allowance (burstBytes). */
+/** #568, #585: the readers over the slow-reader limit now. Recordings share one allowance (burstBytes), all others another: viewers never use up a recording's. */
 const burstReaders: Set<Subscription> = new Set();
 
 class Subscription extends Readable {
@@ -163,7 +164,7 @@ class Subscription extends Readable {
     declare patCarry: Buffer | null;
     declare patTimer?: NodeJS.Timeout;
     declare backlogBytes: number;
-    /** #568: since when a recording has been over the slow-reader limit; null while it is under. */
+    /** #568: since when it has been over the slow-reader limit; null while it is under. */
     declare slowSince: number | null;
     declare loopFilter?: (candidate: Candidate) => boolean;
     /** #558: a recording that tried this feed again only because its own copy is busy: it leaves a loop, with nowhere to go too. */
@@ -203,16 +204,18 @@ class Subscription extends Readable {
         // #309: the join backlog is counted apart (it is handed over before the reader can read):
         // only what is queued beyond its unread part is lag.
         const unreadBacklog = Math.max(0, this.backlogBytes - (this.bytesOut - this.readableLength));
-        if (this.tooFarBehind(this.readableLength - unreadBacklog)) this.finish('slow-consumer', { providerReason: false });
+        if (this.tooFarBehind(this.readableLength - unreadBacklog)) {
+            this.ingest.log(`a reader (${this.info.purpose || 'unnamed'}) is ended as too slow: ${(this.readableLength / 1048576).toFixed(1)} MB unread`);
+            this.finish('slow-consumer', { providerReason: false });
+        }
     }
-    /** A reader is over the limit; a recording has slowMs to get back under it (#568). */
+    /** Over the limit, a reader has slowMs to get back under it (#568 recordings, #585 the rest: ffmpeg may still be starting). */
     tooFarBehind(lag: number): boolean {
         if (lag <= tuning.slowBytes) { this.slowSince = null; burstReaders.delete(this); return false; }
-        if (this.info.purpose !== 'recording') return true;
         this.slowSince ??= performance.now();
         burstReaders.add(this);
         let held = 0;
-        for (const s of burstReaders) held += s.readableLength;
+        for (const s of burstReaders) if ((s.info.purpose === 'recording') === (this.info.purpose === 'recording')) held += s.readableLength;
         return held > tuning.burstBytes || performance.now() - this.slowSince >= tuning.slowMs;
     }
     /** Caught up while the feed was silent: the 15 s start again at the next burst. One that has ended still counts until it is read out. */
