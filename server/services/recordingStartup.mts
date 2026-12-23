@@ -16,16 +16,16 @@ import { markedEnded } from './recordingPieces.mts';
 import { APPDATA_WAIT } from './recordingsFolder.mts';
 import * as segments from './recordingSegments.mts';
 import * as owners from './recordingOwners.mts';
-import { failoverTuning, noteMissingEnd } from './recordingCapture.mts';
+import { failoverTuning } from './recordingCapture.mts';
 import * as recordingThumbs from './recordingThumbs.mts';
 import type { ShareError } from './shareFs.mts';
-import type { Continuation } from './recordingCapture.mts';
+import type { CaptureEnd, Continuation } from './recordingCapture.mts';
 import type { RecordingRow, ScheduledRow, ScheduleStatus, StatusExtra } from '../db/recordingsDb.mts';
 
 /** The engine's steps (see wire). */
 export interface EngineSteps {
     setScheduleStatus(id: number, status: ScheduleStatus, extra?: StatusExtra): void;
-    endSegmentCapture(scheduledId: number, recordingId: number, opts?: { why?: string }): void;
+    endSegmentCapture(scheduledId: number, recordingId: number, opts?: CaptureEnd): void;
     followEvent(scheduledId: number, now: number): boolean;
     stopTimeOf(schedule: ScheduledRow): number;
     continuations: Map<number, Continuation>;
@@ -131,6 +131,9 @@ function finishInterruptedPart(rec: RecordingRow): Promise<void> {
     })().catch((err: Error) => console.warn(`[Recordings] #${rec.id}: could not finish it after the restart:`, err.message));
 }
 
+/** #558: when a recording's last part was started (its `stream` note), which can be 10 s after its folder was made: its gap was noted up to then. 0: not known. */
+function spawnedAt(workDir: string): number { try { return fs.statSync(path.join(workDir, 'stream')).mtimeMs; } catch (e) { return 0; } }
+
 /**
  * R3: a segmented recording survives a restart. Its epochs are sealed (their ffmpeg is gone);
  * while its window is still open it continues in a new epoch of the same recording as soon as a
@@ -149,7 +152,7 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
     try {
         const last = segments.epochs(rec.work_dir).pop();
         if (last && segments.epochSegmentCount(last.dir) > 0) lostAt = fs.statSync(path.join(last.dir, 'archive.m3u8')).mtimeMs;
-        else if (last) { lostAt = fs.statSync(last.dir).mtimeMs; newGap = false; }
+        else if (last) { lostAt = Math.max(fs.statSync(last.dir).mtimeMs, spawnedAt(rec.work_dir)); newGap = false; }
     } catch (e) { lostAt = null; newGap = true; /* the restart time, then */ }
     // #288 (Opus L4): an outage the restart fell in goes on from the last growth before it (the back-off's clock).
     let outageSince: number | null = null;
@@ -180,8 +183,8 @@ function resumeSegmentedOnStartup(schedule: ScheduledRow): boolean {
         return true;
     }
     console.warn(`[Recordings] Schedule #${schedule.id} was recording when the server stopped and its time is over; making the MP4 of what it recorded`);
-    if (lostAt !== null) noteMissingEnd(rec.id, stopTimeOf(schedule), { lostAt, outageSince, newGap, why: 'the server restarted' }); // #558
-    endSegmentCapture(schedule.id, rec.id, { why: 'the server restarted' });
+    endSegmentCapture(schedule.id, rec.id, { why: 'the server restarted',
+        missing: lostAt === null ? undefined : { stopsAt: stopTimeOf(schedule), lostAt, outageSince, newGap, why: 'the server restarted' } }); // #558
     return true;
 }
 

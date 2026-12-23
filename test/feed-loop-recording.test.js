@@ -61,6 +61,7 @@ const captures = () => (fs.existsSync(argsLog) ? fs.readFileSync(argsLog, 'utf8'
 
 let server, base, A, B, feeds;
 const connections = {};
+let ordinary = false; // #558: while true, the main provider sends the channel, not the loop
 function dummyPacket(n) {
     const p = Buffer.alloc(188, 0xff);
     p[0] = 0x47; p[1] = n % 20 === 0 ? 0x40 : 0x01; p[2] = 0; p[3] = 0x10 | (n & 0x0f);
@@ -73,7 +74,8 @@ before(async () => {
     server = http.createServer((req, res) => {
         connections[req.url] = (connections[req.url] || 0) + 1;
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
-        if (req.url === '/loop.ts') {
+        if (req.url === '/loop.ts' && ordinary) { /* the dummy feed below */ }
+        else if (req.url === '/loop.ts') {
             const data = fs.readFileSync(feeds.loop);
             (async () => { for (let at = 0; at < data.length && !res.destroyed; at += 65536) { res.write(data.subarray(at, at + 65536)); await sleep(5); } })();
             return; // and stays open
@@ -96,6 +98,8 @@ before(async () => {
             { providerId: A.id, providerName: 'Strong8K', role: 'primary', via: 'primary', url: `${base}/loop.ts`, channelKey: 'ff', channelName: 'FOX Footy' },
             { providerId: B.id, providerName: 'Dream 4K', role: 'backup', via: 'backup', url: `${base}/live.ts`, channelKey: '504', channelName: 'FOX Footy' }
         ].filter(c => !routing.isQuarantined(c.providerId, c.channelKey)),
+        held: [{ providerId: A.id, providerName: 'Strong8K', role: 'primary', via: 'primary', url: `${base}/loop.ts`, channelKey: 'ff', channelName: 'FOX Footy' }]
+            .filter(c => routing.isQuarantined(c.providerId, c.channelKey)),
         primaryKey: 'ff', channelName: 'FOX Footy', backupsConfigured: true, channelProviders: 2
     }));
     await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5,
@@ -150,6 +154,34 @@ test('a recording on a looping provider feed carries on in the same recording on
         assert.ok(!lines.join('\n').includes(base), 'no provider URL in the log');
         await engine.cancelScheduled(s.id);
     } finally { console.log = log; console.warn = warn; }
+});
+
+test('#558: a provider that comes back as a loop while the other is busy is left again, and the recording waits for the other', { skip }, async () => {
+    const coordinator = load('services/streamCoordinator.mts'), free = coordinator.canRecordFreely;
+    let busy = true;
+    replaceExport(coordinator, 'canRecordFreely', (id, settings) => (id === B.id && busy ? false : free(id, settings)));
+    ordinary = true;
+    try {
+        const now = Date.now();
+        const s = scheduled.create({ title: 'The Match', description: null, source_id: A.id, channel_item_id: 'pos_1', channel_stable_id: 'ff',
+            channel_name: 'FOX Footy', channel_logo: null, program_start: now - 1000, program_end: now + 120000,
+            pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+        await until(() => captures().length >= 1 && engine.listActive().some(r => r.id === s.id), 'recording');
+        const before = captures().length;
+        ingest.closeAll('gone');
+        routing.noteFailure({ providerId: A.id, channelKey: 'ff' }, 'ff');
+        ordinary = false;
+        await until(() => routing.isRepeating(A.id, 'ff'), 'it goes on there, and the loop is found');
+        await until(() => !engine.listActive().some(r => r.id === s.id), 'it left the loop');
+        const asked = connections['/loop.ts'];
+        for (let i = 0; i < 4; i++) { await engine.tick(); await sleep(50); }
+        assert.equal(connections['/loop.ts'], asked, 'and does not go back');
+        assert.ok(captures().length > before);
+        busy = false;
+        await until(() => engine.listActive().some(r => r.id === s.id && r.providerId === B.id), 'on the other once it is free');
+        assert.equal(recordings.listBySchedule(s.id).length, 1);
+        await engine.cancelScheduled(s.id);
+    } finally { ordinary = false; replaceExport(coordinator, 'canRecordFreely', free); }
 });
 
 test('the recording\'s candidates carry the channel they play (channelRef), from the schedule', { skip }, async () => {

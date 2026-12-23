@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import { stripUrls } from '../redact.mts';
 import * as providerRouting from './providerRouting.mts';
+import { recordingWindow } from './recordingWindow.mts';
 import * as shareFs from './shareFs.mts';
 import * as segments from './recordingSegments.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
@@ -40,7 +41,7 @@ export interface CaptureEntry {
 export interface EpochState { workDir: string; epoch: number; offsetSec: number; resumes: number; shortRun: ShortRun | null; outageSince: number | null }
 export interface ShortRun { count: number; of: number }
 /** How a capture ended, for its recording and schedule. */
-export interface CaptureEnd { exitCode?: number | null; stderrTail?: string[]; why?: string | null; inputUrl?: string | null }
+export interface CaptureEnd { exitCode?: number | null; stderrTail?: string[]; why?: string | null; inputUrl?: string | null; /** #558 */ missing?: MissingEnd | undefined }
 /** Why the shared ingest ended a feed. */
 export interface FeedLost { reason?: string; providerReason?: boolean; onlyPlaceholder?: boolean }
 /** #302: a recording between parts: what continues, since when nothing was recorded, and whether its gap is a new one. */
@@ -49,6 +50,8 @@ export interface Continuation {
     outageSince?: number | null; lastTryAt?: number;
     /** Its first part never ran: it takes a recording slot only when one is free, as a start does. */
     notStarted?: boolean;
+    /** #558: the provider that dropped out refused it again: its own stream no longer comes first. */
+    refused?: boolean;
     /** `before`: the ways the part before had (#527). */
     resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null; before?: Candidate[] };
 }
@@ -75,7 +78,10 @@ const failoverTuning = {
     // #288 (Mark, 14 Nov; Opus L4): an outage (nothing grown since the recording last grew) is retried as usual for
     // backoffAfterMs, then at most once per backoffEveryMs, until its stop time or a part grows again.
     backoffAfterMs: 10 * 60 * 1000,
-    backoffEveryMs: 60 * 1000
+    backoffEveryMs: 60 * 1000,
+    // #558: how often a provider that dropped out is tried again while the others are busy (5 s under a minute: a tick is never early).
+    retryOftenMs: 2 * 60 * 1000,
+    retryEveryMs: 55 * 1000
 };
 
 // #333: a direct capture (not the shared ingest) that reads media this many times faster than real time is reading a
@@ -357,26 +363,47 @@ function noteSegmentGap(recordingId: number, gapMs: number, why: string, { newGa
     recordingsDb.markEndedEarly(recordingId, `Gaps: ${count}, ${total} s in all (the last: ${endSec === null ? '' : `its last ${endSec} s are missing, `}${why}).`);
 }
 
-/**
- * #558: a recording's time was over (`stopsAt`) with nothing recorded since `lostAt`: the end is missing, and its row says so.
- * `outageSince`: where that outage began, when parts that wrote nothing already noted some of it. Never the reason an end is not saved.
- */
-function noteMissingEnd(recordingId: number, stopsAt: number, { lostAt, outageSince, newGap, why }: { lostAt: number; outageSince?: number | null | undefined; newGap?: boolean | undefined; why?: string | undefined }): void {
-    if (stopsAt <= lostAt) return;
+/** #558: a recording's time was over (`stopsAt`) with nothing recorded since `lostAt`. `outageSince`: where that outage began, when parts that wrote nothing already noted some of it. */
+export interface MissingEnd { stopsAt: number; lostAt: number; outageSince?: number | null | undefined; newGap?: boolean | undefined; why?: string | undefined }
+
+/** Its row says that the end is missing. Written with the end itself, so a restart never counts it twice; never the reason an end is not saved. */
+function noteMissingEnd(recordingId: number, { stopsAt, lostAt, outageSince, newGap, why }: MissingEnd): void {
+    const since = Math.min(lostAt, outageSince ?? lostAt);
+    if (stopsAt <= since) return;
     try {
-        noteSegmentGap(recordingId, stopsAt - lostAt, why || 'the provider dropped out',
-            { newGap: newGap !== false, endSec: Math.round((stopsAt - Math.min(lostAt, outageSince ?? lostAt)) / 1000) });
+        noteSegmentGap(recordingId, Math.max(0, stopsAt - lostAt), why || 'the provider dropped out', { newGap: newGap !== false, endSec: Math.round((stopsAt - since) / 1000) });
     } catch (err) { console.error(`[Recordings] #${recordingId}: its missing end could not be noted: ${(err as Error).message}`); }
 }
 
-/** #558: the same for a recording whose last try to go on wrote nothing before its time was over. */
-function noteEndInOutage(entry: CaptureEntry, stopsAt: number, now: number): void {
+/** #558: the missing end of a recording whose last try to go on wrote nothing before its time was over, if so. */
+function endInOutage(entry: CaptureEntry, stopsAt: number, now: number): MissingEnd | undefined {
     const { outageSince } = entry.segmented;
-    if (outageSince == null || now < stopsAt - failoverTuning.endGraceMs || segments.epochSegmentCount(entry.outputPath) > 0) return;
-    noteMissingEnd(entry.recordingId, stopsAt, { lostAt: entry.spawnedAt, outageSince, newGap: false });
+    if (outageSince == null || now < stopsAt - failoverTuning.endGraceMs || segments.epochSegmentCount(entry.outputPath) > 0) return undefined;
+    return { stopsAt, lostAt: entry.spawnedAt, outageSince, newGap: false };
+}
+
+/** #558: may a waiting recording try a provider that dropped out now? Every tick for retryOftenMs of an outage, then once a minute. */
+function retryDue(cont: Continuation, now: number): boolean {
+    return now - (cont.outageSince ?? cont.lostAt) < failoverTuning.retryOftenMs || now - (cont.lastTryAt ?? 0) >= failoverTuning.retryEveryMs;
+}
+
+/** How much of the recording was missed before it started (a viewer held it back). */
+function noteLateStart(schedule: ScheduledRow, recordingId: number): void {
+    const intendedStart = recordingWindow(schedule).startsAt;
+    const lateBy = Date.now() - intendedStart;
+    if (lateBy > 30000) {
+        recordingsDb.markPartial(recordingId, lateBy);
+        console.log(`[Recordings] #${recordingId} starts ${Math.round(lateBy / 60000)} min into the programme`);
+    }
+}
+
+/** #329: does the schedule row as it is now name another channel or programme than the one a start began for? */
+function movedFrom(now: ScheduledRow, schedule: ScheduledRow): boolean {
+    return now.source_id !== schedule.source_id || now.channel_item_id !== schedule.channel_item_id || now.program_start !== schedule.program_start
+        || (now.channel_stable_id ?? null) !== (schedule.channel_stable_id ?? null);
 }
 
 export {
     failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
-    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, noteEndInOutage
+    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom
 };

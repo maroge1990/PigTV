@@ -39,6 +39,7 @@ export interface Router {
     noteSuccess(candidate: Candidate | undefined): void; noteFailure(candidate: Candidate | undefined, primaryKey: string | null): void;
     notePlaceholder(providerId: number | undefined, channelKey: string | null | undefined): void; PLACEHOLDER_MS: number;
     quarantine(providerId: number | undefined, channelKey: string | null | undefined, now?: number, ms?: number): void;
+    noteDropped(providerId: number | undefined, channelKey: string | null | undefined): void; onlyDropped(candidate: Candidate): boolean;
 }
 interface IngestAsk { pool: string; url: string; channelKey: string | null; userAgent: string; providerId: number | null; purpose: string;
     channel: string | null; providerName: string | null; channelRef: Candidate['channelRef'] | null; schedule: ScheduledRow | null; joinOnly: number | null }
@@ -60,11 +61,11 @@ import type { ScheduledRow } from '../db/recordingsDb.mts';
 /** One provider's stream of the channel a recording wants (providerRouting.plan's candidate, plus its address). */
 export interface Candidate { providerId: number; providerName: string | null; role: string; via: string; url: string; channelKey: string | null;
     channelName?: string | null; channelRef?: { sourceId: number; channelId: string | null } }
-/** `held` (#558): ways left out because they failed a short while ago (withHeld). */
-export interface Route { candidates: Candidate[]; primaryKey: string | null; multi: boolean; oneProvider?: boolean; held?: Candidate[] }
+/** `held` (#558): ways left out because they failed a short while ago (withHeld); `fresh`: how many of `candidates` come before those added back. */
+export interface Route { candidates: Candidate[]; primaryKey: string | null; multi: boolean; oneProvider?: boolean; held?: Candidate[]; fresh?: number }
 interface Plan { candidates: Candidate[]; held?: Candidate[]; primaryKey: string | null; backupsConfigured: boolean; hasCopy: boolean; channelProviders: number }
 /** A subscription to the shared ingest (ingest.subscribe): the stream's bytes, and why it ended. */
-export interface Feed extends Readable { bytesOut: number; endReason: string | null; ingest?: { closed?: boolean; pool: string } | null; loopFilter?: (c: Candidate) => boolean; leave(): void }
+export interface Feed extends Readable { bytesOut: number; endReason: string | null; ingest?: { closed?: boolean; pool: string } | null; loopFilter?: (c: Candidate) => boolean; endOnLoop?: boolean; leave(): void }
 /** R11: a provider connection held for a start (streamCoordinator.takeLease); only the coordinator looks inside. */
 export type Lease = object;
 export interface Verdict { allowed: boolean; reason: string; lease?: Lease | null }
@@ -274,14 +275,31 @@ function nextCandidate(route: Route, settings: Settings, rec: LastPart): number 
 }
 
 /**
- * #558: the route of a recording that waits, with the ways held back added after the others, so the one that dropped out is
- * tried again when nothing else has a free connection. The one that failed longest ago comes first, but a part that
- * recorded (`grew`) goes back to its own stream first: another one may have another format (#554).
+ * #558: the route of a recording that waits, with the ways held back added after the others: those whose connection was lost
+ * or refused, never one held for what it sent (a loop, a placeholder, a blank picture), nor another stream with wrong
+ * sound. The one that failed longest ago comes first, but a part that recorded (`ownFirst`) goes back to its own stream
+ * first: another one may have another format (#554).
  */
-function withHeld(route: Route, rec: LastPart, grew: boolean): Route {
-    if (!route.held?.length) return route;
-    const own = grew ? route.held.filter(lastStream(rec)) : [];
-    return { ...route, candidates: [...route.candidates, ...own, ...route.held.filter(c => !own.includes(c))], held: [] };
+function withHeld(route: Route, rec: LastPart, ownFirst: boolean): Route {
+    const wasOn = lastStream(rec), held = (route.held ?? []).filter(c => providerRouting.onlyDropped(c) && (wasOn(c) || !hasWrongSound(c)));
+    const first = ownFirst ? held.filter(wasOn) : [];
+    return { ...route, candidates: [...route.candidates, ...first, ...held.filter(c => !first.includes(c))], held: [], fresh: route.candidates.length };
+}
+/** #558: streams the shared ingest refuses but ffmpeg reads: a retry goes on to a capture of its own there, and only there. */
+const readDirectly: Set<string> = new Set();
+function noteRead(c: Candidate | undefined, direct: boolean): void { if (c) readDirectly[direct ? 'add' : 'delete'](streamKey(c)); }
+/** #558: a way added back that has just refused the shared ingest: asked once, not again by a capture of its own. */
+const refusedRetry = (route: Route | null, c: Candidate): boolean => isRetry(route, c) && !readDirectly.has(streamKey(c));
+
+/** Is this one of the ways added back? */
+const isRetry = (route: Route | null, c: Candidate): boolean => !!route && route.candidates.indexOf(c) >= (route.fresh ?? Infinity);
+
+/** Where a recording goes on after a break (index -1: nowhere now): as nextCandidate says, and with none of those free, `retry` given, a way held back. */
+function nextWay(route: Route, settings: Settings, rec: LastPart, retry: { ownFirst: boolean } | null): { route: Route; index: number } {
+    const index = nextCandidate(route, settings, rec);
+    if (index >= 0 || !retry) return { route, index };
+    const all = withHeld(route, rec, retry.ownFirst);
+    return { route: all, index: all.candidates.findIndex(c => isRetry(all, c) && isFree(c, settings)) };
 }
 
 function ingestKeyOf(candidate: Candidate): string | null {
@@ -311,7 +329,7 @@ function recordingWouldUse(route: Route | null, c: Candidate | null, settings: S
  * not MPEG-TS, or the first connection failed - the usual path then meets the same answer).
  */
 async function feedFor(settings: Settings, candidate: Candidate, route: Route | null, schedule: ScheduledRow, joinOnly: number | null = null,
-    { noteTaken = () => {} }: { noteTaken?: () => void } = {}): Promise<Feed | null> {
+    { noteTaken = () => {}, noteRefused = () => {} }: { noteTaken?: () => void; noteRefused?: () => void } = {}): Promise<Feed | null> {
     if (!ingest.enabled(settings) || !candidate || !/^https?:/i.test(String(candidate.url || ''))) return null;
     try {
         const feed = await ingest.subscribe({ pool: coordinator.poolOf(candidate.providerId), url: candidate.url, channelKey: candidate.channelKey ?? null,
@@ -320,13 +338,39 @@ async function feedFor(settings: Settings, candidate: Candidate, route: Route | 
             schedule, joinOnly });
         // #324 (Codex high): a looping feed is ended for this recording only when it would move to that candidate.
         feed.loopFilter = (c) => recordingWouldUse(route, c, settings);
+        feed.endOnLoop = isRetry(route, candidate);
         return feed;
     } catch (err) {
         console.warn(`[Recordings] Shared ingest not used for this recording: ${stripUrls((err as Error).message, [candidate.url])}`);
         if ((err as { ingestCancelled?: boolean }).ingestCancelled === true) noteTaken();
+        if ((err as { providerReason?: boolean }).providerReason === true) noteRefused();
         if ((err as { finite?: boolean }).finite === true) finiteAnswers.add(candidate); // #333: the direct capture's answer is likely a file too
         return null;
     }
+}
+
+/**
+ * R11: a lease on a connection of this provider that canRecordFreely says is free, or null. requestForRecording takes it
+ * when it allows, after its reclaim of abandoned and paused streams in that pool. When it said no, a connection may be
+ * free all the same: counted again now, as what it released may have left a feed open for another recording. Nobody is asked.
+ */
+async function leaseOn(schedule: ScheduledRow, providerId: number, settings: Settings): Promise<{ verdict: Verdict; lease: Lease | null }> {
+    const verdict = await coordinator.requestForRecording(schedule, settings, providerId);
+    const lease = verdict.lease || (coordinator.canRecordFreely(providerId, settings) ? coordinator.takeLease(providerId, 'recording', { schedule }) : null);
+    if (lease && !verdict.allowed) coordinator.clearPrompt(schedule.id);
+    return { verdict, lease };
+}
+
+/**
+ * #558: the connection a recording goes on with: a live feed to join (`joinId`), which costs none, or a lease, as at a
+ * start (a paused viewer counted as free gives way, and nobody else is let in while it opens). null: none after all.
+ */
+async function connectionFor(schedule: ScheduledRow, candidate: Candidate, settings: Settings): Promise<{ lease: Lease | null; joinId: number | null } | null> {
+    const joinId = ingest.enabled(settings) && liveIngestFor(candidate) ? ingest.openId(ingestKeyOf(candidate)!) : null;
+    if (joinId !== null) return { lease: null, joinId };
+    const { lease } = await leaseOn(schedule, candidate.providerId, settings);
+    if (!lease) coordinator.clearPrompt(schedule.id); // a recording that goes on never asks
+    return lease && { lease, joinId };
 }
 
 /**
@@ -365,13 +409,8 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     // that pool. It can only say no when the pool is one live viewer plus abandoned
     // streams at a limit above 1 (there is a free connection, so the recording goes ahead
     // without a prompt either way), or when nothing it released came free.
-    const verdict = await coordinator.requestForRecording(schedule, settings, route.candidates[index]!.providerId);
-    // R11: the lease on the connection (requestForRecording took it when it allowed). When it said no, a connection may be
-    // free all the same: counted again now, as what it released may have left a feed open for another recording.
-    const providerId = route.candidates[index]!.providerId;
-    const lease = verdict.lease || (coordinator.canRecordFreely(providerId, settings) ? coordinator.takeLease(providerId, 'recording', { schedule }) : null);
+    const { verdict, lease } = await leaseOn(schedule, route.candidates[index]!.providerId, settings);
     if (!lease) return { route, index, verdict };
-    if (!verdict.allowed) coordinator.clearPrompt(schedule.id);
     if (index > 0) {
         console.log(`[Recordings] Schedule #${schedule.id} records on ${route.candidates[index]!.providerName}: ` +
             `${route.candidates[0]!.providerName} ${hasWrongSound(route.candidates[0]!) ? 'has wrong sound for it' : 'has no free connection'}`);
@@ -388,6 +427,6 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
-    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, withHeld, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
+    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, noteRead, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
     chooseProvider, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

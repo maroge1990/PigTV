@@ -767,7 +767,8 @@ test('#558: of two held back, the recording goes back to its own stream first, t
     setBehaviour(url.A(101), 'dies');
     await viewerOn(B.id);
     const s = due();
-    routing.quarantine(C.id, '7001', Date.now() - 60000); // failed before A did
+    routing.noteDropped(C.id, '7001', Date.now() - 60000); // failed before A did
+    await db.settings.update({ sharedIngestEnabled: false }); // these addresses answer only the fake ffmpeg
     await engine.tick();
     await settle(() => captures().length === 1 && !activeFor(s.id) && heldBack(), 'it dropped out');
     for (const u of [url.A(101), url.C(7001)]) setBehaviour(u, 'refuses');
@@ -777,6 +778,7 @@ test('#558: of two held back, the recording goes back to its own stream first, t
     }
     assert.deepEqual(inputs(), [url.A(101), url.A(101), url.C(7001), url.A(101)]);
     await engine.cancelScheduled(s.id);
+    await db.settings.update({ sharedIngestEnabled: true });
 });
 
 test('#558: a viewer\'s plan never names the ones held back; a recording\'s does, apart from the others', async () => {
@@ -784,6 +786,68 @@ test('#558: a viewer\'s plan never names the ones held back; a recording\'s does
     assert.deepEqual((await routing.plan(A.id, 'pos_1')).held, []);
     const plan = await routing.plan(A.id, 'pos_1', Date.now(), { keepTrying: true });
     assert.deepEqual([plan.candidates, plan.held].map(l => l.map(c => c.providerId)), [[B.id, C.id], [A.id]]);
+});
+
+test('#558: never one held for what it sent, nor another with wrong sound; the good one among those that are free stays first', async () => {
+    const route = load('services/recordingRoute.mts'), settings = await db.settings.get();
+    const [a, b, c] = [[A, 's101'], [B, '5001'], [C, '7001']].map(([p, channelKey]) => ({ providerId: p.id, channelKey, url: `x:${channelKey}` }));
+    const rec = { work_dir: null, provider_id: A.id };
+    const next = (candidates, held) => { const w = route.nextWay({ candidates, held, primaryKey: 's101', multi: true }, settings, rec, { ownFirst: true }); return w.route.candidates[w.index]?.providerId; };
+    const onB = await viewerOn(B.id);
+    routing.noteFailure(a, 's101');
+    assert.equal(next([b], [a]), A.id, 'dropped');
+    routing.quarantine(A.id, 's101');
+    assert.equal(next([b], [a]), undefined, 'a blank picture or the like');
+    routing.noteFailure(a, 's101');
+    assert.equal(next([b], [a]), undefined, 'also when it drops after that');
+    routing.reset(); routing.noteFailure(a, 's101'); routing.noteRepeating(A.id, 's101');
+    assert.equal(next([b], [a]), undefined, 'a loop');
+    routing.reset(); routing.noteFailure(a, 's101'); routing.notePlaceholder(A.id, 's101');
+    assert.equal(next([b], [a]), undefined, 'the placeholder');
+    routing.reset(); routing.noteFailure(c, 's101');
+    assert.equal(next([b], [c]), C.id);
+    try {
+        route.noteWrongSound(c);
+        assert.equal(next([b], [c]), undefined, 'another stream with wrong sound');
+        await transcodeSession.removeSession(onB.id);
+        // It was on A, whose sound is wrong: held back, A must not change which of the others is chosen.
+        route.noteWrongSound(a); routing.reset(); routing.noteFailure(a, 's101');
+        assert.equal(next([c, b], [a]), B.id, 'the good one of those free, as without A');
+    } finally { sqlite.getDb().prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run(); }
+});
+
+test('#558: tried again at every tick for two minutes, then once a minute', async () => {
+    const { retryDue } = load('services/recordingCapture.mts'), t = 1e9;
+    const due = (outage, last) => retryDue({ lostAt: t - outage * 1000, outageSince: null, lastTryAt: t - last * 1000 }, t);
+    assert.deepEqual([due(15, 15), due(119, 1), due(121, 15), due(300, 45), due(300, 60)], [true, true, false, false, true]);
+});
+
+test('#558: a recording that goes on takes a paused viewer\'s connection and holds it, on a provider that dropped out or not', async () => {
+    await db.sources.update(C.id, { enabled: false });
+    tuning.endGraceMs = 0;
+    for (const back of [A, B]) {
+        fake.reset();
+        routing.reset();
+        setBehaviour(url.A(101), 'dies');
+        const onB = await viewerOn(B.id);
+        const s = due();
+        await engine.tick();
+        await settle(() => captures().length === 1 && !activeFor(s.id) && heldBack(), 'it dropped out');
+        setBehaviour(url.A(101), 'ok');
+        const paused = back === A ? await viewerOn(A.id) : onB;
+        paused.setPaused(true);
+        if (back === B) await viewerOn(A.id);
+        await engine.tick();
+        await settle(() => captures().length === 2 && activeFor(s.id), 'it goes on');
+        assert.equal(inputs()[1], back === A ? url.A(101) : url.B(5001));
+        assert.ok(!coordinator.activeStreams().some(x => x.id === paused.id), 'the paused one gave way: never two connections');
+        const leases = coordinator.listLeases().filter(l => l.purpose === 'recording');
+        assert.equal(leases.length, 1);
+        assert.equal(leases[0].providerId, back.id);
+        await engine.cancelScheduled(s.id);
+        assert.equal(coordinator.listLeases().filter(l => l.purpose === 'recording').length, 0, 'given back');
+        for (const x of transcodeSession.getAllSessions()) await transcodeSession.removeSession(x.id);
+    }
 });
 
 test('#558: a recording whose provider was still away at its end says that the end is missing', async () => {

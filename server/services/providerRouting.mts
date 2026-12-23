@@ -93,6 +93,7 @@ const EARLY_RETRY_DELAYS_MS = [1000];
 
 const breakers = new Map<number, Breaker>();   // providerId -> { state, failures: [{ channel, at }], cooldownMs, until }
 const quarantined = new Map<string, number>(); // `${providerId}|${channelKey}` -> until (ms)
+const badUntil = new Map<string, number>(); // #558: the same key -> until when it is held for what it sent (a loop, a placeholder, a blank picture)
 const quarantinedAt = new Map<string, number>(); // #288 (Opus M2): the same key -> when it was last quarantined (it last failed)
 
 // ------------------------------------------------------------------ providers --
@@ -190,12 +191,24 @@ function noteProviderSuccess(id: ProviderId): void {
 
 const qKey = (id: ProviderId, channelKey: ChannelKey): string => `${Number(id)}|${String(channelKey)}`;
 
-/** Hold this (provider, channel) back for `ms` (QUARANTINE_MS by default); a longer hold already running is kept (#332). */
+/** Hold this (provider, channel) back for `ms` (QUARANTINE_MS by default) for what it sent; a longer hold already running is kept (#332). */
 function quarantine(id: ProviderId, channelKey: ChannelKey, now = Date.now(), ms = QUARANTINE_MS): void {
+    noteDropped(id, channelKey, now, ms);
+    const k = qKey(id, channelKey);
+    badUntil.set(k, Math.max(now + ms, badUntil.get(k) || 0));
+}
+
+/** The same, for a connection lost or refused: what it sent was right, so a waiting recording may try it again sooner (#558). */
+function noteDropped(id: ProviderId, channelKey: ChannelKey, now = Date.now(), ms = QUARANTINE_MS): void {
     if (id === null || id === undefined || channelKey === null || channelKey === undefined) return;
     const k = qKey(id, channelKey);
     quarantined.set(k, Math.max(now + ms, quarantined.get(k) || 0));
     quarantinedAt.set(k, now);
+}
+
+/** #558: is what holds this candidate back only a connection lost or refused, never what it sent? */
+function onlyDropped({ providerId, channelKey }: Held, now = Date.now()): boolean {
+    return !((badUntil.get(qKey(providerId, channelKey)) || 0) > now) && !isRepeating(providerId, channelKey, now) && !isPlaceholder(providerId, channelKey, now);
 }
 
 /** #332: this provider's feed of this channel is the provider's placeholder: quarantined PLACEHOLDER_MS, no breaker count. */
@@ -230,7 +243,7 @@ function isQuarantined(id: ProviderId, channelKey: ChannelKey, now = Date.now())
  */
 function noteFailure(candidate: Held | null | undefined, primaryKey?: ChannelKey, now = Date.now()): void {
     if (!candidate || candidate.providerId === null || candidate.providerId === undefined) return;
-    quarantine(candidate.providerId, candidate.channelKey, now);
+    noteDropped(candidate.providerId, candidate.channelKey, now);
     noteProviderFailure(candidate.providerId, primaryKey ?? candidate.channelKey, now);
 }
 
@@ -674,6 +687,7 @@ function reset(): void {
     breakers.clear();
     quarantined.clear();
     quarantinedAt.clear();
+    badUntil.clear();
 }
 
 export {
@@ -692,6 +706,8 @@ export {
     noteProviderFailure,
     noteProviderSuccess,
     quarantine,
+    noteDropped,
+    onlyDropped,
     isQuarantined,
     isProviderFailure,
     watchSession,

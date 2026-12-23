@@ -39,11 +39,11 @@ import { soundClockFor, beginAgain } from './recordingSound.mts'; // #549
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
-import { bookingWaits, resolveStreamUrl, routeFor, nextCandidate, withHeld, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
+import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
     announceProviderFor, finiteAnswers, noteStream } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
-    captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, noteEndInOutage } from './recordingCapture.mts';
+    captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
 import * as startup from './recordingStartup.mts';
 import { reconcileOnStartup, reconcileJobsOnStartup } from './recordingStartup.mts';
 // How a recording or its schedule is cancelled or deleted.
@@ -325,12 +325,6 @@ function startStillWanted(schedule: ScheduledRow, owner: StartOwner): boolean {
     return true;
 }
 
-/** #329: does the schedule row as it is now name another channel or programme than the one a start began for? */
-function movedFrom(now: ScheduledRow, schedule: ScheduledRow): boolean {
-    return now.source_id !== schedule.source_id || now.channel_item_id !== schedule.channel_item_id || now.program_start !== schedule.program_start
-        || (now.channel_stable_id ?? null) !== (schedule.channel_stable_id ?? null);
-}
-
 /** DVR-4: an abandoned start gives back the feed it was handed (the caller releases its lease). */
 /**
  * #133: a start let past the recording slot because it joins a running recording's ingest must get exactly that
@@ -465,16 +459,6 @@ function createRecording(schedule: ScheduledRow, candidate: Candidate): Recordin
     });
     noteLateStart(schedule, recording.id);
     return recordingsDb.getById(recording.id)!;
-}
-
-/** How much of the recording was missed before it started (a viewer held it back). */
-function noteLateStart(schedule: ScheduledRow, recordingId: number): void {
-    const intendedStart = recordingWindow(schedule).startsAt;
-    const lateBy = Date.now() - intendedStart;
-    if (lateBy > 30000) {
-        recordingsDb.markPartial(recordingId, lateBy);
-        console.log(`[Recordings] #${recordingId} starts ${Math.round(lateBy / 60000)} min into the programme`);
-    }
 }
 
 /**
@@ -654,7 +638,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         // count; a viewer's play is told so); the shared ingest notes its own.
         if (entry.fastRead) providerRouting.notePlaceholder(candidate?.providerId, candidate?.channelKey);
         if (held === 'channel' && placeholder) providerRouting.quarantine(candidate?.providerId, candidate?.channelKey, Date.now(), providerRouting.PLACEHOLDER_MS);
-        else if (held === 'channel') providerRouting.quarantine(candidate?.providerId, candidate?.channelKey);
+        else if (held === 'channel') providerRouting[entry.feedLost?.reason === 'repeating' ? 'quarantine' : 'noteDropped'](candidate?.providerId, candidate?.channelKey);
         else if (held === 'provider') providerRouting.noteFailure(candidate, entry.route.primaryKey);
         console.warn(`[Recordings] #${entry.recordingId} ended early (${why})` +
             (entry.route.multi && candidate?.providerName ? ` on ${candidate.providerName}` : '') +
@@ -679,6 +663,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         }
         const fileOnly = !!entry.fastRead && dropFileTail(entry);
         const grew = segments.epochSegmentCount(entry.outputPath) > 0;
+        if (grew) noteRead(candidate, !entry.feed);
         const lostAt = Math.min(now, slateOnly || fileOnly ? entry.spawnedAt ?? now : entry.lastGrowthAt ?? entry.spawnedAt ?? now);
         continuations.set(schedule.id, {
             schedule, lostAt, starting: false, waitingLogged: false,
@@ -691,8 +676,7 @@ async function onCaptureExit(schedule: ScheduledRow, entry: CaptureEntry, exitCo
         return continuePart(schedule.id, Date.now(), { atOnce: true }).catch((err: Error) =>
             console.error(`[Recordings] Could not continue schedule #${schedule.id}:`, err.message));
     }
-    noteEndInOutage(entry, currentStopTime(schedule), now);
-    endSegmentCapture(schedule.id, entry.recordingId, { exitCode, stderrTail: entry.stderrTail, inputUrl: entry.inputUrl });
+    endSegmentCapture(schedule.id, entry.recordingId, { exitCode, stderrTail: entry.stderrTail, inputUrl: entry.inputUrl, missing: endInOutage(entry, currentStopTime(schedule), now) });
 }
 
 /**
@@ -711,7 +695,7 @@ function endSegmentCapture(scheduleId: number, recordingId: number, opts: Captur
         console.error(`[Recordings] The end of recording #${recordingId} could not be saved (${(err as Error).message}); tried again next tick`);
     }
 }
-function writeCaptureEnd(scheduleId: number, recordingId: number, { exitCode = null, stderrTail = [], why = null, inputUrl = null }: CaptureEnd): void {
+function writeCaptureEnd(scheduleId: number, recordingId: number, { exitCode = null, stderrTail = [], why = null, inputUrl = null, missing }: CaptureEnd): void {
     const rec = recordingsDb.getById(recordingId);
     // A later try: its schedule may have been cancelled (or ended for a viewer) meanwhile, and keeps that.
     const endSchedule = (status: ScheduleStatus, extra: StatusExtra): void => {
@@ -726,6 +710,7 @@ function writeCaptureEnd(scheduleId: number, recordingId: number, { exitCode = n
     const together = (write: () => void): void => getDb().transaction(write)();
     if (count > 0 || footageLeft(rec.work_dir!)) { // pieces without a list (appdata full): kept, and listed by the queue
         together(() => {
+            if (missing) noteMissingEnd(recordingId, missing);
             recordingsDb.setSegmentFields(recordingId, {
                 segment_state: 'finishing', ended_at: Date.now(),
                 duration_sec: Math.round(segments.recordedSeconds(rec.work_dir!))
@@ -759,8 +744,7 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
     followEvent(scheduleId, now);
     if (now >= currentStopTime(schedule)) {
         continuations.delete(scheduleId);
-        noteMissingEnd(cont.resume.recordingId, currentStopTime(schedule), { ...cont, why: cont.resume.why });
-        endSegmentCapture(scheduleId, cont.resume.recordingId);
+        endSegmentCapture(scheduleId, cont.resume.recordingId, { missing: { ...cont, stopsAt: currentStopTime(schedule), why: cont.resume.why } });
         return;
     }
     // #288 (Mark, 14 Nov; Opus L4): past backoffAfterMs of an outage, at most one try per backoffEveryMs (an immediate
@@ -769,12 +753,13 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
         now - cont.lastTryAt < failoverTuning.backoffEveryMs) return;
     if (cont.notStarted && cont.lastTryAt! >= now) return; // failed in this very tick: the next one tries it again
     cont.starting = true;
+    let lease: Lease | null = null;
     try {
         const settings = await getSettings();
         const last = recordingsDb.getById(cont.resume.recordingId);
-        let route: Route | null = null; // (Backups removed meanwhile: the primary alone, tried the same way.)
-        try { route = await routeFor(schedule, cont.resume.before); if (!atOnce) route = withHeld(route, last, cont.newGap !== false); } catch (e) { route = null; }
-        let index = route ? nextCandidate(route, settings, last) : -1;
+        let route: Route | null = null, index = -1; // (Backups removed meanwhile: the primary alone, tried the same way.)
+        const retry = !atOnce && retryDue(cont, now) ? { ownFirst: cont.newGap !== false && !cont.refused } : null; // #558
+        try { ({ route, index } = nextWay(await routeFor(schedule, cont.resume.before), settings, last, retry)); } catch (e) { route = null; }
         // One whose first part never ran is held to the recording limit, past it only by joining a recording's ingest (#133).
         const mustJoin = cont.notStarted && recordingConnections() >= recordingSlots(settings) ? await sharedRecordingKey(schedule, settings) : undefined;
         if (route && mustJoin !== undefined) index = mustJoin ? route.candidates.findIndex(c => ingestKeyOf(c) === mustJoin) : -1;
@@ -801,29 +786,44 @@ async function continuePart(scheduleId: number, now = Date.now(), { atOnce = fal
             console.error(`[Recordings] #${rec.id} could not continue (${why}); tried again next tick`);
         };
         try { folder = segments.nextEpoch(rec.work_dir!); } catch (err) { return notNow((err as Error).message); }
-        let taken = false;
-        feed = await feedFor(settings, route!.candidates[index]!, route, schedule, null, { noteTaken: () => { taken = true; } }); // Wave 5
+        let taken = false, refused = false;
+        const candidate = route!.candidates[index]!, way = mustJoin ? { lease, joinId: null } : await connectionFor(schedule, candidate, settings).catch(() => null); // R11: as at a start
+        lease = way?.lease ?? null;
+        await coordinator.takeoverDecided(lease);
+        const lost = (): boolean => !!lease && !coordinator.leaseAlive(lease);
+        if (way && ours() && !lost()) feed = await feedFor(settings, candidate, route, schedule, way.joinId, { noteTaken: () => { taken = true; }, noteRefused: () => { refused = true; } }); // Wave 5
+        await coordinator.takeoverDecided(lease);
         if (!ours()) { removeEmpty(folder.dir); return abandonStart(schedule, feed); }
         // #510: a viewer took its connection while it was opening: never a direct capture beside them.
-        if (taken) { removeEmpty(folder.dir); return notNow('its connection was taken while it opened'); }
-        if (mustJoin && !(feed && ingestKeyOf(route!.candidates[index]!) === mustJoin)) { removeEmpty(folder.dir); return notNow('the recording it joins has ended'); }
+        if (taken || !way || lost()) { removeEmpty(folder.dir); return notNow('its connection was taken while it opened'); }
+        if (way.joinId !== null && !feed) { removeEmpty(folder.dir); return notNow('the connection it was going to share has closed'); }
+        if (refused && !feed && refusedRetry(route, candidate)) { // #558
+            removeEmpty(folder.dir);
+            providerRouting.noteFailure(candidate, route!.primaryKey);
+            cont.refused = true;
+            return notNow(`${candidate.providerName} is still away`);
+        }
+        if (Date.now() >= currentStopTime(schedule)) { removeEmpty(folder.dir); return leaveFeed(feed); } // its time went by meanwhile: the next tick ends it
+        if (mustJoin && !(feed && ingestKeyOf(candidate) === mustJoin)) { removeEmpty(folder.dir); return notNow('the recording it joins has ended'); }
         // #302 (Codex round 1): the gap ends when the next part is spawned, after the feed is awaited (a shared
         // ingest's subscribe can spend ~10 s timing out): that wait is missing too, and the next part's gap counts
         // from its spawn, so the gaps touch.
         const gapMs = Date.now() - cont.lostAt;
         try {
-            spawnEpoch(schedule, settings, { recordingId: rec.id, workDir: rec.work_dir!, route: route!, index, resumes: cont.resume.resumes, shortRun: cont.resume.shortRun, feed, folder,
+            spawnEpoch(schedule, settings, { recordingId: rec.id, workDir: rec.work_dir!, route: route!, index, lease, resumes: cont.resume.resumes, shortRun: cont.resume.shortRun, feed, folder,
                 outageSince: cont.outageSince ?? null });
         } catch (err) {
             if (active.has(scheduleId)) throw err;
             removeEmpty(folder.dir);
             return notNow((err as Error).message);
         }
+        if (lease) coordinator.bindLeaseToRecording(lease, rec.id);
         noteSegmentGap(rec.id, gapMs, cont.resume.why || 'the provider dropped out', { newGap: cont.newGap !== false });
-        if (route!.candidates[index]!.providerId !== rec.provider_id) recordingsDb.setProvider(rec.id, route!.candidates[index]!.providerId ?? null);
+        if (candidate.providerId !== rec.provider_id) recordingsDb.setProvider(rec.id, candidate.providerId ?? null);
         console.log(`[Recordings] #${rec.id} continues after ${Math.round(gapMs / 1000)}s` +
-            (route!.multi ? ` on ${route!.candidates[index]!.providerName}` : ''));
+            (route!.multi ? ` on ${candidate.providerName}` : ''));
     } finally {
+        if (lease && active.get(scheduleId)?.lease !== lease) coordinator.releaseLease(lease);
         cont.starting = false;
     }
 }
