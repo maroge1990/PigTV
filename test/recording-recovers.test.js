@@ -703,6 +703,17 @@ test('#582: a channel once missing hours ago is not counted as gone all the whil
     } finally { Date.now = real; relist?.(); await done(); }
 });
 
+test('#582: moving a booking frees whatever waited for it', async () => {
+    const { book, done } = await oneConnection();
+    try {
+        const first = book(2, 30 * 60000, 50 * 60000), second = book(1, -500, 60 * 60000);
+        await until(() => scheduled.getById(second.id).status === 'waiting', 'it waits');
+        const moved = engine.moveScheduled(first.id, { sourceId: A.id, channelItemId: 'pos_3', stableId: 's103', programStart: first.program_start, programEnd: first.program_end, channelName: 'Fox Footy' });
+        assert.ok(!moved.error, moved.error);
+        assert.equal(scheduled.getById(second.id).clash_winner, null);
+    } finally { await done(); }
+});
+
 test('#582: how long a channel has been gone is not carried to the channel a booking is moved to', async () => {
     const { book, done } = await oneConnection();
     const relist = unlist(), real = Date.now;

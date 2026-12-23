@@ -342,6 +342,8 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
             chosen_at = NULL, clash_winner = NULL WHERE id = ?`)
             .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), listed ? listed.guideId : null, target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
+        // #582: nor does any other wait for where this one was: it lost to a booking that has gone from there
+        getDb().prepare('UPDATE scheduled_recordings SET clash_winner = NULL WHERE clash_winner = ?').run(id);
         return { from: row, to: scheduledDb.getById(id) };
     })();
     if (result.error) return result;
