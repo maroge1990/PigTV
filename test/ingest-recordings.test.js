@@ -148,8 +148,8 @@ before(async () => {
     item.run(`${A.id}:pos_5`, A.id, 'pos_5', 'Quiet', 5, 'quiet', `${base}/quiet.ts`);
     item.run(`${A.id}:pos_6`, A.id, 'pos_6', 'Bursty', 6, 'bursty', `${base}/bursty.ts`);
     item.run(`${A.id}:pos_17`, A.id, 'pos_17', 'Clock', 17, 'clock', `${base}/clock.ts`);
-    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5,
-        maxProviderStreams: 1, sharedIngestEnabled: true });
+    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5,
+        maxProviderStreams: 1 });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: 'ffprobe' });
     engine.shutdown();
     stubNativeTools(engine); // the remux and its checks at the end of a recording are stood in for
@@ -163,7 +163,7 @@ afterEach(async () => {
     ingest.closeAll('test over');
     connections = {};
     try { fs.unlinkSync(argsLog); } catch { /* none */ }
-    await db.settings.update({ sharedIngestEnabled: true });
+    db.settings._fixedForTests({ sharedIngestEnabled: true });
 });
 
 after(() => {
@@ -564,7 +564,7 @@ test('a stream that is not MPEG-TS falls back to its own connection', async () =
 });
 
 test('switch off: its own connection, no ingest', async () => {
-    await db.settings.update({ sharedIngestEnabled: false });
+    db.settings._fixedForTests({ sharedIngestEnabled: false });
     const s = due();
     await until(() => captures().length === 1, 'started');
     const args = captures()[0];

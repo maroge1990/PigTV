@@ -23,16 +23,6 @@
   border-color: transparent;
 }
 
-.settings-advanced > summary {
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-
-.settings-advanced[open] > summary {
-  margin-bottom: var(--space-md);
-}
-
 /* Settings -> Providers (0172) */
 .provider-card {
   background: var(--color-bg-secondary);
@@ -177,10 +167,6 @@
 
 .provider-legacy .provider-head {
   margin: var(--space-sm) 0 0;
-}
-
-.provider-footer {
-  margin-top: var(--space-md);
 }
 
 .provider-save {

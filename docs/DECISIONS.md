@@ -1108,6 +1108,20 @@ reviews.
   soon as the provider changes its stream). Dropped after review: moving later in a recording, since two formats in one file lost the picture or the MP4.
 - **Consequence:** `docs/architecture/recording.md`. Live play is unchanged (#550).
 
+### D-92. The playback switches with one right value are fixed; two stay (22 Dec 2026, built 23 Dec; Mark)
+
+- **Context:** Mark asked for every web setting to be reassessed. On his server only In-stream recovery and Hot standby, of nine playback
+  switches, had ever been changed.
+- **Choice:** Mark: those two stay in Settings → Playback. Fixed at the live values, with no switch: shared provider connection on, renew
+  timeline on, warming off, encoder Auto, GPU decoding on, CPU scaling on; and the recording prompt waits 3 minutes. The User-Agent moves
+  to Providers. Notifications move to Status. Amends D-63 (its Advanced block goes) and D-81 (renewal has no switch of its own).
+- **Consequence:** `server/fixedSettings.mts` holds the values; `settings.get()` lays them over what is stored and `settings.update()` never
+  saves one, so a server that had one the other way changes at the upgrade. The code for the other values stays for now, reached only by
+  tests (`settings._fixedForTests`): warming and the unshared connection can each be removed as a change of its own.
+  Two stored choices still count: an encoder other than Auto is used until Auto can fall back to software by itself
+  (Status › Detected hardware names it and can go back to Auto), and a group on the
+  pilot's list never to import is imported hidden (`hiddenChannels.mts`), after an upgrade and after restoring an older backup.
+
 ### D-94. The web has no Live TV page; the player fills the window (22 Dec 2026, built 23 Dec; Mark)
 
 - **Context:** the web's Live TV page (channel list beside a small player) had no counterpart on the iPad, whose layout the wide web follows.
