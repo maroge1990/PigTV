@@ -678,7 +678,7 @@ function endSegmentCapture(scheduleId: number, recordingId: number, opts: Captur
         unended.delete(scheduleId);
     } catch (err) {
         unended.set(scheduleId, { recordingId, opts });
-        markEnded(segments.workDirFor(recordingId), opts.why ?? null, opts.missing); // its own fields only, for a restart before it is saved
+        if (!segments.folderUnsure(recordingId)) markEnded(segments.workDirFor(recordingId), opts.why ?? null, opts.missing); // its own fields only, for a restart before it is saved
         console.error(`[Recordings] The end of recording #${recordingId} could not be saved (${(err as Error).message}); tried again next tick`);
     }
 }
@@ -690,17 +690,18 @@ function writeCaptureEnd(scheduleId: number, recordingId: number, { exitCode = n
     };
     if (!rec) return endSchedule('failed', { error: 'Recording failed: it was deleted' });
     if (rec.segment_state !== 'capturing') return; // ended already
-    segments.sealAll(rec.work_dir!);
-    const count = segments.archiveSegmentCount(rec.work_dir!);
+    const unsure = segments.folderUnsure(recordingId); // #580: the queue finishes it, or fails it, once that can be told
+    if (!unsure) segments.sealAll(rec.work_dir!);
+    const count = unsure ? 0 : segments.archiveSegmentCount(rec.work_dir!);
     const startedAt = rec.started_at || Date.now();
     // Both rows or neither: a kill between them left the schedule 'recording', which the restart then called a failure.
     const together = (write: () => void): void => getDb().transaction(write)();
-    if (count > 0 || footageLeft(rec.work_dir!)) { // pieces without a list (appdata full): kept, and listed by the queue
+    if (unsure || count > 0 || footageLeft(rec.work_dir!)) { // pieces without a list (appdata full): kept, and listed by the queue
         together(() => {
             if (missing) noteMissingEnd(recordingId, missing);
             recordingsDb.setSegmentFields(recordingId, {
                 segment_state: 'finishing', ended_at: Date.now(),
-                duration_sec: Math.round(segments.recordedSeconds(rec.work_dir!))
+                duration_sec: unsure ? null : Math.round(segments.recordedSeconds(rec.work_dir!))
             });
             endSchedule('completed', why ? { error: `Stopped early: ${why}` } : {});
         });

@@ -8,7 +8,7 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
-import { clashOutcome, shutOut, storedHolds } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
+import { clashOutcome, shutOut, waitsNow } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
 import { channelIdentity, openRow, noChannel, forgetGone } from './recordingRoute.mts';
@@ -414,13 +414,12 @@ let choiceEpoch = 0;
  * 0411 (0410 Codex round 1, high): the schedules each one waits for, by id: those that win its clash now (clashOutcome,
  * `hard`), else the winner it already lost to (`clash_winner`), for as long as that one holds: until it is cancelled,
  * deleted or never started (missed), or their windows no longer overlap. A winner that recorded or failed keeps the
- * hold, so a loser never records the part after the winner (D-42: it waits until someone chooses it). The overlap is
+ * hold, so a loser never records the part after the winner (D-42: it waits until someone chooses it), nor holds back another (#575). The overlap is
  * judged to `floor`, not an overrun (`stopsAt`): a schedule due during a winner's overtime is not held for it and starts late.
  */
 function holds(rows: ScheduledRow[], settings: Partial<Settings>): Map<number, number[]> & { epoch?: number } {
-    const out = new Map(clashOutcome(rows.filter(r => !noChannel(r)), settings, { hard: true }).beatenBy);
-    for (const [id, winner] of storedHolds(rows, out, openRow)) out.set(id, [winner]);
-    return out;
+    const { beatenBy, held } = waitsNow(rows, (from) => clashOutcome(from.filter(r => !noChannel(r)), settings, { hard: true }).beatenBy, openRow);
+    return new Map([...beatenBy, ...[...held].map(([id, winner]): [number, number[]] => [id, [winner]])]);
 }
 /** The schedule `id` waits for now, or null. */
 function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null | undefined {

@@ -5,14 +5,18 @@
  *   GET  /api/links?status=&backupSourceId=&categoryId=&search=&unlinked=1&offset=&limit=
  *        -> { total, offset, limit, channels: [{ sourceId, key, id, name, number, categoryId,
  *             categoryName, tvgId, region, quality, event, links: [{ id, backupSourceId, provider,
- *             streamId, name, category, method, status, rank, score, updatedAt }] }] }
- *        one row per visible primary channel. status: channels with a link in that status;
+ *             streamId, name, category, method, status, rank, score, updatedAt, changedFrom, tvgId? }] }] }
+ *        changedFrom: { name, tvgId } its stream had when it was matched or chosen, when it is
+ *        another now (tvgId then says the present guide id); null otherwise. Playback still uses
+ *        such a link; a recording doesn't while its channel is missing, until it is approved again.
+ *        one row per visible primary channel. status: channels with a link in that status
+ *        (pending: or with one that has changedFrom);
  *        backupSourceId: only that provider's links; unlinked=1: no auto/approved/manual/pending
  *        rank-1 link (at that backup, or at any backup). limit 1-500, default 100.
  *   GET  /api/links/summary
  *        -> { channels, linkable, providers: [{ backupSourceId, name, role: 'backup'|'sibling',
  *             enabled, priority?, counts: {auto, pending, approved, manual, rejected, broken},
- *             linked, unlinked }] }
+ *             linked, unlinked, changed }] }   changed: not pending, but with changedFrom
  *   PUT  /api/links/:id  { status: 'approved' | 'rejected' | 'pending' }   -> the link
  *        'pending' undoes a decision (a manual link is removed).
  *   POST /api/links  { primarySourceId, primaryKey, backupSourceId, streamId }   -> 201 the link
