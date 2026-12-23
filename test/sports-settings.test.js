@@ -48,9 +48,9 @@ const event = (title, extra = {}) => ({
     ...extra
 });
 
-test('Settings has a Sport tab explaining what counts as sport', () => {
-    assert.match(html, /<button class="tab" data-tab="sports">Sport<\/button>/);
-    assert.match(html, /<div id="tab-sports" class="tab-content">[\s\S]*?counts as sport[\s\S]*?id="sports-preview-list"/);
+test('Settings has a Sport page; Status explains what counts as sport', () => {
+    assert.match(html, /data-tab="sport"><span class="settings-row-name">Sport</);
+    assert.match(html, /<div id="tab-status" class="tab-content">[\s\S]*?counts as sport[\s\S]*?id="sports-preview-list"/);
 });
 
 test('D-42 (#195): the followed leagues show read-only (no keyword editing), and the preview lists what matched', async () => {

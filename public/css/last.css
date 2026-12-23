@@ -6,14 +6,13 @@
   outline: var(--focus-ring); outline-offset: var(--focus-offset);
 }
 /* R16, #276: inside a box that clips (the navbar, the menus, the TV Guide grid) the same ring is drawn inside the control. */
-.nav-link:focus-visible, .mobile-menu-toggle:focus-visible, .nav-search-btn:focus-visible,
+.nav-link:focus-visible, .nav-search-btn:focus-visible,
 .captions-option:focus-visible, .overflow-menu-item:focus-visible, .context-item:focus-visible, .ui-menu-item:focus-visible,
 .epg-program:focus-visible, .epg-channel-name:focus-visible {
   outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); border-radius: var(--radius-sm);
 }
 /* A favourite heart hidden until hover shows when it has keyboard focus. */
 .favorite-btn:focus-visible, .channel-item:focus-within .favorite-btn { opacity: 1; }
-.nav-link[aria-current="page"] { color: var(--color-accent-text); }
 .captions-option {
   display: block;
   width: 100%;
@@ -111,27 +110,47 @@
 /* #323: the Sport pages scroll in their page; their own rules are in sport.css (under .sp). */
 #page-sports { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 
-/* Settings → Sports → Your sport (#199) */
-.sport-follow-card { border: 1px solid var(--color-border, rgba(255,255,255,0.12)); border-radius: var(--radius-md, 10px);
-  padding: var(--space-md); margin: var(--space-md) 0; }
-.sport-follow-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap; }
-.sport-follow-head h4 { margin: 0; }
-.sport-follow-card h5 { margin: var(--space-md) 0 var(--space-xs); color: var(--color-text-muted); font-weight: 600; }
-.sport-follow-list { list-style: none; margin: 0; padding: 0; }
-.sport-follow-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap;
-  padding: var(--space-xs) 0; border-bottom: 1px solid var(--color-border, rgba(255,255,255,0.08)); }
-.sport-follow-actions { display: inline-flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
-/* D-85 (S4): a followed team or person in Your sport has the follow tint and a star right after the name, no outline. */
-.sport-follow-row:has([data-act="name-remove"]) { padding-left: var(--space-sm); padding-right: var(--space-sm); border-radius: var(--radius-sm);
-  background: var(--color-follow-tint); }
-.sport-follow-row:has([data-act="name-remove"]) > span:first-child::after { content: " \2605" / ""; color: var(--color-accent-text); }
-.sport-follow-record { display: inline-flex; align-items: center; gap: var(--space-sm); font-size: var(--text-md); color: var(--color-text-muted); }
-/* #323: Settings › Sport › Score delay: the seconds and their Save, on one line. */
-.sport-delay-field { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-sm); }
-.sport-delay-field input { width: 7em; }
-.sport-follow-add { display: flex; gap: var(--space-sm); margin-top: var(--space-sm); flex-wrap: wrap; }
-.sport-follow-add input[type="search"] { flex: 1 1 200px; min-width: 0; }
-.sport-follow-select { max-width: 100%; margin-top: var(--space-sm); }
+/* Settings › Sport (#199): tiles four across, two on a phone; a sport not followed is faded */
+.sport-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-sm); list-style: none; margin: 0 0 var(--space-lg); padding: 0; }
+.sport-tile, .favourite-tile { position: relative; display: block; width: 100%; height: 78px; padding: var(--space-md); overflow: hidden; text-align: left;
+  font: inherit; color: var(--color-text-primary); background: var(--color-fill-row); border: 0; border-radius: 14px; cursor: pointer; transition: background-color var(--transition-fast); }
+.sport-tile:hover, .favourite-tile:hover { background: var(--color-fill-secondary-hover); }
+.sport-tile.is-off { background: color-mix(in srgb, var(--color-fill-row) 50%, transparent); }
+.sport-tile.is-off .sport-tile-name { color: var(--color-text-secondary); }
+.sport-tile.is-off .sport-art { opacity: 0.6; }
+.sport-tile.is-target { background: var(--color-fill-selected); }
+.sport-tile-name, .sport-tile-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+.sport-tile-name { font-weight: 600; }
+.sport-tile-line { font-size: var(--text-sm); color: var(--color-text-secondary); }
+.sport-art { position: absolute; right: 0; bottom: 0; height: 58px; pointer-events: none; }
+[data-theme="light"] .sport-art { filter: invert(1); }
+.favourite-tile { display: flex; align-items: center; gap: var(--space-md); height: 62px; padding: var(--space-sm) var(--space-md); }
+.favourite-tile.is-add { justify-content: center; gap: var(--space-xs); font-weight: 600; }
+.favourite-tile-words { flex: 1; min-width: 0; }
+.sport-badge { flex: none; width: 36px; height: 36px; object-fit: contain; }
+.sport-badge-letters { display: grid; place-items: center; font-size: var(--text-sm); font-weight: 600; background: var(--color-fill-selected); border-radius: 50%; }
+.settings-note { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--color-text-secondary); }
+label.settings-line { cursor: pointer; }
+.score-delay { display: flex; align-items: center; gap: var(--space-xs); color: var(--color-text-secondary); font-weight: 400; }
+.score-delay output { min-width: 6em; text-align: center; font-variant-numeric: tabular-nums; }
+.score-delay button { min-width: 44px; min-height: 44px; font: inherit; font-weight: 600; color: var(--color-accent-text); background: none; border: 0; cursor: pointer; }
+.score-delay button:disabled { color: var(--color-text-muted); cursor: default; }
+.sport-place { display: flex; gap: var(--space-xs); }
+.sport-place .btn { min-width: 88px; }
+.ui-dialog.sport-sheet { width: min(520px, calc(100vw - 32px)); }
+.sport-sheet-heading { margin: 0 0 var(--space-xs); font-size: var(--text-md); font-weight: 500; color: var(--color-text-secondary); }
+.sport-search { width: 100%; margin-bottom: var(--space-md); }
+.sport-results { min-height: 240px; }
+.sport-result-list { list-style: none; margin: 0; padding: 0; }
+.sport-result-list .is-followed { background: var(--color-follow-tint); }
+.sport-star { color: var(--color-accent-text); }
+@media (max-width: 767px) {
+  .sport-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sport-tile { padding: var(--space-sm) calc(var(--space-sm) + var(--space-xs)); }
+  .favourite-tile { gap: var(--space-sm); padding: var(--space-sm); }
+  #sport-follow-settings > .sport-follow-body { display: flex; flex-direction: column; }
+  .sport-scores { order: -1; }
+}
 .sport-follow-suggestions { list-style: none; padding: 0; margin: var(--space-sm) 0; }
 .sport-follow-suggestion { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; padding: var(--space-sm);
   border-radius: var(--radius-md, 10px); background: var(--color-accent-dim); margin-bottom: var(--space-xs); }
@@ -173,7 +192,6 @@ input[aria-invalid] { border-color: var(--color-error); }
   font-weight: 700;
 }
 
-.settings-container > .page-header,
 #page-sports > .page-header {
   padding-left: 0;
   padding-right: 0;
@@ -216,7 +234,7 @@ input[aria-invalid] { border-color: var(--color-error); }
 }
 
 .nav-link:active,
-.tab:active,
+.settings-row:active,
 .subtab:active {
   opacity: 0.75;
 }
@@ -334,7 +352,7 @@ input[aria-invalid] { border-color: var(--color-error); }
     outline: 3px solid Highlight;
   }
 
-  .tab.active,
+  .settings-row.active,
   .subtab.active,
   .channel-item.active {
     outline: 2px solid Highlight;
@@ -430,23 +448,21 @@ input[aria-invalid] { border-color: var(--color-error); }
    results on the right on a wide window, one above the other on a narrow one.
    ===================================================== */
 .nav-search-btn {
-  order: 3;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-  width: 40px;
-  height: 40px;
-  margin-left: var(--space-sm);
+  justify-self: end;
+  width: 48px;
+  height: 48px;
   padding: 0;
-  color: var(--color-text-secondary);
-  background: transparent;
+  color: var(--color-text-primary);
+  background: var(--color-fill-secondary);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 50%;
   cursor: pointer;
-  transition: color var(--transition-fast), background-color var(--transition-fast);
+  transition: background-color var(--transition-fast);
 }
-.nav-search-btn:hover { color: var(--color-text-primary); background: var(--color-bg-tertiary); }
+.nav-search-btn:hover { background: var(--color-fill-secondary-hover); }
 .nav-search-btn .icon { width: 22px; height: 22px; }
 
 .ui-dialog.search-window { width: min(64rem, calc(100vw - 32px)); max-width: none; }
@@ -529,6 +545,6 @@ input[aria-invalid] { border-color: var(--color-error); }
   .search-hit-actions .btn { min-height: 44px; }
 }
 @media (max-width: 480px) {
-  .nav-search-btn { width: 44px; height: 44px; margin-left: auto; margin-right: var(--space-xs); }
+  .nav-search-btn { width: 44px; height: 44px; }
   .ui-dialog.search-window { width: 100vw; }
 }

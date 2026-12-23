@@ -37,7 +37,7 @@
 }
 
 .epg-grid {
-  height: calc(100vh - var(--navbar-height) - 60px);
+  height: calc(100vh - var(--bars-height) - 60px);
   overflow: hidden;
   overflow-y: auto;
   padding: var(--space-md);

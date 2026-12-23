@@ -188,7 +188,7 @@ async function deleteRecordingOnce(id: number): Promise<void> {
     const left: { path: string; identity: string | null }[] = [];
     for (const file of new Set(files)) {
         // #151: a name in this one's family that another recording points at is that recording's.
-        if (owners.anothers(file, id)) continue;
+        if (owners.anothers(file, id, { exact: file === rec.file_path || file === rec.segment_original })) continue;
         let identity: string | null = null;
         try {
             identity = await shareFs.identity(file);

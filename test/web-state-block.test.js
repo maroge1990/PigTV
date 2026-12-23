@@ -235,7 +235,7 @@ test('Your sport: a loading block first, and under a load error Try again and no
     release();
     await again;
     assert.match(root.innerHTML, /id="sport-follow-spoilers"/, 'the form once it loads');
-    assert.match(root.innerHTML, /You follow no sport yet/);
+    assert.match(root.innerHTML, />My sports</);
 });
 
 test('the CSS: one .state-block, tokens only, a spinner that stops for reduced motion, a 44 px action on touch', () => {

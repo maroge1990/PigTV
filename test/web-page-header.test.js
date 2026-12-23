@@ -18,14 +18,20 @@ function page(id) {
     return html.slice(start, next > 0 ? next : undefined);
 }
 
-test('Guide, Recordings, Status and Settings open with the one page header and an h2 title', () => {
-    for (const [id, title] of [['guide', 'TV Guide'], ['recordings', 'Recordings'], ['status', 'Status'], ['settings', 'Settings']]) {
+test('Guide and Recordings open with the one page header and an h2 title', () => {
+    for (const [id, title] of [['guide', 'TV Guide'], ['recordings', 'Recordings']]) {
         const markup = page(id);
         const header = markup.match(/<div class="page-header[^"]*">\s*<h2>([^<]+)<\/h2>/);
         assert.ok(header, `#page-${id} has a .page-header with an h2`);
         assert.equal(header[1], title);
         assert.ok(markup.indexOf('page-header') < markup.indexOf('<h3') || !markup.includes('<h3'), `${id}: the header comes first`);
     }
+});
+
+test('Settings: the menu and the page each have an h2 title', () => {
+    const markup = page('settings');
+    assert.match(markup, /<h2 class="settings-menu-title[^"]*">Settings<\/h2>/);
+    assert.match(markup, /<h2 [^>]*id="settings-page-title"/);
 });
 
 test('Sport draws the one header; no page title is an h1', () => {

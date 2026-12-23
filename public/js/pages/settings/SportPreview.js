@@ -1,5 +1,5 @@
 /**
- * Settings › Sport (admin): the leagues followed and what the server recognises as sport (0149, 0151). What one account follows is SportSettings.js.
+ * Settings › Status › details (admin): the leagues followed and what the server recognises as sport (0149, 0151). What one account follows is SportSettings.js.
  * A panel of its own, made by SettingsPage (pages/Settings.js) as `sportPreview`; `page` is that page (#64).
  */
 class SportPreviewSettings {
@@ -68,7 +68,7 @@ class SportPreviewSettings {
         if (chips) {
             chips.innerHTML = this.sportsKeywords.length
                 ? this.sportsKeywords.map(k => `<span class="btn btn-secondary epg-candidate sports-chip">${e(k)}</span>`).join('')
-                : UI.stateBlock('empty', { title: 'No account follows a league yet', detail: 'Each account chooses its own under Your sport, above.' });
+                : UI.stateBlock('empty', { title: 'No account follows a league yet', detail: 'Each account chooses its own in Settings › Sport.' });
         }
     }
 
