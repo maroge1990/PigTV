@@ -249,7 +249,7 @@ function detectLeague(text: unknown): string | null {
 const PLACEHOLDER_RE = words(['no events?', 'no games?', 'off air', 'event ends', 'events? ended', 'coming up', 'stay tuned',
     'no stream(?:ing)?', 'channel guide', '24 7']);
 // Opus review of #296: other languages' words too (French, Spanish, Portuguese), with and without their accents.
-const HIGHLIGHTS_RE = words(['highlights?', 'hls', 'bitesize', 'plays of', 'faits saillants', 'r[eé]sum[eé]', 'resumen',
+const HIGHLIGHTS_RE = words(['highlights?', 'hls', 'hlts', 'bitesize', 'plays of', 'faits saillants', 'r[eé]sum[eé]', 'resumen',
     'melhores momentos']);
 const REPLAY_RE = words(['replays?', 're ?airs?', 're ?airing', 'classics?', 'throwback', 'playback', 'mini', 'condensed',
     'rerun', 'repeat', 'encore', 'full game', 'full match', 'full race', 'rewind', 'rediffusion', 'en diff[eé]r[eé]', 'reprise',
@@ -316,7 +316,7 @@ function parseSession(norm: string): Session | null {
 // ---- match-ups --------------------------------------------------------------------------
 
 const SEPARATOR_RE = /^(.+?)\s+(?:v|v\.|vs|vs\.|versus|at|@|x|c\.)\s+(.+)$/i;
-const SIDE_DROP_RE = /^(?:live|hd|uhd|fhd|4k|8k|hls|highlights?|(?:pf|qf|sf|ef|gf)\d?|(?:19|20)\d\d|r\d{1,2}|rd\d{1,2}|wk\d{1,2})$/i;
+const SIDE_DROP_RE = /^(?:live|hd|uhd|fhd|4k|8k|hls|hlts|highlights?|(?:pf|qf|sf|ef|gf)\d?|(?:19|20)\d\d|r\d{1,2}|rd\d{1,2}|wk\d{1,2})$/i;
 const LEAGUE_TOKENS = new Set(LEAGUES.flatMap(l => l.aliases).filter(a => !a.includes(' ')));
 
 /** One side of a match-up: its tokens (for matching) and its name (for display), or null if it isn't team-like. */

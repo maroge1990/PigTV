@@ -288,6 +288,8 @@ const OTHER_COMPETITION_RE = /\b(?:eredivisie|la ?liga|serie a|bundesliga|ligue 
 const ROUND_RE = /\b(?:round|rd)\s*\d{1,2}\b|\br\d{1,2}\b/i;
 // #222 (0447 Codex round 1): a programme the guide files under another code is never a club football league's by roster.
 const OTHER_CODE_RE = /\b(?:rugby|aussie rules|australian (?:rules )?football|afl|nrl|cricket|basketball|baseball|hockey|american football|nfl|netball)\b/i;
+// #592: another sport on a channel named for cricket (Astro Cricket shows basketball's East Asia Super League, "EASL: ...")
+const NOT_CRICKET_RE = /\b(?:easl|basketball|rugby|football|soccer|hockey|netball|baseball|kabaddi|badminton|volleyball|tennis)\b/i;
 // #377: Sky and Sky NZ title a Premier League game "Live PL: Arsenal v Bournemouth". Weak evidence ("PL" is Poland's prefix
 // and other sports' too, and "PL: Goal Rush: ..." is a whip-around), so it only picks between rosters two clubs fit.
 const PL_PREFIX_RE = /^\s*(?:live\s+)?pl\s*:/i;
@@ -438,7 +440,7 @@ function leagueFromCategories(categories: string[]): string {
 function classify({ title, categories = [], sportChannel = false, channelName = '' }: ClassifyInput, follow: Follow, reading: { leagues?: string[] } = {}, now = Date.now()): Verdict | null {
     const text = String(title || '');
     const titleLeague = sportsClassify.detectLeague(text)
-        || (/\bcricket\b/i.test(channelName) && sportsClassify.parseMatchup(text) ? (/\bwomen\b/i.test(text) ? "Women's Cricket" : 'Cricket') : null);
+        || (/\bcricket\b/i.test(channelName) && ![text, ...categories].some(c => NOT_CRICKET_RE.test(String(c))) && sportsClassify.parseMatchup(text) ? (/\bwomen\b/i.test(text) ? "Women's Cricket" : 'Cricket') : null);
     const leagues = [titleLeague, ...categories.map(c => sportsClassify.detectLeague(c))].filter(Boolean) as string[];
     // A stored roster recognises team-only titles; two different teams of a followed league
     // must resolve uniquely by a full name, nickname or stored abbreviation, across all followed
