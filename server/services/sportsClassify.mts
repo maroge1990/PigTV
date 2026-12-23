@@ -266,8 +266,6 @@ const CATEGORY_SHOW_RE = words(['news', 'magazines?', 'previews?', 'talk', 'high
 /** Opus review of #296: a replay or highlights word in text spelt as normText spells it (accents optional). */
 const replayOrHighlights = (norm: string) => REPLAY_RE.test(norm) || HIGHLIGHTS_RE.test(norm);
 const CATEGORY_REPLAY_RE = words(['replays?', 'classics?', 'repeat']);
-// ...and those that say so of a named game too ("Leeds United vs Sunderland", category "Preview"). Not "classic": a race can be one.
-const CATEGORY_NOT_GAME_RE = words(['previews?', 'highlights?']), CATEGORY_GAME_REPLAY_RE = words(['replays?', 'repeats?']);
 
 // Tokens that carry no meaning of their own once league and channel are gone.
 const FILLER = new Set(['ppv', 'pass', 'ch', 'channel', 'exclusive', 'hd', 'uhd', 'fhd', 'sd', '4k', '8k', 'hdr', 'us', 'usa',
@@ -567,12 +565,10 @@ function classifyKind({ title, channelName = '', start = Date.now(), categories 
     if (p.showWord) return { kind: 'show', why: `"${p.showWord}"` };
     if (p.replayWord) return { kind: 'placeholder', why: `"${p.replayWord}" with no game named` };
     if (p.live && !game && !p.broadcast) return { kind: 'show', why: '"live" with no game named' };
-    const cats = categories.map(normText);
-    if (game && cats.some(c => CATEGORY_NOT_GAME_RE.test(c))) return { kind: 'show', why: 'a preview or highlights category' };
-    if (game && cats.some(c => CATEGORY_GAME_REPLAY_RE.test(c))) return { kind: 'replay', why: 'a game in a replay category' };
     // event
     if (p.teams) return { kind: 'event', why: 'a match-up' };
     if (p.session) return { kind: 'event', why: `a session (${p.session.label})` };
+    const cats = categories.map(normText);
     if (cats.some(c => CATEGORY_REPLAY_RE.test(c))) return { kind: 'show', why: 'a replay category, no game named' };
     if (cats.some(c => CATEGORY_SHOW_RE.test(c))) return { kind: 'show', why: 'a news or magazine category' };
     if (p.broadcast) return { kind: 'event', why: 'a broadcast title', generic: true };

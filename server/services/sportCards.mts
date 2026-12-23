@@ -48,7 +48,7 @@ export interface DashboardOptions {
     spoilerFree?: boolean | null | undefined; channelTimes?: boolean | undefined; upcomingHours?: number | undefined;
     endedEvents?: GuideEvent[] | undefined; guideCards?: boolean | undefined; nations?: string[] | undefined;
     rosterOf?: ((league: string) => Raw) | null | undefined;
-    /** Every stored game (officialGames.games), read only if a listing names no competition: two of them may fit it. */
+    /** Every stored game (officialGames.games), read only if a listing names no competition: two of them may fit it. If that fails, no card takes such a listing. */
     stored?: (() => JoinCandidate[]) | null | undefined;
 }
 export const BREAK_POLL = 5 * 60000; // 0407: how often a tournament between matches or rounds is asked again
@@ -282,6 +282,8 @@ function darkLogos(rosterOf: DashboardOptions['rosterOf']) {
     return dark;
 }
 
+let saidUnread=false; // said once
+
 function buildDashboard(store: DashboardSource,{now=Date.now(),userId,league=null,events=[],leagues=null,follow=null,broadLeagues=new Set(),timezone:zone=timezone(),
     keepFinishedToday=false,teams=null,spoilerFree,channelTimes=false,upcomingHours=0,endedEvents=[],guideCards=true,nations=[],rosterOf=null,stored=null}: DashboardOptions={}): Dashboard {
     const narrowed=new Set(nations);
@@ -299,10 +301,16 @@ function buildDashboard(store: DashboardSource,{now=Date.now(),userId,league=nul
     let known: JoinCandidate[] | null=null;
     const allGames=()=>{
         if(known) return known;
-        const ids=new Set(catalog.map(g=>g.id));
-        let more: JoinCandidate[]=[];
-        try { more=stored?.() ?? []; } catch { /* no fixtures stored yet */ }
-        return known=[...catalog,...more.filter(g=>!ids.has(g.id))];
+        try {
+            // a game both have: as stored, since the scores list may still have its old start
+            const own=stored?.() ?? [],ids=new Set(own.map(g=>g.id));
+            known=[...own,...catalog.filter(g=>!ids.has(g.id))];
+        } catch(err) {
+            if(!saidUnread) console.warn('[Sports] cards: the stored games cannot be read, so listings that name no competition are left out:',(err as Error).message);
+            saidUnread=true;
+            known=[];
+        }
+        return known;
     };
     events=withCompetitions(events,allGames);
     const listedBy=driversListed(catalog),represented=new Set<string>(),unresolved=new Set<string>(),matches=matchForPages(catalog,events,represented,unresolved,endedAt),games: DashboardCard[]=[];

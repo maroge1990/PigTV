@@ -266,12 +266,6 @@ test('Fox Cricket format titles and channel match-ups are cricket without a cric
     ]) assert.deepEqual(classify.parseTitle(title).teams?.map(t => t.name), expected);
 });
 
-test('#592: a match-up in a preview, highlights or replay category is not the game; "classic" can be', () => {
-    const t = 'Leeds United vs Sunderland', of = (...categories) => kindOf(t, { categories });
-    assert.deepEqual([of('Preview'), of('Sports', 'Football Highlights'), of('Replay'), of('Sports'), of('Classic'), of()], ['show', 'show', 'replay', 'event', 'event', 'event']);
-    assert.equal(kindOf('Formula 1: Qualifying', { categories: ['Highlights'] }), 'show');
-});
-
 test('#592: another sport on a channel named for cricket is not cricket', () => {
     const read = (title, categories = []) => sportsEvents.classify({ title, categories, channelName: 'Astro Cricket' }, sportsEvents.compileFollow(['Cricket']))?.league;
     assert.equal(read('(L) EASL: HK Eastern vs Ryukyu Golden Kings'), undefined);

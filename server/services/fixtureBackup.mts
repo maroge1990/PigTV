@@ -228,7 +228,7 @@ async function confirmed(moved: Moved[], now: number, guide: Guide): Promise<Mov
     const inPlace = ({ row, held: { game } }: Moved): boolean => same(row.start, game.start);
 
     const leagues = [...new Set(moved.map(m => m.row.league))], ids = new Set(moved.map(m => m.held.game.id));
-    const others = officialGames.games(now, AHEAD_MS).filter(g => leagues.includes(g.league) && !ids.has(g.id));
+    const others = officialGames.games(now, AHEAD_MS).filter(g => !ids.has(g.id)); // every league's: a listing that names none may be another's (#590)
     const today = await guide(leagues, now), asIs = await listingsOf([...others, ...moved.map(m => m.held.game)], today);
     const left = moved.filter(m => inPlace(m) || ![...asIs.joined.get(m.held.game.id)!, ...[...asIs.loose].filter(e => names(m.held.game, e))].some(e => airings(e).some(a => !newer(m, a))));
     if (!left.length) return [];
