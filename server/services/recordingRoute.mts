@@ -275,8 +275,7 @@ function nextCandidate(route: Route, settings: Settings, rec: { work_dir: string
         const same = route.candidates.findIndex(c => wasOn(c) && !providerRouting.lastFailedAt(c, Date.now()) && isFree(c, settings) && ok(c));
         return same >= 0 ? same : freeCandidate(route, settings, ok);
     };
-    const cost = costOn(schedule, settings);
-    for (const ok of [(c: Candidate) => !cost(c).any, (c: Candidate) => !cost(c).earlier]) { const index = pick(ok); if (index >= 0) return index; }
+    for (const ok of inOrder(route, costOn(schedule, settings), !stays)) { const index = pick(ok); if (index >= 0) return index; }
     return pick(ANY);
 }
 
@@ -286,21 +285,29 @@ function costOn(schedule: ScheduledRow, settings: Settings): (c: Candidate) => C
     let of: ((pool: Pool) => Cost) | null = null;
     return (c) => {
         try {
-            of ||= costsOf(schedule, scheduledDb.listUpcoming(), settings);
+            of ||= costsOf(schedule, scheduledDb.listUpcoming(), settings, scheduledDb.getById);
             return of(coordinator.poolOf(c.providerId) as Pool);
         } catch (e) { return none; } // never the reason a recording does not start
     };
 }
 
+/** The order providers are taken in: those that cost no other booking, then those that cost only later ones; where one has wrong sound (#549), first of the good ones that did not just fail. */
+function inOrder(route: Route, cost: (c: Candidate) => Cost, soundFirst = true): Test[] {
+    const now = Date.now(), wrong = wrongSounds(now), good: Test = (c) => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now);
+    const free: Test = (c) => !cost(c).any, later: Test = (c) => !cost(c).earlier;
+    return soundFirst && route.candidates.some(c => streamKey(c) in wrong) ? [(c) => good(c) && free(c), (c) => good(c) && later(c), free, later] : [free, later];
+}
+
+interface Place { join?: number; free?: number; ask?: number; beatenBy?: ScheduledRow }
 /**
  * D-93: where a due recording goes. `join`: a shared connection already open for its channel (somebody watches it); `free`: a free
  * connection; `ask`: a provider whose viewer is asked. One that costs no other booking comes first, then one that costs only bookings
- * made later. When every way costs one made first, that one is `beatenBy`: it would find its only provider taken when it is due.
+ * made later, one with wrong sound after both (inOrder). When every way costs one made first, that one is `beatenBy`: it would find its only provider taken when it is due.
  */
-function placeFor(route: Route, schedule: ScheduledRow, settings: Settings): { join?: number; free?: number; ask?: number; beatenBy?: ScheduledRow } {
+function placeFor(route: Route, schedule: ScheduledRow, settings: Settings): Place {
     const cost = costOn(schedule, settings);
-    const joinable = (c: Candidate): boolean => ingest.enabled(settings) && !!liveIngestFor(c) && !(hasWrongSound(c) && hasGoodCopy(route, settings)); // #549
-    for (const ok of [(c: Candidate) => !cost(c).any, (c: Candidate) => !cost(c).earlier]) {
+    const joinable = (c: Candidate): boolean => ingest.enabled(settings) && !!liveIngestFor(c);
+    for (const ok of inOrder(route, cost)) {
         const join = route.candidates.findIndex(c => joinable(c) && ok(c));
         if (join >= 0) return { join };
         const free = bestCandidate(route, settings, ok);
@@ -368,8 +375,11 @@ async function feedFor(settings: Settings, candidate: Candidate, route: Route | 
  * the first candidate with a free connection, without asking anybody; when none is
  * free, today's prompt flow on the first candidate a viewer holds (the 0158 timeout included).
  * With no backup configured, today's requestForRecording on the schedule's source.
+ * `joinKey`: a running recording's shared connection it could join (keyToJoin). When that recording ends first (`outlasts`), this one
+ * would then hold the connection by itself, so it is weighed like any other way (placeFor); with no slot left (`full`) it is the only one.
  */
-async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKey: string | null = null): Promise<Choice> {
+async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKey: string | null = null,
+    { outlasts = false, full = false }: { outlasts?: boolean; full?: boolean } = {}): Promise<Choice> {
     let route: Route;
     try {
         route = await routeFor(schedule);
@@ -384,8 +394,12 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
         verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } });
     // #137: a recording that may only join a running recording's ingest gets that candidate, not the first live one.
     const promised = joinKey && ingest.enabled(settings) ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1;
-    if (promised >= 0) return joinTo(promised);
-    const place = placeFor(route, schedule, settings);
+    if (promised >= 0 && !outlasts) return joinTo(promised);
+    let place: Place;
+    if (promised >= 0 && full) {
+        const { earlier } = costOn(schedule, settings)(route.candidates[promised]!);
+        place = earlier ? { beatenBy: earlier } : { join: promised };
+    } else place = placeFor(route, schedule, settings);
     if (place.join !== undefined) return joinTo(place.join);
     if (place.beatenBy) {
         coordinator.pausePrompt(schedule.id); // a viewer already asked would stop for nothing

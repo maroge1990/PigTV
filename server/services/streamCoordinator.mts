@@ -1035,7 +1035,8 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
     const key = promptKey(schedule);
     let existing: Prompt | null | undefined = prompts.get(schedule.id);
     // 1079 (#329): a prompt (and its "Keep watching") is for the channel the schedule named; a moved schedule is asked afresh
-    if (existing && existing.key !== key) { prompts.delete(schedule.id); existing = null; }
+    // D-93: so is one about another provider: its viewers are other people, who have not been asked yet
+    if (existing && (existing.key !== key || poolKey(existing.providerId, dir) !== pool)) { prompts.delete(schedule.id); existing = null; }
     if (!existing) {
         prompts.set(schedule.id, { issuedAt: now, dueSince: now, declinedAt: null, schedule, providerId: providerId ?? null, key });
         console.log(`[Coordinator] Recording #${schedule.id} is waiting for the stream; asking the viewer`);
@@ -1043,7 +1044,6 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
     }
     if (existing.paused) Object.assign(existing, { paused: false, issuedAt: now }); // shown again, with its whole time to answer
     if (!existing.dueSince) existing.dueSince = now; // became due only now; was only announced before
-    existing.providerId = providerId ?? null; // the pool whose viewers are asked (pendingPrompt)
 
     if (!existing.declinedAt) {
         const timeoutMs = (Number.isFinite(settings.recordingPromptTimeoutMin)

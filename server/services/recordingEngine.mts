@@ -1009,7 +1009,8 @@ async function tick(): Promise<void> {
                 // otherwise hold the connection the winner needs later). Joining a running recording costs no connection.
                 // D-93: only for as long as that recording lasts: one that would go on after it then holds the connection by itself.
                 const epoch = choiceEpoch;
-                if (!joins || recordingWindow(schedule).floor > sharedUntil(joins)) {
+                const outlasts = !joins || recordingWindow(schedule).floor > sharedUntil(joins);
+                if (outlasts) {
                     // 0412 (0411 Codex round 2, high): a choice made during an earlier start of this tick changes who wins
                     if (!outcome || outcome.epoch !== epoch) { outcome = holds(scheduledDb.listUpcoming(), settings); outcome.epoch = epoch; }
                     const winnerId = (outcome.get(schedule.id) || [])[0];
@@ -1031,7 +1032,7 @@ async function tick(): Promise<void> {
                 // recording start the moment playback stops.
                 // 0177: with backups, the first provider with a free connection is
                 // used without asking; the prompt is only for when every one is busy.
-                const choice: StartChoice = await chooseProvider(schedule, settings, joins);
+                const choice: StartChoice = await chooseProvider(schedule, settings, joins, { outlasts, full: atCap });
                 const verdict = choice.verdict;
                 const current = stillPending(schedule.id);
                 // 1079: moved (or cancelled) while admission was awaited: its verdict is about the old channel. The lease
@@ -1045,12 +1046,12 @@ async function tick(): Promise<void> {
                     // D-93: no `clash_winner`, which would hold it for good: it starts once a provider that costs nobody is free.
                     if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); continue; }
                     // the reason it waits now; one that would join was not weighed against a clash: what it lost to stays
-                    waitForSlot(current, verdict.reason, joins ? current.clash_winner : null);
+                    waitForSlot(current, verdict.reason, outlasts ? null : current.clash_winner);
                     continue;
                 }
 
                 if (joins && atCap) choice.mustJoin = joins; // past the cap only by joining (#133)
-                if (!joins) choice.epoch = epoch; // 0411: re-checked against a choice made while it starts
+                if (outlasts) choice.epoch = epoch; // 0411: re-checked against a choice made while it starts
                 await startRecording(schedule, choice);
             } catch (err) {
                 // #303: one schedule's failure must not skip the others due in this tick; no status is written, so

@@ -8,7 +8,7 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
-import { clashOutcome, shutOut } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
+import { clashOutcome, shutOut, storedHolds } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
 import { channelIdentity } from './recordingRoute.mts';
@@ -416,16 +416,7 @@ let choiceEpoch = 0;
  */
 function holds(rows: ScheduledRow[], settings: Partial<Settings>): Map<number, number[]> & { epoch?: number } {
     const out = new Map(clashOutcome(rows, settings, { hard: true }).beatenBy);
-    const windowOf = (r: ScheduledRow): [number, number] => { const w = recordingWindow(r); return [w.startsAt, w.floor]; };
-    for (const r of rows) {
-        if (out.has(r.id) || !r.clash_winner || r.status !== 'waiting') continue;
-        const w = scheduledDb.getById(r.clash_winner);
-        if (!w || ['cancelled', 'missed'].includes(w.status)) continue;
-        // 0412: never a hold back on one this schedule now beats (two waiting on each other would both be missed)
-        if ((out.get(w.id) || []).includes(r.id)) continue;
-        const [a0, a1] = windowOf(r), [b0, b1] = windowOf(w);
-        if (a0 < b1 && b0 < a1) out.set(r.id, [w.id]);
-    }
+    for (const [id, winner] of storedHolds(rows, out, scheduledDb.getById)) out.set(id, [winner]);
     return out;
 }
 /** The schedule `id` waits for now, or null. */
