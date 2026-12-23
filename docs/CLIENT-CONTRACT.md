@@ -1646,7 +1646,7 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   note's headline first (cups, finals: `"Semifinals - 1st Leg"`, `"Grand Final"`); cricket the match description
   (`"3rd Test"`); football a knockout season type (`"Round of 16"`, never a league season); NFL `"Week n"`, its
   postseason by round (`"Wild Card"`, `"Divisional Round"`, `"Conference Championship"`, `"Super Bowl"`); other
-  numbered weeks `"Round n"` (AFL, NRL); preseason null. A card's own `stage` (C-O) wins over the schedule's.
+  numbered weeks `"Round n"` (AFL, NRL), `"Finals week n"` in the finals; preseason null. A card's own `stage` (C-O) wins over the schedule's.
   Clients older than 1.4.0 ignore the three.
 - `result` (finished only): a team `"W"`, `"L"`, `"D"` (ESPN's winner flag first, so a shoot-out loss is `"L"`); a driver
   their finishing place `"1"`… from ESPN's order. `score` (finished or live) `"2–1"` in `name`'s order, a C-R card's

@@ -177,6 +177,16 @@ test('with scores hidden a finals game is its stage alone, without badges', asyn
     assert.ok(!/Carlton|Geelong|espncdn/.test(JSON.stringify(asked[0].body)));
 });
 
+test('with scores hidden the NRL grand final, as ESPN writes it, does not name who reached it', async () => {
+    const board = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/espn/league/nrl-scoreboard.json'), 'utf8'));
+    const { stage } = load('services/sportsScoresEspn.mts').normalize(board, 'NRL', 'rugby-league/3')[0];
+    follow(mark, [{ sport: 'Rugby league', leagues: ['NRL'], teams: ['Roosters'] }], true);
+    await listen();
+    game(1, t(23, 13), { a: 'Roosters', b: 'Knights', league: 'NRL', gameId: 'espn:rugby-league/3:1', stage }); await pass(t(23, 12, 50));
+    assert.deepEqual(texts().map(x => x.title), ['Your finals game']);
+    assert.ok(!/Roosters|Knights/.test(JSON.stringify(asked[0].body)));
+});
+
 test('with scores hidden a game ESPN gives no stage may be a final; a race names nobody', async () => {
     await listen();
     game(1, t(23, 13));

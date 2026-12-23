@@ -1263,6 +1263,19 @@ test('1.4.0 (D3): the stage in ESPN\'s words, by league; never markup or a URL',
     assert.equal(homeAwayOf({}, {}), null);
 });
 
+test('a season ESPN calls final is the finals, whatever its number (the NRL\'s is type 2), on a card and in a banner', () => {
+    const { stageOf } = load('services/sportStage.mts'), { normalize } = load('services/sportsScoresEspn.mts');
+    const nrl = path.join(__dirname, 'fixtures/espn/league/nrl-scoreboard.json'), board = () => JSON.parse(fs.readFileSync(nrl, 'utf8')), stage = json => normalize(json, 'NRL', 'rugby-league/3')[0].stage;
+    assert.equal(stage(board()), 'Finals week 4'); // the grand final
+    const quiet = board(); quiet.events[0].season = { year: 2026, type: 2 }; // the event does not say, the scoreboard does
+    assert.equal(stage(quiet), 'Finals week 4');
+    const before = board(); before.events[0].season = { year: 2026, type: 4 }; // of another part of the season than the scoreboard's
+    assert.equal(stage(before), 'Round 4');
+    // a team's schedule: the name alone
+    assert.equal(stageOf({ week: { number: 4 }, seasonType: { type: 2, name: '2026 FINAL NRL' } }, {}, 'rugby-league/3'), 'Finals week 4');
+    assert.equal(stageOf({ week: { number: 4 }, seasonType: { type: 2, name: 'Regular Season' }, season: { year: 2026 } }, {}, 'australian-football/afl'), 'Round 4');
+});
+
 test('1.4.0 (C-O additive): a scoreboard game carries its stage on its card, absent when ESPN gives none', () => {
     const { normalize } = load('services/sportsScoresEspn.mts');
     const ev = (extra) => ({ id: 'e1', date: '2026-12-08T10:00Z', ...extra, competitions: [{ id: '501', date: '2026-12-08T10:00Z', status: { type: { state: 'pre' } },
