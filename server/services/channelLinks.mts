@@ -171,15 +171,18 @@ function bookedChannels(): Set<string> {
 /** #567: a backup's stream by its name and guide id: a provider can give a stream number to another channel. */
 const identityOf = (r: { name: string; tvg_id: string | null }): string => `${r.name}\n${r.tvg_id ?? ''}`;
 
+/** A name to compare: its plain name without the spaces ("FoxSports 505"), but for those between two figures ("Event 1 12" is not "Event 11 2"). */
+const spelling = (name: string): string => plainName(name).replace(/(?<!\d) | (?!\d)/g, '');
+
 /**
  * #581: is a stream still the channel it was noted as? The same name and guide id; or the same guide id, and a name that differs
- * only in its region prefix, quality tags or punctuation ("AU: Fox Sports 505 HD", "Fox Sports 505 FHD").
+ * only in its region prefix, quality tags, spaces or punctuation ("AU: Fox Sports 505 HD", "Fox Sports 505 FHD").
  */
 function sameStream(noted: string, now: string): boolean {
     if (noted === now) return true;
     const read = (text: string): { name: string; tvgId: string } => { const cut = text.lastIndexOf('\n'); return { name: text.slice(0, cut), tvgId: text.slice(cut + 1) }; };
-    const was = read(noted), is = read(now), name = plainName(was.name);
-    return !!name && !!was.tvgId && was.tvgId === is.tvgId && name === plainName(is.name) && regionOf(was) === regionOf(is);
+    const was = read(noted), is = read(now), name = spelling(was.name);
+    return !!name && !!was.tvgId && was.tvgId === is.tvgId && name === spelling(is.name) && regionOf(was) === regionOf(is);
 }
 
 /** The same in SQL, for a link a person has just approved or made: the stream they chose is what it is now. */
@@ -217,7 +220,7 @@ function changedLinks(): Map<number, { backupSourceId: number; pending: boolean;
  * ("Nine Sydney", "Nine Melbourne"), which is enough for a link but not to say that its stream is still the same channel.
  */
 const namesAgree = (p: PrimaryChannel, c: Candidate | SiblingCandidate): boolean => c.method === 'raw-name'
-    || (!!plainName(p.name) && plainName(p.name) === plainName(c.row.f.name) && (!p.region || !c.row.f.region || p.region === c.row.f.region));
+    || (!!plainName(p.name) && spelling(p.name) === spelling(c.row.f.name) && (!p.region || !c.row.f.region || p.region === c.row.f.region));
 
 /** Plan and write the links of one provider. `candidates(p)` gives a channel's fresh candidates. */
 function commit({ where, params, backupSourceId, channels, candidates, exists, identity = () => null, now }: {
