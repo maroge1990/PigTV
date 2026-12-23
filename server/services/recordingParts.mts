@@ -4,14 +4,18 @@
  * length, and still have no picture or no sound. checkPrepared compares whole files and cannot see that. Here each part is
  * played for a few seconds from its own pieces and from the MP4, and the two are compared.
  */
+import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import * as media from './recordingMedia.mts';
 import { archiveOf, epochs, epochSeconds } from './recordingEpochs.mts';
 import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
+import type { Codecs } from './recordingMedia.mts';
+import * as shareFs from './shareFs.mts';
+import { renderMediaPlaylist } from './hlsPlaylist.mts';
 
 /** One part: where it starts in the recording, how long it is, and its first tracks' codecs (null: none, or not readable). */
-export interface Part { list: string; startSec: number; seconds: number; video: string | null; audio: string | null }
+export interface Part { list: string; startSec: number; seconds: number; video: string | null; audio: string | null; channels: number }
 type Kind = 'picture' | 'sound';
 /** What playing a few seconds gave: `amount` frames, or samples of sound; `level`: how loud (0 to 32767; pictures 0). */
 interface Played { amount: number; level: number }
@@ -32,8 +36,8 @@ async function partsOf(workDir: string, signal: Signal = null): Promise<Part[]> 
         const seconds = archiveOf(e.dir).segments.length ? epochSeconds(e.dir) ?? 0 : 0;
         if (!(seconds > 0)) continue;
         const list = path.join(e.dir, 'archive.m3u8');
-        const { video = null, audio = null } = await media.nativeTools.codecs(list, { signal });
-        parts.push({ list, startSec, seconds, video, audio });
+        const { video = null, audio = null, audioChannels = 2 } = await media.nativeTools.codecs(list, { signal });
+        parts.push({ list, startSec, seconds, video, audio, channels: audioChannels });
         startSec += seconds;
     }
     return parts;
@@ -130,4 +134,49 @@ async function unplayed(parts: Part[], mp4: string, signal: Signal = null): Prom
     return found.length ? found.join('; ') : null;
 }
 
-export { partsOf, differ, formatsOf, unplayed, limits };
+/** Sound encoded to go on from `codec` with the same number of channels. */
+function encodeAs(codec: string, channels: number): string[] {
+    const many = channels > 2;
+    const rate = codec === 'aac' ? (many ? '384k' : '192k') : many ? '448k' : '192k';
+    return ['-af', 'aresample=async=1', '-c:a', codec, '-ar', '48000', '-ac', String(channels), '-b:a', rate];
+}
+
+/**
+ * The sound of parts whose sound differs, in one format: the one most of the recording has. Parts that have it are copied as they
+ * are, the others are encoded to it, each into a file with sound alone in `<work folder>/sound`, on the recording's own clock.
+ * -> their playlist and its format, for the remux to take the sound from (also when only the first part has none: the remux looks for
+ * the sound there); null when the parts' sound is alike, is in a format
+ * that is not encoded here, or could not be made (the MP4 is then made as before, and `unplayed` finds what it lacks).
+ */
+async function oneSound(workDir: string, parts: Part[], signal: Signal = null): Promise<{ file: string; codecs: Codecs } | null> {
+    const heard = parts.filter(p => p.audio);
+    if (!heard.length || (parts[0]!.audio && new Set(heard.map(p => p.audio)).size < 2)) return null;
+    const secondsOf = (codec: string | null): number => heard.filter(p => p.audio === codec).reduce((t, p) => t + p.seconds, 0);
+    const main = heard.reduce((best, p) => (secondsOf(p.audio) > secondsOf(best.audio) ? p : best));
+    const codec = main.audio!;
+    if (!['aac', 'ac3', 'eac3'].includes(codec)) return null;
+    const channels = codec === 'aac' ? main.channels : main.channels > 2 ? 6 : main.channels;
+    const dir = path.join(workDir, 'sound');
+    try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.mkdirSync(dir);
+        const segments: { name: string; duration: number; discontinuity: boolean }[] = [];
+        for (const [i, part] of heard.entries()) {
+            const name = `s${i}.ts`, out = path.join(dir, name);
+            const made = await media.nativeTools.ffmpeg(['-y', '-nostdin', '-copyts', '-i', part.list, '-map', '0:a:0',
+                ...(part.audio === codec ? ['-c', 'copy'] : encodeAs(codec, channels)),
+                '-muxdelay', '0', '-muxpreload', '0', '-mpegts_copyts', '1', '-f', 'mpegts', out], { watchFile: out, signal, sizeOf: shareFs.local.sizeOf });
+            if (signal?.aborted) return null;
+            if (made.code !== 0) throw new Error(made.tail.slice(-1)[0] || `ffmpeg exited with code ${made.code}`);
+            segments.push({ name, duration: part.seconds, discontinuity: i > 0 });
+        }
+        const file = path.join(dir, 'sound.m3u8');
+        fs.writeFileSync(file, renderMediaPlaylist({ segments, mediaSequence: 0, version: 3, playlistType: 'VOD', endList: true }).text);
+        return { file, codecs: { audio: codec, audioChannels: channels } };
+    } catch (err) {
+        console.warn(`[Recordings] ${path.basename(workDir)}: the sound of its parts could not be put in one format (${(err as Error).message})`);
+        return null;
+    }
+}
+
+export { partsOf, oneSound, differ, formatsOf, unplayed, limits };

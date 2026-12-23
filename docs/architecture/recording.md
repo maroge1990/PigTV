@@ -159,7 +159,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   audio packet that would start before the previous one ends (the rebuilt filter's first, up to a frame early) to that
   end: one packet per AAC frame, at most a frame's shift per such join. Parts in different formats (#554, `recordingParts.mts`: another provider's copy was HEVC, or
   AAC instead of Dolby): one track is set up for the first part, so a later one can be in the MP4 with the right length and no picture or
-  sound. A few seconds of each part (three places) are played from its pieces and from the MP4; whatever is missing there, or
+  sound. When the sound differs, it is first put in the format most of the recording has (`oneSound`: the other
+  parts' sound encoded, on the recording's clock, in `<work folder>/sound`). A few seconds of each part (three places) are played from its pieces and from the MP4; whatever is missing there, or
   cannot be compared, keeps the pieces beside it as `segment_original`, and `error` says what is missing and from when. The `.ts`
   delivered instead of an MP4 is then its own `segment_original`, which preparation never deletes. Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
   15 min; three failed remuxes deliver the joined `.ts` instead. A disk without room for the file is no failed remux: the recording

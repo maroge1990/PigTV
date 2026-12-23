@@ -84,6 +84,7 @@ const noRoom = (message: string, checked = false): Error => Object.assign(new Er
 const isFull = (err: unknown): boolean => isDiskFull(err) || FULL.test(String((err as Error)?.message || ''));
 /** Recordings waiting to be finished: when each was last put off, and until when. The queue takes the others first. */
 const finishHeld: Map<number, { at: number; until: number; why: string }> = new Map();
+const SOUND_BYTES_PER_SEC = 80000; // the most a Dolby part's sound takes (640 kbps)
 const FULL_RETRY_MS = 5 * 60 * 1000; // after a remux or copy that ran into the end of the disk
 const fullWait = (err: unknown): number => ((err as { checked?: boolean }).checked ? 0 : FULL_RETRY_MS);
 /** Files on the share a call that never answered may still write, and whose recording each is (goesOnceSettled): they take room until it has ended. */
@@ -397,7 +398,12 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     try { await io.unlink(`${target}.partial`); } catch (e) { if (unresponsive(e)) throw e; } // the fixed name before 0273
     const partial = owners.partialFor(target); // 0273: its own name, journalled by its writer
 
-    const codecs = await media.nativeTools.codecs(stitched.file);
+    const parts = await recordingParts.partsOf(rec.work_dir!);
+    const differ = recordingParts.differ(parts);
+    const roomy = differ && hasRoom(rec.work_dir!, (await deps.minFreeGB()) * 1024 ** 3 + stitched.durationSec * SOUND_BYTES_PER_SEC);
+    const sound = roomy ? await write(rec.id, async (signal) => recordingParts.oneSound(rec.work_dir!, parts, signal)) : null; // #554
+    if (!owned(rec.id)) return;
+    const codecs = { ...await media.nativeTools.codecs(stitched.file), ...sound?.codecs };
     console.log(`[Recordings] Making the MP4 of #${rec.id} from ${stitched.segments} segments -> ${dir ? target : 'the work folder (the share is not usable now)'}`);
     // 0264: the remux, its check and (#287) the publication are a writer of the recording: a deletion stops it and waits
     // until it has ended - its partial removed (a problem, or deleted meanwhile) or its MP4 published or withdrawn.
@@ -411,7 +417,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     const outcome = await write(rec.id, async (signal, made, until) => {
         made(partial);
         try {
-            const result = await media.makeMp4(stitched.file, partial, codecs, { stereo, signal, io });
+            const result = await media.makeMp4(stitched.file, partial, codecs, { stereo, signal, io, sound: sound?.file ?? null });
             let problem: string | null = null;
             let keep: string | null = null;
             let note: string | null = null; // #554
@@ -425,8 +431,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 // audio could not be read): the segments are its original and are kept, as preparation keeps one.
                 else if (check.keepOriginal) keep = check.reason;
                 if (!problem) {
-                    const parts = await recordingParts.partsOf(rec.work_dir!, signal);
-                    const missing = recordingParts.differ(parts) ? await recordingParts.unplayed(parts, partial, signal) : null;
+                    const missing = differ ? await recordingParts.unplayed(parts, partial, signal) : null;
                     if (missing) {
                         note = `The recording went on in another format: ${missing}. The original is kept.`;
                         keep = `its parts differ in format (${recordingParts.formatsOf(parts)}): ${missing}`;
@@ -450,6 +455,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
             throw err;
         }
     });
+    if (sound) await fsp.rm(path.dirname(sound.file), { recursive: true, force: true }).catch(() => {}); // appdata's room is the captures'
     const { problem, keep, note } = outcome;
     if (problem && owned(rec.id)) {
         console.error(`[Recordings] Could not make the MP4 of #${rec.id} (attempt ${attempts}): ${problem}`);
