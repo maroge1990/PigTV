@@ -235,3 +235,19 @@ test('the MP4 cannot be made: the .ts holding every piece is never replaced by w
         }
     } finally { Object.assign(media.nativeTools, real); }
 });
+
+test('#555: a .ts is not given a name whose MP4s would be another recording\'s', { skip }, async () => {
+    const real = media.nativeTools.duration;
+    try {
+        for (const ext of ['.mp4', '.native.mp4']) {
+            const { id } = captured([source('h264+aac')]);
+            const name = path.join(share, 'Nine', recordings.getById(id).segment_name);
+            const other = recordings.create({ scheduled_id: ++n, title: 'Other', channel_name: 'Nine', channel_logo: null, source_id: 1, channel_item_id: 'pos_1', file_path: name + ext, started_at: Date.now(), part: 1 });
+            media.nativeTools.duration = async (file) => (file.endsWith('.partial') ? 1 : real(file));
+            const rec = await finish(id);
+            assert.equal(rec.file_path, `${name} (2).ts`);
+            await engine.deleteRecording(id);
+            recordings.delete(other.id);
+        }
+    } finally { media.nativeTools.duration = real; }
+});

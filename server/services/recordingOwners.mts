@@ -126,9 +126,9 @@ const writers: Map<number, Set<Writer>> = new Map(); // recording id -> Set of {
 const cleanupDb = () => { initSchema(); return getDb(); };
 /** Does a recording point at `p` (its file, or its kept original)? Then it is the recording's, not debris. */
 const recorded = (p: string): boolean => Boolean(cleanupDb().prepare('SELECT 1 FROM recordings WHERE file_path = ? OR segment_original = ? LIMIT 1').get(p, p));
-/** #555: is `p` another recording's than `id`'s: its file or kept original, or one it is putting in place right now? */
-const anothers = (p: string, id: number): boolean => Boolean(cleanupDb().prepare(`SELECT 1 FROM recordings WHERE (file_path = ? OR segment_original = ?) AND id != ?
-    UNION ALL SELECT 1 FROM recording_cleanup WHERE path = ? AND recording_id != ? LIMIT 1`).get(p, p, id, p, id));
+/** #555: is `p` another recording's than `id`'s: its file or kept original, or one it is putting in place right now? Without regard to case: a share may have none. */
+const anothers = (p: string, id: number): boolean => Boolean(cleanupDb().prepare(`SELECT 1 FROM recordings WHERE (file_path = ? COLLATE NOCASE OR segment_original = ? COLLATE NOCASE) AND id != ?
+    UNION ALL SELECT 1 FROM recording_cleanup WHERE path = ? COLLATE NOCASE AND recording_id != ? LIMIT 1`).get(p, p, id, p, id));
 /**
  * #287: `p` is about to become a name of the finished file whose identity is `identity` (journalled before the link, so
  * a link that lands late is still this code's to take back). Journalled as 'published' for recording `id` until

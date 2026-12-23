@@ -221,6 +221,16 @@ function nativePlaybackTargetPath(originalPath: string): string {
     return path.join(dir, `${base}.native.mp4`);
 }
 
+/** #555: "<name>.native-<id>.mp4", for a recording whose usual name is another recording's. No other recording has it. */
+function ownNativePath(rec: Pick<RecordingRow, 'id' | 'file_path'>): string {
+    return nativePlaybackTargetPath(rec.file_path).replace(/\.native\.mp4$/, `.native-${rec.id}.mp4`);
+}
+/** Where this recording's MP4 for native playback is made and found: "<name>.native.mp4", unless that is another recording's. */
+function nativeTarget(rec: Pick<RecordingRow, 'id' | 'file_path'>): string {
+    const usual = nativePlaybackTargetPath(rec.file_path);
+    return owners.anothers(usual, rec.id) ? ownNativePath(rec) : usual;
+}
+
 /**
  * A file already in native-compatible shape, if one exists, without doing
  * any work: the recording itself as an MP4, or the MP4 the removed
@@ -479,11 +489,11 @@ async function ensureNativePlayback(rec: RecordingRow): Promise<string> {
     // partial) is taken back first, while it is still that very file, so a late copy is never served or left untracked.
     await owners.takeBack(rec.id, ioFor);
 
-    const output = nativePlaybackTargetPath(input);
+    const output = nativeTarget(rec);
     if (await ioFor(output).exists(output)) {
         if (await nativeFileIsComplete(output)) return output;
         console.warn(`[Recordings] Discarding incomplete native file for #${rec.id}: ${output}`);
-        try { await ioFor(output).unlink(output); } catch (e) { if (unresponsive(e)) throw e; /* remade below */ }
+        if (!owners.anothers(output, rec.id)) try { await ioFor(output).unlink(output); } catch (e) { if (unresponsive(e)) throw e; /* remade below */ }
     }
 
     let job = nativeRemuxes.get(rec.id);
@@ -518,7 +528,7 @@ const NATIVE_START_GRACE_MS = 1500;
 async function pollNativePlayback(rec: RecordingRow): Promise<NativeState> {
     // A share that does not answer cannot say it is ready: not an error here (a Play that starts the remux reports it).
     const ready = await readyNativePlaybackPath(rec).catch(() => null);
-    if (ready || verifiedNativeFiles.has(nativePlaybackTargetPath(rec.file_path))) {
+    if (ready || verifiedNativeFiles.has(nativeTarget(rec))) {
         return { state: 'ready' };
     }
     if (nativeStarts.has(rec.id) || nativeRemuxes.has(rec.id)) return { state: 'preparing' };
@@ -551,7 +561,7 @@ function fileSound(file: string, version: string): Promise<Sound> {
 async function playableSound(rec: RecordingRow): Promise<Sound | null | 'reading'> {
     let timer: NodeJS.Timeout | undefined;
     try {
-        const file = await readyNativePlaybackPath(rec) || nativePlaybackTargetPath(rec.file_path);
+        const file = await readyNativePlaybackPath(rec) || nativeTarget(rec);
         const version = await ioFor(file).version(file);
         if (!version) return null;
         return await Promise.race([fileSound(file, version), new Promise<'reading'>((resolve) => { timer = setTimeout(() => resolve('reading'), limits.soundWaitMs); })]);
@@ -613,6 +623,7 @@ async function remuxForNativePlayback(rec: RecordingRow, input: string, output: 
     // be made again without the track at the same address, under a player reading it by byte ranges.
     const args = buildNativeRemuxArgs(input, partial, codecs);
 
+    if (owners.anothers(output, rec.id)) throw new Error('its MP4\'s name was given to another recording; tried again under another'); // #555
     console.log(`[Recordings] Remuxing #${rec.id} for native playback -> ${output}`);
     // R5-D1, 0264: a writer of the recording - a deletion stops it and waits; one deleted while it ran
     // (ffmpeg may open its output only after the deletion) removes what it made before it ends.
@@ -731,6 +742,7 @@ async function adoptPrepared(rec: RecordingRow, prepared: string): Promise<void>
     // rename landed is then unknown, and the next pass takes back "<name>.mp4" (journalled) or finds the .native.mp4 still.
     // Codex review of 0568: a writer of the recording, so a deletion waits for the rename (owners.publishByRename), and the
     // row moves only while it is still owned, with nothing awaited between that check and the move.
+    if (owners.anothers(prepared, rec.id)) throw new Error('the MP4 is another recording\'s'); // #555: since it was checked; tried again
     await owners.write(rec.id, async (signal, made, until) => {
         if (!owners.owned(rec.id)) return; // R5-D1: deleted meanwhile
         const move = (size: number): void => {
@@ -739,7 +751,7 @@ async function adoptPrepared(rec: RecordingRow, prepared: string): Promise<void>
             recordingsDb.setNativeVersion(rec.id, NATIVE_VERSION);
             verifiedNativeFiles.add(target);
         };
-        if (prepared !== target && await io.exists(target)) {
+        if (prepared !== target && (owners.anothers(target, rec.id) || await io.exists(target))) {
             // Not ours (a stray file of the same name): leave it, keep the .native.mp4 name.
             target = prepared;
         }
@@ -818,7 +830,7 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
         }
         if (!owners.owned(rec.id)) return; // R5-D1: deleted meanwhile (the deletion removed its files)
         // The removed compression left a playable MP4 beside it ("keep original"): it is served from there and both stay.
-        if (prepared !== nativePlaybackTargetPath(original) && prepared !== leftover) {
+        if (prepared !== leftover && ![nativePlaybackTargetPath(original), ownNativePath(rec)].includes(prepared)) {
             recordingsDb.setNativeStatus(rec.id, 'ready');
             recordingsDb.setNativeVersion(rec.id, NATIVE_VERSION);
             return;
@@ -827,13 +839,14 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
         const check = await checkPrepared(original, prepared);
         if (!owners.owned(rec.id)) {
             // R5-D1: deleted while it was checked: not adopted, and a remux made since goes too.
-            if (prepared === nativePlaybackTargetPath(original) && await io.exists(prepared)) await owners.withdrawBounded(prepared, rec.id, 'MP4', io);
+            if (prepared !== leftover && !owners.anothers(prepared, rec.id) && await io.exists(prepared)) await owners.withdrawBounded(prepared, rec.id, 'MP4', io);
             verifiedNativeFiles.delete(prepared);
             return;
         }
         if (!check.ok) {
             // Not served as if it were the recording: a later Play remuxes afresh.
-            try { await io.unlink(prepared); } catch (e) { /* already gone, or the share does not answer: left for a later pass */ }
+            // #555: asked again: the check took minutes, and another recording may have been given the name since.
+            if (!owners.anothers(prepared, rec.id)) try { await io.unlink(prepared); } catch (e) { /* already gone, or the share does not answer: left for a later pass */ }
             verifiedNativeFiles.delete(prepared);
             throw new Error(`Prepared file failed its check: ${check.reason}`);
         }
@@ -898,7 +911,7 @@ function nativeQueueStatus() {
 
 export const isPrepareQueueOn = () => prepareQueueOn;
 export {
-    tools, limits, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, preparedTargetPath, probeCodecs,
+    tools, limits, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, ownNativePath, preparedTargetPath, probeCodecs,
     probeDuration, buildNativeRemuxArgs, makeMp4, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
     pollNativePlayback, startNativePlayback, startNativePlaybackAndWait, prepareRecording, processNativeQueue, nativeQueueStatus,
     isDolby, fileSound, playableSound, checkPrepared, NATIVE_VERSION, _setPrepareQueue
