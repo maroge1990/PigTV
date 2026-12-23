@@ -695,20 +695,72 @@ test('#582: a booking whose channel goes while it waits for another still rememb
     } finally { relist?.(); await done(); }
 });
 
-test('#582: nobody waits, not for one check, for a booking that has no channel', async () => {
-    for (const startsIn of [-900, 30000]) { // due with it, and not due yet
+test('#582: nobody waits, not for one check, for a due booking that has no channel', async () => {
+    const { book, done } = await oneConnection();
+    const relist = unlist();
+    try {
+        book(1, -900, 120000);  // made first
+        const other = book(3, -500, 60000);
+        await engine.tick();
+        await sleep(60);
+        assert.equal(scheduled.getById(other.id).status, 'recording', 'one check');
+    } finally { relist(); await done(); }
+});
+
+test('#582: a booking not yet due keeps its place while its channel is only just missing, not once it has been gone', async () => {
+    const real = Date.now;
+    for (const later of [0, 6 * 60000]) {
         const { book, done } = await oneConnection();
         const relist = unlist();
+        let back = false;
         try {
-            const gone = book(1, startsIn, 120000);  // made first
-            const other = book(3, -500, 60000);
-            await engine.tick();
-            await sleep(60);
-            assert.equal(scheduled.getById(other.id).status, 'recording', `the other starts in ${startsIn} ms: one check`);
-            await engine.cancelScheduled(other.id);
-            for (const s of [gone, other]) scheduled.setStatus(s.id, 'cancelled');
-        } finally { relist(); await done(); }
+            const first = book(1, 20 * 60000, 40 * 60000);  // made first, not due
+            const other = book(3, -500, 30 * 60000);
+            await waited();
+            assert.equal(scheduled.getById(other.id).status, 'waiting', 'a list half written by a sync lacks it too');
+            if (later) {
+                Date.now = () => real() + later;
+                await waited();
+                assert.equal(scheduled.getById(other.id).status, 'recording', 'gone for minutes: it holds nobody');
+            } else {
+                relist(); back = true;
+                await waited();
+                assert.equal(scheduled.getById(other.id).status, 'waiting', 'it is back, and kept its place');
+            }
+            Date.now = real;
+            await engine.stopAllActive(3000);
+            for (const s of [first, other]) scheduled.setStatus(s.id, 'cancelled');
+            await waited(1);
+        } finally { Date.now = real; if (!back) relist(); await done(); }
     }
+});
+
+test('#582: a fault in the look at one booking costs the others nothing', async () => {
+    const promotion = load('services/providerPromotion.mts'), realWaits = promotion.bookingWaits;
+    const { book, done } = await oneConnection();
+    const relist = unlist();
+    replaceExport(promotion, 'bookingWaits', () => { throw new Error('database is locked'); });
+    try {
+        book(1, 7200000, 7260000);   // the one that cannot be looked at, hours away
+        const other = book(3, -500, 60000);
+        await waited();
+        assert.equal(scheduled.getById(other.id).status, 'recording');
+    } finally { replaceExport(promotion, 'bookingWaits', realWaits); relist(); await done(); }
+});
+
+test('#582: a booking that lost to another still remembers it when both channels go', async () => {
+    const { book, done } = await oneConnection();
+    const first = book(2, 30 * 60000, 50 * 60000), second = book(1, -500, 60 * 60000), real = Date.now;
+    let relist = null;
+    try {
+        await until(() => scheduled.getById(second.id).status === 'waiting', 'it waits');
+        relist = unlist();
+        d().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_2'").run();
+        await waited();
+        Date.now = () => real() + 6 * 60000; // both gone for minutes: neither is waited for
+        await waited();
+        assert.equal(scheduled.getById(second.id).clash_winner, first.id);
+    } finally { Date.now = real; relist?.(); await done(); }
 });
 
 test('#580: a folder is its recording\'s by its identity, not its number alone', async () => {

@@ -179,14 +179,17 @@ Object.assign(EpgGuide.prototype, {
             const addSeries = (newOnly) => alone(async () => {
                 // Its cancel still waiting for the Undo goes first, so the new rule books this one or leaves it out by itself.
                 // Booked by a rule, its cancel would be a no to that episode for good, and it may be about to go out: it is
-                // taken back BEFORE the rule is asked for (#582), and sent after all when no rule could be added.
+                // held back while the rule is asked for (#582). Added: taken back. Not added: it goes on with its Undo.
                 const byRule = !!UI.waitingCancel(this.airingOf(data))?.rule_id;
-                let kept = null;
-                if (byRule) kept = await this.keepBooking(data);
-                else await UI.settleBooking(this.airingOf(data));
+                const release = byRule ? UI.holdCancel(this.airingOf(data)) : null;
+                let kept = null; // one already checking before it is sent cannot be held: it is taken back at once
+                if (byRule && !release) kept = await this.keepBooking(data);
+                else if (!byRule) await UI.settleBooking(this.airingOf(data));
+                const takeBack = async () => { if (release) kept = await this.keepBooking(data); };
                 try {
                     const rule = await API.recordings.addRule({ kind: 'series', match: data.title, sourceId: parseInt(data.sourceId, 10),
                         channelId: data.channelId, ...(data.stableId ? { stableId: data.stableId } : {}), channelName: data.channelName, ...changed(), newOnly });
+                    await takeBack(); // before the notice below, which would end the Undo's
                     UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''} (${rule.scheduled || 0} scheduled)`);
                     if (kept) await this.changeKept(kept, changed());
                     close();
@@ -194,16 +197,19 @@ Object.assign(EpgGuide.prototype, {
                     // Refused (4xx), there is no rule. No answer or a server fault: it may have been added, so the rules
                     // are read before the cancel taken back goes (null: not known, and it is not sent).
                     const refused = err?.status >= 400 && err.status < 500;
-                    const added = kept && !refused ? await this.hasSeriesRule(data) : false;
+                    const added = (release || kept) && !refused ? await this.hasSeriesRule(data) : false;
                     if (added) {
+                        await takeBack();
                         UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''}`);
                         await this.changeKept(kept, changed());
                         close();
                     } else if (added === null) {
+                        await takeBack();
                         console.error('Could not add the series rule:', err);
                         UI.toast(`Could not check whether the series rule was added, so ${data.title} was not cancelled.`, { kind: 'error' });
                     } else {
                         UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
+                        release?.();
                         if (kept) {
                             try { await API.recordings.cancelScheduled(kept.id, { booking: kept }); }
                             catch (e) {

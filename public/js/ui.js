@@ -201,6 +201,9 @@ const UI = {
     /** The booking of `airing` whose cancel waits for its Undo, or null. */
     waitingCancel(airing) { return Pending.waitingFor(airing); },
 
+    /** A cancel of `airing` still waiting is kept back until the function returned is called; null when none waits (Pending.holdBack). */
+    holdCancel(airing) { return Pending.holdBack(airing); },
+
     /** A cancel of `airing` that waits is sent now and its answer waited for: before a rule, which then books it or not by itself. */
     settleBooking(airing) { return Pending.settle(airing); },
 
@@ -536,14 +539,7 @@ const Pending = (() => {
             : String(row.channel_item_id) === String(airing.channelItemId);
     }
 
-    // #564: a cancel waiting in another tab or window of this browser would remove what this one books (the server answers
-    // a Record with the booking it still has), so a Record here is its Undo too. Another device cannot be told.
-    const Channel = typeof window !== 'undefined' ? window.BroadcastChannel : null;
-    const tabs = Channel ? new Channel('pigtv-undo') : null;
-    if (tabs) tabs.onmessage = (e) => { if (e.data?.keep) withdraw(e.data.keep); };
-
-    /** Take back every cancel of `airing` not yet sent. -> the booking of one, or null. */
-    function withdraw(airing) {
+    async function keep(airing) {
         let kept = null;
         for (const entry of [...waiting.values()]) {
             const row = rowOf(entry);
@@ -558,12 +554,6 @@ const Pending = (() => {
             flight.withdrawn = true;
             kept = row;
         }
-        return kept;
-    }
-
-    async function keep(airing) {
-        tabs?.postMessage({ keep: airing });
-        const kept = withdraw(airing);
         await answers(airing);
         return kept;
     }
@@ -586,6 +576,13 @@ const Pending = (() => {
         await Promise.all(checking.map(f => f.dispatched));
         await answers(airing);
     }
+    /** #582: keep every cancel of `airing` not yet run from going until released; its Undo stays. A page that goes sends it all the same. -> release(), or null. */
+    function holdBack(airing) {
+        const held = [...waiting].filter(([, entry]) => books(rowOf(entry), airing));
+        if (!held.length) return null;
+        held.forEach(([, entry]) => { entry.held = true; });
+        return () => held.forEach(([id, entry]) => { entry.held = false; if (entry.due) run(id); });
+    }
     /** Undo: it will never be sent. False when it has been run already (in flight or done). */
     function drop(id) { return waiting.delete(id); }
 
@@ -593,6 +590,7 @@ const Pending = (() => {
     function run(id, { keepalive = false } = {}) {
         const entry = waiting.get(id);
         if (!entry) return inFlight.has(id) ? inFlight.get(id).settled : Promise.resolve();
+        if (entry.held && !keepalive) { entry.due = true; return Promise.resolve(); }
         waiting.delete(id);
         let leaving = keepalive, signal, held = false, markDispatched;
         const left = new Promise((r) => { signal = r; });
@@ -659,7 +657,7 @@ const Pending = (() => {
         win.addEventListener('pagehide', () => { leave(); });
         win.addEventListener('visibilitychange', () => { if (typeof document !== 'undefined' && document.hidden) leave(); });
     }
-    return { add, describe, keep, waitingFor, settle, drop, run, flush, flushFor, size };
+    return { add, describe, keep, waitingFor, holdBack, settle, drop, run, flush, flushFor, size };
 })();
 
 /** #276: where focus goes around a notice, and whether the last thing the person did was with the keyboard. */

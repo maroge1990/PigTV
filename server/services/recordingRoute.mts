@@ -14,6 +14,7 @@ import { bookingWaits, followMove } from './providerPromotion.mts';
 import { getDb } from '../db/sqlite.mts';
 import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import { costsOf } from './recordingClash.mts';
+import { recordingWindow } from './recordingWindow.mts';
 import type { Pool } from './streamCoordinator.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 
@@ -212,15 +213,27 @@ async function isChannelMissing(row: ScheduledRow): Promise<boolean> {
     try { await resolveStreamUrl(row.source_id, row.channel_item_id, row.channel_stable_id || null); return false; } catch (e) { if (!isChannelGone(e)) return false; }
     try { await routeFor(row); return false; } catch (e) { return isChannelGone(e) && !bookingWaits(row); } // a link to another provider is a way
 }
+/** #582: a list half written by a sync lacks a channel too: a booking not yet due keeps its place until it has been gone this long. */
+const GONE_MS = 5 * 60 * 1000;
+const goneSince: Map<number, number> = new Map();
 /** #582: those the last look found with no channel. Nobody waits for one; nothing is written on it, as it may not be due yet. */
 const unlisted: Set<number> = new Set();
 const noChannel = (row: ScheduledRow): boolean => unlisted.has(row.id) || waitsForChannel(row);
 /** #582: before any booking is weighed against another: which have no channel now. Returns those that waited for one and have it again. */
 async function lookForChannels(rows: ScheduledRow[]): Promise<ScheduledRow[]> {
-    const gone: number[] = [], back: ScheduledRow[] = [];
+    const gone: number[] = [], back: ScheduledRow[] = [], now = Date.now();
     for (const row of rows) {
         if (row.status !== 'scheduled' && row.status !== 'waiting') continue;
-        if (await isChannelMissing(row)) gone.push(row.id); else if (waitsForChannel(row)) back.push(row);
+        let missing: boolean;
+        try { missing = await isChannelMissing(row); } catch (err) { // one booking's fault never stops the others: its channel counts as there
+            console.warn(`[Recordings] Schedule #${row.id}: its channel could not be looked for: ${(err as Error).message}`);
+            goneSince.delete(row.id);
+            continue;
+        }
+        if (!missing) { goneSince.delete(row.id); if (waitsForChannel(row)) back.push(row); continue; }
+        const since = goneSince.get(row.id) ?? now;
+        goneSince.set(row.id, since);
+        if (recordingWindow(row).startsAt <= now || now - since >= GONE_MS) gone.push(row.id);
     }
     unlisted.clear();
     for (const id of gone) unlisted.add(id);
@@ -589,5 +602,5 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 
 export {
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, isFree, onFailed, failedAt, streamKey, noteRead, readsAnyway, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    CHANNEL_GONE, lookForChannels, noChannel, waitsForChannel, openRow, ruledOut, chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
+    CHANNEL_GONE, GONE_MS, lookForChannels, noChannel, waitsForChannel, openRow, ruledOut, chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };
