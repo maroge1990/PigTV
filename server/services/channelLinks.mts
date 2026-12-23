@@ -198,6 +198,21 @@ export function linksWhileMissing(primarySourceId: number | string, primaryKey: 
 }
 
 /**
+ * The links whose stream has another name or guide id than when it was matched to the channel or chosen (not sameStream): a recording
+ * doesn't use one while the channel is missing (linksWhileMissing), until a person approves it again. By link id, with what it was then.
+ */
+function changedLinks(): Map<number, { backupSourceId: number; pending: boolean; was: { name: string; tvgId: string | null } }> {
+    const rows = getDb().prepare<[], { id: number; backup_source_id: number; status: LinkStatus; backup_identity: string; name: string; tvg_id: string | null }>(`
+        SELECT l.id, l.backup_source_id, l.status, l.backup_identity, b.name, b.tvg_id FROM channel_links l
+        JOIN backup_channels b ON b.source_id = l.backup_source_id AND b.stream_id = l.backup_stream_id
+        WHERE l.rank = 1 AND l.status IN ('auto', 'approved', 'manual', 'pending') AND l.backup_identity != b.name || char(10) || COALESCE(b.tvg_id, '')`).all();
+    return new Map(rows.filter(r => !sameStream(r.backup_identity, identityOf(r))).map(r => {
+        const cut = r.backup_identity.lastIndexOf('\n');
+        return [r.id, { backupSourceId: r.backup_source_id, pending: r.status === 'pending', was: { name: r.backup_identity.slice(0, cut), tvgId: r.backup_identity.slice(cut + 1) || null } }];
+    }));
+}
+
+/**
  * Does a match rest on the channel's full name, not on its guide id alone? The matching itself leaves words out of the names it compares
  * ("Nine Sydney", "Nine Melbourne"), which is enough for a link but not to say that its stream is still the same channel.
  */
@@ -559,7 +574,7 @@ export interface LinkFilter { status?: LinkStatus | null; backupSourceId?: numbe
 
 /**
  * One row per visible primary channel with its links (never a URL). Filters: status (the channel
- * has a link with it), backupSourceId (only that provider's links), categoryId, search (name),
+ * has a link with it; 'pending' also finds a link whose stream has changed, see changedLinks), backupSourceId (only that provider's links), categoryId, search (name),
  * unlinked (no usable or pending rank-1 link at that backup, or at any backup). Paged.
  */
 export function list({ status = null, backupSourceId = null, categoryId = null, search = '', unlinked = false, offset = 0, limit = 100 }: LinkFilter = {}) {
@@ -580,7 +595,8 @@ export function list({ status = null, backupSourceId = null, categoryId = null, 
         byChannel.get(k)!.push(r);
     }
     const linksOf = (c: PrimaryChannel): LinkRow[] => byChannel.get(`${c.sourceId}\u0000${c.key}`) || [];
-    if (status) channels = channels.filter(c => linksOf(c).some(l => l.status === status));
+    const changed = changedLinks();
+    if (status) channels = channels.filter(c => linksOf(c).some(l => l.status === status || (status === 'pending' && changed.has(l.id))));
     if (unlinked) {
         channels = channels.filter(c => !c.event && !linksOf(c).some(l =>
             l.rank === 1 && l.backup_source_id !== l.primary_source_id && (USABLE.has(l.status) || l.status === 'pending')));
@@ -589,8 +605,8 @@ export function list({ status = null, backupSourceId = null, categoryId = null, 
     const total = channels.length;
     const page = channels.slice(offset, offset + limit);
     const names = new Map(backups.map((b): [number, string] => [b.id, b.name]));
-    const streamInfo = db.prepare<[number, string], { name: string; category_name?: string | null }>('SELECT name, category_name FROM backup_channels WHERE source_id = ? AND stream_id = ?');
-    const siblingInfo = db.prepare<[number, string], { name: string; category_name?: string | null }>(`SELECT name FROM playlist_items WHERE source_id = ? AND type = 'live' AND COALESCE(stable_id, item_id) = ? LIMIT 1`);
+    const streamInfo = db.prepare<[number, string], { name: string; category_name?: string | null; tvg_id?: string | null }>('SELECT name, category_name, tvg_id FROM backup_channels WHERE source_id = ? AND stream_id = ?');
+    const siblingInfo = db.prepare<[number, string], { name: string; category_name?: string | null; tvg_id?: string | null }>(`SELECT name FROM playlist_items WHERE source_id = ? AND type = 'live' AND COALESCE(stable_id, item_id) = ? LIMIT 1`);
     return {
         total, offset, limit,
         channels: page.map(c => ({
@@ -603,16 +619,17 @@ export function list({ status = null, backupSourceId = null, categoryId = null, 
                 return {
                     id: l.id, backupSourceId: l.backup_source_id, provider: sibling ? 'sibling' : (names.get(l.backup_source_id) || null),
                     streamId: l.backup_stream_id, name: info ? info.name : null, category: info ? (info.category_name ?? null) : null,
-                    method: l.method, status: l.status, rank: l.rank, score: l.score, updatedAt: l.updated_at
+                    method: l.method, status: l.status, rank: l.rank, score: l.score, updatedAt: l.updated_at,
+                    changedFrom: changed.get(l.id)?.was ?? null, ...(changed.has(l.id) ? { tvgId: info?.tvg_id ?? null } : {})
                 };
             })
         }))
     };
 }
 
-interface ProviderSummary { backupSourceId: number; name: string; role: string; enabled: boolean; counts: Record<string, number>; linked: number; unlinked: number; priority?: number | null }
+interface ProviderSummary { backupSourceId: number; name: string; role: string; enabled: boolean; counts: Record<string, number>; linked: number; unlinked: number; changed: number; priority?: number | null }
 
-/** Per provider (siblings included): rows per status, and how many visible channels have a usable rank-1 link. */
+/** Per provider (siblings included): rows per status, how many that are not pending need approving again (changedLinks), and how many visible channels have a usable rank-1 link. */
 export function summary(): { channels: number; linkable: number; providers: ProviderSummary[] } {
     const db: Db = getDb();
     const { primaries, backups } = providers();
@@ -620,12 +637,14 @@ export function summary(): { channels: number; linkable: number; providers: Prov
     const visible = new Set(channels.map(c => `${c.sourceId}\u0000${c.key}`));
     const linkable = channels.filter(c => !c.event).length;
     const out: ProviderSummary[] = [];
+    const changed = [...changedLinks().values()].filter(c => !c.pending);
     const one = (id: number, name: string, role: string, where: string, params: number[]): void => {
         const counts: Record<string, number> = Object.fromEntries(STATUSES.map(s => [s, 0]));
         for (const r of db.prepare<number[], { status: LinkStatus; n: number }>(`SELECT status, COUNT(*) AS n FROM channel_links WHERE ${where} GROUP BY status`).all(...params)) counts[r.status] = r.n;
         const linked = new Set(db.prepare<number[], Pick<LinkRow, 'primary_source_id' | 'primary_key' | 'status'>>(`SELECT primary_source_id, primary_key, status FROM channel_links WHERE ${where} AND rank = 1`).all(...params)
             .filter(r => USABLE.has(r.status)).map(r => `${r.primary_source_id}\u0000${r.primary_key}`).filter(k => visible.has(k)));
-        out.push({ backupSourceId: id, name, role, enabled: true, counts, linked: linked.size, unlinked: Math.max(0, linkable - linked.size) });
+        out.push({ backupSourceId: id, name, role, enabled: true, counts, linked: linked.size, unlinked: Math.max(0, linkable - linked.size),
+            changed: role === 'backup' ? changed.filter(c => c.backupSourceId === id).length : 0 });
     };
     for (const b of backups) {
         one(b.id, b.name, 'backup', 'backup_source_id = ? AND backup_source_id != primary_source_id', [b.id]);

@@ -267,6 +267,33 @@ test('#581: nor does a name that differs only in its city, with the guide id lef
     } finally { main.run(was.name, was.tvg_id); copy.run('Fox Sports 505', null); await noBackup(); }
 });
 
+for (const [status, method] of [['auto', 'exact'], ['approved', 'exact'], ['manual', 'manual']]) test(`#581: a copy renamed in other words (${status}) is refused, and listed for approval with both names until it is approved`, async () => {
+    const links = load('services/channelLinks.mts');
+    const main = d().prepare("UPDATE playlist_items SET name = ?, tvg_id = ? WHERE item_id = 'pos_1'"), copy = d().prepare("UPDATE backup_channels SET name = ?, tvg_id = ? WHERE stream_id = '5001'");
+    const was = d().prepare("SELECT name, tvg_id FROM playlist_items WHERE item_id = 'pos_1'").get();
+    const asked = () => links.list({ status: 'pending' }).channels.flatMap(c => c.links).filter(l => l.changedFrom);
+    const count = () => links.summary().providers.reduce((n, p) => n + p.changed, 0);
+    const usable = () => { const relist = unlist(); try { return links.linksWhileMissing(A.id, 's101').length; } finally { relist(); } };
+    try {
+        await linkedBackup();
+        main.run('FS 505', 'fs.au');
+        copy.run('FS 505', 'fs.au');
+        d().prepare('UPDATE channel_links SET backup_identity = NULL, status = ?, method = ?').run(status, method);
+        await links.relinkAll();
+        assert.deepEqual([asked().length, count(), usable()], [0, 0, 1]);
+        copy.run('FOX505', 'fs.au');
+        await links.relinkAll();
+        assert.equal(usable(), 0);
+        const [l] = asked();
+        assert.deepEqual([l.name, l.tvgId, l.changedFrom], ['FOX505', 'fs.au', { name: 'FS 505', tvgId: 'fs.au' }]);
+        assert.equal(l.status, status, 'plays go on as they were');
+        assert.equal(count(), 1);
+        links.setStatus(l.id, 'approved');
+        await links.relinkAll();
+        assert.deepEqual([asked().length, count(), usable()], [0, 0, 1]);
+    } finally { main.run(was.name, was.tvg_id); copy.run('Fox Sports 505', null); await noBackup(); }
+});
+
 test('#567: nor is a link a person approved or made, however many syncs come between, until it is approved again', async () => {
     const links = load('services/channelLinks.mts');
     await linkedBackup();
