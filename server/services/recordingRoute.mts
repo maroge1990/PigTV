@@ -12,6 +12,9 @@ import * as routing from './providerRouting.mts';
 import * as sharedIngest from './ingest.mts';
 import { bookingWaits, followMove } from './providerPromotion.mts';
 import { getDb } from '../db/sqlite.mts';
+import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
+import { costsOf } from './recordingClash.mts';
+import type { Pool } from './streamCoordinator.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 
 // What this module asks of modules not converted yet.
@@ -21,7 +24,7 @@ export interface Coordinator {
     takeLease(providerId: number, purpose: string, opts: { schedule?: ScheduledRow }): Lease | null;
     requestForRecording(schedule: ScheduledRow, settings: Settings, providerId?: number): Promise<Verdict>;
     clearPrompt(scheduleId: number, onlyFor?: ScheduledRow): void; announceUpcoming(schedule: ScheduledRow, settings: Settings, providerId: number): void;
-    pausePrompt(scheduleId: number): void;
+    pausePrompt(scheduleId: number): void; leftByRecordings(providerId: number, settings: Settings, but?: number | null): number; RECORDING_USING: string;
     releaseLease(lease: Lease | null | undefined): void; leaseAlive(lease: Lease): boolean; takeoverDecided(lease: Lease | null): Promise<void>; bindLeaseToRecording(lease: Lease, recordingId: number): void;
     setRecordingsSource(list: () => unknown[]): void; DEFAULT_PROMPT_LEAD_MIN: number;
 }
@@ -56,6 +59,7 @@ const finiteAnswers: WeakSet<Candidate> = new WeakSet();
 import type { Readable } from 'node:stream';
 import type { Settings } from '../db.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
+import type { Cost } from './recordingClash.mts';
 
 /** One provider's stream of the channel a recording wants (providerRouting.plan's candidate, plus its address). */
 export interface Candidate { providerId: number; providerName: string | null; role: string; via: string; url: string; channelKey: string | null;
@@ -68,7 +72,8 @@ export interface Feed extends Readable { bytesOut: number; endReason: string | n
 export type Lease = object;
 export interface Verdict { allowed: boolean; reason: string; lease?: Lease | null }
 /** `joinId`: let in, with no lease, to join this open feed (ingest id) and nothing else. */
-export interface Choice { route: Route | null; index: number; verdict: Verdict; joinId?: number | null }
+/** `beatenBy`: not let in, as every way it could start would cost this booking, made first. */
+export interface Choice { route: Route | null; index: number; verdict: Verdict; joinId?: number | null; beatenBy?: ScheduledRow | null }
 
 /**
  * The identity (stable_id) of the channel a caller named, accepting the composite id the web app sends and the
@@ -233,16 +238,18 @@ function isFree(c: Candidate, settings: Settings): boolean {
     return (ingest.enabled(settings) && !!liveIngestFor(c)) || coordinator.canRecordFreely(c.providerId, settings);
 }
 
-/** The first candidate with a free connection (canRecordFreely), or -1. */
-function freeCandidate(route: Route, settings: Settings): number {
-    return route.candidates.findIndex(c => isFree(c, settings));
+type Test = (c: Candidate) => boolean;
+const ANY: Test = () => true;
+/** The first candidate with a free connection (canRecordFreely) that passes `ok`, or -1. */
+function freeCandidate(route: Route, settings: Settings, ok: Test = ANY): number {
+    return route.candidates.findIndex(c => isFree(c, settings) && ok(c));
 }
 
 /** #549: the first that is free, did not just fail and is not known to have wrong sound; else the first free one: poor sound is better than no recording. */
-function bestCandidate(route: Route, settings: Settings): number {
+function bestCandidate(route: Route, settings: Settings, ok: Test = ANY): number {
     const now = Date.now(), wrong = wrongSounds(now);
-    const good = route.candidates.findIndex(c => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now) && isFree(c, settings));
-    return good >= 0 ? good : freeCandidate(route, settings);
+    const good = route.candidates.findIndex(c => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now) && isFree(c, settings) && ok(c));
+    return good >= 0 ? good : freeCandidate(route, settings, ok);
 }
 function hasGoodCopy(route: Route, settings: Settings): boolean {
     const c = route.candidates[bestCandidate(route, settings)];
@@ -254,15 +261,62 @@ const streamFile = (workDir: string): string => path.join(workDir, 'stream');
 function noteStream(workDir: string, c: Candidate): void {
     try { fs.writeFileSync(streamFile(workDir), streamKey(c)); } catch (e) { /* appdata full: judged by its provider */ }
 }
-/** For a recording that goes on after a break: one that was on a stream with wrong sound stays there while it can; else such a stream comes last. */
-function nextCandidate(route: Route, settings: Settings, rec: { work_dir: string | null; provider_id: number | null } | null | undefined): number {
+/**
+ * For a recording that goes on after a break: one that was on a stream with wrong sound stays there while it can; else such a stream comes last.
+ * D-93: first of those that leave room for the others booked; it is running, so it goes on where it costs one if there is no other.
+ */
+function nextCandidate(route: Route, settings: Settings, rec: { work_dir: string | null; provider_id: number | null } | null | undefined, schedule: ScheduledRow): number {
     let last: string | null = null;
     try { last = fs.readFileSync(streamFile(rec!.work_dir!), 'utf8'); } catch (e) { /* not noted */ }
     const wasOn = (c: Candidate): boolean => (last ? streamKey(c) === last : c.providerId === rec?.provider_id);
-    if (!route.candidates.some(c => wasOn(c) && hasWrongSound(c))) return bestCandidate(route, settings);
-    const same = route.candidates.findIndex(c => wasOn(c) && !providerRouting.lastFailedAt(c, Date.now()) && isFree(c, settings));
-    return same >= 0 ? same : freeCandidate(route, settings);
+    const stays = route.candidates.some(c => wasOn(c) && hasWrongSound(c));
+    const pick = (ok: Test): number => {
+        if (!stays) return bestCandidate(route, settings, ok);
+        const same = route.candidates.findIndex(c => wasOn(c) && !providerRouting.lastFailedAt(c, Date.now()) && isFree(c, settings) && ok(c));
+        return same >= 0 ? same : freeCandidate(route, settings, ok);
+    };
+    const cost = costOn(schedule, settings);
+    for (const ok of [(c: Candidate) => !cost(c).any, (c: Candidate) => !cost(c).earlier]) { const index = pick(ok); if (index >= 0) return index; }
+    return pick(ANY);
 }
+
+/** D-93: what recording `schedule` on a candidate would cost the others booked over the same time. */
+function costOn(schedule: ScheduledRow, settings: Settings): (c: Candidate) => Cost {
+    const none: Cost = { any: false, earlier: null };
+    let of: ((pool: Pool) => Cost) | null = null;
+    return (c) => {
+        try {
+            of ||= costsOf(schedule, scheduledDb.listUpcoming(), settings);
+            return of(coordinator.poolOf(c.providerId) as Pool);
+        } catch (e) { return none; } // never the reason a recording does not start
+    };
+}
+
+/**
+ * D-93: where a due recording goes. `join`: a shared connection already open for its channel (somebody watches it); `free`: a free
+ * connection; `ask`: a provider whose viewer is asked. One that costs no other booking comes first, then one that costs only bookings
+ * made later. When every way costs one made first, that one is `beatenBy`: it would find its only provider taken when it is due.
+ */
+function placeFor(route: Route, schedule: ScheduledRow, settings: Settings): { join?: number; free?: number; ask?: number; beatenBy?: ScheduledRow } {
+    const cost = costOn(schedule, settings);
+    const joinable = (c: Candidate): boolean => ingest.enabled(settings) && !!liveIngestFor(c) && !(hasWrongSound(c) && hasGoodCopy(route, settings)); // #549
+    for (const ok of [(c: Candidate) => !cost(c).any, (c: Candidate) => !cost(c).earlier]) {
+        const join = route.candidates.findIndex(c => joinable(c) && ok(c));
+        if (join >= 0) return { join };
+        const free = bestCandidate(route, settings, ok);
+        if (free >= 0) return { free };
+    }
+    const ask = askableCandidate(route, schedule, settings, c => !cost(c).earlier);
+    if (ask >= 0) return { ask };
+    const first = route.candidates.find(c => (isFree(c, settings) || askable(c, schedule, settings)) && cost(c).earlier);
+    return first ? { beatenBy: cost(first).earlier! } : {};
+}
+
+/** The first candidate whose provider has a connection no recording holds: the only kind a viewer can be asked to give up. -1: none. */
+function askableCandidate(route: Route, schedule: ScheduledRow, settings: Settings, ok: Test): number {
+    return route.candidates.findIndex(c => askable(c, schedule, settings) && ok(c));
+}
+const askable = (c: Candidate, schedule: ScheduledRow, settings: Settings): boolean => coordinator.leftByRecordings(c.providerId, settings, schedule.id) > 0;
 
 function ingestKeyOf(candidate: Candidate): string | null {
     try { return ingest.keyOf(coordinator.poolOf(candidate.providerId), candidate.url); } catch (e) { return null; }
@@ -312,7 +366,7 @@ async function feedFor(settings: Settings, candidate: Candidate, route: Route | 
 /**
  * The provider a due recording starts on, and the coordinator's verdict for it:
  * the first candidate with a free connection, without asking anybody; when none is
- * free, today's prompt flow on the first candidate (the 0158 timeout included).
+ * free, today's prompt flow on the first candidate a viewer holds (the 0158 timeout included).
  * With no backup configured, today's requestForRecording on the schedule's source.
  */
 async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKey: string | null = null): Promise<Choice> {
@@ -326,20 +380,28 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     }
     // Wave 5: a channel already being read by a shared ingest (somebody is watching it, or it
     // is recording already) is recorded from it: no connection, so nobody is asked anything.
-    if (ingest.enabled(settings)) {
-        // #137: a recording that may only join a running recording's ingest gets that candidate, not the first live one.
-        const promised = joinKey ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1;
-        // #549: not one with wrong sound while a good copy is free.
-        const joinAt = promised >= 0 ? promised : route.candidates.findIndex(c => liveIngestFor(c) && !(hasWrongSound(c) && hasGoodCopy(route, settings)));
-        if (joinAt >= 0) return { route, index: joinAt, joinId: ingest.openId(ingestKeyOf(route.candidates[joinAt]!)!),
-            verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } };
+    const joinTo = (index: number): Choice => ({ route, index, joinId: ingest.openId(ingestKeyOf(route.candidates[index]!)!),
+        verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } });
+    // #137: a recording that may only join a running recording's ingest gets that candidate, not the first live one.
+    const promised = joinKey && ingest.enabled(settings) ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1;
+    if (promised >= 0) return joinTo(promised);
+    const place = placeFor(route, schedule, settings);
+    if (place.join !== undefined) return joinTo(place.join);
+    if (place.beatenBy) {
+        coordinator.pausePrompt(schedule.id); // a viewer already asked would stop for nothing
+        return { route, index: 0, beatenBy: place.beatenBy, verdict: { allowed: false, reason: coordinator.RECORDING_USING } };
     }
     if (!route.multi) {
         return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, schedule.source_id) };
     }
-    const index = bestCandidate(route, settings);
+    const index = place.free ?? -1;
     if (index < 0) {
-        return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, route.candidates[0]!.providerId) };
+        const ask = place.ask ?? -1;
+        if (ask < 0) { // recordings hold every one: nobody to ask
+            coordinator.pausePrompt(schedule.id);
+            return { route, index: 0, verdict: { allowed: false, reason: coordinator.RECORDING_USING } };
+        }
+        return { route, index: ask, verdict: await coordinator.requestForRecording(schedule, settings, route.candidates[ask]!.providerId) };
     }
     // Free: requestForRecording is still called, for its reclaim of abandoned streams in
     // that pool. It can only say no when the pool is one live viewer plus abandoned
@@ -354,9 +416,25 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     if (!verdict.allowed) coordinator.clearPrompt(schedule.id);
     if (index > 0) {
         console.log(`[Recordings] Schedule #${schedule.id} records on ${route.candidates[index]!.providerName}: ` +
-            `${route.candidates[0]!.providerName} ${hasWrongSound(route.candidates[0]!) ? 'has wrong sound for it' : 'has no free connection'}`);
+            `${route.candidates[0]!.providerName} ${hasWrongSound(route.candidates[0]!) ? 'has wrong sound for it' : 'has no free connection, or another recording needs it'}`);
     }
     return { route, index, verdict: { allowed: true, reason: verdict.allowed ? verdict.reason : 'A provider connection is free', lease } };
+}
+
+/**
+ * #12, #133: of these ingest keys (the running recordings'), the one this schedule would join: a candidate of its resolved route has a
+ * live shared ingest with that key, so recording it costs no connection. null otherwise (sharing off, nothing recording, the
+ * channel's URL changed since, or it cannot be resolved).
+ */
+async function keyToJoin(schedule: ScheduledRow, settings: Settings, keys: Set<string | null | undefined>): Promise<string | null> {
+    if (!ingest.enabled(settings) || !keys.size) return null;
+    let route: Route;
+    try { route = await routeFor(schedule); } catch (e) { return null; }
+    for (const candidate of route.candidates) {
+        const key = liveIngestFor(candidate) ? ingestKeyOf(candidate) : null;
+        if (key && keys.has(key)) return key;
+    }
+    return null;
 }
 
 /** The provider an upcoming recording's viewer warning is about; undefined when none is needed. */
@@ -364,10 +442,11 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
     let route: Route;
     try { route = await routeFor(schedule); } catch (e) { return schedule.source_id; }
     if (!route.multi) return schedule.source_id;
-    return freeCandidate(route, settings) >= 0 ? undefined : route.candidates[0]!.providerId;
+    const { ask } = placeFor(route, schedule, settings);
+    return ask === undefined ? undefined : route.candidates[ask]!.providerId;
 }
 
 export {
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    chooseProvider, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
+    chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

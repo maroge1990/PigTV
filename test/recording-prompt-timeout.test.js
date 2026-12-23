@@ -42,6 +42,7 @@ function backdateDueSince(scheduleId, minutesAgo) {
 afterEach(async () => {
     for (const s of transcodeSession.getAllSessions()) await transcodeSession.removeSession(s.id);
     coordinator._prompts.clear();
+    coordinator._leases.clear(); // a recording let in holds its connection until it ends
 });
 
 after(() => {

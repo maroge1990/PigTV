@@ -506,16 +506,16 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   recorded, stays.
 - `recordings/scheduled` rows carry `rule_id` (null for a one-off). Two rules never record the same programme twice.
 - **Clashes (0324, additive, no flag; #12, D-28).** An upcoming `recordings/scheduled` row may carry `conflictsWith: [id]`,
-  up to ten other schedules it clashes with (more connections at once than the recording limit or its provider allows;
+  up to ten other schedules it clashes with (more connections at once than the recording limit, or than the providers that have those channels can give;
   with shared ingest on, schedules of one channel share a connection and never clash). Absent when there is none. `POST
-  /recordings/schedule` answers with the same field. A `waiting` row's `error` says why it waits (a viewer, or "Another
-  recording is using the recording slot."; since 4.2.0 also "Appdata has less than N GB free.", "Appdata is full." or "Appdata cannot be
+  /recordings/schedule` answers with the same field. A `waiting` row's `error` says why it waits (a viewer, "Waiting: another recording is using
+  the provider's connection", or "Another recording is using the recording slot."; since 4.2.0 also "Appdata has less than N GB free.", "Appdata is full." or "Appdata cannot be
   written to.": it starts once that is put right, else it is `failed` with "Not recorded. " before that; it used to be
   `failed` at once).
 - **Who wins a clash (0410, additive; #12, D-42).** The recording scheduled first wins and keeps the connection: a
   recording already running first (a choice never stops one), then a schedule someone chose, then the earliest made.
-  A row that loses carries `beatenBy: [id]` (those that win, at most ten; only for the recording limit, never a
-  provider's, since a backup may have room: 0411) and, once due, waits whole (never a part, even after the winner
+  A row that loses carries `beatenBy: [id]` (those that win, at most ten; for the recording limit, and since D-93 for providers too when no linked
+  backup has room, or a running recording holds the only ones it can use) and, once due, waits whole (never a part, even after the winner
   ends) with `error` "Clashes with “<title>”, which was scheduled first." (or "which is recording." / "which recorded
   instead." / "which was chosen instead."); if its window passes it is `missed` with "Not recorded. " before that. `POST
   /api/recordings/scheduled/:id/choose` ("Record this one instead") made a schedule that has not started win its
