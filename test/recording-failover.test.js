@@ -884,8 +884,8 @@ async function backOnA({ windowMs = 300000 } = {}) {
     return { s, free: () => transcodeSession.removeSession(onB.id) };
 }
 
-test('#558: back on a provider that dropped out, a recording moves to the other one as soon as that is free, once', async () => {
-    const { s, free } = await backOnA();
+test('#558: back on a provider that dropped out, a recording moves to the other one as soon as that is free, and not there again for some minutes', async () => {
+    const { s, free } = await backOnA({ windowMs: 1200000 });
     for (let i = 0; i < 3; i++) await engine.tick();
     await sleep(300);
     assert.equal(captures().length, 2, 'it stays while the other is busy');
@@ -901,7 +901,7 @@ test('#558: back on a provider that dropped out, a recording moves to the other 
     assert.equal(routing.snapshot().providers.find(p => p.id === A.id).recentFailures, 1, 'the move is not held against the one it left');
     for (let i = 0; i < 3; i++) await engine.tick();
     assert.equal(captures().length, 3, 'and stays there');
-    // The other drops too, and is taken by a viewer: it goes back to the first, and never to the same copy twice.
+    // The other drops too, and is taken by a viewer: it goes back to the first, which is still black.
     const onB = await viewerOn(B.id);
     routing.noteFailure({ providerId: B.id, channelKey: '5001' }, 's101');
     engine._activeEntry(s.id).stderrTail.push('Connection reset by peer');
@@ -911,7 +911,11 @@ test('#558: back on a provider that dropped out, a recording moves to the other 
     await transcodeSession.removeSession(onB.id);
     routing.reset();
     for (let i = 0; i < 3; i++) { await engine.tick(); await sleep(100); }
-    assert.equal(captures().length, 4);
+    assert.equal(captures().length, 4, 'not at once');
+    const now = Date.now;
+    Date.now = () => now() + 6 * 60000; // some minutes later
+    try { await engine.tick(); await settle(() => engine._activeEntry(s.id)?.providerId === B.id, 'moved again'); } finally { Date.now = now; }
+    await settle(() => inputs()[4] === url.B(5001), 'on the copy');
     await engine.cancelScheduled(s.id);
 });
 
@@ -1053,6 +1057,23 @@ test('#558: a stream that is good is kept, whatever is free; it is looked at aga
     await settle(() => engine._activeEntry(s.id)?.providerId === B.id, 'moved');
 });
 
+test('#558: a dark or silent scene that is over when the copy has been looked at moves nothing', async () => {
+    let dark = true;
+    move.checks.lacks = async (pieces) => { if (!pieces[0].includes('/trial/')) return dark ? 'no picture' : null; dark = false; return null; };
+    const s = await startedOnA();
+    move.tuning.everyMs = 60000;
+    await engine.tick();
+    await settle(() => !dark && coordinator.listLeases().every(l => l.purpose !== 'standby'), 'the copy was tried and let go');
+    await sleep(200);
+    assert.deepEqual([trials().length, captures().length, engine._activeEntry(s.id)?.providerId], [1, 1, A.id]);
+    dark = true; // black a minute later: the copy is not held to anything
+    engine._activeEntry(s.id).lookAt = 0;
+    const hold = move.checks.lacks;
+    move.checks.lacks = async (pieces) => { const was = dark, said = await hold(pieces); dark = was; return said; };
+    await engine.tick();
+    await settle(() => engine._activeEntry(s.id)?.providerId === B.id, 'moved');
+});
+
 test('#558: a stream in another format than the recording began in is left for a copy in that format', async () => {
     const codecs = engine._nativeTools.codecs;
     move.checks.lacks = async () => null; // nothing is black or silent
@@ -1070,7 +1091,7 @@ test('#558: when the copy closes and then refuses, the recording goes back to it
     const s = await startedOnA(), hold = move.checks.lacks;
     move.checks.lacks = async (pieces) => { if (pieces[0].includes('/trial/')) setBehaviour(url.B(5001), 'refuses'); return hold(pieces); };
     await engine.tick();
-    await settle(() => captures().length === 2, 'the hand-over');
+    await settle(() => captures().length >= 2, 'the hand-over');
     assert.equal(inputs()[1], url.B(5001));
     await until(() => captures().length >= 3 && activeFor(s.id), 'going on');
     assert.equal(inputs()[2], url.A(101), 'on its own stream');

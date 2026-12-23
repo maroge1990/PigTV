@@ -35,14 +35,14 @@ export const tuning = {
     /** What is looked at of a stream, in seconds of media, and how long a copy must send it. */ seconds: 8, steadyMs: 8 * 1000,
     /** The longest a copy may take over that, its connection included. */ withinMs: 30 * 1000,
     /** A copy that failed is left alone this long; */ restMs: 60 * 1000,
-    /** one that was tried and turned down this long: it may have been a dark scene, or a refusal that is over. */ againMs: 5 * 60 * 1000,
+    /** one that was tried this long: it may have been a dark scene, or a refusal that is over. */ againMs: 5 * 60 * 1000,
     /** A stream that is good, or could not be looked at, is looked at again after this. */ everyMs: 60 * 1000,
     /** A capture that grew this recently still records. */ aliveMs: 10 * 1000,
     lookMs: 250, checkMs: 10 * 1000
 };
 /** Stood in for by tests whose ffmpeg is not one. */
 export const checks = { lacks };
-/** Until when a copy that was turned down is not tried again for a recording; one that it moved to, never. */
+/** Until when a copy that was tried is not tried again for a recording, whether it was turned down or moved to. */
 const tried: Map<string, number> = new Map();
 /** The recordings a copy is being tried for. */
 const trying: Set<number> = new Set();
@@ -80,20 +80,22 @@ export async function moveOn(entry: CaptureEntry, stopTime: StopTime): Promise<v
             console.log(`[Recordings] #${recordingId}: ${copy.providerName} is free but ${bad}; it stays on ${own.providerName}, which ${wrong}`);
             return;
         }
+        // Looked at again: what was black or silent some seconds ago may have been a scene that both have, over by now.
+        const still = await wrongWith(entry.outputPath, format);
+        if (!still) {
+            tried.delete(mark(copy)); // nothing is wrong with the copy
+            entry.lookAt = Date.now() + tuning.everyMs;
+            return;
+        }
         await captureActivity(entry);
         if (trial.over() || stays()) return;
         // The gap counts from now: ffmpeg writes in blocks, and what it still holds is written as it ends.
         if (Date.now() - (entry.lastGrowthAt ?? 0) < tuning.aliveMs) entry.lastGrowthAt = Date.now();
-        tried.set(mark(copy), Infinity);
         entry.moveTo = copy;
         stopStallWatch(entry);
-        console.warn(`[Recordings] #${recordingId}: ${copy.providerName} is free and good; it goes on there, as ${own.providerName}, which had dropped out, ${wrong}`);
+        console.warn(`[Recordings] #${recordingId}: ${copy.providerName} is free and good; it goes on there, as ${own.providerName}, which had dropped out, ${still}`);
         await closeCapture(entry);
         await entry.exited; // the next part has joined the feed
-        // A hand-over that failed is a copy turned down: the next part began elsewhere, or records nothing.
-        const next = active.get(schedule.id), failed = (): void => { tried.set(mark(copy), Date.now() + tuning.againMs); };
-        if (!next || streamKey(next.route.candidates[next.index]!) !== streamKey(copy)) failed();
-        else next.proc.once('close', () => { if (!newestPieces(next.outputPath).length) failed(); });
     } catch (err) { console.error(`[Recordings] #${recordingId} could not try another copy: ${(err as Error).message}`); } finally {
         trial?.letGo();
         trying.delete(recordingId);
