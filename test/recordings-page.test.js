@@ -283,6 +283,18 @@ test('#554: a recording that changed format says so on its card, and is download
     assert.equal(items().filter(i => i.href).length, 1, 'the file is the original');
 });
 
+test('#564 the second press of a double click on Delete does not open the filter that takes its place', () => {
+    const { page } = recordingsPage();
+    let opened = 0;
+    page.openFilter = () => opened++;
+    const press = (detail) => page.onClick({ detail, target: { closest: () => ({ dataset: { action: 'filter', id: 'filter' } }) } });
+    press(2);
+    assert.equal(opened, 0);
+    press(1);
+    press(0); // the keyboard
+    assert.equal(opened, 2);
+});
+
 test('#276: Delete a recording: gone at once, nothing sent until the notice ends, the refresh does not bring it back', async () => {
     const elements = makeElements();
     const { context, calls, asked } = makeContext(elements, (url) => jsonResponse(url.endsWith('/recordings') ? LIBRARY : []));
@@ -292,7 +304,7 @@ test('#276: Delete a recording: gone at once, nothing sent until the notice ends
     assert.equal(asked.length, 0, 'no question');
     assert.ok(!cardOf(elements['recordings-list'].innerHTML, 2), 'the card left at once');
     const [message, options] = lastToast(context);
-    assert.equal(message, 'Recording deleted');
+    assert.match(message, /^Recording deleted: Half watched, \w/, 'named, with its day (#564)');
     assert.equal(options.action.label, 'Undo');
 
     await page.refresh();
@@ -689,7 +701,7 @@ test('Delete on a card asks first whichever of its recordings is still being mad
     assert.match(asked[0].title, /Stop and delete Test match\?/);
     page.renderRecordings([part(1, { position_sec: 500 }), part(2)]);
     await page.menuItems('continue:1').find(i => i.label === 'Delete').run();
-    assert.equal(lastToast(context)[0], 'Recording deleted', 'one, not the game');
+    assert.match(lastToast(context)[0], /^Recording deleted: Test match, /, 'one, not the game');
 });
 
 test('choosing several: what a filter hides is let go, and a recording a refresh adds to a chosen card is never deleted with it', async () => {
@@ -782,7 +794,7 @@ test('each recording in a card\'s pop-up has a menu of its own: what a single on
     await menus[5].find(r => r.label === 'Delete').run();
     assert.deepEqual([...page.pending.keys()], ['recording:5'], 'only that episode');
     assert.equal(asked.length, 0, 'one recording is not the series: Undo is enough');
-    assert.equal(lastToast(context)[0], 'Recording deleted');
+    assert.match(lastToast(context)[0], /^Recording deleted: Bluey, /);
 });
 
 test('Cancel in a pop-up whose booking was moved and has begun meanwhile stops nothing; begun where it was, it asks first', async () => {

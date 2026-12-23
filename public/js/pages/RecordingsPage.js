@@ -226,7 +226,8 @@ class RecordingsPage {
             section: () => this.showSection(id),
             open: () => this.openEntry(id),
             pick: () => this.togglePicked(id),
-            filter: () => this.openFilter(),
+            // not the second press of a double click on Delete, whose place the filter has taken (#564)
+            filter: () => { if (!(e.detail > 1)) this.openFilter(); },
             'stop-selecting': () => { this.stopSelecting(); this.draw(); },
             'delete-selected': () => this.deleteSelected(),
             'all-continuing': () => { this.view.allContinuing = true; this.draw(); },
