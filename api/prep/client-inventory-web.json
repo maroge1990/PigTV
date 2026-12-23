@@ -513,7 +513,7 @@
         "literal"
       ],
       "sites": [
-        "public/js/pages/SportView.js:57"
+        "public/js/pages/SportView.js:52"
       ]
     },
     {
@@ -1222,7 +1222,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:195"
+        "public/js/api.js:202"
       ]
     },
     {
@@ -1290,7 +1290,7 @@
         "API.request"
       ],
       "sites": [
-        "public/js/api.js:194"
+        "public/js/api.js:200"
       ]
     },
     {
@@ -1336,7 +1336,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:571"
+        "public/js/app.js:560"
       ]
     }
   ]

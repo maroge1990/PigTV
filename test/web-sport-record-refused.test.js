@@ -31,9 +31,9 @@ async function harness(fail) {
     return { b, p, f, calls, settle, save, body, state };
 }
 
-test('#347: the cancel begins between the page\'s check and the POST: More options shows Cancelling… and why, until the schedule list says that cancel has ended', async () => {
+test('#347: the cancel begins between the page\'s check and the POST: the record page shows Cancelling… and why, until the schedule list says that cancel has ended', async () => {
     const h = await harness(CANCELLING);
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    h.p.openRecord('nxt', { pick: true });
     h.save().click();
     await h.settle();
     assert.equal(h.calls.filter(c => c[0] === 'schedule').length, 1, 'the POST was sent and refused');
@@ -89,7 +89,7 @@ test('#357: a delayed cancelling refusal marks the airing that was submitted, no
     const save = () => b.document.body.querySelector('dialog [data-act="r-save"]');
     const choose = (i) => { const n = b.document.createElement('button'); n.setAttribute('data-act', 'r-on'); n.setAttribute('data-index', String(i));
         b.document.body.querySelector('dialog .ui-dialog-body').appendChild(n); n.click(); };
-    p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    p.openRecord('nxt', { pick: true });
     assert.equal(p.window.st.index, 0);
     save().click();
     await settle();
@@ -106,7 +106,7 @@ test('#357: a delayed cancelling refusal marks the airing that was submitted, no
 // #357 finding 4: the refusal is rechecked against the schedule list even when the front page cannot be read.
 async function refused() {
     const h = await harness(CANCELLING);
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    h.p.openRecord('nxt', { pick: true });
     h.save().click();
     await h.settle();
     assert.deepEqual([h.save().textContent, !!h.save().disabled], ['Cancelling…', true]);

@@ -29,15 +29,6 @@ test('Settings: the menu and the page each have an h2 title', () => {
     assert.match(markup, /<h2 [^>]*id="settings-page-title"/);
 });
 
-test('Sport draws the one header; no page title is an h1', () => {
-    // #323: the Sport pages' header (SportView.header, the Apple SportTabHeader): the h2 title, the date, the scores chip.
-    global.window = {}; global.UI = require('../public/js/ui.js');
-    const V = require('./helpers/webSource').sportView();
-    const head = V.header({ title: 'Sport', now: Date.UTC(2026, 10, 14), hide: true });
-    assert.match(head, /^<div class="sp-head"><div class="titles"><h2>Sport<\/h2><span class="date">/);
-    for (const f of ['public/js/pages/SportsPage.js', 'public/js/pages/SportView.js']) assert.doesNotMatch(read(f), /<h1[ >]/);
-});
-
 test('the header has no bar, and the old per-page header rules are gone', () => {
     const rule = (selector) => {
         const m = css.match(new RegExp(`(^|\\n)${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`));

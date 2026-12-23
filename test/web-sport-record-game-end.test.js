@@ -2,7 +2,7 @@
 // #327 with #217 (Mark, 15 Nov 2026): a recording made from the web's Sport section follows the game's end as iOS's
 // does. Every way to record a game there sends the C-R card's `id` as `gameId` (C-M since 0440: the server keeps
 // recording while the game is in play past the guide end, stops at the final + Finish late, the guide end + Finish late
-// the floor and fallback); Change recording keeps the link (it sends only padding). A page game without a card sends none.
+// the floor and fallback); Change recording keeps the link (it sends only padding).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { browser, answer, page, stepTo } = require('./helpers/sportWeb');
@@ -32,10 +32,9 @@ async function harness({ phone = false, scheduled = [] } = {}) {
 }
 
 const paths = {
-    'a card\'s ⋯ menu, Record this game': async (h) => { h.p.act('more', h.el({ 'data-id': 'nxt' })); h.p.act('record', h.el({ 'data-id': 'nxt' })); },
-    'More options…, Record game': async (h) => { h.p.act('record-options', h.el({ 'data-id': 'nxt' })); h.save(); },
-    // #345: a press on a game to come opens its menu (the record options); the record page can start on another channel
-    'a press on the card (its menu), More options…, Record game': async (h) => { h.p.select('nxt', h.el({ 'data-key': 'card:nxt' })); h.p.act('record-options', h.el({ 'data-id': 'nxt' })); h.save(); },
+    'a race weekend\'s session, or Record with nothing to choose': async (h) => { await h.p.record('nxt'); },
+    'a press on the card, Record game': async (h) => { h.p.press('nxt'); h.save(); },
+    'the menu\'s Record, Record game': async (h) => { h.p.gameMenu('nxt')[0].run(); h.save(); },
     'the record page on another channel, Record game': async (h) => { h.p.openRecord('nxt', { channel: '2:k5' }); h.save(); }
 };
 for (const [name, run] of Object.entries(paths)) {
@@ -52,7 +51,7 @@ for (const [name, run] of Object.entries(paths)) {
 test('Change recording keeps the link: it sends only padding, with PUT', async () => {
     const h = await harness({ scheduled: [{ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, endsWith: 'event', source_id: 1, channel_stable_id: 's2', channel_item_id: '102', channel_name: 'Stan Sport 2' }] });
     h.f.games.find(g => g.id === 'nxt').recording = { scheduleId: 4, status: 'scheduled' };
-    h.p.act('change-recording', h.el({ 'data-id': 'nxt' }));
+    h.p.openRecord('nxt');
     await h.settle();
     stepTo(h.b, h.p, 'sp-rec-post', 30);
     h.save();

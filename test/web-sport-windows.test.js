@@ -60,19 +60,6 @@ async function harness({ phone = false, scheduled = [], hide = false } = {}) {
 }
 const plain = (o) => JSON.parse(JSON.stringify(o));
 
-test('#345: pressing a game to come opens its menu (the record options), not a details window; a game on now still plays', async () => {
-    const h = await harness();
-    const card = h.b.document.createElement('button'); h.p.root.appendChild(card);
-    h.p.select('nxt', card);
-    assert.equal(h.dialog(), null, 'no details window');
-    const menu = h.b.document.body.querySelector('.sp-menu');
-    assert.ok(menu, 'the record options');
-    assert.match(menu.innerHTML, /data-act="record" data-id="nxt"/);
-    assert.doesNotMatch(menu.innerHTML, /data-act="details"|<b>Details<\/b>/, 'no Details in the menu');
-    await h.p.select('ars', card);
-    assert.deepEqual(h.played, ['p1']);
-});
-
 test('Watch on a channel is decided again at the press, on that channel\'s own airing', async () => {
     const h = await harness();
     h.p.received = Date.now() - 1.5 * H; // the page was left open: Stan Sport 1's airing has ended, the HD one's has not
@@ -107,9 +94,9 @@ test('Record on the second channel opens the record page on it and records it th
     assert.match(h.b.context.toasts.at(-1)[0], /^Set to record on Kayo 5: Newcastle v Tottenham\.$/);
 });
 
-test('More options…: What (this game, every Tottenham game, every Premier League game), padding, then a team rule', async () => {
+test('the record page: What (this game, every Tottenham game, every Premier League game), padding, then a team rule', async () => {
     const h = await harness();
-    h.p.act('record-options', Object.assign(h.b.document.createElement('button'), { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null }));
+    h.p.openRecord('nxt', { pick: true });
     const html = h.body();
     const whats = [...html.matchAll(/class="rsegb(?: on)?" role="radio" aria-checked="(true|false)" data-act="r-what" data-index="\d" data-key="[^"]+">([^<]+)<\/button>/g)].map(m => [m[2], m[1]]);
     assert.deepEqual(whats, [['This game', 'true'], ['Every Tottenham game', 'false'], ['Every Premier League game', 'false']]);
@@ -141,20 +128,6 @@ test('every Premier League game is a `sport` rule on the league; a failure stays
     assert.match(h.body(), /<p class="rerr" role="alert">[^<]+<\/p>/);
 });
 
-test('a page game without a card (no game id): Settings\' Finish late, and no game id sent', async () => {
-    const h = await harness();
-    const g = { ...h.f.games.find(x => x.id === 'nxt'), id: 'fx:EPL:9', synthetic: true, followed: false };
-    h.p.game = (id) => (id === g.id ? g : null);
-    h.p.openRecord(g.id);
-    await h.settle();
-    h.press({ 'data-act': 'r-screen', 'data-to': 'extra' });
-    assert.match(h.body(), /<span class="rval pig-amount" id="sp-rec-post" aria-live="polite">5 min<\/span>/, 'no game: Finish late starts at Settings\' usual');
-    h.press({ 'data-act': 'r-screen', 'data-to': 'main' });
-    h.footer('r-save').click();
-    await h.settle();
-    assert.equal(h.calls.find(c => c[0] === 'schedule')[1].gameId, undefined);
-});
-
 // 0662 (#323 Codex review of step 5): a game already set to record is changed, never scheduled a second time.
 const row = (o) => ({ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, endsWith: 'event', source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2', ...o });
 for (const [entry, how] of [['the record page on another channel', (h) => { h.p.openRecord('nxt', { channel: '2:k5' }); }]]) {
@@ -184,14 +157,14 @@ for (const [entry, how] of [['the record page on another channel', (h) => { h.p.
     });
 }
 
-// #347 (Codex sign-off 2): More options… always picks an airing first, even with the game set to record; Save then
+// #347 (Codex sign-off 2): Record another day (a Test on for days) picks an airing first, even with the game set to record; Save then
 // changes the schedule of the airing chosen (0662: never a second schedule of it), or records another airing.
-test('More options… on a game set to record: the airings to choose; the same airing chosen changes its schedule with PUT', async () => {
+test('Record another day on a game set to record: the airings to choose; the same airing chosen changes its schedule with PUT', async () => {
     const listed = [];
     const h = await harness({ scheduled: listed });
     const nxt = h.f.games.find(x => x.id === 'nxt');
     nxt.recording = { scheduleId: 4, status: 'scheduled' };
-    h.p.act('record-options', { getAttribute: (k) => ({ 'data-id': 'nxt' })[k] ?? null });
+    h.p.openRecord('nxt', { pick: true });
     await h.settle();
     assert.doesNotMatch(h.body(), /class="rset"/, 'not the set-to-record window');
     h.press({ 'data-act': 'r-screen', 'data-to': 'channel' });
