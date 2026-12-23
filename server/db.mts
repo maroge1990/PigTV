@@ -57,7 +57,6 @@ export interface Settings {
   maxProviderStreams: number; viewerIdleTimeoutSec: number; recordingPromptLeadMin: number; recordingPromptTimeoutMin: number;
   warmNextChannel: boolean; adDetectionEnabled: boolean; adAutoSkip: boolean;
   notifyWebhookUrl: string; notifyWebhookFormat: string;
-  importExclusions: Record<string, string[]>;
 }
 
 /** A provider or guide address, as its row's JSON holds it (withDefaults fills in the role). */
@@ -103,9 +102,6 @@ export function getDefaultSettings(): Settings {
     // R11 (0215): notifications (services/notify.js); empty = off. Shown to admins only.
     notifyWebhookUrl: '',
     notifyWebhookFormat: 'json',   // 'json' (Home Assistant and most tools) or 'text' (ntfy)
-    // R8 (0217, pilot): { "<sourceId>": [live category ids never imported] }; edited via the
-    // guarded /api/sources/:id/import-exclusions only.
-    importExclusions: {},
     ...FIXED_SETTINGS
   };
 }

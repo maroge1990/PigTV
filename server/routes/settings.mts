@@ -42,8 +42,6 @@ router.get('/', async (req, res) => {
 router.put('/', requireAdmin, async (req, res) => {
     try {
         const updates = { ...req.body };
-        // R8: the groups a sync leaves out: no route sets them any more (Mark, 22 Dec 2026).
-        delete updates.importExclusions;
         if ('notifyWebhookUrl' in updates) {
             const clean = lazyRequire('../services/notify.mts').cleanUrl(updates.notifyWebhookUrl);
             if (clean === null) return res.status(400).json({ error: 'The notification webhook must be an http or https address.' });
