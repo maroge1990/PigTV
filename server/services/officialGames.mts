@@ -259,10 +259,9 @@ function stateOf(id: string | null | undefined): string | null {
  * a game nobody knows. One whose time is not settled only with `open`, or once it is a match of two known sides within
  * OFTEN_MS: ESPN says it is played about then, so a listing that names both sides is its own (fixtureListings; a
  * doubleheader's second game often has no time of its own until the first is over).
- * `db`: another connection to read by (a worker's read-only one).
  */
-function games(now: number, aheadMs: number, { open = false, db = getDb() }: { open?: boolean; db?: Db } = {}): OfficialGame[] {
-    const far = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sports_dashboard_catalog'").get() ? ' OR id IN (SELECT id FROM sports_dashboard_catalog)' : '';
+function games(now: number, aheadMs: number, { open = false } = {}): OfficialGame[] {
+    const db = getDb(), far = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sports_dashboard_catalog'").get() ? ' OR id IN (SELECT id FROM sports_dashboard_catalog)' : '';
     return db.prepare<[number, number, number], Row>(`SELECT * FROM sport_games WHERE start > ? AND (start < ?${far}) AND data IS NOT NULL AND ${LAST_SQL} > ? ORDER BY start, id`).all(now - KEEP_MS - LONGEST_MS, now + aheadMs, now - KEEP_MS)
         .map(gameOf).filter(g => open || g.startKnown || isOff(g.state)
             || (g.start < now + OFTEN_MS && !isPlayed(g.state) && g.competitors.length === 2 && !g.competitors.some(c => undecided(c.name))));

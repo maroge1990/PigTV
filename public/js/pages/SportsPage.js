@@ -209,7 +209,8 @@ class SportsPage {
 
     /** The markup for what is shown now: the state block, or the home. */
     markup() {
-        if (this.failed && !this.front) return '<div class="sport-home"><div class="sp-state" id="sp-state" data-state="error"></div></div>';
+        // #573: what has been recorded is still offered when today's games cannot be read
+        if (this.failed && !this.front && !(this.catchUp() || []).length) return '<div class="sport-home"><div class="sp-state" id="sp-state" data-state="error"></div></div>';
         if (this.front && !(this.front.sports || []).length && !(this.catchUp() || []).length) return '<div class="sport-home"><div class="sp-state" id="sp-state" data-state="empty"></div></div>';
         return this.homeMarkup();
     }

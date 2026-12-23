@@ -457,17 +457,6 @@ test('#218: a league with nothing within 72 hours scans ahead day by day to its 
     c.stop();
 });
 
-test('#592: a day the look-ahead read is read again within 15 minutes once it is in the window', async () => {
-    const calls = [], start = Date.parse('2026-10-28T23:30Z'); let time = start;
-    const c = dashboard.createCollector({ store: store(), leagues: () => new Set(['NFL']), clock: () => time, enabled: () => true,
-        fetchJson: async url => { calls.push([day(url), time]); return { events: [] }; } });
-    for (; time < start + 2 * H; time += 60000) await c.refresh();
-    c.stop();
-    const midnight = Date.parse('2026-10-29T00:00Z'), of = calls.filter(([d]) => d === '20261101').map(([, at]) => at); // 72 hours after it
-    assert.ok(of[0] < midnight, 'read ahead first');
-    assert.ok(of.some(at => at >= midnight && at <= midnight + 16 * 60000), 'and again as soon as it counts');
-});
-
 test('#218: a daily league with a game tomorrow, or a window not yet answered, makes no look-ahead request', async () => {
     const s = store(), calls = [];
     const c = dashboard.createCollector({ store: s, leagues: () => new Set(['NBA']), clock: () => NOW, enabled: () => true,

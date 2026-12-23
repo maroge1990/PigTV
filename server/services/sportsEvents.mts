@@ -92,7 +92,6 @@ export interface SportEvent {
 export interface Built {
     from: number; events: SportEvent[]; channelCount?: number; programmeCount?: number;
     off?: string; // the providers switched off when its channels were read (providersOff)
-    named?: Map<SportEvent, string>; // #590: competitionOf
     rev?: number; prep?: Prep; overrun?: { minute: number; byDelay: Map<number, Map<SportEvent, number>> };
 }
 /** A channel of an event as C-I answers it. */
@@ -288,8 +287,6 @@ const OTHER_COMPETITION_RE = /\b(?:eredivisie|la ?liga|serie a|bundesliga|ligue 
 const ROUND_RE = /\b(?:round|rd)\s*\d{1,2}\b|\br\d{1,2}\b/i;
 // #222 (0447 Codex round 1): a programme the guide files under another code is never a club football league's by roster.
 const OTHER_CODE_RE = /\b(?:rugby|aussie rules|australian (?:rules )?football|afl|nrl|cricket|basketball|baseball|hockey|american football|nfl|netball)\b/i;
-// #592: another sport on a channel named for cricket (Astro Cricket shows basketball's East Asia Super League, "EASL: ...")
-const NOT_CRICKET_RE = /\b(?:easl|basketball|rugby|football|soccer|hockey|netball|baseball|kabaddi|badminton|volleyball|tennis)\b/i;
 // #377: Sky and Sky NZ title a Premier League game "Live PL: Arsenal v Bournemouth". Weak evidence ("PL" is Poland's prefix
 // and other sports' too, and "PL: Goal Rush: ..." is a whip-around), so it only picks between rosters two clubs fit.
 const PL_PREFIX_RE = /^\s*(?:live\s+)?pl\s*:/i;
@@ -440,7 +437,7 @@ function leagueFromCategories(categories: string[]): string {
 function classify({ title, categories = [], sportChannel = false, channelName = '' }: ClassifyInput, follow: Follow, reading: { leagues?: string[] } = {}, now = Date.now()): Verdict | null {
     const text = String(title || '');
     const titleLeague = sportsClassify.detectLeague(text)
-        || (/\bcricket\b/i.test(channelName) && ![text, ...categories].some(c => NOT_CRICKET_RE.test(String(c))) && sportsClassify.parseMatchup(text) ? (/\bwomen\b/i.test(text) ? "Women's Cricket" : 'Cricket') : null);
+        || (/\bcricket\b/i.test(channelName) && sportsClassify.parseMatchup(text) ? (/\bwomen\b/i.test(text) ? "Women's Cricket" : 'Cricket') : null);
     const leagues = [titleLeague, ...categories.map(c => sportsClassify.detectLeague(c))].filter(Boolean) as string[];
     // A stored roster recognises team-only titles; two different teams of a followed league
     // must resolve uniquely by a full name, nickname or stored abbreviation, across all followed
@@ -1273,8 +1270,8 @@ function overrunning(built: Built, minute: number, delay: number | null | undefi
     try {
         const ended = built.events.filter(ev => ev.kind === 'event' && ev.end <= minute && overrunEnd(ev.end, true, minute) !== null);
         if (!ended.length) return out;
-        const leagueOf = competitionOf(built, minute), leagues = new Set(ended.map(leagueOf));
-        const current = built.events.filter(ev => ev.kind === 'event' && leagues.has(leagueOf(ev)) && ev.start <= minute && ev.end > minute);
+        const leagues = new Set(ended.map(ev => ev.league));
+        const current = built.events.filter(ev => ev.kind === 'event' && leagues.has(ev.league) && ev.start <= minute && ev.end > minute);
         const dashboard = sportsDashboard;
         const individual = sportIndividual;
         const store = dashboard.store();
@@ -1288,13 +1285,12 @@ function overrunning(built: Built, minute: number, delay: number | null | undefi
             return minute - seen!.observedAt <= delay * 1000 + allowance;
         }).map(g => g.id));
         if (!ongoing.size) return out;
-        const listed = new Map([...ended, ...current].map(ev => [{ ...ev, league: leagueOf(ev) }, ev]));
-        const joined = gameJoin.matchForPages(games, [...listed.keys()]);
+        const joined = gameJoin.matchForPages(games, [...ended, ...current]);
         const end = overrunEnd(minute, true, minute);
         for (const id of ongoing) {
             const airings = joined.get(id) || [];
             if (airings.some(ev => ev.end > minute)) continue; // still on air: listed as it is
-            for (const ev of airings) out.set(listed.get(ev)!, end!);
+            for (const ev of airings) out.set(ev, end!);
         }
     } catch (err: any) { console.warn('[Sports] events past their slot:', err.message); }
     return out;
@@ -1331,17 +1327,6 @@ function eventOut(ev: SportEvent, now: number, isFav: FavTest, withRule = false)
     return out;
 }
 
-/** #590: an event's competition; of one whose listing names none, the competition of the stored game it is of. Worked out once a build. */
-function competitionOf(built: Built, now: number): (ev: SportEvent) => string {
-    if (!built.named) {
-        built.named = new Map();
-        try { if (sportsFixtures.enabled()) built.named = fixtureListings.competitionsOf(built.events, () => officialGames.games(now, WINDOW_MS)); }
-        catch (err: any) { console.warn('[Sports] listings that name no competition:', err.message); }
-    }
-    const named = built.named;
-    return ev => named.get(ev) ?? ev.league;
-}
-
 /**
  * #160: the events (kind `event`) of one league overlapping [from, to), as eventsFor would answer them, without ordering
  * or building any other event: a sport page needs a handful, not the whole 72 h answer (~100-200 ms on a large guide).
@@ -1349,12 +1334,12 @@ function competitionOf(built: Built, now: number): (ev: SportEvent) => string {
 async function leagueEvents({ league, from, to, userId, now = Date.now(), decorateChannels, ended = false } = {} as LeagueEventsOptions) {
     const built = await cachedEvents(now, decorateChannels);
     const isFav = favouriteTest(userId);
-    const events: EventOut[] = [], leagueOf = competitionOf(built, now);
+    const events: EventOut[] = [];
     // #191: `ended` adds the airings that ended within OVERRUN_MAX of `now` (the overrun rule, sportOverrun.mts).
     const after = ended ? now - OVERRUN_MAX : keptFrom(built);
     for (const ev of built.events) {
-        if (ev.kind !== 'event' || leagueOf(ev) !== league || !(ev.end > from && ev.start < to && ev.end > after)) continue;
-        events.push({ ...eventOut(ev, now, isFav), league });
+        if (ev.league !== league || ev.kind !== 'event' || !(ev.end > from && ev.start < to && ev.end > after)) continue;
+        events.push(eventOut(ev, now, isFav));
     }
     return events;
 }
@@ -1368,10 +1353,10 @@ async function endedEvents({ leagues, userId, now = Date.now(), decorateChannels
     if (!wanted.size) return [];
     const built = await cachedEvents(now, decorateChannels);
     const isFav = favouriteTest(userId);
-    const events: EventOut[] = [], leagueOf = competitionOf(built, now);
+    const events: EventOut[] = [];
     for (const ev of built.events) {
-        if (ev.kind !== 'event' || !(ev.end <= now && ev.end > now - OVERRUN_MAX) || !wanted.has(leagueOf(ev))) continue;
-        events.push({ ...eventOut(ev, now, isFav), league: leagueOf(ev) });
+        if (!wanted.has(ev.league) || ev.kind !== 'event' || !(ev.end <= now && ev.end > now - OVERRUN_MAX)) continue;
+        events.push(eventOut(ev, now, isFav));
     }
     return events;
 }

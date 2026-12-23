@@ -378,19 +378,11 @@ async function refreshRoster(league: string, { now = Date.now(), db = getDb() }:
     const olderBuild = cachedTeams && !cachedTeams.teams.some(t => t?.id);
     if (cachedTeams && !olderBuild && now - cachedTeams.updatedAt < TEAMS_MAX_AGE_MS) return;
     const rosters: TeamFields[] = [];
-    let missing = false;
     for (const path of paths) {
         const teamsResult = await espn.fetchTeams(path);
         if (teamsResult.ok) rosters.push(...teamsResult.teams!);
-        else if (teamsResult.error !== 'HTTP 404') missing = true; // (a 404 is an answer: ESPN has no such list)
     }
-    if (rosters.length) {
-        // #592: a league of several lists (Internationals) whose lists did not all answer keeps the teams it had, and is asked again on the next pass
-        const ids = new Set(rosters.map(t => String(t?.id)));
-        if (missing) saveTeams(db, league, [...rosters, ...(olderBuild ? [] : cachedTeams?.teams ?? []).filter(t => !ids.has(String(t?.id)))], cachedTeams?.updatedAt ?? 0);
-        else saveTeams(db, league, rosters);
-        return;
-    }
+    if (rosters.length) { saveTeams(db, league, rosters); return; }
     const named = windowTeams(db, league);
     if (isCricket(league) || CRICKET_GROUPS.includes(league) || !cachedTeams?.teams?.length || olderBuild) {
         saveTeams(db, league, named); // cricket paths: no /teams endpoint, so the teams of the series on are the roster

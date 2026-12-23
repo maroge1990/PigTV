@@ -116,3 +116,15 @@ test('leaving Sport closes the list, and an answer on its way draws nothing', as
     await settle();
     assert.doesNotMatch(d.body.innerHTML, /far1/);
 });
+
+test('#573 a cursor the server refuses is not sent for ever: the list is read again from the first', async () => {
+    let restarted = false;
+    const h = await lists({ pages: (q) => {
+        if (q.cursor === 'c1') { restarted = true; throw Object.assign(new Error('badCursor'), { status: 400 }); }
+        return restarted ? { items: [far(1), far(2)], nextCursor: null } : { items: [far(1)], nextCursor: 'c1' };
+    } });
+    h.p.openUpcoming();
+    await settle();
+    assert.deepEqual(h.asked.map(q => q.cursor), [undefined, 'c1', undefined]);
+    assert.deepEqual(h.rows(), ['far1', 'far2']);
+});

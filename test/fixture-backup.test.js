@@ -104,17 +104,6 @@ test('not moved: ESPN still answers, or was heard of the game within a day', asy
     assert.equal(start(1), old, 'ESPN repeated its time after the list changed: ESPN knew');
 });
 
-test('#592: not moved while ESPN was heard of the game under a day ago, though the list changed since; moved after that', async () => {
-    const old = NOW + 5 * DAY, now = old + DAY, silent = { silent: ['NBA'], listed: [listing(now)] };
-    espn(1, 'NBA', old, 'Boston Celtics', 'Utah Jazz');
-    await look(0, { nba: [nba(1, old)] });
-    espn(1, 'NBA', old, 'Boston Celtics', 'Utah Jazz', { at: NOW + 10 * H });
-    await look(25, { nba: [nba(1, now)] }, silent);
-    assert.equal(start(1), old, 'heard of 15 hours ago');
-    await look(35, { nba: [nba(1, now)] }, silent);
-    assert.equal(start(1), now, 'and 25 hours ago');
-});
-
 test('not moved: a list that lagged behind ESPN catches up with an old time', async () => {
     const first = NOW + 5 * DAY, second = first + 30 * H, third = first + 53 * H;
     espn(1, 'NBA', third, 'Boston Celtics', 'Utah Jazz');

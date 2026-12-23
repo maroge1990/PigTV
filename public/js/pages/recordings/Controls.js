@@ -285,7 +285,8 @@ class RecordingControls {
         this.on(this.box, 'pointerdown', (e) => { this.touched = e.pointerType === 'touch'; this.tapShows = this.layer.classList.contains('hidden'); });
         // A tap that finds the controls fading, or gone, only brings them back
         this.box.addEventListener('click', (e) => {
-            if (!this.touched || !this.tapShows || !this.layer.contains(e.target)) return;
+            // detail 0 is a key's press: what the last tap left says nothing about it (#564)
+            if (e.detail === 0 || !this.touched || !this.tapShows || !this.layer.contains(e.target)) return;
             e.stopPropagation();
             e.preventDefault();
             this.show();

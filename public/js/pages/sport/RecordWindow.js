@@ -4,6 +4,9 @@
  */
 'use strict';
 
+/** How long Record another day waits to learn which day is free. */
+SportsPage.CHECK_MS = 5000;
+
 Object.assign(SportsPage.prototype, {
 
     /** One window at a time (iOS: one page at a time); the open one is closed first. */
@@ -22,14 +25,26 @@ Object.assign(SportsPage.prototype, {
         const w = { kind, id, d, timer: null }, heading = PopUp.heading(d), tooSoon = PopUp.careful(d);
         // `focus`: the control to focus after (#358: a page of the record window opened or left), else the one focused now
         w.redraw = (focus = null) => {
-            const key = focus || (typeof document !== 'undefined' && d.el.contains?.(document.activeElement) ? document.activeElement?.getAttribute?.('data-key') : null);
+            const held = typeof document !== 'undefined' ? document.activeElement : null;
+            // #576: the control last focused is kept while a save has it off and the focus has nowhere to be
+            if (held && held !== document.body && d.el.contains?.(held)) w.key = held.getAttribute?.('data-key') || null;
+            else if (held && held !== document.body) w.key = null;
+            const key = focus || w.key;
             const { head, body, footer } = draw();
             heading(head);
             d.body.innerHTML = body;
             d.footer.replaceChildren(...(footer || []));
             if (w.st?.busy) d.body.setAttribute('aria-busy', 'true'); else d.body.removeAttribute('aria-busy');
-            if (key) [...(d.el.querySelectorAll?.('[data-key]') || [])].find(n => n.getAttribute('data-key') === key)?.focus?.({ preventScroll: true });
+            if (key) ExtraTime.refocus(d.el, key);
         };
+        // Escape on a page of the window goes back to its main page, keeping what was chosen there (#576)
+        d.el.addEventListener('cancel', (e) => {
+            const from = w.st?.screen;
+            if (!from || from === 'main') return;
+            e.preventDefault();
+            w.st.screen = 'main';
+            w.redraw(`r:row:${from}`);
+        });
         d.el.addEventListener('click', (e) => {
             const el = e.target?.closest?.('[data-act]');
             if (!el || !d.el.contains(el) || el.disabled || tooSoon(e)) return;
@@ -79,11 +94,15 @@ Object.assign(SportsPage.prototype, {
      */
     openRecord(id, { channel = null, opener = null, pick = false } = {}) {
         const g = this.game(id), ev = g && SportView.event(g);
-        if (!ev || SportView.terminal(g)) return undefined;
+        // #573: a recording of a game with no matched channel any more is still changed, from its own schedule
+        if (!g || SportView.terminal(g) || (!ev && (pick || !SportsPage.recordingOf(g)))) return undefined;
         const now = this.now();
         // #353: the card's `slots` when it has them (a Test's day two on day one's channel is a choice of its own)
-        let airings = SportsPage.slotsOf(g).map(c => ({ c, key: SportsPage.channelKey(c), ...this.airing(g, c) })).filter(a => a.end > now);
-        if (!airings.length) airings = [{ c: ev.channel, key: SportsPage.channelKey(ev.channel), start: ev.start, end: ev.end }];
+        let airings = ev ? SportsPage.slotsOf(g).map(c => ({ c, key: SportsPage.channelKey(c), ...this.airing(g, c) })).filter(a => a.end > now) : [];
+        if (!airings.length) {
+            airings = [ev ? { c: ev.channel, key: SportsPage.channelKey(ev.channel), start: ev.start, end: ev.end }
+                : { c: { name: 'The channel it was set on' }, key: null, start: g.start, end: g.end || g.start + 3 * 3600000 }];
+        }
         const rec = pick ? null : SportsPage.recordingOf(g);
         // Opus review of #327: the chosen channel is never switched silently: one whose airing has ended by now leaves
         // the choice to the person
@@ -93,7 +112,9 @@ Object.assign(SportsPage.prototype, {
         // #358: `screen` the window's page: main (the two rows), quality or extra (Extra time)
         const st = { g, airings, index, screen: 'main',
             pre: null, post: null, defaults: null, schedule: null, rec, loaded: !rec, gone: false, busy: false, want: channel, move: null,
-            error: lost && !rec ? `${lost.name} isn’t showing the game any more. Choose a channel to record on.` : null };
+            error: lost && !rec ? `${lost.name} isn’t showing the game any more. Choose a channel to record on.` : null,
+            // #564: Record another day, before the schedules say which day is free: Record waits for them (or a choice)
+            checking: Boolean(pick && SportsPage.recordingOf(g)) };
         const w = this.makeWindow({ kind: 'record', id, title: g.title, opener, label: `${rec ? 'Change recording of' : 'Record'} ${g.title}`,
             draw: () => this.recordMarkup(st), act: (name, el) => this.recordAct(name, el, st) });
         w.st = st;
@@ -103,8 +124,36 @@ Object.assign(SportsPage.prototype, {
             return moved;
         });
         if (rec) this.loadSchedule(st, w);
+        else if (pick && SportsPage.recordingOf(g)) this.chooseUnbooked(st, w);
         this.loadRecordDefaults(w, st);
         return w;
+    },
+
+    /**
+     * Record another day: the airing opened on is one with no recording yet, by the schedules themselves (the card names
+     * only one of them, whichever day it is, #576). Left alone once the person has chosen, and when the list cannot be read.
+     */
+    async chooseUnbooked(st, w) {
+        const was = st.index;
+        let rows;
+        let timer;
+        const late = new Promise((r) => { timer = setTimeout(r, SportsPage.CHECK_MS); }); // #564: Record never stays off
+        try { rows = await Promise.race([API.recordings.getScheduled(), late]); } catch { /* not read: the day shown stays */ }
+        clearTimeout(timer);
+        st.checking = false;
+        if (this.window !== w || st.busy) return;
+        if (st.index === was && !st.chosen && Array.isArray(rows)) {
+            const free = (a) => !this.scheduleForAiring(st.g, a, rows);
+            if (!free(st.airings[was])) {
+                st.index = st.airings.findIndex(free);
+                if (st.index < 0) st.error = 'Every day shown is already set to record.';
+            }
+        } else if (!st.chosen && !Array.isArray(rows)) {
+            // not known which day is set already: nothing is saved until one is chosen
+            st.index = -1;
+            st.error = 'Couldn’t check what is already set to record. Choose a channel to record on.';
+        }
+        w.redraw();
     },
 
     /**
@@ -239,7 +288,7 @@ Object.assign(SportsPage.prototype, {
         // #347: or the server has refused it as still being cancelled (409 `cancelling`), until the schedule list says that
         // schedule's cancel has ended (recheckRefusal)
         const going = chosen && (P.refusedHere(st) || P.cancellingFor(this.game(g.id) || g, chosen));
-        return { body: html, footer: [P.footerButton(going ? 'Cancelling…' : 'Record game', 'btn btn-primary', 'r-save', st.busy || !!going || !chosen)] };
+        return { body: html, footer: [P.footerButton(going ? 'Cancelling…' : 'Record game', 'btn btn-primary', 'r-save', st.busy || !!going || !chosen || (st.checking && !st.chosen))] };
     },
 
     /** #358: a row of the main page: its name, its value, and › when it opens a page (`opens`). */
@@ -278,7 +327,7 @@ Object.assign(SportsPage.prototype, {
         const w = this.window;
         if (st.busy) return undefined; // what is being sent is what is shown: nothing changes until its answer
         switch (name) {
-            case 'r-on': st.index = Number(el.getAttribute('data-index')) || 0; st.error = null; st.screen = 'main'; return w?.redraw('r:row:quality');
+            case 'r-on': st.chosen = true; st.index = Number(el.getAttribute('data-index')) || 0; st.error = null; st.screen = 'main'; return w?.redraw('r:row:quality');
             case 'r-screen': {
                 const to = el.getAttribute('data-to'), from = st.screen;
                 st.screen = to === 'quality' || to === 'extra' ? to : 'main';
@@ -384,6 +433,8 @@ Object.assign(SportsPage.prototype, {
             const rows = await Promise.race([API.recordings.getScheduled().catch(() => null), ...(ctl.left ? [ctl.left.then(() => null)] : [])]);
             if (Array.isArray(rows)) return rows.some(r => r && r.id === id && r.status === 'recording');
         }
+        // waiting for a connection: not begun, whenever it was to start; the server refuses the cancel if it has since
+        if (row().status === 'waiting') return false;
         const start = Number(row().program_start) - (Number(row().pre_buffer_min) || 0) * 60000;
         return Number.isFinite(start) ? start <= Date.now() : null;
     },

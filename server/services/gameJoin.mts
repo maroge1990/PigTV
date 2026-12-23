@@ -299,9 +299,7 @@ export function withNicknames<G extends { league: string | null; competitors: { 
     }
     const nicknames = (league: string, team: string) => {
         const nick = last(team), others = sides.get(league)!.filter(t => words(t) !== words(team));
-        const short = nick && `${words(team).slice(0, -nick.length)}${nick[0]}`; // #590: "Perth.S" for the Perth Scorchers
-        return [...fixtures.cricketNicknames(team), ...(nick && !others.some(t => last(t) === nick || words(t) === nick) ? [nick] : []),
-            ...(short && !others.some(t => { const l = last(t); return l && `${words(t).slice(0, -l.length)}${l[0]}` === short; }) ? [short] : [])];
+        return [...fixtures.cricketNicknames(team), ...(nick && !others.some(t => last(t) === nick || words(t) === nick) ? [nick] : [])];
     };
     return games.map(g => !g.league || !isCricket(g.league) ? g : { ...g,
         competitors: (g.competitors || []).map(c => c.name ? { ...c, aliases: [...(c.aliases || []), ...nicknames(g.league!, c.name)] } : c) });

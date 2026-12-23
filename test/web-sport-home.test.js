@@ -274,3 +274,85 @@ test('every server string is escaped, and only same-server logos are drawn', asy
     assert.doesNotMatch(h.html(), /<img src=x|<script>|<b>1<\/b>|provider\.example/);
     assert.match(h.html(), /&lt;img src=x onerror=alert\(1\)&gt;/);
 });
+
+test('#576 Record another day, with only the second day set to record: it opens on the first', async () => {
+    const f = answer(), g = f.games.find(x => x.id === 'nxt'), c = g.channels[0];
+    const slot = (n) => ({ ...c, start: g.start + n * DAY, end: g.start + n * DAY + 7 * H });
+    Object.assign(g, { recording: { scheduleId: 4, status: 'scheduled' }, channels: [slot(0)], slots: [slot(0), slot(1)] });
+    const h = await home({ front: f });
+    // the card names the booking; only the list says which day it is
+    h.b.context.API.recordings.getScheduled = async () => [{ id: 4, status: 'scheduled', gameId: 'nxt', source_id: c.sourceId, channel_stable_id: c.stableId, channel_item_id: c.id, program_start: slot(1).start, program_end: slot(1).end }];
+    h.p.gameMenu('nxt').find(r => r.label === 'Record another day').run();
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    assert.equal(h.p.window.st.airings[h.p.window.st.index].start, g.start);
+});
+
+test('#573 today\'s games failing to load on the first visit leaves Catch up, with Try again', async () => {
+    const h = await home({ recordings: [{ id: 1, title: 'Game', gameId: 'g1', status: 'completed', started_at: 1 }], request: (m, url) => { if (url === '/sports/front') throw new Error('down'); return undefined; } });
+    assert.deepEqual(h.ids('catchUp'), ['r1']);
+    assert.match(h.col('live'), /Today’s games could not be loaded/);
+    assert.match(h.html(), /Sport didn’t load\.<button[^>]*data-action="retry"/);
+});
+
+test('#573 a recording of a game with no matched channel can still be changed', async () => {
+    const f = answer(), g = f.games.find(x => x.id === 'nxt');
+    Object.assign(g, { channels: [], events: [], recording: { scheduleId: 4, status: 'scheduled' } });
+    const h = await home({ front: f, request: (m, url) => (url === '/recordings/scheduled' ? [{ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 0, channel_name: 'Stan Sport 2', program_start: g.start, program_end: g.start + 2 * H }] : undefined) });
+    h.p.gameMenu('nxt').find(r => r.label === 'Change recording').run();
+    await settle();
+    assert.equal(h.p.window?.st.loaded, true);
+    assert.equal(h.p.window.st.airings[h.p.window.st.index].c.name, 'Stan Sport 2');
+});
+
+test('#564 #573 with scores hidden, nothing past regular time is named: no extra time, overtime or extra inning, nor its clock', async () => {
+    const h = await home();
+    const V = h.b.context.window.SportView;
+    const g = (league, period, clock) => ({ league, sport: 'x', status: 'live', freshness: 'fresh', progress: { period, clock, half: 'top' }, competitors: [team('A'), team('B')] });
+    for (const [league, period, clock] of [['EPL', 3, "96'"], ['EPL', 4, "112'"], ['EPL', 5, "120'"], ['NBA', 5, '4:00'], ['NFL', 5, '5:00'], ['AFL', 5, '2:00'], ['MLB', 10, null]]) {
+        assert.equal(V.liveWord(g(league, period, clock), true), 'Live', `${league} ${period}`);
+        assert.equal(V.cardClock(g(league, period, clock), {}, true), 'Live', `${league} ${period}`);
+        assert.notEqual(V.cardClock(g(league, period, clock), {}, false), 'Live', `${league} ${period}: shown when scores are`);
+    }
+    assert.equal(V.cardClock(g('EPL', 2, "67'"), {}, true), "2nd half 67'", 'regular time still says where it is');
+    assert.equal(V.liveWord(g('NBA', 4, '0:17'), true), 'Q4 · 0:17');
+});
+
+test('#573 three cards across by touch: the corner leaves room for the menu\'s dots, on two lines if it must', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/sport-home.css'), 'utf8');
+    assert.match(css, /\(max-width: 1024px\) and \(hover: none\) \{\s*\.sh-cards \.gcard:has\(\.gcard-more\) \.gcard-corner \{[^}]*flex-wrap: wrap;[^}]*margin-right: var\(--space-2xl\)/);
+});
+
+test('#564 Record another day: Record waits for the schedules, so the day already booked is not the one changed', async () => {
+    for (const fails of [false, true]) {
+        const f = answer(), g = f.games.find(x => x.id === 'nxt'), c = g.channels[0];
+        const slot = (n) => ({ ...c, start: g.start + n * DAY, end: g.start + n * DAY + 7 * H });
+        Object.assign(g, { recording: { scheduleId: 4, status: 'scheduled' }, channels: [slot(0)], slots: [slot(0), slot(1)] });
+        const h = await home({ front: f });
+        let answered;
+        h.b.context.API.recordings.getScheduled = () => new Promise((resolve, reject) => { answered = () => (fails ? reject(new Error('offline'))
+            : resolve([{ id: 4, status: 'scheduled', gameId: 'nxt', source_id: c.sourceId, channel_stable_id: c.stableId, channel_item_id: c.id, program_start: slot(1).start, program_end: slot(1).end }])); });
+        h.p.gameMenu('nxt').find(r => r.label === 'Record another day').run();
+        const record = () => h.p.window.d.footer.children.find(b => b.getAttribute('data-act') === 'r-save');
+        assert.ok(record().disabled, 'not until the day shown is known to be free');
+        answered();
+        await settle();
+        assert.equal(!!record().disabled, fails, fails ? 'the list not read: a choice is asked for first' : 'read');
+    }
+});
+
+test('#564 Record another day: a list that never answers asks for a choice before Record', async () => {
+    const f = answer(), g = f.games.find(x => x.id === 'nxt'), c = g.channels[0];
+    const slot = (n) => ({ ...c, start: g.start + n * DAY, end: g.start + n * DAY + 7 * H });
+    Object.assign(g, { recording: { scheduleId: 4, status: 'scheduled' }, channels: [slot(0)], slots: [slot(0), slot(1)] });
+    const h = await home({ front: f });
+    h.b.context.API.recordings.getScheduled = () => new Promise(() => {});
+    h.b.context.SportsPage.CHECK_MS = 10;
+    h.p.gameMenu('nxt').find(r => r.label === 'Record another day').run();
+    await new Promise((r) => setTimeout(r, 40));
+    await settle();
+    const record = () => h.p.window.d.footer.children.find(b => b.getAttribute('data-act') === 'r-save');
+    assert.ok(record().disabled, 'which day is set is not known: nothing is saved on a guess');
+    assert.match(h.p.window.d.body.innerHTML, /Choose a channel to record on/);
+    h.p.recordAct('r-on', { getAttribute: () => '1' }, h.p.window.st);
+    assert.ok(!record().disabled, 'chosen');
+});

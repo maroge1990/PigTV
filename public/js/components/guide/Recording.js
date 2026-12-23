@@ -7,6 +7,7 @@
 Object.assign(EpgGuide.prototype, {
     /** Put the record marks right on the cells on screen, after the schedules changed (no redraw of the grid). */
     syncRecordingMarks() {
+        window.app?.pages?.search?.redraw?.(); // its rows have the ring too (#574)
         if (!this.container) return;
         for (const cell of this.container.querySelectorAll('.epg-program[data-start]')) {
             const row = cell.dataset.sourceId && cell.dataset.channelId
@@ -28,8 +29,19 @@ Object.assign(EpgGuide.prototype, {
      */
     isBooking(row, sourceId, channelId, startMs, stableId, title, guideId = null) {
         if (String(row.source_id) !== String(sourceId) || !(Math.abs(Number(row.program_start) - Number(startMs)) < 60000)) return false;
-        if (!row.channel_stable_id) return String(row.channel_item_id) === String(channelId);
-        return String(row.channel_stable_id) === String(stableId || '') && this.bookedHere(row, channelId, title, guideId);
+        const same = row.channel_stable_id ? String(row.channel_stable_id) === String(stableId || '') : String(row.channel_item_id) === String(channelId);
+        if (!same) return false;
+        // Two listings under a minute apart on one channel: the one that starts exactly when the booking does is it.
+        if (Number(row.program_start) !== Number(startMs) && this.listedAt(row, channelId, Number(row.program_start))) return false;
+        return !row.channel_stable_id || this.bookedHere(row, channelId, title, guideId);
+    },
+
+    /** Whether the listing `channelId` of `row`'s channel has a programme starting exactly at `ms`. */
+    listedAt(row, channelId, ms) {
+        // a channel without a stable id is found by its place in the list, as its booking is (#564)
+        const listings = row.channel_stable_id ? (this.byIdentity && this.byIdentity.get(`${row.source_id}:${row.channel_stable_id}`)) || []
+            : (this.rows || []).filter((l) => String(l.sourceId) === String(row.source_id));
+        return listings.some((l) => String(l.id) === String(channelId) && (l.programmes || []).some((p) => p.startMs === ms));
     },
 
     /**
@@ -62,6 +74,17 @@ Object.assign(EpgGuide.prototype, {
         return true;
     },
 
+    /** Whether a series rule for this programme's title on its channel is on; null when the rules cannot be read. */
+    async hasSeriesRule(data) {
+        const name = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        let rules;
+        try { rules = await API.recordings.getRules(); } catch { return null; }
+        if (!Array.isArray(rules)) return null;
+        return rules.some((r) => r.kind === 'series' && r.enabled !== false && name(r.match) === name(data.title)
+            && String(r.sourceId) === String(data.sourceId)
+            && (r.stableId && data.stableId ? String(r.stableId) === String(data.stableId) : String(r.channelId) === String(data.channelId)));
+    },
+
     airingOf(data) {
         return { sourceId: data.sourceId, channelItemId: data.channelId, stableId: data.stableId, programStart: new Date(data.start).getTime() };
     },
@@ -79,7 +102,7 @@ Object.assign(EpgGuide.prototype, {
     },
 
     /**
-     * Schedule a DVR recording for an EPG program
+     * Schedule a DVR recording for an EPG program; false when it could not be (the window stays, with what was chosen).
      */
     async scheduleRecording(data) {
         const kept = await this.keepBooking(data);
@@ -107,9 +130,11 @@ Object.assign(EpgGuide.prototype, {
                 ? `Recording scheduled: ${data.title}. It clashes with ${clashes} other recording${clashes === 1 ? '' : 's'} (see Recordings): one will wait or be missed.`
                 : `Recording scheduled: ${data.title}`;
             UI.toast(message);
+            return true;
         } catch (err) {
             console.error('Failed to schedule recording:', err);
             UI.toast(UI.errorText(err, 'Could not schedule the recording.'), { kind: 'error' });
+            return false;
         }
     }
 });

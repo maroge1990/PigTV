@@ -627,8 +627,6 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   on <channel>."), nothing changed.
 - C-M since 0439 (#207): a keyword `sport` rule records the best channel whose own airing (C-I channel `start`/`end`)
   is still to start, on that airing's times (as `team` rules since 0417), not the event's merged bounds.
-  Since the release after 4.17.2 (additive) a `sport`, `team` or `game` rule also records an airing already on air, before its game begins and until it ends: the
-  schedule's `program_start` is then in the past as it is made, and it starts at once, as one a viewer makes on a programme on air.
 - **Since 0444 (#49): "Change recording".** `PUT /api/recordings/scheduled/:id` `{preBufferMin?, postBufferMin?}` (any
   signed-in user or paired device, as `DELETE`; whole minutes, 0-60 and 0-180 as a rule's, else 400; a field left out
   is unchanged) → 200 the row as `GET /recordings/scheduled` lists it (with its new `stopsAt`). Not started (`scheduled`,
@@ -2003,7 +2001,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `providerDown` | A provider has been down for 10 minutes; when it works again | admins, as all below | `SERVER` |
 | `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
 | `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |
-| `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old, and once more, as critical, at three days; when they update again | | `SERVER` |
+| `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old; when they update again | | `SERVER` |
 | `newDevice` | A device was paired, by anyone; not to that device itself, whose own changes to the switches and quiet hours do not count for it | | `NEW_DEVICE` |
 | `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
 

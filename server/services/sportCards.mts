@@ -8,8 +8,7 @@ import { isTournament } from './sportGroups.mts';
 import * as individual from './sportIndividual.mts';
 import type { DashboardSource, GameMeta, Observation, Progress, SourceGame } from './sportsDashboardStore.mts';
 import { MOTOR, norm, matchForPages } from './gameJoin.mts';
-import type { GuideChannel, GuideEvent, JoinCandidate } from './gameJoin.mts';
-import { withCompetitions } from './fixtureListings.mts';
+import type { GuideChannel, GuideEvent } from './gameJoin.mts';
 
 type Raw = any; // an untrusted feed's JSON (or what a module not yet typed returns), checked where it is read
 
@@ -48,8 +47,6 @@ export interface DashboardOptions {
     spoilerFree?: boolean | null | undefined; channelTimes?: boolean | undefined; upcomingHours?: number | undefined;
     endedEvents?: GuideEvent[] | undefined; guideCards?: boolean | undefined; nations?: string[] | undefined;
     rosterOf?: ((league: string) => Raw) | null | undefined;
-    /** Every stored game (officialGames.games), read only if a listing names no competition: two of them may fit it. If that fails, no card takes such a listing. */
-    stored?: (() => JoinCandidate[]) | null | undefined;
 }
 export const BREAK_POLL = 5 * 60000; // 0407: how often a tournament between matches or rounds is asked again
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
@@ -282,10 +279,8 @@ function darkLogos(rosterOf: DashboardOptions['rosterOf']) {
     return dark;
 }
 
-let saidUnread=false; // said once
-
 function buildDashboard(store: DashboardSource,{now=Date.now(),userId,league=null,events=[],leagues=null,follow=null,broadLeagues=new Set(),timezone:zone=timezone(),
-    keepFinishedToday=false,teams=null,spoilerFree,channelTimes=false,upcomingHours=0,endedEvents=[],guideCards=true,nations=[],rosterOf=null,stored=null}: DashboardOptions={}): Dashboard {
+    keepFinishedToday=false,teams=null,spoilerFree,channelTimes=false,upcomingHours=0,endedEvents=[],guideCards=true,nations=[],rosterOf=null}: DashboardOptions={}): Dashboard {
     const narrowed=new Set(nations);
     const prefs=store.preferences(userId),today=localDay(now,zone);
     const hidden=typeof spoilerFree==='boolean' ? spoilerFree : prefs.avoidSpoilers;
@@ -296,27 +291,10 @@ function buildDashboard(store: DashboardSource,{now=Date.now(),userId,league=nul
     const view=store.view(now,prefs.scoreDelaySeconds);
     const endedAt=new Map([...view.selected].filter(([,s])=>s.data.state==='finished')
         .map(([id,s]): [string, number | null]=>[id,s.finishedAt===null ? null : s.finishedAt+prefs.scoreDelaySeconds*1000]));
-    const catalog=view.catalog;
-    // #590: against every game known, not the scores list alone: a women's game only the season store has may be the listing's
-    let known: JoinCandidate[] | null=null;
-    const allGames=()=>{
-        if(known) return known;
-        try {
-            // a game both have: as stored, since the scores list may still have its old start
-            const own=stored?.() ?? [],ids=new Set(own.map(g=>g.id));
-            known=[...own,...catalog.filter(g=>!ids.has(g.id))];
-        } catch(err) {
-            if(!saidUnread) console.warn('[Sports] cards: the stored games cannot be read, so listings that name no competition are left out:',(err as Error).message);
-            saidUnread=true;
-            known=[];
-        }
-        return known;
-    };
-    events=withCompetitions(events,allGames);
-    const listedBy=driversListed(catalog),represented=new Set<string>(),unresolved=new Set<string>(),matches=matchForPages(catalog,events,represented,unresolved,endedAt),games: DashboardCard[]=[];
+    const catalog=view.catalog,listedBy=driversListed(catalog),represented=new Set<string>(),unresolved=new Set<string>(),matches=matchForPages(catalog,events,represented,unresolved,endedAt),games: DashboardCard[]=[];
     // #191: airings that have already ended (sportsEvents.endedEvents), joined exactly as the current ones but on their own,
     // so they never change a card's `events`, nor which guide listings count as represented or unresolved.
-    const endedMatches=matchForPages(catalog,withCompetitions(endedEvents.filter(e=>e.end<=now),allGames),new Set<string>(),new Set<string>(),endedAt);
+    const endedMatches=matchForPages(catalog,endedEvents.filter(e=>e.end<=now),new Set<string>(),new Set<string>(),endedAt);
     const rounds=upcomingHours>0 && !league ? new Set([...nextRounds(catalog,view.selected,now,upcomingHours),...followNext(catalog,view.selected,now,upcomingHours,teams)]) : new Set<string>();
     const fixedSeries=fixedCricketSeries();
     // O4 (Codex round 2 on 1.4.3, high): a side's record is ESPN's latest, cumulative over its games, so it is left out

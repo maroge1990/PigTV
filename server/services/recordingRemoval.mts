@@ -199,6 +199,8 @@ async function deleteRecordingOnce(id: number): Promise<void> {
     const left: { path: string; identity: string | null }[] = [];
     for (const file of new Set(files)) {
         // #151: a name in this one's family that another recording points at is that recording's.
+        // #580: what was in its work folder went with that (removeWork); a folder still there may be another recording's.
+        if (rec.work_dir && file.startsWith(rec.work_dir + path.sep)) continue;
         if (owners.anothers(file, id, { exact: file === rec.file_path || file === rec.segment_original })) continue;
         let identity: string | null = null;
         try {

@@ -114,8 +114,10 @@ function recordOf(t: Raw) {
 /** The event as sportStage reads it: its own week and season type, else the scoreboard's (its root). */
 function stageEvent(e: Raw, json: Raw): Raw {
     const seasonType = e.seasonType ?? e.season ?? json?.season;
-    // what the scoreboard calls its season: this event's too only when both are of one type (a list of days can hold two)
-    const boardSeason = [json?.season, json?.leagues?.[0]?.season?.type].find(s => (s?.slug || s?.name) && Number(s.type) === Number(seasonType?.type));
+    // what the scoreboard calls its season: this event's too only when both are of one type (a list of days can hold two), and of one year (#565)
+    const year = Number((e.season ?? e.seasonType)?.year), sameYear = (of: Raw): boolean => !year || !Number(of?.year) || Number(of.year) === year;
+    const league0 = json?.leagues?.[0]?.season;
+    const boardSeason = [[json?.season, json?.season], [league0?.type, league0]].find(([s, of]) => (s?.slug || s?.name) && Number(s.type) === Number(seasonType?.type) && sameYear(of))?.[0];
     return { ...e, week: e.week ?? json?.week, seasonType, boardSeason };
 }
 function normalize(json: Raw, league: string, source: string): CollectorGame[] {

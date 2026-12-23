@@ -56,7 +56,7 @@ test('replays of an identifiable game are replays; replay channels with no game 
         'NBA Playback - 2026 NBA All-Star Game', 'NFL Mini: Packers vs. Jets', 'Classic: Chiefs v Bills'
     ]) assert.equal(kindOf(title), 'replay', title);
     for (const title of ['NFL Throwback - Super Bowl XX', 'NFL Replay 3']) assert.equal(kindOf(title), 'placeholder', title);
-    for (const title of ["Women's AFL - AFLW: Carlton v Richmond Hls", 'BBL Melbourne.R v Hobart.H Hlts', 'Spanish F1 GP Bitesize Highlights', 'F1 Academy Highlights',
+    for (const title of ["Women's AFL - AFLW: Carlton v Richmond Hls", 'Spanish F1 GP Bitesize Highlights', 'F1 Academy Highlights',
         'SC - NBA Plays of the Year']) assert.equal(kindOf(title), 'show', title);
     assert.equal(kindOf('AFL Grand Final 2025', { start: Date.parse('2026-02-01T10:00:00Z') }), 'event',
         'January to March still belongs to last year\'s season');
@@ -264,13 +264,6 @@ test('Fox Cricket format titles and channel match-ups are cricket without a cric
         ['Test Mini : RSA v AUS Third Test Day 1', ['RSA', 'AUS']],
         ['ODI : South Africa v Australia G3', ['South Africa', 'Australia']]
     ]) assert.deepEqual(classify.parseTitle(title).teams?.map(t => t.name), expected);
-});
-
-test('#592: another sport on a channel named for cricket is not cricket', () => {
-    const read = (title, categories = []) => sportsEvents.classify({ title, categories, channelName: 'Astro Cricket' }, sportsEvents.compileFollow(['Cricket']))?.league;
-    assert.equal(read('(L) EASL: HK Eastern vs Ryukyu Golden Kings'), undefined);
-    assert.notEqual(read('Broncos vs Alvark Tokyo', ['Basketball']), 'Cricket');
-    assert.equal(read('South Africa v Australia'), 'Cricket');
 });
 
 test('cricket channel recognition is scoped to the channel when a guide id is shared', () => {
