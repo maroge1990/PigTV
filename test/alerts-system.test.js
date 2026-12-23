@@ -86,7 +86,7 @@ test('a short fault says nothing, nor does its end; a restart does not claim a p
     fail(spare.id, NOW + 30 * MIN); await pass(NOW + 30 * MIN); fail(spare.id, NOW + 39 * MIN); await pass(NOW + 41 * MIN);
     assert.deepEqual(texts(), ['A backup TV provider is not working.']);
     routing.reset(); system._reset(); alerts._reset(); // a restart: the faults are forgotten
-    await pass(NOW + 45 * MIN);
+    await pass(NOW + 45 * MIN); await pass(NOW + 165 * MIN);
     assert.equal(asked.length, 1);
     assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) n FROM alert_episodes').get().n, 0);
 });
@@ -122,8 +122,44 @@ test('a problem that comes and goes is told once, and once more when it has stay
     wrong.disk = [];
     for (let m = 41; m <= 60; m++) await pass(NOW + m * MIN);
     assert.deepEqual(texts().slice(1), ['The server’s disk has room again.']);
-    wrong.disk = low; await pass(NOW + 61 * MIN); assert.equal(asked.length, 2); // back within two hours
-    await pass(NOW + 3 * HOUR); assert.equal(asked.length, 3); // and still so
+    wrong.disk = [...low, ...stop]; await pass(NOW + 61 * MIN);
+    assert.deepEqual(texts().slice(2), ['Nearly full.']); // said to be over, so it is news; the other's end was never said
+    await pass(NOW + 3 * HOUR); assert.deepEqual(texts().slice(3), ['Too full.']); // two hours on
+});
+
+test('one good look as an alert is due does not lose it', async () => {
+    const full = [{ key: 'disk:low', kind: 'diskLow', text: 'Nearly full.' }], quiet = user => alertDevices.setPrefs(user.id, { quietHours: { on: false } });
+    await listen();
+    wrong.disk = full; await pass(NOW + 18 * HOUR); // 6 am: held
+    wrong.disk = []; await pass(NOW + 18.5 * HOUR);
+    wrong.disk = full; await pass(NOW + 18.5 * HOUR + MIN); await pass(NOW + 19 * HOUR);
+    assert.deepEqual(texts(), ['Nearly full.']);
+    const other = await db.users.create({ username: 'third', passwordHash: 'x', role: 'admin' });
+    try { // told to one admin already, held for the other
+        sqlite.getDb().exec('DELETE FROM alerts; DELETE FROM alert_sends; DELETE FROM alert_episodes; DELETE FROM alert_facts WHERE key NOT LIKE \'baseline:%\'');
+        device(other, 5); quiet(other); asked = [];
+        await pass(NOW + DAY + 11 * HOUR); assert.deepEqual(asked.map(a => a.token), ['0005']);
+        wrong.disk = []; await pass(NOW + DAY + 19 * HOUR);
+        wrong.disk = full; await pass(NOW + DAY + 19 * HOUR + MIN);
+        assert.deepEqual(asked.map(a => a.token), ['0005', '0001']);
+        wrong.disk = []; await pass(NOW + DAY + 20 * HOUR); await pass(NOW + DAY + 21 * HOUR);
+        assert.deepEqual(texts().slice(2), Array(2).fill('The server’s disk has room again.'));
+    } finally { await db.users.delete(other.id); }
+});
+
+test('a provider told as down that fails again after a restart is told once it works again; one that does not is forgotten', async () => {
+    const down = async at => { fail(main.id, at); await pass(at); fail(main.id, at + 9 * MIN); await pass(at + 10 * MIN); };
+    const restart = () => { routing.reset(); system._reset(); alerts._reset(); };
+    await listen(); await down(NOW + MIN);
+    assert.equal(asked.length, 1);
+    restart(); await pass(NOW + 20 * MIN); await pass(NOW + 40 * MIN);
+    await down(NOW + 50 * MIN); assert.equal(asked.length, 1); // the same trouble
+    routing.noteProviderSuccess(main.id); await pass(NOW + 70 * MIN); await pass(NOW + 80 * MIN);
+    assert.deepEqual(texts().slice(1), ['The TV provider that was down works again.']);
+    await down(NOW + 3 * HOUR); assert.equal(asked.length, 3);
+    restart(); await pass(NOW + 4 * HOUR); await pass(NOW + 6 * HOUR); await pass(NOW + 6 * HOUR + MIN);
+    assert.equal(asked.length, 3);
+    await down(NOW + 7 * HOUR); assert.equal(asked.length, 4); // a new one
 });
 
 test('the end of a problem goes to who was told of it, if still an admin', async () => {
@@ -193,6 +229,33 @@ test('a new device is told to admins, but not to whoever holds it; what was ther
     asked = [];
     await pairOne(anna, 'Kitchen'); await pass(Date.now() + 2 * MIN);
     assert.deepEqual(asked.map(a => a.token).sort(), ['0001', '0002']);
+});
+
+test('a new device is written down as it is paired, and goes by the switches and quiet hours the account has without it', async () => {
+    const auth = load('auth.mts'), express = require('express'), app = express();
+    app.use(express.json()); app.use('/api/devices', load('routes/devices.mts').default); app.use('/api/alerts', load('routes/alerts.mts').default);
+    const http = app.listen(0, '127.0.0.1'); await new Promise(r => http.once('listening', r));
+    const put = async (token, url, method, body) => { const r = await fetch(`http://127.0.0.1:${http.address().port}/api/${url}`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); assert.equal(r.status, 200); return r.json(); };
+    const pair = async () => { const { code } = deviceAuth.startPairing({ name: 'Phone', platform: 'iOS' }); await put(admin, 'devices/pair/approve', 'POST', { code }); return deviceAuth.pollPairing(code).token; };
+    const admin = auth.generateToken(await db.users.getById(mark.id)), at = Date.now();
+    try {
+        await listen(at); await put(admin, 'alerts', 'PUT', { quietHours: { on: false } });
+        const told = async () => { asked = []; await pass(Date.now()); return asked.map(a => a.token); };
+        const one = await pair();
+        assert.equal(sqlite.getDb().prepare("SELECT COUNT(*) n FROM alerts WHERE kind = 'newDevice'").get().n, 1); // before any look
+        await put(one, 'alerts', 'PUT', { kinds: { newDevice: false }, quietHours: { on: true, from: '00:00', to: '23:59' } });
+        await put(one, 'alerts', 'PUT', { quietHours: { from: '00:01' } });
+        assert.deepEqual(await told(), ['0001']);
+        // the account's own choice counts, made before or after
+        await put(admin, 'alerts', 'PUT', { kinds: { newDevice: true }, quietHours: { on: false } });
+        const two = await pair(); await put(two, 'alerts', 'PUT', { kinds: { newDevice: false } }); await put(two, 'alerts', 'PUT', { kinds: { newDevice: true } });
+        assert.deepEqual(await told(), ['0001']);
+        const three = await pair(); await put(admin, 'alerts', 'PUT', { kinds: { newDevice: false } }); await put(three, 'alerts', 'PUT', { kinds: { newDevice: false } });
+        assert.deepEqual(await told(), []);
+        const four = await pair(); await put(four, 'alerts', 'PUT', { kinds: { newDevice: false } });
+        assert.deepEqual(await told(), []);
+        assert.deepEqual((await put(admin, 'alerts', 'PUT', { kinds: { newDevice: true } })).quietHours, { on: false, from: '00:01', to: '23:59' });
+    } finally { http.close(); }
 });
 
 test('fixtures unread for a day count when a recording rule goes by them', async () => {

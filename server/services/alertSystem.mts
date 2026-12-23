@@ -30,7 +30,8 @@ const DOWN_MS = 10 * MIN;
 const LOW = 1.5, BACK = 1.75;
 /** Too full to record, or the recordings folder is: over at this many times it. */
 const ROOM = 1.25;
-/** Mended once it has looked so for this long, and the same problem is not told again within GAP_MS: some come and go. */
+/** Mended once it has looked so for this long. The same problem is not told again within GAP_MS, unless its end was: some come
+ * and go. As long is one of a provider kept after a restart, which forgets its faults. */
 const OVER_MS = 10 * MIN, GAP_MS = 2 * HOUR;
 /** A provider nobody has tried since its last fault this long ago: that it is down is old news. */
 const UNTRIED_MS = 30 * MIN;
@@ -45,7 +46,7 @@ const NEWS_MS = 2 * DAY;
 /** A problem there is now. `after`: told once it has lasted this long; `source`: only this provider's recordings are at risk.
  * `unsure`: nothing says so now, nor that it is mended: one told stays open, one not told waits, and is forgotten once 'long'. */
 interface Problem { key: string; kind: string; text: string; after?: number; source?: number; unsure?: 'lately' | 'long' | undefined }
-interface Item { key: string; since: number; text: string; over?: boolean }
+interface Item { key: string; since: number; text: string; over?: boolean; /** the paired device it is about */ device?: string }
 interface Episode { key: string; kind: string; since: number; text: string; good: number | null; over: number }
 
 const providers = (): TvSource[] => db.sources.listParsed().filter(s => s.enabled !== false && s.type !== 'epg');
@@ -126,10 +127,12 @@ function toldOf(e: Episode): string[] {
     return store().prepare<[string, string, number], { user_id: string }>(`SELECT DISTINCT a.user_id FROM alerts a, json_each(a.items) i WHERE a.kind = ? AND json_extract(i.value, '$.key') = ?
         AND json_extract(i.value, '$.since') = ? AND EXISTS (SELECT 1 FROM alert_sends s WHERE s.alert_id = a.id AND s.state = 'sent')`).all(e.kind, e.key, e.since).map(r => r.user_id);
 }
-/** Was this same problem, an earlier time, told of this lately? */
+/** Was this same problem, an earlier time, the last that was sent of it, and lately? */
 function toldLately(e: Episode, now: number): boolean {
-    return Boolean(store().prepare(`SELECT 1 FROM alerts a, json_each(a.items) i WHERE a.kind = ? AND a.created_at > ? AND json_extract(i.value, '$.key') = ?
-        AND json_extract(i.value, '$.since') <> ? AND json_extract(i.value, '$.over') IS NULL LIMIT 1`).get(e.kind, now - GAP_MS, e.key, e.since));
+    const last = store().prepare<[string, string, number], { at: number; over: number | null }>(`SELECT a.created_at AS at, json_extract(i.value, '$.over') AS over FROM alerts a, json_each(a.items) i
+        WHERE a.kind = ? AND json_extract(i.value, '$.key') = ? AND json_extract(i.value, '$.since') <> ? AND EXISTS (SELECT 1 FROM alert_sends s WHERE s.alert_id = a.id AND s.state = 'sent')
+        ORDER BY a.id DESC, i.key DESC LIMIT 1`).get(e.kind, e.key, e.since);
+    return Boolean(last && !last.over && last.at > now - GAP_MS);
 }
 /** Is a recording due within a day (of this provider's)? */
 function atRisk(now: number, source: number | undefined): boolean {
@@ -162,11 +165,13 @@ function episodes(now: number, admins: string[]): Fact<Item>[] {
         }
         for (const e of own.filter(x => !problems.some(p => p.key === x.key))) {
             const key = `${e.key}:${e.since}:over`, text = overText(e.key);
-            const mended = part !== 'provider' || (seenHere.has(e.key) && providers().some(s => `provider:${s.id}` === e.key));
-            const users = e.over || !text || !mended ? [] : toldOf(e).filter(u => admins.includes(u));
-            if (!users.length) { seenHere.delete(e.key); db.prepare('DELETE FROM alert_episodes WHERE key = ?').run(e.key); continue; }
+            const gone = part === 'provider' && !providers().some(s => `provider:${s.id}` === e.key);
+            const users = e.over || !text || gone ? [] : toldOf(e).filter(u => admins.includes(u));
+            // after a restart nobody knows: open a while for its next fault, then forgotten
+            const unknown = part === 'provider' && !seenHere.has(e.key), stale = unknown && e.good !== null && now - e.good >= GAP_MS;
+            if (!users.length || stale) { seenHere.delete(e.key); db.prepare('DELETE FROM alert_episodes WHERE key = ?').run(e.key); continue; }
             if (e.good === null) { db.prepare('UPDATE alert_episodes SET good = ? WHERE key = ?').run(now, e.key); continue; }
-            if (now - e.good < OVER_MS) continue;
+            if (unknown || now - e.good < OVER_MS) continue;
             seenHere.delete(e.key);
             db.prepare('UPDATE alert_episodes SET over = 1 WHERE key = ?').run(e.key);
             fact(key, e, { key: e.key, since: e.since, text: text!, over: true }, users);
@@ -183,10 +188,10 @@ function kindOf(id: string, still: (i: Item, now: number) => boolean): Kind<Item
         still: (i, _user, now) => still(i, now),
         words: items => ({ title: TITLES[id]!, body: [...new Set(items.map(i => i.text))].join(' '), about: items.length > 1 ? { kind: id, count: items.length } : { kind: id } }) };
 }
-/** A problem while it lasts; its end unless it is back. */
+/** A problem until it is over (one good look is not that: it would count as told); its end unless it is back. */
 function lasting(i: Item): boolean {
     const e = episode(i.key);
-    return i.over ? !e : e?.since === i.since && e.good === null;
+    return i.over ? !e : e?.since === i.since;
 }
 
 interface Ending { key: string; text: string }
@@ -206,18 +211,23 @@ const id = 'system', kinds: Kind[] = [
     kindOf('backupFailed', lasting)
 ];
 
+/** The devices paired lately. */
+function paired(now: number, { admins, users }: Listeners): Fact<Item>[] {
+    return newDevices(now).map(d => {
+        const key = `device:${d.id}`;
+        return { key, kind: 'newDevice', item: { key, since: now, text: `“${tidy(d.name) || 'A device'}” can now use your PigTV server. If that wasn’t you, remove it in Settings.`, device: d.id },
+            users: admins.filter(a => users.includes(a)), expiresAt: now + NEWS_MS, notTo: d.id };
+    });
+}
+
 /** Everything there is to tell now, told before or not (alerts.mts knows). */
 function facts(now: number, { admins, users }: Listeners): Fact<Item>[] {
     const listening = admins.filter(a => users.includes(a));
     // looked at with nobody to tell too: an admin whose device joins later hears only what is new then
     const out = episodes(now, listening);
     for (const e of endings(now)) out.push({ key: e.key, kind: 'subscriptionEnding', item: { key: e.key, since: now, text: e.text }, users: listening, expiresAt: now + NEWS_MS });
-    for (const d of newDevices(now)) {
-        const key = `device:${d.id}`;
-        out.push({ key, kind: 'newDevice', item: { key, since: now, text: `“${tidy(d.name) || 'A device'}” can now use your PigTV server. If that wasn’t you, remove it in Settings.` }, users: listening, expiresAt: now + NEWS_MS, notTo: d.id });
-    }
-    return out;
+    return [...out, ...paired(now, { admins, users })];
 }
 
 function _reset(): void { seenHere.clear(); lastFault.clear(); backupRead = null; }
-export { id, kinds, facts, _reset };
+export { id, kinds, facts, paired, _reset };

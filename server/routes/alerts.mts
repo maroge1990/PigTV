@@ -60,7 +60,7 @@ router.put('/', (req, res) => {
     if (quietHours !== undefined && !(isObject(quietHours) && Object.entries(quietHours).every(([k, v]) => (k === 'on' ? typeof v === 'boolean' : (k === 'from' || k === 'to') && alertDevices.isTime(v))))) {
         return bad(res, 'quietHours takes on (true or false), from and to (HH:MM)');
     }
-    alertDevices.setPrefs(req.user!.id, { ...(kinds ? { kinds: kinds as Record<string, boolean> } : {}), ...(quietHours ? { quietHours } : {}) });
+    alertDevices.setPrefs(req.user!.id, { ...(kinds ? { kinds: kinds as Record<string, boolean> } : {}), ...(quietHours ? { quietHours } : {}) }, req.user!.deviceId ?? null);
     res.json(view(req));
 });
 

@@ -72,26 +72,43 @@ function forgetUser(userId: number | string, { account = false }: { account?: bo
     db.prepare('DELETE FROM game_reminders WHERE user_id = ?').run(user);
 }
 
+/** As kept: `by`, the paired device that switched a kind off, or last changed the quiet hours and what they were before it did. */
+interface Held { off: string[]; quietHours: QuietHours; by: { kinds: Record<string, string>; quiet?: { device: string; before: QuietHours } } }
+
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const isTime = (v: unknown): v is string => typeof v === 'string' && TIME.test(v);
 
-function prefs(userId: number | string): Prefs {
+const isQuiet = (q: Partial<QuietHours> | undefined): q is QuietHours => Boolean(q && typeof q.on === 'boolean' && isTime(q.from) && isTime(q.to));
+function heldPrefs(userId: number | string): Held {
     const row = getDb().prepare<[string], { data: string }>('SELECT data FROM alert_prefs WHERE user_id = ?').get(String(userId));
-    let held: Partial<Prefs> = {};
-    try { held = row ? JSON.parse(row.data) as Partial<Prefs> : {}; } catch { /* unreadable: as never set */ }
+    let held: Partial<Held> = {};
+    try { held = row ? JSON.parse(row.data) as Partial<Held> : {}; } catch { /* unreadable: as never set */ }
     const quiet = held.quietHours;
     return {
         off: Array.isArray(held.off) ? held.off.filter(k => typeof k === 'string') : [],
-        quietHours: quiet && typeof quiet.on === 'boolean' && isTime(quiet.from) && isTime(quiet.to) ? { on: quiet.on, from: quiet.from, to: quiet.to } : { ...QUIET }
+        quietHours: isQuiet(quiet) ? { on: quiet.on, from: quiet.from, to: quiet.to } : { ...QUIET },
+        by: { kinds: { ...held.by?.kinds }, ...(held.by?.quiet && isQuiet(held.by.quiet.before) ? { quiet: held.by.quiet } : {}) }
     };
 }
-function setPrefs(userId: number | string, change: { kinds?: Record<string, boolean>; quietHours?: Partial<QuietHours> }): void {
+/** `without`: as they are but for what these paired devices changed. */
+function prefs(userId: number | string, without: string[] = []): Prefs {
+    const { off, quietHours, by } = heldPrefs(userId);
+    return { off: off.filter(k => !without.includes(by.kinds[k] ?? '')), quietHours: by.quiet && without.includes(by.quiet.device) ? { ...by.quiet.before } : quietHours };
+}
+/** `device`: the paired device that asks for it; null after a password sign-in. */
+function setPrefs(userId: number | string, change: { kinds?: Record<string, boolean>; quietHours?: Partial<QuietHours> }, device: string | null = null): void {
     const db = getDb();
     db.transaction(() => {
-        const now = prefs(userId), off = new Set(now.off);
-        for (const [kind, on] of Object.entries(change.kinds ?? {})) { if (on) off.delete(kind); else off.add(kind); }
+        const now = heldPrefs(userId), off = new Set(now.off), { by } = now;
+        for (const [kind, on] of Object.entries(change.kinds ?? {})) {
+            if (on) { off.delete(kind); delete by.kinds[kind]; } else if (!off.has(kind)) { off.add(kind); if (device) by.kinds[kind] = device; }
+        }
+        const quietHours = { ...now.quietHours, ...change.quietHours };
+        if (JSON.stringify(quietHours) !== JSON.stringify(now.quietHours) && by.quiet?.device !== device) {
+            if (device) by.quiet = { device, before: now.quietHours }; else delete by.quiet;
+        }
         db.prepare('INSERT OR REPLACE INTO alert_prefs (user_id, data) VALUES (?, ?)')
-            .run(String(userId), JSON.stringify({ off: [...off].sort(), quietHours: { ...now.quietHours, ...change.quietHours } }));
+            .run(String(userId), JSON.stringify({ off: [...off].sort(), quietHours, by }));
     })();
 }
 

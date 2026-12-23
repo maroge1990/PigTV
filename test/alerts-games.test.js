@@ -350,6 +350,60 @@ test('a change taken back before it was told, or while the alert waited for the 
     assert.deepEqual(bodies(), ['Now Thu 24 Dec, 8:00 pm.']);
 });
 
+test('a game put off is on again whenever it gets its new day, long after the start it had', async () => {
+    await listen();
+    game(1, t(24, 19)); game(2, t(24, 19), { b: 'Essendon' }); await pass(NOW + MIN);
+    game(1, t(24, 19), { state: 'postponed' }); game(2, t(24, 19), { b: 'Essendon', state: 'postponed' }); await minutes(NOW + 2 * MIN, NOW + 13 * MIN);
+    asked = [];
+    game(1, t(27, 14)); await minutes(t(25, 12), t(25, 12, 12));
+    assert.deepEqual(bodies(), ['On again: Sun 27 Dec, 2:00 pm.']);
+    asked = []; const later = t(24, 12) + 14 * DAY;
+    await pass(later); game(2, later + 5 * DAY, { b: 'Essendon' }); await minutes(later + MIN, later + 13 * MIN);
+    assert.deepEqual(bodies(), ['On again: Tue 12 Jan, 12:00 pm.']);
+});
+
+test('held through the night, a change is told as it is in the morning, against what was last heard', async () => {
+    await listen();
+    game(1, t(24, 19)); await pass(NOW + MIN);
+    game(1, t(24, 21)); await minutes(t(23, 22, 5), t(23, 22, 17)); // held
+    game(1, t(24, 21, 5)); await minutes(t(23, 23), t(23, 23, 12)); // too little to be told by itself
+    await minutes(t(24, 7), t(24, 7, 12));
+    assert.deepEqual(bodies(), ['Now Thu 24 Dec, 9:05 pm.']);
+});
+
+test('a change just before the morning is told once, and not at all when it goes back to what was last heard', async () => {
+    await listen();
+    game(1, t(24, 19)); game(2, t(24, 20), { b: 'Essendon' }); await pass(NOW + MIN);
+    game(1, t(24, 21)); game(2, t(24, 22), { b: 'Essendon' }); await minutes(t(23, 22, 5), t(23, 22, 17));
+    game(1, t(24, 21, 30)); game(2, t(24, 20), { b: 'Essendon' }); await minutes(t(24, 6, 56), t(24, 7, 20));
+    assert.deepEqual(texts(), [{ title: 'Geelong Cats v Carlton', body: 'Now Thu 24 Dec, 9:30 pm.' }]);
+});
+
+test('a change taken back right after it was told is told too', async () => {
+    await listen();
+    game(1, t(24, 19)); await pass(NOW + MIN);
+    game(1, t(24, 21)); await minutes(NOW + 2 * MIN, NOW + 12 * MIN);
+    assert.deepEqual(bodies(), ['Now Thu 24 Dec, 9:00 pm.']);
+    game(1, t(24, 19)); await minutes(NOW + 13 * MIN, NOW + 25 * MIN);
+    assert.deepEqual(bodies().slice(1), ['Now Thu 24 Dec, 7:00 pm.']);
+});
+
+test('a game of no known stage that is called off is told to who asked for it, with scores shown', async () => {
+    const run = async ({ ask = true, hide = false, stage } = {}) => {
+        const n = run.n = (run.n || 0) + 1, at = NOW + n * 31 * MIN;
+        follow(mark, AFL(['Geelong Cats']), hide); game(n, t(24, 19), { stage }); await pass(at);
+        if (ask) sqlite.getDb().prepare('INSERT INTO game_reminders (user_id, game_id, created_at) VALUES (?, ?, 1)').run(String(mark.id), id(n));
+        asked = []; game(n, t(24, 19), { stage, state: 'cancelled' }); await minutes(at + MIN, at + 12 * MIN);
+        const off = bodies(); asked = []; game(n, t(24, 19), { stage }); await minutes(at + 13 * MIN, at + 24 * MIN);
+        return [...off, ...bodies()];
+    };
+    device(anna, 2); await listen();
+    assert.deepEqual(await run(), ['Called off.', 'On again: Thu 24 Dec, 7:00 pm.']);
+    assert.deepEqual(await run({ ask: false }), []);
+    assert.deepEqual(await run({ hide: true }), []);
+    assert.deepEqual(await run({ stage: 'East 1st Round - Game 7' }), []);
+});
+
 test('a game brought forward from three days off to tomorrow is told', async () => {
     await listen();
     game(1, t(26, 19)); await pass(NOW + MIN);

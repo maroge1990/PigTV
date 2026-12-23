@@ -39,8 +39,8 @@ export interface Kind<I = any> {
     category: string;
     /** is it still true, and still news for this account? Asked as it is sent. */
     still(item: I, userId: string, now: number, admin: boolean): boolean;
-    /** null: on a closer look there is nothing to say */
-    words(items: I[], userId: string, now: number): Words | null | Promise<Words | null>;
+    /** null: on a closer look there is nothing to say. `alertId`: those before it, to this account, have lower ones */
+    words(items: I[], userId: string, now: number, alertId: number): Words | null | Promise<Words | null>;
 }
 /** One thing to tell. `users` empty: seen, and nobody is told. `expiresAt`: of no use after. */
 export interface Fact<I = any> { key: string; kind: string; item: I; users: string[]; expiresAt: number; urgent?: boolean; /** the paired device it is about: not sent there */ notTo?: string }
@@ -80,6 +80,10 @@ function shownFor(store: Db, userId: string, fact: Fact, now: number): string | 
         AND json_extract(items, '$[0].game') = ? ORDER BY id DESC LIMIT 1`).get(userId, now - REPLACES_MS, game)?.uuid ?? null;
 }
 
+/** The account's switches and quiet hours for an alert: what a paired device it is about has changed in them does not count. */
+const prefsFor = (alert: AlertRow): alertDevices.Prefs =>
+    alertDevices.prefs(alert.user_id, (JSON.parse(alert.items) as { device?: string }[]).flatMap(i => i.device ?? []));
+
 /** Write a new fact down for everyone it is for. */
 function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<string, User>, now: number): void {
     const store = sqlite.getDb(), kind = kindOf.get(fact.kind)!;
@@ -88,7 +92,7 @@ function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<strin
         for (const id of fact.users) {
             const user = users.get(id), devices = listening.get(id);
             if (!user || !devices || (kind.adminOnly && !isAdmin(user))) continue;
-            const prefs = alertDevices.prefs(id), notBefore = kind.asked ? now : alertDevices.afterQuiet(prefs.quietHours, now);
+            const prefs = alertDevices.prefs(id, fact.notTo ? [fact.notTo] : []), notBefore = kind.asked ? now : alertDevices.afterQuiet(prefs.quietHours, now);
             if (prefs.off.includes(kind.id) || notBefore >= fact.expiresAt) continue;
             // the latest of its kind, while it is fresh or still held back: this joins it
             const last = store.prepare<[string, string, number, number], AlertRow>(`SELECT * FROM alerts WHERE user_id = ? AND kind = ? AND (created_at > ? OR not_before > ?)
@@ -119,7 +123,7 @@ async function recipient(alert: AlertRow, kind: Kind, installId: string, now: nu
     const user = await db.users.getById(alert.user_id), device = alertDevices.get(installId);
     if (!user || !device || !device.enabled || device.user_id !== alert.user_id || alert.expires_at <= now) return null;
     if ((user.sessionEpoch || 0) !== device.epoch || !deviceAuth.isDeviceValid(device.device_id) || (kind.adminOnly && !isAdmin(user))) return null;
-    return alertDevices.prefs(alert.user_id).off.includes(kind.id) ? null : { device, user };
+    return prefsFor(alert).off.includes(kind.id) ? null : { device, user };
 }
 /** What to send for this row now, or null: it is out of date, or no longer for this device. */
 async function pushFor(alert: AlertRow, installId: string, clock: () => number): Promise<pushSend.Push | null> {
@@ -127,7 +131,7 @@ async function pushFor(alert: AlertRow, installId: string, clock: () => number):
     if (!kind || !to) return null;
     const items = (JSON.parse(alert.items) as unknown[]).filter(i => kind.still(i, alert.user_id, now, isAdmin(to.user)));
     if (!items.length) return null;
-    const words = await kind.words(items, alert.user_id, now);
+    const words = await kind.words(items, alert.user_id, now, alert.id);
     // the words can take a while (the Sport page): someone may have signed out meanwhile
     const last = words ? await recipient(alert, kind, installId, clock()) : null;
     if (!words || !last) return null;
@@ -157,7 +161,7 @@ async function drain(clock: () => number): Promise<void> {
                     .run(state, nextAt, row.alert_id, row.install_id, alert?.rev ?? null);
             };
             // each time, not only the first: quiet hours may have begun, or been changed, since it was written down
-            const hold = alert && !kindOf.get(alert.kind)?.asked ? alertDevices.afterQuiet(alertDevices.prefs(alert.user_id).quietHours, now) : now;
+            const hold = alert && !kindOf.get(alert.kind)?.asked ? alertDevices.afterQuiet(prefsFor(alert).quietHours, now) : now;
             if (alert && hold > now && hold < alert.expires_at) {
                 store.prepare("UPDATE alert_sends SET next_at = ? WHERE alert_id = ? AND install_id = ?").run(hold, row.alert_id, row.install_id);
                 store.prepare('UPDATE alerts SET not_before = ? WHERE id = ?').run(hold, alert.id);
@@ -191,6 +195,17 @@ function joined(now = Date.now()): void {
         if (begun(source)) continue;
         try { begin(source, source.facts(now, { admins: [], users: [] }), now); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); } // the next look does it
     }
+}
+
+/** A device has just been paired: written down now, for the devices there are now, and sent at the next look. */
+async function paired(now = Date.now()): Promise<void> {
+    try {
+        const listening = available() ? alertDevices.listening() : null;
+        if (!listening?.size || !begun(alertSystem)) return;
+        const users = new Map((await db.users.getAll()).map(u => [String(u.id), u]));
+        const listeners = { admins: [...users.values()].filter(isAdmin).map(u => String(u.id)), users: [...listening.keys()] };
+        for (const f of alertSystem.paired(now, listeners)) tell(f, listening, users, now);
+    } catch (err) { console.warn('[Alerts] A new device was not written down:', (err as Error).message); } // the next look does it
 }
 
 async function look(clock: () => number): Promise<void> {
@@ -253,4 +268,4 @@ function start(): void {
 
 function _reset(): void { paused = null; said = ''; prunedAt = 0; }
 
-export { start, pass, joined, sendTest, available, kindsFor, _reset };
+export { start, pass, joined, paired, sendTest, available, kindsFor, _reset };

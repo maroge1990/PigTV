@@ -1991,7 +1991,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
 | `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |
 | `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old; when they update again | | `SERVER` |
-| `newDevice` | A device was paired, by anyone; not to that device itself | | `NEW_DEVICE` |
+| `newDevice` | A device was paired, by anyone; not to that device itself, whose own changes to the switches and quiet hours do not count for it | | `NEW_DEVICE` |
 | `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
 
 - The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
@@ -2001,7 +2001,8 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   only its stage, in this server's own words ("your semi-final"), never the feed's; a game whose stage
   is not known is "your game", unless its competition has no finals. Any other
   recording is its title, or "your recording" when the title could carry a result, a sport rule booked it, or Hide scores is on. A
-  final, a game of a series or one of an unknown stage that is called off is not told at all: it can mean it was not needed. No length of a recording, picture, channel, provider or error text either.
+  final, a game of a series or one of an unknown stage that is called off is not told at all: it can mean it was not needed (one of an
+  unknown stage is told to who set Remind me for it, with Hide scores off). No length of a recording, picture, channel, provider or error text either.
 - One alert a thing. Recordings of a kind within 30 minutes share one, which takes the first one's place on the device. In quiet
   hours it waits for their end, and says then what is still true: one already watched, deleted or dismissed is left out. One about
   a recording the account has on screen is not sent. A clash found in quiet hours whose later start comes before they end is not
@@ -2014,6 +2015,8 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   (no channel lists it, which the words say, or the server could not tell), `GAMES` (several that start within 15 minutes).
   `badges`: both sides' crests in the card's order, public ESPN addresses (`https://a.espncdn.com/…`), sent with
   `mutable-content: 1` so the app can draw them; absent when a side has none or may not be named. A time ESPN has not settled
-  is never gone by, nor is a game ESPN has dropped. A change is told against what was told last, so one taken back in between is not. `recordingReady` about a game takes the place of that game's own alert.
+  is never gone by, nor is a game ESPN has dropped. A change is told against what the account last heard of that game, so one taken back in between is not, and one held through the night
+  says how it is in the morning. A game put off is told as on again whenever it gets a new day. `recordingReady` about a game takes the place of that game's own alert.
 - The server's own alerts never name a provider ("Your main TV provider"). Only an admin's `kinds` have them. A problem is said
-  once, its end (once it has held for 10 minutes) once to who was told of it, the same one again no sooner than two hours later, and again each day it lasts only while a recording is due within a day.
+  once, its end (once it has held for 10 minutes) once to who was told of it, the same one again once its end was told, else no sooner
+  than two hours later, and again each day it lasts only while a recording is due within a day.
