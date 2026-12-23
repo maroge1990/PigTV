@@ -131,6 +131,20 @@ export function regionOf({ name, group, tvgId }: ChannelInput = {}): string | nu
     return flagRegion(g);
 }
 
+/**
+ * A name without its region prefix, quality tags and punctuation, every other word kept (a city, a state, what is in brackets),
+ * in any script: two names of one stream that differ only in how they are written.
+ */
+export function plainName(name: unknown): string {
+    let s = fold(name);
+    for (let i = 0; i < 2; i++) {
+        const m = PREFIX.exec(s);
+        if (!m || !country(m[1])) break;
+        s = s.slice(m[0].length);
+    }
+    return s.replace(/\+/g, ' plus ').split(/[^\p{L}\p{N}]+/u).filter(t => t && !QUALITY_WORD.test(t)).join(' ');
+}
+
 /** The words of a name that identify the channel (see nameKey). */
 export function nameTokens(name: unknown): string[] {
     let s = fold(name);
