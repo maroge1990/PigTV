@@ -601,6 +601,17 @@ test('#581: a link rejected before the feed is opened makes no connection to tha
     } finally { replaceExport(ingest, 'subscribe', realSubscribe); replaceExport(coordinator, 'takeoverDecided', decided); relist(); await noBackup(); }
 });
 
+test('#581: after a restore, a folder holding only a piece still being written is kept', async () => {
+    const id = recordings.lastId() + 60;
+    const dir = path.join(workRoot, `rec-${id}`, 'e1');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'a000000.ts.tmp'), 'ANOTHER PROGRAMME');
+    const old = new Date(Date.now() - 3600e3);
+    fs.utimesSync(path.dirname(dir), old, old);
+    await segments.removeOrphanWork(Date.now());
+    assert.equal(keptOf(id).length, 1);
+});
+
 // ---- #570: an older backup was restored: recordings-work holds what this database does not know ----
 function strangersFolder(id) {
     const dir = path.join(workRoot, `rec-${id}`, 'e1');

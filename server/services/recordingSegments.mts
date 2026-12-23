@@ -836,7 +836,7 @@ function setAside(dir: string): void {
     fs.renameSync(dir, kept);
     console.warn(`[Recordings] ${path.basename(dir)} holds a recording this database does not know (was an older backup restored?): kept as ${kept}`);
 }
-const holdsFootage = (dir: string): boolean => epochs(dir).some(e => fs.readdirSync(e.dir).some(f => /^a\d+\.ts$/.test(f)));
+const holdsFootage = (dir: string): boolean => epochs(dir).some(e => fs.readdirSync(e.dir).some(f => /^a\d+\.ts(\.tmp)?$/.test(f))); // #581: a first piece cut off in the writing is footage too
 // #570: folders with another recording's pieces that could not be renamed, by number: no recording gets that number, and it is tried again.
 const KEPT_KEY = 'recordings_kept_folders';
 function keptFolders(): number[] {
