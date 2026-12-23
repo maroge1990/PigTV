@@ -228,12 +228,25 @@ Object.assign(RecordingsPage.prototype, {
         return `${title ? `${title} had` : 'It had'} already ended, so there was nothing to cancel.`;
     },
 
+    /** Whether a booking read again is still for the channel (its stable id first) and start it had. */
+    sameAiring(now, was) {
+        return String(now.source_id) === String(was.source_id) && Number(now.program_start) === Number(was.program_start)
+            && (now.channel_stable_id && was.channel_stable_id ? String(now.channel_stable_id) === String(was.channel_stable_id)
+                : String(now.channel_item_id) === String(was.channel_item_id));
+    },
+
     // Cancel and Skip have Undo; stopping a recording in progress cannot be undone, so it asks first.
     // #417: both go to the cancel-only route, which never deletes. `shown`: the booking as its pop-up was opened with it, which
     // is what is cancelled: a refresh behind the pop-up may have brought it moved to another channel or airing.
     async cancelScheduled(id, { skip = false, shown = null } = {}) {
         const item = (this.data.upcoming || []).find(x => String(x.id) === String(id)) || shown, booking = shown || item || null;
         if (item && item.status === 'recording') {
+            // It has begun, but on another channel or airing than its pop-up says: not the one the person means to stop.
+            if (shown && shown.status !== 'recording' && !this.sameAiring(item, shown)) {
+                UI.toast(API.recordings.notCancelled({ status: 409, code: 'moved' }, shown.title));
+                await this.refresh();
+                return;
+            }
             if (!await PopUp.askStop(item.title)) return;
             try {
                 await API.recordings.cancelScheduled(id);

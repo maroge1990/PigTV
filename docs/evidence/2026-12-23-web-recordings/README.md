@@ -18,3 +18,5 @@ Chromium against a server with made-up recordings, bookings and rules; no real p
   those the card was drawn with go. Its cancels carry the same conditions as the Guide's.
 - Fourth check, fixed: a booking is cancelled as its pop-up showed it, also when a refresh brought it moved behind the pop-up; in Sport Cancel is
   off until the booking has been read; Select several chooses what the card showed.
+- Fifth check, fixed: each recording in a card's pop-up has its own ⋯ menu (Delete, Download and Find breaks for that one alone; driven in
+  Chromium with a right-click and by touch); Cancel on a booking that was moved and has begun stops nothing.
