@@ -392,6 +392,32 @@ test('Record does not wait for a page that is still reading its list, before the
     }
 });
 
+// The cancel's Undo is over and it is asking whether the recording has begun: a rule added then would find the booking, which then goes.
+test('Record every episode while the cancel is still checking waits until that one is sent and answered', async () => {
+    const { context } = browser();
+    const at = Date.now() + 3600000, did = [], airing = { sourceId: 1, channelItemId: 'pos_4', programStart: at };
+    let answer;
+    const start = (rule_id) => context.UI.undoable('Recording cancelled', { booking: { id: 41, rule_id, source_id: 1, channel_item_id: 'pos_4', program_start: at }, undo() {}, commit: async (ctl) => {
+        ctl.hold();
+        await Promise.race([new Promise(() => {}), ctl.left]); // the list never answers
+        if (ctl.withdrawn) { did.push('withdrawn'); ctl.dispatched(); return; }
+        const sent = new Promise((r) => { answer = r; });
+        did.push('sent'); ctl.dispatched(sent);
+        await sent;
+    } });
+    start(null);
+    context.toasts.at(-1)[1].onEnd('timeout');
+    let settled = false;
+    const waits = context.UI.settleBooking(airing).then(() => { settled = true; });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual([did, settled], [['sent'], false], 'sent at once, its answer waited for');
+    answer();
+    await waits;
+    start(3);
+    context.toasts.at(-1)[1].onEnd('timeout');
+    assert.equal(context.UI.waitingCancel(airing).rule_id, 3, 'one a rule booked can still be put back');
+});
+
 test('recording another listing that starts within the same minute leaves the cancel of the first alone', async () => {
     const { context } = browser();
     const at = Date.now() + 3600000, airing = { sourceId: 1, channelItemId: 'pos_4', programStart: at + 30000 };

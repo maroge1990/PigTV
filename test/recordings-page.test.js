@@ -755,6 +755,35 @@ test('Select several from a card\'s menu chooses what the card showed; a booking
     assert.equal(bodies[0].expect.stableId, 's1');
 });
 
+test('each recording in a card\'s pop-up has a menu of its own: what a single one offers, for that one alone', async () => {
+    const episode = (id, over) => REC({ id, title: 'Bluey', started_at: id, scheduled_id: id, ...over });
+    const { page, asked, popups, context } = recordingsPage();
+    page.renderRecordings([episode(4, { ad_detect_status: 'done' }), episode(5, { position_sec: 300 }), episode(6, { status: 'recording' })]);
+    page.openEntry(page.allEntries()[0].key);
+    const menus = Object.fromEntries(popups[0].spec.rows.map((row, i) => [page.allEntries()[0].items[i].id, row.more()]));
+    const labels = (id) => [...menus[id]].map(r => r.label);
+    assert.deepEqual(labels(4), ['Watched', 'Download', 'Find breaks again', 'Delete']);
+    assert.deepEqual(labels(5), ['Start again', 'Watched', 'Download', 'Find breaks', 'Delete']);
+    assert.deepEqual(labels(6), ['Delete']);
+    assert.match(menus[4][1].href, /recordings\/4\//);
+    await menus[5].find(r => r.label === 'Delete').run();
+    assert.deepEqual([...page.pending.keys()], ['recording:5'], 'only that episode');
+    assert.equal(asked.length, 0, 'one recording is not the series: Undo is enough');
+    assert.equal(lastToast(context)[0], 'Recording deleted');
+});
+
+test('Cancel in a pop-up whose booking was moved and has begun meanwhile stops nothing; begun where it was, it asks first', async () => {
+    const start = Date.now() + 60000, row = { id: 5, title: 'Later', status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', program_start: start, program_end: start + 3600e3 };
+    for (const [now, stops] of [[{ channel_item_id: 'pos_7', channel_stable_id: 's7' }, false], [{ program_start: start - 3600e3 }, false], [{ channel_item_id: 'pos_9' }, true]]) {
+        const { page, calls, asked, context } = recordingsPage((url) => jsonResponse(url.includes('/scheduled') ? [{ ...row, ...now, status: 'recording' }] : []));
+        page.data.upcoming = [{ ...row, ...now, status: 'recording' }];
+        await page.cancelScheduled(5, { shown: row });
+        assert.equal(cancels(calls).length, stops ? 1 : 0, JSON.stringify(now));
+        assert.equal(asked.length, stops ? 1 : 0);
+        if (!stops) assert.equal(lastToast(context)[0], 'Later is no longer set to record there, so nothing was cancelled.');
+    }
+});
+
 test('a cancel says which channel and airing it is for; refused as started or moved meanwhile, it says so and shows the list again', async () => {
     const start = Date.now() + 3600e3, row = { id: 5, title: 'Later', status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', channel_stable_id: 's1', program_start: start, program_end: start + 1 };
     for (const [code, words] of [['started', 'Later has started recording, so it was not cancelled.'], ['moved', 'Later is no longer set to record there, so nothing was cancelled.']]) {
