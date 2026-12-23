@@ -7,7 +7,7 @@ Plain scripts in `public/`, no build step. `index.html` lists them in load order
 | Start, navigation, server calls | `js/app.js`, `js/api.js`, `js/ui.js` (dialogs, toasts, shared pieces) |
 | Live TV list | `js/pages/LivePage.js`, `js/components/ChannelList.js`, `js/components/channels/` |
 | Player | `js/components/VideoPlayer.js`, `js/components/player/` (session, controls, recovery, tracks) |
-| Guide | `js/pages/Guide.js`, `js/components/EpgGuide.js`, `js/components/guide/` |
+| Guide | `js/pages/Guide.js`, `js/components/EpgGuide.js`, `js/components/guide/` (Band: categories and days; ChannelDay; ProgrammeMenu; Recording) |
 | Recordings | `js/pages/RecordingsPage.js`, `js/pages/recordings/`, `js/recordingsFeed.js` |
 | Sport | `js/pages/SportsPage.js`, `js/pages/SportView.js`, `js/pages/sport/` |
 | Settings (menu, Status, every panel) | `js/pages/Settings.js`, `js/pages/settings/`, `SportSettings.js`, `ProvidersSettings.js`, `BackupLinksSettings.js` |

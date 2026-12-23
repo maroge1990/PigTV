@@ -110,7 +110,6 @@ const ROWS = [
     // public/js/components/EpgGuide.js
     { file: 'js/components/EpgGuide.js', text: 'navigateTo', why: '0010: Guide → Live TV: navigation call' },
     { file: 'js/components/EpgGuide.js', bre: 'channelId.*sourceId', why: '0010: Guide → Live TV: ID-based lookup' },
-    { file: 'js/components/EpgGuide.js', text: 'resize-handle', why: '0017: guide cell + transcode + uncategorized: whole-cell click guard' },
     { file: 'js/components/EpgGuide.js', bre: 'API.library.guide({ start, end, limit: 500, cursor })', why: '0121: the web reads /api/library (W2.1): the guide pages /api/library/guide with a cursor' },
     { file: 'js/components/EpgGuide.js', bre: '/proxy/xtream\\|/proxy/epg\\|API\\.proxy', absent: true, why: '0121: the web reads /api/library (W2.1): public/js/components/EpgGuide.js no longer calls the Xtream-emulation or whole-EPG routes' },
 
@@ -518,7 +517,7 @@ test('#276 one rose button (btn-primary) per screen; a per-row action is never r
         'pages/SportView.js': [0, 'the Sport pages\' rose button is the hero\'s Watch or Remind me (.pill.primary)'],
         'pages/ProvidersSettings.js': [1, 'Add provider on the one new card; a saved card\'s Save is secondary'],
         'pages/SportSettings.js': [1, 'Follow this sport'],
-        'components/EpgGuide.js': [1, 'Record in the programme dialog'],
+        'components/EpgGuide.js': [2, 'the first action of a programme\'s window; Watch in a channel\'s'],
         'components/SourceManager.js': [0, 'Show on a new group is a per-row action'],
         'components/ChannelList.js': [0, ''], 'pages/Settings.js': [0, ''], ...Object.fromEntries(SETTINGS_FILES.map((f) => [f, [0, '']])), 'pages/StatusPage.js': [0, ''], 'pages/BackupLinksSettings.js': [0, ''], 'ui.js': [1, 'a state block\'s action may ask for primary: true']
     };

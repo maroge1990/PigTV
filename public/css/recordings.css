@@ -296,13 +296,6 @@
 .btn-close:hover {
   color: var(--color-text-primary);
 }
-.epg-channel-info:hover .epg-channel-name {
-  color: var(--color-accent-hover);
-}
-.epg-channel-info .resize-handle,
-.epg-channel-info .favorite-btn {
-  cursor: default;
-}
 
 /* Go-to-live button. Dimmed when already at the live edge. */
 /* D-85 (S1): at the live edge the button is the state, a red dot and "Live" in red, never dimmed; behind, it is the

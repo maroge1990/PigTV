@@ -31,6 +31,9 @@
   --color-bg-tertiary: #251E2E;
   /* the gone part of the programme on now in the Guide: darker than a cell in both appearances */
   --color-epg-elapsed: color-mix(in srgb, var(--color-bg-primary) 70%, var(--color-bg-tertiary));
+  /* the rest of it: a step above the other cells */
+  --color-epg-now: color-mix(in srgb, var(--color-text-primary) 7%, var(--color-bg-tertiary));
+  --color-epg-now-hover: color-mix(in srgb, var(--color-text-primary) 12%, var(--color-bg-tertiary));
 
   --color-accent: #EF7AAE;
   --color-on-accent: #442A19;
@@ -144,7 +147,6 @@
   --tabbar-height: 0px; /* the phone's tab bar, at the foot */
   --bars-height: calc(var(--navbar-height) + var(--tabbar-height));
   --sidebar-width: 320px;
-  --epg-sidebar-width: 250px;
 
   /* Safe area insets for notched devices */
   --safe-area-inset-top: env(safe-area-inset-top, 0px);

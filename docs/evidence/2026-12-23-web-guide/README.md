@@ -1,0 +1,10 @@
+# Web TV Guide: the approved grid, day buttons, category list and the phone's rows (23 Dec 2026)
+
+Chromium against a server with made-up channels and programmes; no real provider was used.
+
+- `wide.jpg` (1440 x 900): All channels, dark and light; the category list open; one channel's programmes.
+- `small.jpg`: a phone upright (390 x 844) and on its side (844 x 390).
+- Driven with a mouse, the keyboard and a touch: a click and Enter on now and on a later programme, ⋯, a right-click, Shift+F10,
+  a held finger, a drag (it clicks nothing), favourite on and off, a category hidden in Settings (gone from All and the list on
+  coming back), the window narrowed to the phone's rows and widened again. Also looked at: 820 and 2200 px wide.
+- Not run here: Safari, Firefox, a real phone, the MacBook gate.

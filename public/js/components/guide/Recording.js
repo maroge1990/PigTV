@@ -13,8 +13,7 @@ Object.assign(EpgGuide.prototype, {
                 ? this.scheduleFor(cell.dataset.sourceId, cell.dataset.channelId, Date.parse(cell.dataset.start), cell.dataset.stableId, cell.dataset.title, cell.dataset.guideId) : null;
             const title = cell.querySelector('.epg-program-title');
             if (title) title.innerHTML = EpgGuide.recordingMarkHtml(row) + UI.escape(cell.dataset.title || 'Unknown');
-            const base = `${cell.dataset.title || 'Unknown'}, ${UI.time(Date.parse(cell.dataset.start))}`;
-            cell.setAttribute('aria-label', `${base}${row ? `, ${EpgGuide.recordingText(row).toLowerCase()}` : ''}: details`);
+            cell.setAttribute('aria-label', EpgGuide.cellLabel(cell.dataset.title, Date.parse(cell.dataset.start), Date.parse(cell.dataset.stop), row));
         }
     },
 

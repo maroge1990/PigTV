@@ -293,37 +293,6 @@ body.ui-dialog-open {
   }
 }
 
-.epg-program {
-  border-right: 1px solid var(--color-border);
-  cursor: pointer;
-  overflow: hidden;
-  transition: background var(--transition-fast);
-  padding: var(--space-sm);
-  margin-bottom: var(--space-xs);
-  background: var(--color-bg-tertiary);
-  border-radius: var(--radius-sm);
-}
-
-/* D-85 (rule 26, Q5 C): the programme on now is not rose-tinted (rose is follow and selection); the "now" pill on
-   the now-line marks now, and the part already gone (--elapsed, set by EpgGuide) is shaded darker. */
-.epg-program.current {
-  background: linear-gradient(to right, var(--color-epg-elapsed) var(--elapsed, 0%), var(--color-bg-tertiary) var(--elapsed, 0%));
-}
-
-.epg-program-time {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.epg-program-title {
-  font-size: var(--text-xs);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 500;
-  color: var(--color-text-primary);
-}
-
 .form-input {
   width: 100%;
   padding: var(--space-sm) var(--space-md);

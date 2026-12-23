@@ -1,27 +1,74 @@
 /* The TV Guide. One piece of the shared stylesheet: main.css and its pieces are one cascade, in the order index.html links them. */
 /* =====================================================
    EPG Guide
-   The TV Guide grid (.epg-* cells, its time header and channel column) stays denser than the 16 px body: a recorded
-   exception (Mark, 10 Nov 2026; docs/DESIGN.md), never under 12 px. Until build 0538 the root was 14 px, so its
-   --text-sm titles drew at 12.25 px and its --text-xs times at 10.5 px; with the 16 px root they are all --text-xs (12 px).
+   The TV Guide grid (.epg-* cells and its times) stays denser than the 16 px body: a recorded
+   exception (Mark, 10 Nov 2026; docs/DESIGN.md), never under 12 px. Its titles are 16 px, its times 14 px.
    ===================================================== */
 
-.guide-controls {
+#page-guide.active {
   display: flex;
-  align-items: center;
-  gap: var(--space-md);
+  flex-direction: column;
 }
 
-.guide-date {
+.guide-band {
+  display: flex;
+  gap: var(--space-md);
+  padding: 0 var(--space-page) var(--space-sm);
+}
+
+.guide-category-btn,
+.guide-days {
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-fill-secondary);
+}
+
+.guide-category-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  width: 300px;
+  min-height: 46px;
+  padding: 0 var(--space-md);
+  color: var(--color-text-primary);
   font-weight: 600;
+  text-align: left;
+  cursor: pointer;
 }
 
-/* #276 (C9): Earlier, the date and Later wrap together, never one control alone on a line. */
-.guide-pager {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
+.guide-category-btn:hover { background: var(--color-fill-secondary-hover); }
+
+.guide-category-btn::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: calc(-1 * var(--space-xs));
+  border: solid var(--color-text-secondary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
 }
+
+.guide-days {
+  display: flex;
+  padding: var(--space-xs);
+}
+
+.guide-day {
+  min-width: 128px;
+  min-height: 38px;
+  padding: 0 var(--space-md);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.guide-day:hover { background: var(--color-fill-row); }
+.guide-day[aria-pressed="true"] { background: color-mix(in srgb, var(--color-accent) 28%, transparent); }
 
 /* Text for assistive technology only: a page title that the layout does not draw (Live TV). */
 .visually-hidden {
@@ -37,135 +84,329 @@
 }
 
 .epg-grid {
-  height: calc(100vh - var(--bars-height) - 60px);
-  overflow: hidden;
-  overflow-y: auto;
-  padding: var(--space-md);
+  flex: 1;
+  min-height: 0;
+  padding-left: var(--space-page);
+  transition: opacity var(--transition-fast);
+}
+
+.epg-grid[aria-busy="true"] { opacity: 0.5; }
+.epg-grid > .state-block { margin-right: var(--space-page); }
+
+/* --x and --y are how far it is scrolled (EpgGuide.syncClip): the page's background shows between the logo tiles and
+   behind the times, so what slides under them is cut off there instead of covered. */
+.epg-scroll-container {
+  --column: 140px;
+  height: 100%;
+  overflow: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+  /* a cell reached with Tab comes to rest beside the tiles and under the times, not behind them */
+  scroll-padding: 36px 0 0 var(--column);
 }
+
+.epg-canvas,
+.epg-spacer { position: relative; }
 
 .epg-time-header {
-  display: flex;
   position: sticky;
   top: 0;
-  background: var(--color-bg-secondary);
-  z-index: 10;
+  z-index: 3;
+  height: 36px;
 }
 
-.epg-header-corner {
-  width: var(--epg-sidebar-width);
-  flex-shrink: 0;
-  background: var(--color-bg-secondary);
-  border-right: 1px solid var(--color-border);
+.epg-times {
+  position: relative;
+  height: 100%;
+  margin-left: var(--column);
+  /* the rose time may reach over the corner; the half hours stop at the edge */
+  clip-path: inset(0 0 0 calc(var(--x, 0px) - 44px));
 }
 
-.epg-time-slots {
-  display: flex;
-  flex: 1;
+.epg-slots { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--x, 0px)); }
+
+.epg-time-slot,
+.epg-now-pill {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.epg-time-slot {
-  padding: var(--space-sm) var(--space-md);
-  text-align: center;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  border-right: 1px solid var(--color-border);
-  flex-shrink: 0;
+.epg-time-slot { color: var(--color-text-muted); }
+.epg-time-slot.is-under-now { visibility: hidden; }
+
+/* The rose time at the head of the now-line (D-85, Q5 C). */
+.epg-now-pill {
+  transform: translate(-50%, -50%);
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.epg-channel-rows {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(var(--y, 0px) 0 0 0);
 }
 
 .epg-channel-row {
+  position: absolute;
+  left: 0;
+  right: 0;
   display: flex;
-  border-bottom: 1px solid var(--color-border);
+  height: 70px;
 }
 
 .epg-channel-info {
-  width: var(--epg-sidebar-width);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  padding: var(--space-sm);
-  background: var(--color-bg-secondary);
+  box-sizing: border-box;
   position: sticky;
   left: 0;
-  z-index: 5;
-  border-right: 1px solid var(--color-border);
+  z-index: 2;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 132px;
+  height: 100%;
+  margin-right: var(--space-sm);
+  padding: var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary);
   cursor: pointer;
   transition: background var(--transition-fast);
-
 }
 
-.epg-channel-info:hover {
-  background: var(--color-bg-tertiary);
-}
+.epg-channel-info:hover { background: var(--color-hover-raised); }
 
-.resize-handle {
+/* S4, S9: a favourite channel is the follow tint and a star. */
+.epg-channel-row.is-favourite .epg-channel-info { background: var(--color-follow-tint); }
+.epg-channel-row.is-favourite .epg-channel-info:hover { background: color-mix(in srgb, var(--color-accent) 16%, var(--color-bg-tertiary)); }
+
+.epg-channel-row.is-favourite .epg-channel-info::after {
+  content: "\2605" / "";
   position: absolute;
-  right: -8px;
-  top: 0;
-  bottom: 0;
-  width: 16px;
-  cursor: col-resize;
-  touch-action: none; /* a finger drag resizes, it does not scroll the guide */
-  background: transparent;
-  z-index: 10;
-  transition: background var(--transition-fast);
-}
-
-.resize-handle:hover,
-.resize-handle.active {
-  background: var(--color-accent);
+  right: var(--space-sm);
+  bottom: var(--space-xs);
+  color: var(--color-accent-text);
+  font-size: var(--text-xs);
+  line-height: 1;
 }
 
 .epg-channel-logo {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
 }
 
+/* The logo names the channel; the words are for a tile without one. */
+.epg-channel-info:not(.no-logo) .epg-channel-name { display: none; }
+
 .epg-channel-name {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  white-space: nowrap;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .epg-programs {
   display: flex;
-  flex: 1;
+  clip-path: inset(0 0 0 var(--x, 0px));
 }
 
-.epg-program:hover {
-  background: var(--color-hover-raised);
+.epg-gap { flex: none; }
+
+/* The space between cells is a clear border inside the width, so a cell's width is its time. */
+.epg-program {
+  box-sizing: border-box;
+  position: relative;
+  flex: none;
+  overflow: clip;
+  padding: var(--space-sm) 0;
+  border-right: 6px solid transparent;
+  border-radius: var(--radius-md) calc(var(--radius-md) + 6px) calc(var(--radius-md) + 6px) var(--radius-md) / var(--radius-md);
+  background-color: var(--color-bg-tertiary);
+  background-origin: border-box;
+  background-clip: padding-box;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
 }
 
-/* Current time indicator */
+.epg-program:hover { background-color: var(--color-hover-raised); }
+
+/* D-85 (rule 26, Q5 C): the programme on now is not rose-tinted (rose is follow and selection); it is lighter than the
+   rest, and the part already gone (--elapsed, set by EpgGuide) is shaded darker. */
+.epg-program.current {
+  background-image: linear-gradient(to right, var(--color-epg-elapsed) var(--elapsed, 0%), var(--color-epg-now) var(--elapsed, 0%));
+}
+
+.epg-program.current:hover { background-image: linear-gradient(to right, var(--color-epg-elapsed) var(--elapsed, 0%), var(--color-epg-now-hover) var(--elapsed, 0%)); }
+
+/* A programme that began before the left edge keeps its words in view, from their start: the box they hang from has no
+   width of its own, so it can follow the edge to the end of the cell. --w is the cell's width. */
+.epg-program-text {
+  position: sticky;
+  left: calc(var(--column) + var(--space-sm) + var(--space-xs));
+  width: 0;
+  margin-left: calc(var(--space-sm) + var(--space-xs));
+}
+
+.epg-program-text > * {
+  width: max-content;
+  max-width: calc(var(--w) - 26px);
+}
+
+.epg-program-title,
+.epg-list-channel,
+.epg-list-next {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.epg-program-title { color: var(--color-text-primary); font-size: var(--text-md); font-weight: 600; }
+.epg-program-time { color: var(--color-text-muted); font-size: var(--text-sm); }
+.epg-program.is-empty .epg-program-title { color: var(--color-text-muted); font-weight: 500; }
+
+/* Pointing at a programme shows ⋯: its window, whatever its time. */
+.epg-more { display: none; }
+
+@media (hover: hover) {
+  .epg-program:hover > .epg-more {
+    position: absolute;
+    right: var(--space-xs);
+    bottom: var(--space-xs);
+    display: block;
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-full);
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    font-weight: 700;
+    line-height: 1.5;
+  }
+}
+
+.epg-now-layer {
+  position: absolute;
+  inset: 0 0 0 var(--column);
+  clip-path: inset(var(--y, 0px) 0 0 var(--x, 0px));
+  pointer-events: none; /* the line never takes a click meant for the programme under it */
+}
+
 .epg-now-line {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 2px;
-  background: var(--color-error);
-  z-index: 2;
-  pointer-events: none; /* the line and its "Now" pill never take a tap meant for the programme under them */
+  margin-left: -1px;
+  background: var(--color-accent);
 }
 
-/* D-85 (Q5 C): the rose "now" pill at the head of the now-line, kept in view under the sticky time header. */
-.epg-now-line::before {
-  content: "Now";
-  position: sticky;
-  top: 34px;
-  display: block;
-  width: max-content;
-  transform: translateX(calc(-50% + 1px));
-  padding: 1px var(--space-sm);
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  line-height: 1.5;
+.epg-grid.is-dragging { cursor: grabbing; user-select: none; }
+.epg-grid.is-dragging * { cursor: inherit; }
+
+/* One channel's programmes (a click on its logo). */
+.channel-day-list { margin: 0; padding: 0; list-style: none; }
+.channel-day-date { padding: var(--space-md) var(--space-sm) var(--space-xs); color: var(--color-text-secondary); font-weight: 600; }
+
+.channel-day-row {
+  display: flex;
+  gap: var(--space-md);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.channel-day-row:hover { background: var(--color-hover-raised); }
+.channel-day-row.is-on { font-weight: 600; }
+.channel-day-time { flex: 0 0 76px; color: var(--color-text-muted); }
+.channel-day-row.is-on .channel-day-time { color: var(--color-accent-text); }
+
+/* A window under 480 px high (a phone on its side): smaller tiles and rows, about six channels. */
+@media (max-height: 480px) and (min-width: 768px) {
+  .guide-band { padding-inline: var(--space-md); }
+  .guide-category-btn { width: 220px; }
+  .guide-day { min-width: 0; }
+  .epg-grid { padding-left: var(--space-md); }
+  .epg-scroll-container { --column: 88px; }
+  .epg-time-header { height: 26px; }
+  .epg-channel-row { height: 46px; }
+  .epg-channel-info { width: 84px; margin-right: var(--space-xs); padding: var(--space-xs); }
+  .epg-channel-name { font-size: var(--text-xs); -webkit-line-clamp: 2; }
+  .epg-program { padding: var(--space-2xs) 0; }
+  .epg-program-title { font-size: var(--text-sm); }
+  .epg-program-time { font-size: var(--text-xs); }
+}
+
+/* The phone (up to 767 px, the iPhone design): one row per channel, on now and next; other days are for sideways. */
+@media (max-width: 767px) {
+  .guide-band { padding: 0 var(--space-md) var(--space-sm); }
+  .guide-category-btn { width: 100%; }
+  .guide-days { display: none; }
+  .epg-grid { padding-left: 0; }
+  .epg-grid > .state-block { margin: 0 var(--space-md); }
+
+  .epg-channel-row {
+    align-items: center;
+    height: 88px;
+    margin: 0 var(--space-md);
+    border-radius: var(--radius-lg);
+    background: var(--color-bg-tertiary);
+  }
+
+  .epg-channel-row.is-favourite { background: var(--color-follow-tint); }
+
+  .epg-channel-info,
+  .epg-channel-row.is-favourite .epg-channel-info {
+    position: static;
+    width: 66px;
+    height: 46px;
+    margin: 0 0 0 calc(var(--space-sm) + var(--space-xs));
+    padding: var(--space-xs);
+    border-radius: var(--radius-md);
+    background: var(--color-hover-raised);
+  }
+
+  .epg-channel-row.is-favourite .epg-channel-info::after { content: none; }
+  .epg-channel-info .epg-channel-name { font-size: var(--text-xs); -webkit-line-clamp: 2; }
+
+  .epg-program,
+  .epg-program.current,
+  .epg-program:hover {
+    align-self: stretch;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    padding: 0 calc(var(--space-sm) + var(--space-xs));
+    border: 0;
+    background: none;
+  }
+
+  .epg-list-channel,
+  .epg-list-next { font-size: var(--text-sm); color: var(--color-text-secondary); }
+  .epg-channel-row.is-favourite .epg-list-channel::after { content: " \2605" / ""; color: var(--color-accent-text); }
+
+  .epg-list-progress {
+    flex: none;
+    height: 3px;
+    margin: var(--space-xs) 0;
+    border-radius: var(--radius-full);
+    background: linear-gradient(to right, var(--color-accent) var(--elapsed, 0%), var(--color-fill-secondary-hover) var(--elapsed, 0%));
+  }
 }

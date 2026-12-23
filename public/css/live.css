@@ -311,33 +311,17 @@
   background: var(--color-accent-text);
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
-
-.channel-item:has(> .favorite-btn.active),
-.epg-channel-info:has(> .favorite-btn.active) {
+.channel-item:has(> .favorite-btn.active) {
   background: var(--color-follow-tint);
 }
-
-.channel-item:has(> .favorite-btn.active):hover,
-.epg-channel-info:has(> .favorite-btn.active):hover {
+.channel-item:has(> .favorite-btn.active):hover {
   background: color-mix(in srgb, var(--color-accent) 16%, var(--color-bg-tertiary));
 }
-
-.channel-item:has(> .favorite-btn.active) .channel-name::after,
-.epg-channel-info:has(> .favorite-btn.active)::after {
+.channel-item:has(> .favorite-btn.active) .channel-name::after {
   content: "\2605" / "";
   flex: none;
   margin-left: var(--space-xs);
   color: var(--color-accent-text);
-}
-
-/* the guide's cell is a flex row with a gap: the star sits right after the name, which gives way to it */
-.epg-channel-info:has(> .favorite-btn.active)::after {
-  margin-left: calc(var(--space-xs) - var(--space-sm));
-}
-
-.epg-channel-info .epg-channel-name {
-  flex: 0 1 auto;
-  min-width: 0;
 }
 
 .channel-item.hidden {
@@ -465,9 +449,7 @@
   background: none;
   border: 0;
 }
-
 .channel-item:hover .favorite-btn,
-.epg-channel-row:hover .favorite-btn,
 .favorite-btn.active {
   opacity: 1;
 }
