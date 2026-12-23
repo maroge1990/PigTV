@@ -28,6 +28,12 @@ const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const DOWN_MS = 10 * MIN;
 /** Nearly full: this many times the space recordings must have; over again only at BACK times it, so it does not flicker. */
 const LOW = 1.5, BACK = 1.75;
+/** Too full to record, or the recordings folder is: over at this many times it. */
+const ROOM = 1.25;
+/** Mended once it has looked so for this long, and the same problem is not told again within GAP_MS: some come and go. */
+const OVER_MS = 10 * MIN, GAP_MS = 2 * HOUR;
+/** A provider nobody has tried since its last fault this long ago: that it is down is old news. */
+const UNTRIED_MS = 30 * MIN;
 /** The guide is short at 36 hours, as Status and the webhook have it (syncService). */
 const GUIDE_MS = 36 * HOUR;
 /** Two nights without a copy, and the hours one may wait for plays to end. */
@@ -36,27 +42,39 @@ const BACKUP_MS = 2 * DAY + 8 * HOUR;
 const SETTLED_MS = 8 * HOUR, TRIED_MS = 2 * HOUR;
 const NEWS_MS = 2 * DAY;
 
-/** A problem there is now. `after`: told once it has lasted this long; `source`: only this provider's recordings are at risk. */
-interface Problem { key: string; kind: string; text: string; after?: number; source?: number }
+/** A problem there is now. `after`: told once it has lasted this long; `source`: only this provider's recordings are at risk.
+ * `unsure`: nothing says so now, nor that it is mended: one told stays open, one not told waits, and is forgotten once 'long'. */
+interface Problem { key: string; kind: string; text: string; after?: number; source?: number; unsure?: 'lately' | 'long' | undefined }
 interface Item { key: string; since: number; text: string; over?: boolean }
-interface Episode { key: string; kind: string; since: number; text: string; over: number }
+interface Episode { key: string; kind: string; since: number; text: string; good: number | null; over: number }
 
 const providers = (): TvSource[] => db.sources.listParsed().filter(s => s.enabled !== false && s.type !== 'epg');
 const which = (s: Pick<TvSource, 'role'> | undefined): string => (s?.role === 'backup' ? 'A backup TV provider' : 'Your main TV provider');
 
 /** What each part says is wrong now; null: it cannot tell at the moment, so what was open stays open. By the start of the keys. */
 export const probes: Record<string, (now: number) => Problem[] | null> = {
-    provider: now => providers().filter(s => providerRouting.providerState(s.id, now) !== 'up')
-        .map(s => ({ key: `provider:${s.id}`, kind: 'providerDown', text: `${which(s)} is not working.`, after: DOWN_MS, source: Number(s.id) })),
+    provider(now): Problem[] {
+        const states = new Map(providerRouting.snapshot(now).providers.map(p => [p.id, p]));
+        return providers().filter(s => (states.get(Number(s.id))?.state ?? 'up') !== 'up').map(s => {
+            // half-open: its rest is over and nobody has played from it since, so nobody knows
+            const p = states.get(Number(s.id))!, known = p.state === 'down' || p.recentFailures > 0;
+            if (known) lastFault.set(p.id, now);
+            return { key: `provider:${s.id}`, kind: 'providerDown', text: `${which(s)} is not working.`, after: DOWN_MS, source: Number(s.id),
+                unsure: known ? undefined : now - (lastFault.get(p.id) ?? 0) > UNTRIED_MS ? 'long' : 'lately' };
+        });
+    },
     disk(): Problem[] | null {
         const min = folderHealth.minFreeGBOf(db.settings.getSync());
-        const out: Problem[] = folderHealth.get().problem === 'low-space' ? [{ key: 'disk:folder', kind: 'diskLow', text: 'The recordings folder is nearly full.' }] : [];
+        const folder = folderHealth.get(), open = episode('disk:folder') !== undefined;
+        // while it cannot be reached nobody knows how full it is
+        const full = folder.problem === 'low-space' || (open && (folder.problem !== null || (folder.freeBytes !== null && folder.freeBytes < min * ROOM * 1024 ** 3)));
+        const out: Problem[] = full ? [{ key: 'disk:folder', kind: 'diskLow', text: 'The recordings folder is nearly full.' }] : [];
         if (min <= 0) return out;
         let dir = workRoot();
         while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir); // made with the first recording
         const free = getFreeSpaceGB(dir);
         if (free === null) return null;
-        if (free < min) out.push({ key: 'disk:stop', kind: 'diskLow', text: 'The server’s disk is too full to record. Recordings wait until there is room.' });
+        if (free < min * (episode('disk:stop') ? ROOM : 1)) out.push({ key: 'disk:stop', kind: 'diskLow', text: 'The server’s disk is too full to record. Recordings wait until there is room.' });
         if (free < min * (episode('disk:low') ? BACK : LOW)) out.push({ key: 'disk:low', kind: 'diskLow', text: 'The server’s disk is nearly full. Recordings will have to stop if it fills up.' });
         return out;
     },
@@ -100,11 +118,18 @@ const store = () => sqlite.getDb();
 const episode = (key: string): Episode | undefined => store().prepare<[string], Episode>('SELECT * FROM alert_episodes WHERE key = ? AND over = 0').get(key);
 /** Open problems this run of the server has seen for itself: a provider's faults are forgotten in a restart, which mends nothing. */
 const seenHere = new Set<string>();
+/** When a provider was last seen to fail, or resting after it. */
+const lastFault = new Map<number, number>();
 
 /** Who got an alert about this episode. */
 function toldOf(e: Episode): string[] {
     return store().prepare<[string, string, number], { user_id: string }>(`SELECT DISTINCT a.user_id FROM alerts a, json_each(a.items) i WHERE a.kind = ? AND json_extract(i.value, '$.key') = ?
         AND json_extract(i.value, '$.since') = ? AND EXISTS (SELECT 1 FROM alert_sends s WHERE s.alert_id = a.id AND s.state = 'sent')`).all(e.kind, e.key, e.since).map(r => r.user_id);
+}
+/** Was this same problem, an earlier time, told of this lately? */
+function toldLately(e: Episode, now: number): boolean {
+    return Boolean(store().prepare(`SELECT 1 FROM alerts a, json_each(a.items) i WHERE a.kind = ? AND a.created_at > ? AND json_extract(i.value, '$.key') = ?
+        AND json_extract(i.value, '$.since') <> ? AND json_extract(i.value, '$.over') IS NULL LIMIT 1`).get(e.kind, now - GAP_MS, e.key, e.since));
 }
 /** Is a recording due within a day (of this provider's)? */
 function atRisk(now: number, source: number | undefined): boolean {
@@ -123,22 +148,26 @@ function episodes(now: number, admins: string[]): Fact<Item>[] {
         const own = held.filter(e => e.key.split(':')[0] === part);
         for (const p of problems) {
             let e = own.find(x => x.key === p.key && !x.over);
+            if (p.unsure && (!e || (p.unsure === 'long' && !toldOf(e).length))) { if (e) db.prepare('DELETE FROM alert_episodes WHERE key = ?').run(e.key); continue; }
+            if (e?.good) db.prepare('UPDATE alert_episodes SET good = NULL WHERE key = ?').run(e.key);
             if (!e) {
-                e = { key: p.key, kind: p.kind, since: now, text: p.text, over: 0 };
-                db.prepare('INSERT OR REPLACE INTO alert_episodes (key, kind, since, text, over) VALUES (@key, @kind, @since, @text, @over)').run(e);
+                e = { key: p.key, kind: p.kind, since: now, text: p.text, good: null, over: 0 };
+                db.prepare('INSERT OR REPLACE INTO alert_episodes (key, kind, since, text, good, over) VALUES (@key, @kind, @since, @text, @good, @over)').run(e);
             }
             seenHere.add(p.key);
             const lasted = now - e.since, days = Math.floor(lasted / DAY), first = `${e.key}:${e.since}`, item = { key: e.key, since: e.since, text: p.text };
-            if (lasted < (p.after ?? 0)) continue;
-            if (!seen.get(first)) fact(first, e, item, admins);
+            if (lasted < (p.after ?? 0) || p.unsure) continue;
+            if (!seen.get(first)) { if (!toldLately(e, now)) fact(first, e, item, admins); }
             else if (days > 0 && !seen.get(`${first}:${days}`) && atRisk(now, p.source)) fact(`${first}:${days}`, e, item, admins);
         }
         for (const e of own.filter(x => !problems.some(p => p.key === x.key))) {
             const key = `${e.key}:${e.since}:over`, text = overText(e.key);
             const mended = part !== 'provider' || (seenHere.has(e.key) && providers().some(s => `provider:${s.id}` === e.key));
             const users = e.over || !text || !mended ? [] : toldOf(e).filter(u => admins.includes(u));
+            if (!users.length) { seenHere.delete(e.key); db.prepare('DELETE FROM alert_episodes WHERE key = ?').run(e.key); continue; }
+            if (e.good === null) { db.prepare('UPDATE alert_episodes SET good = ? WHERE key = ?').run(now, e.key); continue; }
+            if (now - e.good < OVER_MS) continue;
             seenHere.delete(e.key);
-            if (!users.length) { db.prepare('DELETE FROM alert_episodes WHERE key = ?').run(e.key); continue; }
             db.prepare('UPDATE alert_episodes SET over = 1 WHERE key = ?').run(e.key);
             fact(key, e, { key: e.key, since: e.since, text: text!, over: true }, users);
         }
@@ -155,7 +184,10 @@ function kindOf(id: string, still: (i: Item, now: number) => boolean): Kind<Item
         words: items => ({ title: TITLES[id]!, body: [...new Set(items.map(i => i.text))].join(' '), about: items.length > 1 ? { kind: id, count: items.length } : { kind: id } }) };
 }
 /** A problem while it lasts; its end unless it is back. */
-const lasting = (i: Item): boolean => (i.over ? !episode(i.key) : episode(i.key)?.since === i.since);
+function lasting(i: Item): boolean {
+    const e = episode(i.key);
+    return i.over ? !e : e?.since === i.since && e.good === null;
+}
 
 interface Ending { key: string; text: string }
 /** Enabled providers' subscriptions: seven days before the end, and one. */
@@ -180,13 +212,12 @@ function facts(now: number, { admins, users }: Listeners): Fact<Item>[] {
     // looked at with nobody to tell too: an admin whose device joins later hears only what is new then
     const out = episodes(now, listening);
     for (const e of endings(now)) out.push({ key: e.key, kind: 'subscriptionEnding', item: { key: e.key, since: now, text: e.text }, users: listening, expiresAt: now + NEWS_MS });
-    const own = store().prepare<[string], { user_id: string }>('SELECT user_id FROM push_devices WHERE device_id = ?');
     for (const d of newDevices(now)) {
-        const key = `device:${d.id}`, itself = own.get(d.id)?.user_id; // who is holding it knows
-        out.push({ key, kind: 'newDevice', item: { key, since: now, text: `“${tidy(d.name) || 'A device'}” can now use your PigTV server. If that wasn’t you, remove it in Settings.` }, users: listening.filter(u => u !== itself), expiresAt: now + NEWS_MS });
+        const key = `device:${d.id}`;
+        out.push({ key, kind: 'newDevice', item: { key, since: now, text: `“${tidy(d.name) || 'A device'}” can now use your PigTV server. If that wasn’t you, remove it in Settings.` }, users: listening, expiresAt: now + NEWS_MS, notTo: d.id });
     }
     return out;
 }
 
-function _reset(): void { seenHere.clear(); backupRead = null; }
+function _reset(): void { seenHere.clear(); lastFault.clear(); backupRead = null; }
 export { id, kinds, facts, _reset };

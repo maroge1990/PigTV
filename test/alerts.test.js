@@ -503,7 +503,8 @@ test('no alert carries a score, how long a recording is, or who reached a final 
     assert.equal(await say('Cats into the last four', 'afl:404'), 'Your game is ready to play.'); // its fixture is gone
     assert.equal(await say('Reds v Blues', null), 'Your recording is ready to play.');
     assert.equal(await say('Grand Final: the Cats', null), 'Your recording is ready to play.');
-    assert.equal(await say('The News', null), '“The News” is ready to play.');
+    // no list of words tells these from a drama's name, so none is named
+    for (const title of ['The News', 'Lions claim the flag', 'Live: Geelong Cats - Brisbane Lions', 'Sinner into last four']) assert.equal(await say(title, null), 'Your recording is ready to play.');
     // ESPN's own words for a tie can say who went through
     teams.prepare("UPDATE sport_games SET data = json_set(data, '$.stage', 'Semifinals - 2nd Leg - Real Madrid advance on penalties') WHERE id = 'afl:2'").run();
     games._reset?.();
@@ -560,10 +561,54 @@ test('a stage is said in our words, and one we do not know is no stage at all', 
 test('a title that could carry a result is not used; an ordinary one is', () => {
     const { safeTitle } = load('services/alertWords.mts');
     for (const title of ['Reds win 3-1.', 'Reds 3-1: highlights', '15.12.102 - 14.14.98', 'Reds 3:1 Blues', 'Reds 3 \u2212 1 Blues', 'Reds 3\u20141 Blues', 'Reds 3 to 1 Blues', 'Reds beat Blues by 4 points',
-        'Cats win the Grand Final', 'Cats 102 Blues 98', 'Reds \uff13\uff0d\uff11 Blues', 'Reds one-nil Blues', 'Cats through to the final', 'Champions Reds return', 'Blues knocked out', 'England 245/6', ' ', null]) {
+        'Cats win the Grand Final', 'Cats 102 Blues 98', 'Reds \uff13\uff0d\uff11 Blues', 'Reds one-nil Blues', 'Cats through to the final', 'Champions Reds return', 'Lions claim the flag', 'Cats meet Lions for the premiership', 'Cats too good for Blues', 'Sinner into last four', 'Sinner into final 8', 'Blues knocked out', 'England 245/6', ' ', null]) {
         assert.equal(safeTitle(title, 'your recording'), 'your recording', title);
     }
     for (const title of ['The News', '9-1-1', 'Champions League: Reds v Blues', 'Bluey', 'Area 51', 'Vera S3 E4', 'Taskmaster Series 3 Episode 4', 'Gardening Australia']) assert.equal(safeTitle(title, 'x'), title);
+});
+
+test('a match booked by a sport rule is not named by its title, linked or not; a series is', async () => {
+    const rule = kind => sqlite.getDb().prepare("INSERT INTO recording_rules (kind, match, enabled, created_at) VALUES (?, 'x', 1, 1)").run(kind).lastInsertRowid;
+    load('services/recordingRules.mts').list();
+    await listen();
+    let t = NOW;
+    for (const [id, body] of [[rule('sport'), 'Your recording is ready to play.'], [rule('series'), '“Reds and Blues” is ready to play.'], [99999, 'Your recording is ready to play.']]) {
+        asked = []; t += 31 * MIN;
+        const s = finished({ title: 'Reds and Blues' });
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET rule_id = ? WHERE id = ?').run(id, s);
+        await pass(t);
+        assert.deepEqual(texts().map(x => x.body), [body]);
+    }
+});
+
+test('Hide scores counts as on when it cannot be read', () => {
+    const { hidesScores } = load('services/alertWords.mts');
+    assert.equal(hidesScores(String(anna.id)), false);
+    const prefs = load('services/sportPagePrefs.mts');
+    prefs.setFollows(anna.id, { spoilerFree: false });
+    const row = sqlite.getDb().prepare('SELECT value FROM sport_follows WHERE user_id = ?').get(anna.id);
+    sqlite.getDb().prepare('UPDATE sport_follows SET value = ? WHERE user_id = ?').run('{"spoiler', anna.id);
+    try { assert.equal(hidesScores(String(anna.id)), true); } finally { sqlite.getDb().prepare('UPDATE sport_follows SET value = ? WHERE user_id = ?').run(row.value, anna.id); }
+    assert.equal(hidesScores(String(anna.id)), false);
+});
+
+test('a recording a restart broke off says what was kept', async () => {
+    await listen();
+    const id = failed('Server restarted while this recording was in progress.', { title: 'Show' }), r = part(id, { status: 'recording', native: null });
+    await pass(); assert.deepEqual(asked, []); // its part is still being finished
+    sqlite.getDb().prepare("UPDATE recordings SET status = 'completed' WHERE id = ?").run(r);
+    await pass(NOW + MIN);
+    assert.deepEqual(texts(), [{ title: 'Recording cut short', body: '“Show” stopped early. What was recorded is kept.' }]);
+});
+
+test('a clash months ahead is not told again when old notes are cleared', async () => {
+    db.settings.getSync();
+    await listen();
+    const far = NOW + 100 * DAY;
+    book({ title: 'A', start: far, end: far + HOUR }); book({ title: 'B', start: far, end: far + HOUR, channel: 'c2' });
+    await pass(); assert.equal(asked.length, 1);
+    await pass(NOW + 61 * DAY); await pass(NOW + 61 * DAY + MIN); await pass(NOW + 63 * DAY);
+    assert.equal(asked.length, 1);
 });
 
 test('recordings that may not be named are counted, not listed', async () => {

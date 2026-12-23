@@ -723,7 +723,11 @@ export function initSchema(): void {
         CREATE TABLE IF NOT EXISTS game_reminders (user_id TEXT NOT NULL, game_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, game_id));
         CREATE TABLE IF NOT EXISTS alert_facts (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
         -- a problem of the server's own that an alert is, or will be, about: open, or over and still to be told as such
-        CREATE TABLE IF NOT EXISTS alert_episodes (key TEXT PRIMARY KEY, kind TEXT NOT NULL, since INTEGER NOT NULL, text TEXT NOT NULL, over INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS alert_episodes (key TEXT PRIMARY KEY, kind TEXT NOT NULL, since INTEGER NOT NULL, text TEXT NOT NULL,
+            good INTEGER,                 -- since when it looks mended, until it has for long enough
+            over INTEGER NOT NULL);
+        -- a game that changed: what was last told of it (or was so all along), how it is now and since when (JSON: start, settled, state)
+        CREATE TABLE IF NOT EXISTS alert_games (game_id TEXT PRIMARY KEY, known TEXT NOT NULL, at INTEGER NOT NULL, seen TEXT NOT NULL, since INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS alerts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             uuid TEXT NOT NULL,           -- what lets Apple replace an alert already shown

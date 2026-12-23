@@ -36,10 +36,10 @@ const device = (user, n, deviceId = null) => alertDevices.register({ installId: 
 
 before(async () => {
     apple = http2.createServer();
-    apple.on('stream', (stream) => {
+    apple.on('stream', (stream, headers) => {
         let text = '';
         stream.setEncoding('utf8'); stream.on('data', d => { text += d; });
-        stream.on('end', () => { asked.push({ body: JSON.parse(text) }); stream.respond({ ':status': 200 }); stream.end(); });
+        stream.on('end', () => { asked.push({ token: headers[':path'].split('/').at(-1), body: JSON.parse(text) }); stream.respond({ ':status': 200 }); stream.end(); });
     });
     await new Promise(r => apple.listen(0, '127.0.0.1', r));
     pushSend.tuning.origin = `http://127.0.0.1:${apple.address().port}`;
@@ -59,7 +59,7 @@ beforeEach(() => {
     for (const k of Object.keys(wrong)) system.probes[k] = () => wrong[k];
     system.uptime.ms = () => 10 * DAY;
     alerts._reset(); system._reset(); routing.reset();
-    sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends; DELETE FROM alert_episodes;
+    sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends; DELETE FROM alert_episodes; DELETE FROM alert_games;
         DELETE FROM devices; DELETE FROM provider_accounts; DELETE FROM scheduled_recordings; DELETE FROM sport_fixture_reads;`);
 });
 const listen = async (at = NOW) => { device(mark, 1); await pass(at); assert.deepEqual(asked, []); };
@@ -68,11 +68,12 @@ const fail = (id, at) => { for (const c of ['a', 'b', 'c', 'd', 'e']) routing.no
 test('a provider down is told after ten minutes, once, and once more when it works again, by its part and never its name', async () => {
     await listen();
     fail(main.id, NOW + MIN);
-    await pass(NOW + MIN); await pass(NOW + 10 * MIN); assert.deepEqual(asked, []);
+    await pass(NOW + MIN); await pass(NOW + 5 * MIN); fail(main.id, NOW + 9 * MIN); await pass(NOW + 10 * MIN); assert.deepEqual(asked, []);
     await pass(NOW + 11 * MIN); await pass(NOW + 12 * MIN);
     assert.deepEqual(texts(), ['Your main TV provider is not working.']);
     routing.noteProviderSuccess(main.id);
-    await pass(NOW + 13 * MIN); await pass(NOW + 14 * MIN);
+    await pass(NOW + 13 * MIN); await pass(NOW + 22 * MIN); assert.equal(asked.length, 1); // it may only look so
+    await pass(NOW + 23 * MIN); await pass(NOW + 24 * MIN);
     assert.deepEqual(texts().slice(1), ['The TV provider that was down works again.']);
     assert.ok(!JSON.stringify(asked).includes('SecretTV'));
     assert.equal(asked[0].body.aps['thread-id'], 'system');
@@ -82,12 +83,60 @@ test('a short fault says nothing, nor does its end; a restart does not claim a p
     await listen();
     fail(spare.id, NOW + MIN); await pass(NOW + MIN); routing.noteProviderSuccess(spare.id); await pass(NOW + 5 * MIN);
     await pass(NOW + 20 * MIN); assert.deepEqual(asked, []);
-    fail(spare.id, NOW + 30 * MIN); await pass(NOW + 30 * MIN); await pass(NOW + 41 * MIN);
+    fail(spare.id, NOW + 30 * MIN); await pass(NOW + 30 * MIN); fail(spare.id, NOW + 39 * MIN); await pass(NOW + 41 * MIN);
     assert.deepEqual(texts(), ['A backup TV provider is not working.']);
     routing.reset(); system._reset(); alerts._reset(); // a restart: the faults are forgotten
     await pass(NOW + 45 * MIN);
     assert.equal(asked.length, 1);
     assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) n FROM alert_episodes').get().n, 0);
+});
+
+test('a provider nobody has tried since it failed is not said to be down, nor to work again', async () => {
+    await listen();
+    fail(main.id, NOW + MIN); // rests for three minutes, then waits for someone to play
+    for (let m = 1; m < 90; m++) await pass(NOW + m * MIN);
+    assert.deepEqual(asked, []);
+    fail(main.id, NOW + 90 * MIN); // it failed again: ten minutes from now
+    await pass(NOW + 90 * MIN); await pass(NOW + 95 * MIN); fail(main.id, NOW + 98 * MIN); assert.deepEqual(asked, []);
+    await pass(NOW + 100 * MIN); assert.deepEqual(texts(), ['Your main TV provider is not working.']);
+    for (let m = 101; m < 200; m++) await pass(NOW + m * MIN); // told, and untried since: still open
+    assert.equal(asked.length, 1);
+    routing.noteProviderSuccess(main.id); await pass(NOW + 200 * MIN); await pass(NOW + 210 * MIN);
+    assert.deepEqual(texts().slice(1), ['The TV provider that was down works again.']);
+});
+
+test('a provider switched off while it is down is no problem any more, and does not work again', async () => {
+    await listen();
+    fail(spare.id, NOW + MIN); await pass(NOW + MIN); fail(spare.id, NOW + 9 * MIN); await pass(NOW + 11 * MIN);
+    assert.equal(asked.length, 1);
+    await db.sources.update(spare.id, { enabled: false });
+    try { await pass(NOW + 12 * MIN); await pass(NOW + 30 * MIN); } finally { await db.sources.update(spare.id, { enabled: true }); }
+    assert.equal(asked.length, 1);
+});
+
+test('a problem that comes and goes is told once, and once more when it has stayed away', async () => {
+    await listen();
+    const low = [{ key: 'disk:low', kind: 'diskLow', text: 'Nearly full.' }], stop = [{ key: 'disk:stop', kind: 'diskLow', text: 'Too full.' }];
+    for (let m = 1; m <= 40; m++) { wrong.disk = m % 2 ? [...low, ...stop] : []; await pass(NOW + m * MIN); }
+    assert.deepEqual(texts(), ['Nearly full. Too full.']);
+    wrong.disk = [];
+    for (let m = 41; m <= 60; m++) await pass(NOW + m * MIN);
+    assert.deepEqual(texts().slice(1), ['The server’s disk has room again.']);
+    wrong.disk = low; await pass(NOW + 61 * MIN); assert.equal(asked.length, 2); // back within two hours
+    await pass(NOW + 3 * HOUR); assert.equal(asked.length, 3); // and still so
+});
+
+test('the end of a problem goes to who was told of it, if still an admin', async () => {
+    const other = await db.users.create({ username: 'second', passwordHash: 'x', role: 'admin' });
+    try {
+        await listen(); device(other, 5);
+        wrong.disk = [{ key: 'disk:low', kind: 'diskLow', text: 'Nearly full.' }]; await pass(NOW + MIN);
+        assert.deepEqual(asked.map(a => a.token).sort(), ['0001', '0005']);
+        asked = [];
+        await db.users.update(other.id, { role: 'viewer' });
+        wrong.disk = []; await pass(NOW + 2 * MIN); await pass(NOW + 13 * MIN);
+        assert.deepEqual(asked.map(a => a.token), ['0001']);
+    } finally { await db.users.delete(other.id); }
 });
 
 test('only admins are told, and only they have the switches', async () => {
@@ -118,7 +167,7 @@ test('a problem mended before its alert could go out is not told, nor its end; a
     wrong.backup = [{ key: 'backup', kind: 'backupFailed', text: 'No backup.' }]; await pass(NOW + 21 * HOUR);
     wrong.backup = null; await pass(NOW + 22 * HOUR);
     assert.deepEqual(texts(), ['No backup.']);
-    wrong.backup = []; await pass(NOW + 23 * HOUR);
+    wrong.backup = []; await pass(NOW + 23 * HOUR); await pass(NOW + 23 * HOUR + 10 * MIN);
     assert.deepEqual(texts(), ['No backup.', 'Backups are being made again.']);
 });
 
@@ -135,11 +184,15 @@ test('a new device is told to admins, but not to whoever holds it; what was ther
     const pairOne = async (user, name) => { const { code } = deviceAuth.startPairing({ name, platform: 'tvOS' }); return deviceAuth.approvePairing(code, await db.users.getById(user.id)).deviceId; };
     await pairOne(mark, 'Old');
     await listen(Date.now());
-    await pairOne(anna, 'Bedroom'); const own = await pairOne(mark, 'My iPad'); device(mark, 2, own);
+    const own = await pairOne(mark, 'My iPad'); device(mark, 2, own);
     alertDevices.setPrefs(mark.id, { quietHours: { on: false } });
     await pass(Date.now()); await pass(Date.now() + MIN);
-    assert.equal(asked.length, 2); // both of Mark's devices, one alert
-    assert.deepEqual([...new Set(texts())], ['“Bedroom” can now use your PigTV server. If that wasn’t you, remove it in Settings.']);
+    const tail = ' can now use your PigTV server. If that wasn’t you, remove it in Settings.';
+    assert.deepEqual(asked.map(a => a.token), ['0001']); // the device that was paired is not told of itself, the account's others are
+    assert.deepEqual(texts(), [`“My iPad”${tail}`]);
+    asked = [];
+    await pairOne(anna, 'Kitchen'); await pass(Date.now() + 2 * MIN);
+    assert.deepEqual(asked.map(a => a.token).sort(), ['0001', '0002']);
 });
 
 test('fixtures unread for a day count when a recording rule goes by them', async () => {
@@ -162,5 +215,15 @@ test('the real disk, guide and backup checks answer', () => {
     process.env.PIGTV_DB_BACKUPS = '0'; assert.deepEqual(real.backup(NOW), []); delete process.env.PIGTV_DB_BACKUPS;
     const min = v => { const s = db.settings; return s.update({ minFreeSpaceGB: v }); };
     return min(0).then(() => { assert.deepEqual(real.disk(NOW), []); return min(1e9); })
-        .then(() => { assert.deepEqual(real.disk(NOW).map(p => p.key), ['disk:stop', 'disk:low']); });
+        .then(() => {
+            assert.deepEqual(real.disk(NOW).map(p => p.key), ['disk:stop', 'disk:low']);
+            // over only with a margin: free is 1.1 times what recordings must have
+            const st = fs.statfsSync(sandbox), free = st.bavail * st.bsize / 1024 ** 3;
+            return min(free / 1.1);
+        })
+        .then(() => {
+            assert.deepEqual(real.disk(NOW).map(p => p.key), ['disk:low']);
+            sqlite.getDb().prepare("INSERT INTO alert_episodes (key, kind, since, text, over) VALUES ('disk:stop', 'diskLow', 1, 'x', 0)").run();
+            assert.deepEqual(real.disk(NOW).map(p => p.key), ['disk:stop', 'disk:low']);
+        });
 });

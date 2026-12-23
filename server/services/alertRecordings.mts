@@ -11,7 +11,7 @@ import * as sqlite from '../db/sqlite.mts';
 import * as recordingsDb from '../db/recordingsDb.mts';
 import type { RecordingRow, ScheduledRow } from '../db/recordingsDb.mts';
 import * as officialGames from './officialGames.mts';
-import { cap, hidesScores, safeTitle, several, sporty, stageOnly, tidy } from './alertWords.mts';
+import { cap, hidesScores, safeTitle, several, stageOnly, tidy } from './alertWords.mts';
 import { holds } from './recordingSchedules.mts';
 import { recordingWindow } from './recordingWindow.mts';
 import type { Fact, Kind, Listeners, Words } from './alerts.mts';
@@ -36,7 +36,12 @@ const playable = (r: RecordingRow, now: number): boolean => r.native_status === 
 /** What became of a schedule that is over. `pending`: not known yet. `silent`: nothing to tell (someone deleted it). */
 function outcomeOf({ schedule: s, parts }: Rows, now: number): Outcome {
     if (s.status === 'missed') return 'missed';
-    if (s.status === 'failed') return /it was deleted$/.test(s.error ?? '') ? 'silent' : 'failed';
+    if (s.status === 'failed') {
+        if (/it was deleted$/.test(s.error ?? '')) return 'silent';
+        // what a restart broke off is failed at once, and its part finished (or not) after
+        if (s.error !== RESTARTED) return 'failed';
+        return parts.some(r => r.status === 'recording') ? 'pending' : parts.some(r => r.status === 'completed') ? 'cut' : 'failed';
+    }
     if (s.status !== 'completed') return 'pending';
     if (!parts.length) return 'silent';
     if (parts.some(r => r.status === 'recording')) return 'pending'; // its file is still being made
@@ -60,11 +65,12 @@ function bySportRule(s: ScheduledRow): boolean {
 }
 /**
  * A game by its two sides, never by a listing's title (it can carry the result), and with scores hidden only by its stage
- * when it is a finals game or may be one. Anything else by its title, if that is safe.
+ * when it is a finals game or may be one. Anything else by its title, if that is safe; with scores hidden not even then: no list of
+ * words tells a result ("Lions claim the flag") from a drama's name, and nothing kept with a booking says that it is not sport.
  */
 function nameOf(rows: Rows, userId: string): string {
     const s = rows.schedule, gameId = gameIdOf(rows), hidden = hidesScores(userId);
-    if (!gameId) return (hidden && sporty(s.title)) || bySportRule(s) ? 'your recording' : safeTitle(s.title, 'your recording');
+    if (!gameId) return hidden || bySportRule(s) ? 'your recording' : safeTitle(s.title, 'your recording');
     try {
         const only = stageOnly(officialGames.game(gameId), hidden);
         if (only) return only;

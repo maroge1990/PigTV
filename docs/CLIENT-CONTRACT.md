@@ -1976,7 +1976,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 |---|---|---|---|
 | `gameStarting` | 10 minutes before a followed team's or person's game; a race and its qualifying, not practice; never a golf or tennis tournament | who follows it | below |
 | (`gameReminder`, no switch) | The same, for a game with Remind me; in quiet hours too, and always `time-sensitive` | who asked | below |
-| `gameChanged` | It moved by 15 minutes or more, was postponed or called off, when it was due within 48 hours | who follows it or asked | `GAME_CHANGED` |
+| `gameChanged` | It moved by 15 minutes or more, was postponed, called off or put on again, once that has stood for 10 minutes, when it was or is due within 48 hours | who follows it or asked | `GAME_CHANGED` |
 | `sportWeekend` | Friday 6 pm: the games of who is followed, to the end of Sunday | who has one | `WEEKEND` |
 | `recordingReady` | It can be played | who booked it | `RECORDING_READY` |
 | `recordingProblem` | It failed, was missed or was cut short | who booked it, and admins | `RECORDING_PROBLEM` |
@@ -1985,7 +1985,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
 | `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |
 | `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old; when they update again | | `SERVER` |
-| `newDevice` | A device was paired, by anyone; not to who holds it | | `NEW_DEVICE` |
+| `newDevice` | A device was paired, by anyone; not to that device itself | | `NEW_DEVICE` |
 | `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
 
 - The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
@@ -1994,8 +1994,8 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 - **Never a score or a result.** A game is its two sides, or "your game" when they are not known. With Hide scores on, a finals game is
   only its stage, in this server's own words ("your semi-final"), never the feed's; a game whose stage
   is not known is "your game", unless its competition has no finals. Any other
-  recording is its title, or "your recording" when the title could carry a result or, with Hide scores on, names a match or a
-  final. No length of a recording, picture, channel, provider or error text either.
+  recording is its title, or "your recording" when the title could carry a result, a sport rule booked it, or Hide scores is on. A
+  final, a game of a series or one of an unknown stage that is called off is not told at all: it can mean it was not needed. No length of a recording, picture, channel, provider or error text either.
 - One alert a thing. Recordings of a kind within 30 minutes share one, which takes the first one's place on the device. In quiet
   hours it waits for their end, and says then what is still true: one already watched, deleted or dismissed is left out. One about
   a recording the account has on screen is not sent. A clash found in quiet hours whose later start comes before they end is not
@@ -2008,6 +2008,6 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   (no channel lists it, which the words say, or the server could not tell), `GAMES` (several that start within 15 minutes).
   `badges`: both sides' crests in the card's order, public ESPN addresses (`https://a.espncdn.com/…`), sent with
   `mutable-content: 1` so the app can draw them; absent when a side has none or may not be named. A time ESPN has not settled
-  is never gone by. `recordingReady` about a game takes the place of that game's own alert.
+  is never gone by, nor is a game ESPN has dropped. A change is told against what was told last, so one taken back in between is not. `recordingReady` about a game takes the place of that game's own alert.
 - The server's own alerts never name a provider ("Your main TV provider"). Only an admin's `kinds` have them. A problem is said
-  once, its end once to who was told of it, and again each day it lasts only while a recording is due within a day.
+  once, its end (once it has held for 10 minutes) once to who was told of it, the same one again no sooner than two hours later, and again each day it lasts only while a recording is due within a day.

@@ -43,7 +43,7 @@ export interface Kind<I = any> {
     words(items: I[], userId: string, now: number): Words | null | Promise<Words | null>;
 }
 /** One thing to tell. `users` empty: seen, and nobody is told. `expiresAt`: of no use after. */
-export interface Fact<I = any> { key: string; kind: string; item: I; users: string[]; expiresAt: number; urgent?: boolean }
+export interface Fact<I = any> { key: string; kind: string; item: I; users: string[]; expiresAt: number; urgent?: boolean; /** the paired device it is about: not sent there */ notTo?: string }
 /** Something alerts are about: its kinds, and everything there is to tell now, told before or not. */
 interface Source { id: string; kinds: Kind[]; facts(now: number, listeners: Listeners): Fact[]; /** a new look: forget what the last one worked out */ fresh?(): void }
 interface AlertRow { id: number; uuid: string; user_id: string; kind: string; items: string; rev: number; urgent: number; created_at: number; not_before: number; expires_at: number }
@@ -102,7 +102,7 @@ function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<strin
                 alertId = store.prepare('INSERT INTO alerts (uuid, user_id, kind, items, urgent, created_at, not_before, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
                     .run(shownFor(store, id, fact, now) ?? crypto.randomUUID(), id, kind.id, JSON.stringify([fact.item]), fact.urgent ? 1 : 0, now, notBefore, fact.expiresAt).lastInsertRowid;
             }
-            for (const d of devices) store.prepare("INSERT OR REPLACE INTO alert_sends (alert_id, install_id, state, next_at) VALUES (?, ?, 'pending', ?)").run(alertId, d.install_id, notBefore);
+            for (const d of devices) if (!fact.notTo || d.device_id !== fact.notTo) store.prepare("INSERT OR REPLACE INTO alert_sends (alert_id, install_id, state, next_at) VALUES (?, ?, 'pending', ?)").run(alertId, d.install_id, notBefore);
         }
     })();
 }
@@ -114,18 +114,24 @@ function payloadOf(kind: Kind, words: Words, urgent: boolean): object {
     };
 }
 
+/** This device and its account, while the alert is for them and of use. */
+async function recipient(alert: AlertRow, kind: Kind, installId: string, now: number): Promise<{ device: PushDevice; user: User } | null> {
+    const user = await db.users.getById(alert.user_id), device = alertDevices.get(installId);
+    if (!user || !device || !device.enabled || device.user_id !== alert.user_id || alert.expires_at <= now) return null;
+    if ((user.sessionEpoch || 0) !== device.epoch || !deviceAuth.isDeviceValid(device.device_id) || (kind.adminOnly && !isAdmin(user))) return null;
+    return alertDevices.prefs(alert.user_id).off.includes(kind.id) ? null : { device, user };
+}
 /** What to send for this row now, or null: it is out of date, or no longer for this device. */
-async function pushFor(alert: AlertRow, device: PushDevice | undefined, now: number): Promise<pushSend.Push | null> {
-    const kind = kindOf.get(alert.kind);
-    if (!kind || !device || !device.enabled || device.user_id !== alert.user_id || alert.expires_at <= now) return null;
-    const user = await db.users.getById(alert.user_id);
-    if (!user || (user.sessionEpoch || 0) !== device.epoch || !deviceAuth.isDeviceValid(device.device_id) || (kind.adminOnly && !isAdmin(user))) return null;
-    if (alertDevices.prefs(alert.user_id).off.includes(kind.id)) return null;
-    const items = (JSON.parse(alert.items) as unknown[]).filter(i => kind.still(i, alert.user_id, now, isAdmin(user)));
+async function pushFor(alert: AlertRow, installId: string, clock: () => number): Promise<pushSend.Push | null> {
+    const kind = kindOf.get(alert.kind), now = clock(), to = kind ? await recipient(alert, kind, installId, now) : null;
+    if (!kind || !to) return null;
+    const items = (JSON.parse(alert.items) as unknown[]).filter(i => kind.still(i, alert.user_id, now, isAdmin(to.user)));
     if (!items.length) return null;
     const words = await kind.words(items, alert.user_id, now);
-    if (!words) return null;
-    return { deviceToken: device.token, collapseId: alert.uuid, expiresAt: alert.expires_at, payload: payloadOf(kind, words, alert.urgent === 1) };
+    // the words can take a while (the Sport page): someone may have signed out meanwhile
+    const last = words ? await recipient(alert, kind, installId, clock()) : null;
+    if (!words || !last) return null;
+    return { deviceToken: last.device.token, collapseId: alert.uuid, expiresAt: alert.expires_at, payload: payloadOf(kind, words, alert.urgent === 1) };
 }
 
 function fault(outcome: Outcome): void {
@@ -144,7 +150,7 @@ async function drain(clock: () => number): Promise<void> {
     const line: Connection = pushSend.connect(key);
     try {
         for (const row of due) {
-            const now = clock(), alert = store.prepare<[number], AlertRow>('SELECT * FROM alerts WHERE id = ?').get(row.alert_id), device = alertDevices.get(row.install_id);
+            const now = clock(), alert = store.prepare<[number], AlertRow>('SELECT * FROM alerts WHERE id = ?').get(row.alert_id);
             // only while it is the alert that was read: one that something joined meanwhile is still to be sent
             const settle = (state: string, nextAt = now): void => {
                 store.prepare('UPDATE alert_sends SET state = ?, attempts = attempts + 1, next_at = ? WHERE alert_id = ? AND install_id = ? AND ? IS (SELECT rev FROM alerts WHERE id = alert_id)')
@@ -159,11 +165,11 @@ async function drain(clock: () => number): Promise<void> {
             }
             if (hold > now) { settle('dropped'); continue; }
             let push: pushSend.Push | null = null;
-            try { push = alert ? await pushFor(alert, device, now) : null; } catch (err) { console.warn('[Alerts] An alert could not be made:', (err as Error).message); }
+            try { push = alert ? await pushFor(alert, row.install_id, clock) : null; } catch (err) { console.warn('[Alerts] An alert could not be made:', (err as Error).message); }
             if (!push) { settle('dropped'); continue; }
             const outcome = await line.send(push, now);
             fault(outcome);
-            if (outcome.result === 'gone') alertDevices.removeToken(device!.install_id, device!.token);
+            if (outcome.result === 'gone') alertDevices.removeToken(row.install_id, push.deviceToken);
             if (outcome.result !== 'later') { settle(outcome.result === 'sent' ? 'sent' : 'refused'); continue; }
             const wait = Math.min(outcome.waitMs * 2 ** Math.min(row.attempts, 4), Math.max(outcome.waitMs, 15 * MIN));
             settle(row.attempts + 1 >= MAX_ATTEMPTS ? 'dropped' : 'pending', now + wait);
@@ -192,24 +198,27 @@ async function look(clock: () => number): Promise<void> {
     const store = sqlite.getDb(), now = clock(), listening = alertDevices.listening();
     if (!listening.size) {
         // nobody listens any more: whoever registers next hears only what is new then
-        if (store.prepare('SELECT 1 FROM alert_facts LIMIT 1').get()) store.transaction(() => { store.exec('DELETE FROM alert_facts; DELETE FROM alert_sends; DELETE FROM alerts; DELETE FROM alert_episodes;'); })();
+        if (store.prepare('SELECT 1 FROM alert_facts LIMIT 1').get()) store.transaction(() => { store.exec('DELETE FROM alert_facts; DELETE FROM alert_sends; DELETE FROM alerts; DELETE FROM alert_episodes; DELETE FROM alert_games;'); })();
         return;
     }
     const users = new Map((await db.users.getAll()).map(u => [String(u.id), u]));
     const listeners: Listeners = { admins: [...users.values()].filter(isAdmin).map(u => String(u.id)), users: [...listening.keys()].filter(id => users.has(id)) };
     // an account that is gone (an older server removed it, which knows nothing of these)
     if (users.size) for (const id of alertDevices.owners()) if (!users.has(id)) alertDevices.forgetUser(id, { account: true });
+    const current = new Set<string>();
     for (const source of sources) {
         source.fresh?.();
         // one that failed has noted nothing: its next look that works is its first
         let facts: Fact[];
         try { facts = source.facts(now, listeners); } catch (err) { console.warn('[Alerts] Not looked at:', (err as Error).message); continue; }
+        for (const f of facts) current.add(f.key);
         if (begun(source)) for (const f of facts) tell(f, listening, users, now);
         else begin(source, facts, now);
     }
     if (now - prunedAt > DAY) {
         prunedAt = now;
-        store.prepare('DELETE FROM alert_facts WHERE at < ? AND key NOT LIKE ?').run(now - FACT_KEEP_MS, 'baseline:%');
+        // not one there still is to tell: it would be told again (a clash months ahead)
+        store.prepare("DELETE FROM alert_facts WHERE at < ? AND key NOT LIKE 'baseline:%' AND key NOT IN (SELECT value FROM json_each(?))").run(now - FACT_KEEP_MS, JSON.stringify([...current]));
         store.prepare('DELETE FROM alerts WHERE expires_at < ? AND created_at < ?').run(now - KEEP_MS, now - KEEP_MS);
         store.prepare('DELETE FROM alert_sends WHERE alert_id NOT IN (SELECT id FROM alerts)').run();
     }

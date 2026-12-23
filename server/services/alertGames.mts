@@ -9,6 +9,7 @@
 import * as sqlite from '../db/sqlite.mts';
 import type { GameMeta } from './sportsDashboardStore.mts';
 import * as officialGames from './officialGames.mts';
+import * as seasonStore from './seasonStore.mts';
 import type { OfficialGame } from './officialGames.mts';
 import * as sportCards from './sportCards.mts';
 import * as sportFront from './sportFront.mts';
@@ -18,7 +19,7 @@ import * as sportsEvents from './sportsEvents.mts';
 import * as transcodeSession from './transcodeSession.mts';
 import { MOTOR } from './gameJoin.mts';
 import { stableChannelId } from './stableIds.mts';
-import { cap, clock, day, hidesScores, safeTitle, several, stageOnly, tidy } from './alertWords.mts';
+import { cap, clock, day, hidesScores, ordinary, safeTitle, several, stageOnly, tidy } from './alertWords.mts';
 import type { Fact, Kind, Listeners, Words } from './alerts.mts';
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -27,15 +28,22 @@ const BEFORE_MS = 10 * MIN;
 const TOGETHER_MS = 15 * MIN;
 /** A change is told when the game was due within this; a move by less than MOVED_MS is no news. */
 const DUE_MS = 48 * HOUR, MOVED_MS = 15 * MIN;
+/** A change is told once it has been so for this long: a delay creeps, a time is corrected. */
+const SETTLE_MS = 10 * MIN;
 /** A change is still news this long after the start it had. */
 const PAST_MS = 3 * HOUR;
+/** "Starting soon" is said again for a start at least this far from the one it was said for. */
+const AGAIN_MS = 30 * MIN;
 /** The weekend is told on Friday at 6 pm, or up to this long after (a server that was off). */
 const WEEKEND_LATE_MS = 4 * HOUR;
 const MAX_REMINDERS = 200;
 /** The longest an alert waits for the Sport page to say what is on which channel. */
 export const tuning = { cardMs: 20000 };
 
-interface GameItem { game: string; start: number; state?: string }
+/** What a game was, or is: `state` as the fixtures have it. */
+interface Shape { start: number; settled: boolean; state: string }
+/** `from`: a change, what was last told before it. */
+interface GameItem { game: string; start: number; state?: string; from?: Shape }
 interface WeekendItem { from: number; to: number }
 type Card = Pick<sportFront.Card, 'id' | 'channels' | 'recording'>;
 
@@ -91,10 +99,16 @@ function between(from: number, to: number): OfficialGame[] {
     return officialGames.getDb().prepare<[number, number], { id: string }>(`SELECT id FROM sport_games WHERE start >= ? AND start < ? AND data IS NOT NULL ORDER BY start, id`).all(from, to).map(r => officialGames.game(r.id)!);
 }
 interface ChangedRow { id: string; start: number; settled: number; state: string; was: string }
-/** Those that are off, or had another start: a season's worth each look, so without what else is known of them. */
+/** Those that are off, had another start, or changed before: a season's worth each look, so without what else is known of them. */
 const changedSince = (from: number): ChangedRow[] => officialGames.getDb().prepare<[number], ChangedRow>(`SELECT id, start, settled, state, was FROM sport_games
-    WHERE start >= ? AND data IS NOT NULL AND (was <> '[]' OR state IN ('postponed', 'cancelled')) ORDER BY start, id`).all(from);
+    WHERE start >= ? AND data IS NOT NULL AND (was <> '[]' OR state IN ('postponed', 'cancelled') OR id IN (SELECT game_id FROM alert_games)) ORDER BY start, id`).all(from);
 const timed = (g: OfficialGame): boolean => g.startKnown && open(g);
+/** Those of `games` that will be played as far as ESPN says: it has not dropped them (an "if necessary" game no longer needed). */
+function played(games: OfficialGame[]): OfficialGame[] {
+    if (!games.length) return games;
+    const starts = games.map(g => g.start), there = new Set(seasonStore.coming([...new Set(games.map(g => g.league))], Math.min(...starts), Math.max(...starts) + 1).map(g => g.id));
+    return games.filter(g => there.has(g.id));
+}
 
 // ---- what a game is called
 /** What to call it when who is in it may not be said. A race or an event of many names nobody. */
@@ -124,18 +138,24 @@ async function cardsFor(userId: string, now: number): Promise<Card[] | null> {
         return null;
     } finally { clearTimeout(timer); }
 }
-/** The channels (stable ids) this account's devices are playing now. */
-function onScreen(userId: string): Set<string> {
+type Player = ReturnType<typeof transcodeSession.getAllSessions>[number];
+/** Those of these players that are this account's, by itself or by a paired device, and playing. */
+function playing<P extends Pick<Player, 'owner' | 'warm' | 'standby' | 'paused' | 'idleMs'>>(userId: string, players: P[]): P[] {
     const mine = new Set([`user:${userId}`, ...dbNow().prepare<[string], { id: string }>('SELECT id FROM devices WHERE user_id = ?').all(userId).map(d => `device:${d.id}`)]);
-    return new Set(transcodeSession.getAllSessions().filter(s => s.owner && mine.has(s.owner) && !s.warm && !s.standby && !s.paused && s.idleMs < MIN)
-        .map(s => stableChannelId(s.url)).filter(id => typeof id === 'string'));
+    return players.filter(s => s.owner && mine.has(s.owner) && !s.warm && !s.standby && !s.paused && s.idleMs < MIN);
 }
+/** The channels (stable ids) this account's devices are playing now. */
+const onScreen = (userId: string): Set<string> => new Set(playing(userId, transcodeSession.getAllSessions()).map(s => stableChannelId(s.url)).filter(id => typeof id === 'string'));
 /** Tests put their own Sport page and players here. */
 export const stubs = { cardsFor, onScreen, cardMs: () => tuning.cardMs };
 
+const pages = new Map<string, Promise<Card[] | null>>();
+const fresh = (): void => pages.clear();
 /** The same for "starting soon" and Remind me. */
 async function startingWords(kind: string, items: GameItem[], userId: string, now: number): Promise<Words | null> {
-    const cards = await stubs.cardsFor(userId, now), screen = stubs.onScreen(userId);
+    // once a look for an account: several devices, and Remind me beside "starting soon", ask the same
+    if (!pages.has(userId)) pages.set(userId, stubs.cardsFor(userId, now));
+    const cards = await pages.get(userId)!, screen = stubs.onScreen(userId);
     const games = items.map(i => ({ game: officialGames.game(i.game)!, card: cards?.find(c => c.id === i.game) }))
         .filter(({ card }) => !card?.channels?.some(c => c.stableId && screen.has(c.stableId)));
     if (!games.length) return null;
@@ -150,10 +170,10 @@ async function startingWords(kind: string, items: GameItem[], userId: string, no
         category: !watch ? 'GAME' : records ? 'GAME_WATCH' : 'GAME_WATCH_RECORD' };
 }
 
-/** Still to come, at the start the alert was made for. */
+/** Still to come, at about the start the alert was made for. */
 function stillStarts(i: GameItem, now: number): OfficialGame | null {
     const g = officialGames.game(i.game);
-    return g && timed(g) && Math.abs(g.start - i.start) < MIN && g.start > now ? g : null;
+    return g && timed(g) && Math.abs(g.start - i.start) < MOVED_MS && g.start > now && played([g]).length ? g : null;
 }
 const reminded = (userId: string, gameId: string): boolean => Boolean(dbNow().prepare('SELECT 1 FROM game_reminders WHERE user_id = ? AND game_id = ?').get(userId, gameId));
 
@@ -168,21 +188,44 @@ const reminder: Kind<GameItem> = {
     still: (i, userId, now) => Boolean(stillStarts(i, now)) && reminded(userId, i.game),
     words: (items, userId, now) => startingWords('gameReminder', items, userId, now)
 };
+const same = (a: { start: number; state?: string }, b: { start: number; state: string }): boolean => Math.abs(a.start - b.start) < MIN && (officialGames.isOff(a.state) || officialGames.isOff(b.state) ? a.state === b.state : true);
+/** What to say of a game that was as in `from`; null: nothing. */
+function newsOf(from: Shape, g: OfficialGame): string | null {
+    const wasOff = officialGames.isOff(from.state), when = `${day(g.start)}, ${clock(g.start)}`;
+    if (officialGames.isOff(g.state)) {
+        if (from.state === g.state) return null; // put off again: nothing new
+        if (g.state === 'postponed') return 'postponed';
+        // a final or a game of a series called off can mean that it was not needed: another game's result
+        return ordinary(g) && (g.startKnown || g.was.length > 0) ? 'called off' : null;
+    }
+    if (!open(g) || !played([g]).length) return null;
+    if (from.state === 'cancelled' && !ordinary(g)) return null; // needed after all: as telling
+    if (wasOff) return g.startKnown ? `on again: ${when}` : null;
+    const moved = Math.abs(g.start - from.start) >= MOVED_MS;
+    if (!g.startKnown) return moved && from.settled ? 'moved, with no new time yet' : null;
+    return moved || !from.settled ? `now ${when}` : null;
+}
 const changed: Kind<GameItem> = {
-    id: 'gameChanged', group: 'games', adminOnly: false, mergeMs: TOGETHER_MS, category: 'GAME_CHANGED',
+    id: 'gameChanged', group: 'games', adminOnly: false, mergeMs: 1, category: 'GAME_CHANGED',
     still(i, userId) {
         const g = officialGames.game(i.game);
-        return Boolean(g && Math.abs(g.start - i.start) < MIN && (officialGames.isOff(i.state) ? g.state === i.state : open(g)) && (reminded(userId, g.id) || followers()(userId)(g)));
+        return Boolean(g && (reminded(userId, g.id) || followers()(userId)(g)));
     },
     words(items, userId) {
-        const games = items.map(i => officialGames.game(i.game)!);
-        const what = (g: OfficialGame): string => (g.state === 'postponed' ? 'postponed' : g.state === 'cancelled' ? 'called off' : g.startKnown ? `now ${day(g.start)}, ${clock(g.start)}` : 'moved, with no new time yet');
+        // held through the night it may have changed twice: from what was told before the first to how it is, if that was the last
+        const news = new Map<string, string>();
+        for (const last of new Map(items.map(i => [i.game, i])).values()) {
+            const g = officialGames.game(last.game)!, text = same(last, g) ? newsOf(items.find(i => i.game === last.game)!.from!, g) : null;
+            if (text) news.set(g.id, text);
+        }
+        const games = [...news.keys()].map(g => officialGames.game(g)!), what = (g: OfficialGame): string => news.get(g.id)!;
+        if (!games.length) return null;
         if (games.length > 1) return { title: `${games.length} games changed`, body: cap(`${several(games.map(g => `${nameOf(g, userId)}: ${what(g)}`))}.`), about: { kind: 'gameChanged', count: games.length } };
         const text = what(games[0]!);
         return { title: cap(nameOf(games[0]!, userId)), body: cap(`${text}.`), about: { kind: 'gameChanged', gameId: games[0]!.id, ...badgesOf(games[0]!, userId) } };
     }
 };
-const weekendGames = ({ from, to }: WeekendItem, follows: Follower, now: number): OfficialGame[] => between(Math.max(from, now), to).filter(g => timed(g) && follows(g));
+const weekendGames = ({ from, to }: WeekendItem, follows: Follower, now: number): OfficialGame[] => played(between(Math.max(from, now), to).filter(g => timed(g) && follows(g)));
 const weekend: Kind<WeekendItem> = {
     id: 'sportWeekend', group: 'games', adminOnly: false, mergeMs: 1, category: 'WEEKEND',
     still: (i, userId, now) => weekendGames(i, followers()(userId), now).length > 0,
@@ -203,32 +246,53 @@ function weekendNow(now: number): { key: string; from: number; to: number } | nu
     return { key: `weekend:${from.getFullYear()}-${from.getMonth() + 1}-${from.getDate()}`, from: from.getTime(), to: to.getTime() };
 }
 
+let tidied = 0;
+/** What changed, against what was last told of it. The first time: how things are is what is known. */
+function changes(now: number, users: string[], follows: (userId: string) => Follower, seen: (key: string) => boolean): Fact<GameItem>[] {
+    const out: Fact<GameItem>[] = [], db = dbNow(), first = !seen(`baseline:${id}`);
+    if (Math.abs(now - tidied) > DAY) { tidied = now; db.prepare('DELETE FROM alert_games WHERE game_id NOT IN (SELECT id FROM sport_games WHERE start >= ?)').run(now - 7 * DAY); }
+    const held = new Map(db.prepare<[], { game_id: string; known: string; at: number; seen: string; since: number }>('SELECT * FROM alert_games').all().map(h => [h.game_id, h]));
+    const put = db.prepare('INSERT OR REPLACE INTO alert_games (game_id, known, at, seen, since) VALUES (?, ?, ?, ?, ?)');
+    db.transaction(() => {
+        for (const r of changedSince(now - DAY)) {
+            const is: Shape = { start: r.start, settled: r.settled === 1, state: r.state === 'unknown' ? 'scheduled' : r.state }, text = JSON.stringify(is), h = held.get(r.id);
+            if (first) { put.run(r.id, text, now, text, now); continue; }
+            if (!h) { put.run(r.id, JSON.stringify({ start: (JSON.parse(r.was) as number[])[0] ?? r.start, settled: true, state: 'scheduled' }), now, text, now); continue; }
+            if (h.seen !== text) { put.run(r.id, h.known, h.at, text, now); continue; }
+            if (h.known === text || now - h.since < SETTLE_MS || (is.state !== 'scheduled' && !officialGames.isOff(is.state))) continue;
+            const from = JSON.parse(h.known) as Shape, g = officialGames.game(r.id)!, key = `changed:${r.id}:${h.at}:${text}`;
+            const due = Math.min(from.start, r.start) <= now + DUE_MS && from.start > now - PAST_MS && (r.start > now || officialGames.isOff(is.state));
+            if (seen(key)) { put.run(r.id, text, now, text, h.since); continue; } // written down for whoever it is for
+            if (!newsOf(from, g)) continue; // and what was told last stands: a delay that creeps adds up
+            if (!due) { put.run(r.id, text, now, text, h.since); continue; }
+            out.push({ key, kind: changed.id, item: { game: r.id, start: r.start, state: r.state, from }, users: users.filter(u => reminded(u, g.id) || follows(u)(g)),
+                expiresAt: officialGames.isOff(r.state) ? Math.max(r.start, now + 12 * HOUR) : r.start });
+        }
+    })();
+    return out;
+}
+
 /** Everything there is to tell now, told before or not (alerts.mts knows). */
 function facts(now: number, { users }: Listeners): Fact[] {
     const out: Fact[] = [], follows = followers(), db = dbNow();
-    const seen = db.prepare<[string], { at: number }>('SELECT at FROM alert_facts WHERE key = ?');
+    const at = db.prepare<[string], { at: number }>('SELECT at FROM alert_facts WHERE key = ?'), seen = (key: string): boolean => Boolean(at.get(key));
+    // told at about this start: one that slips by minutes is not starting anew each time
+    const starts = db.prepare<[string, string], { key: string }>('SELECT key FROM alert_facts WHERE key >= ? AND key < ?');
+    const told = (prefix: string, start: number): boolean => starts.all(`${prefix}:`, `${prefix};`).some(r => Math.abs(Number(r.key.slice(prefix.length + 1)) - start) < AGAIN_MS);
 
     // what starts soon
-    const soon = between(now + 1, now + BEFORE_MS + TOGETHER_MS + 1).filter(timed), due = (g: OfficialGame): boolean => g.start - BEFORE_MS <= now;
+    const soon = played(between(now + 1, now + BEFORE_MS + TOGETHER_MS + 1).filter(timed)), due = (g: OfficialGame): boolean => g.start - BEFORE_MS <= now;
     for (const user of soon.length ? users : []) {
-        const asked = soon.filter(g => reminded(user, g.id)), keyOf = (g: OfficialGame): string => `start:${user}:${g.id}:${g.start}`;
-        for (const g of asked.filter(due)) out.push({ key: `remind:${user}:${g.id}:${g.start}`, kind: reminder.id, item: { game: g.id, start: g.start }, users: [user], expiresAt: g.start, urgent: true });
-        const own = soon.filter(g => !asked.includes(g) && follows(user)(g) && !seen.get(keyOf(g))), first = own.find(due);
-        for (const g of first ? own.filter(g => g.start <= first.start + TOGETHER_MS) : []) out.push({ key: keyOf(g), kind: starting.id, item: { game: g.id, start: g.start }, users: [user], expiresAt: g.start });
+        const asked = soon.filter(g => reminded(user, g.id)), keyOf = (g: OfficialGame, kind = 'start'): string => `${kind}:${user}:${g.id}`;
+        for (const g of asked.filter(g => due(g) && !told(keyOf(g, 'remind'), g.start))) out.push({ key: `${keyOf(g, 'remind')}:${g.start}`, kind: reminder.id, item: { game: g.id, start: g.start }, users: [user], expiresAt: g.start, urgent: true });
+        const own = soon.filter(g => !asked.includes(g) && follows(user)(g) && !told(keyOf(g), g.start)), first = own.find(due);
+        for (const g of first ? own.filter(g => g.start <= first.start + TOGETHER_MS) : []) out.push({ key: `${keyOf(g)}:${g.start}`, kind: starting.id, item: { game: g.id, start: g.start }, users: [user], expiresAt: g.start });
     }
 
-    // what moved, or is off: noted as it is first seen, told if it was due soon then
-    for (const r of changedSince(now - DAY)) {
-        const off = officialGames.isOff(r.state), key = off ? `off:${r.id}:${r.start}:${r.state}` : `moved:${r.id}:${r.start}:${r.settled}`;
-        if (seen.get(key)) continue;
-        const before = off ? r.start : (JSON.parse(r.was) as number[]).filter(w => Math.abs(w - r.start) >= MOVED_MS).at(-1);
-        const news = before !== undefined && before <= now + DUE_MS && before > now - PAST_MS && (off || r.start > now), g = news ? officialGames.game(r.id) : null;
-        out.push({ key, kind: changed.id, item: { game: r.id, start: r.start, state: r.state }, users: g && (off || open(g)) ? users.filter(u => reminded(u, g.id) || follows(u)(g)) : [],
-            expiresAt: off ? Math.max(r.start, now + 12 * HOUR) : r.start });
-    }
+    out.push(...changes(now, users, follows, seen));
 
     const w = weekendNow(now);
-    if (w && !seen.get(w.key)) {
+    if (w && !seen(w.key)) {
         const item = { from: w.from, to: w.to };
         out.push({ key: w.key, kind: weekend.id, item, users: users.filter(u => weekendGames(item, follows(u), now).length), expiresAt: w.to - DAY });
     }
@@ -236,4 +300,4 @@ function facts(now: number, { users }: Listeners): Fact[] {
 }
 
 const id = 'games', kinds: Kind[] = [starting, reminder, changed, weekend];
-export { id, kinds, facts, remind, reminders };
+export { id, kinds, facts, fresh, playing, remind, reminders };
