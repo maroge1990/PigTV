@@ -10,7 +10,8 @@
 
 const PopUp = (() => {
     /** A row: `label`, then `value` at its right; `sub` and `percent` under it; `dim` for one already watched; `checked` ticks it;
-     *  `mark` is GameCard's: 'set' to record, or 'recording'. Or a `heading` between the rows. */
+     *  `mark` is GameCard's: 'set' to record, or 'recording'; `more`, what its own ⋯ menu offers (a function giving UI.menu's items).
+     *  Or a `heading` between the rows. */
     function rowHtml(row, i) {
         const e = UI.escape;
         if (row.heading) return `<h3 class="popup-day">${e(row.heading)}</h3>`;
@@ -23,7 +24,8 @@ const PopUp = (() => {
             + (row.sub ? `<span class="popup-sub pig-amount">${e(row.sub)}</span>` : '')
             + (row.mark ? `<span class="visually-hidden">, ${row.mark === 'recording' ? 'recording' : 'set to record'}</span>` : '')
             + (row.percent ? `<span class="popup-bar" aria-hidden="true"><span style="width:${row.percent}%"></span></span>` : '') + '</span>';
-        return `<button type="button" class="popup-row${row.danger ? ' is-danger' : ''}${row.dim ? ' is-dim' : ''}" data-row="${i}"${role}>${words}${end}${mark}</button>`;
+        const button = `<button type="button" class="popup-row${row.danger ? ' is-danger' : ''}${row.dim ? ' is-dim' : ''}" data-row="${i}"${role}>${words}${end}${mark}</button>`;
+        return row.more ? `<div class="popup-line">${button}<button type="button" class="popup-more" aria-label="${e(`More for ${row.label}`)}">⋯</button></div>` : button;
     }
 
     /** Gives a dialog the coloured heading; answers the function that draws it: { title, meta, badges, background }. */
@@ -68,6 +70,9 @@ const PopUp = (() => {
             rows = next.rows.filter(Boolean);
             drawHeading(next);
             dialog.body.innerHTML = rows.map(rowHtml).join('');
+            const menus = rows.filter(row => row.more);
+            menus.length && dialog.body.querySelectorAll('.popup-more').forEach((button, i) => UI.menu.attach(button, () => menus[i].more().map(item => (
+                item.run ? { ...item, run: () => { dialog.close(); item.run(); } } : item)), { label: button.getAttribute('aria-label') }));
             if (next.main && !main) {
                 const button = document.createElement('button');
                 button.type = 'button'; button.className = 'btn btn-primary';
@@ -86,6 +91,11 @@ const PopUp = (() => {
             if (!row || tooSoon?.(ev) || (spec.single && ev.detail > 1)) return;
             if (!row.stay) dialog.close();
             if (row.run) row.run();
+        });
+        // a right-click on a row opens its ⋯, as on a card
+        dialog.body.addEventListener('contextmenu', (ev) => {
+            const button = ev.target?.closest?.('.popup-line')?.querySelector('.popup-more');
+            if (button) { ev.preventDefault(); button.click(); }
         });
         const tooSoon = spec.careful ? careful(dialog) : null;
         draw(spec);

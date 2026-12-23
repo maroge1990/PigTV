@@ -206,7 +206,8 @@ Object.assign(RecordingsPage.prototype, {
                 const live = item.status === 'recording';
                 return { label: names[i], dim: percent === 100, percent: part ? percent : 0,
                     sub: [UI.date(item.started_at), part ? `${this.minutesText(item.position_sec)} of ${this.lengthOf(item)}` : live ? '' : this.lengthOf(item), this.missingText(item)].filter(Boolean).join(' · '),
-                    value: live ? 'Recording' : percent ? '' : 'Unwatched', fresh: true, run: () => this.openRecording(item) };
+                    value: live ? 'Recording' : percent ? '' : 'Unwatched', fresh: true, run: () => this.openRecording(item),
+                    more: () => this.menuItems(`continue:${item.id}`, { several: false }) };
             }) });
     },
     cornerCount(entry) { return `${new Set(entry.items.map(i => this.episodeOf(i))).size} episodes`; },
@@ -217,8 +218,8 @@ Object.assign(RecordingsPage.prototype, {
             rows: [{ label: 'Delete', danger: true, run: () => entry.schedule ? this.deleteProblem(row.id) : this.deleteRecording(row.id) }] });
     },
 
-    /** What a card's ⋯ menu offers; on Sport's home (`home`) only what is about watching it. */
-    menuItems(key, { home = false } = {}) {
+    /** What the ⋯ menu of a card, or of one recording in its pop-up (`several` false), offers; on Sport's home (`home`) only what is about watching it. */
+    menuItems(key, { home = false, several = !home } = {}) {
         const [kind, id] = String(key).split(':');
         const one = kind === 'continue' ? (this.data.recordings || []).find(r => String(r.id) === id) : null;
         const entry = one ? this.entries([one])[0] : this.entryOf(key);
@@ -245,7 +246,7 @@ Object.assign(RecordingsPage.prototype, {
             }
         }
         rows.push({ label: 'Delete', run: () => this.deleteEntry(one ? entry : this.only(entry, seen)), danger: true });
-        if (!home) rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key, seen) });
+        if (several) rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key, seen) });
         return rows;
     },
 

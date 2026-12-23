@@ -558,7 +558,8 @@ const Pending = (() => {
     /** The answers of the cancels of `airing` already sent (not what their pages do with them). */
     const answers = (airing) => Promise.all([...inFlight.values()].filter(f => f.sent && books(rowOf(f), airing)).map(f => f.answer || f.settled));
 
-    function waitingFor(airing) { return [...waiting.values()].map(rowOf).find(row => books(row, airing)) || null; }
+    /** The booking of a cancel of `airing` that can still be taken back: its Undo is there, or it is checking before it is sent. */
+    function waitingFor(airing) { return [...waiting.values(), ...[...inFlight.values()].filter(f => !f.sent)].map(rowOf).find(row => books(row, airing)) || null; }
 
     async function settle(airing) {
         for (const [id, entry] of [...waiting]) {
@@ -566,6 +567,10 @@ const Pending = (() => {
             run(id, { keepalive: true }); // at once: the server refuses it by itself if it has started or moved
             if (entry.notice) entry.notice.close();
         }
+        // one still checking is not to wait for that read any more, as when the page goes
+        const checking = [...inFlight.values()].filter(f => !f.sent && books(rowOf(f), airing));
+        checking.forEach(f => f.leave());
+        await Promise.all(checking.map(f => f.dispatched));
         await answers(airing);
     }
     /** Undo: it will never be sent. False when it has been run already (in flight or done). */
