@@ -867,7 +867,7 @@ class SyncService {
         const publish = (complete = true) => {
             if (published) return;
             published = true;
-            const listed = hiddenChannels.after(db, source.id, state);
+            const listed = hiddenChannels.after(db, source.id, state, complete);
             if (listed.length) console.log(`[Sync] ${listed.length} new group(s) on ${source.name} arrive hidden, listed for review: ${listed.map(g => g.name).join(', ')}`);
             if (!complete) return;
             if (arriving && !asRead(source)) throw heldError('It was disabled or edited while its channels were read: the primary provider stays as it is until they are read again');
