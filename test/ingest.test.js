@@ -165,6 +165,7 @@ test('#568: a recording that stays behind is ended after a while', async () => {
     const at = Date.now();
     assert.deepEqual((await once(stuck, 'ingest-end'))[0], { reason: 'slow-consumer', providerReason: false });
     assert.ok(Date.now() - at >= 1000, 'not at once');
+    stuck.leave(); // unread, it would keep its share of the allowance in the next test
 });
 
 test('#568: recordings share one allowance; a second one over the limit is ended at once when it is used up', async () => {
