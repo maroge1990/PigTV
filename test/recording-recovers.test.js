@@ -269,3 +269,43 @@ test('#569: one an earlier version gave up on is taken up again at the next star
     const row = recordings.getById(id);
     assert.deepEqual([row.status, row.error], ['completed', null]);
 });
+
+// ---- #570: an older backup was restored: recordings-work holds what this database does not know ----
+function strangersFolder(id) {
+    const dir = path.join(workRoot, `rec-${id}`, 'e1');
+    fs.mkdirSync(dir, { recursive: true });
+    let list = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n';
+    for (const n of [0, 1, 2]) { fs.writeFileSync(path.join(dir, `a00000${n}.ts`), 'ANOTHER PROGRAMME'); list += `#EXTINF:4.000000,\na00000${n}.ts\n`; }
+    fs.writeFileSync(path.join(dir, 'archive.m3u8'), list);
+    const old = new Date(Date.now() - 3600e3);
+    fs.utimesSync(path.dirname(dir), old, old);
+}
+const keptOf = (id) => fs.readdirSync(workRoot).filter(n => n.startsWith(`kept-rec-${id}-`));
+
+test('#570: pieces of a recording newer than the restored backup are kept aside; a deleted recording\'s still go', async () => {
+    const last = recordings.lastId();
+    assert.ok(last > 0);
+    const deleted = recordings.create({ scheduled_id: null, title: 'x', channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() }).id;
+    d().prepare('DELETE FROM recordings WHERE id = ?').run(deleted);
+    strangersFolder(deleted);
+    strangersFolder(deleted + 40);
+    assert.equal(await segments.removeOrphanWork(Date.now()), 1);
+    assert.equal(fs.existsSync(path.join(workRoot, `rec-${deleted}`)), false);
+    assert.equal(keptOf(deleted).length, 0);
+    const [kept] = keptOf(deleted + 40);
+    assert.ok(fs.existsSync(path.join(workRoot, kept, 'e1', 'a000002.ts')));
+    assert.equal(await segments.removeOrphanWork(Date.now() + 3600e3), 0, 'and stays');
+    assert.ok(fs.existsSync(path.join(workRoot, kept)));
+});
+
+test('#570: a new recording given the same number never gets another recording\'s pieces', async () => {
+    const id = recordings.lastId() + 1;
+    strangersFolder(id);
+    const s = due();
+    await until(() => captures().length === 1, 'a capture');
+    const row = rowsOf(s.id)[0];
+    assert.equal(row.id, id);
+    assert.equal(keptOf(id).length, 1);
+    assert.deepEqual(fs.readdirSync(row.work_dir).filter(n => /^e\d+$/.test(n)), ['e1']);
+    assert.notEqual(fs.readFileSync(path.join(row.work_dir, 'e1', 'a000000.ts'), 'utf8'), 'ANOTHER PROGRAMME');
+});

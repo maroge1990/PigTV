@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as media from './recordingMedia.mts';
 import { checkRecordingsFolderAsync, isDiskFull } from './recordingsFolder.mts';
-import { workRoot, isWorkDir, epochs, archiveOf, sealAll, stitchArchive } from './recordingEpochs.mts';
+import { workRoot, workDirFor, isWorkDir, epochs, archiveOf, sealAll, stitchArchive } from './recordingEpochs.mts';
 import { stopFollowers, videoInfo } from './recordingWatchCopy.mts';
 import type { Stitched } from './recordingEpochs.mts';
 import * as shareFs from './shareFs.mts'; // #8
@@ -715,6 +715,24 @@ const ORPHAN_PASS_MS = 10 * 60 * 1000;
 const ORPHAN_MIN_AGE_MS = 2 * 60 * 1000;
 let lastOrphanPass = 0;
 let orphanErrorLogged = false;
+/**
+ * #570: footage this database knows nothing of (it was recorded after the backup that was restored) is never deleted, nor joined
+ * into a new recording that is given the same number: its folder gets a name nothing here uses, for a person to look at.
+ */
+function setAside(dir: string): void {
+    const kept = path.join(workRoot(), `kept-${path.basename(dir)}-${new Date().toISOString().replace(/[-:]|\..*/g, '')}`);
+    fs.renameSync(dir, kept);
+    console.warn(`[Recordings] ${path.basename(dir)} holds a recording this database does not know (was an older backup restored?): kept as ${kept}`);
+}
+const holdsFootage = (dir: string): boolean => epochs(dir).some(e => fs.readdirSync(e.dir).some(f => /^a\d+\.ts$/.test(f)));
+/** The work folder of a recording just made: never one that holds another's pieces. */
+function newWorkDir(recordingId: number): string {
+    const dir = workDirFor(recordingId);
+    try { if (holdsFootage(dir)) setAside(dir); } catch (err) { // never the reason a recording does not start
+        console.error(`[Recordings] ${path.basename(dir)} holds another recording's pieces and could not be renamed: ${(err as Error).message}`);
+    }
+    return dir;
+}
 async function removeOrphanWork(now = Date.now()): Promise<number> {
     let names: string[] = [];
     try { names = await fsp.readdir(workRoot()); } catch (e) { return 0; }
@@ -728,6 +746,8 @@ async function removeOrphanWork(now = Date.now()): Promise<number> {
             const st = await fsp.stat(dir);
             if (!st.isDirectory() || now - st.mtimeMs < ORPHAN_MIN_AGE_MS) continue;
             if (recordingsDb.getById(Number(m[1]))) continue; // looked at again: a row may have come since
+            // A number never given out here was given out by a newer database than this one.
+            if (Number(m[1]) > recordingsDb.lastId() && holdsFootage(dir)) { setAside(dir); continue; }
             await fsp.rm(dir, { recursive: true, force: true });
             removed++;
         } catch (err) {
@@ -802,7 +822,7 @@ function status() {
     };
 }
 
-export { ioFor, configure, processQueue, removeOrphanWork, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
+export { ioFor, configure, processQueue, removeOrphanWork, newWorkDir, finishOne, moveOne, removeWork, status, keptOriginalPath, recoverLegacyOriginals,
     publishNoReplace as _publishNoReplace, _resetFreeBytes };
 // The work folder and the watch copy, under the names their callers know.
 export {

@@ -449,7 +449,7 @@ function createRecording(schedule: ScheduledRow, candidate: Candidate): Recordin
         provider_id: candidate.providerId ?? null,
         part: 1
     });
-    const workDir = segments.workDirFor(recording.id);
+    const workDir = segments.newWorkDir(recording.id);
     recordingsDb.setSegmentFields(recording.id, {
         image_url: schedule.image_url || null, // R6
         work_dir: workDir,
