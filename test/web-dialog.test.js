@@ -78,7 +78,7 @@ test('the notice moves into the open dialog (everything outside a modal is inert
 });
 
 test('Programme details open through UI.dialog; closing returns focus to the programme and runs the guide\'s own focus restore', async () => {
-    const { context, document } = browser(['components/EpgGuide.js'], { API: { settings: { get: async () => ({}) } } });
+    const { context, document } = browser(['components/PopUp.js', 'components/ExtraTime.js', 'components/EpgGuide.js'], { API: { settings: { get: async () => ({}) } } });
     const epg = Object.create(context.window.EpgGuide.prototype);
     const restored = [];
     epg.focusIdentity = () => ({ id: 'prog-1' });
@@ -88,7 +88,7 @@ test('Programme details open through UI.dialog; closing returns focus to the pro
     const el = dialogs(document)[0];
     assert.equal(el.open, true);
     assert.equal(el.querySelector('.ui-dialog-title').textContent, 'News at Six');
-    assert.match(el.querySelector('.ui-dialog-footer').innerHTML, /data-dialog-close/);
+    assert.equal(el.querySelector('.ui-dialog-footer').innerHTML, '', 'nothing to do with a programme that is over: no button, Close included');
     el.escape();
     assert.deepEqual(restored, [{ id: 'prog-1' }]);
     assert.equal(dialogs(document).length, 0);
@@ -98,7 +98,7 @@ test('Programme details open through UI.dialog; closing returns focus to the pro
     assert.equal(dialogs(document).length, 0, 'a backdrop click closes it too');
 });
 
-test('The backup-link picker opens through UI.dialog; Cancel, Escape and a chosen link close it and clear the pick', async () => {
+test('The backup-link picker opens through UI.dialog; Escape and a chosen link close it and clear the pick', async () => {
     const calls = [];
     const { context, document } = browser(['pages/ProvidersSettings.js', 'pages/BackupLinksSettings.js'], { API: {
         sources: { backupChannels: async () => [] }, links: { addManual: async (...a) => { calls.push(a); } } } });
@@ -111,12 +111,10 @@ test('The backup-link picker opens through UI.dialog; Cancel, Escape and a chose
     assert.equal(dialogs(document).length, 1);
     assert.equal(dialogs(document)[0].querySelector('.ui-dialog-title').textContent, 'Link Fox 505 to a Backup One channel');
     assert.ok(page.pick);
-    dialogs(document)[0].querySelector('#modal-cancel').click();
-    assert.equal(page.pick, null, 'Cancel clears the pick');
-    assert.equal(document.activeElement, from);
-    page.openPick(channel, 9);
+    assert.equal(dialogs(document)[0].querySelector('.ui-dialog-footer').innerHTML, '', 'no Cancel: a pop-up is left by Escape or a click outside');
     dialogs(document)[0].escape();
     assert.equal(page.pick, null, 'Escape clears the pick');
+    assert.equal(document.activeElement, from);
     page.openPick(channel, 9);
     await page.choose('55');
     assert.equal(dialogs(document).length, 0, 'choosing closes it');
@@ -134,7 +132,6 @@ function editUserPage(extraApi = {}) {
     make('input', 'edit-user-id', dlg, { value: '' }); make('input', 'edit-username', dlg, { value: '' });
     make('select', 'edit-role', dlg, { value: '' }); make('input', 'edit-password', dlg, { value: '' });
     make('p', 'edit-password-hint', dlg);
-    const cancel = make('button', 'edit-user-cancel', dlg); cancel.setAttribute('data-dialog-close', '');
     make('button', 'edit-user-save', dlg);
     const page = newSettingsPage(context.window);
     page.users.users = [{ id: 7, username: 'sam', role: 'viewer' }];
@@ -142,17 +139,16 @@ function editUserPage(extraApi = {}) {
     return { page, document, dlg, updates, context };
 }
 
-test('Edit user opens through UI.dialog and Escape, the backdrop, the close button and Cancel close it; focus returns to Edit', () => {
+test('Edit user opens through UI.dialog and Escape, the backdrop and the close button close it; focus returns to Edit', () => {
     const { page, document, dlg } = editUserPage();
     const edit = opener(document, 'Edit');
-    for (const how of ['escape', 'backdrop', 'x', 'cancel']) {
+    for (const how of ['escape', 'backdrop', 'x']) {
         page.users.openEditUserModal(7);
         assert.equal(dlg.open, true, how);
         assert.equal(document.getElementById('edit-username').value, 'sam');
         if (how === 'escape') dlg.escape();
         if (how === 'backdrop') dlg.backdropClick();
         if (how === 'x') dlg.querySelector('.ui-dialog-close').click();
-        if (how === 'cancel') document.getElementById('edit-user-cancel').click();
         assert.equal(dlg.open, false, how);
         assert.equal(document.activeElement, edit, `${how}: focus is back on Edit`);
     }

@@ -97,7 +97,7 @@ test('#353 r1: More options on an overrunning game never pads the programme that
     const p = page(b, { setLocation() {}, navigateTo() {} });
     await p.show('');
     p.openRecord(ID, { pick: true });
-    require('./helpers/sportWeb').stepTo(b, p, 'sp-rec-post', 30);
+    require('./helpers/sportWeb').stepTo(b, p, 'extra-post', 30);
     b.document.body.querySelector('dialog [data-act="r-save"]').click();
     for (let i = 0; i < 4; i++) await new Promise(setImmediate);
     assert.equal(calls.filter(x => x[0] === 'PUT').length, 0, 'the News is untouched');
@@ -148,7 +148,7 @@ test('#353 sign-off: Change recording of the next airing binds to it, not to the
     await h.settle();
     assert.equal(h.p.window.st.index, 1, 'the next airing');
     const UI = h.b.context.window.UI;
-    assert.ok(h.body().includes(h.b.context.window.SportView.e(`${UI.clock(row.program_start)} – ${UI.clock(row.program_end)}`)), 'its own times');
+    assert.ok(h.b.document.body.querySelector('.popup-meta').innerHTML.includes(UI.dateTime(row.program_start)), 'its own time');
     h.b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
     assert.equal(h.p.cancels.has(31), true, 'Cancel recording is of schedule 31');
 });
@@ -188,7 +188,7 @@ test('#353 sign-off: the record page left open follows a cancellation begun and 
     h.save().click();
     await h.settle();
     assert.equal(h.calls.filter(x => x[0] === 'schedule').length, 0);
-    assert.match(h.body(), /class="rerr" role="alert">A recording of this is being cancelled/);
+    assert.match(h.body(), /class="popup-error" role="alert">A recording of this is being cancelled/);
 });
 
 test('#353 sign-off: Record checks the list at the press: a cancel of that airing begun elsewhere waits', async () => {
@@ -213,7 +213,7 @@ test('#353 split: a rolled-end schedule of the overrunning airing never takes th
     assert.equal(h.c.recording?.scheduleId, 51);
     h.p.openRecord(ID, { pick: true });
     h.pick(1);
-    require('./helpers/sportWeb').stepTo(h.b, h.p, 'sp-rec-post', 30);
+    require('./helpers/sportWeb').stepTo(h.b, h.p, 'extra-post', 30);
 
     h.save().click();
     await h.settle();
