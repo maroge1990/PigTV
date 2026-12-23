@@ -179,6 +179,15 @@ test('#587: with no file handles left a capture does not start, the server goes 
         await segments.ensureView(rec); // its watch copy
         await sleep(50);
         assert.deepEqual(uncaught, [], 'the watch copy');
+        const [follower] = segments._followers.values();
+        for (let i = 0; i < 4; i++) { follower.retryAt = 0; await segments.ensureView(rec); }
+        assert.ok(follower.retryAt > Date.now() + 5000, 'tried again after a while');
+        noHandles = false;
+        await segments.ensureView(rec);
+        assert.equal(follower.proc, null, 'not before');
+        follower.retryAt = 0;
+        await segments.ensureView(rec);
+        assert.ok(follower.proc, 'and it can be watched, however often that was');
     } finally { noHandles = false; process.off('uncaughtException', onUncaught); }
 });
 

@@ -18,7 +18,7 @@ import type { Epoch, Parsed, Segment } from './recordingEpochs.mts';
 
 interface ViewPart { k: number; init: string; parsed: Parsed }
 interface ViewSegment extends Segment { part: number; init: string }
-interface Follower { proc: ChildProcess | 'starting' | null; failures: number }
+interface Follower { proc: ChildProcess | 'starting' | null; failures: number; /** #587: not started again before then. */ retryAt?: number }
 /** Where one part of a watch copy starts: its number, the archive piece, and (a later part) its own list of the rest. */
 interface PartPlan { part: number; from: number; input?: string; mirrorFrom?: number }
 interface VideoInfo { videoRange: VideoRange | 'SDR'; fps: string | null; width: number | null; height: number | null }
@@ -47,6 +47,7 @@ function viewOf(epochDir: string): { segments: ViewSegment[]; ended: boolean; pa
 // `${recordingId}:${epoch}` -> { proc, failures }
 const followers: Map<string, Follower> = new Map();
 const MAX_FOLLOWER_FAILURES = 3;
+const LAUNCH_RETRY_MS = 10 * 1000;
 
 /**
  * The follower for one epoch: read its archive playlist from the first segment (an open one is
@@ -143,7 +144,7 @@ async function startFollower(recordingId: number, epoch: Epoch): Promise<boolean
     const first = archiveOf(epoch.dir).segments[0];
     if (!first) return false;
     const entry: Follower = followers.get(key) || { proc: null, failures: 0 };
-    if (entry.proc || entry.failures >= MAX_FOLLOWER_FAILURES) return false;
+    if (entry.proc || entry.failures >= MAX_FOLLOWER_FAILURES || Date.now() < (entry.retryAt ?? 0)) return false;
     // 0473 (#34, 0472 Codex round 2, high): nothing left to copy (the last part has every piece): ffmpeg would refuse
     // an empty list. A sealed archive's copy is ended here (ENDLIST on the last part, written by no running process);
     // an open one waits for its next piece, no failure counted.
@@ -170,7 +171,7 @@ async function startFollower(recordingId: number, epoch: Epoch): Promise<boolean
         proc = spawn(media.tools.ffmpegPath, viewArgs(epoch.dir, codecs, plan), { stdio: ['ignore', 'ignore', 'pipe'] });
     } catch (err) {
         entry.proc = null;
-        entry.failures++;
+        entry.retryAt = Date.now() + LAUNCH_RETRY_MS; // #587: nothing ran (no file handles or room, say): not a copy that failed
         return false;
     }
     entry.proc = proc;
