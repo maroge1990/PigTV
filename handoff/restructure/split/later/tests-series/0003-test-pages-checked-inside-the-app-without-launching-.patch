@@ -1,8 +1,7 @@
-From b56af85fc536bc12a4e52a7565aa1102fe0815dd Mon Sep 17 00:00:00 2001
+From 4398c2ffe5b1025908ad64dd2742fa7153ed0cb6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 23:22:14 +0000
-Subject: [PATCH 03/11] test: pages checked inside the app, without launching
- it
+Subject: [PATCH] test: pages checked inside the app, without launching it
 
 Content and presses on the real pages in a window, replacing UI tests that needed a launch each. Nothing is removed here.
 
@@ -15,14 +14,14 @@ Claude-Session: https://claude.ai/code/session_01PPvgnRbEdzk5nHBeKye5Ja
  PigTVTests/GuideJourneyRulesTests.swift      |  92 ++++
  PigTVTests/RecordPageJourneyRulesTests.swift | 182 ++++++++
  PigTVTests/RecordingsJourneyRulesTests.swift | 324 +++++++++++++
- PigTVTests/SettingsJourneyRulesTests.swift   | 310 +++++++++++++
+ PigTVTests/SettingsJourneyRulesTests.swift   | 311 +++++++++++++
  PigTVTests/ShellJourneyRulesTests.swift      |  87 ++++
  PigTVTests/SportHomeJourneyRulesTests.swift  | 210 +++++++++
  PigTVTests/SportPagesJourneyRulesTests.swift | 451 +++++++++++++++++++
  PigTVTests/Support/HostedScreen.swift        | 214 +++++++++
  PigTVTests/TouchJourneyRulesTests.swift      | 272 +++++++++++
  PigTVTests/TouchPagesJourneyRulesTests.swift | 378 ++++++++++++++++
- 11 files changed, 2590 insertions(+)
+ 11 files changed, 2591 insertions(+)
  create mode 100644 PigTVTests/CrossAreaJourneyRulesTests.swift
  create mode 100644 PigTVTests/GuideJourneyRulesTests.swift
  create mode 100644 PigTVTests/RecordPageJourneyRulesTests.swift
@@ -729,10 +728,10 @@ index 00000000..23c59ee1
 +#endif
 diff --git a/PigTVTests/SettingsJourneyRulesTests.swift b/PigTVTests/SettingsJourneyRulesTests.swift
 new file mode 100644
-index 00000000..d8926765
+index 00000000..6d6984c3
 --- /dev/null
 +++ b/PigTVTests/SettingsJourneyRulesTests.swift
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,311 @@
 +import SwiftUI
 +import XCTest
 +@testable import GuideCore
@@ -754,6 +753,7 @@ index 00000000..d8926765
 +    override func tearDown() async throws {
 +        screen?.close()
 +        screen = nil
++        GuidePerfProbe.setEnabled(false) // kept in the app's settings, so a test that stops half-way would leave it on for the next run
 +    }
 +
 +    private func open(_ page: SettingsPage, olderServer: Bool = false) async throws -> HostedScreen {
