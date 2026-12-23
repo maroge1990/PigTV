@@ -2,6 +2,7 @@ const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once } = require('node:events');
+const { Writable } = require('node:stream');
 
 // Wave 5 (R2, phase 5a): the shared ingest on its own, against a fake provider over local HTTP that
 // sends real-looking MPEG-TS (188-byte packets, a PAT every 20). docs/SHARED-INGEST.md has the
@@ -221,6 +222,36 @@ test('#585: viewers that use up their allowance leave the recordings theirs', as
     await sleep(100);
     assert.equal(rec.endReason, null);
     for (const s of [...viewers, rec]) s.leave();
+});
+
+test('#585: a viewer ended as too slow lets go of what it had not read, and what it is piped into ends', async () => {
+    Object.assign(T, LIMIT);
+    const stuck = await ingest.subscribe({ pool: 'p', url: `${base}/burst`, purpose: 'viewer' });
+    let taken = 0;
+    const ffmpeg = new Writable({ highWaterMark: 1024, write(chunk, enc, done) { taken += chunk.length; this.goOn = done; } }); // hangs
+    stuck.pipe(ffmpeg);
+    await once(stuck, 'ingest-end');
+    const had = taken;
+    assert.equal(stuck.readableLength, 0, 'nothing of it is kept');
+    const ended = once(ffmpeg, 'finish');
+    for (let i = 0; i < 100 && !ffmpeg.writableFinished; i++) { ffmpeg.goOn?.(); await sleep(10); }
+    await ended;
+    assert.ok(taken - had < 256 * 1024, `only what the pipe already held is written (${taken - had})`);
+});
+
+test('#585: stuck viewers never cost a healthy one its stream', async () => {
+    Object.assign(T, { ...LIMIT, slowMs: 60000, burstBytes: 1024 * 1024 });
+    const stuck = [];
+    for (const pool of ['s1', 's2']) stuck.push(await ingest.subscribe({ pool, url: `${base}/burst`, purpose: 'viewer' }));
+    await until(() => stuck[0].slowSince !== null && stuck[1].slowSince !== null, 'both are stuck');
+    const healthy = await ingest.subscribe({ pool: 'h', url: `${base}/burst`, purpose: 'viewer' });
+    await until(() => stuck[0].endReason, 'the one stuck the longest is ended', 5000);
+    await sleep(300);
+    assert.equal(healthy.endReason, null);
+    collect(healthy);
+    await until(() => healthy.slowSince === null, 'it catches up');
+    assert.equal(healthy.endReason, null);
+    for (const s of [...stuck, healthy]) s.leave();
 });
 
 test('#568: a recording that stays behind is ended after a while', async () => {

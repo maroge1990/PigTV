@@ -168,6 +168,8 @@ class Subscription extends Readable {
     declare backlogBytes: number;
     /** #568: since when it has been over the slow-reader limit; null while it is under. */
     declare slowSince: number | null;
+    /** #585: ended as too slow: what it had not read is thrown away. */
+    declare discarding: boolean;
     declare loopFilter?: (candidate: Candidate) => boolean;
     /** #558: a recording that tried this feed again only because its own copy is busy: it leaves a loop, with nowhere to go too. */
     declare endOnLoop?: boolean;
@@ -183,6 +185,7 @@ class Subscription extends Readable {
         this.patCarry = null;
         this.backlogBytes = 0;
         this.slowSince = null;
+        this.discarding = false;
     }
     override _read(): void { /* data is pushed by the ingest; pausing only grows our queue, which eviction bounds */ }
     deliver(chunk: Buffer): void {
@@ -206,21 +209,35 @@ class Subscription extends Readable {
         // #309: the join backlog is counted apart (it is handed over before the reader can read):
         // only what is queued beyond its unread part is lag.
         const unreadBacklog = Math.max(0, this.backlogBytes - (this.bytesOut - this.readableLength));
-        if (this.tooFarBehind(this.readableLength - unreadBacklog)) {
-            this.ingest.log(`a reader (${this.info.purpose || 'unnamed'}) is ended as too slow: ${(this.readableLength / 1048576).toFixed(1)} MB unread`);
-            this.finish('slow-consumer', { providerReason: false });
-        }
+        this.tooFarBehind(this.readableLength - unreadBacklog)?.endAsTooSlow();
     }
-    /** Over the limit, a reader has slowMs to get back under it (#568 recordings, #585 the rest: ffmpeg may still be starting). */
-    tooFarBehind(lag: number): boolean {
-        if (lag <= tuning.slowBytes) { this.slowSince = null; burstReaders.delete(this); return false; }
+    get recording(): boolean { return this.info.purpose === 'recording'; }
+    /**
+     * Over the limit, a reader has slowMs to get back under it (#568 recordings, #585 the rest: ffmpeg may still be starting).
+     * The reader to end, if any: this one, or, with the viewers' allowance used up, the viewer that has been over the longest.
+     */
+    tooFarBehind(lag: number): Subscription | null {
+        if (lag <= tuning.slowBytes) { this.slowSince = null; burstReaders.delete(this); return null; }
         this.slowSince ??= performance.now();
         burstReaders.add(this);
-        let held = 0;
-        for (const s of burstReaders) if ((s.info.purpose === 'recording') === (this.info.purpose === 'recording')) held += s.readableLength;
-        return held > tuning.burstBytes || performance.now() - this.slowSince >= tuning.slowMs;
+        if (performance.now() - this.slowSince >= tuning.slowMs) return this;
+        const sharing = [...burstReaders].filter(s => s.recording === this.recording);
+        if (sharing.reduce((held, s) => held + s.readableLength, 0) <= tuning.burstBytes) return null;
+        return this.recording ? this : sharing.reduce((a, b) => (b.slowSince! < a.slowSince! ? b : a));
     }
-    /** Caught up while the feed was silent: the 15 s start again at the next burst. One that has ended still counts until it is read out. */
+    /** A recording still writes what waits for it; anybody else is too far behind to want it, and it is let go at once (#585). */
+    endAsTooSlow(): void {
+        this.ingest.log(`a reader (${this.info.purpose || 'unnamed'}) is ended as too slow: ${(this.readableLength / 1048576).toFixed(1)} MB unread`);
+        this.finish('slow-consumer', { providerReason: false });
+        if (this.recording) return;
+        burstReaders.delete(this);
+        this.discarding = true;
+        while (this.read() !== null) { /* 'end' follows, as after the last byte */ }
+    }
+    override emit(event: string | symbol, ...args: unknown[]): boolean {
+        return event === 'data' && this.discarding ? false : super.emit(event, ...args);
+    }
+    /** Caught up while the feed was silent: the 15 s start again at the next burst. A recording that has ended still counts until it is read out. */
     override read(size?: number): unknown {
         const chunk: unknown = super.read(size);
         if (this.slowSince !== null && this.readableLength <= tuning.slowBytes) { this.slowSince = null; burstReaders.delete(this); }
