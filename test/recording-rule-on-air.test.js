@@ -136,6 +136,15 @@ test('a programme that ends as the game gets going is not its broadcast, though 
     assert.deepEqual(await booked(), ['two 25']);
 });
 
+test('a booking that moves to the showing on air keeps its place among clashes', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); espn(5);
+    guide = [listing('two', 25, 145)]; await booked();
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET created_at = ?').run(NOW - H); // before the other one was set
+    guide = [listing('one', -10, 145), listing('two', 25, 145)];
+    assert.deepEqual(await booked(), ['one -10']);
+    assert.equal(active()[0].created_at, NOW - H);
+});
+
 const TEST = { id: 'espn:cricket/1:7', league: 'Cricket', sides: ['Australia', 'India'], title: 'Australia v India', format: 'test' };
 const day = (channel, from, to) => listing(channel, from, to, 'Test Cricket: Australia v India', 'Cricket');
 test('a session the viewer said no to holds back only itself, by the time it had', async () => {
