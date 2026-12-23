@@ -723,8 +723,7 @@ test('DVR-5: the last-resort .ts cannot be opened on the share - no uncaught err
             try { for (let i = 0; i < 3; i++) await segments.finishOne(recordings.getById(rec.id)); } finally { restore(); }
             await sleep(50);
             const now = recordings.getById(rec.id);
-            assert.equal(now.status, 'failed');
-            assert.match(now.error, /segments are kept in appdata/);
+            assert.deepEqual([now.status, now.segment_state], ['recording', 'finishing'], 'it waits for the share (#569)');
             assert.ok(fs.existsSync(path.join(workDir, 'e1', 'a000001.ts')), 'segments kept');
         });
     } finally {
@@ -1826,6 +1825,47 @@ test('#302: a restart during an outage counts from the last try\'s start, as par
     await engine.cancelScheduled(s.id);
 });
 
+test('#558: a restart after its end says how much of the end is missing', async () => {
+    const { s, rec, workDir } = leftByACrash({ windowMs: 20000 });
+    const t = Date.now();
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(t - 5000, s.id);
+    fs.utimesSync(path.join(workDir, 'e1', 'archive.m3u8'), new Date(t - 65000), new Date(t - 65000));
+    engine._reconcileOnStartup();
+    await until(() => recordings.getById(rec.id).status === 'completed', 'finished');
+    const said = /^Gaps: 1, (\d+) s in all \(the last: its last (\d+) s are missing, the server restarted\)\.$/.exec(recordings.getById(rec.id).error);
+    assert.ok(said, recordings.getById(rec.id).error);
+    assert.equal(said[1], said[2]);
+    assert.ok(Math.abs(Number(said[2]) - 60) <= 1, 'to its end, not to the restart');
+});
+
+test('#558: a missing end is counted once, also when its end could not be saved, or its last part started long after its folder was made', async () => {
+    const { s, rec, workDir } = leftByACrash({ windowMs: 20000 });
+    const t = Date.now(), at = (ms) => [new Date(t - ms), new Date(t - ms)];
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(t - 5000, s.id);
+    fs.utimesSync(path.join(workDir, 'e1', 'archive.m3u8'), ...at(65000));
+    fs.mkdirSync(path.join(workDir, 'e2'));
+    fs.utimesSync(path.join(workDir, 'e2'), ...at(35000));
+    fs.writeFileSync(path.join(workDir, 'stream'), 'x');
+    fs.utimesSync(path.join(workDir, 'stream'), ...at(25000)); // its feed took 10 s to open
+    recordings.markEndedEarly(rec.id, 'Gaps: 1, 40 s in all (the last: the provider dropped out).'); // up to there
+    const d = sqlite.getDb();
+    d.exec("CREATE TRIGGER no_end BEFORE UPDATE ON recordings WHEN NEW.segment_state = 'finishing' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END");
+    try { engine._reconcileOnStartup(); } finally { d.exec('DROP TRIGGER no_end'); }
+    assert.equal(recordings.getById(rec.id).error, 'Gaps: 1, 40 s in all (the last: the provider dropped out).', 'the note goes with the end');
+    await until(() => recordings.getById(rec.id).status === 'completed', 'finished');
+    const said = /^Gaps: 1, (\d+) s in all \(the last: its last (\d+) s are missing, /.exec(recordings.getById(rec.id).error);
+    assert.ok(said, recordings.getById(rec.id).error);
+    assert.ok(Math.abs(said[1] - 60) <= 1 && Math.abs(said[2] - 60) <= 1, said[0]);
+});
+
+test('#558: an end that was missing and could not be saved is still said after a restart', async () => {
+    const { rec, workDir } = leftByACrash({ windowMs: 20000 }), t = Date.now();
+    require(path.join(sandbox, 'server/services/recordingPieces.mts')).markEnded(workDir, null, { stopsAt: t, lostAt: t - 40000, newGap: true });
+    engine._reconcileOnStartup();
+    await until(() => recordings.getById(rec.id).status === 'completed', 'finished');
+    assert.equal(recordings.getById(rec.id).error, 'Gaps: 1, 40 s in all (the last: its last 40 s are missing, the provider dropped out).');
+});
+
 // 0490: on 7 Nov the weekly appdata backup stopped the container (SIGTERM) 6 minutes into a 3-hour F1
 // recording. The shutdown finished it as complete, so the restart 7 minutes later had nothing to resume.
 test('0490: a container stop before the end leaves the recording to resume at the next start, not finished', async () => {
@@ -2749,7 +2789,7 @@ test('#287: finishOne called twice at once for one recording runs once', async (
 // #287 (N1): a link the share refuses with an errno is a failed attempt, not a stall: three remuxes, then the .ts, then
 // 'failed' with the segments kept - never a remux every tick.
 for (const [code, kept] of [['EOPNOTSUPP', false], ['EIO', true]]) {
-    test(`#287: a share whose link always answers ${code} uses up the attempts and ends failed, its segments kept`, async () => {
+    test(`#287: a share whose link always answers ${code} uses up the attempts and waits (#569), its segments kept`, async () => {
         const shareFs = load('services/shareFs.mts');
         const realLink = shareFs.link;
         replaceExport(shareFs, 'link', async () => { throw Object.assign(new Error(code), { code }); });
@@ -2762,13 +2802,13 @@ for (const [code, kept] of [['EOPNOTSUPP', false], ['EIO', true]]) {
                 await segments.finishOne(recordings.getById(rec.id)).catch(() => {});
                 assert.equal(recordings.getById(rec.id).segment_attempts, 1, 'the attempt counts');
                 assert.deepEqual(journal(), kept ? [mp4] : [], kept ? 'the name it may have made stays journalled' : 'no link was made: not journalled');
-                for (let i = 0; i < 5; i++) await segments.finishOne(recordings.getById(rec.id)).catch(() => {});
+                for (let i = 0; i < 5; i++) await segments.processQueue();
             });
         } finally { replaceExport(shareFs, 'link', realLink); }
         const row = recordings.getById(rec.id);
         assert.equal(remuxes, 3, 'three remuxes, no more');
-        assert.equal(row.segment_state, 'failed');
-        assert.equal(row.status, 'failed');
+        assert.equal(row.segment_state, 'finishing');
+        assert.equal(row.status, 'recording');
         assert.ok(fs.existsSync(workDir), 'its segments are kept in appdata');
         assert.deepEqual(fs.readdirSync(path.dirname(mp4)).filter(n => n.startsWith(row.segment_name) && !n.endsWith('.partial')), [], 'nothing published');
     });

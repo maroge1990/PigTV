@@ -115,18 +115,24 @@ const ENDED = 'ended';
 function markRunning(workDir: string): void {
     fs.closeSync(fs.openSync(path.join(workDir, RUNNING), 'a'));
 }
-function markEnded(workDir: string, why: string | null): void {
+/** `missing`: what its row was to say of a missing end (#558), on a line of its own after `why`. */
+function markEnded(workDir: string, why: string | null, missing: object | null = null): void {
     const ended = path.join(workDir, ENDED);
     try { fs.renameSync(path.join(workDir, RUNNING), ended); } catch (e) { /* none: made below */ }
-    try { fs.mkdirSync(workDir, { recursive: true }); fs.writeFileSync(ended, why || ''); } catch (err) {
+    try { fs.mkdirSync(workDir, { recursive: true }); fs.writeFileSync(ended, (why || '') + (missing ? `\n${JSON.stringify(missing)}` : '')); } catch (err) {
         if (!fs.existsSync(ended)) console.error(`[Recordings] ${path.basename(workDir)}: that it ended could not be noted (${(err as Error).message})`);
     }
 }
-/** Was the capture marked as over? -> { why } (null when it was not said), or null. */
-function markedEnded(workDir: string): { why: string | null } | null {
+/** Was the capture marked as over? -> { why } (null when it was not said) and what `missing` was, or null. */
+function markedEnded(workDir: string): { why: string | null; missing?: unknown } | null {
     const file = path.join(workDir, ENDED);
     if (!fs.existsSync(file)) return null;
-    try { return { why: fs.readFileSync(file, 'utf8') || null }; } catch (e) { return { why: null }; }
+    let why: string | null = null;
+    try {
+        const [first, said] = fs.readFileSync(file, 'utf8').split(/\n(?=\{.*$)/);
+        why = first || null;
+        return said ? { why, missing: JSON.parse(said) } : { why };
+    } catch (e) { return { why }; }
 }
 
 /**

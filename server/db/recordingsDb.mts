@@ -857,6 +857,12 @@ const recordings = {
             ORDER BY ended_at ASC, id ASC`).all();
     },
 
+    /** The highest number a recording was ever given in this database; deleting one never gives its number out again. */
+    lastId(): number {
+        initSchema();
+        return getDb().prepare<[], { seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'recordings'").get()?.seq ?? 0;
+    },
+
     /** R3: every recording that still has a folder in appdata (for Status and the startup check). */
     findWithWorkDir(): RecordingRow[] {
         initSchema();

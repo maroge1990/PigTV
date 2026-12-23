@@ -43,6 +43,7 @@ async function until(cond, label, ms = 10000) {
 
 // ---- the provider: MPEG-TS packets with a running counter, a PAT every 20 ----------------
 let connections = {};
+const away = new Map(); // #558: a path that refuses, and after how long
 const sent = {}; // path -> every byte sent on its FIRST connection
 let seq = 0;
 function packet(pid, n) {
@@ -111,7 +112,7 @@ before(async () => {
         const p = req.url;
         connections[p] = (connections[p] || 0) + 1;
         if (p.startsWith('/html')) { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<html>' + 'x'.repeat(4000)); }
-        if (p.startsWith('/dead')) { req.socket.destroy(); return; }
+        if (p.startsWith('/dead') || away.has(p)) { if (away.get(p)) setTimeout(() => req.socket.destroy(), away.get(p)); else req.socket.destroy(); return; }
         if (p.startsWith('/dies') && connections[p] > 1) { req.socket.destroy(); return; } // gone for good
         res.writeHead(200, { 'Content-Type': 'video/mp2t' });
         const first = connections[p] === 1;
@@ -534,6 +535,90 @@ test('#549: a stream is known to have wrong sound for a week, over a restart too
     assert.equal(route.hasWrongSound(onA()), false);
 });
 
+test('#558: a recording on a stream with wrong sound goes back to that stream after a dropout while the other copy is busy', async () => {
+    await withCopy('/right.ts');
+    await onTheFaultyOne(async (s) => {
+        const { id } = rowOf(s);
+        routing.noteFailure(onA(), 'clock'); // it dropped out
+        active(s).proc.kill('SIGKILL');
+        await until(() => epochsOf(s) === 2 && sizeOf(segmentOf(s, 2)) > 60000, 'it goes on');
+        assert.equal(rowOf(s).id, id);
+        assert.equal(rowOf(s).provider_id, A.id);
+        assert.equal(connections['/right.ts'] ?? 0, 0);
+    });
+});
+
+test('#558: a provider still away is asked once per try, and one that answers after the end leaves the note of it', async () => {
+    await withCopy('/right.ts');
+    const restore = whileBusy(() => true);
+    try {
+        const s = due('pos_17', 'clock', LONG);
+        await until(() => sizeOf(segmentOf(s)) > 20000, 'recording');
+        away.set('/clock.ts', 0);
+        ingest.closeAll('gone'); // the capture ends; it is not the provider's refusal
+        routing.noteFailure(onA(), 'clock');
+        await until(() => !active(s), 'it ended');
+        const { lostAt } = engine._continuations.get(s.id);
+        for (let i = 1; i <= 3; i++) {
+            const asked = connections['/clock.ts'], started = captures().length;
+            await engine.tick();
+            assert.equal(connections['/clock.ts'] - asked, 1, `try ${i}`);
+            assert.equal(captures().length, started, 'no capture of its own');
+        }
+        assert.ok(!engine.listActive().some(r => r.id === s.id));
+        assert.equal(coordinator.listLeases().length, 0, 'its connection is given back');
+        away.set('/clock.ts', 2500);
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(Date.now() + 1000, s.id);
+        await engine.tick(); // answers after the end
+        await until(() => rowOf(s).status === 'completed', 'finished');
+        const said = /^Gaps: \d+, (\d+) s in all \(the last: its last (\d+) s are missing, /.exec(rowOf(s).error);
+        assert.ok(said, rowOf(s).error);
+        assert.ok(Math.abs(said[2] - (scheduled.getById(s.id).program_end - lostAt) / 1000) <= 1);
+    } finally { restore(); away.clear(); }
+});
+
+test('#558: an error right after the feed opened lets it go', async () => {
+    const s = due('pos_17', 'clock', LONG);
+    await until(() => sizeOf(segmentOf(s)) > 20000, 'recording');
+    const subscribe = ingest.subscribe, decided = coordinator.takeoverDecided;
+    let feed = null;
+    replaceExport(ingest, 'subscribe', async (ask) => (feed = await subscribe(ask)));
+    replaceExport(coordinator, 'takeoverDecided', async (l) => { if (feed) throw new Error('database is locked'); return decided(l); });
+    try {
+        ingest.closeAll('gone');
+        const end = Date.now() + 8000;
+        while (Date.now() < end && !feed) { await engine.tick(); await sleep(50); }
+        assert.ok(feed);
+        await sleep(100);
+        assert.ok(feed.destroyed, 'let go');
+        assert.equal(coordinator.listLeases().length, 0);
+        assert.ok(engine._continuations.has(s.id), 'it is tried again');
+    } finally { replaceExport(ingest, 'subscribe', subscribe); replaceExport(coordinator, 'takeoverDecided', decided); }
+    await until(() => active(s), 'it goes on');
+});
+
+test('#558: a feed that opens only after the end is let go, and the end is noted', async () => {
+    await withCopy('/right.ts');
+    const restore = whileBusy(() => true), subscribe = ingest.subscribe;
+    try {
+        const s = due('pos_17', 'clock', LONG);
+        await until(() => sizeOf(segmentOf(s)) > 20000, 'recording');
+        ingest.closeAll('gone');
+        routing.noteFailure(onA(), 'clock');
+        await until(() => !active(s), 'it ended');
+        replaceExport(ingest, 'subscribe', async (ask) => { const feed = await subscribe(ask); await sleep(1500); return feed; });
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(Date.now() + 1000, s.id);
+        const epochs = epochsOf(s);
+        await holdingTheMp4(async () => {
+            await engine.tick();
+            assert.equal(epochsOf(s), epochs, 'no part after its end');
+            await until(() => rowOf(s).segment_state === 'finishing', 'ended');
+        });
+        assert.match(rowOf(s).error, /its last \d+ s are missing/);
+        await until(() => rowOf(s).status === 'completed', 'finished');
+    } finally { restore(); replaceExport(ingest, 'subscribe', subscribe); }
+});
+
 test('two recordings of one channel share one connection, even at a limit of 1; a different channel is another connection', async () => {
     const one = due();
     await until(() => recordings.listBySchedule(one.id)[0]?.status === 'recording', 'first');
@@ -938,7 +1023,9 @@ test('1077: moved while a start of an unresolvable channel awaits admission: not
     const held = {};
     replaceExport(coordinator, 'requestForRecording', () => new Promise(resolve => Object.assign(held, { resolve, asked: true })));
     try {
-        const s = due('pos_99', 'gone'); // no such channel: routeFor fails
+        sqlite.getDb().prepare(`INSERT OR REPLACE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+            VALUES (?, ?, 'pos_99', 'live', 'No address', 'Sport', 0, 99, 'noaddress', NULL)`).run(`${A.id}:pos_99`, A.id);
+        const s = due('pos_99', 'noaddress'); // listed without an address: routeFor fails (a channel that is not listed waits: #567)
         const ticking = engine.tick();
         for (let i = 0; i < 200 && !held.asked; i++) await sleep(5);
         assert.ok(held.asked, 'the start is waiting for admission');

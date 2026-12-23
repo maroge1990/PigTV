@@ -93,6 +93,7 @@ const EARLY_RETRY_DELAYS_MS = [1000];
 
 const breakers = new Map<number, Breaker>();   // providerId -> { state, failures: [{ channel, at }], cooldownMs, until }
 const quarantined = new Map<string, number>(); // `${providerId}|${channelKey}` -> until (ms)
+const badUntil = new Map<string, number>(); // #558: the same key -> until when it is held for what it sent (a loop, a placeholder, a blank picture)
 const quarantinedAt = new Map<string, number>(); // #288 (Opus M2): the same key -> when it was last quarantined (it last failed)
 
 // ------------------------------------------------------------------ providers --
@@ -190,12 +191,24 @@ function noteProviderSuccess(id: ProviderId): void {
 
 const qKey = (id: ProviderId, channelKey: ChannelKey): string => `${Number(id)}|${String(channelKey)}`;
 
-/** Hold this (provider, channel) back for `ms` (QUARANTINE_MS by default); a longer hold already running is kept (#332). */
+/** Hold this (provider, channel) back for `ms` (QUARANTINE_MS by default) for what it sent; a longer hold already running is kept (#332). */
 function quarantine(id: ProviderId, channelKey: ChannelKey, now = Date.now(), ms = QUARANTINE_MS): void {
+    noteDropped(id, channelKey, now, ms);
+    const k = qKey(id, channelKey);
+    badUntil.set(k, Math.max(now + ms, badUntil.get(k) || 0));
+}
+
+/** The same, for a connection lost or refused: what it sent was right, so a waiting recording may try it again sooner (#558). */
+function noteDropped(id: ProviderId, channelKey: ChannelKey, now = Date.now(), ms = QUARANTINE_MS): void {
     if (id === null || id === undefined || channelKey === null || channelKey === undefined) return;
     const k = qKey(id, channelKey);
     quarantined.set(k, Math.max(now + ms, quarantined.get(k) || 0));
     quarantinedAt.set(k, now);
+}
+
+/** #558: is what holds this candidate back only a connection lost or refused, never what it sent? */
+function onlyDropped({ providerId, channelKey }: Held, now = Date.now()): boolean {
+    return !((badUntil.get(qKey(providerId, channelKey)) || 0) > now) && !isRepeating(providerId, channelKey, now) && !isPlaceholder(providerId, channelKey, now);
 }
 
 /** #332: this provider's feed of this channel is the provider's placeholder: quarantined PLACEHOLDER_MS, no breaker count. */
@@ -230,7 +243,7 @@ function isQuarantined(id: ProviderId, channelKey: ChannelKey, now = Date.now())
  */
 function noteFailure(candidate: Held | null | undefined, primaryKey?: ChannelKey, now = Date.now()): void {
     if (!candidate || candidate.providerId === null || candidate.providerId === undefined) return;
-    quarantine(candidate.providerId, candidate.channelKey, now);
+    noteDropped(candidate.providerId, candidate.channelKey, now);
     noteProviderFailure(candidate.providerId, primaryKey ?? candidate.channelKey, now);
 }
 
@@ -506,16 +519,43 @@ function lastFailedAt(candidate: Pick<Candidate, 'providerId' | 'channelKey'>, n
     return Math.max(q, down);
 }
 
+/** A linked channel on a backup provider as a way to play it, or null when that provider cannot be used at all. */
+function backupCandidate(id: number, streamId: string, map: ReturnType<typeof providerMap>, channelName: string | null): Candidate | null {
+    const source = map.get(id);
+    if (!source || source.enabled === false || source.role !== 'backup' || isExpired(source)) return null;
+    const url = backupUrl(source, streamId);
+    return url ? { providerId: id, providerName: providerName(id, map), role: 'backup', via: 'backup', url, channelKey: streamId, channelName } : null;
+}
+
+/**
+ * #567: the backups linked to a channel its own provider doesn't list now, which plan() can't be asked about: in their
+ * Settings order, those held back too (a recording's caller sorts them). `key`: its stable id, never a list position.
+ */
+function linkedWays(sourceId: number, key: string): Candidate[] {
+    const map = providerMap();
+    const out: Candidate[] = [];
+    try {
+        for (const link of channelLinks.usableLinks(sourceId, key)) {
+            const id = Number(link.backupSourceId);
+            const c = id === Number(sourceId) ? null : backupCandidate(id, String(link.streamId), map, null);
+            if (c && isStreamUrl(c.url)) out.push(c);
+        }
+    } catch { /* the ways found so far */ }
+    return out;
+}
+
 /**
  * Everything the route needs to play a channel with failover:
  *   { candidates: [{ providerId, providerName, role, via, url, channelKey }],
- *     primaryKey, primarySkipped, providerCount, backupsConfigured }
+ *     primaryKey, primarySkipped, providerCount, backupsConfigured, held }
  * Throws streamUrlForChannel's 404/422 when the channel itself is not playable.
  *
  * `keepTrying` (#288, recordings only; a viewer's play never sets it): when every candidate is skipped because it is
  * quarantined or its provider down, all of them are returned instead of the primary alone - never an expired,
  * disabled, non-backup or address-less one - ordered by when each last failed, longest ago first, so successive
- * retries (each failed try quarantines its candidate again) go round the providers: A, B, A, B.
+ * retries (each failed try quarantines its candidate again) go round the providers: A, B, A, B. `held` (#558): with
+ * keepTrying and somewhere else to go, the ones left out, in that same order, for a recording none of the others has
+ * a free connection for.
  */
 async function plan(sourceId: number | string, channelId: ChannelId, now = Date.now(), { keepTrying = false }: { keepTrying?: boolean } = {}) {
     const primaryId = Number(sourceId);
@@ -568,13 +608,9 @@ async function plan(sourceId: number | string, channelId: ChannelId, now = Date.
                 const url = siblingUrl(primarySource, streamId);
                 if (url) candidate = { ...primary, via: 'sibling', url, channelKey: streamId };
             } else {
-                const source = map.get(id);
-                if (!source || source.enabled === false || source.role !== 'backup') continue;
-                if (isExpired(source)) continue;
                 skip = providerState(id, now) === 'down' || isQuarantined(id, streamId, now);
                 if (skip && !keepTrying) continue;
-                const url = backupUrl(source, streamId);
-                if (url) candidate = { providerId: id, providerName: providerName(id, map), role: 'backup', via: 'backup', url, channelKey: streamId, channelName: primary.channelName };
+                candidate = backupCandidate(id, streamId, map, primary.channelName);
             }
             if (candidate && isStreamUrl(candidate.url)) (skip ? held : candidates).push(candidate);
         } catch { /* not a candidate */ }
@@ -584,9 +620,10 @@ async function plan(sourceId: number | string, channelId: ChannelId, now = Date.
 
     // Nowhere else to go: the primary, as it always was - or (#288, a recording) every one held back, the one held
     // back longest ago first, by when each last failed (a stable sort: route order breaks a tie).
-    if (!candidates.length && keepTrying && held.length) {
-        candidates.push(...held.map((c, i) => ({ c, i, at: lastFailedAt(c, now) }))
-            .sort((a, b) => a.at - b.at || a.i - b.i).map(x => x.c));
+    const heldBack = !keepTrying ? [] : held.map((c, i) => ({ c, i, at: lastFailedAt(c, now) }))
+        .sort((a, b) => a.at - b.at || a.i - b.i).map(x => x.c);
+    if (!candidates.length && heldBack.length) {
+        candidates.push(...heldBack.splice(0));
         primarySkipped = candidates[0] !== primary;
     } else if (!candidates.length) {
         candidates.push(primary);
@@ -598,6 +635,7 @@ async function plan(sourceId: number | string, channelId: ChannelId, now = Date.
     const channelProviders = new Set([...candidates, ...held].map(c => Number(c.providerId))).size;
     return {
         candidates,
+        held: heldBack,
         channelProviders,
         // #332: the channel has a same-provider copy (in the walk or held back): a recording has somewhere else to go.
         hasCopy: [...candidates, ...held].some(c => c.via === 'copy'),
@@ -670,10 +708,12 @@ function reset(): void {
     breakers.clear();
     quarantined.clear();
     quarantinedAt.clear();
+    badUntil.clear();
 }
 
 export {
     plan,
+    linkedWays,
     candidatesFor,
     streamUrlFor,
     streamUrlForChannel,
@@ -688,6 +728,8 @@ export {
     noteProviderFailure,
     noteProviderSuccess,
     quarantine,
+    noteDropped,
+    onlyDropped,
     isQuarantined,
     isProviderFailure,
     watchSession,
