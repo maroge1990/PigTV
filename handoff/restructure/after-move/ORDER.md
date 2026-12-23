@@ -11,6 +11,7 @@ The rest of the order was proposed by the app thread, not yet confirmed by Mark;
 | 2 | One full run per TestFlight | gate | split/later/0412. Reviewed (Codex twice, then an independent Opus check). Its first real pass is step 3's full run |
 | 3 | Quicker tests, on the Mac | tests | settings-press (a test need, nothing visible; build 790), the 43 journeys and new unit tests, then one removal of slow tests per area |
 | 4 | Smoke check and nightly full run | gate | The small-fix level (changed area + smoke) with the area picker |
+| 4a | 1.23.1, recording that sticks on "Loading recording" | Player | #541: PigTV-Swift claude/recording-start-limit 397f25f (30 s limit, then Try again; Codex signed off). A bug Mark hit, nothing visual; small enough to be the first fix-only version on the new setup |
 | 5 | BrowseModel by area | shared | No visible change. Codex approved it 22 Dec |
 | | **Mark is comfortable with the new test setup** | | Nothing below starts before this |
 | 6 | Shared look | PigBase | Look commit 57ca2a44 (light-mode colours, words on buttons, the error page). Full run |
