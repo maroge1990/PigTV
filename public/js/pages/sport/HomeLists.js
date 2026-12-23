@@ -6,7 +6,7 @@
  * weekend is one card). A card never has a score, or a word that gives one away, unless `ctx.hide` is false.
  */
 Object.assign(SportView, (() => {
-    const { e, showsLive, isOnAir, isNextRound, terminal, twoSided, followedSides, family, scores, splitScore, sportOf, label, logo, statusWord, capitalized,
+    const { e, showsLive, isOnAir, isNextRound, terminal, twoSided, followedSides, family, scores, splitScore, sportOf, label, logo, capitalized,
         lowClock, sameDay, weekday, event, action } = SportView;
     const DAY = 24 * 3600000;
 
