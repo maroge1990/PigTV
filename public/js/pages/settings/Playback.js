@@ -1,5 +1,5 @@
 /**
- * Settings › Playback: In-stream recovery and Hot standby. The other playback switches are fixed (D-91).
+ * Settings › Playback: In-stream recovery and Hot standby. The other playback switches are fixed (D-92).
  * A panel of its own, made by SettingsPage (pages/Settings.js) as `playback`; `page` is that page (#64).
  */
 class PlaybackSettings {

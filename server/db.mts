@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import roots from './appRoot.mts';
 import * as sqlite from './db/sqlite.mts';
 import RETIRED_SETTINGS from './retiredSettings.mts';
-import FIXED_SETTINGS from './fixedSettings.mts';
+import FIXED_SETTINGS, { ENCODERS } from './fixedSettings.mts';
 import * as providerFields from './services/providerFields.mts';
 import type { Db } from './db/types.mts';
 import type { Statement } from 'better-sqlite3';
@@ -329,6 +329,13 @@ function storedSettings(db: Db): Partial<Settings> {
   return out;
 }
 
+/** D-92: the encoder chosen on an older server, which had a switch for it. */
+function storedEncoder(db: Db): Partial<Settings> {
+  const row = db.prepare<[], { value: string }>("SELECT value FROM app_settings WHERE key = 'hwEncoder'").get();
+  const chosen = ENCODERS.find(e => JSON.stringify(e) === row?.value);
+  return chosen ? { hwEncoder: chosen } : {};
+}
+
 export const settings = {
   /** The defaults with the stored values over them, and the fixed ones (fixedSettings.mts) over those: one frozen object, rebuilt only after a write. */
   async get(): Promise<Settings> {
@@ -338,7 +345,7 @@ export const settings = {
   /** #358: the same, for a caller that must have the saved settings before it can await (the recording engine's start-up). */
   getSync(): Settings {
     if (!settingsCache) {
-      settingsCache = deepFreeze({ ...getDefaultSettings(), ...storedSettings(store()), ...FIXED_SETTINGS, ...testFixed });
+      settingsCache = deepFreeze({ ...getDefaultSettings(), ...storedSettings(store()), ...FIXED_SETTINGS, ...storedEncoder(store()), ...testFixed });
     }
     return settingsCache;
   },
