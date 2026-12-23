@@ -17,6 +17,7 @@ import * as rules from '../services/recordingRules.mts';
 import { minutes } from '../services/recordingRules.mts';
 import * as sportsDashboard from '../services/sportsDashboard.mts';
 import * as sportFrontBanners from '../services/sportFrontBanners.mts';
+import type { PartRange } from '../db/recordingsDb.mts';
 import type { Request, Response } from 'express';
 import type { RecordingRow, ScheduledRow } from '../db/recordingsDb.mts';
 import type { ScheduleGame } from '../services/ruleShared.mts';
@@ -167,6 +168,12 @@ router.get('/:id/download', recordingSendLog, async (req, res) => {
         // As /stream: until its MP4 is made, a segmented recording's file is its playlist, not something to keep.
         if (rec.status === 'recording' && rec.work_dir) {
             return res.status(409).json({ error: 'Recording is not finished yet' });
+        }
+        // #554: ?part=2: that part of the kept original as a file of its own, where a player shows only one of them.
+        if (req.query.part !== undefined) {
+            const parts = JSON.parse(rec.segment_parts || '[]') as PartRange[], part = parts[Number(req.query.part) - 1];
+            if (!part || !rec.segment_original) return res.status(404).json({ error: 'This recording has no such part' });
+            return await serveWithRangeSupport(req, res, rec.segment_original, 'video/mp2t', { part: { ...part, name: `${rec.title || 'recording'} (part ${Number(req.query.part)} of ${parts.length}).ts` } });
         }
         const downloadName = `${rec.title || 'recording'}${path.extname(rec.file_path)}`;
         await serveDownload(req, res, rec.file_path, downloadName);
@@ -430,7 +437,8 @@ router.get('/:id/playback', async (req, res) => {
                 return res.status(500).json({
                     status: 'failed',
                     reason: status.reason,
-                    error: 'The server could not prepare this recording for playback'
+                    ...(status.why ? { code: 'parts-only' } : {}), // #559: trying again can't help
+                    error: status.why ?? 'The server could not prepare this recording for playback'
                 });
             }
             if (status.state !== 'ready') {

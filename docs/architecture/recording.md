@@ -158,11 +158,15 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   (~850,000 one-tick AAC packets in the 16 Nov NFL recording; its sound stopped on the iPad). `-bsf:a setts` moves an
   audio packet that would start before the previous one ends (the rebuilt filter's first, up to a frame early) to that
   end: one packet per AAC frame, at most a frame's shift per such join. Parts in different formats (#554, `recordingParts.mts`: another provider's copy was HEVC, AAC
-  instead of Dolby, or another picture size): one track is set up for the first part, so a later one can be in the MP4 with the right
-  length and no picture or sound. Such a recording always keeps its pieces beside the MP4 (`segment_original`); a few seconds of each
+  instead of Dolby, or another picture size): ffmpeg sets one track up for the first part, so a later one is in the MP4 with the right
+  length and no picture or sound. Sound that differs is therefore first put in the format most of the recording has (`oneSound`: the
+  other parts' sound encoded, on the recording's clock, in `<work folder>/sound`; skipped without room in appdata). Pictures that differ are not encoded again:
+  `mp4Join.mts`, in a process of its own (`recordingJoinChild.mts`), writes one track with a sample description for each format, each chunk
+  naming its own. Apple's player goes on across such a change of picture (macOS 27.3, tvOS and iPadOS simulators), but not of
+  sound, hence the two ways. ffmpeg itself plays only a track's first format, so a check cuts the other parts out first (`cut`); so does Chromium, without an error: the row says from when (`browserStops`). A part with sound alone has nothing in the picture track (made plainly, ffmpeg writes its sound there): the picture before it stands still, and the row says that none was sent. It is no gap in the edit list, which makes ffmpeg play the part before it again. The third attempt makes the MP4 the plain way, unless there is such a part. A mixed `.ts` shows one format in every player: `segment_parts` holds where each part lies in it, for `/:id/download?part=N`. A `.ts` from before that was looked for (`segment_parts` null) is kept beside the MP4 made from it. Such a recording always keeps its pieces beside the MP4 (`segment_original`); a few seconds of each
   part, played from its pieces and from the MP4, only say in `error` what is missing and from when. The `.ts` delivered instead of an
-  MP4 is then its own `segment_original` and is not prepared (a Play makes its MP4 beside it). Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
-  15 min; three failed remuxes deliver the joined `.ts` instead. A disk without room for the file is no failed remux: the recording
+  MP4 is then its own `segment_original`, its `native_status` is `failed` (#559), and it is neither prepared nor made on a Play (`unplayable`). Share down: the MP4 waits in the work folder (`segment_state` `moving`, playable) and moves every
+  15 min; three failed remuxes deliver the joined `.ts` instead (one the server's stop cut off is not counted, up to three in a row: `trying` in the work folder). A disk without room for the file is no failed remux: the recording
   stays `finishing` (watchable), others go first, and it is tried again until there is room. Appdata gets the health and free-space checks; the share is
   not needed to start. A schedule due while appdata fails that check waits (`appdataReady`, before any connection is asked
   for), is tried every tick and has `failed` once its window ends. Appdata below half the minimum free space ends every segmented recording, running or waiting

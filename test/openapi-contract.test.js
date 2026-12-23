@@ -40,7 +40,7 @@ const apple = readJson('api/prep/client-inventory-apple.json');
 const appleRoutes = require('./helpers/apple-client-routes');
 
 const METHODS = ['get', 'put', 'post', 'delete', 'patch', 'head', 'options'];
-const CLIENTS = new Set(['web', 'apple', 'apple-legacy', 'media', 'ops']);
+const CLIENTS = new Set(['web', 'apple', 'apple-legacy', 'apple-next', 'media', 'ops']);
 
 // One shape for every way a path is written: `{id}`, `:id`, `${x}`, `<key>`, `{p}` are all "one segment's parameter".
 const pattern = (p) => p.split('?')[0].replace(/\$\{[^}]*\}|\{[^}]*\}|<[^>]*>|:\w+/g, '{}');
@@ -233,6 +233,7 @@ test('every operation that names a client is a request that client makes', () =>
         const c = clientsOf(o), where = `${o.method} ${o.path} (${o.op.operationId})`;
         if (c.includes('web') && !reached(webRequests, o)) problems.push(`${where}: lists web, which never asks for it`);
         if (c.includes('apple') && !reached(appleRequests, o)) problems.push(`${where}: lists apple, which never asks for it`);
+        if (c.includes('apple-next') && (reached(appleRequests, o) || reached(legacyRequests, o))) problems.push(`${where}: lists apple-next, but the app calls it already (apple)`);
         if (c.includes('apple-legacy')) {
             if (!reached(legacyRequests, o)) problems.push(`${where}: lists apple-legacy but is not in apple-client-routes.js`);
             if (reached(appleRequests, o)) problems.push(`${where}: lists apple-legacy, but today's app still calls it (apple)`);

@@ -4,6 +4,76 @@
  */
 
 export interface paths {
+    "/api/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The account's alert switches, quiet hours and devices (C-AD) */
+        get: operations["getAlerts"];
+        /** Change switches or quiet hours; what is not named stays as it is (C-AD) */
+        put: operations["putAlerts"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alerts/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Remind me of a game, or no longer (C-AD) */
+        put: operations["putAlertsReminder"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alerts/devices/{installId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Register this app for alerts, or change its address or its own on and off (C-AD) */
+        put: operations["putAlertsDevice"];
+        post?: never;
+        /** Stop alerts to this app, as when signing out (C-AD) */
+        delete: operations["deleteAlertsDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alerts/devices/{installId}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send this app a test alert now (C-AD) */
+        post: operations["postAlertsDeviceTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -2152,6 +2222,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AlertSettings: {
+            available: boolean;
+            kinds: {
+                id: string;
+                group: string;
+                on: boolean;
+            }[];
+            quietHours: {
+                on: boolean;
+                from: string;
+                to: string;
+            };
+            devices: {
+                installId: string;
+                name: string | null;
+                platform: string;
+                on: boolean;
+            }[];
+            /** @description The games Remind me is set for, by id, soonest first */
+            reminders: string[];
+        };
         ProviderRemovalItems: {
             count: number;
             /** @description The first 20 different names. */
@@ -2779,6 +2870,8 @@ export interface components {
             segment_keep?: unknown;
             segment_name?: string | null;
             segment_original?: unknown;
+            /** @description JSON text or null: [{from, bytes, startSec, seconds}], the parts of the kept original that are downloaded one by one (/download?part=N, from 1) */
+            segment_parts?: string | null;
             segment_state?: string | null;
             source_id?: number | null;
             sport?: string | null;
@@ -3544,6 +3637,208 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getAlerts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    putAlerts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    kinds?: {
+                        [key: string]: boolean;
+                    };
+                    quietHours?: {
+                        on?: boolean;
+                        from?: string;
+                        to?: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSettings"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    putAlertsReminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    gameId: string;
+                    on: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSettings"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            /** @description Too many are set (`code: full`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        code: string;
+                    };
+                };
+            };
+        };
+    };
+    putAlertsDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                installId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The address Apple gave the app, in hex */
+                    token: string;
+                    /** @enum {string} */
+                    platform: "iPhone" | "iPad";
+                    name?: string;
+                    /** @default true */
+                    on?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertSettings"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The server has no push key (`code: unavailable`), or another account's app has this installId (`code: newId`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        code: string;
+                    };
+                };
+            };
+        };
+    };
+    deleteAlertsDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                installId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    postAlertsDeviceTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                installId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sent: boolean;
+                        /** @enum {string} */
+                        reason?: "unavailable" | "notReached" | "registerAgain" | "refused";
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
     postAuthLogin: {
         parameters: {
             query?: never;
@@ -5282,7 +5577,10 @@ export interface operations {
     };
     getRecordingsDownload: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description A part of the kept original, from 1, as a file of its own (segment_parts); 404 when there is none. */
+                part?: string;
+            };
             header?: never;
             path: {
                 id: string;

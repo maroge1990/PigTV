@@ -318,7 +318,8 @@ const API = {
         // #62: the address to play, asking again while it says {status: 'preparing'}; 'watch' for one still recording.
         playback: (id) => API.request('GET', `/recordings/${id}/playback?async=1&audio=1`),
         watch: (id) => API.request('GET', `/recordings/${id}/watch`),
-        downloadUrl: (id) => API.withStreamToken(`/api/recordings/${id}/download`)
+        downloadUrl: (id) => API.withStreamToken(`/api/recordings/${id}/download`),
+        partUrl: (id, part) => API.withStreamToken(`/api/recordings/${id}/download?part=${part}`)
     },
 
     // Users (admin only)

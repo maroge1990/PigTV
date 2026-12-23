@@ -88,6 +88,7 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 | `recordingChooseChecked` | 1.18.0 | `POST /api/recordings/scheduled/:id/choose/checked { beatenBy }`: chosen only over the winners named, else 409 `clashChanged` with the current ones; 410 gone (C-M, Checked choice) | Apple 1.18.0 sends every "Record this one instead" there and asks again on 409 |
 | `sportUpcoming` | 3.14.0 | `GET /api/sports/upcoming` (C-AC): the account's coming games to the end of each followed season, paged by cursor | Upcoming pop-up: loads more as it scrolls; a 404 keeps the near window from `/front` |
 | `recordingThumbnails` | #378 | `GET /api/recordings/:id/thumbnails` and its sheets (§2) | Preview above the knob while scrubbing a finished recording |
+| `alerts` | C-AD | `/api/alerts` exists; its `available` says whether this server can send any | Not read yet: Settings › Notifications |
 
 Never sent since 0204 (the tuner model was removed): `timeshift`, `recordingHls`. The client still decodes them as absent.
 
@@ -435,8 +436,11 @@ default). Recordings made before, or with the old switch off, are unchanged.
   and AAC with a non-LC ADTS label; video and archives remain copied. Finished MP4s already encode known AAC; unknown
   audio now also uses that safe fallback. Shapes are unchanged.
 - #554 (additive): a `completed` row's `error` can also hold a sentence on parts in different formats, after any `Gaps:` text: "The
-  recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (or "…, so some of it may play without picture or sound, or playing may end where the format changes.").
-  It is a note, not a failure: the recording plays through `/:id/playback` as any other. `segment_original` is the kept file.
+  recording went on in another format: no picture from 0:42:10 to 1:55:00. The original is kept." (or "The recording may have gone on in another format: …" for an old `.ts` kept beside its MP4, or "…, and no file that plays could be made of it. All of it is kept: its parts can be downloaded one by one.": a `.ts`).
+  It is a note, not a failure: the recording plays through `/:id/playback` as any other but for that `.ts`, whose playback answers 500 with an `error` to
+  show (polled: `reason` `remux-failed`, as before, and `code` `parts-only`: asking again can't help) since any MP4 of it would lack a part (#559). Where the picture's codec changes the note also says "in a browser the picture stops at 0:20:00; it
+  continues on Apple TV, iPad and iPhone (downloaded, in VLC)"; a part that came with sound alone, "no picture was sent from … to …". `segment_original` is the kept file, all parts in one `.ts`, of which players show one format.
+  Where the parts have to be fetched one by one (no MP4, or one that lacks something) `segment_parts` lists them, and `/:id/download?part=N` (from 1, additive) sends one as a file; else it is null or `[]`.
 - Once the recording is finished its playlists answer 404: the client then plays the finished recording (`/:id/playback`),
   at the same position.
 - Since 0456 (#17) the watch copy runs from the start of every segmented recording, not from the first `/watch`, so the
@@ -1645,7 +1649,7 @@ Everything else the front page draws (live and starting soon, sport chips) stays
   note's headline first (cups, finals: `"Semifinals - 1st Leg"`, `"Grand Final"`); cricket the match description
   (`"3rd Test"`); football a knockout season type (`"Round of 16"`, never a league season); NFL `"Week n"`, its
   postseason by round (`"Wild Card"`, `"Divisional Round"`, `"Conference Championship"`, `"Super Bowl"`); other
-  numbered weeks `"Round n"` (AFL, NRL); preseason null. A card's own `stage` (C-O) wins over the schedule's.
+  numbered weeks `"Round n"` (AFL, NRL), `"Finals week n"` in the finals; preseason null. A card's own `stage` (C-O) wins over the schedule's.
   Clients older than 1.4.0 ignore the three.
 - `result` (finished only): a team `"W"`, `"L"`, `"D"` (ESPN's winner flag first, so a shoot-out loss is `"L"`); a driver
   their finishing place `"1"`… from ESPN's order. `score` (finished or live) `"2–1"` in `name`'s order, a C-R card's
@@ -1955,3 +1959,69 @@ client that gets 404 keeps building Upcoming from `/front` as before.
   whose first session is inside the horizon has only those, so a race just past it appears as the horizon reaches it.
 - A postponed or cancelled game leaves at the next daily read; until then it can show at its old time.
 - Recording from a `schedule` or `calendar` card is not offered in 3.14.0: the client waits for listings (`listed`).
+
+### C-AD. App alerts. Flag: `alerts`
+
+PigTV's own alerts on the iPhone and iPad, sent through Apple. The account has a switch for each kind (all on until switched
+off) and quiet hours; each device has its own on and off. The Apple TV and the web register nothing.
+
+- `GET /api/alerts` → `{ available, kinds: [{ id, group, on }], quietHours: { on, from, to }, devices: [{ installId, name,
+  platform, on }], reminders: [gameId] }`. `available` false: this server has no push key, so hide the page. `kinds` are the ones this account can
+  have, in order; a client shows those it has words for, and a new kind starts on. `quietHours` are `HH:MM` by the server's
+  clock, 22:00 to 07:00 at first.
+- `PUT /api/alerts` `{ kinds?: { <id>: bool }, quietHours?: { on?, from?, to? } }`: only what is named changes; the answer is as GET.
+- `PUT /api/alerts/devices/:installId` `{ token, platform: "iPhone" | "iPad", name?, on? }`: at every launch once the person has
+  allowed alerts, and when Apple gives another address. `installId` is a UUID the app makes once and keeps to itself; `token` is
+  Apple's address in hex. Whoever is signed in on the app gets its alerts. 409 `{ code: "unavailable" }` without a push key;
+  409 `{ code: "newId" }` when another account's app has this `installId` at another address: make a new one and send again.
+- `DELETE /api/alerts/devices/:installId` when signing out. A new password, a removed paired device and a deleted account stop
+  its alerts by themselves: it registers again at the next sign-in.
+- `POST /api/alerts/devices/:installId/test` → `{ sent, reason? }`: a test now, whatever the switches. `reason`: `unavailable`,
+  `notReached` (Apple could not be reached or refused the key), `registerAgain` (the address is dead), `refused`.
+
+- `PUT /api/alerts/reminders` `{ gameId, on }` → as GET: Remind me, for any game still to come (a C-R card's `id`), the account's on
+  every device. 404: not in the fixtures, or begun. 409 `{ code: "full" }` past 200.
+
+| `kinds[].id` | When | To | `category` |
+|---|---|---|---|
+| `gameStarting` | 10 minutes before a followed team's or person's game; a race and its qualifying, not practice; never a golf or tennis tournament | who follows it | below |
+| (`gameReminder`, no switch) | The same, for a game with Remind me; in quiet hours too, and always `time-sensitive` | who asked | below |
+| `gameChanged` | It moved by 15 minutes or more, was postponed, called off or put on again, once that has stood for 10 minutes, when it was or is due within 48 hours | who follows it or asked | `GAME_CHANGED` |
+| `sportWeekend` | Friday 6 pm: the games of who is followed, to the end of Sunday | who has one | `WEEKEND` |
+| `recordingReady` | It can be played | who booked it | `RECORDING_READY` |
+| `recordingProblem` | It failed, was missed or was cut short | who booked it, and admins | `RECORDING_PROBLEM` |
+| `recordingClash` | Two do not both fit and nobody has chosen, while the later start is still to come | who booked either | `RECORDING_CLASH` |
+| `providerDown` | A provider has been down for 10 minutes; when it works again | admins, as all below | `SERVER` |
+| `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
+| `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |
+| `dataStale` | The guide runs out within 36 hours, or fixtures a recording rule needs are a day old; when they update again | | `SERVER` |
+| `newDevice` | A device was paired, by anyone; not to that device itself, whose own changes to the switches and quiet hours do not count for it | | `NEW_DEVICE` |
+| `backupFailed` | Two nights without a database backup; when there is one | | `SERVER` |
+
+- The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
+  (`time-sensitive` only for Remind me and a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` or `{ kind, gameId, badges? }` for one (the server's own: `{ kind }`), `{ kind, count }`
+  for several, `{ kind: "test" }`.
+- **Never a score or a result.** A game is its two sides, or "your game" when they are not known. With Hide scores on, a finals game is
+  only its stage, in this server's own words ("your semi-final"), never the feed's; a game whose stage
+  is not known is "your game", unless its competition has no finals. Any other
+  recording is its title, or "your recording" when the title could carry a result, a sport rule booked it, or Hide scores is on. With
+  Hide scores off a guide's own title may still name a result in words this server does not know. A
+  final, a game of a series or one of an unknown stage that is called off is not told at all: it can mean it was not needed (one of an
+  unknown stage is told to who set Remind me for it, with Hide scores off). No length of a recording, picture, channel, provider or error text either.
+- One alert a thing. Recordings of a kind within 30 minutes share one, which takes the first one's place on the device. In quiet
+  hours it waits for their end, and says then what is still true: one already watched, deleted or dismissed is left out. One about
+  a recording the account has on screen is not sent. A clash found in quiet hours whose later start comes before they end is not
+  told: a recording that is missed for it is, in the morning. Who books by hand what clashes is told by the app then, so only the
+  other recording's owner gets an alert.
+- What was there before the first device registered is never told; what ends from that moment on is. A server that stops just as it
+  sends may send an alert again: it takes the first one's place. Apple keeps an alert for a phone that is off until it is of no
+  use (two days for a recording), so one can arrive after someone else has signed in on it.
+- Games: `category` is `GAME_WATCH_RECORD` (a channel lists it), `GAME_WATCH` (and it is set to record, which the words say), `GAME`
+  (no channel lists it, which the words say, or the server could not tell), `GAMES` (several that start within 15 minutes).
+  `badges`: both sides' crests in the card's order, public ESPN addresses (`https://a.espncdn.com/…`), sent with
+  `mutable-content: 1` so the app can draw them; absent when a side has none or may not be named. A time ESPN has not settled
+  is never gone by, nor is a game ESPN has dropped. A change is told against what the account last heard of that game, so one taken back in between is not, and one held through the night
+  says how it is in the morning. A game put off is told as on again whenever it gets a new day. `recordingReady` about a game takes the place of that game's own alert.
+- The server's own alerts never name a provider ("Your main TV provider"). Only an admin's `kinds` have them. A problem is said
+  once, its end (once it has held for 10 minutes) once to who was told of it, the same one again once its end was told, else no sooner
+  than two hours later, and again each day it lasts only while a recording is due within a day.

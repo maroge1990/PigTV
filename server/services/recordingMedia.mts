@@ -7,6 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import type { JoinJob } from './recordingJoinChild.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import { getDb } from '../db/sqlite.mts';
 import { jobs } from './recordingJobs.mts';
@@ -22,7 +24,9 @@ import type { RecordingRow } from '../db/recordingsDb.mts';
 /** What a file holds: each track's codec name, null when it has none (or it could not be read); `picture`: its size, profile and pixel format. */
 export interface Codecs { video?: string | null; audio?: string | null; audioChannels?: number; picture?: string; audioRate?: number }
 interface Signal { signal?: AbortSignal | null }
-interface FfmpegOptions extends Signal { watchFile?: string | null; stallMs?: number; sizeOf?: ((file: string) => Promise<number | null>) | null }
+interface FfmpegOptions extends Signal { command?: string; watchFile?: string | null; stallMs?: number; sizeOf?: ((file: string) => Promise<number | null>) | null }
+/** #554: what makeMp4 joins when the parts' pictures differ in format: each part's playlist and codec, the recording's length. */
+export interface Join { pictures: { list: string; codec: string }[]; seconds: number }
 export interface FfmpegResult { code: number | null; tail: string[] }
 interface NativeTools {
     ffmpeg(args: string[], opts?: FfmpegOptions): Promise<FfmpegResult>;
@@ -31,7 +35,7 @@ interface NativeTools {
     audioErrors(file: string, opts?: Signal): Promise<number | null>;
     startGraceMs: number | null;
 }
-export type NativeState = { state: 'ready' | 'preparing' | 'idle' } | { state: 'failed'; reason: string };
+export type NativeState = { state: 'ready' | 'preparing' | 'idle' } | { state: 'failed'; reason: string; why?: string };
 type PreparedCheck = { ok: false; reason: string } | { ok: true; keepOriginal: true; reason: string } | { ok: true; keepOriginal: false };
 
 const { createStallWatchdog } = stallWatchdog;
@@ -262,19 +266,10 @@ const AUDIO_TIMELINE = 'setts=pts=max(PTS\\,PREV_OUTPTS+PREV_OUTDURATION):dts=ma
 const STEREO_DOWNMIX = 'pan=stereo|FL=FL+0.707*FC+0.707*BL+0.707*SL+0.5*LFE|FR=FR+0.707*FC+0.707*BR+0.707*SR+0.5*LFE';
 const isDolby = (codec?: string | null): boolean => ['ac3', 'eac3'].includes((codec || '').toLowerCase());
 
-/**
- * The ffmpeg arguments for a stream-copy remux of a recording into an
- * AVPlayer-playable MP4. Pure, so the flag decisions can be tested.
- */
-function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false }: { stereo?: boolean } = {}): string[] {
-    const video = (codecs.video || '').toLowerCase();
+/** The arguments for the sound of an MP4 whose first sound track is already mapped from `from`. */
+function soundArgs(codecs: Codecs, stereo: boolean, from: string): string[] {
     const audio = (codecs.audio || '').toLowerCase();
-    const args = ['-y', '-nostdin', '-i', input, '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy'];
-
-    // AVFoundation refuses HEVC in MP4 unless it is tagged hvc1; ffmpeg's
-    // default for a stream copy is hev1. Both live pipelines already tag it.
-    if (video === 'hevc' || video === 'h265') args.push('-tag:v', 'hvc1');
-
+    const args: string[] = [];
     // 0203: only AC-3 / E-AC-3 are copied. Everything else - every AAC flavour, MP2 - is
     // re-encoded to AAC-LC. A copied AAC track gets ONE Audio Specific Config for the whole
     // MP4, taken from its first frame, but broadcast audio changes mid-programme (HE-AAC
@@ -297,10 +292,30 @@ function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}
     } else if (stereo) {
         // #514: browsers have no Dolby decoder and drop the track silently. The same sound again as AAC stereo, after the
         // Dolby one. Never published without shareFs.hideStereo (makeMp4): Apple would play both at once.
-        args.push('-map', '0:a:0?', '-c:a:1', 'aac', '-profile:a:1', 'aac_low', '-ar:a:1', '48000', '-ac:a:1', '2', '-b:a:1', '192k',
+        args.push('-map', from, '-c:a:1', 'aac', '-profile:a:1', 'aac_low', '-ar:a:1', '48000', '-ac:a:1', '2', '-b:a:1', '192k',
             '-filter:a:1', `${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
             '-disposition:a:0', 'default', '-disposition:a:1', 'default');
     }
+    return args;
+}
+
+/**
+ * The ffmpeg arguments for a stream-copy remux of a recording into an
+ * AVPlayer-playable MP4. Pure, so the flag decisions can be tested.
+ */
+function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false, sound = null }: { stereo?: boolean; sound?: string | null } = {}): string[] {
+    const video = (codecs.video || '').toLowerCase();
+    // #554: `sound` is the recording's sound in one format (recordingParts.oneSound), on the same clock as the picture's: kept
+    // (-copyts), since each input would otherwise start at its own first packet.
+    const from = sound ? '1:a:0' : '0:a:0?';
+    const args = ['-y', '-nostdin', ...(sound ? ['-copyts'] : []), '-i', input, ...(sound ? ['-i', sound] : []), '-map', '0:v:0?', '-map', from, '-c', 'copy',
+        ...(sound ? ['-avoid_negative_ts', 'make_zero'] : [])];
+
+    // AVFoundation refuses HEVC in MP4 unless it is tagged hvc1; ffmpeg's
+    // default for a stream copy is hev1. Both live pipelines already tag it.
+    if (video === 'hevc' || video === 'h265') args.push('-tag:v', 'hvc1');
+
+    args.push(...soundArgs(codecs, stereo, from));
 
     // -f is explicit because the output is written under a temporary name.
     args.push('-movflags', '+faststart', '-f', 'mp4', output);
@@ -320,21 +335,23 @@ const FFMPEG_STALL_MS = 10 * 60 * 1000;
  * one at a time, and a size it cannot read (null) counts as no growth. Without one, the file is
  * read as a local one (shareFs.local.sizeOf): pass one for any file that may be on the share.
  */
-function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = FFMPEG_STALL_MS, signal = null, sizeOf = null }: FfmpegOptions = {}): Promise<FfmpegResult> {
+function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = FFMPEG_STALL_MS, signal = null, sizeOf = null, command = tools.ffmpegPath }: FfmpegOptions = {}): Promise<FfmpegResult> {
     return new Promise((resolve) => {
         // 0264: `signal` (recordingOwners.write) stops it - the recording is being deleted. Resolves
         // only once the process has exited, so nothing it writes outlives the deletion.
         if (signal && signal.aborted) return resolve({ code: -1, tail: ['Stopped: the recording was deleted'] });
+        const group = command !== tools.ffmpegPath && process.platform !== 'win32'; // it starts ffmpegs of its own: they are stopped with it
         let proc: ChildProcessWithoutNullStreams;
         try {
-            proc = spawn(tools.ffmpegPath, args);
+            proc = spawn(command, args, { detached: group });
         } catch (err) {
             return resolve({ code: -1, tail: [(err as Error).message] });
         }
+        const kill = (): void => { try { if (group) process.kill(-proc.pid!, 'SIGKILL'); else proc.kill('SIGKILL'); } catch (e) { /* already gone */ } };
         const tail: string[] = [];
         const onAbort = () => {
             tail.push('Stopped: the recording was deleted');
-            try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ }
+            kill();
         };
         if (signal) signal.addEventListener('abort', onAbort, { once: true });
         let watchdog = null;
@@ -357,7 +374,7 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
                 onStall: () => {
                     if (ended) return;
                     tail.push(`Stopped: ${path.basename(watchFile)} did not grow for ${Math.round(stallMs / 1000)}s`);
-                    try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ }
+                    kill();
                 },
                 stallMs,
                 startupMs: stallMs, // one limit, from the start as from the last growth
@@ -380,14 +397,32 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
     });
 }
 
+const lazyRequire = createRequire(import.meta.url);
+const JOIN_CHILD = lazyRequire.resolve('./recordingJoinChild.mts'); // resolved like a require: a move that separates them fails at load
+/** What recordingJoinChild is told: ffmpeg writes each part's picture, and the sound of all of it, to a pipe, stamped with the recording's own clock. */
+function joinJob(input: string, out: string, codecs: Codecs, { stereo, sound, join }: { stereo: boolean; sound: string | null; join: Join }): JoinJob {
+    const piped = (list: string, args: string[], cutAt: string[]): string[] => ['-nostdin', '-v', 'error', '-copyts', '-i', list, ...args, '-avoid_negative_ts', 'disabled',
+        '-use_editlist', '0', ...cutAt, '-f', 'mp4', 'pipe:1'];
+    const flags = 'empty_moov+delay_moov+default_base_moof+frag_discont';
+    return {
+        ffmpeg: tools.ffmpegPath, out, seconds: join.seconds,
+        pictures: join.pictures.map(({ list, codec }) => piped(list, ['-map', '0:v:0', '-c', 'copy', ...(codec === 'hevc' ? ['-tag:v', 'hvc1'] : []), '-video_track_timescale', '90000'],
+            ['-movflags', `frag_keyframe+${flags}`])),
+        sound: codecs.audio ? piped(sound ?? input, ['-map', '0:a:0', '-c', 'copy', ...soundArgs(codecs, stereo, '0:a:0')], ['-movflags', flags, '-frag_duration', '1000000']) : null
+    };
+}
+
 /**
  * A finished recording's MP4 at `partial`, checked by the caller before it is published. #514: a Dolby one gets its stereo track too (`stereo`: the first try), and when that
  * cannot be made or hidden, the MP4 is made again without it: the web's sound never costs the recording.
  */
-async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, signal, io }: Signal & { stereo: boolean; io: FileIo }): Promise<FfmpegResult> {
+async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, signal, io, sound = null, join = null }: Signal & { stereo: boolean; io: FileIo; sound?: string | null; join?: Join | null }): Promise<FfmpegResult> {
     const opts = { watchFile: partial, signal: signal ?? null, sizeOf: io.sizeOf };
+    const make = (withStereo: boolean): Promise<FfmpegResult> => (join
+        ? nativeTools.ffmpeg([JOIN_CHILD, JSON.stringify(joinJob(input, partial, codecs, { stereo: withStereo, sound, join }))], { ...opts, command: process.execPath })
+        : nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: withStereo, sound }), opts));
     if (stereo && isDolby(codecs.audio)) {
-        const made = await nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: true }), opts);
+        const made = await make(true);
         // Not the stereo track's doing. A full disk may be: the Dolby sound alone can still fit (ffmpeg empties the partial first).
         if (signal?.aborted || made.tail.some(line => /did not grow/i.test(line))) return made;
         let why = made.tail.slice(-1)[0] || `ffmpeg exited with code ${made.code}`;
@@ -399,7 +434,7 @@ async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo,
         }
         console.warn(`[Recordings] ${path.basename(partial)}: no stereo track for the web (${why}); making it with the Dolby sound alone`);
     }
-    return nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs), opts);
+    return make(false);
 }
 
 // The external processes behind native playback, behind one object so tests can
@@ -476,7 +511,16 @@ async function nativeFileIsComplete(file: string): Promise<boolean> {
     return false;
 }
 
+/** #559: a .ts of parts in different formats, kept because no MP4 of all of it could be made: one made now would lack a part. */
+const unplayable = (rec: RecordingRow): boolean => rec.segment_original === rec.file_path && path.extname(rec.file_path).toLowerCase() !== '.mp4';
+const CHANGES = 'This recording changes format part-way and can\'t be played here.';
+/** One kept by 4.7.2 to 4.9.0 has no list of its parts (segment_parts): its file is all there is to offer. */
+const unplayableWhy = (rec: RecordingRow): string => (rec.segment_parts && rec.segment_parts !== '[]' ? `${CHANGES} Its parts can be downloaded one by one in PigTV on the web.`
+    : `${CHANGES} It can be downloaded in PigTV on the web, but most players show only one of its parts.`);
+const UNSEEN = 'The recording may have gone on in another format: some of it may not play here. The original is kept too, so it takes up space twice; Download gives the original.';
+
 async function ensureNativePlayback(rec: RecordingRow): Promise<string> {
+    if (unplayable(rec)) throw new Error(unplayableWhy(rec)); // also where an earlier version's Play left one beside it
     const ready = await readyNativePlaybackPath(rec);
     if (ready) return ready;
 
@@ -514,7 +558,7 @@ async function ensureNativePlayback(rec: RecordingRow): Promise<string> {
 // ---------------------------------------------------------------------------
 
 const nativeStarts: Map<number, Promise<void>> = new Map();     // recording id -> the background attempt (never rejects)
-const nativeFailures: Map<number, { reason: string }> = new Map();   // recording id -> { reason }, held until someone is told
+const nativeFailures: Map<number, { reason: string; why?: string }> = new Map();   // recording id -> { reason }, held until someone is told
 const NATIVE_START_GRACE_MS = 1500;
 
 /**
@@ -535,7 +579,7 @@ async function pollNativePlayback(rec: RecordingRow): Promise<NativeState> {
     const failure = nativeFailures.get(rec.id);
     if (failure) {
         nativeFailures.delete(rec.id);
-        return { state: 'failed', reason: failure.reason };
+        return { state: 'failed', ...failure };
     }
     return { state: 'idle' };
 }
@@ -586,7 +630,8 @@ function startNativePlayback(rec: RecordingRow): Promise<void> {
             (err: Error) => {
                 // Detail belongs in the log, not in what a client is shown.
                 console.error(`[Recordings] Could not prepare #${rec.id} for native playback: ${err.message}`);
-                nativeFailures.set(rec.id, { reason: err.message === 'Recording file is missing' || err.message === owners.DELETED ? 'file-missing' : 'remux-failed' });
+                nativeFailures.set(rec.id, { reason: err.message === 'Recording file is missing' || err.message === owners.DELETED ? 'file-missing' : 'remux-failed',
+                    ...(err.message.startsWith(CHANGES) ? { why: err.message } : {}) });
             }
         ).finally(() => nativeStarts.delete(rec.id));
         nativeStarts.set(rec.id, attempt);
@@ -811,6 +856,11 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
         return;
     }
 
+    if (unplayable(rec)) {
+        recordingsDb.setNativeStatus(rec.id, 'failed', { error: unplayableWhy(rec) });
+        return;
+    }
+
     recordingsDb.setNativeStatus(rec.id, 'preparing', { attempt: true });
     const io = ioFor(original);
     try {
@@ -851,11 +901,15 @@ async function prepareRecording(rec: RecordingRow): Promise<void> {
             throw new Error(`Prepared file failed its check: ${check.reason}`);
         }
         // #554: a file that is its own kept original (parts in different formats) is never replaced by the MP4 made from it.
-        const kept = check.keepOriginal ? check.reason : rec.segment_original === original ? rec.segment_keep || 'it is the only whole copy' : null;
+        // One delivered as a .ts before that was looked for (segment_parts) can hold such parts too, and its MP4 lack them.
+        const unseen = Boolean(rec.segment_name) && rec.segment_parts === null;
+        const kept = check.keepOriginal ? check.reason : rec.segment_original === original ? rec.segment_keep || 'it is the only whole copy' : unseen ? 'it was made before parts in different formats were looked for' : null;
         if (kept) {
             console.warn(`[Recordings] #${rec.id} is ready, but its original is kept: ${kept}`);
             recordingsDb.setNativeStatus(rec.id, 'ready', { error: `Original kept: ${kept}` });
             recordingsDb.setNativeVersion(rec.id, NATIVE_VERSION);
+            const said = recordingsDb.getById(rec.id)?.error || '';
+            if (unseen && !said.includes(UNSEEN)) recordingsDb.setSegmentFields(rec.id, { error: `${said} ${UNSEEN}`.trim() });
             return;
         }
         await adoptPrepared(recordingsDb.getById(rec.id) || rec, prepared);
@@ -912,7 +966,7 @@ function nativeQueueStatus() {
 export const isPrepareQueueOn = () => prepareQueueOn;
 export {
     tools, limits, setToolPaths, getFreeSpaceGB, ioFor, compressionTargetPath, nativePlaybackTargetPath, ownNativePath, preparedTargetPath, probeCodecs,
-    probeDuration, buildNativeRemuxArgs, makeMp4, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
+    probeDuration, buildNativeRemuxArgs, makeMp4, JOIN_CHILD, runFfmpegCollectingTail, nativeTools, verifiedNativeFiles, ensureNativePlayback,
     pollNativePlayback, startNativePlayback, startNativePlaybackAndWait, prepareRecording, processNativeQueue, nativeQueueStatus,
     isDolby, fileSound, playableSound, checkPrepared, NATIVE_VERSION, _setPrepareQueue
 };

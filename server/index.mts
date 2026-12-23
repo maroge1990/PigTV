@@ -19,6 +19,7 @@ import { requireAuth, streamAuth } from './auth.mts';
 import { getDb, databasePath } from './db/sqlite.mts';
 import version from './version.mts';
 
+import * as alerts from './services/alerts.mts';
 import * as channelHealth from './services/channelHealth.mts';
 import { shouldCompress } from './services/compressionFilter.mts';
 import * as crashLog from './services/crashLog.mts';
@@ -39,6 +40,7 @@ import * as sportsFixtures from './services/sportsFixtures.mts';
 import syncService from './services/syncService.mts';
 import * as transcodeSession from './services/transcodeSession.mts';
 
+import alertsRoutes from './routes/alerts.mts';
 import authRoutes from './routes/auth.mts';
 import channelsRoutes from './routes/channels.mts';
 import devicesRoutes from './routes/devices.mts';
@@ -207,6 +209,7 @@ app.use('/api/transcode', streamAuth, transcodeRoutes);
 app.use('/api/playback', playbackRoutes);
 app.use('/api/devices', devicesRoutes);
 app.use('/api/library', libraryRoutes);
+app.use('/api/alerts', alertsRoutes); // C-AD
 app.use('/api/me', meRoutes); // C-AB: the account's Guide categories
 app.use('/api/lineup', lineupRoutes);
 app.use('/api/epg', epgRoutes); // admin: EPG matching (0134)
@@ -362,6 +365,13 @@ app.listen(PORT, async (err) => {
         providerAccounts.startTimers();
     } catch (err) {
         console.warn('Provider account refresh failed to start:', (err as Error).message);
+    }
+
+    // App alerts, once a minute: nothing at all until a push key is installed and a device has registered.
+    try {
+        alerts.start();
+    } catch (err) {
+        console.warn('App alerts failed to start:', (err as Error).message);
     }
 
     // Sync runs independently and may take a long time on a stale EPG source.

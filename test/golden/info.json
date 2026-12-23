@@ -6,6 +6,7 @@
   "comskipAvailable": false,
   "display": "<display>",
   "features": {
+    "alerts": true,
     "channelHealth": true,
     "channelNumbers": true,
     "channelQuality": true,

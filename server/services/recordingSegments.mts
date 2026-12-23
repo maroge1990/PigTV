@@ -38,13 +38,14 @@ import type { Stitched } from './recordingEpochs.mts';
 import * as shareFs from './shareFs.mts'; // #8
 import * as pieces from './recordingPieces.mts';
 import * as recordingParts from './recordingParts.mts';
+import type { Part } from './recordingParts.mts';
 import { uniqueFilePathAsync } from './recordingNames.mts';
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
 import * as owners from './recordingOwners.mts';
 import { owned, write } from './recordingOwners.mts'; // R4-D2, 0264: recordings being deleted
 import type { ShareError } from './shareFs.mts';
 import type { FileIo } from './shareFs.mts';
-import type { RecordingRow, SegmentFields } from '../db/recordingsDb.mts';
+import type { PartRange, RecordingRow, SegmentFields } from '../db/recordingsDb.mts';
 import type { Until } from './recordingOwners.mts';
 
 interface SegmentDeps { recordingsRoot(): Promise<string>; minFreeGB(): Promise<number> }
@@ -84,6 +85,7 @@ const noRoom = (message: string, checked = false): Error => Object.assign(new Er
 const isFull = (err: unknown): boolean => isDiskFull(err) || FULL.test(String((err as Error)?.message || ''));
 /** Recordings waiting to be finished: when each was last put off, and until when. The queue takes the others first. */
 const finishHeld: Map<number, { at: number; until: number; why: string }> = new Map();
+const SOUND_BYTES_PER_SEC = 80000; // the most a Dolby part's sound takes (640 kbps)
 const FULL_RETRY_MS = 5 * 60 * 1000; // after a remux or copy that ran into the end of the disk
 const fullWait = (err: unknown): number => ((err as { checked?: boolean }).checked ? 0 : FULL_RETRY_MS);
 /** Files on the share a call that never answered may still write, and whose recording each is (goesOnceSettled): they take room until it has ended. */
@@ -257,6 +259,24 @@ async function sameBytesAsSegments(file: string, rec: RecordingRow): Promise<boo
  *  recordingEngine.deleteRecording removes with the recording). */
 const keptOriginalPath = (mp4: string): string => path.join(path.dirname(mp4), `${path.basename(mp4, path.extname(mp4))}.ts`);
 
+/**
+ * #554: where each run of parts in one format lies in the recording's joined pieces (joinSegments), as the row's segment_parts: a player
+ * shows only one format of a .ts, so each is sent as a file of its own (/:id/download?part=N). Every piece is in one of them.
+ */
+async function partRanges(rec: RecordingRow, parts: Part[]): Promise<string> {
+    const ranges: PartRange[] = [];
+    let at = 0, before: string | null = null;
+    for (const file of segmentFiles(rec)) {
+        const { size } = await fsp.stat(file), part = parts.find(p => path.dirname(p.list) === path.dirname(file));
+        if (!ranges.length || (part && part.format !== before)) ranges.push({ from: at, bytes: 0, startSec: part?.startSec ?? 0, seconds: 0 });
+        if (part) before = part.format;
+        at += size;
+        ranges.at(-1)!.bytes = at - ranges.at(-1)!.from;
+        if (part) ranges.at(-1)!.seconds = part.startSec + part.seconds - ranges.at(-1)!.startSec;
+    }
+    return JSON.stringify(ranges);
+}
+
 /** #554: a note in the row after what it says already (the gaps between its parts), once. */
 function noteOn(rec: RecordingRow, note: string): string {
     const said = recordingsDb.getById(rec.id)?.error || '';
@@ -277,6 +297,7 @@ async function deliverTs(rec: RecordingRow, stitched: Stitched): Promise<void> {
     const name = rec.segment_name || `Recording ${rec.id}`;
     const parts = await recordingParts.partsOf(rec.work_dir!);
     const mixed = recordingParts.differ(parts) ? recordingParts.formatsOf(parts) : null;
+    const ranges = mixed ? await partRanges(rec, parts) : '[]';
     // 0264: a writer of the recording (a deletion stops it and waits); deleted meanwhile, its copy goes.
     const done = await write(rec.id, async (signal, made, until) => {
         const t: string = await joinSegments(rec, dir, `${name}.ts`, n => `${name} (${n}).ts`, signal, made, until,
@@ -294,16 +315,16 @@ async function deliverTs(rec: RecordingRow, stitched: Stitched): Promise<void> {
     // #554: parts in different formats: this file is the only whole copy, so it is its own kept original and preparation
     // never deletes it (recordingMedia.prepareRecording), whatever the MP4 made from it seems to hold.
     const original: SegmentFields = mixed ? { segment_original: target, segment_keep: `its parts differ in format (${mixed})`,
-        error: noteOn(rec, 'The recording went on in another format, so some of it may play without picture or sound, or playing may end where the format changes.') } : {};
+        error: noteOn(rec, 'The recording went on in another format, and no file that plays could be made of it. All of it is kept: its parts can be downloaded one by one.') } : {};
     try {
-        completed(rec, target, done.size, { duration_sec: Math.round(stitched.durationSec), segment_state: 'done', ...original });
+        completed(rec, target, done.size, { duration_sec: Math.round(stitched.durationSec), segment_state: 'done', segment_parts: ranges, ...original });
         owners.committed(target);
     } finally {
         owners.release(target);
     }
-    // #554: one that is its own kept original is not prepared (a Play makes its MP4 beside it): 4.7.1, after a rollback, would
-    // delete it for that MP4.
-    recordingsDb.setNativeStatus(rec.id, mixed ? 'ready' : 'pending', mixed ? { error: `Original kept: its parts differ in format (${mixed})` } : undefined);
+    // #554, #559: one that is its own kept original is not prepared: the MP4 failed three times here, and 4.7.1, after a
+    // rollback, would delete it for one that lacks a part.
+    recordingsDb.setNativeStatus(rec.id, mixed ? 'failed' : 'pending', mixed ? { error: `No MP4 could be made; the original is kept: its parts differ in format (${mixed})` } : undefined);
     if (mixed) recordingsDb.setNativeVersion(rec.id, media.NATIVE_VERSION);
     await removeWork(rec);
     console.warn(`[Recordings] #${rec.id} is on the share as ${path.basename(target)} (the MP4 could not be made; ${mixed ? 'it is kept as it is' : 'it will be prepared as usual'})`);
@@ -337,10 +358,12 @@ async function finishNow(rec: RecordingRow): Promise<void> {
         console.warn(`[Recordings] #${rec.id} waits: the recordings folder is not responding`);
         return;
     }
-    const before = rec.segment_attempts || 0;
+    const counted = rec.segment_attempts || 0;
+    const before = pieces.tryBegins(rec.work_dir!) && counted > 0 ? counted - 1 : counted;
     if (before >= MAX_FINISH_ATTEMPTS) {
         // #287: its remux attempts are used up (the .ts that followed met a share that did not answer): only the .ts
         // delivery is tried again, never another remux.
+        pieces.tryEnded(rec.work_dir!);
         await deliverLastResort(rec, stitched);
         return;
     }
@@ -357,7 +380,7 @@ async function finishNow(rec: RecordingRow): Promise<void> {
         // #287: a share that stopped answering is not a failed attempt: it stays 'finishing' for the next tick.
         if (owned(rec.id)) recordingsDb.setSegmentFields(rec.id, { segment_attempts: before });
         console.warn(`[Recordings] #${rec.id} waits: the recordings folder stopped responding while its file was put there; it is tried again`);
-    }
+    } finally { pieces.tryEnded(rec.work_dir!); }
 }
 
 /** The .ts once the remux has failed MAX_FINISH_ATTEMPTS times; a share that does not answer leaves it for the next tick. */
@@ -403,9 +426,16 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     try { await io.unlink(`${target}.partial`); } catch (e) { if (unresponsive(e)) throw e; } // the fixed name before 0273
     const partial = owners.partialFor(target); // 0273: its own name, journalled by its writer
 
-    const codecs = await media.nativeTools.codecs(stitched.file);
     const parts = await recordingParts.partsOf(rec.work_dir!);
     const mixed = recordingParts.differ(parts) ? recordingParts.formatsOf(parts) : null;
+    // #554: sound that changes format is put in one first, and a picture that does gets a description for each. The last attempt does neither,
+    // unless a part has sound alone: made plainly, that sound would be in the picture's track.
+    const together = Boolean(mixed) && (attempts < MAX_FINISH_ATTEMPTS || recordingParts.soundAlone(parts));
+    const roomy = together && hasRoom(rec.work_dir!, (await deps.minFreeGB()) * 1024 ** 3 + stitched.durationSec * SOUND_BYTES_PER_SEC);
+    const sound = roomy ? await write(rec.id, async (signal) => recordingParts.oneSound(rec.work_dir!, parts, signal)) : null;
+    if (!owned(rec.id)) return;
+    const pictures = together ? recordingParts.pictures(parts) : null;
+    const codecs = { ...await media.nativeTools.codecs(stitched.file), ...sound?.codecs };
     console.log(`[Recordings] Making the MP4 of #${rec.id} from ${stitched.segments} segments -> ${dir ? target : 'the work folder (the share is not usable now)'}`);
     // 0264: the remux, its check and (#287) the publication are a writer of the recording: a deletion stops it and waits
     // until it has ended - its partial removed (a problem, or deleted meanwhile) or its MP4 published or withdrawn.
@@ -419,10 +449,11 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     const outcome = await write(rec.id, async (signal, made, until) => {
         made(partial);
         try {
-            const result = await media.makeMp4(stitched.file, partial, codecs, { stereo, signal, io });
+            const result = await media.makeMp4(stitched.file, partial, codecs, { stereo, signal, io, sound: sound?.file ?? null,
+                join: pictures && { pictures, seconds: stitched.durationSec } });
             let problem: string | null = null;
             let keep: string | null = null;
-            let note: string | null = null; // #554
+            let note: string | null = null, ranges: string | null = null; // #554
             if (result.code !== 0 || !(await io.exists(partial))) {
                 if (result.tail.some(line => FULL.test(line))) throw noRoom(`no space left ${dir ? 'in the recordings folder' : 'in appdata'}`);
                 problem = result.tail.slice(-3).join(' | ') || `ffmpeg exited with code ${result.code}`;
@@ -433,8 +464,11 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 // audio could not be read): the segments are its original and are kept, as preparation keeps one.
                 else if (check.keepOriginal) keep = check.reason;
                 if (!problem && mixed) { // #554: always kept; what is played here only says what to tell
-                    const missing = await recordingParts.unplayed(parts, partial, signal);
-                    if (missing) note = `The recording went on in another format: ${missing}. The original is kept.`;
+                    const missing = await recordingParts.unplayed(parts, partial, signal, { alike: Boolean(sound) });
+                    const stops = pictures ? recordingParts.browserStops(parts) : null;
+                    const said = [...recordingParts.unsent(parts), missing, stops && `in a browser the picture stops at ${stops}${missing ? '' : '; it continues on Apple TV, iPad and iPhone (downloaded, in VLC)'}`].filter(Boolean).join('; ');
+                    if (missing) ranges = await partRanges(rec, parts);
+                    if (said) note = `The recording went on in another format: ${said}. The original is kept.`;
                     keep = `its parts differ in format (${mixed})${missing ? `: ${missing}` : ''}`;
                 }
             }
@@ -447,7 +481,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 try { await owners.withdrawBounded(published, rec.id, 'MP4', ioFor(published)); } finally { owners.release(published); }
                 return {};
             }
-            return { target: published, size, keep, note };
+            return { target: published, size, keep, note, ranges };
         } catch (err) {
             // A stall keeps it (taken back by the next attempt); any other failure removes it before the writer ends.
             if ((err as ShareError).hidingStereo) goesOnceSettled(rec.id, partial, err as ShareError, until);
@@ -455,10 +489,12 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
             throw err;
         }
     });
-    const { problem, keep, note } = outcome;
+    if (sound) await fsp.rm(path.dirname(sound.file), { recursive: true, force: true }).catch(() => {}); // appdata's room is the captures'
+    const { problem, keep, note, ranges } = outcome;
     if (problem && owned(rec.id)) {
         console.error(`[Recordings] Could not make the MP4 of #${rec.id} (attempt ${attempts}): ${problem}`);
         if (attempts < MAX_FINISH_ATTEMPTS) return;
+        pieces.tryEnded(rec.work_dir!); // it failed: a stop while the .ts is copied gives nothing back
         await deliverLastResort(rec, stitched); // the attempt stays counted: the remux did fail
         return;
     }
@@ -471,7 +507,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
         // F2 (0243): with an original to keep the row says 'moving' until that original is published,
         // so a restart mid-copy finds it in findSegmentWork() and finishes the move.
         completed(rec, target, outcome.size, { duration_sec: Math.round(stitched.durationSec), segment_state: dir && !keep ? 'done' : 'moving', segment_keep: keep!,
-            ...(note ? { error: noteOn(rec, note) } : {}) });
+            ...(note ? { error: noteOn(rec, note) } : {}), ...(ranges ? { segment_parts: ranges } : {}) });
         owners.committed(target);
     } finally {
         owners.release(target); // #287: recorded or withdrawn: takeBack may see it again

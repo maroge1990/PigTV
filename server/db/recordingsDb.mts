@@ -31,7 +31,7 @@ export interface RecordingRow {
     provider_id: number | null; part: number | null; sport_game_id: string | null;
     native_status: string | null; native_error: string | null; native_attempts: number | null; native_version: number | null;
     work_dir: string | null; segment_state: string | null; segment_name: string | null; segment_folder: string | null;
-    segment_attempts: number | null; segment_keep: string | null; segment_original: string | null; image_url: string | null;
+    segment_attempts: number | null; segment_keep: string | null; segment_original: string | null; segment_parts: string | null; image_url: string | null;
 }
 
 export type NewSchedule = Pick<ScheduledRow, 'title' | 'description' | 'source_id' | 'channel_item_id' | 'channel_name' | 'channel_logo'
@@ -40,9 +40,11 @@ export type NewSchedule = Pick<ScheduledRow, 'title' | 'description' | 'source_i
 export type NewRecording = Pick<RecordingRow, 'scheduled_id' | 'title' | 'channel_name' | 'channel_logo' | 'source_id' | 'channel_item_id'
     | 'file_path' | 'started_at'> & Partial<Pick<RecordingRow, 'provider_id' | 'part'>>;
 export type StatusExtra = Partial<Pick<ScheduledRow, 'recording_id' | 'error' | 'clash_winner'>>;
+/** Bytes `from` on of a recording's kept original: one part, playable as a file. */
+export interface PartRange { from: number; bytes: number; startSec: number; seconds: number }
 /** The columns setSegmentFields may write. */
 export type SegmentFields = Partial<Pick<RecordingRow, 'image_url' | 'file_path' | 'work_dir' | 'segment_state' | 'segment_name' | 'segment_folder'
-    | 'segment_attempts' | 'segment_keep' | 'segment_original' | 'status' | 'ended_at' | 'file_size_bytes' | 'duration_sec' | 'error'>>;
+    | 'segment_attempts' | 'segment_keep' | 'segment_original' | 'segment_parts' | 'status' | 'ended_at' | 'file_size_bytes' | 'duration_sec' | 'error'>>;
 export interface Marker { id: number; start_ms: number; end_ms: number; type: string; source: string }
 /** A login's place in a recording, as the API gives it. */
 export interface Position { position_sec: number; watched: boolean; updated_at: number }
@@ -173,6 +175,9 @@ function initSchema() {
         'segment_keep TEXT',
         // F1 (0242): where that kept original was published (its own file, never one found there).
         'segment_original TEXT',
+        // #554: where each part in a format of its own lies in the kept original (JSON, PartRange), when the parts have to be
+        // downloaded one by one; '[]' for a .ts whose parts are alike; NULL: not looked at, or the MP4 holds all of it.
+        'segment_parts TEXT',
         // R6: the programme's image from the guide (a URL; listed only as /api/logo/<key>).
         'image_url TEXT',
     ]) {
@@ -831,7 +836,7 @@ const recordings = {
     /** R3: set any of a segmented recording's columns (names from a fixed list, never the caller's). */
     setSegmentFields(id: number, fields: SegmentFields): void {
         const allowed = ['image_url', 'file_path', 'work_dir', 'segment_state', 'segment_name', 'segment_folder', 'segment_attempts',
-            'segment_keep', 'segment_original', 'status', 'ended_at', 'file_size_bytes', 'duration_sec', 'error'];
+            'segment_keep', 'segment_original', 'segment_parts', 'status', 'ended_at', 'file_size_bytes', 'duration_sec', 'error'];
         const keys = Object.keys(fields).filter(k => allowed.includes(k));
         if (keys.length === 0) return;
         getDb().prepare(`UPDATE recordings SET ${keys.map(k => `${k} = @${k}`).join(', ')} WHERE id = @id`)

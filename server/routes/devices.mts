@@ -9,6 +9,7 @@
 
 import express from 'express';
 import { requireAuth } from '../auth.mts';
+import * as alerts from '../services/alerts.mts';
 import * as deviceAuth from '../services/deviceAuth.mts';
 import { createLimiter, limitRequests } from '../services/rateLimit.mts';
 
@@ -67,11 +68,12 @@ router.get('/pair/pending', (req, res) => {
 /**
  * POST /api/devices/pair/approve  { code, name?, platform? }
  */
-router.post('/pair/approve', (req, res) => {
+router.post('/pair/approve', async (req, res) => {
     try {
         const { code, name, platform } = req.body || {};
         if (!code) return res.status(400).json({ error: 'code is required' });
         const device = deviceAuth.approvePairing(code, req.user!, { name, platform });
+        await alerts.paired();
         console.log(`[Devices] Paired "${device.name}" (${device.platform}) for ${req.user!.username}`);
         res.json({ success: true, device });
     } catch (err) {
