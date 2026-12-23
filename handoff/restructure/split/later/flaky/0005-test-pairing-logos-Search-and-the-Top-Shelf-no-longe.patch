@@ -1,4 +1,4 @@
-From 2c229f2bfc18546b29720b28fa079fccc13041ab Mon Sep 17 00:00:00 2001
+From 6bd2cf7762c6121926f0cdfa19203a51cb568d6b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:19:56 +0000
 Subject: [PATCH 5/7] test: pairing, logos, Search and the Top Shelf no longer
@@ -15,19 +15,19 @@ Refs maroge1990/PigTV#444
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
 ---
- PigTVTests/CacheTests.swift          | 26 ++++++--------------------
- PigTVTests/ChannelArtworkTests.swift |  9 +++++----
+ PigTVTests/CacheTests.swift          | 53 +++++++++++++++-------------
+ PigTVTests/ChannelArtworkTests.swift |  9 ++---
  PigTVTests/LibrarySearchTests.swift  |  2 +-
- PigTVTests/SignInFlowTests.swift     |  9 ++++++---
- PigTVTests/TopShelfCardTests.swift   | 10 +++++-----
+ PigTVTests/SignInFlowTests.swift     | 26 ++++++++++----
+ PigTVTests/TopShelfCardTests.swift   | 10 +++---
  PigTVTests/TopShelfGamesTests.swift  |  2 +-
- 6 files changed, 24 insertions(+), 34 deletions(-)
+ 6 files changed, 60 insertions(+), 42 deletions(-)
 
 diff --git a/PigTVTests/CacheTests.swift b/PigTVTests/CacheTests.swift
-index 5d1d09bf..4879180b 100644
+index 5d1d09bf..d006f37e 100644
 --- a/PigTVTests/CacheTests.swift
 +++ b/PigTVTests/CacheTests.swift
-@@ -222,12 +222,9 @@ final class CacheTests: XCTestCase {
+@@ -222,13 +222,15 @@ final class CacheTests: XCTestCase {
      func testWritesPastTheCapArePrunedWithoutANewStoreAndPrunesAreCoalesced() async throws {
          let store = ArtworkDiskStore(directory: temp.appendingPathComponent("budget"), limit: 10_000)
          let release = DispatchSemaphore(value: 0)
@@ -37,13 +37,20 @@ index 5d1d09bf..4879180b 100644
 -        try await appStorePruned()
 -        let once = OnceFlag()
 -        ArtworkBudget.afterPass = { if once.take() { release.wait() } }
-+        // The hook is global, and the app's own store prunes in the background whenever the system gets to it: only
-+        // this store's passes (it has counted its folder) are held until the writes are in (#444).
-+        ArtworkBudget.afterPass = { if store.budget.counted != nil { release.wait(); release.signal() } }
-         defer { ArtworkBudget.afterPass = nil }
+-        defer { ArtworkBudget.afterPass = nil }
++        // Held at the first file it removes. The hook is global, and the app's own store prunes in the background whenever the
++        // system gets to it: only a removal in this test's folder is held (#444).
++        let mine = temp.lastPathComponent
++        ArtworkDiskStore.beforeRemoving = { url in
++            guard url.pathComponents.contains(mine) else { return }
++            _ = release.wait(timeout: .now() + 60)
++            release.signal()
++        }
++        defer { ArtworkDiskStore.beforeRemoving = nil; release.signal() }
          for i in 0..<40 { store.write(Data(repeating: UInt8(i), count: 1_000), key: "logo\(i)") }
          release.signal()
-@@ -238,14 +235,6 @@ final class CacheTests: XCTestCase {
+         await store.budget.idle()
+@@ -238,14 +240,6 @@ final class CacheTests: XCTestCase {
          XCTAssertEqual(store.budget.counted, folderBytes(store), "the running count matches the disk")
      }
  
@@ -58,7 +65,17 @@ index 5d1d09bf..4879180b 100644
      func testConcurrentWritesStayBoundedAndARecentlyReadLogoSurvives() async throws {
          let store = ArtworkDiskStore(directory: temp.appendingPathComponent("budget-concurrent"), limit: 20_000)
          store.write(Data(repeating: 7, count: 1_000), key: "favourite")
-@@ -364,12 +353,9 @@ final class CacheTests: XCTestCase {
+@@ -289,6 +283,9 @@ final class CacheTests: XCTestCase {
+     }
+ 
+     private nonisolated static func block(_ semaphore: DispatchSemaphore) { semaphore.wait() }
++    private nonisolated static func block(_ semaphore: DispatchSemaphore, atMost seconds: TimeInterval) -> Bool {
++        semaphore.wait(timeout: .now() + seconds) == .success
++    }
+ 
+     private func wait(_ semaphore: DispatchSemaphore) async {
+         await Task.detached { Self.block(semaphore) }.value
+@@ -364,17 +361,20 @@ final class CacheTests: XCTestCase {
          try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
          try Data(repeating: 1, count: 1_000).write(to: store.fileURL(forKey: "first")) // left by the previous launch
          let arrived = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
@@ -68,12 +85,38 @@ index 5d1d09bf..4879180b 100644
 -        try await appStorePruned()
 -        let once = OnceFlag()
 -        ArtworkBudget.afterPass = { if once.take() { arrived.signal(); resume.wait() } }
-+        // The hook is global, and the app's own store prunes in the background whenever the system gets to it: only this
-+        // store's pass (it has counted its folder) is held (#444).
-+        ArtworkBudget.afterPass = { if store.budget.counted != nil { arrived.signal(); resume.wait(); resume.signal() } }
-         defer { ArtworkBudget.afterPass = nil }
+-        defer { ArtworkBudget.afterPass = nil }
++        // The hook is global, and the app's own store prunes in the background whenever the system gets to it: only the
++        // prune this test starts is held (#444).
++        ArtworkBudget.afterPass = {
++            guard PruneUnderTest.running else { return }
++            arrived.signal()
++            _ = resume.wait(timeout: .now() + 60)
++            resume.signal()
++        }
++        defer { ArtworkBudget.afterPass = nil; resume.signal() }
  
          XCTAssertTrue(store.budget.begin()) // the launch prune, as `shared` starts it
+-        let pruning = Task.detached { store.pruneLoop() }
+-        await wait(arrived) // its pass listed 1000 bytes and removed nothing; not yet finished
++        let pruning = Task.detached { PruneUnderTest.$running.withValue(true) { store.pruneLoop() } }
++        let held = await Task.detached { Self.block(arrived, atMost: 60) }.value
++        XCTAssertTrue(held, "its pass listed 1000 bytes and removed nothing; not yet finished")
+         store.write(Data(repeating: 2, count: 1_000), key: "second") // crosses the cap; its own claim is refused
+         XCTAssertEqual(store.budget.counted, 2_000)
+         resume.signal()
+@@ -462,6 +462,11 @@ final class CacheTests: XCTestCase {
+     }
+ }
+ 
++/// Tests: true inside the prune a test started itself, whatever other store prunes meanwhile.
++private enum PruneUnderTest {
++    @TaskLocal static var running = false
++}
++
+ /// Tests: true the first time only.
+ private final class OnceFlag: @unchecked Sendable {
+     private let lock = NSLock()
 diff --git a/PigTVTests/ChannelArtworkTests.swift b/PigTVTests/ChannelArtworkTests.swift
 index a70594b4..089ca9d9 100644
 --- a/PigTVTests/ChannelArtworkTests.swift
@@ -116,25 +159,55 @@ index f718ba24..cd16e648 100644
          while !condition() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
      }
 diff --git a/PigTVTests/SignInFlowTests.swift b/PigTVTests/SignInFlowTests.swift
-index 2e9b0744..36c0d030 100644
+index 2e9b0744..8c42b74c 100644
 --- a/PigTVTests/SignInFlowTests.swift
 +++ b/PigTVTests/SignInFlowTests.swift
-@@ -133,20 +133,23 @@ final class SignInFlowTests: XCTestCase {
+@@ -113,8 +113,9 @@ final class SignInFlowTests: XCTestCase {
+ 
+     // MARK: Pairing
+ 
+-    /// A pairing server: `start` answers a code expiring `expiresIn` seconds from now; each poll answers `poll(n)` (n from 1).
+-    private func pairingServer(expiresIn: TimeInterval = 60, poll: @escaping @Sendable (Int) -> String)
++    /// A pairing server: `start` answers a code expiring `expiresIn` seconds from now; each poll answers `poll(n)` (n from 1),
++    /// the first one only once `firstPollHeld` is false.
++    private func pairingServer(expiresIn: TimeInterval = 60, firstPollHeld: Locked<Bool>? = nil, poll: @escaping @Sendable (Int) -> String)
+         throws -> (LocalHTTPServer, ServerAddress) {
+         let polls = Locked(0)
+         return try server { request in
+@@ -124,7 +125,9 @@ final class SignInFlowTests: XCTestCase {
+                 return .json(#"{"code":"ABCD12","expiresAt":\#(at),"expiresInSec":\#(Int(expiresIn))}"#)
+             case "/api/devices/pair/poll":
+                 polls.value += 1
+-                return .json(poll(polls.value))
++                var answer = LocalHTTPServer.Response.json(poll(polls.value))
++                if polls.value == 1 { answer.held = firstPollHeld }
++                return answer
+             case "/api/auth/me":
+                 return .json(Self.me)
+             default: return nil
+@@ -133,20 +136,29 @@ final class SignInFlowTests: XCTestCase {
      }
  
      func testPairingShowsTheCodePollsAndAnApprovalSavesTheTokenAndSignsIn() async throws {
-+        // Approved only once the test has seen the code (#444: on a busy simulator the pairing was over before it looked).
-+        let seen = Locked(false)
-         let (server, address) = try pairingServer { n in
+-        let (server, address) = try pairingServer { n in
 -            n < 2 ? #"{"status":"pending"}"# : #"{"status":"approved","token":"paired-token"}"#
-+            n < 2 || !seen.value ? #"{"status":"pending"}"# : #"{"status":"approved","token":"paired-token"}"#
++        // The first poll is answered only once the test has seen the code (#444: on a busy simulator the pairing was over
++        // before it looked). Only the second is approved: an app that missed it would be told the code has expired.
++        let held = Locked(true)
++        defer { held.value = false }
++        let (server, address) = try pairingServer(firstPollHeld: held) { n in
++            switch n {
++            case 1: #"{"status":"pending"}"#
++            case 2: #"{"status":"approved","token":"paired-token"}"#
++            default: #"{"status":"expired"}"#
++            }
          }
          let model = AppModel()
          model.serverText = server.baseURL
          model.startPairing()
          try await eventually("the code is shown") { model.pairing?.code == "ABCD12" }
          XCTAssertTrue(model.authBusy)
-+        seen.value = true
++        held.value = false
          // Signed in once the token is accepted; the pairing is over once its categories have loaded too.
 -        try await eventually("approved after the second poll", timeout: 15) { model.loggedIn && !model.authBusy }
 +        try await eventually("approved after a pending answer", timeout: 30) { model.loggedIn && !model.authBusy }
@@ -142,7 +215,7 @@ index 2e9b0744..36c0d030 100644
          XCTAssertNil(model.pairing)
          XCTAssertFalse(model.authBusy)
 -        XCTAssertEqual(requests(server, "/api/devices/pair/poll"), 2)
-+        XCTAssertGreaterThanOrEqual(requests(server, "/api/devices/pair/poll"), 2, "a pending answer is asked again")
++        XCTAssertEqual(requests(server, "/api/devices/pair/poll"), 2, "a pending answer is asked again, an approval is not")
          let poll = try XCTUnwrap(server.requests.first { $0.path == "/api/devices/pair/poll" })
          XCTAssertEqual(poll.query, "code=ABCD12")
          let me = try XCTUnwrap(server.requests.first { $0.path == "/api/auth/me" })

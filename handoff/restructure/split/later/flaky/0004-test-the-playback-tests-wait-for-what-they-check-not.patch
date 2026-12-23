@@ -1,4 +1,4 @@
-From b993258bc254e0e2ddccc2244ad780d9e34f7acb Mon Sep 17 00:00:00 2001
+From c785d9a985eb11278df331bc294b8fdb62d0647a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:19:56 +0000
 Subject: [PATCH 4/7] test: the playback tests wait for what they check, not
@@ -16,8 +16,8 @@ Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
 ---
  PigTVTests/PlaybackLifecycleTests.swift |  6 +++---
  PigTVTests/PlayerCoverTests.swift       |  6 +++---
- PigTVTests/RealPlaybackTests.swift      | 15 +++++++++------
- 3 files changed, 15 insertions(+), 12 deletions(-)
+ PigTVTests/RealPlaybackTests.swift      | 17 ++++++++++-------
+ 3 files changed, 16 insertions(+), 13 deletions(-)
 
 diff --git a/PigTVTests/PlaybackLifecycleTests.swift b/PigTVTests/PlaybackLifecycleTests.swift
 index b1337d77..f7cb7071 100644
@@ -82,7 +82,7 @@ index 4651cab8..8f5c0f07 100644
  
      /// The pages see `pigCoveredByPlayer` follow the live player and a recording's cover, and a recording's screen
 diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
-index 3cebaebe..e3aff951 100644
+index 3cebaebe..25865b7a 100644
 --- a/PigTVTests/RealPlaybackTests.swift
 +++ b/PigTVTests/RealPlaybackTests.swift
 @@ -101,7 +101,7 @@ final class RealPlaybackTests: XCTestCase {
@@ -94,7 +94,7 @@ index 3cebaebe..e3aff951 100644
          let asked = server.http.requests(path: "/api/playback/s1/pause").map { String(decoding: $0.body, as: UTF8.self) }
          // The pause, then the resume, first (CI's slow runner can see the 6 s fixture pause again on its own).
          XCTAssertEqual(Array(asked.prefix(2)), [#"{"paused":true}"#, #"{"paused":false}"#], "pause, then resume")
-@@ -699,20 +699,23 @@ final class RealPlaybackTests: XCTestCase {
+@@ -699,26 +699,29 @@ final class RealPlaybackTests: XCTestCase {
      /// position, even when that answer is slow; the ordinary Play still waits for it and offers Resume.
      func testFromTheBeginningNeverWaitsForTheSavedPosition() async throws {
          try requireFixture()
@@ -106,6 +106,7 @@ index 3cebaebe..e3aff951 100644
 +        var position = LocalHTTPServer.Response.json(#"{"position_sec":600,"watched":false}"#)
 +        position.held = held
 +        let server = try FakePigTVServer(position: position)
++        defer { held.value = false; server.http.stop() }
          UserDefaults.standard.removeObject(forKey: Self.resumeKey(server, 4242))
          defer { UserDefaults.standard.removeObject(forKey: Self.resumeKey(server, 4242)) }
  
@@ -123,6 +124,12 @@ index 3cebaebe..e3aff951 100644
          let ordinary = RecordingPlayerModel(recording: try harnessRecording(), client: try server.client())
          ordinary.start()
          try await waitFor("the resume question", timeout: 8) { ordinary.resumePrompt != nil }
+         XCTAssertEqual(ordinary.resumePrompt, 600)
+         await ordinary.stop()
+-        server.http.stop()
+     }
+ 
+     private func inProgressRecording() throws -> Recording {
 -- 
 2.43.0
 

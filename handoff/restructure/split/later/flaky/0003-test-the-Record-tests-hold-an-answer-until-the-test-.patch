@@ -1,4 +1,4 @@
-From 4efbd65545c843ef1d658331d88ee3a449f0b228 Mon Sep 17 00:00:00 2001
+From df0e4f9acb24d633bcdbb616d648ffbae8cc49ad Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:19:56 +0000
 Subject: [PATCH 3/7] test: the Record tests hold an answer until the test
@@ -12,18 +12,18 @@ Refs maroge1990/PigTV#444
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
 ---
- PigTVTests/QuickRecordPressReadTests.swift    |  9 +++++----
- PigTVTests/RecordAfterHeldCancelTests.swift   |  6 +++---
- .../RecordPressSupersededReadTests.swift      | 20 ++++++++++++-------
- PigTVTests/RecordingDownloadsTests.swift      | 10 +++++-----
+ PigTVTests/QuickRecordPressReadTests.swift    | 12 ++++++----
+ PigTVTests/RecordAfterHeldCancelTests.swift   |  6 ++---
+ .../RecordPressSupersededReadTests.swift      | 24 ++++++++++++-------
+ PigTVTests/RecordingDownloadsTests.swift      | 10 ++++----
  PigTVTests/ScheduleReadAfterWriteTests.swift  |  2 +-
- 5 files changed, 27 insertions(+), 20 deletions(-)
+ 5 files changed, 31 insertions(+), 23 deletions(-)
 
 diff --git a/PigTVTests/QuickRecordPressReadTests.swift b/PigTVTests/QuickRecordPressReadTests.swift
-index d920943c..32166366 100644
+index d920943c..8b7b7af9 100644
 --- a/PigTVTests/QuickRecordPressReadTests.swift
 +++ b/PigTVTests/QuickRecordPressReadTests.swift
-@@ -54,16 +54,16 @@ final class QuickRecordPressReadTests: XCTestCase {
+@@ -54,29 +54,31 @@ final class QuickRecordPressReadTests: XCTestCase {
      }
  
      func testQuickRecordReadsAgainWhenItsPressReadIsSuperseded() async throws {
@@ -44,7 +44,11 @@ index d920943c..32166366 100644
                  return late
              case ("POST", "/api/recordings/schedule"): posted.value = true; return .json(row, status: 201)
              case ("GET", "/api/recordings"): return .json("[]")
-@@ -74,6 +74,7 @@ final class QuickRecordPressReadTests: XCTestCase {
+             default: return .notFound
+             }
+         }
+-        defer { http.stop() }
++        defer { waiting.value = false; http.stop() }
          flow.run(.recordThis(game: true), event: event, game: nil, card: "espn:afl:B")
          try await waitUntil { reads.value >= 1 }
          let polled = await browse.readSchedulesNow()
@@ -52,6 +56,10 @@ index d920943c..32166366 100644
          XCTAssertTrue(polled, "the poll answers first and is published")
          try await waitUntil { browse.actionError != nil || posted.value }
          XCTAssertFalse(posted.value, "nothing sent")
+         XCTAssertEqual(browse.actionError, PageWords.cancellingEarlierText)
++        XCTAssertGreaterThanOrEqual(reads.value, 3, "the press read once more")
+     }
+ }
 diff --git a/PigTVTests/RecordAfterHeldCancelTests.swift b/PigTVTests/RecordAfterHeldCancelTests.swift
 index e6774150..3d98e20d 100644
 --- a/PigTVTests/RecordAfterHeldCancelTests.swift
@@ -84,7 +92,7 @@ index e6774150..3d98e20d 100644
          let fox = try rig.airing(request, "fox")
          XCTAssertTrue(rig.browse.cancellingEarlier(request, airing: fox, exceptHeld: true), "Cancelling… on the pop-up")
 diff --git a/PigTVTests/RecordPressSupersededReadTests.swift b/PigTVTests/RecordPressSupersededReadTests.swift
-index 91000ebc..8418b6d3 100644
+index 91000ebc..df4b1888 100644
 --- a/PigTVTests/RecordPressSupersededReadTests.swift
 +++ b/PigTVTests/RecordPressSupersededReadTests.swift
 @@ -32,17 +32,18 @@ final class RecordPressSupersededReadTests: XCTestCase {
@@ -116,9 +124,10 @@ index 91000ebc..8418b6d3 100644
          // Read 1 (the press) shows the cancel but answers late; read 2 (a poll) answers first with the older empty list;
          // read 3 (the press's second read) is the server's state now.
 -        let (browse, request, http) = try server(slow: [1, 3], posted: posted)
+-        defer { http.stop() }
 +        let press1 = Locked(true)
 +        let (browse, request, http) = try server(slow: [1: press1, 3: Locked(false)], posted: posted)
-         defer { http.stop() }
++        defer { press1.value = false; http.stop() }
          let press = Task { await browse.record(request, airing: request.airings[0], before: nil, after: nil) }
          try await waitForReads(http, 1)
          let polled = await browse.readSchedulesNow()
@@ -131,9 +140,10 @@ index 91000ebc..8418b6d3 100644
          let posted = Locked(false)
          // Both press reads (1 and 3) are overtaken by polls (2 and 4).
 -        let (browse, request, http) = try server(slow: [1, 3], posted: posted)
+-        defer { http.stop() }
 +        let press1 = Locked(true), press3 = Locked(true)
 +        let (browse, request, http) = try server(slow: [1: press1, 3: press3], posted: posted)
-         defer { http.stop() }
++        defer { press1.value = false; press3.value = false; http.stop() }
          let press = Task { await browse.record(request, airing: request.airings[0], before: nil, after: nil) }
          try await waitForReads(http, 1)
          let first = await browse.readSchedulesNow()

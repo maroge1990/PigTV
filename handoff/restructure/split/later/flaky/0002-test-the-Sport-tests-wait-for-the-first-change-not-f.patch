@@ -1,4 +1,4 @@
-From fa6b1a159b0ea084f0107ee92e65f719a7ba3682 Mon Sep 17 00:00:00 2001
+From dbe341c049c736b68134a2e562e0837687c8fc8f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 20:19:56 +0000
 Subject: [PATCH 2/7] test: the Sport tests wait for the first change, not for
@@ -12,11 +12,11 @@ Refs maroge1990/PigTV#444
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
 ---
- PigTVTests/PageStateTests.swift                    |  8 ++++----
- PigTVTests/SettingsSportTests.swift                |  2 +-
- PigTVTests/SportFollowTests.swift                  | 12 ++++++++++--
- PigTVTests/SportFrontRefreshAfterRecordTests.swift |  8 ++++----
- 4 files changed, 19 insertions(+), 11 deletions(-)
+ PigTVTests/PageStateTests.swift               |  8 ++--
+ PigTVTests/SettingsSportTests.swift           |  2 +-
+ PigTVTests/SportFollowTests.swift             | 41 +++++++++++++++----
+ .../SportFrontRefreshAfterRecordTests.swift   |  8 ++--
+ 4 files changed, 41 insertions(+), 18 deletions(-)
 
 diff --git a/PigTVTests/PageStateTests.swift b/PigTVTests/PageStateTests.swift
 index 8d0d59a9..e8a3416e 100644
@@ -66,10 +66,35 @@ index 552a9157..8b85bcb2 100644
              try? await Task.sleep(for: .milliseconds(20))
          }
 diff --git a/PigTVTests/SportFollowTests.swift b/PigTVTests/SportFollowTests.swift
-index 5b2a068a..9bdc0e5d 100644
+index 5b2a068a..fe82910a 100644
 --- a/PigTVTests/SportFollowTests.swift
 +++ b/PigTVTests/SportFollowTests.swift
-@@ -243,6 +243,14 @@ final class SportFollowSettingsModelTests: XCTestCase {
+@@ -147,7 +147,7 @@ final class SportFollowSettingsModelTests: XCTestCase {
+         let followsStatus = Locked(200)
+         let putStatus = Locked(200)
+         /// The answer to the first PUT waits this long.
+-        let firstPutDelay = Locked<TimeInterval>(0)
++        let firstPutHeld = Locked(false)
+         let puts = Locked<[Data]>([])
+         let rules = Locked(#"[{"id":3,"kind":"team","match":"Arsenal","sport":"Football","enabled":true,"createdByName":"tester"}]"#)
+         let rulesStatus = Locked(200)
+@@ -197,13 +197,13 @@ final class SportFollowSettingsModelTests: XCTestCase {
+                     account.follows.value = String(decoding: request.body, as: UTF8.self)
+                     if !account.stillReadable.value { account.followsStatus.value = 500 }
+                     var r = LocalHTTPServer.Response.json(#"{"error":"lost"}"#, status: 500)
+-                    r.delay = account.firstPutDelay.value
++                    r.held = account.firstPutHeld
+                     return r
+                 }
+                 guard account.putStatus.value == 200 else { return .json(#"{"error":"bad"}"#, status: account.putStatus.value) }
+                 account.follows.value = Self.applied(request.body, to: account.follows.value)
+                 var r = LocalHTTPServer.Response.json(account.follows.value)
+-                if account.puts.value.count == 1 { r.delay = account.firstPutDelay.value }
++                if account.puts.value.count == 1 { r.held = account.firstPutHeld }
+                 return r
+             case ("GET", "/api/sports/names"):
+                 return .json(#"{"league":"Premier League","kind":"team","names":["Arsenal","Chelsea"]}"#)
+@@ -243,18 +243,38 @@ final class SportFollowSettingsModelTests: XCTestCase {
          return ((json?["sports"] as? [[String: Any]])?.first?["leagues"] as? [String]) ?? []
      }
  
@@ -81,27 +106,54 @@ index 5b2a068a..9bdc0e5d 100644
 +        XCTAssertEqual(account.puts.value.count, 1, "the first change was sent")
 +    }
 +
++    /// The first change is answered only once the second is waiting behind it.
++    private func releaseFirstPut(_ account: Account, whenQueuedIn model: SportFollowSettingsModel) async throws {
++        let end = Date().addingTimeInterval(10)
++        while model.pending < 2 && Date() < end { try await Task.sleep(for: .milliseconds(10)) }
++        XCTAssertEqual(model.pending, 2, "the second change waits for the first")
++        XCTAssertEqual(account.puts.value.count, 1, "and is not sent before it is answered")
++        account.firstPutHeld.value = false
++    }
++
      func testTwoQuickChangesAreSentInOrderAndTheSecondBuildsOnTheFirst() async throws {
          let account = Account()
-         account.firstPutDelay.value = 0.6
-@@ -252,7 +260,7 @@ final class SportFollowSettingsModelTests: XCTestCase {
+-        account.firstPutDelay.value = 0.6
++        account.firstPutHeld.value = true
++        defer { account.firstPutHeld.value = false }
+         let http = try server(account)
+         defer { http.stop() }
+         let model = try model(http)
          await model.load()
          XCTAssertEqual(model.follows?.entry("Football")?.leagues, ["Premier League"])
          async let first: Void = model.addLeague("Football", "League Cup")
 -        try await Task.sleep(for: .milliseconds(150))
+-        await model.addLeague("Football", "Europa League")
 +        try await firstPutSent(account)
-         await model.addLeague("Football", "Europa League")
++        async let second: Void = model.addLeague("Football", "Europa League")
++        try await releaseFirstPut(account, whenQueuedIn: model)
          await first
++        await second
          XCTAssertEqual(account.puts.value.count, 2)
-@@ -435,7 +443,7 @@ final class SportFollowSettingsModelTests: XCTestCase {
+         XCTAssertEqual(leagues(account.puts.value[1]), ["Premier League", "League Cup", "Europa League"],
+                        "the second change was built from the first one's answer, not the list both started from")
+@@ -433,11 +453,14 @@ final class SportFollowSettingsModelTests: XCTestCase {
+         model.onSpoilerFreeChange = { asked += 1 }
+         await model.load()
          account.commitThenFail.value = true
-         account.firstPutDelay.value = 0.6
+-        account.firstPutDelay.value = 0.6
++        account.firstPutHeld.value = true
++        defer { account.firstPutHeld.value = false }
          async let first: Void = model.addLeague("Football", "League Cup")
 -        try await Task.sleep(for: .milliseconds(150))
+-        await model.addLeague("Football", "Europa League")
 +        try await firstPutSent(account)
-         await model.addLeague("Football", "Europa League")
++        async let second: Void = model.addLeague("Football", "Europa League")
++        try await releaseFirstPut(account, whenQueuedIn: model)
          await first
++        await second
          XCTAssertEqual(account.puts.value.count, 1, "the queued change was not sent from the old list")
+         XCTAssertEqual(leagues(Data(account.follows.value.utf8)), ["Premier League", "League Cup"], "the kept change stands")
+         XCTAssertFalse(model.canEdit)
 diff --git a/PigTVTests/SportFrontRefreshAfterRecordTests.swift b/PigTVTests/SportFrontRefreshAfterRecordTests.swift
 index 89e6aaf3..34af85c3 100644
 --- a/PigTVTests/SportFrontRefreshAfterRecordTests.swift
