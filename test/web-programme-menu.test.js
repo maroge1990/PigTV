@@ -249,3 +249,43 @@ test('Cancel in an open menu leaves a recording alone that was moved to another 
     await undoables[0].commit();
     assert.deepEqual(calls.filter(c => c[0] === 'cancel').map(c => c[1]), [41], 'not moved: cancelled');
 });
+
+test('two presses on Cancel recording, the first still being checked: one cancel, and its Undo still puts it back', async () => {
+    const { document, guide, calls, context } = browser();
+    const p = programme(SOON), row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
+    guide.schedules = [row];
+    let answer;
+    context.API.recordings.getScheduledWithRecent = () => new Promise((r) => { answer = () => r([row]); });
+    const undoables = [];
+    context.UI.undoable = (message, opts) => { undoables.push(opts); };
+    await guide.showProgramDetails(p);
+    const cancel = button(document, 'modal-cancel-recording');
+    const presses = [cancel.onclick({}), cancel.onclick({})];
+    answer();
+    await Promise.all(presses);
+    assert.equal(undoables.length, 1);
+    assert.deepEqual(calls, []);
+});
+
+test('a cancel after its Undo goes by a fresh answer; without one, by the start less its lead-in having passed', async () => {
+    const run = async ({ start, pre, status = 'scheduled', ctl, fail = false }) => {
+        const { document, guide, calls, context } = browser();
+        const p = programme({ start: new Date(start).toISOString(), stop: new Date(start + 3600000).toISOString() });
+        const row = { id: 41, status, source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start), pre_buffer_min: pre };
+        guide.schedules = [row];
+        context.API.recordings.getScheduledWithRecent = async () => [row];
+        const undoables = [];
+        context.UI.undoable = (message, opts) => { undoables.push(opts); };
+        await guide.showProgramDetails(p);
+        await button(document, 'modal-cancel-recording').onclick({});
+        guide.schedules = [row];
+        if (fail) context.API.recordings.getScheduledWithRecent = async () => { throw new Error('offline'); };
+        await undoables[0].commit(ctl);
+        return calls.length;
+    };
+    const MIN = 60000, now = Date.now();
+    assert.equal(await run({ start: now - 5 * MIN, pre: 1, status: 'waiting' }), 1, 'still waiting for a connection past its start: cancelled');
+    assert.equal(await run({ start: now + 2 * MIN, pre: 5, fail: true }), 0, 'no answer, and its lead-in has begun');
+    assert.equal(await run({ start: now + 10 * MIN, pre: 5, fail: true }), 1, 'no answer, not begun');
+    assert.equal(await run({ start: now + 2 * MIN, pre: 5, ctl: { keepalive: true } }), 0, 'the page going, its lead-in begun');
+});

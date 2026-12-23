@@ -557,7 +557,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/components/player/Session.js:204"
+        "public/js/components/player/Session.js:205"
       ]
     },
     {
@@ -1334,7 +1334,7 @@
       "sites": [
         "public/js/api.js:280",
         "public/js/components/player/Session.js:152",
-        "public/js/components/player/Session.js:266"
+        "public/js/components/player/Session.js:267"
       ]
     },
     {
@@ -1356,7 +1356,7 @@
         "fetch"
       ],
       "sites": [
-        "public/js/app.js:558"
+        "public/js/app.js:564"
       ]
     }
   ]

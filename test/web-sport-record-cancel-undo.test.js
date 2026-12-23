@@ -7,14 +7,14 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { browser, answer, page } = require('./helpers/sportWeb');
 
-async function harness() {
+async function harness({ row = {}, press = true } = {}) {
     const calls = [];
     const f = answer(); // nxt: set to record, scheduleId 4
     let deleted = false;
     const b = browser({ request: async (m, url, body) => {
         calls.push([m, url, body]);
         if (m === 'POST' && url.endsWith('/cancel')) { deleted = true; return {}; } // #417: the cancel-only route
-        if (url === '/recordings/scheduled') return deleted ? [] : [{ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2' }];
+        if (url === '/recordings/scheduled') return deleted ? [] : [{ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2', ...row }];
         if (url === '/sports/front') return JSON.parse(JSON.stringify(f)); // the server still lists it until the cancel is sent
         return url === '/sports/pages/preferences' ? { spoilerFree: false } : {};
     }, recordings: { schedule: async (d) => { calls.push(['schedule', d]); return { id: 5 }; } } });
@@ -27,7 +27,7 @@ async function harness() {
     const real = b.context.UI.undoable;
     let options = null;
     b.context.UI.undoable = (message, o) => { options = o; return real.call(b.context.UI, message, o); };
-    b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
+    if (press) b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
     return { b, p, calls, settle, undo: () => options, deletes: () => calls.filter(c => c[0] === 'POST' && String(c[1]).endsWith('/cancel')) };
 }
 const items = (html) => [...html.matchAll(/data-act="([\w-]+)" data-id="nxt"/g)].map(m => m[1]);
@@ -70,4 +70,34 @@ test('Undo puts the recording back on the game and its card', async () => {
     assert.deepEqual(JSON.parse(JSON.stringify(h.p.game('nxt').recording)), { scheduleId: 4, status: 'scheduled' });
     assert.equal(h.p.cancels.size, 0);
     assert.equal(h.deletes().length, 0);
+});
+
+test('a recording that began since the page was drawn asks before it is stopped', async () => {
+    const h = await harness({ row: { status: 'recording' }, press: false });
+    const asked = [];
+    h.b.context.PopUp = { askStop: async (title) => { asked.push(title); return false; } };
+    h.b.document.body.querySelector('dialog [data-act="r-cancel"]').click();
+    await h.settle();
+    assert.equal(asked.length, 1);
+    assert.equal(h.deletes().length, 0);
+});
+
+test('one that begins during its Undo is not cancelled: it is back on the game, and says so', async () => {
+    const row = { status: 'scheduled' };
+    const h = await harness({ row });
+    row.status = 'recording'; // spread into each answer: only the next one has it
+    const real = h.b.context.API.recordings.getScheduled;
+    h.b.context.API.recordings.getScheduled = async () => (await real()).map(r => ({ ...r, status: 'recording' }));
+    await h.undo().commit({});
+    await h.settle();
+    assert.equal(h.deletes().length, 0);
+    assert.ok(h.p.game('nxt').recording);
+    assert.match(h.b.context.toasts.at(-1)[0], /has started recording, so it was not cancelled\./);
+    // the page going: nobody to wait for, so its start having passed decides
+    const gone = await harness({ row: { program_start: Date.now() + 60000 } }); // 2 minutes' lead-in
+    await gone.undo().commit({ keepalive: true });
+    assert.equal(gone.deletes().length, 0);
+    const later = await harness({ row: { program_start: Date.now() + 600000 } });
+    await later.undo().commit({ keepalive: true });
+    assert.equal(later.deletes().length, 1);
 });
