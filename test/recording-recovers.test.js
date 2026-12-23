@@ -1,0 +1,209 @@
+const { replaceExport } = require('./helpers/replaceExport'); // before any server module
+const { test, before, after, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { once } = require('node:events');
+const express = require('express');
+const { createFakeSegmentFfmpeg, stubNativeTools, drainSegmentQueue, until: untilWith } = require('./helpers/fakeSegmentFfmpeg');
+const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
+
+// Recordings audit, December 2026: what a recording does when something it needs is away for a while. The real engine,
+// coordinator, routing and links over a sandboxed database; ffmpeg is a script that writes segments and a playlist.
+const sandbox = serverSandbox('rec-recovers');
+process.chdir(sandbox);
+process.env.JWT_SECRET = 'test-only-signing-key-not-used-outside-fixtures-12345';
+
+const load = p => require(path.join(sandbox, 'server', p));
+const db = load('db.mts');
+const sqlite = load('db/sqlite.mts');
+const auth = load('auth.mts');
+const transcodeSession = load('services/transcodeSession.mts');
+const coordinator = load('services/streamCoordinator.mts');
+const engine = load('services/recordingEngine.mts');
+engine._setPrepareQueue(false);
+const routing = load('services/providerRouting.mts');
+const segments = load('services/recordingSegments.mts');
+const recordingsDbModule = load('db/recordingsDb.mts');
+const { scheduled, recordings } = recordingsDbModule;
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const tuning = engine._failoverTuning;
+const TUNING = { ...tuning };
+const workRoot = path.join(sandbox, 'data', 'recordings-work');
+// The share sits one folder down, as on Unraid (/app/recordings/SERVER01_Video/Recordings): taking
+// its parent away is what an unmounted share looks like (the server never creates more than the last folder).
+const mount = path.join(sandbox, 'mnt');
+const share = path.join(mount, 'Recordings');
+
+const fake = createFakeSegmentFfmpeg(sandbox);
+const FFMPEG = fake.path;
+const { setBehaviour, starts, captures } = fake;
+const remuxed = stubNativeTools(engine); // the remux and the preparation checks are stood in for
+
+const logLines = [];
+const realConsole = { log: console.log, warn: console.warn, error: console.error };
+for (const k of ['log', 'warn', 'error']) console[k] = (...a) => { logLines.push(a.join(' ')); if (process.env.DEBUG_REC) realConsole[k](...a); };
+
+let A, B;
+const url = { A: 'http://strong.invalid/live/u/p/101.ts', B: 'http://trex.invalid/live/u/p/5001.ts' };
+let server, base, token;
+
+before(async () => {
+    A = await db.sources.create({ type: 'm3u', name: 'Strong8K', url: 'http://strong.invalid/get.php?username=u&password=p' });
+    const d = sqlite.getDb();
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+               VALUES (?, ?, 'pos_1', 'live', 'Fox Sports 505', 'Sport', 0, 1, 's101', ?)`).run(`${A.id}:pos_1`, A.id, url.A);
+    fs.mkdirSync(share, { recursive: true });
+    await db.settings.update({ recordingsPath: share, minFreeSpaceGB: 0, maxConcurrentRecordings: 5 });
+    engine.init({ ffmpegPath: FFMPEG, ffprobePath: path.join(sandbox, 'no-ffprobe') });
+    engine.shutdown(); // the test drives tick() itself
+
+    const user = await db.users.create({ username: 'owner', role: 'admin' });
+    token = auth.generateToken(user);
+    const app = express();
+    app.use(express.json());
+    app.use('/api/auth', load('routes/auth.mts').default);
+    app.use('/api/recordings', auth.streamAuth, load('routes/recordings.mts').default);
+    app.use('/api/info', load('routes/info.mts').default);
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+
+afterEach(async () => {
+    await engine.stopAllActive(3000);
+    for (const s of scheduled.listUpcoming()) {
+        await engine.cancelScheduled(s.id);
+        scheduled.setStatus(s.id, 'cancelled');
+    }
+    // Whatever the test left to finish is finished (or moved) before the next one starts.
+    await drainSegmentQueue(segments, recordings);
+    for (const s of transcodeSession.getAllSessions()) await transcodeSession.removeSession(s.id);
+    for (const id of [...coordinator._prompts.keys()]) coordinator.clearPrompt(id);
+    routing.reset();
+    Object.assign(tuning, TUNING);
+    fake.reset();
+    remuxed.length = 0;
+    fs.mkdirSync(share, { recursive: true });
+    await db.settings.update({ recordingsPath: share });
+});
+
+after(() => {
+    Object.assign(console, realConsole);
+    server?.closeAllConnections?.();
+    server?.close();
+    for (const [, f] of segments._followers) { try { f.proc?.kill?.('SIGKILL'); } catch { /* gone */ } }
+    // The share helper's last call can hold the process for its whole deadline after the tests (~9 s a part): ended here.
+    try { load('services/shareFs.mts').reset(); } catch { /* none started */ }
+    try { sqlite.getDb().close(); } catch { /* already closed */ }
+    removeSandbox(sandbox);
+});
+
+let n = 0;
+function due({ windowMs = 60000, startedAgoMs = 1000 } = {}) {
+    const now = Date.now();
+    return scheduled.create({ title: `Match ${++n}`, description: null, source_id: A.id, channel_item_id: 'pos_1', channel_stable_id: 's101',
+        channel_name: 'Fox Sports 505', channel_logo: null, program_start: now - startedAgoMs, program_end: now + windowMs,
+        pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now });
+}
+const until = (cond, label, ms) => untilWith(engine, cond, label, ms);
+const rowsOf = (scheduleId) => recordings.listBySchedule(scheduleId);
+/** #288: the schedule's stop time is now (its programme ends here; no padding). */
+const endsNow = (scheduleId) => sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(Date.now(), scheduleId);
+async function get(route, { auth: withAuth = 'bearer' } = {}) {
+    const headers = withAuth === 'bearer' ? { Authorization: `Bearer ${token}` } : {};
+    const response = await fetch(`${base}${route}`, { headers });
+    const text = await response.text();
+    let body = text;
+    try { body = JSON.parse(text); } catch { /* a playlist */ }
+    return { status: response.status, body, type: response.headers.get('content-type') };
+}
+
+
+
+const d = () => sqlite.getDb();
+const waited = async (ticks = 3) => { for (let i = 0; i < ticks; i++) { await engine.tick(); await sleep(60); } };
+const hostOf = (args) => new URL(args[args.indexOf('-i') + 1]).hostname;
+
+// ---- #567: the booked channel is missing from its provider's list -------------------------------
+/** Take the channel out of the main provider's list, as a sync does; what the call returns puts it back. */
+function unlist() {
+    const row = d().prepare("SELECT * FROM playlist_items WHERE source_id = ? AND item_id = 'pos_1'").get(A.id);
+    d().prepare("DELETE FROM playlist_items WHERE source_id = ? AND item_id = 'pos_1'").run(A.id);
+    const cols = Object.keys(row);
+    return () => d().prepare(`INSERT INTO playlist_items (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...Object.values(row));
+}
+async function linkedBackup(primaryId = A.id, key = 's101') {
+    if (!B) B = await db.sources.create({ type: 'xtream', name: 'Trex', url: 'http://trex.invalid', username: 'u', password: 'p', role: 'backup', priority: 1 });
+    else await db.sources.update(B.id, { enabled: true });
+    d().prepare('INSERT OR IGNORE INTO backup_channels (source_id, stream_id, name) VALUES (?, ?, ?)').run(B.id, '5001', 'Fox Sports 505');
+    d().prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at)
+        VALUES (?, ?, ?, '5001', 'exact', 'auto', 1, 100, ?)`).run(primaryId, key, B.id, Date.now());
+}
+const noBackup = async () => { d().prepare('DELETE FROM channel_links').run(); if (B) await db.sources.update(B.id, { enabled: false }); };
+
+test('#567: a booking whose channel its provider dropped records from the linked copy, also after the sync relinked', async () => {
+    await linkedBackup();
+    const s = due();
+    const relist = unlist();
+    try {
+        await load('services/channelLinks.mts').relinkAll(); // the sync that dropped the channel ends with this
+        await until(() => captures().length === 1, 'a capture');
+        assert.equal(hostOf(captures()[0]), 'trex.invalid');
+        assert.equal(scheduled.getById(s.id).status, 'recording');
+        await engine.cancelScheduled(s.id);
+        scheduled.setStatus(s.id, 'cancelled');
+        await load('services/channelLinks.mts').relinkAll();
+        assert.equal(d().prepare("SELECT count(*) n FROM channel_links WHERE primary_key = 's101'").get().n, 0, 'an automatic link stays only for a booking');
+    } finally { relist(); await noBackup(); }
+});
+
+test('#567: with no copy it waits, asks no viewer, holds nobody back, and records once the channel is listed again', async () => {
+    const s = due();
+    const relist = unlist();
+    let back = false;
+    try {
+        d().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
+            VALUES (?, ?, 'pos_2', 'live', 'Fox League', 'Sport', 0, 2, 's102', 'http://strong.invalid/live/u/p/102.ts')`).run(`${A.id}:pos_2`, A.id);
+        await db.settings.update({ maxConcurrentRecordings: 1 });
+        const now = Date.now();
+        const other = scheduled.create({ title: 'Other', description: null, source_id: A.id, channel_item_id: 'pos_2', channel_stable_id: 's102', channel_name: 'Fox League',
+            channel_logo: null, program_start: now - 500, program_end: now + 60000, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: now + 1 });
+        const asked = [];
+        const real = coordinator.requestForRecording;
+        replaceExport(coordinator, 'requestForRecording', (sch, ...rest) => { asked.push(sch.id); return real(sch, ...rest); });
+        try { await until(() => scheduled.getById(other.id).status === 'recording', 'the later booking records meanwhile'); } finally { replaceExport(coordinator, 'requestForRecording', real); }
+        assert.equal(asked.includes(s.id), false, 'no viewer is asked to make room for it');
+        assert.deepEqual([scheduled.getById(s.id).status, scheduled.getById(s.id).error], ['waiting', "The channel is missing from the provider's list."]);
+        await engine.cancelScheduled(other.id);
+        scheduled.setStatus(other.id, 'cancelled');
+        relist(); back = true;
+        await until(() => scheduled.getById(s.id).status === 'recording', 'it records');
+    } finally {
+        if (!back) relist();
+        d().prepare("DELETE FROM playlist_items WHERE item_id = 'pos_2'").run();
+        await db.settings.update({ maxConcurrentRecordings: 5 });
+    }
+});
+
+test('#567: still missing when the programme ends: missed, and the row says why', async () => {
+    const s = due();
+    const relist = unlist();
+    try {
+        await waited();
+        endsNow(s.id);
+        await sleep(20);
+        await waited();
+        assert.deepEqual([scheduled.getById(s.id).status, scheduled.getById(s.id).error], ['missed', "Not recorded. The channel is missing from the provider's list."]);
+    } finally { relist(); }
+});
+
+test('#567: an Xtream channel no longer listed is tried first, then its linked copy', async () => {
+    const X = await db.sources.create({ type: 'xtream', name: 'Main', url: 'http://main.invalid', username: 'u', password: 'p' });
+    try {
+        await linkedBackup(X.id, 's777');
+        const route = await engine._routeFor({ id: 1, source_id: X.id, channel_item_id: '777', channel_stable_id: 's777' });
+        assert.deepEqual([route.multi, ...route.candidates.map(c => new URL(c.url).hostname)], [true, 'main.invalid', 'trex.invalid']);
+    } finally { await noBackup(); await db.sources.delete(X.id); }
+});

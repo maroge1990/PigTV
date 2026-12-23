@@ -125,15 +125,14 @@ test('DVR-2: a schedule whose channel identity has gone follows no guide, not th
     scheduled.setStatus(s.id, 'cancelled');
 });
 
-test('DVR-2: a due schedule whose channel identity has gone fails safely and records nothing', async () => {
+test('DVR-2: a due schedule whose channel identity has gone waits (#567) and records nothing', async () => {
     const now = Date.now();
     const s = scheduled.create({ title: 'Gone Show', description: null, source_id: A.id, channel_item_id: 'pos_1', channel_stable_id: 'gone',
         channel_name: 'Gone Channel', channel_logo: null, program_start: now - 1000, program_end: now + 60000,
         pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: Date.now() + n++ });
     for (let i = 0; i < 20 && scheduled.getById(s.id).status === 'scheduled'; i++) { await engine.tick(); await sleep(20); }
     const row = scheduled.getById(s.id);
-    assert.equal(row.status, 'failed');
-    assert.match(row.error, /not found/);
+    assert.deepEqual([row.status, row.error], ['waiting', "The channel is missing from the provider's list."]);
     assert.ok(!engine.listActive().some(r => r.id === s.id), 'nothing captured from the channel now at pos_1');
 });
 

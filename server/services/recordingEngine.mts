@@ -40,7 +40,7 @@ import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHA
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
 import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider,
-    announceProviderFor, finiteAnswers, noteStream } from './recordingRoute.mts';
+    announceProviderFor, finiteAnswers, noteStream, waitsForChannel } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
     captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
@@ -1097,7 +1097,7 @@ async function tick(): Promise<void> {
             const wasWaiting = schedule.status === 'waiting';
             setScheduleStatus(schedule.id, 'missed', {
                 error: wasWaiting && schedule.error === SLOT_REASON ? SLOT_MISSED
-                    : wasWaiting && String(schedule.error || '').startsWith(CLASH_PREFIX) ? `Not recorded. ${schedule.error}`
+                    : waitsForChannel(schedule) || (wasWaiting && String(schedule.error || '').startsWith(CLASH_PREFIX)) ? `Not recorded. ${schedule.error}`
                     : wasWaiting ? 'Playback continued for the whole programme, so the provider stream was never free.'
                         : 'Recording window passed without starting.'
             });
