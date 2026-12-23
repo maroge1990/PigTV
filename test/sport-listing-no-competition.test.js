@@ -27,8 +27,11 @@ const GAMES = [
     game(4, 'EPL', 'soccer/eng.1', NOW + 26 * H, 'Everton', 'Liverpool'), // the same clubs, men and women, at one time
     game(5, "Women's Super League", 'soccer/eng.w.1', NOW + 26 * H, 'Everton', 'Liverpool'),
     game(6, 'EPL', 'soccer/eng.1', NOW + 30 * H, 'Burnley', 'Leeds United'),
-    game(7, 'EPL', 'soccer/eng.1', NOW - 130 * M, 'Brentford', 'Wolves', 'live')
+    game(7, 'EPL', 'soccer/eng.1', NOW - 130 * M, 'Brentford', 'Wolves', 'live'),
+    game(8, 'EPL', 'soccer/eng.1', NOW + 40 * H, 'Aston Villa', 'Brighton'),
+    game(10, 'EPL', 'soccer/eng.1', NOW + 44 * H, 'Newcastle United', 'Arsenal')
 ];
+const STORED = game(9, "Women's Super League", 'soccer/eng.w.1', NOW + 39 * H, 'Aston Villa', 'Brighton'); // in the season store, not on the scores list
 const LISTINGS = [
     ['a', NOW + 20 * H, 2.5, 'Hull City vs Arsenal'],
     ['b', NOW + 20 * H, 2.5, 'Premier League: Fulham v Chelsea'],
@@ -36,6 +39,9 @@ const LISTINGS = [
     ['a', NOW + 26 * H, 2.5, 'Everton vs Liverpool'],
     ['a', NOW + 34 * H, 2.5, 'Burnley vs Leeds United'], // four hours late: a repeat
     ['b', NOW + 30 * H, 2.5, 'Burnley U21 vs Leeds United U21'],
+    ['a', NOW + 39 * H, 2, 'Aston Villa vs Brighton'], // the women's
+    ['a', NOW + 44 * H, 2, 'Newcastle United vs Arsenal', '["Sports","Preview"]'],
+    ['b', NOW + 44 * H, 2, 'Newcastle United vs Arsenal', '["Replay"]'],
     ['c', NOW - 130 * M, 2, 'Brentford vs Wolves'] // over its slot by ten minutes, and still being played
 ];
 
@@ -46,11 +52,13 @@ before(async () => {
     const d = sqlite.getDb();
     for (const [i, c] of ['a', 'b', 'c'].entries()) d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, sort_order, stable_id, tvg_id, is_hidden, stream_url)
         VALUES (?, ?, ?, 'live', ?, 'Sport', ?, ?, ?, 0, 'http://provider.invalid/1.ts')`).run(`${source.id}:pos_${i}`, source.id, `pos_${i}`, c, i, c, c);
-    const add = d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags) VALUES (?, ?, ?, ?, ?, '["Sports"]', 8)`);
-    for (const [c, start, hours, title] of LISTINGS) add.run(c, source.id, start, start + hours * H, title);
+    const add = d.prepare(`INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags) VALUES (?, ?, ?, ?, ?, ?, 8)`);
+    for (const [c, start, hours, title, categories = '["Sports"]'] of LISTINGS) add.run(c, source.id, start, start + hours * H, title, categories);
     user = await db.users.create({ username: 'mark', role: 'admin' });
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL', "Women's Super League"], teams: ['Arsenal'] }, { sport: 'Cricket', leagues: ['BBL'], teams: [] }] });
     dashboard.store().ingest(GAMES, NOW - 100e3); // past the score delay
+    const official = load('services/officialGames.mts'), d2 = official.getDb();
+    official.take(d2, [official.factOf(STORED, official.nextRead(d2), true)], NOW - 100e3);
     const answer = await front.front({ userId: user.id, now: NOW, events: () => events.eventsResponse({ reach: true, userId: user.id, now: NOW }),
         ended: leagues => events.endedEvents({ leagues, userId: user.id, now: NOW }) });
     cards = new Map(answer.games.map(g => [g.id.split(':').at(-1), g]));
@@ -73,6 +81,16 @@ test('a card has the channel of a listing that names its teams and no competitio
 });
 
 test('"Perth.S v Melbourne.S" is the Scorchers and the Stars', () => assert.deepEqual(on(3), ['c']));
+
+test("a men's card never takes the listing of a women's game that only the season store has", () => {
+    assert.ok(cards.has('8'));
+    assert.deepEqual(on(8), []);
+});
+
+test('a preview or a replay by its category is no way to watch the game, nor recorded by a rule', () => {
+    assert.ok(cards.has('10'));
+    assert.deepEqual(on(10), []); // (the first test's rule for Arsenal booked game 1 alone)
+});
 
 test('a listing two games fit, a youth side and a repeat hours later give a card no channel', () => {
     assert.deepEqual([on(4), on(5), on(6)], [[], [], []]);

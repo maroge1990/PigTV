@@ -81,7 +81,7 @@ test('a team schedule competitor with logos takes the dark one (sportsScoresEspn
 test('the dashboard worker passes the league rosters (read-only, its own database)', () => {
     const src = fs.readFileSync(path.join(__dirname, '../server/services/sportsDashboardWorker.mts'), 'utf8');
     assert.match(src, /rosterOf(: [^=]+=> [^=]+)? = league => sportsFixtures\.teamsOf\(league, db\)/);
-    assert.match(src, /buildDashboard\(source, \{ \.\.\.options, events, rosterOf \}\)/);
+    assert.match(src, /buildDashboard\(source, \{ \.\.\.options, events, rosterOf, stored \}\)/);
 });
 
 // ---- Codex round 2 on 1.19.0 -------------------------------------------------------------------------------------------
