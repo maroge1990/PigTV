@@ -16,8 +16,8 @@ const log = console.log, warn = console.warn;
 let source, guide = [];
 const side = name => ({ id: name, name, aliases: [name] });
 /** What ESPN says of a game starting in `mins`. */
-const espn = (mins, { state = 'scheduled', settled = true, id = ID, league = 'EPL', sides = ['Arsenal', 'Chelsea'], title = sides.join(' v '), session = null } = {}) => official.take(sqlite.getDb(),
-    [official.factOf({ id, league, start: NOW + mins * M, end: null, title, session, circuit: null, competitors: sides.map(side), snapshot: { state } }, official.nextRead(sqlite.getDb()), settled)], NOW);
+const espn = (mins, { state = 'scheduled', settled = true, id = ID, league = 'EPL', sides = ['Arsenal', 'Chelsea'], title = sides.join(' v '), session = null, format = null } = {}) => official.take(sqlite.getDb(),
+    [official.factOf({ id, league, start: NOW + mins * M, end: null, title, session, circuit: null, format, competitors: sides.map(side), snapshot: { state } }, official.nextRead(sqlite.getDb()), settled)], NOW);
 const listing = (channel, from, to, title = 'Arsenal v Chelsea', league = 'EPL') => ({ id: `${channel}|${from}`, kind: 'event', league, title, aliases: [], start: NOW + from * M, end: NOW + to * M,
     channels: [{ id: `pos_${channel}`, sourceId: source.id, stableId: channel, name: channel }] });
 const rule = (kind, match, more = {}) => sqlite.getDb().prepare('INSERT INTO recording_rules (kind, match, sport, game_id, enabled, created_at) VALUES (?, ?, ?, ?, 1, 1)').run(kind, match, more.sport ?? null, more.game ?? null);
@@ -106,4 +106,61 @@ test('a race on air before its start is recorded too', async () => {
     espn(20, { id: 'espn:racing/f1:9', league: 'F1', sides: [], title: 'Italian Grand Prix', session: 'Race' });
     guide = [listing('one', -10, 140, 'Formula 1: Italian Grand Prix - Race', 'F1')]; rule('sport', 'F1');
     assert.deepEqual(await booked(), ['one -10']);
+});
+
+// ---- Codex round 1 on 18ce2df9: the showing on air must be worth it, keep its place, and be nobody else's
+const again = () => sqlite.getDb().exec('DELETE FROM scheduled_recordings; DELETE FROM recording_rule_hits; DELETE FROM schedule_fixture; DELETE FROM schedule_rule_made');
+const active = () => sqlite.getDb().prepare("SELECT * FROM scheduled_recordings WHERE status = 'scheduled' ORDER BY id").all();
+
+test('one on air that ends before the later one, or shows little of the game, does not take its place', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); espn(5);
+    for (const end of [10, 24, 60]) {
+        again();
+        guide = [listing('two', 25, 145)];
+        assert.deepEqual(await booked(), ['two 25']);
+        guide = [listing('one', -10, end), listing('two', 25, 145)];
+        assert.deepEqual(await booked(), ['two 25'], `on air until ${end}`);
+    }
+    again(); guide = [listing('one', -10, 60), listing('two', 70, 120)]; // as much of it, but a gap between them
+    assert.deepEqual(await booked(), ['two 70']);
+    again(); guide = [listing('two', 25, 145)]; await booked();
+    guide = [listing('one', -10, 115), listing('two', 25, 145)]; // nearly as much of it
+    assert.deepEqual(await booked(), ['one -10']);
+});
+
+test('a programme that ends as the game gets going is not its broadcast, though no other is listed yet', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); espn(5);
+    guide = [listing('one', -10, 10)];
+    assert.deepEqual(await booked(), []);
+    guide = [listing('one', -10, 10), listing('two', 25, 145)];
+    assert.deepEqual(await booked(), ['two 25']);
+});
+
+const TEST = { id: 'espn:cricket/1:7', league: 'Cricket', sides: ['Australia', 'India'], title: 'Australia v India', format: 'test' };
+const day = (channel, from, to) => listing(channel, from, to, 'Test Cricket: Australia v India', 'Cricket');
+test('a session the viewer said no to holds back only itself, by the time it had', async () => {
+    rule('sport', 'Cricket'); espn(-300, { ...TEST, state: 'live' });
+    const no = (from, to, original = null) => {
+        again();
+        const id = sqlite.getDb().prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_stable_id, channel_name, program_start, program_end, program_end_original, pre_buffer_min, post_buffer_min, status, rule_id, created_at)
+            VALUES ('Morning', ?, 'pos_two', 'two', 'two', ?, ?, ?, 0, 0, 'cancelled', 99, 1)`).run(source.id, NOW + from * M, NOW + to * M, original === null ? null : NOW + original * M).lastInsertRowid;
+        sqlite.getDb().prepare('INSERT INTO schedule_fixture (schedule_id, game_id) VALUES (?, ?)').run(id, TEST.id);
+    };
+    guide = [day('one', -10, 180)];
+    no(-200, -9); assert.deepEqual(await booked(), ['one -10']);
+    no(-200, 100, -10); assert.deepEqual(await booked(), ['one -10']);
+    no(-30, 180); assert.deepEqual(await booked(), []);
+});
+
+test('a broadcast the viewer cancelled or stopped is not started again by another team rule', async () => {
+    espn(-30, { state: 'live' }); guide = [listing('one', -40, 90)];
+    for (const status of ['cancelled', 'completed']) {
+        again(); sqlite.getDb().exec('DELETE FROM recording_rules');
+        rule('sport', 'EPL'); assert.deepEqual(await booked(), ['one -40']);
+        sqlite.getDb().prepare('UPDATE scheduled_recordings SET status = ?').run(status);
+        rule('team', 'Arsenal', { sport: 'Football' });
+        assert.deepEqual(await booked(), [], status);
+    }
+    rule('game', 'Arsenal v Chelsea', { game: ID }); // asked for by itself
+    assert.deepEqual(await booked(), ['one -40']);
 });
