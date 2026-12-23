@@ -113,6 +113,27 @@ test('a dropped connection is reconnected and the subscribers carry on', async (
     sub.leave();
 });
 
+test('#588: the waits before a reconnect start again once the feed has been steady; one that drops again at once waits longer', async () => {
+    Object.assign(T, { backoffMs: [20, 400, 800], steadyMs: 1000, reconnectMs: 5000, placeholderCheck: false });
+    const sub = await ingest.subscribe({ pool: 'p', url: `${base}/ts` });
+    collect(sub);
+    const feed = sub.ingest, gaps = [];
+    sub.on('reconnected', (i) => gaps.push(i.gapSec * 1000));
+    const drop = async (liveForMs) => {
+        feed.reconnectedAt = Date.now() - liveForMs;
+        const n = gaps.length;
+        feed.dropRequest();
+        feed.onUpstreamGone('a test');
+        await until(() => gaps.length > n, 'reconnected');
+    };
+    await drop(5000); await drop(5000); await drop(5000);
+    assert.ok(gaps.every(g => g < 350), `steady in between: the first wait each time (${gaps})`);
+    await drop(0);
+    assert.ok(gaps[3] >= 390, `dropped again at once: the second wait (${gaps[3]})`);
+    assert.equal(ingest.list()[0].reconnects, 4, 'the count on Status is of its whole life');
+    sub.leave();
+});
+
 test('a provider that cannot be had back: every subscriber ends with upstream-lost, the provider to blame', async () => {
     T.reconnectMs = 400;
     T.backoffMs = [50, 100, 200];

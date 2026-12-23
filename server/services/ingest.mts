@@ -99,7 +99,9 @@ const tuning = {
     // rate, PLACEHOLDER_RUN times in a row, end the feed. 0 turns the check off.
     placeholderCheck: num('PIGTV_INGEST_PLACEHOLDER_CHECK', 1, 0) !== 0,
     placeholderShortMs: placeholderRule.SHORT_CONNECTION_MS,
-    backoffMs: [500, 1000, 2000, 4000]
+    // The waits before each try to reconnect; from the first again once a connection has been live for steadyMs (#588).
+    backoffMs: [500, 1000, 2000, 4000],
+    steadyMs: 30000
 };
 
 const enabled = (settings: Partial<Settings> | null | undefined): boolean => !!settings && settings.sharedIngestEnabled === true;
@@ -306,6 +308,8 @@ class Ingest extends EventEmitter {
     declare subs: Set<Subscription>;
     declare bytesIn: number;
     declare reconnects: number;
+    /** #588: the tries since the feed was last steady; `reconnects` counts its whole life. */
+    declare backoffStep: number;
     declare startedAt: number;
     declare liveAt?: number;
     declare reconnectedAt?: number;
@@ -357,6 +361,7 @@ class Ingest extends EventEmitter {
         this.subs = new Set();
         this.bytesIn = 0;
         this.reconnects = 0;
+        this.backoffStep = 0;
         this.startedAt = Date.now();
         this.lastByteAt = 0;
         this.pace = new FeedPace();
@@ -660,6 +665,7 @@ class Ingest extends EventEmitter {
             this.learn(Date.now());
             lagLimit.flush(this.lagLimit);
             this.learningAt = null;
+            if (Date.now() - (this.reconnectedAt ?? this.liveAt ?? this.startedAt) >= tuning.steadyMs) this.backoffStep = 0;
             this.state = 'reconnecting';
             this.reconnectingForLag = forLag;
             this.lostSince = Date.now();
@@ -667,8 +673,9 @@ class Ingest extends EventEmitter {
         }
         const elapsed = Date.now() - this.lostSince!;
         if (elapsed >= tuning.reconnectMs) return this.fail(why);
-        const delay = tuning.backoffMs[Math.min(this.reconnects, tuning.backoffMs.length - 1)]!;
+        const delay = tuning.backoffMs[Math.min(this.backoffStep, tuning.backoffMs.length - 1)]!;
         this.reconnects++;
+        this.backoffStep++;
         clearTimeout(this.retryTimer);
         this.retryTimer = setTimeout(() => {
             if (this.closed) return;
