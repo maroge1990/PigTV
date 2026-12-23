@@ -5,11 +5,6 @@
 'use strict';
 
 Object.assign(SportsPage.prototype, {
-    /** The element a window gives focus back to: the menu's card when it came from the menu, else the pressed control. */
-    openerFor(el) {
-        const a = this.menu ? this.anchorFor(this.menu) : null;
-        return a || (el && el.isConnected !== false ? el : null);
-    },
 
     /** One window at a time (iOS: one page at a time); the open one is closed first. */
     closeWindow() {
@@ -65,7 +60,7 @@ Object.assign(SportsPage.prototype, {
         if (st.rec) game = Boolean(st.schedule && st.schedule.gameId);
         else {
             const what = st.whats[st.what] || { kind: 'this' };
-            game = what.kind === 'team' || (what.kind === 'this' && Boolean(SportsPage.gameIdOf(st.g)));
+            game = what.kind === 'team' || what.kind === 'this';
         }
         return { pre, post: game ? 0 : settingsPost };
     },
@@ -120,19 +115,12 @@ Object.assign(SportsPage.prototype, {
     },
 
     /**
-     * The record page for a game, on `channel` (a details row's Record) or its best channel. A game already set to record
-     * (C-R `recording`) opens as Change recording on that schedule (0662: its padding is changed with PUT, never a second
-     * schedule), whichever channel was asked for.
-     */
-    /**
-     * The record window: Change recording of the schedule the card names, or (none, or `pick`: More options) Record with
+     * The record window: Change recording of the schedule the card names, or (none, or `pick`: Record another day) Record with
      * its airing to choose; the choice then edits a schedule of that airing or makes one (recordNow).
      */
     openRecord(id, { channel = null, opener = null, pick = false } = {}) {
         const g = this.game(id), ev = g && SportView.event(g);
         if (!ev || SportView.terminal(g)) return undefined;
-        opener = opener || this.openerFor(null);
-        this.closeMenu();
         const now = this.now();
         // #353: the card's `slots` when it has them (a Test's day two on day one's channel is a choice of its own)
         let airings = SportsPage.slotsOf(g).map(c => ({ c, key: SportsPage.channelKey(c), ...this.airing(g, c) })).filter(a => a.end > now);
@@ -140,7 +128,8 @@ Object.assign(SportsPage.prototype, {
         const rec = pick ? null : SportsPage.recordingOf(g);
         // Opus review of #327: the chosen channel is never switched silently: one whose airing has ended by now leaves
         // the choice to the person
-        const index = channel ? airings.findIndex(a => a.key === channel) : 0;
+        const other = pick && SportsPage.recordingOf(g) ? airings.findIndex(a => !SportView.sameDay(a.start, ev.start)) : 0; // Record another day: that day
+        const index = channel ? airings.findIndex(a => a.key === channel) : Math.max(0, other);
         const lost = index < 0 ? (g.channels || []).find(c => SportsPage.channelKey(c) === channel) : null;
         // #358: `screen` the window's page: main (the two rows), channel or extra (Extra time)
         const st = { g, airings, index, what: 0, whats: rec ? [] : this.recordWhats(g), screen: 'main',
@@ -253,14 +242,14 @@ Object.assign(SportsPage.prototype, {
     scheduleForAiring(g, a, rows) {
         if (!a) return null;
         const active = (r) => r && ['scheduled', 'waiting', 'recording'].includes(r.status);
-        const named = SportsPage.recordingOf(this.game(g.id) || g), id = SportsPage.gameIdOf(g);
+        const named = SportsPage.recordingOf(this.game(g.id) || g);
         const slotEnd = (r) => SportsPage.rowGuideEnd(g, r);
         const overlaps = (r, w) => r.program_start < w.end && slotEnd(r) > w.start;
         // #353 (Codex): an overrunning channel's own guide end (C-R `guideEnd`), never the end rolled on for Watch
         const guide = (w, c) => (c && Number.isFinite(c.guideEnd) ? { start: w.start, end: c.guideEnd } : w);
         a = guide(a, a.c);
         const ours = (r) => {
-            if (r.gameId) return Boolean(id) && r.gameId === id;
+            if (r.gameId) return r.gameId === g.id;
             if (named && r.id === named.id) return true;
             return SportsPage.slotsOf(g).some(c => SportsPage.rowOnChannel(r, c) && overlaps(r, guide(this.airing(g, c), c)));
         };
@@ -272,13 +261,13 @@ Object.assign(SportsPage.prototype, {
      * naming this game, or naming none on one of the game's channels; null when there is none.
      */
     cancellingRow(g, a, rows) {
-        const id = SportsPage.gameIdOf(g), end = SportsPage.guideEndOf(a.c, a.end);
+        const end = SportsPage.guideEndOf(a.c, a.end);
         const slotEnd = (r) => SportsPage.rowGuideEnd(g, r);
         // naming none (Codex sign-off 2): on its own channel, during the game's guide airing THERE (an unrelated programme
         // on a channel that shows the game at another time is not this game's)
         const during = (r, c) => { const w = this.airing(g, c); return r.program_start < SportsPage.guideEndOf(c, w.end) && slotEnd(r) > w.start; };
         return (rows || []).find(r => r && r.status === 'cancelling' && r.program_start < end && slotEnd(r) > a.start
-            && (r.gameId ? Boolean(id) && r.gameId === id : SportsPage.slotsOf(g).some(c => SportsPage.rowOnChannel(r, c) && during(r, c)))) || null;
+            && (r.gameId ? r.gameId === g.id : SportsPage.slotsOf(g).some(c => SportsPage.rowOnChannel(r, c) && during(r, c)))) || null;
     },
 
     /**
@@ -469,8 +458,9 @@ Object.assign(SportsPage.prototype, {
             const fresh = this.front && SportView.game(this.front, g.id);
             if (fresh && !fresh.recording) fresh.recording = recording;
             this.render();
+            this.sessions?.draw();
         };
-        const entry = { id, gameId: SportsPage.cancelKey(g), notice: null, sending: null };
+        const entry = { id, gameId: g.id, notice: null, sending: null };
         // The booking as it is at the press: the window's, or (from a menu, which has not read it) read now. Not one read after
         // the Undo: it may have moved to another channel or airing by then.
         let row = st.schedule || null;
@@ -508,6 +498,7 @@ Object.assign(SportsPage.prototype, {
         this.cancels.set(id, entry);
         this.hideCancelled();
         this.render();
+        this.sessions?.draw();
         entry.notice = UI.undoable(`Recording of ${g.title} cancelled.`, {
             undo: () => { if (!entry.sending) restore(); },
             failText: 'The recording could not be cancelled.', booking: () => row,
@@ -659,7 +650,7 @@ Object.assign(SportsPage.prototype, {
         }
         const c = a.c, sent = SportsPage.airingId(st, st.airings.indexOf(a));
         const made = await failing('The recording could not be scheduled.', () => API.recordings.schedule({ sourceId: Number(c.sourceId), channelItemId: c.id, ...(c.stableId ? { stableId: c.stableId } : {}),
-            channelName: c.name, title: g.title, programStart: a.start, programEnd: a.end, ...pad, ...(SportsPage.gameIdOf(g) ? { gameId: SportsPage.gameIdOf(g) } : {}) })
+            channelName: c.name, title: g.title, programStart: a.start, programEnd: a.end, ...pad, gameId: g.id })
             .catch((err) => { if (err && typeof err === 'object') err.airing = sent; throw err; }));
         const already = SportsPage.already(made);
         if (already) return already;

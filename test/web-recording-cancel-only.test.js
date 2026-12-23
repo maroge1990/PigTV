@@ -143,7 +143,7 @@ async function sportCancel(answerCancel, { status = 'scheduled', answer } = {}) 
     }, recordings: { schedule: async () => ({ id: 5 }) } });
     if (status === 'recording') for (const list of Object.values(f)) if (Array.isArray(list)) for (const g of list) if (g && g.id === 'nxt' && g.recording) g.recording.status = status;
     const asked = [];
-    b.context.PopUp = { askStop: async (title) => { asked.push(title); return answer; } };
+    Object.assign(b.context.PopUp, { askStop: async (title) => { asked.push(title); return answer; } });
     const p = sport.page(b, { setLocation() {}, navigateTo() {} });
     await p.show('');
     p.openRecord('nxt');

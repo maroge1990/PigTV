@@ -109,14 +109,14 @@ Object.assign(RecordingsPage.prototype, {
             from: row.league ? this.leagueName(row.league) : row.channel_name || '', image: teams ? null : row.image || row.channel_logo || null };
     },
 
-    cardHtml(entry, { continuing = false } = {}) {
+    cardHtml(entry, { continuing = false, home = false } = {}) {
         this.drawn.set(entry.key, entry.items.map(i => i.id));
         const face = this.faceOf(entry), look = this.look(face), { kind } = entry;
         const when = UI.dateTime(entry.at);
         const corner = this.cornerOf(entry);
         const percent = kind === 'problem' ? null : this.percentOfEntry(entry);
         const label = [entry.title, look.from, corner.text, when, kind === 'single' ? this.missingText(face) : '', percent === 100 ? 'watched' : percent ? `${percent}% watched` : ''].filter(Boolean).join(', ');
-        const { selecting, selected } = this.view;
+        const { selected } = this.view, selecting = this.view.selecting && !home;
         const pick = selecting && this.pickable(entry);
         return GameCard.html({ ...look, key: entry.key, label, corner, percent, sub: kind === 'single' ? [this.missingShort(face), when].filter(Boolean).join(' · ') : kind === 'problem' ? when : '',
             action: pick ? 'pick' : selecting ? 'none' : 'open', picked: pick ? selected.has(entry.key) : undefined,
@@ -217,8 +217,8 @@ Object.assign(RecordingsPage.prototype, {
             rows: [{ label: 'Delete', danger: true, run: () => entry.schedule ? this.deleteProblem(row.id) : this.deleteRecording(row.id) }] });
     },
 
-    /** What a card's ⋯ menu offers. */
-    menuItems(key) {
+    /** What a card's ⋯ menu offers; on Sport's home (`home`) only what is about watching it. */
+    menuItems(key, { home = false } = {}) {
         const [kind, id] = String(key).split(':');
         const one = kind === 'continue' ? (this.data.recordings || []).find(r => String(r.id) === id) : null;
         const entry = one ? this.entries([one])[0] : this.entryOf(key);
@@ -231,7 +231,7 @@ Object.assign(RecordingsPage.prototype, {
             const watched = done.every(i => i.watched);
             rows.push({ label: watched ? 'Unwatched' : 'Watched', run: () => this.setWatched(done, !watched) });
         }
-        if (item && item.status === 'completed') {
+        if (!home && item && item.status === 'completed') {
             const changed = this.formatText(item);
             if (changed) rows.push({ label: 'What is missing', run: () => this.popUp({ ...this.popUpHead(item, [changed]), rows: [{ label: 'Play', run: () => this.play(item.id) }] }) });
             // #554: a player shows only one format of a .ts, so its parts are downloaded one by one.
@@ -245,7 +245,7 @@ Object.assign(RecordingsPage.prototype, {
             }
         }
         rows.push({ label: 'Delete', run: () => this.deleteEntry(one ? entry : this.only(entry, seen)), danger: true });
-        rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key, seen) });
+        if (!home) rows.push({ label: 'Select several', run: () => this.startSelecting(kind === 'continue' ? null : key, seen) });
         return rows;
     },
 
