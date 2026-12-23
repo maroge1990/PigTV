@@ -857,8 +857,8 @@ async function holdBackupFeed() {
         if (target === url.B(5001)) return new Promise(resolve => Object.assign(held, { resolve, asked: true }));
         throw Object.assign(new Error('fixture: not shared'), { ingestRefused: true });
     });
-    await db.settings.update({ sharedIngestEnabled: true });
-    held.restore = async () => { replaceExport(ingest, 'subscribe', real); await db.settings.update({ sharedIngestEnabled: false }); };
+    db.settings._fixedForTests({ sharedIngestEnabled: true });
+    held.restore = async () => { replaceExport(ingest, 'subscribe', real); db.settings._fixedForTests({ sharedIngestEnabled: false }); };
     return held;
 }
 function lateFeed() {

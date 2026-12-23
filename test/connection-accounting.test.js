@@ -140,7 +140,7 @@ before(async () => {
     // Never played before their one test, so their analysis is not stored and they are probed.
     item.run(`${A.id}:pos_4`, A.id, 'pos_4', 'New Here', 4, 's4', `${base}/4.ts`);
     item.run(`${A.id}:pos_5`, A.id, 'pos_5', 'New Too', 5, 's5', `${base}/5.ts`);
-    await db.settings.update({ maxProviderStreams: 1, sharedIngestEnabled: true, recordingsPath: path.join(sandbox, 'recordings'),
+    await db.settings.update({ maxProviderStreams: 1, recordingsPath: path.join(sandbox, 'recordings'),
         minFreeSpaceGB: 0, maxConcurrentRecordings: 3 });
 
     engine.init({ ffmpegPath: RECFF, ffprobePath: FFPROBE });
@@ -172,7 +172,7 @@ afterEach(async () => {
     await until(() => Object.values(open).every(n => n === 0), 'every connection closed');
     connections = {}; peak = 0;
     try { fs.unlinkSync(log); } catch { /* none */ }
-    await db.settings.update({ sharedIngestEnabled: true, relayEnabled: false });
+    await db.settings.update({ relayEnabled: false });
 });
 
 after(() => {
@@ -597,7 +597,7 @@ test('both viewers of a shared feed that is taken over are told so', async () =>
  * too. `pausedOpen`: the recording's start is held once its feed is open, before it captures, until the phone is done.
  */
 async function forcedDuringAStart(during, { pausedOpen = false } = {}) {
-    await db.settings.update({ recordingPromptTimeoutMin: 0 });
+    db.settings._fixedForTests({ recordingPromptTimeoutMin: 0 });
     const real = { remove: transcodeSession.removeSession, subscribe: ingest.subscribe };
     let release;
     const held = new Promise(resolve => { release = resolve; });
@@ -628,7 +628,7 @@ async function forcedDuringAStart(during, { pausedOpen = false } = {}) {
         recorderFree(); release();
         replaceExport(transcodeSession, 'removeSession', real.remove);
         replaceExport(ingest, 'subscribe', real.subscribe);
-        await db.settings.update({ recordingPromptTimeoutMin: 3 });
+        db.settings._fixedForTests({ recordingPromptTimeoutMin: 3 });
     }
 }
 

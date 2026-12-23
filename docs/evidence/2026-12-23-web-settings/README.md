@@ -15,3 +15,8 @@ pop-up; the focus stays on the control used. The related tests pass (965, one sp
 a team stopped a "Record every game" another account made. Also: a Guide category change waiting in line could go to the next account
 signed in, or be lost on coming back; favourites lost by a sport switched off and on; "Pair a device" opened Appearance; the menu's
 foot under the phone's tabs with the recording banner up; one missing Settings file stopped all of PigTV.
+
+**The options that stay, move or go** (Mark's review of 22 Dec). `options.jpg`: Playback with its two switches; Providers with
+the sync interval and User-Agent (light); Status with the backups in view and Notifications below. Also looked at: Recording, the
+details with Detected hardware, and Playback, Providers, Recording and Status at 390 px. The first look found every page after
+Playback hidden (a closing tag lost in the move); fixed, and `test/web-settings-options.test.js` now checks that the pages sit side by side.

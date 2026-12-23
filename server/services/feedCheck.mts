@@ -7,8 +7,8 @@
  * an unchanged feed is a 304 and no download at all), and a SHA-256 of the bytes always. The caller parses the file,
  * and only after its write succeeded calls `commit()`, so a failed, held or empty sync never becomes "the last good".
  *
- * The fingerprint is stored in `meta` under `feed:<sourceId>:<kind>`, with a hash of whatever else decides the result
- * (the address; for a playlist, the groups never imported): change either and the next sync is a full one.
+ * The fingerprint is stored in `meta` under `feed:<sourceId>:<kind>`, with a hash of the address: change it and the
+ * next sync is a full one.
  */
 import crypto from 'crypto';
 import fs from 'fs';
@@ -57,13 +57,12 @@ function remember(sourceId: number | string, kind: string, hash: string) {
 
 /**
  * Download `url` (`kind`: 'playlist' | 'guide') for source `sourceId`.
- * `scope`: whatever besides the bytes decides what the sync writes (hashed with the address).
  * `compare`: true for a scheduled or start-up sync, which may skip; false for "Sync now", which never does.
  * `hasRows`: whether the rows this feed wrote are still there (a fingerprint without them must not skip).
  * Resolves to { unchanged: true, how } or { unchanged: false, file, contentType, commit(), discard() }.
  */
-async function fetchFeed({ sourceId, kind, url, scope = '', compare = false, hasRows = true }: { sourceId: number | string; kind: 'playlist' | 'guide'; url: string; scope?: string; compare?: boolean; hasRows?: boolean }) {
-    const scopeHash = sha(`${url}\n${scope}`);
+async function fetchFeed({ sourceId, kind, url, compare = false, hasRows = true }: { sourceId: number | string; kind: 'playlist' | 'guide'; url: string; compare?: boolean; hasRows?: boolean }) {
+    const scopeHash = sha(`${url}\n`);
     const last = compare && hasRows ? stored(sourceId, kind) : null;
     const usable = last && last.scope === scopeHash ? last : null;
     const headers: Record<string, string> = {};

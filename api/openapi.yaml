@@ -3106,21 +3106,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Error"
-  /api/settings/sync-status:
-    get:
-      operationId: getSettingsSyncStatus
-      tags:
-        - Admin
-      x-pigtv-clients:
-        - web
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: {}
-        "401":
-          $ref: "#/components/responses/Unauthorized"
   /api/sources:
     get:
       operationId: getSources
@@ -3415,68 +3400,6 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "500":
-          $ref: "#/components/responses/Error"
-  /api/sources/{id}/import-exclusions:
-    get:
-      operationId: getSourcesImportExclusions
-      tags:
-        - Admin
-      x-pigtv-clients:
-        - web
-      x-pigtv-admin: true
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: {}
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-    put:
-      operationId: putSourcesImportExclusions
-      tags:
-        - Admin
-      x-pigtv-clients:
-        - web
-      x-pigtv-admin: true
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                categoryIds: {}
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: {}
-        "400":
-          $ref: "#/components/responses/Error"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-        "409":
           $ref: "#/components/responses/Error"
   /api/sources/{id}/delete-preview:
     get:

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import roots from './appRoot.mts';
 import * as sqlite from './db/sqlite.mts';
 import RETIRED_SETTINGS from './retiredSettings.mts';
+import FIXED_SETTINGS, { ENCODERS } from './fixedSettings.mts';
 import * as providerFields from './services/providerFields.mts';
 import type { Db } from './db/types.mts';
 import type { Statement } from 'better-sqlite3';
@@ -47,7 +48,7 @@ if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
 /** The settings as every reader gets them: the defaults below with the stored values over them. */
 export interface Settings {
-  arrowKeysChangeChannel: boolean; lastVolume: number; epgRefreshInterval: string;
+  lastVolume: number; epgRefreshInterval: string;
   userAgentPreset: string; userAgentCustom: string; hwEncoder: string;
   vaapiCpuScale: boolean; ingestReconnectRenewal: boolean; relayEnabled: boolean; standbyEnabled: boolean;
   sharedIngestEnabled: boolean; vaapiHwDecode: boolean;
@@ -56,7 +57,6 @@ export interface Settings {
   maxProviderStreams: number; viewerIdleTimeoutSec: number; recordingPromptLeadMin: number; recordingPromptTimeoutMin: number;
   warmNextChannel: boolean; adDetectionEnabled: boolean; adAutoSkip: boolean;
   notifyWebhookUrl: string; notifyWebhookFormat: string;
-  importExclusions: Record<string, string[]>;
 }
 
 /** A provider or guide address, as its row's JSON holds it (withDefaults fills in the role). */
@@ -79,45 +79,30 @@ interface DataRow { data: string }
 // Default settings
 export function getDefaultSettings(): Settings {
   return {
-    arrowKeysChangeChannel: true,
     lastVolume: 80,
     epgRefreshInterval: '24',
     // User-Agent settings
     userAgentPreset: 'chrome',    // chrome | vlc | tivimate | custom
     userAgentCustom: '',          // Custom UA string when preset is 'custom'
-    // Transcoding settings
-    hwEncoder: 'auto',            // auto | nvenc | amf | qsv | vaapi | software
-    // Security
-    // Hardware transcoding workarounds
-    vaapiCpuScale: true,           // CPU scale + hwupload, instead of the full-GPU VAAPI pipeline
-    ingestReconnectRenewal: true,  // FR-22: on by default since 0924 (D-81); only effective with relay + shared ingest
     relayEnabled: false,           // R12: in-stream recovery (services/streamRelay.js), experimental
     standbyEnabled: false,         // R12: the hot standby; only effective while relayEnabled is on
-    sharedIngestEnabled: true,     // Wave 5 (R2): one provider connection per stream, shared (docs/SHARED-INGEST.md)
-    vaapiHwDecode: true,           // Decode on the GPU (frames returned to system memory for the CPU scale)
     // DVR / Recording settings
     recordingsPath: '/app/recordings', // Where recorded files are written (mount your storage here)
     defaultPreBufferMin: 1,        // Minutes to start recording before the scheduled program start
     defaultPostBufferMin: 5,       // Minutes to keep recording after the scheduled program end
     maxConcurrentRecordings: 1,    // Safety cap on simultaneous recordings
     minFreeSpaceGB: 10,            // Refuse to start (and stop) recordings below this much free space
-    segmentedRecordings: true,     // R3: record as segments in appdata (watch from the start), MP4 to the share at the end.
-                                   // Always on since 0494 (Mark, 8 Nov): no toggle; false is for tests of the old path only
     // Provider stream coordination
     maxProviderStreams: 1,         // How many simultaneous connections the provider allows
     viewerIdleTimeoutSec: 60,      // Silence after which a stream is treated as abandoned
     recordingPromptLeadMin: 5,     // How far ahead a viewer is warned about a due recording
-    recordingPromptTimeoutMin: 3,  // No answer this long after the recording is due: it takes the stream
-    warmNextChannel: false,        // Start the channel a viewer will probably play next on a spare provider connection (R11)
     // Commercial break detection
     adDetectionEnabled: false,     // Analyse finished recordings for advert breaks
     adAutoSkip: false,             // Skip detected breaks automatically during playback
     // R11 (0215): notifications (services/notify.js); empty = off. Shown to admins only.
     notifyWebhookUrl: '',
     notifyWebhookFormat: 'json',   // 'json' (Home Assistant and most tools) or 'text' (ntfy)
-    // R8 (0217, pilot): { "<sourceId>": [live category ids never imported] }; edited via the
-    // guarded /api/sources/:id/import-exclusions only.
-    importExclusions: {}
+    ...FIXED_SETTINGS
   };
 }
 
@@ -323,6 +308,8 @@ export const sources = {
 
 // The merged, frozen settings object settings.get() hands out; null = rebuild.
 let settingsCache: Settings | null = null;
+// See settings._fixedForTests().
+let testFixed: Partial<Settings> = {};
 
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -335,15 +322,22 @@ function deepFreeze<T>(value: T): T {
 function storedSettings(db: Db): Partial<Settings> {
   const out: Record<string, unknown> = {};
   for (const r of db.prepare<[], { key: string; value: string }>('SELECT key, value FROM app_settings').all()) {
-    // #322: a retired setting an older server stored is never handed out (nothing deletes it at start-up, D-57).
-    if (RETIRED_SETTINGS.includes(r.key)) continue;
+    // #322: a retired or fixed setting an older server stored is never handed out (nothing deletes it at start-up, D-57).
+    if (RETIRED_SETTINGS.includes(r.key) || r.key in FIXED_SETTINGS) continue;
     try { out[r.key] = JSON.parse(r.value); } catch { /* a corrupt value falls back to its default */ }
   }
   return out;
 }
 
+/** D-92: the encoder chosen on an older server, which had a switch for it. */
+function storedEncoder(db: Db): Partial<Settings> {
+  const row = db.prepare<[], { value: string }>("SELECT value FROM app_settings WHERE key = 'hwEncoder'").get();
+  const chosen = ENCODERS.find(e => JSON.stringify(e) === row?.value);
+  return chosen ? { hwEncoder: chosen } : {};
+}
+
 export const settings = {
-  /** The defaults with the stored values over them: one frozen object, rebuilt only after a write. */
+  /** The defaults with the stored values over them, and the fixed ones (fixedSettings.mts) over those: one frozen object, rebuilt only after a write. */
   async get(): Promise<Settings> {
     return settings.getSync();
   },
@@ -351,10 +345,7 @@ export const settings = {
   /** #358: the same, for a caller that must have the saved settings before it can await (the recording engine's start-up). */
   getSync(): Settings {
     if (!settingsCache) {
-      const merged = { ...getDefaultSettings(), ...storedSettings(store()) };
-      // 0494 Codex round 1 (high): always on; a stored or restored "off" never counts.
-      merged.segmentedRecordings = true;
-      settingsCache = deepFreeze(merged);
+      settingsCache = deepFreeze({ ...getDefaultSettings(), ...storedSettings(store()), ...FIXED_SETTINGS, ...storedEncoder(store()), ...testFixed });
     }
     return settingsCache;
   },
@@ -366,14 +357,19 @@ export const settings = {
           INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value
         `);
         for (const [key, value] of Object.entries(newSettings || {})) {
-          if (key === 'segmentedRecordings') continue; // 0494: not a setting any more
-          if (value !== undefined && !RETIRED_SETTINGS.includes(key)) upsert.run(key, JSON.stringify(value));
+          if (value !== undefined && !RETIRED_SETTINGS.includes(key) && !(key in FIXED_SETTINGS)) upsert.run(key, JSON.stringify(value));
         }
         return storedSettings(db);
       });
     } finally {
       settingsCache = null;
     }
+  },
+
+  /** Tests only: another value for a fixed setting, to run the code that is still there for it. Nothing in server/ calls it. */
+  _fixedForTests(values: Partial<Settings>): void {
+    testFixed = { ...testFixed, ...values };
+    settingsCache = null;
   }
 };
 

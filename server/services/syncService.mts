@@ -15,7 +15,6 @@ import * as hiddenChannels from './hiddenChannels.mts';
 import * as epgParser from './epgParser.mts';
 import * as feedCheck from './feedCheck.mts';
 import * as channelLinks from './channelLinks.mts';
-import * as importFilters from './importFilters.mts';
 import * as rawChannels from './rawChannels.mts';
 import { dropRows } from './providerRemoval.mts';
 import * as providerPromotion from './providerPromotion.mts';
@@ -23,7 +22,7 @@ import * as epgMapping from './epgMapping.mts';
 import { SHRINK, checkBackupSize, checkPlaylistSize, debugSync, heldError, logMemory, rememberBackupSize, rememberPlaylistSize } from './syncChecks.mts';
 import { RELINK_OWED_KEY, oweRelink, payRelink, readRelinkOwed, relinkIsOwed } from './relinkDebt.mts';
 import { dropGuide, epgCoverageLine, guideGoesLive, loadEpgFile, primaryGuideIsIn, programmeData } from './guideWrite.mts';
-import { addUnlistedChannels, dropBackupRows, dropLibraryRows, fetchOverlay, keepBlocked, purgeStaleItems, saveCategories, saveStreams } from './channelWrite.mts';
+import { addUnlistedChannels, dropBackupRows, dropLibraryRows, fetchOverlay, purgeStaleItems, saveCategories, saveStreams } from './channelWrite.mts';
 import { createRequire } from 'node:module';
 
 const { getDb } = sqlite;
@@ -76,7 +75,6 @@ interface Held { held?: boolean }
 type Publish = (complete?: boolean) => void;
 
 class SyncService {
-    declare lastSyncTime: Date | null;
     declare _syncTimer: NodeJS.Timeout | null;
     declare _currentInterval: number | null;
     declare _retries: Map<number, { attempt: number; timer: NodeJS.Timeout }>;
@@ -93,7 +91,6 @@ class SyncService {
     declare _globalDepth: number | undefined;
 
     constructor() {
-        this.lastSyncTime = null; // Track when global sync last completed
         this._syncTimer = null;   // Server-side sync timer
         this._currentInterval = null;
         this._retries = new Map(); // #11: sourceId -> { attempt, timer }
@@ -110,22 +107,6 @@ class SyncService {
     /** I-7: a result fingerprint (backup rows, Xtream answers), carrying the version of how rows are derived. */
     resultFingerprint(value: Record<string, unknown>) {
         return feedCheck.fingerprint({ v: this.resultFingerprintVersion, ...value });
-    }
-
-    /**
-     * Get when the last global sync completed
-     */
-    getLastSyncTime() {
-        return this.lastSyncTime;
-    }
-
-    /** #61 (0368): each enabled source's feeds: { id, name, feeds: [{ type, status, at }] }, from sync_status. */
-    async lastSyncs() {
-        const rows = getDb().prepare('SELECT source_id, type, status, last_sync FROM sync_status').all();
-        return (await sources.getAll()).filter(s => s.enabled).map(s => ({
-            id: s.id, name: s.name,
-            feeds: rows.filter((r: any) => r.source_id === s.id).map((r: any) => ({ type: r.type, status: r.status, at: r.last_sync }))
-        }));
     }
 
     /**
@@ -351,8 +332,7 @@ class SyncService {
                 }
             });
             this.checkGuide().catch(() => {});
-            this.lastSyncTime = new Date();
-            console.log('[Sync] Global sync completed at', this.lastSyncTime.toISOString());
+            console.log('[Sync] Global sync completed at', new Date().toISOString());
         } catch (err) {
             console.error('[Sync] Global sync failed:', err);
         } finally {
@@ -409,9 +389,8 @@ class SyncService {
                 }
             } });
 
-            // #61 (0368): only a check that synced something is a sync ("Just now" after every restart misled).
             if (synced === 0) console.log('[Sync] All sources are fresh, no sync needed');
-            else this.lastSyncTime = new Date();
+            else console.log(`[Sync] ${synced} stale source(s) synced`);
         } catch (err) {
             console.error('[Sync] Stale check failed:', err);
         }
@@ -636,13 +615,11 @@ class SyncService {
         // reported at the end.
         let held: Error | null = null;
         try { checkPlaylistSize(db, source.id, (liveStreams || []).length, options); } catch (e) { if (!(e as Held).held) throw e; held = e as Error; }
-        // I-7 (#273): on a scheduled run, the same answers (and the same groups never imported) as the last good write
+        // I-7 (#273): on a scheduled run, the same answers as the last good write
         // leave the channel rows as they are; the guide below still syncs, as it does for an M3U playlist.
         let same = false;
         if (!held) {
-            // Evaluated once: the set hashed is the set written (a favourite added mid-sync cannot split them).
-            const { excluded } = importFilters.applicable(source.id, await importFilters.excludedFor(source.id));
-            const hash = this.resultFingerprint({ cats: liveCats, streams: liveStreams, excluded: [...(excluded || [])].sort() });
+            const hash = this.resultFingerprint({ cats: liveCats, streams: liveStreams });
             const hasRows = !!db.prepare(`SELECT 1 FROM playlist_items WHERE source_id = ? AND type = 'live' LIMIT 1`).get(source.id);
             if (options.ifChanged && hasRows && (liveStreams || []).length > 0 && feedCheck.matches(source.id, 'playlist', hash)) {
                 same = true;
@@ -650,7 +627,7 @@ class SyncService {
             } else {
                 feedCheck.forget(source.id, 'playlist'); // a write that dies part-way is never the last good one
                 oweRelink(null); // I-7: the channels may move; owed until a relinkAll runs to the end
-                try { await this.syncXtreamLive(source, liveCats, liveStreams, excluded); }
+                try { await this.syncXtreamLive(source, liveCats, liveStreams); }
                 finally { oweRelink(null); } // again after the write, thrown or not: a relink that started during it does not pay for it
                 if ((liveStreams || []).length > 0) feedCheck.remember(source.id, 'playlist', hash);
             }
@@ -662,23 +639,17 @@ class SyncService {
         return same ? UNCHANGED : undefined;
     }
 
-    /** The live part of an Xtream sync: groups, channels (R8: minus excluded groups), then stale rows out. */
-    async syncXtreamLive(source: Source, liveCats: any, liveStreams: any, excludedGroups: Set<string> | undefined = undefined) {
+    /** The live part of an Xtream sync: groups, channels, then stale rows out. */
+    async syncXtreamLive(source: Source, liveCats: any, liveStreams: any) {
         const db: Db = getDb();
         await saveCategories(source.id, 'live', liveCats);
 
-        // 2. Live Streams (R8: minus any group the admin never imports); `excludedGroups`: the set the caller hashed
-        const excluded = excludedGroups !== undefined ? excludedGroups
-            : importFilters.applicable(source.id, await importFilters.excludedFor(source.id)).excluded;
-        const skipped = new Map();
-        const keptLive = importFilters.filterItems(liveStreams || [], excluded, skipped);
-        const liveIds = await saveStreams(source.id, 'live', keptLive, { skipPurge: true });
-        // S1 (0240): the provider answered with channels and every one is in an excluded group:
-        // that is a deliberate empty import, so the old rows go. An empty answer (no channels at
-        // all) still keeps them - it is more likely a provider fault than an empty lineup.
-        if ((liveStreams || []).length > 0) await purgeStaleItems(source.id, 'live', keepBlocked(source.id, excluded, liveIds), { allowEmpty: true });
-        if ((liveStreams || []).length > 0) rememberPlaylistSize(db, source.id, liveStreams.length);
-        importFilters.recordSkipped(source.id, excluded, skipped);
+        const liveIds = await saveStreams(source.id, 'live', liveStreams || [], { skipPurge: true });
+        // S1 (0240): an empty answer (no channels at all) keeps the old rows: it is more likely a provider fault than an empty lineup.
+        if ((liveStreams || []).length > 0) {
+            await purgeStaleItems(source.id, 'live', liveIds);
+            rememberPlaylistSize(db, source.id, liveStreams.length);
+        }
     }
 
     /** The rest of an Xtream sync: the guide. Films and series are not downloaded: nothing in PigTV plays them. */
@@ -896,7 +867,7 @@ class SyncService {
         const publish = (complete = true) => {
             if (published) return;
             published = true;
-            const listed = hiddenChannels.after(db, source.id, state);
+            const listed = hiddenChannels.after(db, source.id, state, complete);
             if (listed.length) console.log(`[Sync] ${listed.length} new group(s) on ${source.name} arrive hidden, listed for review: ${listed.map(g => g.name).join(', ')}`);
             if (!complete) return;
             if (arriving && !asRead(source)) throw heldError('It was disabled or edited while its channels were read: the primary provider stays as it is until they are read again');
@@ -935,22 +906,16 @@ class SyncService {
         console.log(`[Sync] Fetching M3U playlist for ${source.name}`);
         logMemory();
 
-        // R8: groups never imported. Filtered after the positions are given out, so every
-        // other line keeps its pos_N id whatever is excluded.
-        const { excluded } = importFilters.applicable(source.id, await importFilters.excludedFor(source.id));
-        const skipped = new Map();
-
-        // #237: downloaded and fingerprinted first (with the groups never imported, which decide the rows too); on a
-        // scheduled run, a playlist as it was is not rewritten.
+        // #237: downloaded and fingerprinted first; on a scheduled run, a playlist as it was is not rewritten.
         const hasRows = !!getDb().prepare(`SELECT 1 FROM playlist_items WHERE source_id = ? AND type = 'live' LIMIT 1`).get(source.id);
         const feed = await this._fetchFeed({ sourceId: source.id, kind: 'playlist', url: source.url,
-            scope: JSON.stringify([...(excluded || [])].sort()), compare: !!options.ifChanged, hasRows });
+            compare: !!options.ifChanged, hasRows });
         if (feed.unchanged) {
             console.log(`[Sync] Playlist for ${source.name} unchanged (${feed.how}): nothing rewritten`);
             return UNCHANGED;
         }
         try {
-            await this.loadM3uFile(source, options, feed, { excluded, skipped, importFilters }); // owes a relink (I-7)
+            await this.loadM3uFile(source, options, feed); // owes a relink (I-7)
             feed.commit!();
         } finally {
             feed.discard!();
@@ -958,7 +923,7 @@ class SyncService {
     }
 
     /** The playlist `feed` (downloaded by feedCheck) written; held (#42) when much smaller than the last. */
-    async loadM3uFile(source: Source, options: SyncOptions, feed: any, { excluded, skipped, importFilters }: { excluded: Set<string> | undefined; skipped: Map<string, number>; importFilters: typeof import('./importFilters.mts') }) {
+    async loadM3uFile(source: Source, options: SyncOptions, feed: any) {
         const allGroups = new Set();
         const pending = []; // #42: the parsed batches, written once the size is known
         // Just the URLs, for the identity tally below - not the rows.
@@ -991,7 +956,7 @@ class SyncService {
 
             // Kept until the whole list is in (#42: a shrunken list is held before anything is written)
             if (playlistItems.length > 0) {
-                pending.push(importFilters.filterItems(playlistItems, excluded, skipped));
+                pending.push(playlistItems);
                 totalChannels += playlistItems.length; // every line counts towards the positions
             }
 
@@ -1017,7 +982,6 @@ class SyncService {
             if (credentialsLine) {
                 try { lazyRequire('./providerAccounts.mts').noteM3uHeader(source.id, credentialsLine); } catch (e) { /* the stream URLs are the fallback */ }
             }
-            importFilters.recordSkipped(source.id, excluded, skipped);
 
             console.log(`[Sync] M3U Parsed: ${totalChannels} channels, ${allGroups.size} groups`);
             // Evidence that the identity derivation suits this provider, before anything
@@ -1030,11 +994,9 @@ class SyncService {
                 + `${c.none} with no URL; ${c.distinct} distinct, ${c.shared} listed more than once`);
             logMemory();
 
-            // Purge stale items after all batches are complete. S1 (0240): also when every line was in
-            // an excluded group (a parsed playlist with channels, none imported); never when the
-            // playlist itself had no channels.
+            // Purge stale items after all batches are complete; never when the playlist itself had no channels (S1, 0240).
             if (totalChannels > 0) {
-                await purgeStaleItems(source.id, 'live', keepBlocked(source.id, excluded, allSyncedIds), { allowEmpty: true });
+                await purgeStaleItems(source.id, 'live', allSyncedIds);
                 rememberPlaylistSize(getDb(), source.id, totalChannels);
             }
 
