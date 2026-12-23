@@ -38,7 +38,9 @@ Object.assign(EpgGuide.prototype, {
 
     /** Whether the listing `channelId` of `row`'s channel has a programme starting exactly at `ms`. */
     listedAt(row, channelId, ms) {
-        const listings = (this.byIdentity && this.byIdentity.get(`${row.source_id}:${row.channel_stable_id}`)) || [];
+        // a channel without a stable id is found by its place in the list, as its booking is (#564)
+        const listings = row.channel_stable_id ? (this.byIdentity && this.byIdentity.get(`${row.source_id}:${row.channel_stable_id}`)) || []
+            : (this.rows || []).filter((l) => String(l.sourceId) === String(row.source_id));
         return listings.some((l) => String(l.id) === String(channelId) && (l.programmes || []).some((p) => p.startMs === ms));
     },
 

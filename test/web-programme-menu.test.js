@@ -658,3 +658,18 @@ test('#582 a series rule with no clear refusal: the held cancel goes only if the
     const got = await run(Object.assign(new Error('At most 100 rules.'), { status: 400 }), async () => assert.fail('a refusal needs no read'));
     assert.deepEqual(got.sent, ['addRule', 'cancel']);
 });
+
+test('#564 a channel without a stable id: the programme that starts under a minute from the booked one is not offered its Cancel', async () => {
+    const { document, guide } = browser();
+    const p = programme(SOON), at = Date.parse(p.start);
+    const next = programme({ title: 'Weather', start: new Date(at + 30000).toISOString(), stop: p.stop });
+    guide.schedules = [{ id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: at + 30000 }];
+    guide.rows = [{ id: 'pos_4', sourceId: 2, programmes: [] }, { id: 'pos_4', sourceId: 1, programmes: [{ startMs: at }, { startMs: at + 30000 }] }];
+    assert.equal(guide.scheduleFor('1', 'pos_4', at), null, 'the neighbour is not booked');
+    assert.equal(guide.scheduleFor('1', 'pos_4', at + 30000).id, 41);
+    await guide.showProgramDetails(p);
+    assert.equal(button(document, 'modal-cancel-recording'), null);
+    dialogEl(document).escape();
+    await guide.showProgramDetails(next);
+    assert.ok(button(document, 'modal-cancel-recording'));
+});
