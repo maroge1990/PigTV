@@ -806,8 +806,8 @@ test('#558: a viewer\'s plan never names the ones held back; a recording\'s does
 test('#558: never one held for what it sent, nor another with wrong sound; the good one among those that are free stays first', async () => {
     const route = load('services/recordingRoute.mts'), settings = await db.settings.get();
     const [a, b, c] = [[A, 's101'], [B, '5001'], [C, '7001']].map(([p, channelKey]) => ({ providerId: p.id, channelKey, url: `x:${channelKey}` }));
-    const rec = { work_dir: null, provider_id: A.id };
-    const next = (candidates, held) => { const w = route.nextWay({ candidates, held, primaryKey: 's101', multi: true }, settings, rec, { ownFirst: true }); return w.route.candidates[w.index]?.providerId; };
+    const rec = { work_dir: null, provider_id: A.id }, booking = { id: -1, program_start: Date.now(), program_end: Date.now() + 3600e3 };
+    const next = (candidates, held) => { const w = route.nextWay({ candidates, held, primaryKey: 's101', multi: true }, settings, rec, booking, { ownFirst: true }); return w.route.candidates[w.index]?.providerId; };
     const onB = await viewerOn(B.id);
     routing.noteFailure(a, 's101');
     assert.equal(next([b], [a]), A.id, 'dropped');
