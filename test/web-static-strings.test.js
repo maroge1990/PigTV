@@ -30,7 +30,6 @@ const ROWS = [
     { file: 'index.html', text: 'recording-conflict-banner', why: '0007: Recording banner: banner markup' },
     { file: 'index.html', text: 'data-tab="recording"', why: '0017: settings reorganisation: Recording tab' },
     { file: 'index.html', text: 'id="tab-ui"', why: '0017: settings reorganisation: UI panel (under System)' },
-    { file: 'index.html', text: 'setting-vaapi-hw-decode', why: '0018: transcode strategy: hw decode toggle' },
     { file: 'index.html', text: 'btn-stop', why: '0019: category order preserved client-side: stop button markup' },
     { file: 'index.html', text: 'btn-go-live', why: '0019: category order preserved client-side: go-live button markup' },
     { file: 'index.html', text: 'pig-canvas-bloom', why: '0021: PigTV rebrand + recording fix: corner bloom on the app canvas' },
@@ -62,7 +61,6 @@ const ROWS = [
     { file: 'index.html', text: 'id="sports-preview-list"', why: '0149: web Settings -> Sports (C-I): with the preview table' },
     { file: 'index.html', bre: '<script src="/js/pages/SportSettings.js', why: '0149: web Settings -> Sports (C-I): Settings › Your sport is loaded' },
     { file: 'index.html', text: 'Recognised in the next 72 hours', why: '0153: the sport horizon is a whole weekend (C-I): the web preview says so' },
-    { file: 'index.html', text: 'dvr-setting-prompt-timeout', why: '0158: an unanswered recording prompt no longer blocks a recording forever: and a web Settings field' },
     { file: 'index.html', text: 'id="tab-providers"', why: '0172: the provider admin pages (multi-provider P4): the Providers tab has its section' },
     { file: 'index.html', text: 'id="tab-backuplinks"', why: '0172: the provider admin pages (multi-provider P4): and so does Backup links' },
     { file: 'index.html', bre: 'pages/BackupLinksSettings.js', why: '0172: the provider admin pages (multi-provider P4): its script is loaded (before Settings.js builds it)' },
@@ -72,7 +70,6 @@ const ROWS = [
     { file: 'index.html', text: 'id="tab-debug"', absent: true, why: '0182-0187: one Providers section, six tabs, sport lists, the build number: the Debug tab is gone' },
     { file: 'index.html', text: 'id="setting-relay-enabled"', why: '0188-0189: interruptions, in-stream recovery and the standby (off by default): Settings has the In-stream recovery switch' },
     { file: 'index.html', text: 'id="setting-standby-enabled"', why: '0188-0189: interruptions, in-stream recovery and the standby (off by default): Settings has the Hot standby switch' },
-    { file: 'index.html', text: 'id="setting-warm-next-channel"', why: 'R11: the warming switch is in Settings: Settings has a Warm the next channel switch' },
     { file: 'index.html', text: 'id="setting-max-resolution"', absent: true, why: '#322: re-encodes are fixed at 1080p, medium quality, audio mix auto: no Max resolution control' },
     { file: 'index.html', text: 'id="setting-quality"', absent: true, why: '#322: re-encodes are fixed at 1080p, medium quality, audio mix auto: no Quality preset control' },
     { file: 'index.html', text: 'id="setting-audio-mix"', absent: true, why: '#322: re-encodes are fixed at 1080p, medium quality, audio mix auto: no Audio mix preset control' },
@@ -205,8 +202,7 @@ const ROWS = [
     { file: 'js/pages/settings/SportPreview.js', text: 'guide title', why: '0151: web Settings -> Sports preview grouped by kind: the merged guide titles are listed' },
     { file: 'js/pages/Settings.js', bre: 'this.providers = new ProvidersSettings();', why: '0172: the provider admin pages (multi-provider P4): Settings builds the Providers panel' },
     { file: 'js/pages/Settings.js', bre: 'this.backupLinks = new BackupLinksSettings();', why: '0172: the provider admin pages (multi-provider P4): and the Backup links panel' },
-    { file: 'js/pages/settings/Hardware.js', text: 'bind(\'setting-warm-next-channel\', \'warmNextChannel\');', why: 'R11: the warming switch is in Settings: and saves it' },
-    { file: 'js/pages/settings/Hardware.js', bre: 'standby.checked = s.standbyEnabled === true && s.relayEnabled === true;', why: '0203: TS captures; audio re-encoded and decode-checked: Hot standby never shows ticked while recovery is off' },
+    { file: 'js/pages/settings/Playback.js', bre: 'standby.checked = s.standbyEnabled === true && s.relayEnabled === true;', why: '0203: TS captures; audio re-encoded and decode-checked: Hot standby never shows ticked while recovery is off' },
 
     // public/js/pages/StatusPage.js
     { file: 'js/pages/StatusPage.js', text: 'data-kill-all', why: '0008+0014: M3U sort order + ID fix: stop-all button (Status page)' },
