@@ -86,11 +86,24 @@ test('one a channel lists is booked, and not told; nor one the viewer then said 
     assert.deepEqual(asked, []);
 });
 
-test('with no quiet hours, as it is unless switched on, one is told at night too', async () => {
-    arsenal(); espn(t(2, 23));
-    await look(t(1, 22, 59)); assert.deepEqual(asked, []);
-    await look(t(1, 23)); await look(t(2, 7));
-    assert.deepEqual(texts().map(x => x.body.split('.')[0]), ['Arsenal v Chelsea, tomorrow 11:00 pm']);
+for (const [h, m, when] of [[23, 59, 'tomorrow 11:59 pm'], [22, 0, 'tomorrow 10:00 pm'], [0, 0, 'tomorrow 12:00 am'], [4, 0, 'tomorrow 4:00 am'], [7, 59, 'tomorrow 7:59 am']])
+    test(`a game at ${h}:${m} is told at 6 pm the day before, not in the night`, async () => {
+        arsenal(); espn(t(3, h, m));
+        await look(t(2, 17, 59)); assert.deepEqual(asked, []);
+        await look(t(2, 18)); await look(t(3, 3));
+        assert.deepEqual(texts().map(x => x.body.split('.')[0]), [`Arsenal v Chelsea, ${when}`]);
+    });
+
+test('a daytime game is told 24 hours before, from 8 am to 10 pm', async () => {
+    arsenal(); espn(t(3, 8)); espn(t(3, 21, 59), { id: 'espn:soccer/eng.1:2' });
+    await look(t(2, 7, 59)); assert.equal(asked.length, 0);
+    await look(t(2, 8)); assert.equal(asked.length, 1);
+    await look(t(2, 21, 58)); assert.equal(asked.length, 1);
+    await look(t(2, 21, 59)); assert.equal(asked.length, 2);
+});
+
+test('with no quiet hours, as it is unless switched on, one found late is told at once', async () => {
+    arsenal(); espn(t(2, 23)); await look(t(1, 23)); assert.equal(asked.length, 1);
 });
 
 test('held through quiet hours, and not told if a channel lists it meanwhile', async () => {

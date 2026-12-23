@@ -2000,7 +2000,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 | `recordingReady` | It can be played | who booked it | `RECORDING_READY` |
 | `recordingProblem` | It failed, was missed or was cut short | who booked it, and admins | `RECORDING_PROBLEM` |
 | `recordingClash` | Two do not both fit and nobody has chosen, while the later start is still to come | who booked either | `RECORDING_CLASH` |
-| `gameNoChannel` | 24 hours before a game that a team's or a one-game recording rule wants, while no channel lists it and nothing is booked for it; once a game, again if it is put off to another day. Never for a whole-competition rule | who made the rule (admins, if nobody) | `GAME` |
+| `gameNoChannel` | 24 hours before (at 6 pm the day before, by the server's clock, for one that starts from 10 pm to 8 am) a game that a team's or a one-game recording rule wants, while no channel lists it and nothing is booked for it; once a game, again if it is put off to another day. Never for a whole-competition rule | who made the rule (admins, if nobody) | `GAME` |
 | `providerDown` | A provider has been down for 10 minutes; when it works again | admins, as all below | `SERVER` |
 | `diskLow` | Recordings will soon have no room, or have none; when there is room again | | `SERVER` |
 | `subscriptionEnding` | 7 days before a provider's subscription ends, and 1 day | | `SERVER` |

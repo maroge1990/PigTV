@@ -12,7 +12,15 @@ import { cap, clock, day, several } from './alertWords.mts';
 import type { Fact, Kind, Listeners } from './alerts.mts';
 
 const HOUR = 3600e3;
-const BEFORE_MS = 24 * HOUR, MERGE_MS = 30 * 60e3;
+const MERGE_MS = 30 * 60e3;
+/** When it is told, by the server's clock: 24 hours before; for a game that starts at night (from `night` to `morning`), at `evening` the day before. */
+const TOLD = { hoursBefore: 24, night: 22, morning: 8, evening: 18 };
+function toldAt(start: number): number {
+    const d = new Date(start), hour = d.getHours();
+    if (hour >= TOLD.morning && hour < TOLD.night) return start - TOLD.hoursBefore * HOUR;
+    d.setDate(d.getDate() - 1); d.setHours(TOLD.evening, 0, 0, 0);
+    return d.getTime();
+}
 
 /** `game`: the game's own alerts ("starting soon") take the place of this one on the device. */
 interface Item { game: string }
@@ -22,7 +30,7 @@ function wanted(now: number): Map<string, Wanted> {
     const out = new Map<string, Wanted>();
     for (const { gameId, createdBy } of recordingRules.unlistedGames()) {
         const game = out.get(gameId)?.game ?? officialGames.game(gameId);
-        if (!game || !timed(game) || game.start <= now || game.start > now + BEFORE_MS) continue;
+        if (!game || !timed(game) || game.start <= now || now < toldAt(game.start)) continue;
         const one = out.get(gameId) ?? { game, users: new Set<string>(), nobodys: false };
         if (createdBy === null) one.nobodys = true; else one.users.add(String(createdBy));
         out.set(gameId, one);
