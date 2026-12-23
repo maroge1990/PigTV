@@ -117,10 +117,11 @@ function tell(fact: Fact, listening: Map<string, PushDevice[]>, users: Map<strin
     })();
 }
 
-function payloadOf(kind: Kind, words: Words, urgent: boolean): object {
+/** `to`: the registration it is for. The app acts on an alert only while it still holds that `installId`. */
+function payloadOf(kind: Kind, words: Words, urgent: boolean, installId: string): object {
     return {
         aps: { alert: { title: words.title, body: words.body }, sound: 'default', ...(words.about.badges ? { 'mutable-content': 1 } : {}), 'thread-id': kind.group, category: words.category ?? kind.category, 'interruption-level': urgent ? 'time-sensitive' : 'active' },
-        pigtv: words.about
+        pigtv: { ...words.about, to: installId }
     };
 }
 
@@ -146,7 +147,7 @@ async function pushFor(alert: AlertRow, installId: string, clock: () => number):
         if (!last) return null;
     }
     if (!words || !last || !news(items).length) return null;
-    return { deviceToken: last.device.token, collapseId: alert.uuid, expiresAt: alert.expires_at, payload: payloadOf(kind, words, alert.urgent === 1) };
+    return { deviceToken: last.device.token, collapseId: alert.uuid, expiresAt: alert.expires_at, payload: payloadOf(kind, words, alert.urgent === 1, installId) };
 }
 
 function fault(outcome: Outcome): void {
@@ -274,7 +275,7 @@ async function sendTest(device: PushDevice): Promise<Outcome | { result: 'unavai
     const line = pushSend.connect(key);
     try {
         const outcome = await line.send({ deviceToken: device.token, collapseId: 'test', expiresAt: Date.now() + 10 * MIN, payload: {
-            aps: { alert: { title: 'PigTV test alert', body: 'Alerts from your server reach this device.' }, sound: 'default' }, pigtv: { kind: 'test' } } });
+            aps: { alert: { title: 'PigTV test alert', body: 'Alerts from your server reach this device.' }, sound: 'default' }, pigtv: { kind: 'test', to: device.install_id } } });
         if (outcome.result === 'gone') alertDevices.removeToken(device.install_id, device.token);
         return outcome;
     } finally { line.close(); }

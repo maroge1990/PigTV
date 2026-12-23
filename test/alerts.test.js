@@ -174,6 +174,7 @@ test('a finished recording is told once, as Apple asks for it', async () => {
     assert.deepEqual(body.aps.alert, { title: 'Recording ready', body: '“The News” is ready to play.' });
     assert.equal(body.aps.category, 'RECORDING_READY');
     assert.equal(body.pigtv.kind, 'recordingReady');
+    assert.equal(body.pigtv.to, install(1)); // the registration it is for
     assert.equal(body.pigtv.scheduleId, id);
     assert.ok(Number.isInteger(body.pigtv.recordingId));
 });
@@ -412,7 +413,8 @@ test('the night is told in one alert in the morning, without what was watched or
     await pass(morning - MIN); assert.deepEqual(asked, []);
     await pass(morning);
     assert.deepEqual(texts(), [{ title: '3 recordings ready', body: '“Three”, “Four” and “Five” are ready to play.' }]);
-    assert.deepEqual(asked[0].body.pigtv, { kind: 'recordingReady', count: 3 });
+    assert.deepEqual(asked[0].body.pigtv, { kind: 'recordingReady', count: 3, to: install(1) });
+    assert.equal(asked[0].body.aps.category, 'RECORDINGS_READY'); // several: no button that would name one of them
     assert.ok(late);
 });
 
@@ -837,6 +839,7 @@ test('Send a test goes at once whatever the switches and the hour, and says what
     await join(mark, 1);
     await call(mark, 'PUT', '', { kinds: { recordingReady: false }, quietHours: { from: '00:00', to: '23:59' } });
     assert.deepEqual((await call(mark, 'POST', `/devices/${install(1)}/test`)).body, { sent: true });
+    assert.deepEqual(asked.at(-1).body.pigtv, { kind: 'test', to: install(1) });
     answer = () => ({ status: 403, reason: 'InvalidProviderToken' });
     assert.deepEqual((await call(mark, 'POST', `/devices/${install(1)}/test`)).body, { sent: false, reason: 'notReached' });
     answer = () => ({ status: 410, reason: 'Unregistered' });
