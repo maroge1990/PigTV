@@ -171,3 +171,16 @@ after(() => {
     process.chdir(os.tmpdir());
     fs.rmSync(scratch, { recursive: true, force: true });
 });
+
+test('#593: with no limits given, a process is stalled after 20 s of silence, and 30 s after a start that showed nothing', async () => {
+    assert.equal(process.env.PIGTV_STALL_TIMEOUT_MS, undefined);
+    clock();
+    const calls = {};
+    const dogs = [['silent', Date.now() + 1], ['never', null]].map(([label, last]) => createStallWatchdog({
+        label, checkIntervalMs: 1000, getLastActivity: () => last, onStall: () => { calls[label] = Date.now() - T0; } }));
+    try {
+        for (let s = 0; s < 40; s++) { mock.timers.tick(1000); await flush(); }
+        assert.ok(calls.silent >= 20000 && calls.silent <= 22000, `silent: ${calls.silent} ms`);
+        assert.ok(calls.never >= 30000 && calls.never <= 32000, `never: ${calls.never} ms`);
+    } finally { for (const d of dogs) d.stop(); }
+});

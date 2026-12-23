@@ -1881,3 +1881,25 @@ test('#586: the interruption says a slow reader or a full disk ended the leg', a
     assert.deepEqual(interruptions.summary().recent.map(x => x.reason).sort(), ['disk-full', 'lost', 'too-slow']);
     assert.equal(interruptions.reasonOf('exit', { feedLost: { reason: 'slow-consumer' } }), 'too-slow', 'as leg 0\'s row reads');
 });
+
+test('#593: a standby that was lost a moment ago is not switched to', async () => {
+    const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
+    try {
+        const s = fakeSession();
+        write(s, 0, 3);
+        const r = await silently(() => relay.adopt(s, ctx({ settings: withStandby })));
+        clearInterval(r.timer);
+        const backup = fakeSession({ providerId: 2, standby: true, owner: `standby:${r.id}` });
+        write(backup, 0, 2);
+        r.standby = r.addLeg(backup, B); r.standby.tail = [{ seq: 1 }, { seq: 2 }]; r.standby.lastSegAt = Date.now();
+        assert.equal(r.standbyReady(), true);
+        backup.emit('lost', { how: 'exit', providerReason: false });
+        assert.equal(r.standbyReady(), false);
+        s.emit('lost', { how: 'stall', providerReason: true });
+        await silently(() => r.tick());
+        assert.equal(r.closed, false);
+        assert.notEqual(r.active.session, backup, 'the viewer gets a stream that is running');
+    } finally { replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free); }
+});
