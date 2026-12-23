@@ -18,7 +18,7 @@ parentPort!.on('message', ({ id, eventsBody, options }: Message) => {
         const source = store || (store = createStore(db, { readOnly: true }));
         // #425 (1.19.0): the league rosters (their dark-background badges) from this worker's own read-only database
         const rosterOf: (league: string) => unknown = league => sportsFixtures.teamsOf(league, db);
-        // #590: every stored game near the guide's reach, from the same database: the scores list alone lacks some
+        // #590: every stored game near the guide's reach, from the same database: the scores list alone lacks some, or has an older start
         const stored = () => officialGames.games(options.now ?? Date.now(), 74 * 3600e3, { db });
         const response = buildDashboard(source, { ...options, events, rosterOf, stored });
         parentPort!.postMessage({ id, response });

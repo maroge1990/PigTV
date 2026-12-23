@@ -12,7 +12,7 @@ load('services/sportsEvents.mts')._buildInline(true);
 const db = load('db.mts'), sqlite = load('db/sqlite.mts');
 load('services/recordingEngine.mts')._setPrepareQueue(false);
 const events = load('services/sportsEvents.mts'), dashboard = load('services/sportsDashboard.mts'), front = load('services/sportFront.mts');
-const rules = load('services/recordingRules.mts'), prefs = load('services/sportPagePrefs.mts'), league = load('services/sportPageLeague.mts');
+const cardsOf = load('services/sportCards.mts'), rules = load('services/recordingRules.mts'), prefs = load('services/sportPagePrefs.mts'), league = load('services/sportPageLeague.mts');
 
 const M = 60e3, H = 60 * M, NOW = Math.floor(Date.now() / H) * H;
 let source, user, cards;
@@ -28,9 +28,12 @@ const GAMES = [
     game(5, "Women's Super League", 'soccer/eng.w.1', NOW + 26 * H, 'Everton', 'Liverpool'),
     game(6, 'EPL', 'soccer/eng.1', NOW + 30 * H, 'Burnley', 'Leeds United'),
     game(7, 'EPL', 'soccer/eng.1', NOW - 130 * M, 'Brentford', 'Wolves', 'live'),
-    game(8, 'EPL', 'soccer/eng.1', NOW + 40 * H, 'Aston Villa', 'Brighton')
+    game(8, 'EPL', 'soccer/eng.1', NOW + 40 * H, 'Aston Villa', 'Brighton'),
+    game(10, 'EPL', 'soccer/eng.1', NOW + 51 * H, 'Chelsea', 'Tottenham'),
+    game(11, "Women's Super League", 'soccer/eng.w.1', NOW + 60 * H, 'Chelsea', 'Tottenham') // (moved: MOVED)
 ];
 const STORED = game(9, "Women's Super League", 'soccer/eng.w.1', NOW + 39 * H, 'Aston Villa', 'Brighton'); // in the season store, not on the scores list
+const MOVED = { ...GAMES.at(-1), start: NOW + 50 * H }; // the season store has heard, the scores list has not
 const LISTINGS = [
     ['a', NOW + 20 * H, 2.5, 'Hull City vs Arsenal'],
     ['b', NOW + 20 * H, 2.5, 'Premier League: Fulham v Chelsea'],
@@ -39,6 +42,7 @@ const LISTINGS = [
     ['a', NOW + 34 * H, 2.5, 'Burnley vs Leeds United'], // four hours late: a repeat
     ['b', NOW + 30 * H, 2.5, 'Burnley U21 vs Leeds United U21'],
     ['a', NOW + 39 * H, 2, 'Aston Villa vs Brighton'], // the women's
+    ['b', NOW + 50 * H, 2, 'Chelsea vs Tottenham'], // the women's
     ['c', NOW - 130 * M, 2, 'Brentford vs Wolves'] // over its slot by ten minutes, and still being played
 ];
 
@@ -55,7 +59,7 @@ before(async () => {
     prefs.setFollows(user.id, { sports: [{ sport: 'Football', leagues: ['EPL', "Women's Super League"], teams: ['Arsenal'] }, { sport: 'Cricket', leagues: ['BBL'], teams: [] }] });
     dashboard.store().ingest(GAMES, NOW - 100e3); // past the score delay
     const official = load('services/officialGames.mts'), d2 = official.getDb();
-    official.take(d2, [official.factOf(STORED, official.nextRead(d2), true)], NOW - 100e3);
+    official.take(d2, [STORED, MOVED].map(g => official.factOf(g, official.nextRead(d2), true)), NOW - 100e3);
     const answer = await front.front({ userId: user.id, now: NOW, events: () => events.eventsResponse({ reach: true, userId: user.id, now: NOW }),
         ended: leagues => events.endedEvents({ leagues, userId: user.id, now: NOW }) });
     cards = new Map(answer.games.map(g => [g.id.split(':').at(-1), g]));
@@ -84,12 +88,28 @@ test("a men's card never takes the listing of a women's game that only the seaso
     assert.deepEqual(on(8), []);
 });
 
+test('nor that of a women\'s game the scores list still has at its old time', () => {
+    assert.ok(cards.has('10'));
+    assert.deepEqual(on(10), []);
+});
+
 test('"Record when listed" on one game never books another competition\'s listing', async () => {
     for (const n of [2, 8]) assert.equal(rules.create({ kind: 'game', gameId: GAMES.find(g => g.id.endsWith(`:${n}`)).id }, user.id).error, undefined);
     await rules.evaluate({ now: NOW, fresh: true });
     const booked = sqlite.getDb().prepare('SELECT sport_game_id g FROM scheduled_recordings').all().map(r => r.g);
     assert.ok(booked.includes('espn:soccer/eng.1:2'), 'its own is booked');
     assert.ok(!booked.includes('espn:soccer/eng.1:8'));
+});
+
+test('when the stored games cannot be read no card takes such a listing, said once', async () => {
+    const list = (await events.eventsFor({ reach: true, now: NOW })).events, said = [];
+    const channels = stored => (cardsOf.buildDashboard(dashboard.store(), { now: NOW, userId: user.id, events: list, upcomingHours: 72, stored }).games.find(g => g.id === 'espn:soccer/eng.1:1')?.channels || []).length;
+    console.warn = (...a) => said.push(a.join(' '));
+    try {
+        assert.equal(channels(() => load('services/officialGames.mts').games(NOW, 72 * H)), 1);
+        assert.deepEqual([1, 2].map(() => channels(() => { throw new Error('locked'); })), [0, 0]);
+    } finally { console.warn = () => {}; }
+    assert.equal(said.filter(s => /stored games/.test(s)).length, 1);
 });
 
 test('a listing two games fit, a youth side and a repeat hours later give a card no channel', () => {
