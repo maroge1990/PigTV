@@ -102,10 +102,10 @@ test('#12: the clash is written on the winner and on the one that will not recor
     // what the press may cost is said beside it; one recording now is never stopped by it
     const said = (id) => { page.openBooking(String(id)); const last = popups[popups.length - 1]; last.close(); return JSON.stringify(last.spec); };
     assert.match(said(2), /If you record this one instead, you may lose Derby \(Fox\)\./);
-    assert.match(said(2), /Other recordings at the same time may have to wait\./);
+    assert.match(said(2), /Other recordings at the same time may start late or be missed\./);
     assert.doesNotMatch(said(4), /you may lose/, 'one recording now, and one that has finished');
-    assert.match(said(4), /Other recordings at the same time may have to wait\./);
-    assert.doesNotMatch(said(1), /you may lose|may have to wait/);
+    assert.match(said(4), /Other recordings at the same time may start late or be missed\./);
+    assert.doesNotMatch(said(1), /you may lose|start late or be missed/);
 });
 
 test('waiting: the reason is written out in the row', () => {
