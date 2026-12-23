@@ -397,7 +397,9 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     const outcome = await write(rec.id, async (signal, made, until) => {
         made(partial);
         try {
-            const result = await media.makeMp4(stitched.file, partial, codecs, { stereo, signal, io });
+            const sound = media.isDolby(codecs.audio) ? await media.soundRepair(stitched.file, stitched.durationSec, { signal }) : { retime: false, keep: null };
+            if (sound.retime) console.warn(`[Recordings] #${rec.id}: ${sound.keep}`);
+            const result = await media.makeMp4(stitched.file, partial, codecs, { stereo, retime: sound.retime, signal, io });
             let problem: string | null = null;
             let keep: string | null = null;
             if (result.code !== 0 || !(await io.exists(partial))) {
@@ -409,6 +411,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
                 // DVR-1 (0227): it plays, but could not be compared with the segments (their length or the
                 // audio could not be read): the segments are its original and are kept, as preparation keeps one.
                 else if (check.keepOriginal) keep = check.reason;
+                else keep = sound.keep;
             }
             if (problem || !owned(rec.id)) { await removeMade(partial); return { problem }; }
             // F1: published without replacing a file that appeared at its name meanwhile.

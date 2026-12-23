@@ -1652,6 +1652,28 @@ test('no stereo track for a file that goes into appdata: the recordings running 
     await segments.moveOne(recordings.getById(rec.id));
 });
 
+for (const [label, times, retimed, kept] of [
+    ['timed right', { lost: 0, laidOut: 8 }, false, false],
+    ['timed too short', { lost: 5, laidOut: 8 }, true, true],
+    ['whose times cannot be read', null, false, true]
+]) {
+    test(`#549: a recording with Dolby sound ${label} is finished in one go${kept ? ', with its segments kept beside it' : ''}`, async () => {
+        const { rec, workDir, mp4 } = finishingRow();
+        const runs = [];
+        await withTools({ codecs: DOLBY, soundTimes: async () => times,
+            ffmpeg: async (args) => { runs.push(args.includes('-bsf:a:0')); fs.writeFileSync(args.at(-1), 'an MP4'); return { code: 0, tail: [] }; } },
+        () => segments.finishOne(recordings.getById(rec.id)));
+        const done = recordings.getById(rec.id);
+        assert.deepEqual(runs, [retimed]);
+        assert.equal(done.file_path, mp4);
+        assert.equal(done.segment_state, 'done');
+        assert.equal(fs.existsSync(workDir), false);
+        assert.equal(Boolean(done.segment_keep), kept);
+        assert.equal(fs.existsSync(segments.keptOriginalPath(mp4)), kept);
+        if (kept) assert.deepEqual(fs.readFileSync(segments.keptOriginalPath(mp4)), joined);
+    });
+}
+
 // Codex round 3: a list that could not be made again, but a shorter one could: the placeholder clean-up marked that one final.
 test('nothing is taken out of a part while pieces of it are not listed, or it cannot be read', () => {
     const { rec, workDir } = withLostList({ list: CUT_LIST.replace(/#EXTINF:4\.0$/, '#EXTINF:4.000000,\na000001.ts\n') });
