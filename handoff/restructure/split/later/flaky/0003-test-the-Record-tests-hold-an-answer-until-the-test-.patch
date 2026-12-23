@@ -1,0 +1,211 @@
+From 4efbd65545c843ef1d658331d88ee3a449f0b228 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:19:56 +0000
+Subject: [PATCH 3/7] test: the Record tests hold an answer until the test
+ releases it
+
+A press's read had to be overtaken by a poll within 1.5 s; a busy Mac missed that (14 Dec). The answer is now held until
+the poll is in. Waits of 1 to 3 s are longer; each still ends as soon as its condition holds.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
+---
+ PigTVTests/QuickRecordPressReadTests.swift    |  9 +++++----
+ PigTVTests/RecordAfterHeldCancelTests.swift   |  6 +++---
+ .../RecordPressSupersededReadTests.swift      | 20 ++++++++++++-------
+ PigTVTests/RecordingDownloadsTests.swift      | 10 +++++-----
+ PigTVTests/ScheduleReadAfterWriteTests.swift  |  2 +-
+ 5 files changed, 27 insertions(+), 20 deletions(-)
+
+diff --git a/PigTVTests/QuickRecordPressReadTests.swift b/PigTVTests/QuickRecordPressReadTests.swift
+index d920943c..32166366 100644
+--- a/PigTVTests/QuickRecordPressReadTests.swift
++++ b/PigTVTests/QuickRecordPressReadTests.swift
+@@ -54,16 +54,16 @@ final class QuickRecordPressReadTests: XCTestCase {
+     }
+ 
+     func testQuickRecordReadsAgainWhenItsPressReadIsSuperseded() async throws {
+-        let posted = Locked(false), reads = Locked(0), row = cancellingRow
+-        // Read 1 (the press) shows the cancel but answers late; read 2 (a poll) answers first with the older empty list;
+-        // read 3 (the press's second read) is the server's state now.
++        let posted = Locked(false), reads = Locked(0), row = cancellingRow, waiting = Locked(true)
++        // Read 1 (the press) shows the cancel but waits until the poll is in (#444: not a fixed time); read 2 (a poll)
++        // answers first with the older empty list; read 3 (the press's second read) is the server's state now.
+         let (flow, browse, event, http) = try makeFlow { request in
+             switch (request.method, request.path) {
+             case ("GET", "/api/recordings/scheduled"):
+                 reads.value += 1
+                 guard reads.value != 2 else { return .json("[]") }
+                 var late = LocalHTTPServer.Response.json("[\(row)]")
+-                late.delay = 1.5
++                late.held = waiting
+                 return late
+             case ("POST", "/api/recordings/schedule"): posted.value = true; return .json(row, status: 201)
+             case ("GET", "/api/recordings"): return .json("[]")
+@@ -74,6 +74,7 @@ final class QuickRecordPressReadTests: XCTestCase {
+         flow.run(.recordThis(game: true), event: event, game: nil, card: "espn:afl:B")
+         try await waitUntil { reads.value >= 1 }
+         let polled = await browse.readSchedulesNow()
++        waiting.value = false
+         XCTAssertTrue(polled, "the poll answers first and is published")
+         try await waitUntil { browse.actionError != nil || posted.value }
+         XCTAssertFalse(posted.value, "nothing sent")
+diff --git a/PigTVTests/RecordAfterHeldCancelTests.swift b/PigTVTests/RecordAfterHeldCancelTests.swift
+index e6774150..3d98e20d 100644
+--- a/PigTVTests/RecordAfterHeldCancelTests.swift
++++ b/PigTVTests/RecordAfterHeldCancelTests.swift
+@@ -242,7 +242,7 @@ final class RecordAfterHeldCancelTests: XCTestCase {
+         let browse = rig.browse
+         let record = Task { await browse.record(request, airing: fox, before: nil, after: nil) }
+         // The cancel confirmed and its refresh out: another write is pressed then.
+-        for _ in 0..<300 where rig.sent("GET", "/api/recordings") == 0 { try await Task.sleep(for: .milliseconds(10)) }
++        for _ in 0..<1000 where rig.sent("GET", "/api/recordings") == 0 { try await Task.sleep(for: .milliseconds(10)) }
+         XCTAssertEqual(rig.sent("POST", "/api/recordings/scheduled/7/cancel"), 1, "\(rig.order())")
+         await browse.choose(item)
+         let made = await record.value
+@@ -299,7 +299,7 @@ final class RecordAfterHeldCancelTests: XCTestCase {
+ 
+     /// Waits until the scheduled list has been asked for more than `count` times (a Record's press-time read is out).
+     private func waitForRead(_ rig: Rig, after count: Int) async throws {
+-        for _ in 0..<200 where rig.sent("GET", "/api/recordings/scheduled") <= count {
++        for _ in 0..<2000 where rig.sent("GET", "/api/recordings/scheduled") <= count {
+             try await Task.sleep(for: .milliseconds(5))
+         }
+         XCTAssertGreaterThan(rig.sent("GET", "/api/recordings/scheduled"), count, "the Record's read went out")
+@@ -431,7 +431,7 @@ final class RecordAfterHeldCancelTests: XCTestCase {
+         let item = try XCTUnwrap(rig.browse.schedules.first { $0.id == 7 })
+         rig.browse.cancelWithUndo(item, presenter: rig.presenter)
+         rig.presenter.commitPendingUndo()
+-        for _ in 0..<100 where rig.sent("POST", "/api/recordings/scheduled/7/cancel") == 0 { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<500 where rig.sent("POST", "/api/recordings/scheduled/7/cancel") == 0 { try await Task.sleep(for: .milliseconds(20)) }
+         let request = try rig.request()
+         let fox = try rig.airing(request, "fox")
+         XCTAssertTrue(rig.browse.cancellingEarlier(request, airing: fox, exceptHeld: true), "Cancelling… on the pop-up")
+diff --git a/PigTVTests/RecordPressSupersededReadTests.swift b/PigTVTests/RecordPressSupersededReadTests.swift
+index 91000ebc..8418b6d3 100644
+--- a/PigTVTests/RecordPressSupersededReadTests.swift
++++ b/PigTVTests/RecordPressSupersededReadTests.swift
+@@ -32,17 +32,18 @@ final class RecordPressSupersededReadTests: XCTestCase {
+         XCTAssertGreaterThanOrEqual(http.requests(path: "/api/recordings/scheduled").count, count)
+     }
+ 
+-    /// `slow`: the reads (1-based) answered late, with the row being cancelled; every other read answers at once with the
+-    /// empty list a poll had from before the cancellation started.
+-    private func server(slow: Set<Int>, posted: Locked<Bool>) throws -> (BrowseModel, RecordRequest, LocalHTTPServer) {
++    /// `slow`: the reads (1-based) that show the row being cancelled, each answered only once its gate is false (#444: not
++    /// after a fixed time, which a busy Mac can outlast); every other read answers at once with the empty list a poll had
++    /// from before the cancellation started.
++    private func server(slow: [Int: Locked<Bool>], posted: Locked<Bool>) throws -> (BrowseModel, RecordRequest, LocalHTTPServer) {
+         let reads = Locked(0), row = cancellingRow
+         return try page { request in
+             switch (request.method, request.path) {
+             case ("GET", "/api/recordings/scheduled"):
+                 reads.value += 1
+-                guard slow.contains(reads.value) else { return .json("[]") }
++                guard let gate = slow[reads.value] else { return .json("[]") }
+                 var late = LocalHTTPServer.Response.json("[\(row)]")
+-                late.delay = 1.5
++                late.held = gate
+                 return late
+             case ("POST", "/api/recordings/schedule"): posted.value = true; return .json(row, status: 201)
+             case ("GET", "/api/recordings"): return .json("[]")
+@@ -55,11 +56,13 @@ final class RecordPressSupersededReadTests: XCTestCase {
+         let posted = Locked(false)
+         // Read 1 (the press) shows the cancel but answers late; read 2 (a poll) answers first with the older empty list;
+         // read 3 (the press's second read) is the server's state now.
+-        let (browse, request, http) = try server(slow: [1, 3], posted: posted)
++        let press1 = Locked(true)
++        let (browse, request, http) = try server(slow: [1: press1, 3: Locked(false)], posted: posted)
+         defer { http.stop() }
+         let press = Task { await browse.record(request, airing: request.airings[0], before: nil, after: nil) }
+         try await waitForReads(http, 1)
+         let polled = await browse.readSchedulesNow()
++        press1.value = false
+         XCTAssertTrue(polled, "the poll answers first and is published")
+         let made = await press.value
+         XCTAssertFalse(made)
+@@ -71,13 +74,16 @@ final class RecordPressSupersededReadTests: XCTestCase {
+     func testTwoSupersededPressReadsFailClosed() async throws {
+         let posted = Locked(false)
+         // Both press reads (1 and 3) are overtaken by polls (2 and 4).
+-        let (browse, request, http) = try server(slow: [1, 3], posted: posted)
++        let press1 = Locked(true), press3 = Locked(true)
++        let (browse, request, http) = try server(slow: [1: press1, 3: press3], posted: posted)
+         defer { http.stop() }
+         let press = Task { await browse.record(request, airing: request.airings[0], before: nil, after: nil) }
+         try await waitForReads(http, 1)
+         let first = await browse.readSchedulesNow()
++        press1.value = false
+         try await waitForReads(http, 3)
+         let second = await browse.readSchedulesNow()
++        press3.value = false
+         XCTAssertTrue(first && second)
+         let made = await press.value
+         XCTAssertFalse(made)
+diff --git a/PigTVTests/RecordingDownloadsTests.swift b/PigTVTests/RecordingDownloadsTests.swift
+index 5e3724ac..ba3baa63 100644
+--- a/PigTVTests/RecordingDownloadsTests.swift
++++ b/PigTVTests/RecordingDownloadsTests.swift
+@@ -695,7 +695,7 @@ final class RecordingDownloadsTests: XCTestCase {
+ 
+         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+         try FileManager.default.removeItem(at: store.outcomesFolder) // the disk recovers
+-        for _ in 0..<150 where model.items[item.id] != nil { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where model.items[item.id] != nil { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertNil(model.items[item.id], "removed once it can be saved")
+         XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+         XCTAssertTrue(store.load().isEmpty)
+@@ -724,7 +724,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertNotEqual(relaunched.items[item.id]?.state, .done, "inert meanwhile")
+         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+         try FileManager.default.removeItem(at: store.outcomesFolder) // the disk recovers; nobody signs in
+-        for _ in 0..<150 where relaunched.items[item.id] != nil { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where relaunched.items[item.id] != nil { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertNil(relaunched.items[item.id])
+         XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+         XCTAssertTrue(store.load().isEmpty)
+@@ -774,7 +774,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertNil(model.items[item.id])
+         XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path), "the file could not be deleted yet")
+         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+-        for _ in 0..<150 where FileManager.default.fileExists(atPath: store.file(name).path) { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where FileManager.default.fileExists(atPath: store.file(name).path) { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertFalse(FileManager.default.fileExists(atPath: store.file(name).path), "deleted once it could be")
+     }
+ 
+@@ -814,7 +814,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         XCTAssertNil(model.items[item.id])
+         XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path))
+         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+-        for _ in 0..<150 where FileManager.default.fileExists(atPath: store.file(name).path) { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where FileManager.default.fileExists(atPath: store.file(name).path) { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertFalse(FileManager.default.fileExists(atPath: store.file(name).path), "deleted once it could be")
+     }
+ 
+@@ -865,7 +865,7 @@ final class RecordingDownloadsTests: XCTestCase {
+         relaunched.reattach([]) // its one sweep cannot delete it either
+         XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(name).path))
+         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+-        for _ in 0..<150 where FileManager.default.fileExists(atPath: store.file(name).path) { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where FileManager.default.fileExists(atPath: store.file(name).path) { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertFalse(FileManager.default.fileExists(atPath: store.file(name).path), "deleted once it could be")
+         XCTAssertTrue(store.savedLeftovers().isEmpty, "its record goes with it")
+     }
+diff --git a/PigTVTests/ScheduleReadAfterWriteTests.swift b/PigTVTests/ScheduleReadAfterWriteTests.swift
+index 9b5d7f06..76967834 100644
+--- a/PigTVTests/ScheduleReadAfterWriteTests.swift
++++ b/PigTVTests/ScheduleReadAfterWriteTests.swift
+@@ -34,7 +34,7 @@ final class ScheduleReadAfterWriteTests: XCTestCase {
+         let browse = BrowseModel(client: APIClient(address: try ServerAddress(http.baseURL), token: "fixture", accountID: 1), accountID: 1)
+         // A refresh is in flight, its scheduled list already asked for (before the POST).
+         let refresh = Task { await browse.loadRecordings(quietly: true) }
+-        for _ in 0..<100 where !firstListAsked.value { try await Task.sleep(for: .milliseconds(10)) }
++        for _ in 0..<1000 where !firstListAsked.value { try await Task.sleep(for: .milliseconds(10)) }
+         XCTAssertTrue(firstListAsked.value)
+         let channel = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox Cricket", logo: nil, category: nil, programmes: [])
+         let programme = GuideProgramme(title: "Australia v India", description: nil, startTime: Double(start), endTime: Double(end))
+-- 
+2.43.0
+

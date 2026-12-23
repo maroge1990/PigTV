@@ -1,0 +1,145 @@
+From 770c61da8f867f95d407b543924d2ac559c93f3b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:19:56 +0000
+Subject: [PATCH 1/7] test: the Guide's tests hold across a half hour and on a
+ busy Mac
+
+- A failed refresh's test compared with the clock's half hour at its end; a run that crossed :00 or :30 failed (14 Dec).
+  It now uses the day the refresh asked for.
+- The saved guide is written by a low-priority task: on a busy Mac it took more than 10 to 15 s (8 and 15 Dec). 60 s now.
+- Waits of 1 to 3 s for paging are up to 15 s; each still ends as soon as its condition holds.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
+---
+ PigTVTests/GuideFirstPageTests.swift   | 5 +++--
+ PigTVTests/GuideLoadReviewTests.swift  | 6 ++++--
+ PigTVTests/GuideModelTests.swift       | 2 +-
+ PigTVTests/GuideRefreshSwapTests.swift | 7 +++++--
+ PigTVTests/GuideRetryPagingTests.swift | 4 ++--
+ PigTVTests/PageStatesTests.swift       | 2 +-
+ 6 files changed, 16 insertions(+), 10 deletions(-)
+
+diff --git a/PigTVTests/GuideFirstPageTests.swift b/PigTVTests/GuideFirstPageTests.swift
+index 28d39db3..741acd75 100644
+--- a/PigTVTests/GuideFirstPageTests.swift
++++ b/PigTVTests/GuideFirstPageTests.swift
+@@ -117,7 +117,8 @@ final class GuideFirstPageTests: XCTestCase {
+         XCTAssertNil(fresh.guideError)
+         XCTAssertNotNil(fresh.guideLoadedAt)
+         // The saved guide: the same day, channels and committed version.
+-        try await eventually { self.saved(directoryNew) != nil && self.saved(directoryOld) != nil }
++        // Written by a low-priority task, which a busy Mac can leave waiting past 10 s (#444).
++        try await eventually(60) { self.saved(directoryNew) != nil && self.saved(directoryOld) != nil }
+         let savedNew = try XCTUnwrap(saved(directoryNew)), savedOld = try XCTUnwrap(saved(directoryOld))
+         XCTAssertEqual(try encoder.encode(savedNew.channels), try encoder.encode(savedOld.channels))
+         XCTAssertEqual(savedNew.window, savedOld.window)
+@@ -178,7 +179,7 @@ final class GuideFirstPageTests: XCTestCase {
+     func testASavedGuideIsShownWithoutTheSmallPage() async throws {
+         let first = try model()
+         await first.loadInitialGuide()
+-        try await eventually { !first.guidePagingActive && !first.guideHasMore && self.saved(self.cacheDirectory)?.channels.count == 620 }
++        try await eventually(60) { !first.guidePagingActive && !first.guideHasMore && self.saved(self.cacheDirectory)?.channels.count == 620 }
+         FirstPageServer.reset()
+         FirstPageServer.version = "first-page-2" // changed: the saved guide is shown, then reloaded behind it
+         let second = try model()
+diff --git a/PigTVTests/GuideLoadReviewTests.swift b/PigTVTests/GuideLoadReviewTests.swift
+index 389ddd40..8dc0e3d9 100644
+--- a/PigTVTests/GuideLoadReviewTests.swift
++++ b/PigTVTests/GuideLoadReviewTests.swift
+@@ -318,7 +318,8 @@ final class GuideLoadReviewTests: XCTestCase {
+         saver.window = today
+         await saver.loadGuide() // version request 0
+         try await eventually { !saver.guidePagingActive && !saver.guideHasMore }
+-        try await eventually { !((try? FileManager.default.contentsOfDirectory(at: self.cacheDirectory, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.isEmpty }
++        // Written by a low-priority task, which a busy Mac can leave waiting past 15 s (#444).
++        try await eventually(60) { !((try? FileManager.default.contentsOfDirectory(at: self.cacheDirectory, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.isEmpty }
+         let m = try model()
+         ReviewServer.version = "review-2" // changed: the saved guide is not marked fresh
+         ReviewServer.holdVersionIndex = 1 // the launch's version check of its saved guide
+@@ -352,7 +353,8 @@ final class GuideLoadReviewTests: XCTestCase {
+         saver.window = today
+         await saver.loadGuide()
+         try await eventually { !saver.guidePagingActive && !saver.guideHasMore }
+-        try await eventually { !((try? FileManager.default.contentsOfDirectory(at: self.cacheDirectory, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.isEmpty }
++        // Written by a low-priority task, which a busy Mac can leave waiting past 15 s (#444).
++        try await eventually(60) { !((try? FileManager.default.contentsOfDirectory(at: self.cacheDirectory, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.isEmpty }
+         let m = try model()
+         let gate = ReadGate()
+         BrowseModel.cacheReadGateForTesting = { gate.wait() }
+diff --git a/PigTVTests/GuideModelTests.swift b/PigTVTests/GuideModelTests.swift
+index 559c59ba..7f5ca798 100644
+--- a/PigTVTests/GuideModelTests.swift
++++ b/PigTVTests/GuideModelTests.swift
+@@ -68,7 +68,7 @@ final class GuideModelTests: XCTestCase {
+     }
+ 
+     private func eventually(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+-        for _ in 0..<200 {
++        for _ in 0..<1500 { // up to 15 s: a busy Mac needs it, and it ends as soon as the condition holds (#444)
+             if condition() { return }
+             try await Task.sleep(for: .milliseconds(10))
+         }
+diff --git a/PigTVTests/GuideRefreshSwapTests.swift b/PigTVTests/GuideRefreshSwapTests.swift
+index f0ab2575..434a315f 100644
+--- a/PigTVTests/GuideRefreshSwapTests.swift
++++ b/PigTVTests/GuideRefreshSwapTests.swift
+@@ -110,7 +110,9 @@ final class GuideRefreshSwapTests: XCTestCase {
+         SwapServer.version = "swap-2"
+         SwapServer.failCursor = "500"
+         let changes = watch(m)
++        let windowBefore = GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn)
+         await m.refreshGuideIfStale(maxAge: 0)
++        let windowAfter = GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn)
+         try await eventually { !m.guidePagingActive }
+         XCTAssertNotNil(m.guideError)
+         XCTAssertEqual(m.guide.map(\.programmes), old, "the old guide stays whole")
+@@ -122,8 +124,9 @@ final class GuideRefreshSwapTests: XCTestCase {
+         try await eventually { !changes().isEmpty }
+         XCTAssertEqual(changes(), [1250])
+         XCTAssertEqual(SwapServer.guideRequests, 3 + 2 + 2, "the refresh's page 2 failed, Try again asked it again, then page 3")
+-        let window = GuideNavigation.rounded(Date()).addingTimeInterval(-GuideNavigation.leadIn)
+-        XCTAssertEqual(m.guide[1249].programmes, ProductionGuideFixture.channels(count: 1250, window: window)[1249].programmes)
++        // The day the refresh asked for, not the clock's day now: a test that runs across a half hour has two (#444).
++        XCTAssertTrue([windowBefore, windowAfter].contains(m.window), "the refresh's day")
++        XCTAssertEqual(m.guide[1249].programmes, ProductionGuideFixture.channels(count: 1250, window: m.window)[1249].programmes)
+     }
+ 
+     /// A refresh that finds the same version and a window still covering the next 12 hours downloads nothing, as before.
+diff --git a/PigTVTests/GuideRetryPagingTests.swift b/PigTVTests/GuideRetryPagingTests.swift
+index 96acd079..d41b94d6 100644
+--- a/PigTVTests/GuideRetryPagingTests.swift
++++ b/PigTVTests/GuideRetryPagingTests.swift
+@@ -31,12 +31,12 @@ final class GuideRetryPagingTests: XCTestCase {
+         let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+         let m = BrowseModel(client: client, guideCacheDirectory: cache)
+         await m.loadGuide()
+-        for _ in 0..<100 where m.guidePaging { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where m.guidePaging { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertEqual(m.guide.map(\.rawID).sorted(), ["a"], "page 2 failed")
+         XCTAssertNotNil(m.guideError)
+         XCTAssertTrue(m.guideHasMore)
+         await m.retryGuide()
+-        for _ in 0..<100 where m.guidePaging || m.guideHasMore { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where m.guidePaging || m.guideHasMore { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertEqual(m.guide.map(\.rawID).sorted(), ["a", "b", "c"], "the retry's page, then the paging on to the last page")
+         XCTAssertFalse(m.guideHasMore)
+         XCTAssertNil(m.guideError)
+diff --git a/PigTVTests/PageStatesTests.swift b/PigTVTests/PageStatesTests.swift
+index 159d1a1f..85b7d738 100644
+--- a/PigTVTests/PageStatesTests.swift
++++ b/PigTVTests/PageStatesTests.swift
+@@ -129,7 +129,7 @@ final class PageStatesTests: XCTestCase {
+         PageRoutes.during = { if PageRoutes.count(Self.guide) >= 2 { PageRoutes.set(Self.guide, status: 500) } }
+         let m = try browse()
+         await m.loadGuide()
+-        for _ in 0..<100 where m.guidePaging { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where m.guidePaging { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertFalse(m.guidePaging, "paging stopped")
+         XCTAssertTrue(m.guideHasMore, "the retry cursor stays")
+         XCTAssertNotNil(m.guideError)
+-- 
+2.43.0
+

@@ -1,0 +1,211 @@
+From 2c229f2bfc18546b29720b28fa079fccc13041ab Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:19:56 +0000
+Subject: [PATCH 5/7] test: pairing, logos, Search and the Top Shelf no longer
+ race a busy Mac
+
+- Pairing is approved only once the test has seen the code: a slow simulator finished pairing before it looked.
+- A logo already in memory is checked by its own path, not by counts of every logo in the process.
+- Two logo cache tests no longer wait for the app's own first prune, which can take minutes on a simulator that has just
+  started: whenever it comes, it can't take the hold meant for the test's store (19 Dec).
+- Waits of about 1 to 3 s are longer; each still ends as soon as its condition holds.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
+---
+ PigTVTests/CacheTests.swift          | 26 ++++++--------------------
+ PigTVTests/ChannelArtworkTests.swift |  9 +++++----
+ PigTVTests/LibrarySearchTests.swift  |  2 +-
+ PigTVTests/SignInFlowTests.swift     |  9 ++++++---
+ PigTVTests/TopShelfCardTests.swift   | 10 +++++-----
+ PigTVTests/TopShelfGamesTests.swift  |  2 +-
+ 6 files changed, 24 insertions(+), 34 deletions(-)
+
+diff --git a/PigTVTests/CacheTests.swift b/PigTVTests/CacheTests.swift
+index 5d1d09bf..4879180b 100644
+--- a/PigTVTests/CacheTests.swift
++++ b/PigTVTests/CacheTests.swift
+@@ -222,12 +222,9 @@ final class CacheTests: XCTestCase {
+     func testWritesPastTheCapArePrunedWithoutANewStoreAndPrunesAreCoalesced() async throws {
+         let store = ArtworkDiskStore(directory: temp.appendingPathComponent("budget"), limit: 10_000)
+         let release = DispatchSemaphore(value: 0)
+-        // The hook is global: the app's own store prunes in the background once it is first used (any client made
+-        // without a store, as in an earlier test), and a pass of it arriving here would take the hook's one hold. That
+-        // prune finishes first (on a loaded simulator it ran late: this test failed on the iPad).
+-        try await appStorePruned()
+-        let once = OnceFlag()
+-        ArtworkBudget.afterPass = { if once.take() { release.wait() } }
++        // The hook is global, and the app's own store prunes in the background whenever the system gets to it: only
++        // this store's passes (it has counted its folder) are held until the writes are in (#444).
++        ArtworkBudget.afterPass = { if store.budget.counted != nil { release.wait(); release.signal() } }
+         defer { ArtworkBudget.afterPass = nil }
+         for i in 0..<40 { store.write(Data(repeating: UInt8(i), count: 1_000), key: "logo\(i)") }
+         release.signal()
+@@ -238,14 +235,6 @@ final class CacheTests: XCTestCase {
+         XCTAssertEqual(store.budget.counted, folderBytes(store), "the running count matches the disk")
+     }
+ 
+-    /// The app's own store's launch prune has run its pass and finished (polled: it starts in the background).
+-    private func appStorePruned() async throws {
+-        let shared = ArtworkDiskStore.shared
+-        let end = Date().addingTimeInterval(10)
+-        while shared.budget.prunes == 0 && Date() < end { try await Task.sleep(for: .milliseconds(20)) }
+-        await shared.budget.idle()
+-    }
+-
+     func testConcurrentWritesStayBoundedAndARecentlyReadLogoSurvives() async throws {
+         let store = ArtworkDiskStore(directory: temp.appendingPathComponent("budget-concurrent"), limit: 20_000)
+         store.write(Data(repeating: 7, count: 1_000), key: "favourite")
+@@ -364,12 +353,9 @@ final class CacheTests: XCTestCase {
+         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+         try Data(repeating: 1, count: 1_000).write(to: store.fileURL(forKey: "first")) // left by the previous launch
+         let arrived = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
+-        // The hook is global: the app's own store prunes in the background once it is first used (any client made
+-        // without a store, as in an earlier test), and a pass of it arriving here would take the hook's one hold. That
+-        // prune finishes first (on a loaded simulator it ran late: this test failed on the iPad).
+-        try await appStorePruned()
+-        let once = OnceFlag()
+-        ArtworkBudget.afterPass = { if once.take() { arrived.signal(); resume.wait() } }
++        // The hook is global, and the app's own store prunes in the background whenever the system gets to it: only this
++        // store's pass (it has counted its folder) is held (#444).
++        ArtworkBudget.afterPass = { if store.budget.counted != nil { arrived.signal(); resume.wait(); resume.signal() } }
+         defer { ArtworkBudget.afterPass = nil }
+ 
+         XCTAssertTrue(store.budget.begin()) // the launch prune, as `shared` starts it
+diff --git a/PigTVTests/ChannelArtworkTests.swift b/PigTVTests/ChannelArtworkTests.swift
+index a70594b4..089ca9d9 100644
+--- a/PigTVTests/ChannelArtworkTests.swift
++++ b/PigTVTests/ChannelArtworkTests.swift
+@@ -69,10 +69,12 @@ final class ChannelArtworkTests: XCTestCase {
+         }
+         ChannelArtwork.preload(green, for: logo, address: client.address)
+         _ = show(ChannelArtwork(logo: logo, client: client).frame(width: 64, height: 64)) // one layout pass, no run loop turn
+-        XCTAssertGreaterThanOrEqual(GuidePerf.logoSyncHitsForTesting, 1, "the first layout pass did not draw the logo in memory")
++        XCTAssertEqual(ChannelArtwork.drawnForTesting[logo], true, "the first layout pass did not draw the logo in memory")
++        XCTAssertGreaterThanOrEqual(GuidePerf.logoSyncHitsForTesting, 1, "it was not counted as drawn from memory")
+         try await spin(0.3) // the view's task runs
+-        XCTAssertEqual(GuidePerf.logoLateHitsForTesting, 0, "the logo was drawn a frame late, by the view's task")
+-        XCTAssertEqual(HeldLogoServer.startedCount, 0, "a logo in memory is not fetched")
++        // This logo's own fetches: an earlier suite's page can still be loading its logos in the same process (#444), so a
++        // count of every fetch, or of every logo drawn late, is not about this view.
++        XCTAssertFalse(HeldLogoServer.startedPaths.contains(logo), "a logo in memory is not fetched")
+     }
+ 
+     /// Review of 379: a logo drawn from the shared memory cache was not kept by the view, so once the cache evicted it the
+@@ -281,7 +283,6 @@ final class HeldLogoServer: URLProtocol, @unchecked Sendable {
+     nonisolated(unsafe) private static var stopped: [String] = []
+     static var startedPaths: [String] { lock.withLock { started } }
+     static var stoppedPaths: [String] { lock.withLock { stopped } }
+-    static var startedCount: Int { lock.withLock { started.count } }
+     static func reset() { lock.withLock { started = []; stopped = [] } }
+ 
+     private var answered = false
+diff --git a/PigTVTests/LibrarySearchTests.swift b/PigTVTests/LibrarySearchTests.swift
+index f718ba24..cd16e648 100644
+--- a/PigTVTests/LibrarySearchTests.swift
++++ b/PigTVTests/LibrarySearchTests.swift
+@@ -225,7 +225,7 @@ final class LibrarySearchTests: XCTestCase {
+ 
+     private final class Calls { var fetched: [String] = []; var fallbacks: [String] = [] }
+ 
+-    private func waitFor(_ condition: @escaping () -> Bool, timeout: TimeInterval = 3) async {
++    private func waitFor(_ condition: @escaping () -> Bool, timeout: TimeInterval = 15) async {
+         let end = Date().addingTimeInterval(timeout)
+         while !condition() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+     }
+diff --git a/PigTVTests/SignInFlowTests.swift b/PigTVTests/SignInFlowTests.swift
+index 2e9b0744..36c0d030 100644
+--- a/PigTVTests/SignInFlowTests.swift
++++ b/PigTVTests/SignInFlowTests.swift
+@@ -133,20 +133,23 @@ final class SignInFlowTests: XCTestCase {
+     }
+ 
+     func testPairingShowsTheCodePollsAndAnApprovalSavesTheTokenAndSignsIn() async throws {
++        // Approved only once the test has seen the code (#444: on a busy simulator the pairing was over before it looked).
++        let seen = Locked(false)
+         let (server, address) = try pairingServer { n in
+-            n < 2 ? #"{"status":"pending"}"# : #"{"status":"approved","token":"paired-token"}"#
++            n < 2 || !seen.value ? #"{"status":"pending"}"# : #"{"status":"approved","token":"paired-token"}"#
+         }
+         let model = AppModel()
+         model.serverText = server.baseURL
+         model.startPairing()
+         try await eventually("the code is shown") { model.pairing?.code == "ABCD12" }
+         XCTAssertTrue(model.authBusy)
++        seen.value = true
+         // Signed in once the token is accepted; the pairing is over once its categories have loaded too.
+-        try await eventually("approved after the second poll", timeout: 15) { model.loggedIn && !model.authBusy }
++        try await eventually("approved after a pending answer", timeout: 30) { model.loggedIn && !model.authBusy }
+         XCTAssertEqual(try KeychainStore().token(for: address), "paired-token")
+         XCTAssertNil(model.pairing)
+         XCTAssertFalse(model.authBusy)
+-        XCTAssertEqual(requests(server, "/api/devices/pair/poll"), 2)
++        XCTAssertGreaterThanOrEqual(requests(server, "/api/devices/pair/poll"), 2, "a pending answer is asked again")
+         let poll = try XCTUnwrap(server.requests.first { $0.path == "/api/devices/pair/poll" })
+         XCTAssertEqual(poll.query, "code=ABCD12")
+         let me = try XCTUnwrap(server.requests.first { $0.path == "/api/auth/me" })
+diff --git a/PigTVTests/TopShelfCardTests.swift b/PigTVTests/TopShelfCardTests.swift
+index eca2c9d0..46189a7c 100644
+--- a/PigTVTests/TopShelfCardTests.swift
++++ b/PigTVTests/TopShelfCardTests.swift
+@@ -181,7 +181,7 @@ final class TopShelfCardTests: XCTestCase {
+         }
+         TopShelfCardExport.schedule(a2Snapshot("Old Account"), logoSources: ["1:fox": "/api/logo/fox"], loader: loader,
+                                     container: container, generation: TopShelfPublication.shared.current)
+-        for _ in 0..<500 where release == nil { try await Task.sleep(nanoseconds: 2_000_000) }
++        for _ in 0..<5000 where release == nil { try await Task.sleep(nanoseconds: 2_000_000) }
+         XCTAssertTrue(asked && release != nil, "the render is waiting for the logo")
+         TopShelfExport.clear(container: container) // sign-out
+         release?.resume()
+@@ -216,13 +216,13 @@ final class TopShelfCardTests: XCTestCase {
+         TopShelfCardExport.schedule(a2Snapshot("First"), logoSources: ["1:fox": "/api/logo/fox"], loader: { _ in
+             await withCheckedContinuation { gates.first = $0 }; return nil
+         }, container: container, generation: generation)
+-        for _ in 0..<500 where gates.first == nil { try await Task.sleep(nanoseconds: 2_000_000) }
++        for _ in 0..<5000 where gates.first == nil { try await Task.sleep(nanoseconds: 2_000_000) }
+         let waiting = Task { @MainActor in await TopShelfCardExport.finish(); gates.done = true }
+         try await Task.sleep(nanoseconds: 20_000_000)
+         TopShelfCardExport.schedule(a2Snapshot("Second"), logoSources: ["1:fox": "/api/logo/fox"], loader: { _ in
+             await withCheckedContinuation { gates.second = $0 }; return nil
+         }, container: container, generation: generation)
+-        for _ in 0..<500 where gates.second == nil { try await Task.sleep(nanoseconds: 2_000_000) }
++        for _ in 0..<5000 where gates.second == nil { try await Task.sleep(nanoseconds: 2_000_000) }
+         gates.first?.resume() // the replaced run ends without saving
+         try await Task.sleep(nanoseconds: 100_000_000)
+         XCTAssertFalse(gates.done, "still held while the replacement renders")
+@@ -239,7 +239,7 @@ final class TopShelfCardTests: XCTestCase {
+         TopShelfCardExport.schedule(a2Snapshot("Old"), logoSources: ["1:fox": "/api/logo/fox"], loader: { _ in
+             await withCheckedContinuation { gate = $0 }; return nil
+         }, container: container, generation: TopShelfPublication.shared.current)
+-        for _ in 0..<500 where gate == nil { try await Task.sleep(nanoseconds: 2_000_000) }
++        for _ in 0..<5000 where gate == nil { try await Task.sleep(nanoseconds: 2_000_000) }
+         let waiting = Task { @MainActor in await TopShelfCardExport.finish() }
+         try await Task.sleep(nanoseconds: 20_000_000)
+         TopShelfExport.clear(container: container) // sign-out
+@@ -261,7 +261,7 @@ final class TopShelfCardTests: XCTestCase {
+         XCTAssertEqual(a2Files(container), [])
+         // The next session publishes as usual.
+         TopShelfExport.save(a2Snapshot("New Account"), generation: TopShelfPublication.shared.current, container: container)
+-        for _ in 0..<50 where a2Files(container).isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
++        for _ in 0..<750 where a2Files(container).isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
+         await TopShelfPublication.shared.idle()
+         XCTAssertEqual(a2Files(container), ["snapshot"])
+         XCTAssertEqual(TopShelfSnapshot.read(container: container)?.channels.first?.name, "New Account")
+diff --git a/PigTVTests/TopShelfGamesTests.swift b/PigTVTests/TopShelfGamesTests.swift
+index 5ebf9828..6e17ae2e 100644
+--- a/PigTVTests/TopShelfGamesTests.swift
++++ b/PigTVTests/TopShelfGamesTests.swift
+@@ -358,7 +358,7 @@ final class TopShelfGamesTests: XCTestCase {
+         XCTAssertNotNil(app.playback, "control: a player is up")
+         app.requestedTab = nil
+         app.open(PigTVLink.gameURL(id: "not-in-the-answer"))
+-        for _ in 0..<50 where app.requestedTab == nil { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where app.requestedTab == nil { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertNil(app.playback, "the player was closed")
+         XCTAssertEqual(app.requestedTab, "sport")
+         XCTAssertEqual(browse.sportFront.requestedHero, "not-in-the-answer", "the hero once an answer has the game")
+-- 
+2.43.0
+

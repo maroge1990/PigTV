@@ -1,0 +1,49 @@
+From 66ff8dab24595bed75d91273baa130f438207790 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 00:45:42 +0000
+Subject: [PATCH 7/7] test: the stalled cancel handler gives its thread back
+ before its test ends
+
+It holds one of the few threads every task shares for 2 s. The test ended after 0.2 s, so three in a row on a 3-core Mac
+left no thread, and the third waited for the first one's handler (1.80 s; 5.80 s with a 6 s handler). Not an app fault.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
+---
+ PigTVTests/RecordingDownloadsTests.swift | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/PigTVTests/RecordingDownloadsTests.swift b/PigTVTests/RecordingDownloadsTests.swift
+index ba3baa63..edd67405 100644
+--- a/PigTVTests/RecordingDownloadsTests.swift
++++ b/PigTVTests/RecordingDownloadsTests.swift
+@@ -987,7 +987,8 @@ final class RecordingDownloadsTests: XCTestCase {
+     }
+ 
+     /// Codex sign-off of round 10 of #374: a lookup whose cancellation handler stalls still gives way at the deadline.
+-    func testAPositionLookupWithAStalledCancelHandlerStillGivesUpAtItsDeadline() async {
++    func testAPositionLookupWithAStalledCancelHandlerStillGivesUpAtItsDeadline() async throws {
++        let released = Locked(false)
+         let started = Date()
+         let answer = await RecordingResume.within(.milliseconds(200)) {
+             await withTaskCancellationHandler {
+@@ -997,10 +998,14 @@ final class RecordingDownloadsTests: XCTestCase {
+                 return RecordingPosition(position_sec: 9, watched: false)
+             } onCancel: {
+                 Thread.sleep(forTimeInterval: 2) // a handler that holds whoever cancels
++                released.value = true
+             }
+         }
+         XCTAssertNil(answer)
+         XCTAssertLessThan(Date().timeIntervalSince(started), 1.5, "the play waited for the cancel handler")
++        // The handler holds one of the few threads every task shares: given back before the next test (#444).
++        for _ in 0..<500 where !released.value { try await Task.sleep(for: .milliseconds(20)) }
++        XCTAssertTrue(released.value)
+     }
+ 
+     /// The manifest can no longer be written: its name is taken by a folder that is not empty. Returns where it was moved.
+-- 
+2.43.0
+

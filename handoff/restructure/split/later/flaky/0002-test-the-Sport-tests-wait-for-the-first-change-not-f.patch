@@ -1,0 +1,144 @@
+From fa6b1a159b0ea084f0107ee92e65f719a7ba3682 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:19:56 +0000
+Subject: [PATCH 2/7] test: the Sport tests wait for the first change, not for
+ 150 ms
+
+On a busy Mac the second of two quick changes could be sent first (19 Dec). The tests now wait until the server has the
+first one. Waits of 1 to 3 s for a request are up to 15 s; each still ends as soon as its condition holds.
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
+---
+ PigTVTests/PageStateTests.swift                    |  8 ++++----
+ PigTVTests/SettingsSportTests.swift                |  2 +-
+ PigTVTests/SportFollowTests.swift                  | 12 ++++++++++--
+ PigTVTests/SportFrontRefreshAfterRecordTests.swift |  8 ++++----
+ 4 files changed, 19 insertions(+), 11 deletions(-)
+
+diff --git a/PigTVTests/PageStateTests.swift b/PigTVTests/PageStateTests.swift
+index 8d0d59a9..e8a3416e 100644
+--- a/PigTVTests/PageStateTests.swift
++++ b/PigTVTests/PageStateTests.swift
+@@ -239,9 +239,9 @@ final class PageStateTests: XCTestCase {
+ 
+     private static func seconds(_ duration: Duration) -> TimeInterval { Double(duration.components.seconds) }
+ 
+-    /// Waits (up to 3 s) until `route` has been asked `count` times.
++    /// Waits (up to 15 s) until `route` has been asked `count` times.
+     private func waitForRequests(_ route: String, _ count: Int) async {
+-        for _ in 0..<60 where StateRoutes.count(route) < count { try? await Task.sleep(for: .milliseconds(50)) }
++        for _ in 0..<300 where StateRoutes.count(route) < count { try? await Task.sleep(for: .milliseconds(50)) }
+     }
+ 
+     /// A failed page asks no more often than a healthy one: its polling schedules the next request at the healthy interval,
+@@ -257,7 +257,7 @@ final class PageStateTests: XCTestCase {
+         let front = SportFrontModel(client: try client())
+         let task = Task { await front.keepFresh() }
+         await waitForRequests("\(Self.base)/front", 1)
+-        for _ in 0..<60 where front.schedule == nil { try? await Task.sleep(for: .milliseconds(50)) }
++        for _ in 0..<300 where front.schedule == nil { try? await Task.sleep(for: .milliseconds(50)) }
+         XCTAssertEqual(front.state, .failed(PageWords.sportFailed))
+         XCTAssertEqual(front.schedule?.interval, Self.seconds(SportFrontModel.refreshInterval), "the healthy interval")
+         try? await Task.sleep(for: .milliseconds(600))
+@@ -269,7 +269,7 @@ final class PageStateTests: XCTestCase {
+             StateRoutes.set(league.route, status: 500)
+             let task = Task { await league.keepFresh() }
+             await waitForRequests(league.route, 1)
+-            for _ in 0..<60 where league.schedule() == nil { try? await Task.sleep(for: .milliseconds(50)) }
++            for _ in 0..<300 where league.schedule() == nil { try? await Task.sleep(for: .milliseconds(50)) }
+             XCTAssertEqual(league.state(), .failed(PageWords.leagueFailed(league.label)), league.label)
+             XCTAssertEqual(league.schedule()?.interval, league.healthy, "\(league.label): the healthy interval")
+             try? await Task.sleep(for: .milliseconds(600))
+diff --git a/PigTVTests/SettingsSportTests.swift b/PigTVTests/SettingsSportTests.swift
+index 552a9157..8b85bcb2 100644
+--- a/PigTVTests/SettingsSportTests.swift
++++ b/PigTVTests/SettingsSportTests.swift
+@@ -200,7 +200,7 @@ final class SettingsSportTests: XCTestCase {
+     }
+ 
+     private func waitFor(_ condition: () -> Bool) async -> Bool {
+-        for _ in 0..<100 {
++        for _ in 0..<750 {
+             if condition() { return true }
+             try? await Task.sleep(for: .milliseconds(20))
+         }
+diff --git a/PigTVTests/SportFollowTests.swift b/PigTVTests/SportFollowTests.swift
+index 5b2a068a..9bdc0e5d 100644
+--- a/PigTVTests/SportFollowTests.swift
++++ b/PigTVTests/SportFollowTests.swift
+@@ -243,6 +243,14 @@ final class SportFollowSettingsModelTests: XCTestCase {
+         return ((json?["sports"] as? [[String: Any]])?.first?["leagues"] as? [String]) ?? []
+     }
+ 
++    /// Until the server has the first change (its answer is still on the way): on a busy Mac a fixed wait let the second
++    /// change go first (#444).
++    private func firstPutSent(_ account: Account) async throws {
++        let end = Date().addingTimeInterval(10)
++        while account.puts.value.isEmpty && Date() < end { try await Task.sleep(for: .milliseconds(10)) }
++        XCTAssertEqual(account.puts.value.count, 1, "the first change was sent")
++    }
++
+     func testTwoQuickChangesAreSentInOrderAndTheSecondBuildsOnTheFirst() async throws {
+         let account = Account()
+         account.firstPutDelay.value = 0.6
+@@ -252,7 +260,7 @@ final class SportFollowSettingsModelTests: XCTestCase {
+         await model.load()
+         XCTAssertEqual(model.follows?.entry("Football")?.leagues, ["Premier League"])
+         async let first: Void = model.addLeague("Football", "League Cup")
+-        try await Task.sleep(for: .milliseconds(150))
++        try await firstPutSent(account)
+         await model.addLeague("Football", "Europa League")
+         await first
+         XCTAssertEqual(account.puts.value.count, 2)
+@@ -435,7 +443,7 @@ final class SportFollowSettingsModelTests: XCTestCase {
+         account.commitThenFail.value = true
+         account.firstPutDelay.value = 0.6
+         async let first: Void = model.addLeague("Football", "League Cup")
+-        try await Task.sleep(for: .milliseconds(150))
++        try await firstPutSent(account)
+         await model.addLeague("Football", "Europa League")
+         await first
+         XCTAssertEqual(account.puts.value.count, 1, "the queued change was not sent from the old list")
+diff --git a/PigTVTests/SportFrontRefreshAfterRecordTests.swift b/PigTVTests/SportFrontRefreshAfterRecordTests.swift
+index 89e6aaf3..34af85c3 100644
+--- a/PigTVTests/SportFrontRefreshAfterRecordTests.swift
++++ b/PigTVTests/SportFrontRefreshAfterRecordTests.swift
+@@ -73,12 +73,12 @@ final class SportFrontRefreshAfterRecordTests: XCTestCase {
+ 
+         _ = try await client.response("recordings/rules", method: "POST", body: RuleBody(kind: "game", match: "x", gameId: "espn:basketball/nba:1"))
+         XCTAssertEqual(browse.sportFront.changeReloads, 1, "the rule made asks the front to reload")
+-        for _ in 0..<100 where fronts() < 2 { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where fronts() < 2 { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertEqual(fronts(), 2, "the front was asked again at once, not on its 60 s timer")
+ 
+         _ = try await client.response("recordings/schedule", method: "POST", body: RuleEnabledBody(enabled: true))
+         XCTAssertEqual(browse.sportFront.changeReloads, 2)
+-        for _ in 0..<100 where fronts() < 3 { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where fronts() < 3 { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertEqual(fronts(), 3)
+     }
+ 
+@@ -94,7 +94,7 @@ final class SportFrontRefreshAfterRecordTests: XCTestCase {
+         let browse = BrowseModel(client: client)
+         func fronts() -> Int { RecordChangeRoutes.asked.filter { $0.hasSuffix("sports/front") }.count }
+         let first = Task { await browse.sportFront.load() }
+-        for _ in 0..<200 where RecordChangeRoutes.held == nil { try await Task.sleep(for: .milliseconds(10)) }
++        for _ in 0..<1000 where RecordChangeRoutes.held == nil { try await Task.sleep(for: .milliseconds(10)) }
+         XCTAssertNotNil(RecordChangeRoutes.held, "the first load is in flight")
+         XCTAssertNil(browse.sportFront.front)
+ 
+@@ -102,7 +102,7 @@ final class SportFrontRefreshAfterRecordTests: XCTestCase {
+         XCTAssertEqual(browse.sportFront.changeReloads, 1, "the change counts while the first load is in flight")
+         RecordChangeRoutes.release()
+         await first.value
+-        for _ in 0..<100 where fronts() < 2 { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where fronts() < 2 { try await Task.sleep(for: .milliseconds(20)) }
+         XCTAssertEqual(fronts(), 2, "a fresh load after the one that began before the change")
+     }
+ 
+-- 
+2.43.0
+

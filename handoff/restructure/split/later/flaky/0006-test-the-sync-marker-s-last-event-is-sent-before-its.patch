@@ -1,0 +1,33 @@
+From 5064392bd116e523d22c7f664165496784793fed Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 23:13:17 +0000
+Subject: [PATCH 6/7] test: the sync marker's last event is sent before its
+ test ends
+
+It was left on its way and reached the next test's server, which then counted one request too many (found by repeating the
+tests on a GitHub Mac).
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
+---
+ PigTVTests/PlaybackLifecycleTests.swift | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/PigTVTests/PlaybackLifecycleTests.swift b/PigTVTests/PlaybackLifecycleTests.swift
+index f7cb7071..e4399bef 100644
+--- a/PigTVTests/PlaybackLifecycleTests.swift
++++ b/PigTVTests/PlaybackLifecycleTests.swift
+@@ -883,6 +883,8 @@ final class PlaybackLifecycleTests: XCTestCase {
+         XCTAssertEqual(json["rate"] as? Double, 0)
+         XCTAssertEqual(json["stalls"] as? Int, 0)
+         XCTAssertTrue(playback.markSoundOutOfStep(now: t0.addingTimeInterval(11)), "after 10 s, another")
++        // Sent before the test ends: left on its way, it reached the next test's server (#444).
++        try await eventually { server.captured.filter { $0.path == "/api/playback/client-event" }.count == 2 }
+     }
+ 
+     #if os(tvOS)
+-- 
+2.43.0
+

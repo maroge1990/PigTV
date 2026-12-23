@@ -1,0 +1,128 @@
+From b993258bc254e0e2ddccc2244ad780d9e34f7acb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:19:56 +0000
+Subject: [PATCH 4/7] test: the playback tests wait for what they check, not
+ for a time
+
+- The paused live play waits for both requests instead of 300 ms.
+- A play from the beginning is started while the saved position is held unanswered, instead of having to start within 3 s
+  (failed on a busy Mac on 9 Dec).
+- PlaybackLifecycleTests gave the player 2 s; now up to 15 s, ending as soon as the condition holds (8 Dec).
+
+Refs maroge1990/PigTV#444
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnS9nyPdVYpnLHGeFeP
+---
+ PigTVTests/PlaybackLifecycleTests.swift |  6 +++---
+ PigTVTests/PlayerCoverTests.swift       |  6 +++---
+ PigTVTests/RealPlaybackTests.swift      | 15 +++++++++------
+ 3 files changed, 15 insertions(+), 12 deletions(-)
+
+diff --git a/PigTVTests/PlaybackLifecycleTests.swift b/PigTVTests/PlaybackLifecycleTests.swift
+index b1337d77..f7cb7071 100644
+--- a/PigTVTests/PlaybackLifecycleTests.swift
++++ b/PigTVTests/PlaybackLifecycleTests.swift
+@@ -89,7 +89,7 @@ final class PlaybackLifecycleTests: XCTestCase {
+     }
+ 
+     private func eventually(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+-        for _ in 0..<200 {
++        for _ in 0..<1500 { // up to 15 s: a busy Mac needs it, and it ends as soon as the condition holds (#444)
+             if condition() { return }
+             try await Task.sleep(for: .milliseconds(10))
+         }
+@@ -244,7 +244,7 @@ final class PlaybackLifecycleTests: XCTestCase {
+         playback.recoveryDelays = [0, 0, 0]
+         playback.playbackStarted()
+         playback.playbackFailed(detail: "Synthetic failure")
+-        for _ in 0..<150 where server.captured.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where server.captured.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+         let t = times.value
+         XCTAssertGreaterThanOrEqual(t.count, 2)
+         XCTAssertGreaterThanOrEqual(t[1].timeIntervalSince(t[0]), 0.95, "the retry waited for the server's retry-after")
+@@ -291,7 +291,7 @@ final class PlaybackLifecycleTests: XCTestCase {
+         try await eventually { server.captured.count == 2 }
+         XCTAssertTrue(playback.reconnecting)
+         XCTAssertNil(playback.error)
+-        for _ in 0..<100 where playback.error == nil { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where playback.error == nil { try await Task.sleep(for: .milliseconds(20)) }
+         let t = times.value
+         XCTAssertEqual(t.count, 3)
+         XCTAssertLessThan(t[0].timeIntervalSince(began), 0.25, "the first re-resolve is immediate")
+diff --git a/PigTVTests/PlayerCoverTests.swift b/PigTVTests/PlayerCoverTests.swift
+index 4651cab8..8f5c0f07 100644
+--- a/PigTVTests/PlayerCoverTests.swift
++++ b/PigTVTests/PlayerCoverTests.swift
+@@ -66,7 +66,7 @@ final class PlayerCoverTests: XCTestCase {
+         let browse = BrowseModel(client: APIClient(address: try ServerAddress("http://127.0.0.1:1"), token: "t", info: info))
+         var exports = 0
+         AppFreshness.exportOnBackground(browse, export: { _ in exports += 1 }, hold: { _, work in Task { await work() } })
+-        for _ in 0..<100 where exports == 0 { try await Task.sleep(for: .milliseconds(10)) }
++        for _ in 0..<1000 where exports == 0 { try await Task.sleep(for: .milliseconds(10)) }
+         XCTAssertEqual(exports, 1)
+     }
+ 
+@@ -88,7 +88,7 @@ final class PlayerCoverTests: XCTestCase {
+         XCTAssertEqual(log, ["held: PigTV: Top Shelf export"], "the background task is taken before the export starts")
+         let work = try XCTUnwrap(held)
+         let running = Task { await work(); log.append("released") }
+-        for _ in 0..<100 where write == nil { try await Task.sleep(for: .milliseconds(10)) }
++        for _ in 0..<1000 where write == nil { try await Task.sleep(for: .milliseconds(10)) }
+         XCTAssertEqual(log.last, "export began")
+         XCTAssertFalse(log.contains("released"), "still held while the snapshot is being written")
+         write?.resume()
+@@ -108,7 +108,7 @@ final class PlayerCoverTests: XCTestCase {
+     }
+ 
+     private func until(_ condition: () -> Bool) async throws {
+-        for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
++        for _ in 0..<750 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+     }
+ 
+     /// The pages see `pigCoveredByPlayer` follow the live player and a recording's cover, and a recording's screen
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index 3cebaebe..e3aff951 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -101,7 +101,7 @@ final class RealPlaybackTests: XCTestCase {
+         try await waitFor("the pause seen") { playback.isLivePaused }
+         playback.player.play()
+         try await waitFor("the resume seen") { !playback.isLivePaused && self.isPlaying(playback) }
+-        try await Task.sleep(for: .milliseconds(300))
++        try await waitFor("both told to the server") { server.http.requests(path: "/api/playback/s1/pause").count >= 2 }
+         let asked = server.http.requests(path: "/api/playback/s1/pause").map { String(decoding: $0.body, as: UTF8.self) }
+         // The pause, then the resume, first (CI's slow runner can see the 6 s fixture pause again on its own).
+         XCTAssertEqual(Array(asked.prefix(2)), [#"{"paused":true}"#, #"{"paused":false}"#], "pause, then resume")
+@@ -699,20 +699,23 @@ final class RealPlaybackTests: XCTestCase {
+     /// position, even when that answer is slow; the ordinary Play still waits for it and offers Resume.
+     func testFromTheBeginningNeverWaitsForTheSavedPosition() async throws {
+         try requireFixture()
+-        let server = try FakePigTVServer(position: .init(status: 200, contentType: "application/json",
+-                                                         body: Data(#"{"position_sec":600,"watched":false}"#.utf8), delay: 4))
++        // The saved position does not answer until the test lets it, so a play that waited for it would never start (#444:
++        // not a time limit, which a busy Mac can miss).
++        let held = Locked(true)
++        var position = LocalHTTPServer.Response.json(#"{"position_sec":600,"watched":false}"#)
++        position.held = held
++        let server = try FakePigTVServer(position: position)
+         UserDefaults.standard.removeObject(forKey: Self.resumeKey(server, 4242))
+         defer { UserDefaults.standard.removeObject(forKey: Self.resumeKey(server, 4242)) }
+ 
+         let sport = RecordingPlayerModel(recording: try harnessRecording(), client: try server.client(), fromBeginning: true)
+-        let began = Date()
+         sport.start()
+-        try await waitFor("the Sport card's recording to play", timeout: 6) { sport.hasPlayed }
+-        XCTAssertLessThan(Date().timeIntervalSince(began), 3, "it waited for the saved position")
++        try await waitFor("the Sport card's recording to play, the saved position still unanswered", timeout: 20) { sport.hasPlayed }
+         XCTAssertNil(sport.resumePrompt)
+         XCTAssertEqual(server.http.requests(path: "/api/recordings/4242/position").count, 0, "never asked")
+         await sport.stop()
+ 
++        held.value = false
+         let ordinary = RecordingPlayerModel(recording: try harnessRecording(), client: try server.client())
+         ordinary.start()
+         try await waitFor("the resume question", timeout: 8) { ordinary.resumePrompt != nil }
+-- 
+2.43.0
+
