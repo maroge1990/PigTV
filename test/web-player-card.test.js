@@ -73,14 +73,6 @@ test('names on the card are never markup', () => {
     end();
 });
 
-test('quality in words, and short for the button', () => {
-    const { VideoPlayer, end } = card();
-    assert.deepEqual([{ label: '4K', fps: 50 }, { label: '1080', fps: 25 }, { label: '720' }, { label: 'SD' }, null].map(q => VideoPlayer.qualityWords(q)),
-        ['4K · 50 fps', 'HD 1080 · 25 fps', 'HD 720', 'SD', 'Quality unknown']);
-    assert.deepEqual([{ label: '4K' }, { label: '1080' }, { label: 'SD' }, null].map(q => VideoPlayer.qualityShort(q)), ['4K', 'HD', 'SD', '?']);
-    end();
-});
-
 test('an episode number in words; anything else as the guide sent it', () => {
     const { VideoPlayer, end } = card();
     assert.deepEqual(['S2 E4', 'S02E04', 'Round 1', '', null].map(t => VideoPlayer.episodeWords(t)), ['Series 2 · Episode 4', 'Series 2 · Episode 4', 'Round 1', '', '']);

@@ -697,7 +697,7 @@ const Dialogs = (() => {
         el.addEventListener('mousedown', (e) => { downOn = e.target; });
         el.addEventListener('click', (e) => {
             const hit = e.target;
-            if (hit && hit.closest && hit.closest('.ui-dialog-close, [data-dialog-close]')) { ctl.close(); return; }
+            if (hit && hit.closest && hit.closest('.ui-dialog-close')) { ctl.close(); return; }
             if (hit !== el || downOn !== el) return;
             downOn = null;
             const r = el.getBoundingClientRect();

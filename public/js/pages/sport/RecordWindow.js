@@ -13,20 +13,20 @@ Object.assign(SportsPage.prototype, {
         if (w) { clearTimeout(w.timer); w.d.close(); }
     },
 
-    /** A window: a dialog (a sheet from the bottom on a phone), its content redrawn from `draw`, focus kept by data-key. */
+    /** A window: the pop-up (PopUp's heading; a sheet from the bottom on a phone), its content redrawn from `draw`, focus kept by data-key. */
     makeWindow({ kind, id, title, label, draw, opener, act }) {
         this.closeWindow();
-        const d = UI.dialog.create({ title, className: 'sp-dialog sp-window',
+        const d = UI.dialog.create({ title, className: 'popup popup-form',
             onClose: () => { if (this.window && this.window.d === d) { clearTimeout(this.window.timer); this.window = null; } } });
         if (label) { d.el.removeAttribute('aria-labelledby'); d.el.setAttribute('aria-label', label); }
-        const w = { kind, id, d, timer: null };
+        const w = { kind, id, d, timer: null }, heading = PopUp.heading(d);
         // `focus`: the control to focus after (#358: a page of the record window opened or left), else the one focused now
         w.redraw = (focus = null) => {
             const key = focus || (typeof document !== 'undefined' && d.el.contains?.(document.activeElement) ? document.activeElement?.getAttribute?.('data-key') : null);
-            const { body, footer } = draw();
-            d.body.innerHTML = `<div class="sp sp-win">${body}</div>`;
+            const { head, body, footer } = draw();
+            heading(head);
+            d.body.innerHTML = body;
             d.footer.replaceChildren(...(footer || []));
-            this.watchChips(d.body);
             if (key) [...(d.el.querySelectorAll?.('[data-key]') || [])].find(n => n.getAttribute('data-key') === key)?.focus?.({ preventScroll: true });
         };
         d.el.addEventListener('click', (e) => {
@@ -34,10 +34,6 @@ Object.assign(SportsPage.prototype, {
             if (!el || !d.el.contains(el) || el.disabled) return;
             act(el.getAttribute('data-act'), el, e);
         });
-        // a logo that does not load becomes its monogram disc, as on the page
-        d.el.addEventListener('error', (e) => this.badgeFallback(e), true);
-        this.held = null;
-        this.holdRows(d.el);
         this.window = w;
         w.redraw();
         d.open(opener || undefined);
@@ -48,7 +44,7 @@ Object.assign(SportsPage.prototype, {
 
     /**
      * #358: the usual Start early and Finish late (what the server applies when none is sent): Settings' padding, and for
-     * a game ESPN follows (a card's game, a team rule's games, a schedule naming its game) Finish late 0, ESPN's end.
+     * a game ESPN follows (a card's game, a schedule naming its game) Finish late 0, ESPN's end.
      * Codex #358 (medium): a usual that is Settings' is null until this window's read of Settings has answered (never a
      * guess a press could count from); a failed read leaves it null.
      */
@@ -56,12 +52,7 @@ Object.assign(SportsPage.prototype, {
         const d = st.defaults || {};
         const pre = Number.isInteger(d.defaultPreBufferMin) ? d.defaultPreBufferMin : null;
         const settingsPost = Number.isInteger(d.defaultPostBufferMin) ? d.defaultPostBufferMin : null;
-        let game;
-        if (st.rec) game = Boolean(st.schedule && st.schedule.gameId);
-        else {
-            const what = st.whats[st.what] || { kind: 'this' };
-            game = what.kind === 'team' || what.kind === 'this';
-        }
+        const game = !st.rec || Boolean(st.schedule && st.schedule.gameId);
         return { pre, post: game ? 0 : settingsPost };
     },
 
@@ -71,47 +62,14 @@ Object.assign(SportsPage.prototype, {
         return { pre: st.pre != null ? st.pre : u.pre, post: st.post != null ? st.post : u.post, usual: u };
     },
 
-    /** #358: the Extra time row's value: "Usual" while both are the usual, else "2 min early, 8 min late". */
-    extraWords(st) {
-        const p = this.recordPad(st);
-        if (p.pre === p.usual.pre && p.post === p.usual.post) return 'Usual';
-        // a usual not known yet (Settings unread) is left untouched: only the other is named
-        if (p.pre == null) return `${p.post} min late`;
-        if (p.post == null) return `${p.pre} min early`;
-        return `${p.pre} min early, ${p.post} min late`;
-    },
-
     /** #358: one minute more or less (`field` pre or post), within the server's ranges (0-60, 0-180); false when it can't. */
     stepPad(st, field, delta) {
         if (SportsPage.padLocks(st)[field]) return false;
-        const p = this.recordPad(st), max = field === 'pre' ? SportsPage.MAX_PRE : SportsPage.MAX_POST;
-        // Codex #358 (medium): nothing to count from until Settings has answered
-        if (p[field] == null) return false;
-        const next = Math.min(max, Math.max(0, p[field] + delta));
-        if (next === p[field]) return false;
+        const p = this.recordPad(st), next = ExtraTime.step(p, field, delta);
+        if (next === null) return false;
         st[field] = next;
         SportsPage.dropUsual(st, p.usual);
         return true;
-    },
-
-    /** The What choices (RecordPlan.whats): this game; every game of the followed team, else of each side; every game of its league. */
-    recordWhats(g) {
-        const out = [{ kind: 'this' }];
-        const team = this.teamFor(g);
-        const names = team ? [team.name] : Array.isArray(g.competitors) && g.competitors.length === 2 ? g.competitors.map(c => c && c.name).filter(Boolean) : [];
-        // the sport is resolved when drawn and when saved (the catalogue may come after the page opened)
-        for (const name of names) out.push({ kind: 'team', name, sport: team ? team.sport : null });
-        const league = String(g.league || '').trim();
-        if (league && league.toLowerCase() !== 'sport') out.push({ kind: 'league', league });
-        return out;
-    },
-
-    /** #358: a What choice's words (the date is the header's alone). */
-    whatLabel(w, st) {
-        if (w.kind === 'this') return 'This game';
-        if (w.kind === 'team') return `Every ${w.name} game`;
-        const name = SportView.label(w.league, this.labels);
-        return (st.g.competitors || []).length === 2 ? `Every ${name} game` : `Everything in ${name}`;
     },
 
     /**
@@ -131,14 +89,18 @@ Object.assign(SportsPage.prototype, {
         const other = pick && SportsPage.recordingOf(g) ? airings.findIndex(a => !SportView.sameDay(a.start, ev.start)) : 0; // Record another day: that day
         const index = channel ? airings.findIndex(a => a.key === channel) : Math.max(0, other);
         const lost = index < 0 ? (g.channels || []).find(c => SportsPage.channelKey(c) === channel) : null;
-        // #358: `screen` the window's page: main (the two rows), channel or extra (Extra time)
-        const st = { g, airings, index, what: 0, whats: rec ? [] : this.recordWhats(g), screen: 'main',
+        // #358: `screen` the window's page: main (the two rows), quality or extra (Extra time)
+        const st = { g, airings, index, screen: 'main',
             pre: null, post: null, defaults: null, schedule: null, rec, loaded: !rec, gone: false, busy: false, want: channel, move: null,
             error: lost && !rec ? `${lost.name} isn’t showing the game any more. Choose a channel to record on.` : null };
         const w = this.makeWindow({ kind: 'record', id, title: g.title, opener, label: `${rec ? 'Change recording of' : 'Record'} ${g.title}`,
             draw: () => this.recordMarkup(st), act: (name, el) => this.recordAct(name, el, st) });
         w.st = st;
-        this.holdSteppers(w, st);
+        ExtraTime.listen(w.d.el, (field, delta) => {
+            const moved = this.window === w && this.stepPad(st, field, delta);
+            if (moved) w.redraw();
+            return moved;
+        });
         if (rec) this.loadSchedule(st, w);
         this.loadRecordDefaults(w, st);
         return w;
@@ -155,42 +117,6 @@ Object.assign(SportsPage.prototype, {
         if (!s || typeof s !== 'object') return;
         st.defaults = { defaultPreBufferMin: s.defaultPreBufferMin, defaultPostBufferMin: s.defaultPostBufferMin };
         if (this.window === w) w.redraw();
-    },
-
-    /**
-     * #358: a − or + held down repeats (one minute each time) until it is let go; the click that ends a hold adds nothing
-     * more. A single press is the click (recordAct), so a keyboard works the same.
-     */
-    holdSteppers(w, st) {
-        const el = w.d.el;
-        let timer = null;
-        w.heldStep = false;
-        // let go anywhere (the pressed button is redrawn as it repeats, so the release may land elsewhere); the click
-        // that follows a hold, if any, comes in the same turn: after it, a press (or a key) steps again
-        const stop = () => {
-            const was = timer !== null || w.heldStep;
-            clearTimeout(timer); timer = null;
-            document.removeEventListener('pointerup', stop); document.removeEventListener('pointercancel', stop);
-            if (was) setTimeout(() => { w.heldStep = false; }, 0);
-        };
-        el.addEventListener('pointerdown', (e) => {
-            stop();
-            w.heldStep = false;
-            const b = e.target?.closest?.('[data-act="r-step"]');
-            if (!b || b.disabled) return;
-            document.addEventListener('pointerup', stop); document.addEventListener('pointercancel', stop);
-            const field = b.getAttribute('data-field'), delta = Number(b.getAttribute('data-delta')) || 0;
-            const tick = (ms) => {
-                timer = setTimeout(() => {
-                    w.heldStep = true;
-                    if (this.window !== w || !this.stepPad(st, field, delta)) return stop();
-                    w.redraw();
-                    tick(SportsPage.STEP_REPEAT_MS);
-                }, ms);
-            };
-            tick(SportsPage.HOLD_MS);
-        });
-        el.addEventListener('pointerleave', stop);
     },
 
     /** Change recording's schedule as `GET /recordings/scheduled` lists it: its padding and status (C-M since 0444). */
@@ -271,157 +197,93 @@ Object.assign(SportsPage.prototype, {
     },
 
     /**
-     * The record window's content (no score: title, league, the date and time once, channels) and its buttons (#358, Mark's
-     * final design): the main page (What, then two rows: Channel and Extra time), or one of the pages they open (Channel:
-     * a row per channel; Extra time: Start early and Finish late, − and +), each with Back.
+     * The record window's content (no score: its heading is the game, its league, when, and whether it is set to record)
+     * and its buttons (#358; the pop-up's look: Mark, 22 Dec 2026): the main page (two rows: Quality and Extra time), or
+     * the page a row opens, with Back. Every game of a team is that team's own switch, in Settings › Sport (Q5).
      */
     recordMarkup(st) {
-        if (st.screen === 'channel') return this.recordChannelMarkup(st);
-        if (st.screen === 'extra') return this.recordExtraMarkup(st);
+        const g = st.g, a = st.airings[st.index] || st.airings[0];
+        const status = st.rec ? (st.schedule ? st.schedule.status : st.rec.status) : null;
+        const set = !st.rec ? '' : st.gone ? 'Ended' : status === 'recording' ? 'Recording now' : status === 'waiting' ? 'Waiting to record' : 'Set to record';
+        const head = this.popUpHead(g, [[SportView.label(g.league, this.labels), UI.dateTime(a.start)].filter(Boolean).join(' · '), set]);
+        const page = st.screen === 'quality' ? this.recordQualityMarkup(st) : st.screen === 'extra' ? this.recordExtraMarkup(st) : this.recordMainMarkup(st, status);
+        return { head, ...page };
+    },
+
+    recordMainMarkup(st, status) {
         const V = SportView, e = V.e, P = SportsPage, now = this.now(), g = st.g, changing = !!st.rec;
-        const chosen = st.airings[st.index] || null, a = chosen || st.airings[0], leagueName = V.label(g.league, this.labels);
-        const kicker = ['RECORD', leagueName ? String(leagueName).toUpperCase() : null].filter(Boolean).join(' · ');
-        const two = Array.isArray(g.competitors) && g.competitors.length === 2;
-        let html = `<div class="rhead">${two ? `<span class="rbadges" aria-hidden="true">${g.competitors.map(c => V.badge(c.name, c.logo, 40, g.league)).join('')}</span>` : ''}`
-            + `<span class="rht"><span class="rk">${e(kicker)}</span><span class="rmeta pig-amount">${e(`${P.day(a.start, now)} · ${P.range(a)}`)}</span></span></div>`;
-        const status = changing ? (st.schedule ? st.schedule.status : st.rec.status) : null;
-        if (changing) {
-            const words = st.gone ? 'Ended' : status === 'recording' ? 'Recording now' : status === 'waiting' ? 'Waiting to record' : 'Set to record';
-            html += `<p class="rset${st.gone ? ' off' : ''}"><span class="rdot" aria-hidden="true"></span>${e(words)}</p>`;
-        }
+        const chosen = st.airings[st.index] || null, a = chosen || st.airings[0];
+        let html = '';
         if (changing && st.move && !st.gone) {
             const on = (st.airings[st.index] && st.airings[st.index].c.name) || st.schedule.channel_name || '';
-            html += `<div class="rmove"><p>${e(on ? `Set to record on ${on}.` : 'Set to record on another channel.')}</p>`
-                + `<button type="button" class="pill" data-act="r-move" data-key="r:move"${st.busy ? ' disabled' : ''}>${V.ICON.rec}${e(`Record on ${st.move.c.name} instead`)}</button></div>`;
+            html += `<p class="popup-note">${e(on ? `Set to record on ${on}.` : 'Set to record on another channel.')}</p>`
+                + `<button type="button" class="popup-row" data-act="r-move" data-key="r:move"${st.busy ? ' disabled' : ''}><span class="popup-label">${e(`Record on ${st.move.c.name} instead`)}</span></button>`;
         }
-        // What: this game, or a rule (not when it is set to record: it is one schedule)
-        const what = st.whats[st.what];
-        if (st.whats.length) {
-            html += `<div class="rseg" role="radiogroup" aria-label="What to record" style="--n:${st.whats.length}">`;
-            const offs = [];
-            st.whats.forEach((w, i) => {
-                const on = i === st.what, off = (w.kind === 'team' && !this.teamSport(w, g)) || (w.kind === 'league' && Object.keys(this.catalog || {}).length > 0 && !Object.hasOwn(this.leagueSports, w.league)); // not in the catalogue: no fixtures
-                if (off) offs.push(this.whatLabel(w, st));
-                html += `<button type="button" class="rsegb${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-act="r-what" data-index="${i}" data-key="r:what:${i}"${off ? ' disabled' : ''}>${e(this.whatLabel(w, st))}</button>`;
-            });
-            html += '</div>';
-            // a choice that is off says why (no room in the switch)
-            if (offs.length) html += `<p class="rnote">${e(`${offs.join(', ')}: not available, PigTV doesn’t know this league’s sport.`)}</p>`;
+        // one feed to record: nothing to choose; set to record: it records where it was set (Record on … instead)
+        html += this.recordRow('quality', 'Quality', chosen ? P.feedWords(chosen.c) : 'Choose', !changing && (st.airings.length > 1 || !chosen));
+        html += this.recordRow('extra', 'Extra time', ExtraTime.words(this.recordPad(st)), !changing || (st.loaded && !st.gone));
+        if (!changing && a.start <= now) html += `<p class="popup-note">${e('It has started: only the rest of it is recorded.')}</p>`;
+        if (changing && st.gone) html += `<p class="popup-note">${e(P.GONE)}</p>`;
+        if (st.error) html += `<p class="popup-error" role="alert">${e(st.error)}</p>`;
+        // The buttons: Record game (Cancelling…); set to record: Save changes once there are some, and
+        // Cancel recording (Stop recording). Escape or a click outside leaves it as it was.
+        if (changing) {
+            if (st.gone) return { body: html, footer: [] };
+            const cancel = P.footerButton(status === 'recording' ? 'Stop recording' : 'Cancel recording', 'btn btn-secondary is-danger', 'r-cancel', st.busy);
+            return { body: html, footer: P.change(st) ? [P.footerButton('Save changes', 'btn btn-primary', 'r-save', st.busy), cancel] : [cancel] };
         }
-        // the two rows: Channel (none for a rule: it records each game on that game's own channel) and Extra time
-        const rows = [];
-        if (!what || what.kind === 'this') {
-            const c = chosen && chosen.c;
-            const value = c ? `<b>${e(c.name)}</b>${V.copyBadge(c)}` : '<b>Choose a channel</b>';
-            // one channel to record on: nothing to choose; set to record: it records where it was set (Record on … instead)
-            rows.push(this.recordRow('channel', 'Channel', value, !changing && (st.airings.length > 1 || !chosen)));
-        }
-        rows.push(this.recordRow('extra', 'Extra time', `<b>${e(this.extraWords(st))}</b>`, !changing || (st.loaded && !st.gone)));
-        html += `<div class="rlist">${rows.join('')}</div>`;
-        if (!changing && a.start <= now) html += `<p class="rnote">${e('It has started: only the rest of it is recorded.')}</p>`;
-        if (changing && st.gone) html += `<p class="rnote">${e(P.GONE)}</p>`;
-        if (st.error) html += `<p class="rerr" role="alert">${e(st.error)}</p>`;
-        // the buttons: Cancel and Record game (Record every game, Cancelling…); set to record: Cancel recording (Stop
-        // recording) and Done.
         // #353 (D-72): this airing's recording is being cancelled: a disabled "Cancelling…" in place of Record game
         // (Codex sign-off) from the card as the last refresh has it, never the one the window opened with
         // #347: or the server has refused it as still being cancelled (409 `cancelling`), until the schedule list says that
         // schedule's cancel has ended (recheckRefusal)
-        const going = !changing && chosen && (!what || what.kind === 'this') && (P.refusedHere(st) || P.cancellingFor(this.game(g.id) || g, chosen));
-        const primary = changing ? 'Done' : what && what.kind !== 'this' ? 'Record every game' : going ? 'Cancelling…' : 'Record game';
-        const off = st.busy || (!changing && (!!going || (!chosen && (!what || what.kind === 'this'))));
-        const second = changing
-            ? P.footerButton(status === 'recording' ? 'Stop recording' : 'Cancel recording', 'btn btn-danger', 'r-cancel', st.busy || st.gone)
-            : P.footerButton('Cancel', 'btn btn-secondary', 'r-close', st.busy);
-        return { body: html, footer: [second, P.footerButton(primary, 'btn btn-primary', 'r-save', off)] };
+        const going = chosen && (P.refusedHere(st) || P.cancellingFor(this.game(g.id) || g, chosen));
+        return { body: html, footer: [P.footerButton(going ? 'Cancelling…' : 'Record game', 'btn btn-primary', 'r-save', st.busy || !!going || !chosen)] };
     },
 
     /** #358: a row of the main page: its name, its value, and › when it opens a page (`opens`). */
     recordRow(to, name, value, opens) {
-        const inner = `<span class="rrn">${SportView.e(name)}</span><span class="rrv">${value}</span>`;
+        const e = SportView.e, inner = `<span class="popup-words"><span class="popup-label">${e(name)}</span></span><span class="popup-value pig-amount">${e(value)}</span>`;
         return opens
-            ? `<button type="button" class="rrow" data-act="r-screen" data-to="${to}" data-key="r:row:${to}">${inner}<span class="rchev" aria-hidden="true">${SportView.ICON.chev}</span></button>`
-            : `<div class="rrow">${inner}</div>`;
+            ? `<button type="button" class="popup-row" data-act="r-screen" data-to="${to}" data-key="r:row:${to}">${inner}${PopUp.CHEVRON}</button>`
+            : `<div class="popup-row">${inner}</div>`;
     },
 
     /**
-     * #358: the Channel page: one row per channel name (D-65: a row with several qualities has its chips, the chosen one
-     * pressed), a tick on the chosen one, BEST on the first; the day and time only when the airings differ in time (a
-     * Test's two days, a later showing). Choosing one returns to the main page.
+     * The Quality page: every feed showing the game, best first, its quality and then its channel (S17), a tick on the
+     * chosen one; the day and time only when the airings differ in time (a Test's two days, a later showing). Choosing
+     * one returns to the main page.
      */
-    recordChannelMarkup(st) {
-        const V = SportView, e = V.e, P = SportsPage, now = this.now();
-        let html = `${P.subHead('Channel')}<div class="ron rlist" role="radiogroup" aria-label="Channel">`;
-        const first = st.airings[0];
+    recordQualityMarkup(st) {
+        const V = SportView, e = V.e, first = st.airings[0];
         const timed = st.airings.some(x => x.start !== first.start || x.end !== first.end);
-        const indexOf = (c) => st.airings.findIndex(x => x.c === c);
-        V.channelGroups(st.airings.map(x => x.c)).forEach((row, n) => {
-            const copies = row.chips.flatMap(x => x.channels), single = copies.length === 1;
-            const picked = copies.find(c => indexOf(c) === st.index) || null;
-            const i = indexOf(picked || row.chips[0].channels[0]), x = st.airings[i], on = !!picked;
-            const days = P.severalAirings(row);
-            const chips = row.chips.length > 1 ? this.chipsHtml(row, (chip) => { const k = indexOf(chip.channels[0]);
-                return ` type="button" data-act="r-on" data-index="${k}" data-key="r:q:${k}" aria-label="${e(`Record ${row.name} in ${P.chipWords(row, chip, days)}`)}"`; }, picked, days) : '';
-            const shownChip = picked ? row.chips.find(ch => ch.channels.includes(picked)) : row.chips[0];
-            const badge = row.chips.length > 1 ? this.bestBadge(row, shownChip.q) : single ? V.copyBadge(x.c) : V.qualityBadge(row.chips[0].q);
-            const when = timed ? `<span class="pig-amount">${e(`${P.day(x.start, now)} ${P.range(x)}`)}</span>` : '';
-            const best = n === 0 ? '<span class="rbest">BEST</span>' : '';
-            const button = `<button type="button" class="rchoice rch${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-act="r-on" data-index="${i}" data-key="r:on:${i}"><span class="rtick" aria-hidden="true">${on ? P.TICK : ''}</span><span class="rcht"><b>${e(single ? x.c.name : row.name)}</b>${when}</span>${best}${badge}</button>`;
-            html += chips ? `<div class="rchg"${this.phone ? ` data-hold="${e(row.key)}"` : ''}>${button}${chips}</div>` : button;
+        const rows = V.feeds(st.airings.map(x => x.c)).map(({ c, q }) => {
+            const i = st.airings.findIndex(x => x.c === c), x = st.airings[i], on = i === st.index;
+            const sub = [c.name, timed ? UI.dateRange(x.start, x.end) : ''].filter(Boolean).join(' · ');
+            return `<button type="button" class="popup-row" role="radio" aria-checked="${on}" data-act="r-on" data-index="${i}" data-key="r:on:${i}"><span class="popup-words">`
+                + `<span class="popup-label">${e(V.qualityWords(q))}</span><span class="popup-sub pig-amount">${e(sub)}</span></span>${on ? '<span class="popup-tick" aria-hidden="true">✓</span>' : ''}</button>`;
         });
-        html += '</div>';
-        return { body: html, footer: [] };
+        return { body: `${PopUp.backHtml('Quality')}<div class="popup-group" role="radiogroup" aria-label="Quality">${rows.join('')}</div>`, footer: [] };
     },
 
-    /**
-     * #358: the Extra time page: Start early and Finish late, one minute per press of − or + (held: repeats), within the
-     * server's ranges; no words besides. Once it records Start early is "Started", with no − or +.
-     */
+    /** #358: the Extra time page: the two steppers, no words besides. Once it records Start early is "Started", with no − or +. */
     recordExtraMarkup(st) {
-        const e = SportView.e, P = SportsPage, p = this.recordPad(st), locks = P.padLocks(st);
         const started = !!st.rec && !!st.schedule && st.schedule.status === 'recording';
-        const stepper = (field, name, max) => {
-            const locked = locks[field], id = `sp-rec-${field}`;
-            // Codex #358 (medium): a usual not known yet (Settings unread) shows "—", with − and + off
-            const unknown = p[field] == null;
-            const value = field === 'pre' && started ? 'Started' : unknown ? '—' : `${p[field]} min`;
-            const btn = (delta, label, sign, off) => `<button type="button" class="rstep" data-act="r-step" data-field="${field}" data-delta="${delta}" data-key="r:${field}:${delta}" aria-label="${label}" aria-controls="${id}"${off ? ' disabled' : ''}>${sign}</button>`;
-            return `<div class="rstepper${locked ? ' off' : ''}"><span class="rrn">${e(name)}</span>`
-                + (locked ? '' : btn(-1, `${name}: one minute less`, '−', unknown || p[field] <= 0))
-                + `<span class="rval pig-amount" id="${id}" aria-live="polite">${e(value)}</span>`
-                + (locked ? '' : btn(1, `${name}: one minute more`, '+', unknown || p[field] >= max)) + '</div>';
-        };
-        const html = `${P.subHead('Extra time')}${stepper('pre', 'Start early', P.MAX_PRE)}${stepper('post', 'Finish late', P.MAX_POST)}`
-            + (st.error ? `<p class="rerr" role="alert">${e(st.error)}</p>` : '');
-        return { body: html, footer: [] };
+        return { body: PopUp.backHtml('Extra time') + ExtraTime.html(this.recordPad(st), { locks: SportsPage.padLocks(st), started })
+            + (st.error ? `<p class="popup-error" role="alert">${SportView.e(st.error)}</p>` : ''), footer: [] };
     },
 
     recordAct(name, el, st) {
         const w = this.window;
         switch (name) {
-            case 'r-what':
-                // Codex #358 (medium): a change equal to the old What's usual is not carried over to the new one
-                SportsPage.dropUsual(st, this.recordUsual(st));
-                st.what = Number(el.getAttribute('data-index')) || 0;
-                return w?.redraw();
-            case 'r-on': st.index = Number(el.getAttribute('data-index')) || 0; st.error = null; st.screen = 'main'; return w?.redraw('r:row:channel');
+            case 'r-on': st.index = Number(el.getAttribute('data-index')) || 0; st.error = null; st.screen = 'main'; return w?.redraw('r:row:quality');
             case 'r-screen': {
                 const to = el.getAttribute('data-to'), from = st.screen;
-                st.screen = to === 'channel' || to === 'extra' ? to : 'main';
+                st.screen = to === 'quality' || to === 'extra' ? to : 'main';
                 return w?.redraw(st.screen === 'main' ? `r:row:${from}` : 'r:back');
             }
-            case 'r-step':
-                // the click that ends a hold has stepped already
-                if (w && w.heldStep) { w.heldStep = false; return undefined; }
-                if (this.stepPad(st, el.getAttribute('data-field'), Number(el.getAttribute('data-delta')) || 0)) w?.redraw();
-                return undefined;
-            case 'r-close': return this.closeWindow();
             case 'r-cancel': return this.cancelRecording(st);
             case 'r-move': return this.moveRecording(st, w);
-            // set to record: Done saves what changed (PUT), else only closes
-            case 'r-save':
-                if (st.rec && !st.busy && (!st.loaded || st.gone || !st.schedule || !SportsPage.change(st))) return this.closeWindow();
-                return this.saveRecord(st, w);
+            case 'r-save': return this.saveRecord(st, w);
             default: return undefined;
         }
     },
@@ -563,7 +425,7 @@ Object.assign(SportsPage.prototype, {
         this.refresh();
     },
 
-    /** The primary button: Save changes (PUT), a rule (C-M `team`, or `sport` for a league), or this game on the chosen channel. */
+    /** The primary button: Save changes (PUT), or this game on the chosen channel. */
     async saveRecord(st, w) {
         if (st.busy) return;
         if (st.rec && (st.gone || !st.schedule || !SportsPage.change(st))) {
@@ -614,18 +476,6 @@ Object.assign(SportsPage.prototype, {
             await failing('The recording could not be changed.', () => API.recordings.updateScheduled(st.rec.id, body));
             return 'Recording changed.';
         }
-        const what = st.whats[st.what] || { kind: 'this' };
-        if (what.kind === 'team') {
-            // always a `team` rule (the team's games from the fixture), never a guide keyword
-            const sport = this.teamSport(what, g);
-            if (!sport) throw plain('PigTV doesn’t know this league’s sport, so every game of the team can’t be recorded.');
-            await failing('The rule could not be added.', () => API.recordings.addRule({ kind: 'team', match: what.name, sport, ...pad }));
-            return `Recording every ${what.name} game.`;
-        }
-        if (what.kind === 'league') {
-            await failing('The rule could not be added.', () => API.recordings.addRule({ kind: 'sport', match: what.league, ...pad }));
-            return `Recording every ${SportView.label(what.league, this.labels)} game.`;
-        }
         // #347 (Codex sign-off, high): the chosen airing first; only a schedule of THAT airing is this recording
         const a = st.airings[st.index];
         if (!a) throw plain('Choose a channel to record on.');
@@ -662,8 +512,8 @@ Object.assign(SportsPage, {
     },
 
     /**
-     * Codex #358 (medium): a new recording or rule keeps no change that equals the usual (back to it with + then −): it is
-     * left unsent, so the server applies its own usual, never a copy pinned under a What with a different one.
+     * Codex #358 (medium): a new recording keeps no change that equals the usual (back to it with + then −): it is
+     * left unsent, so the server applies its own usual, never a copy of it.
      */
     dropUsual(st, usual) {
         if (st.rec) return;
@@ -681,12 +531,8 @@ Object.assign(SportsPage, {
     }
 });
 
- // D-65: touch and hold, as iOS's long press
-/** #358: Extra time's steppers: the server's ranges (C-M: 0-60 and 0-180 whole minutes), and a held press's pace. */
-SportsPage.MAX_PRE = 60;
-SportsPage.MAX_POST = 180;
-SportsPage.STEP_REPEAT_MS = 90;
-SportsPage.TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+/** A feed to record, as the Quality row names it: its quality, or its channel's name when nothing says what it is. */
+SportsPage.feedWords = (c) => { const q = SportView.qualityOf(c); return q.label ? SportView.qualityWords(q) : c.name; };
 /** A record window button (its footer). */
 SportsPage.footerButton = (text, cls, name, disabled = false) => {
     const b = document.createElement('button');
@@ -694,5 +540,3 @@ SportsPage.footerButton = (text, cls, name, disabled = false) => {
     if (disabled) b.disabled = true;
     return b;
 };
-/** #358: a record window page's Back and its heading. */
-SportsPage.subHead = (title) => `<button type="button" class="rback" data-act="r-screen" data-to="main" data-key="r:back">${SportView.ICON.back}Back</button><h3 class="rsub">${SportView.e(title)}</h3>`;
