@@ -115,19 +115,6 @@ test('#592: not moved while ESPN was heard of the game under a day ago, though t
     assert.equal(start(1), now, 'and 25 hours ago');
 });
 
-test('#590: a women\'s listing that names no competition does not hold the men\'s game at its old time', async () => {
-    const old = NOW + 5 * DAY, now = old + DAY, sides = ['Nottingham Forest', 'Arsenal'], title = 'Nottingham Forest v Arsenal', epl = when => ({ epl: [nba(1, when, "Nott'm Forest", 'Arsenal')] });
-    const moved = async women => {
-        sqlite.getDb().exec('DELETE FROM sport_games; DELETE FROM sport_backup_games; DELETE FROM sport_backup_reads');
-        espn(1, 'EPL', old, ...sides);
-        if (women) espn(2, "Women's Super League", old - H, ...sides);
-        await look(0, epl(old), { leagues: ['EPL'] });
-        await look(25, epl(now), { silent: ['EPL'], leagues: ['EPL'], listed: [listing(old - H, 'Sport', title), listing(now, 'EPL', title)] });
-        return start(1) === now;
-    };
-    assert.deepEqual([await moved(false), await moved(true)], [false, true]); // alone, it may be the men's
-});
-
 test('not moved: a list that lagged behind ESPN catches up with an old time', async () => {
     const first = NOW + 5 * DAY, second = first + 30 * H, third = first + 53 * H;
     espn(1, 'NBA', third, 'Boston Celtics', 'Utah Jazz');

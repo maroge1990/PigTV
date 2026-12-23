@@ -153,7 +153,8 @@ function leagueOf(e: GuideEvent, has: (league: string) => boolean): string {
 
 const isUnset = (g: Wanted): boolean => g.startKnown === false && !isOff(g.state);
 
-async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): Promise<Listings<E>> {
+/** `byChannel`: a listing that names no competition and fits several games is, on a channel named for one's competition, that game's: a copy with those channels alone. */
+async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[], { byChannel = false } = {}): Promise<Listings<E>> {
     const joined = new Map<string, E[]>(games.map(g => [g.id, []])), loose = new Set<E>(), pause = slicer();
     const gamesIn = new Map<string, Wanted[]>(), eventsIn = new Map<string, E[]>(), unnamed: E[] = [], leagues = new Map<E, string>();
     for (const g of games) if (g.league) (gamesIn.get(g.league) || gamesIn.set(g.league, []).get(g.league)!).push(g);
@@ -203,7 +204,7 @@ async function listingsOf<E extends GuideEvent>(games: Wanted[], events: E[]): P
     }
     // (one that names a competition, and is of none of its games, may still be another's)
     const taken = new Set([...[...joined.values()].flat(), ...loose]);
-    await unnamedListings(games.filter(g => !isUnset(g)), unnamed.filter(e => !taken.has(e)), joined, pause);
+    await unnamedListings(games.filter(g => !isUnset(g)), unnamed.filter(e => !taken.has(e)), joined, pause, byChannel);
     return { joined, loose };
 }
 
@@ -286,8 +287,8 @@ async function likely<E extends GuideEvent>(all: Prepared[], listings: Listing<E
     }
 }
 
-/** The one game a listing that names both sides but no competition ("Football: Arsenal v Chelsea") is of; null when it fits none, or several. */
-function onlyGame(games: JoinCandidate[]): (event: GuideEvent) => JoinGame | null {
+/** The games a listing that names both sides but no competition ("Football: Arsenal v Chelsea") fits. */
+function gamesFor(games: JoinCandidate[]): (event: GuideEvent) => JoinGame[] {
     const ready = new Map<string, Prepared>(), byHour = new Map<number, JoinGame[]>();
     for (const g of games as JoinGame[]) if (g.league && g.competitors.length === 2) {
         const hour = Math.floor(g.start / H);
@@ -295,24 +296,29 @@ function onlyGame(games: JoinCandidate[]): (event: GuideEvent) => JoinGame | nul
     }
     return event => {
         const parsed = gameJoin.prepareEvent(event);
-        if (!parsed.pairs.length) return null;
+        if (!parsed.pairs.length) return [];
         const hour = Math.floor(event.start / H), near = [-2, -1, 0, 1, 2].flatMap(d => byHour.get(hour + d) || []);
-        const fits = near.filter(g => {
+        return near.filter(g => {
             if (Math.abs(g.start - event.start) > NEAR_MS || notOf(g, event.start, event.end) || !sportFits(event.league, g.league)) return false;
             if (!ready.has(g.id)) ready.set(g.id, gameJoin.prepareGame(g));
             return gameJoin.sameGame(ready.get(g.id)!, { ...parsed, event: { ...event, league: g.league } });
         });
-        return fits.length === 1 ? fits[0]! : null;
     };
 }
 
-async function unnamedListings<E extends GuideEvent>(games: JoinCandidate[], events: E[], joined: Map<string, E[]>, pause: () => Promise<void> | undefined): Promise<void> {
+async function unnamedListings<E extends GuideEvent>(games: JoinCandidate[], events: E[], joined: Map<string, E[]>, pause: () => Promise<void> | undefined, byChannel: boolean): Promise<void> {
     if (!events.length) return;
-    const gameOf = onlyGame(games);
+    const gamesOf = gamesFor(games);
     for (const event of events) {
         await pause();
-        const game = gameOf(event);
-        if (game) joined.get(game.id)!.push(event);
+        const fits = gamesOf(event);
+        if (fits.length === 1) joined.get(fits[0]!.id)!.push(event);
+        else if (byChannel && fits.length) for (const game of fits) {
+            // the channel may say which ("Premier League 1"), for itself alone
+            if (fits.some(g => g !== game && g.league === game.league)) continue;
+            const channels = (event.channels || []).filter(c => classify.detectLeague(c.name) === game.league);
+            if (channels.length) joined.get(game.id)!.push({ ...event, channels });
+        }
     }
 }
 
@@ -323,11 +329,11 @@ async function unnamedListings<E extends GuideEvent>(games: JoinCandidate[], eve
  */
 function competitionsOf<E extends GuideEvent>(events: Iterable<E>, games: () => JoinCandidate[]): Map<E, string> {
     const out = new Map<E, string>();
-    let gameOf: ReturnType<typeof onlyGame> | null = null;
+    let gamesOf: ReturnType<typeof gamesFor> | null = null;
     for (const e of events) {
         if ((e.kind && e.kind !== 'event') || classify.canonicalLeague(e.league)) continue;
-        const game = (gameOf ??= onlyGame(games()))(e);
-        if (game) out.set(e, game.league);
+        const fits = (gamesOf ??= gamesFor(games()))(e);
+        if (fits.length === 1) out.set(e, fits[0]!.league);
     }
     return out;
 }

@@ -76,8 +76,8 @@ async function guideOf(now: number, pass: Pass): Promise<Guide> {
     return { events, catalogue, listings: await joinOf(catalogue, events) };
 }
 /** The listings of each game (fixtureListings), with all it was asked of. One starting long after a game already played is a repeat of it, whatever the channel says. */
-async function joinOf(catalogue: officialGames.OfficialGame[], events: SportEvent[]): Promise<Joined> {
-    const listings: Joined = { ...await fixtureListings.listingsOf(catalogue, events as (SportEvent & { league: string })[]) as fixtureListings.Listings<SportEvent>, events };
+async function joinOf(catalogue: officialGames.OfficialGame[], events: SportEvent[], options: { byChannel?: boolean } = {}): Promise<Joined> {
+    const listings: Joined = { ...await fixtureListings.listingsOf(catalogue, events as (SportEvent & { league: string })[], options) as fixtureListings.Listings<SportEvent>, events };
     for (const g of catalogue) {
         const on = listings.joined.get(g.id)!, late = (ev: SportEvent): boolean => ev.start > g.start + 90 * 60e3;
         if (g.state === 'finished' && oneMatch(g) && on.some(late) && sportsFixtures.seenOver(g.id)) listings.joined.set(g.id, on.filter(ev => !late(ev)));
@@ -143,9 +143,10 @@ export async function gameCandidates(rule: Rule, now: number, { games = null, ev
     if (calledOff(game.id) || (game.state === 'finished' && sportsFixtures.seenOver(game.id))) return [];
     // 0467 (0465 Codex round 1, high): joined against the whole catalogue (the matcher rejects ambiguous joins and gives a
     // listing to the nearest game only when it sees the others), then only this game is kept. Every league's, not only its
-    // own: a listing that names no competition may be the women's game of the same clubs (#590).
+    // own: a listing that names no competition may be the women's game of the same clubs (#590),
+    // unless its channel is named for the competition.
     const leagues = [...new Set([...gameRuleLeagues(), game.league])].sort(), key = leagues.join('|');
-    const read = async (): Promise<Joined> => joinOf(all, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues })).events);
+    const read = async (): Promise<Joined> => joinOf(all, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues })).events, { byChannel: true });
     const kept = pass.games ??= new Map();
     if (!kept.has(key)) kept.set(key, read());
     return gameAirings([game], await kept.get(key)!, now);
