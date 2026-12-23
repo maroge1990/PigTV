@@ -57,7 +57,7 @@ function page(API) {
     context.window = context;
     loadUi(context);
     vm.runInContext(settingsSource(), context);
-    return { settings: newSettingsPage(context), el };
+    return { settings: newSettingsPage(context), el, context };
 }
 
 test('Providers shows the sync interval the server holds, read when it opens (it could show 24 hours for another value)', async () => {
@@ -98,4 +98,19 @@ test('notifications are read once when Status opens, and saved together', async 
     await el('notify-save').listeners.click();
     assert.deepEqual(sent, [{ notifyWebhookUrl: 'https://ntfy.example/other', notifyWebhookFormat: 'text' }]);
     assert.equal(el('notify-status').textContent, 'Saved');
+});
+
+test('Providers reads its sync and User-Agent settings when it opens, and Status its hardware with the details', () => {
+    const { settings, context } = page({});
+    const read = [];
+    settings.providers = { load: () => read.push('providers') };
+    settings.providerOptions = { loadProviderOptions: () => read.push('options') };
+    settings.loadPanel('providers');
+    assert.deepEqual(read, ['providers', 'options']);
+    const vm = require('node:vm');
+    vm.runInContext(require('./helpers/webSource').webSource('js/pages/StatusPage.js'), context);
+    const status = new context.StatusPage({ pages: { settings: { hardware: { loadHardwareInfo: () => read.push('hardware') } } } });
+    status.loadEpgCategories = () => {};
+    status.loadExtras();
+    assert.deepEqual(read.slice(2), ['hardware']);
 });

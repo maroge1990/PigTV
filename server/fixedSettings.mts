@@ -3,6 +3,9 @@
  * 0494). `settings.get()` lays these over what is stored, and `settings.update()` never saves one, so what an older server
  * stored, a restored backup or an older page sends changes nothing. They stay in the settings object because playback, ingest
  * and recording read them there.
+ *
+ * One exception: an encoder an older server stored still counts (ENCODERS), because Auto takes the best encoder found and
+ * can't fall back to software when that one fails. It can't be chosen any more, only kept.
  */
 const FIXED = Object.freeze({
     segmentedRecordings: true,      // R3: record as segments in appdata (watch from the start), MP4 to the share at the end
@@ -14,4 +17,5 @@ const FIXED = Object.freeze({
     vaapiCpuScale: true,            // CPU scale and hwupload, instead of the full-GPU VAAPI pipeline
     recordingPromptTimeoutMin: 3    // no answer this long after a recording is due: it takes the stream
 });
+export const ENCODERS: readonly string[] = ['nvenc', 'amf', 'qsv', 'vaapi', 'software'];
 export default FIXED;

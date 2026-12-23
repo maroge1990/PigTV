@@ -12,7 +12,8 @@
  * which nothing could set).
  * Compressing a recording was removed on 22 Dec 2026 (Mark): `postRecordCodec`, `postRecordBitrateKbps`,
  * `postRecordKeepOriginal`. So was the web's arrow-keys switch (`arrowKeysChangeChannel`): they change the channel.
- * So was the pilot's list of groups a sync never imports (`importExclusions`): hiding a group does the job.
+ * So was the pilot's list of groups a sync never imports (`importExclusions`): hiding a group does the job,
+ * and a stored list is turned into hidden groups at the next sync (services/hiddenChannels.mts).
  */
 const RETIRED: readonly string[] = Object.freeze(['autoPlayNextEpisode', 'autoTranscode', 'forceProxy', 'forceRemux', 'forceTranscode',
     'forceVideoTranscode', 'probeCacheTTL', 'requireStreamAuth', 'seriesProbeCacheDays', 'showMovies', 'showSeries',

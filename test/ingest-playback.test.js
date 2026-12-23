@@ -537,7 +537,8 @@ test('0909 (#371): a renewal meeting a cached finite analysis starts no session 
     } finally { replaceExport(strategy, 'resolve', resolve); }
 });
 
-test('R1-H3: renewal turned off (on by default since 0924) renews nothing, even with relay recovery and shared ingest on', async () => {
+test('R1-H3: renewal turned off (on by default since 0924) renews nothing, even with relay recovery and shared ingest on', async (t) => {
+    t.after(() => db.settings._fixedForTests({ ingestReconnectRenewal: true }));
     db.settings._fixedForTests({ ingestReconnectRenewal: false }); await db.settings.update({ relayEnabled: true });
     Object.assign(ingest.tuning, { backoffMs: [40] });
     const r = await play('pos_1', 'tv');
