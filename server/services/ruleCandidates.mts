@@ -41,7 +41,7 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
         if (!pick || pick.start > now + SPORT_HOURS * 3600 * 1000) return;
         const { ch } = pick;
         out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
-            sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null, ...(game ? { fixtureId: game.id } : {}) });
+            sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null, ...(game ? { fixtureId: game.id, ...(pick !== next ? { refused: () => saidNo(game.id, pick) } : {}) } : {}) });
     };
     const followsListing = (ev: SportEvent): boolean => follows(ev.title, ev.aliases || [], ev.league);
     const isGame = (ev: SportEvent): boolean => !ev.kind || ev.kind === 'event';
@@ -131,12 +131,19 @@ const onAir = (g: officialGames.OfficialGame, a: { start: number; end: number },
     a.start <= now && a.end > now && a.end > g.start + NEAR_MS && g.startKnown && g.state !== 'finished' && !officialGames.isOff(g.state);
 /** The booking `s` was over this time: for more than half of the shorter, by the end it was made with (the guide may have moved it into the next session). */
 const SAME_TIME = 'MIN(COALESCE(s.program_end_original, s.program_end), @end) - MAX(s.program_start, @start) > MIN(COALESCE(s.program_end_original, s.program_end) - s.program_start, @end - @start) / 2';
+/** ... and of this game: linked to it, a Test's day, or of no known game on the airing's own channel (made from the guide by hand). */
+const OF_GAME = `(s.sport_game_id = @gameId OR EXISTS (SELECT 1 FROM schedule_fixture f WHERE f.schedule_id = s.id AND f.game_id = @gameId)
+    OR (s.sport_game_id IS NULL AND NOT EXISTS (SELECT 1 FROM schedule_fixture f WHERE f.schedule_id = s.id) AND s.source_id = @sourceId
+        AND CASE WHEN s.channel_stable_id IS NULL THEN s.channel_item_id = @itemId ELSE s.channel_stable_id = @stableId END))`;
+/** A viewer cancelled it. A rule's booking that is no longer wanted loses its rule_id; before schedule_viewer_no, one still a rule's is all that tells. */
+const VIEWER_NO = "(s.status = 'cancelled' AND (s.rule_id IS NOT NULL OR EXISTS (SELECT 1 FROM schedule_viewer_no v WHERE v.schedule_id = s.id)))";
+interface Airing { ch: EventChannel; start: number; end: number }
+const booking = (which: string, gameId: string, { ch, start, end }: Airing): boolean => Boolean(db().prepare(`SELECT 1 FROM scheduled_recordings s WHERE ${SAME_TIME} AND ${OF_GAME} AND (${which}) LIMIT 1`)
+    .get({ gameId, start, end, sourceId: ch.sourceId, itemId: bareChannelId(ch.id), stableId: ch.stableId || null }));
 /** Whether a day or session of this game (a Test, a race) had a booking over this time, one a viewer cancelled too: such a game has no booking of its own to go by (noteFixture), and its listing changes in the guide while it is on. */
-const hadOne = (gameId: string, a: { start: number; end: number }): boolean => Boolean(db().prepare(`SELECT 1 FROM scheduled_recordings s WHERE ${SAME_TIME}
-    AND (s.status <> 'cancelled' OR s.rule_id IS NOT NULL) AND (s.sport_game_id = @gameId OR EXISTS (SELECT 1 FROM schedule_fixture f WHERE f.schedule_id = s.id AND f.game_id = @gameId)) LIMIT 1`).get({ gameId, start: a.start, end: a.end }));
-/** A viewer cancelled this game's booking over this time, or stopped it: another rule does not start it again. One before it is on is a rule's to book, as ever. */
-const saidNo = (gameId: string, a: { start: number; end: number }): boolean => Boolean(db().prepare(`SELECT 1 FROM scheduled_recordings s WHERE ${SAME_TIME}
-    AND s.sport_game_id = @gameId AND ((s.status = 'cancelled' AND s.rule_id IS NOT NULL) OR s.status = 'completed') LIMIT 1`).get({ gameId, start: a.start, end: a.end }));
+const hadOne = (gameId: string, a: Airing): boolean => booking(`s.status <> 'cancelled' OR ${VIEWER_NO}`, gameId, a);
+/** A viewer cancelled this game's booking over this time, or stopped it: a rule does not start it again. One before it is on is a rule's to book, as ever. */
+const saidNo = (gameId: string, a: Airing): boolean => booking(`${VIEWER_NO} OR s.status = 'completed'`, gameId, a);
 /**
  * Is the showing on air to be recorded, though another is to come? When it has about as much of the game still to be played (three
  * quarters). Before play also only without a gap between them, and not for one that starts with the game (NEAR_MS); once play has
@@ -257,7 +264,7 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         const { e, ch } = pick;
         out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: e.title, titles: [e.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
             sourceId: ch.sourceId, channelId: bareChannelId(ch.id), stableId: ch.stableId || null,
-            channelName: ch.name, channelLogo: ch.logo || null, description: null,
+            channelName: ch.name, channelLogo: ch.logo || null, description: null, ...(anyRule && pick !== next ? { refused: () => saidNo(g.id, pick) } : {}),
             ...(g.startKnown ? {} : { listed: s => events.some(ev => (ev.channels || []).some(c => { const a = airingOf(ev, c); return a.start === s.program_start
                 && s.source_id === c.sourceId && (s.channel_stable_id ? s.channel_stable_id === c.stableId : s.channel_item_id === bareChannelId(c.id)) && fold(ev.title) === fold(s.title); })) }) });
     }
