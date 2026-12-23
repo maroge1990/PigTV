@@ -11,7 +11,7 @@ import { recordingWindow, stopOf } from './recordingWindow.mts';
 import { clashOutcome, shutOut, storedHolds } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
-import { channelIdentity, openRow, noChannel } from './recordingRoute.mts';
+import { channelIdentity, openRow, noChannel, forgetGone } from './recordingRoute.mts';
 import { active } from './recordingCapture.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as notify from './notify.mts';
@@ -348,6 +348,7 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
     })();
     if (result.error) return result;
     if (result.same) return { row: listScheduled().find(r => r.id === id) || withImage(result.same) };
+    forgetGone(id);
     coordinator.clearPrompt(id); // a viewer asked for the old channel's connection is asked no more
     choiceEpoch++; // a start under way re-checks (startStillWanted: the row no longer names its channel)
     console.log(`[Recordings] Schedule #${id} "${result.to!.title}" moved from ${result.from!.channel_name || '?'} to ${result.to!.channel_name || '?'}`);
