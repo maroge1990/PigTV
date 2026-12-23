@@ -7,13 +7,14 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { browser, answer, page } = require('./helpers/sportWeb');
 
-async function harness({ row = {}, press = true } = {}) {
+async function harness({ row = {}, press = true, list = null } = {}) {
     const calls = [];
     const f = answer(); // nxt: set to record, scheduleId 4
     let deleted = false;
     const b = browser({ request: async (m, url, body) => {
         calls.push([m, url, body]);
         if (m === 'POST' && url.endsWith('/cancel')) { deleted = true; return {}; } // #417: the cancel-only route
+        if (url === '/recordings/scheduled' && list) return list();
         if (url === '/recordings/scheduled') return deleted ? [] : [{ id: 4, status: 'scheduled', pre_buffer_min: 2, post_buffer_min: 15, source_id: 1, channel_item_id: '102', channel_stable_id: 's2', channel_name: 'Stan Sport 2', ...row }];
         if (url === '/sports/front') return JSON.parse(JSON.stringify(f)); // the server still lists it until the cancel is sent
         return url === '/sports/pages/preferences' ? { spoilerFree: false } : {};
@@ -100,4 +101,15 @@ test('one that begins during its Undo is not cancelled: it is back on the game, 
     const later = await harness({ row: { program_start: Date.now() + 600000 } });
     await later.undo().commit({ keepalive: true });
     assert.equal(later.deletes().length, 1);
+});
+
+test('its booking never read, and no answer or no time for one: not sent, since its lead-in may have begun', async () => {
+    for (const ctl of [{}, { keepalive: true }]) {
+        const h = await harness({ list: () => { throw new Error('offline'); } });
+        await h.undo().commit(ctl);
+        await h.settle();
+        assert.equal(h.deletes().length, 0);
+        assert.equal(h.p.game('nxt').recording.status, 'scheduled', 'back on the game, not said to record');
+        assert.match(h.b.context.toasts.at(-1)[0], /could not be checked, so it was not cancelled\./);
+    }
 });

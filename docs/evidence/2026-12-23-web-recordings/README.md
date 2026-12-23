@@ -11,3 +11,6 @@ Chromium against a server with made-up recordings, bookings and rules; no real p
   list open; preparing), then a phone upright and on its side. Driven with a mouse, keys and touch on a made-up ten-minute film: drag,
   preview, Skip break, Auto-skip, fading, tap to show and hide, Escape. No page errors.
 - Not run here: playing a real recording from the page, Safari, Firefox, a real phone, the MacBook gate.
+- Second review, fixed: a double click opened two players, one of them for good; the resume place was saved as 0 before it was reached;
+  a first tap pressed the control it brought up; Cancel, close, Cancel again lost the Undo; Sport could stop one in its lead-in. Driven
+  again in Chromium: the double click, a page left while it is looked up or asks, resume and Try again, the first and second tap.

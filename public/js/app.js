@@ -355,6 +355,7 @@ class App {
         });
 
         // Notify page controllers
+        this.pages.recordings?.leavePlay?.(); // Sport and Search play recordings too
         if (this.pages[this.currentPage]?.hide) {
             this.pages[this.currentPage].hide();
         }

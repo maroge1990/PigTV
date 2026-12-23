@@ -35,7 +35,7 @@ function browser() {
     const asked = [];
     context.PopUp = { askStop: async (title) => { asked.push(title); return asked.answer !== false; } };
     const guide = Object.create(context.EpgGuide.prototype);
-    Object.assign(guide, { schedules: [] });
+    Object.assign(guide, { schedules: [], cancelled: new Set() });
     const played = [];
     guide.playChannel = async (...args) => { played.push(args); };
     return { context, document, guide, calls, played, asked };
@@ -288,4 +288,44 @@ test('a cancel after its Undo goes by a fresh answer; without one, by the start 
     assert.equal(await run({ start: now + 2 * MIN, pre: 5, fail: true }), 0, 'no answer, and its lead-in has begun');
     assert.equal(await run({ start: now + 10 * MIN, pre: 5, fail: true }), 1, 'no answer, not begun');
     assert.equal(await run({ start: now + 2 * MIN, pre: 5, ctl: { keepalive: true } }), 0, 'the page going, its lead-in begun');
+});
+
+test('Cancel, Close, open again, Cancel on a slow server: one cancel, and its Undo is the last word', async () => {
+    const { document, guide, calls, context } = browser();
+    const p = programme(SOON), row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
+    guide.schedules = [row];
+    const answers = [], undoables = [];
+    context.API.recordings.getScheduledWithRecent = () => new Promise((r) => { answers.push(() => r([row])); });
+    context.UI.undoable = (message, opts) => { undoables.push(opts); };
+    await guide.showProgramDetails(p);
+    const first = button(document, 'modal-cancel-recording').onclick({});
+    dialogEl(document).close();
+    await guide.showProgramDetails(p);
+    const dialogs = document.body.querySelectorAll('dialog');
+    const second = dialogs[dialogs.length - 1].querySelector('#modal-cancel-recording').onclick({});
+    answers.forEach(a => a());
+    await Promise.all([first, second]);
+    assert.equal(undoables.length, 1, 'the closed menu cancels nothing');
+    // a refresh of the Guide during the Undo does not list it again, to be cancelled a second time
+    context.API.recordings.getScheduledWithRecent = async () => [row];
+    await guide.loadSchedules();
+    assert.equal(guide.schedules.length, 0);
+    await undoables[0].undo();
+    assert.equal(guide.schedules.length, 1);
+    assert.deepEqual(calls, []);
+});
+
+test('Cancel, then the menu closed while it is checked: nothing is cancelled', async () => {
+    const { document, guide, calls, context } = browser();
+    const p = programme(SOON), row = { id: 41, status: 'scheduled', source_id: 1, channel_item_id: 'pos_4', program_start: Date.parse(p.start) };
+    guide.schedules = [row];
+    let answer;
+    context.API.recordings.getScheduledWithRecent = () => new Promise((r) => { answer = () => r([row]); });
+    context.UI.undoable = () => assert.fail('cancelled');
+    await guide.showProgramDetails(p);
+    const pressed = button(document, 'modal-cancel-recording').onclick({});
+    dialogEl(document).close();
+    answer();
+    await pressed;
+    assert.deepEqual([calls.length, guide.schedules.length], [0, 1]);
 });

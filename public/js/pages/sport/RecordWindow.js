@@ -479,10 +479,10 @@ Object.assign(SportsPage.prototype, {
                 const done = () => { Promise.resolve(this.refresh()).finally(() => this.cancels.delete(id)); };
                 const ended = (err) => !!err && (err.status === 410 || (err.status === 409 && err.code === 'ended'));
                 entry.sending = this.hasStarted(id, st, ctl).then((started) => {
-                    if (started) {
-                        recording.status = 'recording';
+                    if (started !== false) {
+                        if (started) recording.status = 'recording';
                         restore();
-                        UI.toast(`${g.title} has started recording, so it was not cancelled.`);
+                        UI.toast(started ? `${g.title} has started recording, so it was not cancelled.` : `The recording of ${g.title} could not be checked, so it was not cancelled.`);
                         return this.refresh();
                     }
                     const sent = API.recordings.cancelScheduled(id, { keepalive: true });
@@ -504,16 +504,18 @@ Object.assign(SportsPage.prototype, {
 
     /**
      * Whether a booking whose cancel is about to be sent has begun in its 10 s Undo: then only Stop, which asks, ends it.
-     * Asked again of the server; with the page going (`ctl`, UI.undoable's), or no answer, its start having passed says so.
+     * Asked again of the server; with the page going (`ctl`, UI.undoable's), or no answer, its start less its
+     * lead-in having passed says so. Null: not known (its booking was never read either), so nothing is sent.
      */
-    async hasStarted(id, { schedule, g }, ctl = {}) {
+    async hasStarted(id, st, ctl = {}) {
         ctl.hold?.();
         if (!(ctl.leaving ?? ctl.keepalive)) {
             const rows = await Promise.race([API.recordings.getScheduled().catch(() => null), ...(ctl.left ? [ctl.left.then(() => null)] : [])]);
             if (Array.isArray(rows)) return rows.some(r => r && r.id === id && r.status === 'recording');
         }
-        const start = schedule ? Number(schedule.program_start) - (Number(schedule.pre_buffer_min) || 0) * 60000 : SportView.event(g)?.start;
-        return Number.isFinite(start) && start <= Date.now();
+        const { schedule } = st; // read meanwhile, perhaps
+        const start = schedule ? Number(schedule.program_start) - (Number(schedule.pre_buffer_min) || 0) * 60000 : NaN;
+        return Number.isFinite(start) ? start <= Date.now() : null;
     },
 
     async stopRecording(st) {

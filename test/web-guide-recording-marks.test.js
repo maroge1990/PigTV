@@ -21,7 +21,7 @@ function browser(scheduledRows) {
     loadUi(context);
     vm.runInContext(webSource('js/components/EpgGuide.js'), context);
     const guide = Object.create(context.EpgGuide.prototype);
-    Object.assign(guide, { schedules: [], pixelsPerMinute: 1 });
+    Object.assign(guide, { schedules: [], cancelled: new Set(), pixelsPerMinute: 1 });
     return { context, document, guide };
 }
 const HOUR = 3600000;

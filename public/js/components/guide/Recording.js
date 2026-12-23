@@ -55,7 +55,7 @@ Object.assign(EpgGuide.prototype, {
     async loadSchedules() {
         try {
             const rows = await API.recordings.getScheduledWithRecent();
-            this.schedules = (Array.isArray(rows) ? rows : []).filter(EpgGuide.isActiveSchedule);
+            this.schedules = (Array.isArray(rows) ? rows : []).filter((r) => EpgGuide.isActiveSchedule(r) && !this.cancelled.has(r.id));
         } catch (err) {
             return false;
         }
