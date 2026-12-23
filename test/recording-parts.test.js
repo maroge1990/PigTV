@@ -283,6 +283,70 @@ test('a stream that is cut off or damaged is an error, not an end, and is not re
     assert.equal(asked, 0);
 });
 
+/** ffmpeg's fragments, as recordingMedia.joinJob asks for them, of a source that begins at `at` seconds. */
+const fragments = (list, at) => new mp4Join.Fragments(require('node:child_process').spawn('ffmpeg', ['-v', 'error', ...list, '-output_ts_offset', at.toFixed(6), '-avoid_negative_ts', 'disabled', '-use_editlist', '0',
+    '-movflags', 'frag_keyframe+empty_moov+delay_moov+default_base_moof+frag_discont', '-f', 'mp4', 'pipe:1'], { stdio: ['ignore', 'pipe', 'inherit'] }).stdout);
+const picture = (at, seconds = 12) => () => fragments(['-f', 'lavfi', '-i', `testsrc2=size=320x180:rate=25:duration=${seconds}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p', '-video_track_timescale', '90000'], at);
+const dolby = (seconds, at = 0) => fragments(['-f', 'lavfi', '-i', `sine=frequency=500:sample_rate=48000:duration=${seconds}`, '-c:a', 'ac3'], at);
+const packets = (file, entry) => spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', `packet=${entry}`, '-of', 'csv=p=0', file], { encoding: 'utf8' }).stdout.trim().split('\n').map(parseFloat);
+const framesIn = (file) => played(file, '-map', '0:v:0', '-fps_mode', 'passthrough', '-vf', 'scale=2:2', '-pix_fmt', 'gray', '-f', 'rawvideo').length / 4;
+
+const inTrack = (file, ...path) => path.reduce((x, type) => mp4Join.boxes(x).find(y => y.type === type).body,
+    mp4Join.readHead(mp4Join.boxes(fs.readFileSync(file)).find(x => x.type === 'moov').body).tracks[0].trak);
+
+test('a picture that begins a few ticks after the sound is shown', { skip }, async () => {
+    for (const ticks of [0, 1, 2, 3, 4, 5, 9]) {
+        const out = path.join(sandbox, 'late.mp4');
+        await mp4Join.join(out, [picture(ticks / 90000, 2)], dolby(2, 256 / 48000), 2); // its encoder begins 256 samples early: now at 0
+        const elst = inTrack(out, 'edts', 'elst');
+        assert.ok(elst.readBigInt64BE(8 + (elst.readUInt32BE(4) - 1) * 20 + 8) >= 0n, `${ticks} ticks: its place in the track`);
+        assert.equal(framesIn(out), 50, `${ticks} ticks late`);
+    }
+});
+
+test('an index that does not fit in the room at the front goes to the end, and the file plays', { skip }, async () => {
+    const out = path.join(sandbox, 'behind.mp4');
+    await mp4Join.join(out, [picture(0)], dolby(12), -29); // room for 1.7 KB
+    const order = mp4Join.boxes(fs.readFileSync(out)).map(x => x.type);
+    assert.deepEqual(order, ['ftyp', 'free', 'mdat', 'moov']);
+    assert.equal(framesIn(out), 300);
+});
+
+test('parts that overlap by two frames: each picture is stamped after the one before it, and all are there', { skip }, async () => {
+    const out = path.join(sandbox, 'overlap.mp4');
+    await mp4Join.join(out, [picture(0, 4), picture(3.92, 4)], null, 8);
+    const stts = inTrack(out, 'mdia', 'minf', 'stbl', 'stts'); // read here: ffprobe mends a length below 0 without a word
+    for (let i = 0; i < stts.readUInt32BE(4); i++) assert.ok(stts.readInt32BE(12 + i * 8) > 0, 'no picture lasts less than nothing');
+    assert.equal(packets(out, 'dts_time').length, 200);
+    assert.ok(Math.abs(Math.max(...packets(out, 'pts_time')) - 7.88) < 0.01, 'and the last one at its time');
+});
+
+test('a try the server\'s stop cut off does not count; more than three in a row do', { skip }, async () => {
+    const { id, workDir } = captured([source('h264+aac'), source('hevc+aac')]);
+    const real = media.nativeTools.ffmpeg, mark = path.join(workDir, 'trying');
+    let joined = 0;
+    media.nativeTools.ffmpeg = async (args, opts) => { if (opts.command) joined++; return { code: 1, tail: ['no'] }; };
+    try {
+        for (const [cut, counts] of [['0', 2], ['1', 2], ['2', 2]]) { // two tries were begun, and the second was cut off
+            recordings.setSegmentFields(id, { segment_attempts: 2 });
+            fs.writeFileSync(mark, cut);
+            await segments.finishOne(recordings.getById(id));
+            assert.equal(recordings.getById(id).segment_attempts, counts);
+            assert.equal(fs.existsSync(mark), false, 'it failed: that is no cut');
+        }
+        assert.equal(joined, 3, 'joined again, not made plainly');
+        await segments.finishOne(recordings.getById(id)); // the third that fails
+        assert.equal(joined, 3);
+        assert.equal(path.extname(recordings.getById(id).file_path), '.ts');
+    } finally { media.nativeTools.ffmpeg = real; }
+    await engine.deleteRecording(id);
+    const other = captured([source('h264+aac')]);
+    assert.equal(segments.epochs(other.workDir).length, 1);
+    const pieces = load('services/recordingPieces.mts');
+    assert.deepEqual([1, 2, 3, 4, 5].map(() => pieces.tryBegins(other.workDir)), [false, true, true, true, false]);
+    await engine.deleteRecording(other.id);
+});
+
 test('a stall, or the server\'s own end, ends the ffmpegs of a join that write nothing', { skip: process.platform === 'win32' && 'a shell script' }, async () => {
     const real = media.tools.ffmpegPath, stuck = path.join(sandbox, 'stuck-join'), begun = path.join(sandbox, 'stuck-pids');
     fs.writeFileSync(stuck, `#!/bin/sh\necho $$ >> '${begun}'\nexec sleep 60\n`, { mode: 0o755 });
@@ -299,8 +363,12 @@ test('a stall, or the server\'s own end, ends the ffmpegs of a join that write n
     fs.rmSync(begun);
     const child = require('node:child_process').spawn(process.execPath, [media.JOIN_CHILD, job], { stdio: ['pipe', 'ignore', 'ignore'] });
     await until(() => pids().length);
+    const at = Date.now();
     child.stdin.destroy(); // what the server's end does
-    await new Promise(r => child.on('exit', r));
+    await Promise.race([new Promise(r => child.on('exit', r)), new Promise(r => setTimeout(r, 10000).unref())]);
+    const took = Date.now() - at;
+    child.kill('SIGKILL');
+    assert.ok(took < 5000, `at once, not when its ffmpegs end by themselves: ${took} ms`);
     await until(() => !alive().length);
     assert.deepEqual(alive(), [], 'after the server');
     assert.equal(media.tools.ffmpegPath, real);

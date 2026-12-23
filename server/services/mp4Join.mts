@@ -186,7 +186,8 @@ function trakOf(t: Track, id: number, zero: number): { trak: Buffer; ticks: numb
         table('stsc', 0, 3, starts), full('stsz', 0, u32(0, n), ...slices(t.size)), full('co64', 0, u32(t.chunks.length), offsets));
     // Where its time zero lies: later than its first sample (what comes before is not played: an encoder's lead-in), or earlier (nothing is played until it begins).
     const wait = Math.max(0, Math.round((t.begins - zero) * MOVIE_TICKS));
-    const into = Math.round((wait ? t.begins : zero) * ticks) - t.dts[0]!;
+    // Never below 0: -1 means that nothing is shown, and a track a few ticks late (less than `wait` can say) would give that.
+    const into = Math.max(0, Math.round((wait ? t.begins : zero) * ticks) - t.dts[0]!);
     const shown = Math.max(1, Math.round((length - into) / ticks * MOVIE_TICKS));
     const edts = box('edts', full('elst', 1, u32(wait ? 2 : 1), ...(wait ? [u64(wait), u64(-1), u32(0x10000)] : []), u64(shown), u64(into), u32(0x10000)));
     const rebuilt = (b: Buffer): Buffer => Buffer.concat(boxes(b).map(({ type, body }) => {

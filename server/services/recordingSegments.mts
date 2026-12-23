@@ -358,10 +358,12 @@ async function finishNow(rec: RecordingRow): Promise<void> {
         console.warn(`[Recordings] #${rec.id} waits: the recordings folder is not responding`);
         return;
     }
-    const before = rec.segment_attempts || 0;
+    const counted = rec.segment_attempts || 0;
+    const before = pieces.tryBegins(rec.work_dir!) && counted > 0 ? counted - 1 : counted;
     if (before >= MAX_FINISH_ATTEMPTS) {
         // #287: its remux attempts are used up (the .ts that followed met a share that did not answer): only the .ts
         // delivery is tried again, never another remux.
+        pieces.tryEnded(rec.work_dir!);
         await deliverLastResort(rec, stitched);
         return;
     }
@@ -378,7 +380,7 @@ async function finishNow(rec: RecordingRow): Promise<void> {
         // #287: a share that stopped answering is not a failed attempt: it stays 'finishing' for the next tick.
         if (owned(rec.id)) recordingsDb.setSegmentFields(rec.id, { segment_attempts: before });
         console.warn(`[Recordings] #${rec.id} waits: the recordings folder stopped responding while its file was put there; it is tried again`);
-    }
+    } finally { pieces.tryEnded(rec.work_dir!); }
 }
 
 /** The .ts once the remux has failed MAX_FINISH_ATTEMPTS times; a share that does not answer leaves it for the next tick. */
@@ -492,6 +494,7 @@ async function finishAttempt(rec: RecordingRow, stitched: Stitched, attempts: nu
     if (problem && owned(rec.id)) {
         console.error(`[Recordings] Could not make the MP4 of #${rec.id} (attempt ${attempts}): ${problem}`);
         if (attempts < MAX_FINISH_ATTEMPTS) return;
+        pieces.tryEnded(rec.work_dir!); // it failed: a stop while the .ts is copied gives nothing back
         await deliverLastResort(rec, stitched); // the attempt stays counted: the remux did fail
         return;
     }
