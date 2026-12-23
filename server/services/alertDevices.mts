@@ -39,8 +39,12 @@ function register(r: Registration, now = Date.now()): 'ok' | 'newId' | 'stale' {
         if (held && held.user_id !== user && held.token !== r.token) return 'newId';
         if (r.seq !== undefined) {
             const gone = db.prepare<[string, string], { seq: number }>('SELECT seq FROM push_retired WHERE install_id = ? AND user_id = ?').get(r.installId, user);
-            const later = db.prepare<[string, string, number], { n: number }>('SELECT COUNT(*) AS n FROM push_devices WHERE (install_id = ? OR token = ?) AND seq > ?').get(r.installId, r.token, r.seq)!.n;
-            if ((gone && gone.seq >= r.seq) || later) return 'stale';
+            const later = db.prepare<[string, number], { n: number }>('SELECT COUNT(*) AS n FROM push_devices WHERE install_id = ? AND seq > ?').get(r.installId, r.seq)!.n;
+            // the address's highest number outlives its rows: the next account may have come and gone
+            const seen = db.prepare<[string], { seq: number }>('SELECT seq FROM push_seen WHERE token = ?').get(r.token);
+            if ((gone && gone.seq >= r.seq) || later || (seen && seen.seq > r.seq)) return 'stale';
+            db.prepare('DELETE FROM push_seen WHERE at < ?').run(now - RETIRED_MS);
+            db.prepare('INSERT INTO push_seen (token, seq, at) VALUES (?, ?, ?) ON CONFLICT (token) DO UPDATE SET seq = excluded.seq, at = excluded.at').run(r.token, r.seq, now);
         }
         db.prepare('DELETE FROM push_devices WHERE install_id = ? OR token = ?').run(r.installId, r.token);
         // another account's: what was waiting for the last one is not for whoever holds the phone now
@@ -62,6 +66,8 @@ function remove(installId: string, userId: number | string, seq?: number, now = 
             db.prepare('DELETE FROM push_retired WHERE at < ?').run(now - RETIRED_MS);
             db.prepare(`INSERT INTO push_retired (install_id, user_id, seq, at) VALUES (?, ?, ?, ?)
                 ON CONFLICT (install_id, user_id) DO UPDATE SET seq = MAX(seq, excluded.seq), at = excluded.at`).run(installId, user, seq, now);
+            db.prepare('UPDATE push_seen SET seq = MAX(seq, ?), at = ? WHERE token IN (SELECT token FROM push_devices WHERE install_id = ? AND user_id = ?)')
+                .run(seq, now, installId, user);
         }
         return db.prepare('DELETE FROM push_devices WHERE install_id = ? AND user_id = ?').run(installId, user).changes > 0;
     })();

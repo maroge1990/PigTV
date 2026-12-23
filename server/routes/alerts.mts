@@ -80,7 +80,7 @@ router.put('/devices/:installId', async (req, res) => {
     if (!installId) return;
     const { token, platform, name, on = true, seq: given } = (isObject(req.body) ? req.body : {}) as { token?: unknown; platform?: unknown; name?: unknown; on?: unknown; seq?: unknown };
     const seq = seqOf(given);
-    if (seq === null) return bad(res, 'seq must be a whole number');
+    if (typeof seq !== 'number') return bad(res, 'seq, a whole number higher than the last one sent, is required');
     if (typeof token !== 'string' || !TOKEN.test(token)) return bad(res, 'token must be the address Apple gave the app, in hex');
     if (typeof platform !== 'string' || !PLATFORMS.includes(platform)) return bad(res, 'platform must be iPhone or iPad');
     if (typeof on !== 'boolean') return bad(res, 'on must be true or false');

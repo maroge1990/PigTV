@@ -89,7 +89,7 @@ beforeEach(async () => {
     fs.writeFileSync(keyFile, pem, { mode: 0o600 });
     process.env.PIGTV_PUSH_TEAM_ID = TEAM;
     pushKey._reset(); alerts._reset();
-    sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM push_retired; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
+    sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM push_retired; DELETE FROM push_seen; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
         DELETE FROM recordings; DELETE FROM scheduled_recordings; DELETE FROM recording_positions;`);
 });
 
@@ -98,7 +98,8 @@ async function call(user, method, where = '', body) {
     const res = await fetch(base + where, { method, headers: { Authorization: `Bearer ${typeof user === 'string' ? user : await tokenOf(user)}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: res.status, body: await res.json() };
 }
-const join = (user, n = 1, more = {}) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(n), platform: 'iPhone', name: `Phone ${n}`, ...more });
+let seq = 100;
+const join = (user, n = 1, more = {}) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(n), platform: 'iPhone', name: `Phone ${n}`, seq: ++seq, ...more });
 /** A device listening, and what was there before it noted. */
 async function listen(user = mark, n = 1) { assert.equal((await join(user, n)).status, 200); await pass(); assert.deepEqual(asked, []); }
 
@@ -190,6 +191,12 @@ test('a registration that arrives late cannot take the address back', async () =
     assert.deepEqual([late.status, late.body.code], [409, 'stale']);
     assert.deepEqual((await call(anna, 'GET')).body.devices.map(d => d.installId), [install(2)]);
     assert.equal((await put(mark, 1, 40)).status, 200); // made after both: asked for again
+    // the next account came and went: the address still remembers it
+    assert.equal((await put(anna, 2, 50)).status, 200);
+    assert.equal((await call(anna, 'DELETE', `/devices/${install(2)}?seq=60`)).status, 200);
+    const later = await put(mark, 4, 45);
+    assert.deepEqual([later.status, later.body.code], [409, 'stale']);
+    assert.equal((await call(mark, 'PUT', `/devices/${install(5)}`, { token: phone(1), platform: 'iPhone' })).status, 400); // no number, no entry
 });
 
 test('what was there before the first device registered is never told, and signing out and in again does not bring it back', async () => {
@@ -324,19 +331,19 @@ test('an app that changes hands takes nothing of the last account with it', asyn
     assert.deepEqual(asked.map(a => a.token), [phone(2)]);
     assert.deepEqual((await call(mark, 'GET')).body.devices.map(d => d.installId), [install(2)]);
     // an address belongs to one app: a new install of it takes it over
-    await call(anna, 'PUT', `/devices/${install(9)}`, { token: phone(1), platform: 'iPad' });
+    await call(anna, 'PUT', `/devices/${install(9)}`, { token: phone(1), platform: 'iPad', seq: ++seq });
     assert.deepEqual((await call(anna, 'GET')).body.devices.map(d => [d.installId, d.platform]), [[install(9), 'iPad']]);
 });
 
 test('another account’s app cannot take a registration over by its id alone; the phone itself, which has both, can', async () => {
     await listen(mark, 1);
-    const res = await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(5), platform: 'iPhone' });
+    const res = await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(5), platform: 'iPhone', seq: ++seq });
     assert.deepEqual([res.status, res.body.code], [409, 'newId']);
     finished(); await pass();
     assert.deepEqual(asked.map(a => a.token), [phone(1)]);
     assert.equal((await call(anna, 'GET')).body.devices.length, 0);
-    assert.equal((await call(mark, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone' })).status, 200); // its own, at a new address
-    assert.equal((await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone' })).status, 200);
+    assert.equal((await call(mark, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone', seq: ++seq })).status, 200); // its own, at a new address
+    assert.equal((await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone', seq: ++seq })).status, 200);
     assert.equal((await call(mark, 'GET')).body.devices.length, 0);
 });
 
@@ -352,7 +359,7 @@ test('a revoked device, a new password and a deleted account end their alerts', 
     const { code } = deviceAuth.startPairing({ name: 'iPad', platform: 'iPadOS' });
     const { deviceId } = deviceAuth.approvePairing(code, await db.users.getById(mark.id));
     const token = sqlite.getDb().prepare('SELECT token FROM pairing_codes WHERE code = ?').get(code).token;
-    assert.equal((await call(token, 'PUT', `/devices/${install(5)}`, { token: phone(5), platform: 'iPad' })).status, 200);
+    assert.equal((await call(token, 'PUT', `/devices/${install(5)}`, { token: phone(5), platform: 'iPad', seq: ++seq })).status, 200);
     await join(mark, 1);
     deviceAuth.revokeDevice(mark.id, deviceId);
     assert.deepEqual((await call(mark, 'GET')).body.devices.map(d => d.installId), [install(1)]);
@@ -397,7 +404,7 @@ test('what a client may not set is refused whole', async () => {
     for (const body of [{}, { kinds: { nonsense: true } }, { kinds: { recordingReady: 'no' } }, { kinds: [] }, { quietHours: { from: '24:00' } }, { quietHours: { on: 1 } }, { quietHours: { until: '07:00' } }]) {
         assert.equal((await call(mark, 'PUT', '', body)).status, 400, JSON.stringify(body));
     }
-    assert.equal((await call(mark, 'PUT', '/devices/abc', { token: phone(1), platform: 'iPhone' })).status, 400);
+    assert.equal((await call(mark, 'PUT', '/devices/abc', { token: phone(1), platform: 'iPhone', seq: ++seq })).status, 400);
     for (const more of [{ token: '../../x' }, { token: 'abc' }, { platform: 'AppleTV' }, { on: 'yes' }]) assert.equal((await join(mark, 1, more)).status, 400, JSON.stringify(more));
 });
 

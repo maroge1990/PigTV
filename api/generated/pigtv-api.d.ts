@@ -3723,7 +3723,7 @@ export interface operations {
                     /** @default true */
                     on?: boolean;
                     /** @description This write's number, higher than the app's last */
-                    seq?: number;
+                    seq: number;
                 };
             };
         };
