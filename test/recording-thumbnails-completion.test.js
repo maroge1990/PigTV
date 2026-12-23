@@ -66,7 +66,7 @@ before(async () => {
     sqlite.getDb().prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id, stream_url)
         VALUES (?, ?, 'pos_1', 'live', 'Fox Sports 505', 'Sport', 0, 1, 's101', ?)`).run(`${A.id}:pos_1`, A.id, 'http://strong.invalid/live/u/p/101.ts');
     fs.mkdirSync(share, { recursive: true });
-    await db.settings.update({ recordingsPath: share, minFreeSpaceGB: 0, maxConcurrentRecordings: 5, adDetectionEnabled: false });
+    await db.settings.update({ recordingsPath: share, minFreeSpaceGB: 0, maxProviderStreams: 6, adDetectionEnabled: false });
     engine.init({ ffmpegPath: fake.path, ffprobePath: path.join(sandbox, 'no-ffprobe') });
     engine.shutdown(); // the tests drive tick() themselves
     const user = await db.users.create({ username: 'owner', role: 'admin' });

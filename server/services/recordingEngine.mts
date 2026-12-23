@@ -136,7 +136,7 @@ function hasFreeSpace(dir: string, minGB: number, factor = 1): { ok: boolean; fr
 
 // #12: why a due recording waits for the recording slot, and why it was missed if it never got one.
 const SLOT_REASON = 'Another recording is using the recording slot.';
-const SLOT_MISSED = 'Other recordings used every recording slot for the whole programme (Settings → Recordings: simultaneous recordings).';
+const SLOT_MISSED = 'Other recordings used the connections for recording for the whole programme.';
 
 /** #12: how many provider connections the active recordings hold (recordings on one shared ingest are one). */
 function recordingConnections(): number {
@@ -1089,7 +1089,7 @@ async function tick(): Promise<void> {
             // "the window passed" is not.
             const wasWaiting = schedule.status === 'waiting';
             setScheduleStatus(schedule.id, 'missed', {
-                error: wasWaiting && schedule.error === SLOT_REASON ? SLOT_MISSED
+                error: wasWaiting && (schedule.error === SLOT_REASON || schedule.error === coordinator.RECORDING_USING) ? SLOT_MISSED
                     : wasWaiting && String(schedule.error || '').startsWith(CLASH_PREFIX) ? `Not recorded. ${schedule.error}`
                     : wasWaiting ? 'Playback continued for the whole programme, so the provider stream was never free.'
                         : 'Recording window passed without starting.'

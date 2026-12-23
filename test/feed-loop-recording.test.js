@@ -98,8 +98,7 @@ before(async () => {
         ].filter(c => !routing.isQuarantined(c.providerId, c.channelKey)),
         primaryKey: 'ff', channelName: 'FOX Footy', backupsConfigured: true, channelProviders: 2
     }));
-    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5,
-        maxProviderStreams: 1 });
+    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxProviderStreams: 1 });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: 'ffprobe' });
     engine.shutdown();
     stubNativeTools(engine);

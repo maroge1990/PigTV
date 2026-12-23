@@ -55,7 +55,7 @@ before(async () => {
         candidates: [{ providerId: A.id, providerName: 'Strong8K', role: 'primary', via: 'primary', url: streamUrl(), channelKey: 'nfl', channelName: 'NFL Network' }],
         primaryKey: 'nfl', channelName: 'NFL Network', backupsConfigured: backups, channelProviders: 1
     }));
-    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5, maxProviderStreams: 2 });
+    await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxProviderStreams: 6 });
     engine.init({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' });
     engine.shutdown();
     stubNativeTools(engine);

@@ -52,7 +52,7 @@ export interface Settings {
   userAgentPreset: string; userAgentCustom: string; hwEncoder: string;
   vaapiCpuScale: boolean; ingestReconnectRenewal: boolean; relayEnabled: boolean; standbyEnabled: boolean;
   sharedIngestEnabled: boolean; vaapiHwDecode: boolean;
-  recordingsPath: string; defaultPreBufferMin: number; defaultPostBufferMin: number; maxConcurrentRecordings: number;
+  recordingsPath: string; defaultPreBufferMin: number; defaultPostBufferMin: number;
   minFreeSpaceGB: number; segmentedRecordings: boolean;
   maxProviderStreams: number; viewerIdleTimeoutSec: number; recordingPromptLeadMin: number; recordingPromptTimeoutMin: number;
   warmNextChannel: boolean; adDetectionEnabled: boolean; adAutoSkip: boolean;
@@ -90,7 +90,6 @@ export function getDefaultSettings(): Settings {
     recordingsPath: '/app/recordings', // Where recorded files are written (mount your storage here)
     defaultPreBufferMin: 1,        // Minutes to start recording before the scheduled program start
     defaultPostBufferMin: 5,       // Minutes to keep recording after the scheduled program end
-    maxConcurrentRecordings: 1,    // Safety cap on simultaneous recordings
     minFreeSpaceGB: 10,            // Refuse to start (and stop) recordings below this much free space
     // Provider stream coordination
     maxProviderStreams: 1,         // How many simultaneous connections the provider allows

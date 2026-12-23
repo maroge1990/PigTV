@@ -131,8 +131,7 @@ before(async () => {
     item.run(`${A.id}:pos_4`, A.id, 'pos_4', 'Shaky', 4, 'shaky', `${base}/dies.ts`);
     item.run(`${A.id}:pos_5`, A.id, 'pos_5', 'Quiet', 5, 'quiet', `${base}/quiet.ts`);
     item.run(`${A.id}:pos_6`, A.id, 'pos_6', 'Bursty', 6, 'bursty', `${base}/bursty.ts`);
-    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxConcurrentRecordings: 5,
-        maxProviderStreams: 1 });
+    db.settings._fixedForTests({ sharedIngestEnabled: true }); await db.settings.update({ recordingsPath: path.join(sandbox, 'recordings'), minFreeSpaceGB: 0, maxProviderStreams: 1 });
     engine.init({ ffmpegPath: FFMPEG, ffprobePath: 'ffprobe' });
     engine.shutdown();
     stubNativeTools(engine); // the remux and its checks at the end of a recording are stood in for
@@ -207,14 +206,16 @@ test('two recordings of one channel share one connection, even at a limit of 1; 
     assert.equal(active.length, 2);
     assert.equal(active[0].ingestKey, active[1].ingestKey);
     assert.equal(coordinator.canRecordFreely(A.id, await db.settings.get()), false, 'the connection is in use');
-    // Without a backup provider, recordings do not count against each other (maxConcurrentRecordings
-    // does that, as today): a different channel records too, on its own connection and ingest.
+    // Room for another (D-92: three connections, one kept for watching): a different channel records too, on its own
+    // connection and ingest.
+    await db.settings.update({ maxProviderStreams: 3 });
     const other = due('pos_2', 'fl');
     await until(() => recordings.listBySchedule(other.id)[0]?.status === 'recording', 'the other channel');
     assert.equal(connections['/fl.ts'], 1, 'its own connection');
     const keys = new Set(engine.listActive().map(r => r.ingestKey));
     assert.equal(keys.size, 2, 'its own ingest');
     assert.equal(connections['/ff.ts'], 1, 'still one for the shared channel');
+    await db.settings.update({ maxProviderStreams: 1 });
 });
 
 test('a stream that is not MPEG-TS falls back to its own connection', async () => {
@@ -484,7 +485,7 @@ test('0445: start-early cut while the feed is awaited, so the start is in the fu
 });
 
 test('0445: finish-late made longer while the feed is awaited, so it now loses a clash - it waits for the winner instead', async () => {
-    await db.settings.update({ maxConcurrentRecordings: 1 });
+    await db.settings.update({ maxProviderStreams: 1 });
     const held = holdSubscribe();
     try {
         const now = Date.now();
@@ -509,7 +510,7 @@ test('0445: finish-late made longer while the feed is awaited, so it now loses a
         scheduled.setStatus(w.id, 'cancelled');
     } finally {
         held.restore();
-        await db.settings.update({ maxConcurrentRecordings: 5 });
+        await db.settings.update({ maxProviderStreams: 6 });
     }
 });
 

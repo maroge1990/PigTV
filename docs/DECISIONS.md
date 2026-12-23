@@ -1109,3 +1109,13 @@ reviews.
 - **Consequence:** `server/fixedSettings.mts` holds the values; `settings.get()` lays them over what is stored and `settings.update()` never
   saves one, so a server that had one the other way changes at the upgrade. The code for the other values stays for now, reached only by
   tests (`settings._fixedForTests`): warming, the unshared connection and the encoder choice can each be removed as a change of its own.
+
+### D-92. How many recordings run at once is worked out, not set (22 Dec 2026, built 23 Dec; Mark)
+
+- **Context:** the setting said 1 with three providers of one connection each. Mark picked automatic, with one connection kept for watching.
+- **Choice:** Mark: the enabled providers' connections added up, less one; the setting goes. Claude's rules: never below one; sources that
+  are one account count once; an expired provider gives nothing; a channel records on its own provider or a backup it is linked to, never
+  another; recordings of one channel share a connection (D-28); the one booked first still wins (D-42).
+- **Consequence:** `streamCoordinator.recordingSlots()`; `recordingClash.mts` puts each connection on a provider that has its channel, so two
+  channels only the main provider has now clash with a hold (amends 0411), and two that fit no longer warn (amends #136). A recording starts
+  where it leaves room for the others, and is never put on a connection another recording holds. `maxConcurrentRecordings` is retired.

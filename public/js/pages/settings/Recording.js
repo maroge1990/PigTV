@@ -28,7 +28,6 @@ class RecordingSettings {
             path.value = s.recordingsPath || '/app/recordings';
             document.getElementById('dvr-setting-pre').value = s.defaultPreBufferMin ?? 1;
             document.getElementById('dvr-setting-post').value = s.defaultPostBufferMin ?? 5;
-            document.getElementById('dvr-setting-max').value = s.maxConcurrentRecordings ?? 1;
             document.getElementById('dvr-setting-minfree').value = s.minFreeSpaceGB ?? 10;
             document.getElementById('dvr-setting-addetect').checked = s.adDetectionEnabled === true;
             document.getElementById('dvr-setting-adautoskip').checked = s.adAutoSkip === true;
@@ -42,7 +41,7 @@ class RecordingSettings {
     async saveRecordingSettings() {
         const status = document.getElementById('dvr-settings-status');
         const numbers = {};
-        for (const [key, id] of [['defaultPreBufferMin', 'dvr-setting-pre'], ['defaultPostBufferMin', 'dvr-setting-post'], ['maxConcurrentRecordings', 'dvr-setting-max'],
+        for (const [key, id] of [['defaultPreBufferMin', 'dvr-setting-pre'], ['defaultPostBufferMin', 'dvr-setting-post'],
             ['minFreeSpaceGB', 'dvr-setting-minfree']]) {
             numbers[key] = UI.readWholeNumber(document.getElementById(id));
         }

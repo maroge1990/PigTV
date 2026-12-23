@@ -10,6 +10,9 @@ import * as routing from './providerRouting.mts';
 import * as sharedIngest from './ingest.mts';
 import { bookingWaits, followMove } from './providerPromotion.mts';
 import { getDb } from '../db/sqlite.mts';
+import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
+import { poolLeavingRoom } from './recordingClash.mts';
+import type { Pool } from './streamCoordinator.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 
 // What this module asks of modules not converted yet.
@@ -19,7 +22,7 @@ export interface Coordinator {
     takeLease(providerId: number, purpose: string, opts: { schedule?: ScheduledRow }): Lease | null;
     requestForRecording(schedule: ScheduledRow, settings: Settings, providerId?: number): Promise<Verdict>;
     clearPrompt(scheduleId: number, onlyFor?: ScheduledRow): void; announceUpcoming(schedule: ScheduledRow, settings: Settings, providerId: number): void;
-    pausePrompt(scheduleId: number): void;
+    pausePrompt(scheduleId: number): void; leftByRecordings(providerId: number, settings: Settings, but?: number | null): number; RECORDING_USING: string;
     releaseLease(lease: Lease | null | undefined): void; leaseAlive(lease: Lease): boolean; takeoverDecided(lease: Lease | null): Promise<void>; bindLeaseToRecording(lease: Lease, recordingId: number): void;
     setRecordingsSource(list: () => unknown[]): void; DEFAULT_PROMPT_LEAD_MIN: number;
 }
@@ -219,6 +222,24 @@ function freeCandidate(route: Route, settings: Settings, from = 0): number {
     return -1;
 }
 
+/**
+ * D-92: the free candidate a due recording starts on: the first whose provider leaves room for the other recordings
+ * booked over the same time (one only on the primary is not left without it because this one could have gone elsewhere).
+ */
+function roomyCandidate(route: Route, schedule: ScheduledRow, settings: Settings): number {
+    const free: { index: number; pool: Pool }[] = [];
+    for (let i = freeCandidate(route, settings); i >= 0; i = freeCandidate(route, settings, i + 1)) free.push({ index: i, pool: coordinator.poolOf(route.candidates[i]!.providerId) as Pool });
+    if (!free.length) return -1;
+    let pool: Pool | undefined;
+    try { pool = poolLeavingRoom(schedule, free.map(f => f.pool), scheduledDb.listUpcoming(), settings); } catch (e) { /* the first free */ }
+    return (free.find(f => f.pool === pool) || free[0]!).index;
+}
+
+/** The first candidate whose provider has a connection no recording holds: the only kind a viewer can be asked to give up. -1: none. */
+function askableCandidate(route: Route, schedule: ScheduledRow, settings: Settings): number {
+    return route.candidates.findIndex(c => coordinator.leftByRecordings(c.providerId, settings, schedule.id) > 0);
+}
+
 function ingestKeyOf(candidate: Candidate): string | null {
     try { return ingest.keyOf(coordinator.poolOf(candidate.providerId), candidate.url); } catch (e) { return null; }
 }
@@ -267,7 +288,7 @@ async function feedFor(settings: Settings, candidate: Candidate, route: Route | 
 /**
  * The provider a due recording starts on, and the coordinator's verdict for it:
  * the first candidate with a free connection, without asking anybody; when none is
- * free, today's prompt flow on the first candidate (the 0158 timeout included).
+ * free, today's prompt flow on the first candidate a viewer holds (the 0158 timeout included).
  * With no backup configured, today's requestForRecording on the schedule's source.
  */
 async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKey: string | null = null): Promise<Choice> {
@@ -291,9 +312,14 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     if (!route.multi) {
         return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, schedule.source_id) };
     }
-    const index = freeCandidate(route, settings);
+    const index = roomyCandidate(route, schedule, settings);
     if (index < 0) {
-        return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, route.candidates[0]!.providerId) };
+        const ask = askableCandidate(route, schedule, settings);
+        if (ask < 0) { // recordings hold every one: nobody to ask
+            coordinator.pausePrompt(schedule.id);
+            return { route, index: 0, verdict: { allowed: false, reason: coordinator.RECORDING_USING } };
+        }
+        return { route, index: ask, verdict: await coordinator.requestForRecording(schedule, settings, route.candidates[ask]!.providerId) };
     }
     // Free: requestForRecording is still called, for its reclaim of abandoned streams in
     // that pool. It can only say no when the pool is one live viewer plus abandoned
@@ -308,7 +334,7 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     if (!verdict.allowed) coordinator.clearPrompt(schedule.id);
     if (index > 0) {
         console.log(`[Recordings] Schedule #${schedule.id} records on ${route.candidates[index]!.providerName}: ` +
-            `${route.candidates[0]!.providerName} has no free connection`);
+            `${route.candidates[0]!.providerName} has no free connection, or another recording needs it`);
     }
     return { route, index, verdict: { allowed: true, reason: verdict.allowed ? verdict.reason : 'A provider connection is free', lease } };
 }
@@ -318,7 +344,9 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
     let route: Route;
     try { route = await routeFor(schedule); } catch (e) { return schedule.source_id; }
     if (!route.multi) return schedule.source_id;
-    return freeCandidate(route, settings) >= 0 ? undefined : route.candidates[0]!.providerId;
+    if (freeCandidate(route, settings) >= 0) return undefined;
+    const ask = askableCandidate(route, schedule, settings);
+    return ask < 0 ? undefined : route.candidates[ask]!.providerId;
 }
 
 export {

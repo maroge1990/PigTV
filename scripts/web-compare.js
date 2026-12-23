@@ -58,7 +58,7 @@ async function fill(side) {
     side.token.admin = (await ask('POST', '/api/auth/login', ADMIN, null)).token;
     await ask('POST', '/api/auth/users', { ...VIEWER, role: 'viewer' });
     side.token.viewer = (await ask('POST', '/api/auth/login', VIEWER, null)).token;
-    await ask('PUT', '/api/settings', { recordingsPath: side.recordings, minFreeSpaceGB: 1, maxConcurrentRecordings: 2, maxProviderStreams: 2 });
+    await ask('PUT', '/api/settings', { recordingsPath: side.recordings, minFreeSpaceGB: 1, maxProviderStreams: 3 });
     const add = async (name, port) => {
         const { id } = await ask('POST', '/api/sources', { type: 'xtream', name, url: `http://127.0.0.1:${port}`, username: 'pigtv', password: 'fake' });
         await until(`${name} synced`, async () => (await ask('GET', '/api/sources/status')).some(r => r.source_id === id && r.type === 'all' && r.status === 'success'));
