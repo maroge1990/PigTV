@@ -64,8 +64,10 @@ const ANALYZE_US = { full: '5000000', short: '2000000' };
  * The 5.1 -> stereo downmix: ITU-R BS.775, balanced and transparent (#322: the only mix now); stereo and mono pass. The
  * surrounds are the back pair (BL/BR) in AAC, and the side pair (SL/SR) as ffmpeg reads AC-3, E-AC-3 and DTS: both are
  * named, or a Dolby feed's are lost (#589).
+ * Every part of it is 2.4 dB under the rule's own figures: with the surrounds in, a Dolby 5.1 peak is then where it was
+ * without them, and every layout is at one level, none nearer to clipping than before. No limiter is needed for that.
  */
-const STEREO_DOWNMIX = 'pan=stereo|FL=FL+0.707*FC+0.707*BL+0.707*SL+0.5*LFE|FR=FR+0.707*FC+0.707*BR+0.707*SR+0.5*LFE';
+const STEREO_DOWNMIX = 'pan=stereo|FL=0.757*FL+0.535*FC+0.535*BL+0.535*SL+0.378*LFE|FR=0.757*FR+0.535*FC+0.535*BR+0.535*SR+0.378*LFE';
 
 // 0144: seconds of a finite source read at full speed before real-time pacing
 // starts. PIGTV_READRATE_BURST=0 goes back to plain -re. Read on every use so
