@@ -209,33 +209,47 @@ async function routeOf(schedule: ScheduledRow): Promise<Route> {
     };
 }
 
-/**
- * #549: streams whose Dolby sound came with a clock of its own, and until when that counts. Such a stream also sends its sound far from
- * its picture (32 s early, measured), which nothing can put right, so a recording uses it only when no other way is free (Mark, 23 Dec).
- */
-const wrongSound: Map<string, number> = new Map();
-const WRONG_SOUND_MS = 6 * 60 * 60 * 1000;
-const streamKey = (c: Candidate): string => `${c.providerId}|${c.channelKey ?? c.url}`;
-function noteWrongSound(c: Candidate, now = Date.now()): void {
-    for (const [k, until] of wrongSound) if (until <= now) wrongSound.delete(k);
-    wrongSound.set(streamKey(c), now + WRONG_SOUND_MS);
+// #549: the streams (a provider's copy of a channel) found stamping their sound with a clock of its own, and when; kept over a restart.
+const WRONG_SOUND_KEY = 'wrong_sound', WRONG_SOUND_MS = 7 * 24 * 60 * 60 * 1000;
+const streamKey = (c: Candidate): string => `${c.providerId}|${c.channelKey ?? ''}`;
+function wrongSounds(now: number): Record<string, number> {
+    try {
+        const kept = getDb().prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?').get(WRONG_SOUND_KEY);
+        return Object.fromEntries(Object.entries(JSON.parse(kept?.value ?? '{}') as Record<string, number>).filter(([, at]) => now - at < WRONG_SOUND_MS));
+    } catch (e) { return {}; } // never the reason a recording does not start
 }
-function hasWrongSound(c: Candidate, now = Date.now()): boolean { return (wrongSound.get(streamKey(c)) ?? 0) > now; }
+function noteWrongSound(c: Candidate, now = Date.now()): void {
+    try {
+        getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+            .run(WRONG_SOUND_KEY, JSON.stringify({ ...wrongSounds(now), [streamKey(c)]: now }));
+    } catch (err) { console.warn(`[Recordings] A stream with wrong sound could not be remembered: ${(err as Error).message}`); }
+}
+const hasWrongSound = (c: Candidate, now = Date.now()): boolean => streamKey(c) in wrongSounds(now);
 
 /** Wave 5: a stream already being read by a shared ingest costs no connection to join. */
 function isFree(c: Candidate, settings: Settings): boolean {
     return (ingest.enabled(settings) && !!liveIngestFor(c)) || coordinator.canRecordFreely(c.providerId, settings);
 }
 
-/** The first candidate with a free connection, or -1; one with wrong sound (#549) only when no other is free. */
+/** The first candidate with a free connection (canRecordFreely), or -1. */
 function freeCandidate(route: Route, settings: Settings): number {
-    const right = route.candidates.findIndex(c => !hasWrongSound(c) && isFree(c, settings));
-    return right >= 0 ? right : route.candidates.findIndex(c => isFree(c, settings));
+    return route.candidates.findIndex(c => isFree(c, settings));
 }
 
-/** #549: can a recording on a stream with wrong sound go to another that is free, up and not known to have it too? */
-function betterSound(route: Route, settings: Settings, now = Date.now()): boolean {
-    return route.multi && route.candidates.some(c => !hasWrongSound(c, now) && !providerRouting.lastFailedAt(c, now) && isFree(c, settings));
+/** #549: the first that is free, did not just fail and is not known to have wrong sound; else the first free one: poor sound is better than no recording. */
+function bestCandidate(route: Route, settings: Settings): number {
+    const now = Date.now(), wrong = wrongSounds(now);
+    const good = route.candidates.findIndex(c => !(streamKey(c) in wrong) && !providerRouting.lastFailedAt(c, now) && isFree(c, settings));
+    return good >= 0 ? good : freeCandidate(route, settings);
+}
+function hasGoodCopy(route: Route, settings: Settings): boolean {
+    const c = route.candidates[bestCandidate(route, settings)];
+    return !!c && !hasWrongSound(c) && !providerRouting.lastFailedAt(c, Date.now());
+}
+
+/** For a recording that goes on after a break: a copy with wrong sound comes last only when it was not on one, so it never changes streams for its sound. */
+function nextCandidate(route: Route, settings: Settings, providerId: number | null): number {
+    return route.candidates.some(c => c.providerId === providerId && hasWrongSound(c)) ? freeCandidate(route, settings) : bestCandidate(route, settings);
 }
 
 function ingestKeyOf(candidate: Candidate): string | null {
@@ -303,16 +317,15 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     if (ingest.enabled(settings)) {
         // #137: a recording that may only join a running recording's ingest gets that candidate, not the first live one.
         const promised = joinKey ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1;
-        // #549: one with wrong sound is joined only when freeCandidate finds nothing better
-        const live = route.candidates.findIndex(c => liveIngestFor(c) && !hasWrongSound(c)), best = live >= 0 ? live : freeCandidate(route, settings);
-        const joinAt = promised >= 0 ? promised : best >= 0 && liveIngestFor(route.candidates[best]!) ? best : -1;
+        // #549: not one with wrong sound while a good copy is free.
+        const joinAt = promised >= 0 ? promised : route.candidates.findIndex(c => liveIngestFor(c) && !(hasWrongSound(c) && hasGoodCopy(route, settings)));
         if (joinAt >= 0) return { route, index: joinAt, joinId: ingest.openId(ingestKeyOf(route.candidates[joinAt]!)!),
             verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } };
     }
     if (!route.multi) {
         return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, schedule.source_id) };
     }
-    const index = freeCandidate(route, settings);
+    const index = bestCandidate(route, settings);
     if (index < 0) {
         return { route, index: 0, verdict: await coordinator.requestForRecording(schedule, settings, route.candidates[0]!.providerId) };
     }
@@ -329,7 +342,7 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     if (!verdict.allowed) coordinator.clearPrompt(schedule.id);
     if (index > 0) {
         console.log(`[Recordings] Schedule #${schedule.id} records on ${route.candidates[index]!.providerName}: ` +
-            `${route.candidates[0]!.providerName} ${hasWrongSound(route.candidates[0]!) ? 'has wrong sound' : 'has no free connection'}`);
+            `${route.candidates[0]!.providerName} ${hasWrongSound(route.candidates[0]!) ? 'has wrong sound for it' : 'has no free connection'}`);
     }
     return { route, index, verdict: { allowed: true, reason: verdict.allowed ? verdict.reason : 'A provider connection is free', lease } };
 }
@@ -343,6 +356,6 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
-    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, freeCandidate, noteWrongSound, betterSound, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    chooseProvider, announceProviderFor, finiteAnswers, wrongSound as _wrongSound
+    bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
+    chooseProvider, announceProviderFor, finiteAnswers, noteWrongSound, hasWrongSound, hasGoodCopy
 };

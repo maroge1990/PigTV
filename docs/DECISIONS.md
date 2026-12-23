@@ -1103,6 +1103,7 @@ reviews.
 
 - **Context:** #549. One provider's 9 Gem sends its Dolby sound about 32 s before its picture, and stamps it with a wrong clock. PigTV can
   see the wrong clock and correct the sound's speed; nothing in the stream says how far ahead the sound is.
-- **Choice:** a recording moves to another provider's copy as soon as the fault shows. With none free it stays, with sound
-  at the right speed but early. Not chosen: a fixed 32 s delay for that channel (wrong as soon as the provider changes its stream).
+- **Choice:** Mark chose another provider's copy. A recording begins again on one when the fault shows at its start, and the next ones start there.
+  With none free then, it stays to the end, with sound at the right speed but early. Not chosen: a fixed 32 s delay for that channel (wrong as
+  soon as the provider changes its stream). Dropped after review: moving later in a recording, since two formats in one file lost the picture or the MP4.
 - **Consequence:** `docs/architecture/recording.md`. Live play is unchanged (#550).

@@ -33,6 +33,8 @@ const SLIP = 0.15 * HZ, WINDOW = 31, JUMP = 1.5 * HZ;
 const WAIT_BYTES = 2 * 1024 * 1024, WAIT_MS = 2000;
 const AC3_KBPS = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640];
 const RATES = [48000, 44100, 32000];
+/** The kinds a table gives sound: MPEG, AAC, AC-3 and E-AC-3. */
+const AUDIO = new Set([0x03, 0x04, 0x0f, 0x11, 0x81, 0x87]);
 
 /** a - b on the 33-bit clock, the short way round. */
 function apart(a: number, b: number): number {
@@ -154,7 +156,7 @@ class Sound {
 }
 
 export class SoundClock extends Transform {
-    declare carry: Buffer; declare synced: boolean; declare broken: boolean; declare sounds: Map<number, Sound>; declare found: () => void;
+    declare carry: Buffer; declare synced: boolean; declare broken: boolean; declare sounds: Map<number, Sound>; declare found: (pid: number) => void;
     /** What the tables say of each packet id: its program and its kind (a feed can carry several programs, each with a clock of its own). */
     declare streams: Map<number, { program: number; kind: number }>;
     /** Each program's picture; 0 until a table says. */
@@ -162,13 +164,12 @@ export class SoundClock extends Transform {
     /** When the packet that waits for what comes after it began to. */
     declare waitingSince: number | null; declare now: () => number;
 
-    /** `onFound` is called once, when sound is first timed by the picture. */
-    constructor(onFound?: () => void) {
+    /** `onFound` is called for each sound that is timed by the picture, as it begins; `first`: it is the feed's first sound, the one a finished recording has. */
+    constructor(onFound?: (first: boolean) => void) {
         super({ highWaterMark: 16 * 1024 }); // what ffmpeg has not read waits in the feed, which counts and bounds it
         this.carry = Buffer.alloc(0); this.synced = false; this.broken = false; this.sounds = new Map(); this.streams = new Map(); this.pictures = new Map();
         this.waitingSince = null; this.now = () => performance.now();
-        let told = false;
-        this.found = () => { if (!told) { told = true; onFound?.(); } };
+        this.found = pid => onFound?.(this.isFirst(pid));
     }
 
     override _transform(chunk: Buffer, _encoding: BufferEncoding, done: TransformCallback): void {
@@ -228,7 +229,7 @@ export class SoundClock extends Transform {
         const picture = this.pictureOf(pid), timed = hasTimes(head);
         if (!sound) {
             if (head[length] !== 0x0b || head[length + 1] !== 0x77) return true;
-            sound = new Sound(this.found);
+            sound = new Sound(() => this.found(pid));
             if (timed && picture && picture.time !== null && Math.abs(apart(readTime(head, 9), picture.time)) > APART) { // told apart from its first packet
                 const steps = this.lookAhead(b, i, pid);
                 if (!steps && this.mayWait(b.length - i)) return false;
@@ -241,6 +242,15 @@ export class SoundClock extends Transform {
             where?.forEach((q, n) => { b[q] = head[n]!; });
         }
         sound.add(b.subarray(Math.min(at + length, end), end));
+        return true;
+    }
+
+    /** Whether no other sound comes before this one in the tables (as ffmpeg orders them). Private data is sound only when it was seen to be. */
+    isFirst(pid: number): boolean {
+        for (const [id, { kind }] of this.streams) {
+            if (id === pid) return true;
+            if (AUDIO.has(kind) || this.sounds.has(id)) return false;
+        }
         return true;
     }
 

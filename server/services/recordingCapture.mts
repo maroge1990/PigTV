@@ -3,6 +3,7 @@
  * check (0177, #274, #333), and how it is asked to stop (stopTuning). Split out of recordingEngine.mts (audit,
  * Dec 2026): the engine spawns a part and decides what its exit means; this module watches it while it runs.
  */
+import fs from 'node:fs';
 import { stripUrls } from '../redact.mts';
 import * as providerRouting from './providerRouting.mts';
 import * as shareFs from './shareFs.mts';
@@ -23,7 +24,7 @@ export interface FastRead { mediaSec: number; wallSec: number; finiteAnswer: boo
 export interface StartOptions { lease?: Lease | null; mustJoin?: string | null; joinId?: number | null; epoch?: number | undefined }
 export interface StartOwner { lease: Lease | null; generation: number; mustJoin?: string | null; epoch?: number | undefined }
 export type StartChoice = Choice & { mustJoin?: string; epoch?: number };
-export interface EpochStart { recordingId: number; workDir: string; route: Route; index: number; lease?: Lease | null | undefined; resumes?: number; shortRun?: ShortRun | null | undefined; feed?: Feed | null; outageSince?: number | null; movedAt?: number | null; folder?: ReturnType<typeof segments.nextEpoch> }
+export interface EpochStart { recordingId: number; workDir: string; route: Route; index: number; lease?: Lease | null | undefined; resumes?: number; shortRun?: ShortRun | null | undefined; feed?: Feed | null; outageSince?: number | null; folder?: ReturnType<typeof segments.nextEpoch> }
 /** One running part of a recording (the engine's spawnEpoch makes it). */
 export interface CaptureEntry {
     proc: ChildProcess; recordingId: number; schedule: ScheduledRow; route: Route; index: number; outputPath: string;
@@ -33,11 +34,10 @@ export interface CaptureEntry {
     growth?: Growth; fastRead: FastRead | null; segmented: EpochState; stallWatchdog?: StallWatchdog | null; exited?: Promise<unknown>;
     stderrTail: string[]; hardStopTimer: NodeJS.Timeout | null; providerId: number | null; inputUrl: string; lease: Lease | null;
     ingestKey: string | null; feedLost: FeedLost | null; leaveForRestart?: boolean;
-    /** #549: its Dolby sound came with a clock of its own; `moving` once it is ended for another provider's copy. */
-    wrongSound?: boolean; moving?: boolean;
+    /** #549: it ends to start afresh on another copy (recordingSound.mts). */ beginAgain?: boolean;
 }
-/** Which epoch a part is, and what the next one inherits: short failed-over runs in a row (#284), the outage it began in (#288), when it last moved for its sound (#549). */
-export interface EpochState { workDir: string; epoch: number; offsetSec: number; resumes: number; shortRun: ShortRun | null; outageSince: number | null; movedAt: number | null }
+/** Which epoch a part is, and what the next one inherits: short failed-over runs in a row (#284), the outage it began in (#288). */
+export interface EpochState { workDir: string; epoch: number; offsetSec: number; resumes: number; shortRun: ShortRun | null; outageSince: number | null }
 export interface ShortRun { count: number; of: number }
 /** How a capture ended, for its recording and schedule. */
 export interface CaptureEnd { exitCode?: number | null; stderrTail?: string[]; why?: string | null; inputUrl?: string | null }
@@ -50,7 +50,7 @@ export interface Continuation {
     /** Its first part never ran: it takes a recording slot only when one is free, as a start does. */
     notStarted?: boolean;
     /** `before`: the ways the part before had (#527). */
-    resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null; before?: Candidate[]; movedAt?: number | null };
+    resume: { recordingId: number; workDir: string; resumes: number; why?: string; shortRun?: ShortRun | null; before?: Candidate[] };
 }
 
 const { createStallWatchdog } = stallWatchdog;
@@ -69,8 +69,6 @@ const failoverTuning = {
     // The size read is a few stats in the part's epoch folder in appdata (never the share; captureGrowth),
     // whatever the recording's length.
     stallCheckMs: 5 * 1000,
-    // #549: a recording moves for its sound at most this often, so two poor copies never swap it to and fro.
-    moveEveryMs: 5 * 60 * 1000,
     // #260 (0499): an epoch that ran at least this long before it ended is continued at once, a shorter one on
     // the next tick (#288: however many times, until the stop time).
     resumeAtOnceAfterMs: 60 * 1000,
@@ -277,11 +275,13 @@ async function exitHandled(entry: CaptureEntry): Promise<void> {
     clearTimeout(bound!);
 }
 
+/** An epoch folder made for a part that did not start: only ever an empty one. */
+function removeEmpty(dir: string): void { try { fs.rmdirSync(dir); } catch (e) { /* not empty, or gone */ } }
+
 /** #260 (0499): why a capture ended, for the log: the feed's reason, the exit, ffmpeg's last line (redacted). */
 function captureEndWhy(entry: CaptureEntry, exitCode: number | null | undefined): string {
     const parts: string[] = [];
     if (entry.stalled) parts.push('no data');
-    if (entry.moving) parts.push('its sound does not match its picture');
     if (entry.fastRead) parts.push(`the provider sent a file, not the live channel (${entry.fastRead.mediaSec} s of media in ${entry.fastRead.wallSec} s)`);
     if (entry.feedLost?.reason) parts.push(`the shared feed ended: ${entry.feedLost.reason}`);
     parts.push(exitCode === null || exitCode === undefined ? 'ffmpeg was stopped' : `ffmpeg exit ${exitCode}`);
@@ -296,7 +296,6 @@ function captureEndWhy(entry: CaptureEntry, exitCode: number | null | undefined)
  * a feed repeating the same clip (#324: one channel's feed, the provider is up) are the channel's alone.
  */
 function heldAgainst(entry: CaptureEntry, { failover, ranLong }: { failover: boolean; ranLong: boolean }): 'channel' | 'provider' | null {
-    if (entry.moving) return null; // #549: ended for its sound, which noteWrongSound keeps
     // #332: the provider's placeholder is one channel's feed on a provider that is up, like a loop; so is its file (#333).
     const repeating = entry.feedLost?.reason === 'repeating' || entry.feedLost?.reason === 'placeholder' || !!entry.fastRead;
     if (failover && (repeating || (entry.route.oneProvider && entry.stalled))) return 'channel';
@@ -359,5 +358,5 @@ function noteSegmentGap(recordingId: number, gapMs: number, why: string, { newGa
 
 export {
     failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
-    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, dropFileTail, slatePart, noteSegmentGap
+    checkFastRead, closeCapture, exitHandled, captureEndWhy, heldAgainst, removeEmpty, dropFileTail, slatePart, noteSegmentGap
 };

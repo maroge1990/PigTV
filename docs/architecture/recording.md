@@ -184,9 +184,12 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   and no packet is ever left out. Not covered: a capture on its own connection (also one whose first shared connection failed), AAC, live play
   and its probe (#550), and a wrong clock while it is within a minute.
   **That gives the speed, not lip sync:** the provider sent the sound 32 s ahead of its picture, on two connections an hour apart (what is said
-  against what is shown), and none of its clocks says so. So a recording leaves such a stream for another copy of the channel that is free, up
-  and not known to have it too (`recordingSound.mts`, D-91): at once, else on the tick one comes free, at most every 5 minutes. It continues the same
-  row in a new epoch, held against nobody. `recordingRoute.mts` remembers the stream for 6 hours (in memory) and offers it last.
+  against what is shown), and none of its clocks says so. So a recording found on such a stream in its first 20 seconds begins
+  again on another copy of the channel that is free and up (`recordingSound.mts`, D-91): its start is thrown away, its row goes, and its schedule is
+  due again, so the usual start chooses the copy, asks for its connection and joins nothing. Once per schedule, with 2 minutes left, and not
+  while another recording reads that feed or waits for a turn. Otherwise it stays to the end: copies in different formats don't join (HEVC after
+  H.264 had no picture). A copy that sends nothing costs about 45 s, then it goes back. Only the feed's first sound counts, the one the
+  finished file has. The stream is remembered for a week (`meta.wrong_sound`) and offered last at a start, but before a copy that just failed.
 - **A finished recording's file is never written in place** (D-83, #374): every writer makes a new file and renames it
   into place. `/stream` and `media.mp4` make a finished file read-only when they serve it, and only a finished one gets a
   strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one. An MP4 moved from

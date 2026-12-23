@@ -239,6 +239,28 @@ test('two programs with different clocks: each sound is held against its own pro
     for (const [n, t] of of(513).entries()) if (n >= FOUND) assert.ok(Math.abs(t - 5000 - n * 0.096) < 0.1, `the wrong one: packet ${n} at ${t}`);
 });
 
+test('it says whether the wrong sound is the feed\'s first one, whatever else the table lists', async () => {
+    const two = [[256, 257], [256, 258]], good2 = n => 10 + n * 0.096;
+    const table = kinds => () => { // the picture, then the others in this order
+        const p = Buffer.alloc(188, 0xff), list = [[0x1b, 256], ...kinds];
+        p.set([0x47, 0x40, 1, 0x10, 0, 2, 0xb0, 13 + list.length * 5, 0, 1, 0xc1, 0, 0, 0xe1, 0, 0xf0, 0, ...list.flatMap(([kind, id]) => [kind, 0xe0 | (id >> 8), id & 255, 0xf0, 0])]);
+        return p;
+    };
+    const said = async (kinds, first, second) => {
+        const a = handmade(20, first, table(kinds), { ids: two[0] }), b = handmade(20, second, null, { ids: two[1], shows: () => false }), out = [], found = [];
+        for (let i = 0; i < Math.max(a.length, b.length); i += 188) out.push(a.subarray(i, i + 188), b.subarray(i, i + 188));
+        await clocked(Buffer.concat(out), 65000, isFirst => found.push(isFirst));
+        return found;
+    };
+    const dolby = [[0x87, 257], [0x87, 258]];
+    assert.deepEqual(await said(dolby, strange, good2), [true]);
+    assert.deepEqual(await said(dolby, good2, strange), [false]);
+    assert.deepEqual(await said([[6, 257], [6, 258]], good2, strange), [false], 'both private data');
+    assert.deepEqual(await said([[0x0f, 300], [0x87, 257]], strange, () => null), [false], 'AAC before it');
+    assert.deepEqual(await said([[6, 300], [0x87, 257]], strange, () => null), [true], 'only subtitles before it');
+    assert.deepEqual((await said(dolby, strange, strange)).sort(), [false, true]);
+});
+
 test('a wrong clock is moved at once when the picture jumps, or the sound has a gap', async () => {
     const jumped = timesOf(await clocked(handmade(60, strange, null, { pictureAt: ms => 10 + ms / 1000 + (ms >= 30000 ? 500 : 0) }))).sound;
     for (const [n, t] of jumped.entries()) if (n >= FOUND) assert.ok(Math.abs(t - good(n) - (n * 0.096 >= 30 ? 500 : 0)) < 0.1, `packet ${n} at ${t}`);
