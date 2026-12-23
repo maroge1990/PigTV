@@ -242,80 +242,156 @@ function restamped(file, at) {
     }
     return Buffer.concat(out);
 }
-/** When the beeps of a sound track start (one a second in the source). */
+/** The beeps of a sound track: when each starts, and its number (its pitch: 500 Hz and 100 more for each second of the source). */
 function beeps(file) {
-    const r = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0,aformat=sample_fmts=flt:sample_rates=8000:channel_layouts=mono', '-f', 'f32le', '-'], { maxBuffer: 1 << 28 });
-    const found = [];
-    for (let i = 0, last = -9999; i < r.stdout.length / 4; i++) if (Math.abs(r.stdout.readFloatLE(i * 4)) > 0.05) { if (i - last > 2000) found.push(i / 8000); last = i; }
+    const r = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a:0', '-af', 'aresample=async=1:min_hard_comp=0.01:first_pts=0,aformat=sample_fmts=flt:sample_rates=8000:channel_layouts=mono', '-f', 'f32le', '-'], { maxBuffer: 1 << 28 });
+    const x = i => r.stdout.readFloatLE(i * 4), found = [], count = r.stdout.length / 4;
+    for (let i = 0, last = -9999; i < count; i++) {
+        if (Math.abs(x(i)) <= 0.05) continue;
+        if (i - last > 2000 && i + 400 < count) {
+            let turns = 0;
+            for (let k = i + 80; k < i + 400; k++) if (x(k) * x(k + 1) < 0) turns++;
+            found.push({ at: i / 8000, n: Math.round((turns / 2 / 0.04 - 500) / 100) });
+        }
+        last = i;
+    }
     return found;
 }
 /** A capture of `parts` as the engine makes it, its repair decided and its MP4 made. */
 let captures = 0;
-async function recorded(parts) {
+async function recorded(parts, early = 0) {
     const workDir = path.join(sandbox, 'work', `rec-549-${++captures}`);
-    for (const part of parts) {
+    for (const [i, part] of parts.entries()) {
         const epoch = epochs.nextEpoch(workDir);
-        ff(epochs.captureArgs({ epochDir: epoch.dir, offsetSec: epoch.offsetSec, feed: true }).slice(1), part);
+        ff(epochs.captureArgs({ epochDir: epoch.dir, offsetSec: epoch.offsetSec - i * early, feed: true }).slice(1), part);
     }
     const stitched = epochs.stitchArchive(workDir), out = path.join(workDir, 'final.mp4'), web = path.join(workDir, 'web.mp4');
-    const repair = await media.soundRepair(stitched.file, stitched.durationSec);
+    const repair = await media.soundRepair(epochs.partLists(workDir));
     assert.equal((await media.makeMp4(stitched.file, out, await media.probeCodecs(stitched.file), { stereo: true, retime: repair.retime, signal: null, io })).code, 0);
     fs.writeFileSync(web, await webVersion(out));
     return { repair, picture: stitched.durationSec, files: [out, web] };
 }
-const beeping = () => {
+/** 24 s of picture with a numbered beep each second. */
+function beeping() {
     const file = path.join(sandbox, 'beeps.ts');
     if (!fs.existsSync(file)) {
-        ff(['-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-i', "aevalsrc='0.8*sin(2*PI*1000*t)*lt(mod(t,1),0.05)':s=48000", '-t', '24',
+        ff(['-f', 'lavfi', '-t', '24', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-t', '24', '-i', "aevalsrc='0.8*sin(2*PI*(500+100*floor(t))*t)*lt(mod(t,1),0.06)':s=48000",
             '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p', '-af', 'aformat=channel_layouts=5.1(side)', '-c:a', 'eac3', '-b:a', '192k', '-f', 'mpegts', file]);
     }
     return file;
-};
+}
+/** Every beep is at its own second (of its own 24 s part), to `within` seconds. */
+function inStep(file, what, within = 0.15) {
+    const found = beeps(file);
+    for (const { at, n } of found) {
+        const second = Math.round(at);
+        assert.ok(Math.abs(at - second) < within && n === second % 24, `${what}: beep ${n} at ${at} s`);
+    }
+    return found.length;
+}
 
 // #549, measured on a raw capture of the channel: three frames to a packet, the packets stamped 63 ms apart by a clock 26 hours from the picture's.
-const strange = (n) => 94249 + n * 0.063;
+const strange = (n) => 94249 + n * 0.063, right = (n, t) => t;
 for (const [label, parts, want] of [
-    ['right as it is', [(n, t) => t], false],
-    ['stamped by a clock of its own', [strange], true],
-    ['stamped one frame apart', [(n) => n * 0.032], true],
-    ['stamped by a clock of its own, in a short part before a long right one', [(n, t) => (t < 6 ? n * 0.032 : t)], true],
-    ['stamped by a clock of its own in one part, right in the next', [strange, (n, t) => t], true],
-    ['right in one part, stamped by a clock of its own in the next', [(n, t) => t, strange], true]
+    ['right as it is', [right], 0],
+    ['stamped by a clock of its own', [strange], 1],
+    ['stamped one frame apart', [(n) => n * 0.032], 1],
+    ['stamped one frame apart in a short part before a long right one', [(n, t) => (t < 6 ? n * 0.032 : t)], 1],
+    ['stamped by a clock of its own in one part, right in the next', [strange, right], 1],
+    ['right in one part, stamped by a clock of its own in the next', [right, strange], 1],
+    ['stamped by a clock of its own in two parts with a right one between', [strange, right, strange], 2]
 ]) {
     test(`#549: Dolby sound ${label} plays in step with the picture, in both tracks`, { skip }, async () => {
         const { repair, picture, files } = await recorded(parts.map(at => restamped(beeping(), at)));
-        assert.equal(repair.retime, want);
-        assert.equal(Boolean(repair.keep), want, 'the segments of a recording that was timed again are kept');
+        assert.equal(repair.retime.length, want);
+        assert.equal(repair.keep, null, 'sound as long as its picture: the segments may go');
+        assert.equal(Boolean(repair.found), want > 0);
         for (const [i, file] of files.entries()) {
-            const what = i ? 'stereo' : 'Dolby', [{ seconds }] = tracks(file), at = beeps(file);
+            const what = i ? 'stereo' : 'Dolby', [{ seconds }] = tracks(file);
             assert.ok(Math.abs(seconds - picture) < 0.3, `${what}: ${seconds} s of sound, ${picture} s of picture`);
-            assert.ok(at.length >= 24 * parts.length - 1, `${what}: ${at.length} beeps`);
-            for (const t of at) assert.ok(Math.abs(t - Math.round(t)) < 0.15, `${what}: a beep at ${t} s`);
+            assert.ok(inStep(file, what) >= 24 * parts.length - 1, `${what}: every beep`);
         }
     });
 }
 
-test('#549: a gap in sound that was timed again is said, and the segments are kept', { skip }, async () => {
-    const { repair } = await recorded([restamped(beeping(), (n, t) => (t > 8 && t < 14 ? null : strange(n)))]);
-    assert.equal(repair.retime, true);
-    assert.match(repair.keep, /timed again \(18 s of sound, 24 s recorded\)/);
+test('#549: a gap in mistimed sound keeps the segments, and the next part starts in step again', { skip }, async () => {
+    const { repair, files } = await recorded([restamped(beeping(), (n, t) => (t > 8 && t < 14 ? null : strange(n))), fs.readFileSync(beeping())]);
+    assert.equal(repair.retime.length, 1);
+    assert.match(repair.keep, /18\.\d s of sound for 24\.0 s of picture in part 1/);
+    for (const file of files) {
+        const second = beeps(file).filter(b => b.at > 23.5);
+        assert.ok(second.length >= 23);
+        for (const { at, n } of second) assert.ok(Math.abs(at - 24 - n) < 0.15, `beep ${n} at ${at} s`);
+    }
 });
 
-test('#549: what is timed again, and what is kept', async () => {
-    const real = media.nativeTools.soundTimes;
-    try {
-        for (const [times, retime, keep] of [
-            [{ lost: 0, laidOut: 100 }, false, null],
-            [{ lost: 0.9, laidOut: 100 }, false, null],
-            [{ lost: 5, laidOut: 100 }, true, /timed again/],
-            [{ lost: 5, laidOut: 106 }, false, null], // sent twice after a reconnect: its times are right
-            [null, false, /could not be read/]
-        ]) {
-            media.nativeTools.soundTimes = async () => times;
-            const got = await media.soundRepair('in', 100);
-            assert.equal(got.retime, retime);
-            if (keep) assert.match(got.keep, keep); else assert.equal(got.keep, null);
+test('#549: sound a little longer than its part never adds up from part to part, beside a mistimed part or not', { skip }, async () => {
+    const usual = fs.readFileSync(beeping()), short = 0.1; // each part starts 0.1 s before the sound of the one before it ends
+    for (const parts of [Array(6).fill(usual), [usual, usual, restamped(beeping(), strange), usual, restamped(beeping(), strange), usual]]) {
+        const { repair, files } = await recorded(parts, short);
+        assert.equal(repair.retime.length, parts.filter(p => p !== usual).length);
+        assert.equal(repair.keep, null);
+        for (const file of files) {
+            const found = beeps(file);
+            for (let part = 0; part < parts.length; part++) {
+                const starts = part * (24 - short), own = found.filter(b => b.at > starts + 0.5 && b.at < starts + 23.5);
+                assert.equal(own.length, 23, `part ${part + 1}`);
+                for (const { at, n } of own) assert.ok(Math.abs(at - starts - n) < 0.25, `${path.basename(file)}, part ${part + 1}: beep ${n} at ${at} s`);
+            }
         }
+    }
+});
+
+test('#549: which parts are timed again, and when the segments are kept', async () => {
+    const real = media.nativeTools.soundTimes;
+    const decide = async (...times) => {
+        const left = [...times];
+        media.nativeTools.soundTimes = async () => left.shift();
+        return media.soundRepair(times.map(() => ({ file: 'in', durationSec: 100 })));
+    };
+    try {
+        for (const [label, time, retime, keep] of [
+            ['right', { first: 1.4, lost: 0, laidOut: 100 }, false, false],
+            ['a little behind', { first: 1.4, lost: 0.9, laidOut: 100 }, false, false],
+            ['squeezed, whole', { first: 1.4, lost: 50, laidOut: 99.5 }, true, false],
+            ['squeezed, with a gap', { first: 1.4, lost: 50, laidOut: 95 }, true, true],
+            ['squeezed, and longer than the picture', { first: 1.4, lost: 50, laidOut: 107 }, true, true],
+            ['sent twice after a reconnect', { first: 1.4, lost: 5, laidOut: 105 }, false, true]
+        ]) {
+            const got = await decide(time);
+            assert.deepEqual([got.retime.length === 1, Boolean(got.keep)], [retime, keep], label);
+        }
+        // Codex round 2: seven squeezed parts, each a second longer than its picture, lost their segments.
+        const seven = await decide(...Array.from({ length: 7 }, (_, i) => ({ first: 1.4 + i * 100, lost: 2.3, laidOut: 101.1 })));
+        assert.ok(seven.keep);
+        const none = { first: null, lost: 0, laidOut: 0 }, bad = { lost: 50, laidOut: 100 };
+        assert.deepEqual((await decide(none, { first: 101, ...bad }, none, { first: 301, lost: 0, laidOut: 100 })).retime, [{ from: 0, to: 200 }]);
+        const unread = await decide({ first: 1.4, ...bad }, null);
+        assert.deepEqual(unread.retime, []);
+        assert.match(unread.keep, /could not be read/);
+        // One limit for all the parts together, not one for each.
+        const limits = [], soundReadMs = media.limits.soundReadMs;
+        media.limits.soundReadMs = 100;
+        media.nativeTools.soundTimes = async (f, { limitMs }) => { limits.push(limitMs); await new Promise(r => setTimeout(r, 60)); return limitMs > 0 ? { first: 1, lost: 0, laidOut: 100 } : null; };
+        try { assert.match((await media.soundRepair(Array(9).fill({ file: 'in', durationSec: 100 }))).keep, /could not be read/); } finally { media.limits.soundReadMs = soundReadMs; }
+        assert.ok(limits.length < 5, String(limits));
     } finally { media.nativeTools.soundTimes = real; }
     assert.equal(await media.nativeTools.soundTimes(path.join(sandbox, 'not-there.ts')), null);
+});
+
+test('#549: a read of the sound\'s times that never ends is stopped, and times that only waver lose nothing', { skip: process.platform === 'win32' }, async () => {
+    const probe = media.tools.ffprobePath, fake = path.join(sandbox, 'fake-ffprobe');
+    const says = (script) => fs.writeFileSync(fake, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    media.tools.ffprobePath = fake;
+    try {
+        says('while :; do echo 1,0.032; sleep 0.05; done');
+        const from = Date.now();
+        assert.equal(await media.nativeTools.soundTimes('x', { limitMs: 300 }), null);
+        assert.ok(Date.now() - from < 5000);
+        says(Array.from({ length: 200 }, (_, i) => `echo ${(i * 0.032 + (i % 2 ? -0.02 : 0) + 1).toFixed(3)},0.032`).join('\n'));
+        const { lost } = await media.nativeTools.soundTimes('x');
+        assert.ok(lost < 0.1, `${lost} s`);
+        says('echo 1,0.032; echo 1.032,N/A; echo 1.064,N/A');
+        assert.equal(await media.nativeTools.soundTimes('x'), null, 'packets without a length: not known');
+    } finally { media.tools.ffprobePath = probe; }
 });

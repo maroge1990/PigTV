@@ -18,6 +18,7 @@ import type { ChildProcess, ChildProcessWithoutNullStreams } from 'node:child_pr
 import type { FileIo, ShareError } from './shareFs.mts';
 import type { Sound } from './shareFsWorker.mts';
 import type { RecordingRow } from '../db/recordingsDb.mts';
+import type { Part } from './recordingEpochs.mts';
 
 /** What a file holds: each track's codec name, null when it has none (or it could not be read). */
 export interface Codecs { video?: string | null; audio?: string | null; audioChannels?: number }
@@ -29,11 +30,13 @@ interface NativeTools {
     codecs(file: string, opts?: Signal): Promise<Codecs>;
     duration(file: string, opts?: Signal): Promise<number | null>;
     audioErrors(file: string, opts?: Signal): Promise<number | null>;
-    soundTimes(file: string, opts?: Signal): Promise<SoundTimes | null>;
+    soundTimes(file: string, opts?: Signal & { limitMs?: number }): Promise<SoundTimes | null>;
     startGraceMs: number | null;
 }
-/** A sound track's packets: the seconds its times take away from packets timed almost on top of each other, and how long it is with every packet after the one before. */
-export interface SoundTimes { lost: number; laidOut: number }
+/** A sound track's packets, in seconds: when the first starts (null: there is none), how far packets timed almost on top of each other fall behind, and how long the track is with every packet after the one before. */
+export interface SoundTimes { first: number | null; lost: number; laidOut: number }
+/** A stretch of sound to time again, in seconds from the recording's first sound packet; the last one has no end. */
+export interface Stretch { from: number; to: number }
 export type NativeState = { state: 'ready' | 'preparing' | 'idle' } | { state: 'failed'; reason: string };
 type PreparedCheck = { ok: false; reason: string } | { ok: true; keepOriginal: true; reason: string } | { ok: true; keepOriginal: false };
 
@@ -103,12 +106,12 @@ function compressionTargetPath(originalPath: string): string {
     return path.join(dir, `${base}.compressed.mp4`);
 }
 
-/** #549: sound timed shorter than this many seconds of its packets is timed again, unless it would outlast the picture by the second. */
-const SOUND_LOST_SEC = 1, SOUND_OVER_SEC = 5;
+/** #549, for each part of a capture: sound that falls further behind than this is mistimed; laid out, it may outlast the picture by so much; and it is known to be whole when the two agree this closely. */
+const SOUND_LOST_SEC = 1, SOUND_OVER_SEC = 0.5, SOUND_WHOLE_SEC = 1;
 
 /** How long an ffprobe may take, and how long the decode check may go without getting further (tests shorten them). */
 // soundWaitMs (#514): how long /playback waits for a slow index before it says to ask again; soundFailedMs: how long a failed read answers for (the web asks again after 3 s, and one slow round must not miss it).
-const limits = { soundWaitMs: 5000, soundFailedMs: 10000, probeMs: 30 * 1000, decodeStallMs: 10 * 60 * 1000 };
+const limits = { soundWaitMs: 5000, soundFailedMs: 10000, probeMs: 30 * 1000, decodeStallMs: 10 * 60 * 1000, soundReadMs: 15 * 60 * 1000 };
 
 /** A file's length in seconds, or null when it cannot be read (or not within `limits.probeMs`). */
 function probeDuration(filePath: string, { signal = null }: Signal = {}): Promise<number | null> {
@@ -250,8 +253,20 @@ async function readyNativePlaybackPath(rec: RecordingRow): Promise<string | null
  */
 const AUDIO_TIMELINE = 'setts=pts=max(PTS\\,PREV_OUTPTS+PREV_OUTDURATION):dts=max(DTS\\,PREV_OUTDTS+PREV_OUTDURATION)';
 
-/** AUDIO_TIMELINE for decoded sound: no frame starts before the one before it has ended. */
-const FRAMES_TIMELINE = 'asetpts=st(0\\,max(PTS\\,ld(1)))\\;st(1\\,ld(0)+NB_SAMPLES/SR/TB)\\;ld(0)';
+/**
+ * #549: the time of a packet or frame of sound when these stretches are timed again: inside one, never before the end of the one
+ * before it, except the stretch's first, which keeps its own time, so nothing carries over from one part to the next.
+ */
+function retimed(stretches: Stretch[], end: string): string {
+    const at = (t: string): string => `(${t}-STARTPTS)*TB`, near = 0.01; // the capture's times are cut to 1/90000 s
+    const inside = stretches.map(s => `gte(${at('PTS')},${(s.from - near).toFixed(3)})` + (Number.isFinite(s.to) ? `*lt(${at('PTS')},${(s.to - near).toFixed(3)})` : ''));
+    const goesOn = stretches.map((s, i) => `${inside[i]}*gte(${at('PREV_INPTS')},${(s.from - near).toFixed(3)})`);
+    return `if(${goesOn.join('+')},max(PTS,${end}),PTS)`;
+}
+const escaped = (expression: string): string => expression.replace(/[,;]/g, '\\$&');
+/** retimed() for the copied packets, and for the decoded frames the stereo copy is made from. */
+const packetsRetimed = (s: Stretch[]): string => `setts=ts=${escaped(retimed(s, 'PREV_OUTPTS+PREV_OUTDURATION'))}`;
+const framesRetimed = (s: Stretch[]): string => `asetpts=${escaped(`st(0,${retimed(s, 'ld(1)')});st(1,ld(0)+NB_SAMPLES/SR/TB);ld(0)`)}`;
 
 /** The live player's 5.1 to stereo mix (transcodeSession, ITU-R BS.775), with the side channels Dolby decodes to; stereo and mono pass. */
 const STEREO_DOWNMIX = 'pan=stereo|FL=FL+0.707*FC+0.707*BL+0.707*SL+0.5*LFE|FR=FR+0.707*FC+0.707*BR+0.707*SR+0.5*LFE';
@@ -261,10 +276,12 @@ const isDolby = (codec?: string | null): boolean => ['ac3', 'eac3'].includes((co
  * The ffmpeg arguments for a stream-copy remux of a recording into an
  * AVPlayer-playable MP4. Pure, so the flag decisions can be tested.
  */
-function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false, retime = false }: { stereo?: boolean; retime?: boolean } = {}): string[] {
+function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}, { stereo = false, retime = [] }: { stereo?: boolean; retime?: Stretch[] } = {}): string[] {
     const video = (codecs.video || '').toLowerCase();
     const audio = (codecs.audio || '').toLowerCase();
-    const args = ['-y', '-nostdin', '-i', input, '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy'];
+    const again = retime.length > 0 && isDolby(audio);
+    // #549: the capture's own times are one line; ffmpeg takes sound that ends long before the next part's for a jump and squeezes that part too.
+    const args = ['-y', '-nostdin', ...(again ? ['-dts_delta_threshold', '1000000'] : []), '-i', input, '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy'];
 
     // AVFoundation refuses HEVC in MP4 unless it is tagged hvc1; ffmpeg's
     // default for a stream copy is hev1. Both live pipelines already tag it.
@@ -293,11 +310,11 @@ function buildNativeRemuxArgs(input: string, output: string, codecs: Codecs = {}
         // #514: browsers have no Dolby decoder and drop the track silently. The same sound again as AAC stereo, after the
         // Dolby one. Never published without shareFs.hideStereo (makeMp4): Apple would play both at once.
         args.push('-map', '0:a:0?', '-c:a:1', 'aac', '-profile:a:1', 'aac_low', '-ar:a:1', '48000', '-ac:a:1', '2', '-b:a:1', '192k',
-            '-filter:a:1', `${retime ? `${FRAMES_TIMELINE},` : ''}${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
+            '-filter:a:1', `${again ? `${framesRetimed(retime)},` : ''}${STEREO_DOWNMIX},aresample=async=1`, '-bsf:a:1', AUDIO_TIMELINE,
             '-disposition:a:0', 'default', '-disposition:a:1', 'default');
     }
 
-    if (retime && isDolby(audio)) args.push('-bsf:a:0', AUDIO_TIMELINE);
+    if (again) args.push('-bsf:a:0', packetsRetimed(retime));
 
     // -f is explicit because the output is written under a temporary name.
     args.push('-movflags', '+faststart', '-f', 'mp4', output);
@@ -378,23 +395,41 @@ function runFfmpegCollectingTail(args: string[], { watchFile = null, stallMs = F
 }
 
 /**
- * #549: must a capture's Dolby sound be timed again (`retime`), and why must its segments be kept (`keep`)? One provider stamps the
+ * #549: which stretches of a capture's Dolby sound must be timed again, and why its segments must be kept. One provider stamps the
  * sound with a clock hours from the picture's, at two thirds of its speed; ffmpeg pulls every packet back to the last one, and the capture's
- * sound is timed as a third of its length. The frames are all there, so they are laid one after another. A real gap in such
- * sound can't be told from its times, so the segments stay. Sound that would then outlast the picture was sent twice, and its times are right.
+ * sound is timed as a third of its length. The packets are all there, so they are laid one after another. Each part is judged by itself.
+ * Sound as far too long as it falls behind was sent twice after a reconnect: its times are right in the end. The segments may go only
+ * when every mistimed part is as long as its picture once laid out: a real gap in such sound closes up (a known limit), and can't be told.
  */
-async function soundRepair(input: string, durationSec: number, { signal = null }: Signal = {}): Promise<{ retime: boolean; keep: string | null }> {
-    const times = await nativeTools.soundTimes(input, { signal });
-    if (!times) return { retime: false, keep: 'the timing of its Dolby sound could not be read' };
-    if (times.lost <= SOUND_LOST_SEC || times.laidOut > durationSec + SOUND_OVER_SEC) return { retime: false, keep: null };
-    return { retime: true, keep: `its Dolby sound was timed ${Math.round(times.lost)} s too short and has been timed again (${Math.round(times.laidOut)} s of sound, ${Math.round(durationSec)} s recorded)` };
+async function soundRepair(parts: Part[], { signal = null }: Signal = {}): Promise<{ retime: Stretch[]; keep: string | null; found: string | null }> {
+    const times: SoundTimes[] = [], until = Date.now() + limits.soundReadMs;
+    for (const part of parts) {
+        const read = await nativeTools.soundTimes(part.file, { signal, limitMs: until - Date.now() });
+        if (!read) return { retime: [], keep: 'the timing of its Dolby sound could not be read', found: null };
+        times.push(read);
+    }
+    const start = times.find(t => t.first !== null)?.first ?? 0;
+    const retime: Stretch[] = [], doubts: string[] = [];
+    let sound = 0, picture = 0;
+    times.forEach(({ first, lost, laidOut }, i) => {
+        if (first === null || lost <= SOUND_LOST_SEC) return;
+        const over = laidOut - parts[i]!.durationSec;
+        const next = times.slice(i + 1).find(t => t.first !== null)?.first ?? Infinity;
+        sound += laidOut; picture += parts[i]!.durationSec;
+        if (over <= Math.max(SOUND_OVER_SEC, lost / 4)) retime.push({ from: first - start, to: next - start });
+        if (Math.abs(over) > SOUND_WHOLE_SEC) doubts.push(`${laidOut.toFixed(1)} s of sound for ${parts[i]!.durationSec.toFixed(1)} s of picture in part ${i + 1}`);
+    });
+    return {
+        retime, keep: doubts.length ? `its Dolby sound was timed wrongly, and may be out of step (${doubts.slice(0, 3).join('; ')}${doubts.length > 3 ? '; and more' : ''})` : null,
+        found: retime.length ? `its Dolby sound was timed too short in ${retime.length} of ${parts.length} parts; timed again (${Math.round(sound)} s of sound for ${Math.round(picture)} s of picture)` : null
+    };
 }
 
 /**
  * A finished recording's MP4 at `partial`, checked by the caller before it is published. #514: a Dolby one gets its stereo track too (`stereo`: the first try), and when that
  * cannot be made or hidden, the MP4 is made again without it: the web's sound never costs the recording.
  */
-async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, retime = false, signal, io }: Signal & { stereo: boolean; retime?: boolean; io: FileIo }): Promise<FfmpegResult> {
+async function makeMp4(input: string, partial: string, codecs: Codecs, { stereo, retime = [], signal, io }: Signal & { stereo: boolean; retime?: Stretch[]; io: FileIo }): Promise<FfmpegResult> {
     const opts = { watchFile: partial, signal: signal ?? null, sizeOf: io.sizeOf };
     if (stereo && isDolby(codecs.audio)) {
         const made = await nativeTools.ffmpeg(buildNativeRemuxArgs(input, partial, codecs, { stereo: true, retime }), opts);
@@ -458,39 +493,41 @@ function countAudioDecodeErrors(file: string, { signal = null }: Signal = {}): P
     });
 }
 
-/** The times of a file's first sound track (SoundTimes), or null when they cannot be read. Reads the whole file; stopped when it gets no further. */
-function readSoundTimes(file: string, { signal = null }: Signal = {}): Promise<SoundTimes | null> {
+/** The times of a file's first sound track (SoundTimes), or null when they cannot be read, or not within `limitMs`. Reads the whole file. */
+function readSoundTimes(file: string, { signal = null, limitMs = limits.soundReadMs }: Signal & { limitMs?: number } = {}): Promise<SoundTimes | null> {
     return new Promise((resolve) => {
-        if (signal?.aborted) return resolve(null);
+        if (signal?.aborted || limitMs <= 0) return resolve(null);
         let proc: ChildProcessWithoutNullStreams;
         try {
             proc = spawn(tools.ffprobePath, ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'packet=pts_time,duration_time', '-of', 'csv=p=0', file]);
         } catch (e) { return resolve(null); }
         const detach = stopWith(signal, proc);
-        let stalled: NodeJS.Timeout;
-        const finish = (result: SoundTimes | null): void => { clearTimeout(stalled); detach(); resolve(result); };
-        const goesOn = (): void => {
-            clearTimeout(stalled);
-            stalled = setTimeout(() => { try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ } finish(null); }, limits.decodeStallMs);
-        };
-        goesOn();
-        let rest = '', first: number | null = null, last = 0, end = 0, lost = 0;
+        const finish = (result: SoundTimes | null): void => { clearTimeout(timer); detach(); resolve(result); };
+        const timer = setTimeout(() => { try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ } finish(null); }, limitMs);
+        let rest = '', first: number | null = null, last = 0, lastLength = 0, end = 0, behind = 0, lost = 0, read = 0, unread = 0;
         proc.stdout.on('data', d => {
-            goesOn();
             const lines = (rest + d).split('\n');
             rest = lines.pop()!;
             for (const line of lines) {
+                if (!line.trim()) continue;
                 const [at, length] = line.split(',').map(Number) as [number, number];
-                if (!Number.isFinite(at) || !(length > 0)) continue;
+                if (!Number.isFinite(at) || !(length > 0)) { unread++; continue; }
+                read++;
                 if (first === null) first = end = at;
-                else if (at - last < length / 2) lost += length - Math.max(0, at - last);
-                last = at;
+                else {
+                    // Packets almost on top of each other fall behind; a longer step after them makes up for it (a time that only wavers).
+                    const step = at - last;
+                    if (step < lastLength / 2) behind += lastLength - Math.max(0, step);
+                    else if (step > lastLength * 1.5) behind = Math.max(0, behind - (step - lastLength));
+                    lost = Math.max(lost, behind);
+                }
+                last = at; lastLength = length;
                 end = Math.max(end, at) + length;
             }
         });
         proc.stderr.resume();
         proc.on('error', () => finish(null));
-        proc.on('close', (code) => finish(code === 0 && first !== null && !signal?.aborted ? { lost, laidOut: end - first } : null));
+        proc.on('close', (code) => finish(code === 0 && !signal?.aborted && unread <= read / 100 ? { first, lost, laidOut: end - (first ?? 0) } : null));
     });
 }
 

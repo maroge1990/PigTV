@@ -177,9 +177,10 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   captures' own file system or that cannot be told, the MP4 has its Dolby track alone. It costs about 80 s of CPU for each recorded
   hour (4 s without it) and 88 MB. Preparation of an older capture adds none: that file is served before its check. The watch copy still has Dolby alone: hls.js cannot play it, and the web player says so.
 - **A Dolby track can be timed too short** (#549): one provider stamps it with a clock 26 hours from the picture's and at two thirds of its
-  speed, and ffmpeg pulls every packet back to the last one. `soundRepair` reads the capture's packet times before the MP4 is made; when packets
-  lie almost on top of each other, `makeMp4` lays them one after another (`retime`) and the segments are kept beside the MP4, since a real gap
-  in such sound can't be told. No `-dts_delta_threshold` cures it. Live play and the watch copy are not repaired.
+  speed, and ffmpeg pulls every packet back to the last one. `soundRepair` reads each part's packet times before the MP4 is made; where packets
+  lie almost on top of each other, `makeMp4` lays that part's one after another (`retime`), starting again at the next part. The segments go only
+  when each such part is then within 1 s of its picture. Known limit: a real gap inside such sound closes up, so the rest of that part plays
+  early (its segments are kept, and the log says so). Live play and the watch copy are not repaired (#550).
 - **A finished recording's file is never written in place** (D-83, #374): every writer makes a new file and renames it
   into place. `/stream` and `media.mp4` make a finished file read-only when they serve it, and only a finished one gets a
   strong ETag (a download resumes with `If-Range` on it); a file still being written gets a weak one. An MP4 moved from
