@@ -612,6 +612,18 @@ test('#581: after a restore, a folder holding only a piece still being written i
     assert.equal(keptOf(id).length, 1);
 });
 
+test('#580: a folder with footage and no mark, or an empty one, is kept, though its number was given out here', async () => {
+    const taken = () => { const r = recordings.create({ scheduled_id: null, title: 'x', channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() }); recordings.delete(r.id); return r.id; };
+    const none = taken(), empty = taken();
+    strangersFolder(none);
+    strangersFolder(empty);
+    fs.writeFileSync(path.join(workRoot, `rec-${empty}`, 'identity'), '');
+    const old = new Date(Date.now() - 3600e3);
+    fs.utimesSync(path.join(workRoot, `rec-${empty}`), old, old);
+    await segments.removeOrphanWork(Date.now() + 3600e3);
+    assert.deepEqual([keptOf(none).length, keptOf(empty).length], [1, 1]);
+});
+
 test('#580: a folder is its recording\'s by its identity, not its number alone', async () => {
     const made = (title) => segments.newRecording({ scheduled_id: null, title, channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() });
     const footage = (dir) => {
@@ -641,6 +653,13 @@ function strangersFolder(id) {
     const old = new Date(Date.now() - 3600e3);
     fs.utimesSync(path.dirname(dir), old, old);
 }
+/** As this database marks a folder it makes (#580). */
+function mark(id) {
+    recordings.noteFolder(`own-${id}`);
+    fs.writeFileSync(path.join(workRoot, `rec-${id}`, 'identity'), `own-${id}`);
+    const old = new Date(Date.now() - 3600e3);
+    fs.utimesSync(path.join(workRoot, `rec-${id}`), old, old);
+}
 const keptOf = (id) => fs.readdirSync(workRoot).filter(n => n.startsWith(`kept-rec-${id}-`));
 
 test('#570: pieces of a recording newer than the restored backup are kept aside; a deleted recording\'s still go', async () => {
@@ -649,6 +668,7 @@ test('#570: pieces of a recording newer than the restored backup are kept aside;
     const deleted = recordings.create({ scheduled_id: null, title: 'x', channel_name: 'x', channel_logo: null, source_id: A.id, channel_item_id: 'pos_1', file_path: '', started_at: Date.now() }).id;
     d().prepare('DELETE FROM recordings WHERE id = ?').run(deleted);
     strangersFolder(deleted);
+    mark(deleted);
     strangersFolder(deleted + 40);
     assert.equal(await segments.removeOrphanWork(Date.now()), 1);
     assert.equal(fs.existsSync(path.join(workRoot, `rec-${deleted}`)), false);

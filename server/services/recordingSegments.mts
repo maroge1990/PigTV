@@ -889,10 +889,11 @@ async function removeOrphanWork(now = Date.now()): Promise<number> {
             const st = await fsp.stat(dir);
             if (!st.isDirectory() || now - st.mtimeMs < ORPHAN_MIN_AGE_MS) continue;
             if (recordingsDb.getById(Number(m[1]))) continue; // looked at again: a row may have come since
-            // An identity (#580), or failing that a number, never given out here was given out by another database than this one.
+            // #580: footage goes only from a folder that its mark proves is this database's. With no mark, or an empty one, nothing
+            // tells a deleted recording's pieces from those of another history, whatever the number: they are kept aside.
             const id = Number(m[1]), kept = keptFolders(), identity = identityOf(dir);
-            const foreign = identity ? !recordingsDb.knowsFolder(identity) : id > recordingsDb.lastId();
-            if ((foreign || kept.includes(id)) && holdsFootage(dir)) {
+            const ours = !!identity && recordingsDb.knowsFolder(identity);
+            if ((!ours || kept.includes(id)) && holdsFootage(dir)) {
                 setAside(dir);
                 if (kept.includes(id)) writeKept(kept.filter(k => k !== id));
                 continue;
