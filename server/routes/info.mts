@@ -38,6 +38,12 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
         comskipAvailable = await lazyRequire('../services/adDetect.mts').isAvailable();
     } catch (e) { /* reported as unavailable */ }
 
+    // Left out when it cannot be read: a client then cannot tell, and says nothing is the same server.
+    let serverId: string | undefined;
+    try {
+        serverId = lazyRequire('../services/serverId.mts').serverId();
+    } catch (e) { console.error('[Info] server id not read:', (e as Error).message); }
+
     res.json({
         name: 'PigTV',
         version: pkg.version,
@@ -49,6 +55,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
         display: build.display,
         apiVersion: API_VERSION,
         pairing: PAIRING,
+        serverId,
 
         // Feature flags rather than version comparisons: a client should ask
         // whether something exists, not infer it from a version number.

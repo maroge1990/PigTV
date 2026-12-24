@@ -157,7 +157,7 @@ function normalise(value, delta, key = '') {
     if (typeof value !== 'string') return value;
     if (['sessionId', 'id'].includes(key) && /^[0-9a-f-]{16,}$/i.test(value)) return '<session>';
     if (/^[0-9a-f]{16,}$/.test(value)) return '<hex>';
-    if (['build', 'commit', 'display', 'version', 'timezone', 'builtAt'].includes(key)) return `<${key}>`;
+    if (['build', 'commit', 'display', 'version', 'timezone', 'builtAt', 'serverId'].includes(key)) return `<${key}>`;
     let s = value.split(sandbox).join('<sandbox>');
     for (const [re, to] of STRING_RULES) s = s.replace(re, to);
     if (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(s) && delta) { const t = RealDate.parse(s); if (Number.isFinite(t)) s = new RealDate(t + delta).toISOString(); }
