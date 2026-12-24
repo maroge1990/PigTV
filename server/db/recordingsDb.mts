@@ -288,6 +288,7 @@ function initSchema() {
     // The bookings a viewer cancelled themselves, their own too (cancelScheduled's `byViewer`): a rule does not start one's
     // broadcast again (ruleCandidates.held). Older builds ignore the table.
     db.exec('CREATE TABLE IF NOT EXISTS schedule_viewer_no (schedule_id INTEGER PRIMARY KEY)');
+    try { db.exec('ALTER TABLE schedule_viewer_no ADD COLUMN at INTEGER'); } catch (e) { /* already present */ } // when; null: before this was kept
     try {
         db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_viewer_no_gone AFTER DELETE ON scheduled_recordings
             BEGIN DELETE FROM schedule_viewer_no WHERE schedule_id = OLD.id; END;`);
@@ -346,6 +347,8 @@ function initSchema() {
     try {
         db.exec('ALTER TABLE recording_rules ADD COLUMN postponed_at INTEGER');
     } catch (e) { /* already present */ }
+    // When a viewer last asked for a 'game' rule's game again (null: only when it was made): a join cancelled before that holds back nothing of it.
+    try { db.exec('ALTER TABLE recording_rules ADD COLUMN asked_at INTEGER'); } catch (e) { /* already present */ }
     // #377 (Codex round 2): a copy of each postponed game's rule, which a build before 1147 deletes 36 h after the old
     // date: put back once this build runs again (recordingRules.restorePostponed). Older builds ignore the table.
     db.exec('CREATE TABLE IF NOT EXISTS postponed_rules (game_id TEXT PRIMARY KEY, data TEXT NOT NULL)');
@@ -615,7 +618,8 @@ const scheduled = {
 
     /** A viewer cancels it (`on`), or that failed. */
     setViewerNo(id: number, on: boolean): void {
-        getDb().prepare(on ? 'INSERT OR IGNORE INTO schedule_viewer_no (schedule_id) VALUES (?)' : 'DELETE FROM schedule_viewer_no WHERE schedule_id = ?').run(id);
+        if (on) getDb().prepare('INSERT INTO schedule_viewer_no (schedule_id, at) VALUES (?, ?) ON CONFLICT (schedule_id) DO UPDATE SET at = excluded.at').run(id, Date.now());
+        else getDb().prepare('DELETE FROM schedule_viewer_no WHERE schedule_id = ?').run(id);
     },
 
     setStatus(id: number, status: ScheduleStatus, extra: StatusExtra = {}): ScheduledRow | null {

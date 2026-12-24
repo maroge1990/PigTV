@@ -179,10 +179,14 @@ function held(g: officialGames.OfficialGame, { start, end }: Airing, all: Airing
         .all({ gameId: g.id, start, end, match: Number(oneMatch(g)) }).some(s => s.linked || titles.has(fold(s.title)));
 }
 
-/** Whether a viewer cancelled a join of what `c` is, whichever rule made it, and this one has yet to note that (recordingRules.shareJoins). A rule made since is a new ask. */
+/** Whether a viewer cancelled a join of what `c` is, whichever rule made it, and this one has yet to note that (recordingRules.shareJoins). A rule made, or its game asked for again, since is a new ask. Of a game over several days, only what the rules' hits say is the same one. */
 export function joinRefused(rule: Rule, c: AiringCandidate): boolean {
-    return !c.joins && Boolean(db().prepare(`SELECT 1 FROM schedule_joined j JOIN scheduled_recordings s ON s.id = j.schedule_id WHERE ${VIEWER_NO} AND s.created_at >= @made
-        AND (${LINKED} OR EXISTS (SELECT 1 FROM recording_rule_hits i WHERE i.schedule_id = s.id AND i.identity = @identity))`).get({ made: rule.created_at, gameId: c.gameId ?? null, identity: c.identity }));
+    if (c.joins) return false;
+    const game = c.gameId ? officialGames.game(c.gameId) : null;
+    return Boolean(db().prepare(`SELECT 1 FROM schedule_joined j JOIN scheduled_recordings s ON s.id = j.schedule_id LEFT JOIN schedule_viewer_no n ON n.schedule_id = s.id
+        WHERE ${VIEWER_NO} AND COALESCE(n.at, s.created_at) >= (SELECT COALESCE(r.asked_at, r.created_at) FROM recording_rules r WHERE r.id = @rule)
+        AND ((@match = 1 AND ${LINKED}) OR EXISTS (SELECT 1 FROM recording_rule_hits i WHERE i.schedule_id = s.id AND i.identity = @identity))`)
+        .get({ rule: rule.id, match: Number(!game || oneMatch(game)), gameId: c.gameId ?? null, identity: c.identity }));
 }
 
 /**
