@@ -45,6 +45,14 @@ function episodeText(raw: unknown) {
     return null;
 }
 
+/** What a programme the guide lists without a title is called. */
+const NO_TITLE = 'No title';
+
+/** A programme's title as clients get it: never null or empty, as the Apple app then reads none of the answer (#638). */
+function titleOf(title: unknown): string {
+    return typeof title === 'string' && title.trim() ? title : NO_TITLE;
+}
+
 function parseData(data: string | null | undefined) {
     if (!data) return {};
     try { return JSON.parse(data) || {}; } catch (e) { return {}; }
@@ -97,4 +105,4 @@ function liveIndex() {
     try { return lazyRequire('./sportsEvents.mts').liveAirings(); } catch (e) { return null; }
 }
 
-export { episodeText, extras, applyImages, liveIndex };
+export { NO_TITLE, titleOf, episodeText, extras, applyImages, liveIndex };

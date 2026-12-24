@@ -96,14 +96,14 @@ function nowNextFor(tvgIds: string[]): Record<string, { now: any; next: any }> {
             if (!bucket.now) {
                 const span = r.end_time - r.start_time;
                 bucket.now = {
-                    title: r.title,
+                    title: programmeFields.titleOf(r.title),
                     startTime: r.start_time,
                     endTime: r.end_time,
                     progress: span > 0 ? Math.min(1, Math.max(0, (now - r.start_time) / span)) : 0
                 };
             }
         } else if (r.start_time > now && !bucket.next) {
-            bucket.next = { title: r.title, startTime: r.start_time, endTime: r.end_time };
+            bucket.next = { title: programmeFields.titleOf(r.title), startTime: r.start_time, endTime: r.end_time };
         }
     }
     return out;
@@ -529,7 +529,7 @@ router.get('/guide', (req, res) => {
                 if (!rows) continue;
                 ch.programmes = rows.map((pr: any) => {
                     const p = {
-                        title: pr.title,
+                        title: programmeFields.titleOf(pr.title),
                         description: pr.description || null,
                         startTime: pr.start_time,
                         endTime: pr.end_time,

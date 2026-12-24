@@ -40,6 +40,7 @@ import * as recordingRows from './recordingRows.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 import type { Flag } from '../db/types.mts';
 import type { ScoreStore } from './recordingGuideEnd.mts';
+import { NO_TITLE } from './programmeFields.mts';
 import { sportCandidates, recordingLeagues, gameCandidates, sharedIds, teamMatcher, teamLeagues, teamCandidates, seriesCandidates, joinRefused } from './ruleCandidates.mts';
 import type { Pass } from './ruleCandidates.mts';
 import { priorHits, pairGames, pairSport, providerOff, notListed, pairEvents, resolveEpisodes, pairAirings, noteFixture } from './rulePairing.mts';
@@ -481,6 +482,7 @@ function validate(body: RuleBody = {}, { scheduled = null, now = Date.now() }: A
         const sourceId = Number(body.sourceId);
         const channelId = body.channelId === undefined || body.channelId === null ? '' : bareChannelId(body.channelId);
         if (!Number.isInteger(sourceId) || sourceId <= 0 || !channelId) return { error: 'a series rule needs sourceId and channelId' };
+        if (match === NO_TITLE) return { error: 'the guide has no title for this programme, so its other episodes cannot be found' }; // #638
         // `stableId` (optional): the channel's identity as the client listed it: it alone decides, never the position, which
         // may be another channel's since a sync
         if (body.stableId !== undefined && body.stableId !== null && !(typeof body.stableId === 'string' && body.stableId.trim())) return { error: 'stableId must be a channel id' };

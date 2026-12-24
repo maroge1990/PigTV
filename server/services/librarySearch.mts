@@ -184,7 +184,7 @@ async function search({ q, limit, userId, now = Date.now(), channelRow, decorate
         const channel = rowFor(entry);
         programmes.push({
             channel,
-            title: p.title,
+            title: programmeFields.titleOf(p.title),
             start: p.start_time,
             end: p.end_time,
             ...programmeFields.extras(p, channel, liveIndex)
