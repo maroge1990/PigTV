@@ -1188,7 +1188,7 @@ reviews.
   skipping works stay as they are.
 - **Choice:** our own look at key frames and sound (`adBreaks.mts`); Comskip when that finds none or cannot judge. Auto-skip acts on every
   mark, so a doubtful break is left unmarked. A capture stops a detection, which begins again later.
-- **Consequence:** 32 of the 34 found, the other two (4 and 7 minute recordings) left to Comskip. The limits were set on those same
+- **Consequence:** 29 of the 34 found; two (4 and 7 minute recordings) are left to Comskip, and three with adverts in a shrunk picture are missed on purpose. The limits were set on those same
   recordings; new ones, ordinary television above all, still have to be checked by eye.
 
 ### D-100. App alerts have no quiet hours unless switched on (24 Dec 2026; Mark)

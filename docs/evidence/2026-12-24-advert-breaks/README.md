@@ -1,13 +1,13 @@
 # Advert breaks: our own look against the breaks read by eye (24 Dec 2026)
 
-Six recordings, at full size (3453a1d9, ffmpeg 8.0.1). No pictures here: they are broadcasts. Edges by eye are good to about 10 s.
+Six recordings, at full size (c7026beb; 212, 218 and 219 on 0c67c7f3, before a change to the shrunk rule only; ffmpeg 8.0.1). No pictures here: they are broadcasts. Edges by eye are good to about 10 s.
 
 | Recording | By eye | Comskip | Ours |
 |---|---|---|---|
 | 212 football, 4K HEVC, 3 h 31 | 8 | 0 (out of time) | 8 |
 | 214 football, 1080p50, 2 h 06 | 4 | 4 | 4 |
 | 216 football, 1080p60, 2 h 02 | 4 | 4 | 4 |
-| 217 sports talk, 720p30, 3 h 14 (logo stays, picture shrinks) | 16 | 0 | 16 |
+| 217 sports talk, 720p30, 3 h 14 (logo stays, picture shrinks) | 16 | 0 | 13 |
 | 218 cricket, 4K, 7 min | 1 | 1 | not judged, so Comskip |
 | 219 quiz, 720p, 4 min | 1 | 1 | not judged, so Comskip |
 
@@ -34,3 +34,7 @@ Six recordings, at full size (3453a1d9, ffmpeg 8.0.1). No pictures here: they ar
   without the match clip inside it; the first still covers the scoreboard page (about 30 s) between two runs of adverts. Made-up half-times, innings breaks, rain, pre-game and post-match give none.
 - Full size on that last rule (3453a1d9), once each: all 32 breaks found, none new; 212 took 301 s, the HD ones 45 to 78 s, ffmpeg up to 366 MB,
   node up to 564 MB.
+- Two Codex rounds and a check of the fixes: a split screen, a clip or an interview counted as shrunk adverts; missing sound taken for silence; marks lost when a
+  second look failed; a dead ffmpeg left behind; a search beside one that hangs. Each has a test. The shrunk rule is now stricter: 6 breaks
+  with three silences inside, and two inside each one marked. In 217, 9 have three; 642, 8986 and 10422 have fewer than two and are missed
+  (6.7 minutes). A break split by a 10 s channel card counts as two marks.
