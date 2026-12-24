@@ -36,8 +36,9 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   a choice made while another start is under way makes that start re-check (`choiceEpoch`, `startStillWanted()`).
   **A join (24 Dec 2026):** a rule's booking of a broadcast already on air (`ruleCandidates.onAir`), marked in `schedule_joined`. PigTV must
   record what it would have without it, so there is one at a time, and only while nothing else is recorded or due before its end
-  (`inJoinsWay`): it is not made, or taken back, otherwise, and stopped, spare connection or not, as another recording comes due, before
-  that one is weighed or started (`recordingMakeWay.mts`). The clash rules never see it. It holds back no showing still to come
+  (`inJoinsWay`): it is not made, or taken back, otherwise, and stopped, spare connection or not, 45 s before another recording is due
+  (`recordingMakeWay.mts`). Nothing waits for that stop but a recording whose connection it still holds (`overLimit`). The clash rules and the count of
+  connections left for a recording never see it. It is the booking of every rule that follows its game (`shareJoins`). It holds back no showing still to come
   (`findActiveByGame`, the rules' pairing). A viewer's choice, or asking for it themselves, makes it a booking like any other.
   **Where it starts (D-93):** `placeFor()` takes, of a shared connection open for its channel and the free providers, the first that costs no
   other booking (`costsOf()`; one waiting for a winner it lost to counts only in choosing between providers, never to wait or ask), then the first that costs only later ones; at each of the two a copy with wrong sound (#549) comes last (D-98); else it asks a viewer where that costs no earlier one; else it waits with
@@ -250,7 +251,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
 - **A game's booking made by hand follows the game** (D-97, `recordingGuideStart.mts`). No other does: a guide alone proves no move, as it
   can be wrong, rename a programme or list a repeat. After a guide update, with its programme gone from its time and before it has begun, one for a game
   (linked, or named by its title as for its end) whose official start was inside its time goes, up to 6 h, to the airing of its title that has that
-  start now. Anything else keeps its start; a later end is followed as before. It goes back at once when the guide has the programme at
+  start now, unless that listing is over 3 h longer than the booking (its end could not be followed that far) or the game begins past the booking's own length in it. Anything else keeps its start; a later end is followed as before. It goes back at once when the guide has the programme at
   the time it was made for again. `schedule_airing` keeps what this needs, written with the move. A request for a time it was moved
   from (sent twice, or from a guide read before) gets this booking, not a second one; with another episode there now it is refused, unless its
   description is that episode's.

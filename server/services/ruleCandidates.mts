@@ -52,11 +52,12 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
     const words = follow.list.some(k => !k.league);
     const wanted = catalogue.filter(g => joined.get(g.id)?.length && (follows(g.title || '', (g.competitors || []).flatMap(c => [c?.name, ...(c?.aliases || [])]), g.league)
         || (words && joined.get(g.id)!.some(followsListing))));
-    out.push(...gameAirings(wanted.filter(g => oneMatch(g) && g.start > now - 12 * 3600 * 1000), listings, now));
+    out.push(...gameAirings(wanted.filter(g => oneMatch(g) && g.start > now - 12 * 3600 * 1000), listings, now, g => noteOnAir(pass, rule, g)));
     events.filter(ev => loose.has(ev) && followsListing(ev)).forEach(ev => byListing(ev));
     for (const g of wanted) {
         if (oneMatch(g) || gameClosed(g.id)) continue;
         const its = joined.get(g.id)!;
+        noteOnAir(pass, rule, g);
         its.forEach(ev => byListing(ev, g));
         // by the time, as a Test or a tournament has many: not where one still to come overlaps it, nor of an event that has one (its identity is that one's)
         const all = its.flatMap(ev => (ev.channels || []).map(ch => airingOf(ev, ch))).filter(a => a.end > a.start && !notOf(g, a.start, a.end)), later = all.filter(a => a.start > now);
@@ -77,7 +78,10 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
 interface Guide { events: SportEvent[]; catalogue: officialGames.OfficialGame[]; listings: Joined }
 /** One evaluate(): worked out once, for the first rule that asks (`ahead`: the games a rule may book; `games`: one-game rules' listings, by league). */
 export interface Pass { guide?: Promise<Guide>; ahead?: officialGames.OfficialGame[]; games?: Map<string, Promise<Joined>>;
+    /** The games each rule (by id) follows and has no showing still to come of: a join of one is its booking too (recordingRules.shareJoins). */
+    onAir?: Map<number, string[]>;
     /** By rule: the games it wants that start soon, listed or not (recordingRules.unlistedGames). */ soon?: Map<number, string[]> }
+const noteOnAir = (pass: Pass, rule: Rule, g: officialGames.OfficialGame): void => { const on = (pass.onAir ??= new Map()); on.set(rule.id, [...(on.get(rule.id) ?? []), g.id]); };
 const SOON_MS = 32 * 3600e3; // past the earliest alertNoChannel tells one: 6 pm the day before a game late at night
 /** Of a team's and a one-game rule: a whole competition has games no channel shows every week. */
 const note = (pass: Pass, rule: Rule, games: officialGames.OfficialGame[], now: number): void => {
@@ -214,7 +218,7 @@ export async function gameCandidates(rule: Rule, now: number, { games = null, ev
     const read = async (): Promise<Joined> => joinOf(own, events || (await sportsEvents.dvrEvents({ reach: true, now, leagues: [...gameRuleLeagues(), game.league] })).events);
     const kept = pass.games ??= new Map();
     if (!kept.has(game.league)) kept.set(game.league, read());
-    return gameAirings([game], await kept.get(game.league)!, now);
+    return gameAirings([game], await kept.get(game.league)!, now, g => noteOnAir(pass, rule, g));
 }
 
 /**
@@ -268,15 +272,15 @@ export async function teamCandidates(rule: Rule, now: number, { games = null, ev
     note(pass, rule, mine, now);
     if (!mine.length) return [];
     // Codex review of #296 (high): the join sees the whole catalogue's teams, not only this team's games
-    return gameAirings(mine, given?.listings || await joinOf(catalogue, events || []), now);
+    return gameAirings(mine, given?.listings || await joinOf(catalogue, events || []), now, g => noteOnAir(pass, rule, g));
 }
 
 /**
  * Each of `games` still to air, on one of its own listings (`joined`: teamCandidates, gameCandidates, sportCandidates). A
  * team's or one game's rule never takes a `loose` listing: several games fit it, so it may be another team's, or a
- * round-up of them all.
+ * round-up of them all. `onAirOnly` is told of each with none still to come.
  */
-function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Joined, now: number): AiringCandidate[] {
+function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Joined, now: number, onAirOnly: (g: officialGames.OfficialGame) => void): AiringCandidate[] {
     const out: AiringCandidate[] = [];
     for (const g of games) {
         // 1.6.1 (A6, Codex fix check on 1045): a game the collector says is cancelled or postponed is never scheduled
@@ -287,6 +291,7 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
         const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end));
         const next = airings.filter(a => a.start > now).sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start))[0];
+        if (!next) onAirOnly(g);
         const pick = next ?? joinable(g, airings, now, airings);
         if (!pick) continue;
         const { e, ch } = pick, end = next ? pick.end : Math.min(pick.end, latest(g));

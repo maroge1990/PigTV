@@ -21,7 +21,7 @@ import { stripUrls } from '../redact.mts'; // #315: logged and stored error text
 // What this module asks of modules not converted yet.
 /** The connection coordinator (streamCoordinator.js), as the recordings use it. */
 export interface Coordinator {
-    poolOf(providerId: number): string; canRecordFreely(providerId: number, settings: Settings): boolean;
+    poolOf(providerId: number): string; canRecordFreely(providerId: number, settings: Settings): boolean; overLimit(providerId: number, settings: Settings): boolean;
     takeLease(providerId: number, purpose: string, opts: { schedule?: ScheduledRow }): Lease | null;
     requestForRecording(schedule: ScheduledRow, settings: Settings, providerId?: number): Promise<Verdict>;
     clearPrompt(scheduleId: number, onlyFor?: ScheduledRow): void; announceUpcoming(schedule: ScheduledRow, settings: Settings, providerId: number): void;

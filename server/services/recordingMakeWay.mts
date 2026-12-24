@@ -2,13 +2,9 @@
 // records everything else exactly as if there were none. Never loads the engine.
 import { recordings as recordingsDb, scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
-import * as streamCoordinator from './streamCoordinator.mts';
 import { active } from './recordingCapture.mts';
 import { recordingWindow } from './recordingWindow.mts';
-import type { Coordinator } from './recordingRoute.mts';
-import { inJoinsWay, saidUnbooked, setScheduleStatus, unbook } from './recordingSchedules.mts';
-
-const coordinator = streamCoordinator as unknown as Coordinator;
+import { inJoinsWay, saidUnbooked, setScheduleStatus, stopTimeOf, unbook } from './recordingSchedules.mts';
 
 /** The captures under way that are no join's. */
 export function othersActive() {
@@ -26,25 +22,35 @@ export function recordingConnections(): number {
     return keys.size + own;
 }
 
-/** Whether a join holds a connection on this provider, which is free once another recording is due. */
-export const joinHolds = (providerId: number): boolean => [...scheduledDb.joins()].some(id => active.has(id)
-    && coordinator.poolOf(active.get(id)!.providerId ?? active.get(id)!.schedule.source_id) === coordinator.poolOf(providerId));
+/** When the last of the running recordings on this shared ingest ends, as the database has it now. */
+export function sharedUntil(key: string): number {
+    return Math.max(0, ...othersActive().filter(entry => entry.ingestKey === key).map(({ schedule }) => stopTimeOf(scheduledDb.getById(schedule.id) || schedule)));
+}
 
+/** How long before another recording is due a join ends: two ticks and the time a capture can take to close. */
+const LEAD_MS = 45 * 1000;
+const ending = new Set<number>();
 /**
- * Before anything is started: a join under way is stopped (`stop`), and what it has is kept, once any other recording is due or on; one
- * not started is taken back unless it would have the time to itself, for its rule to make again when it would.
+ * Before anything is started: a join under way is stopped (`stop`), and what it has is kept, once any other recording is on or nearly
+ * due; `ended` is called when it has closed. One not started is taken back unless it would have the time to itself, for its rule to
+ * make again when it would. -> whether one is still ending: its connection is not free yet.
  */
-export async function makeWay(now: number, stop: (id: number) => Promise<void>): Promise<void> {
+export function makeWay(now: number, stop: (id: number) => Promise<void>, ended: () => void): boolean {
     for (const id of scheduledDb.joins()) {
-        const join = scheduledDb.getById(id)!;
-        try {
-            const on = join.status === 'recording', other = on ? inJoinsWay(now, id, true) : inJoinsWay(recordingWindow(join).stopsAt, id);
-            if (!other) continue;
-            if (!on) { if (unbook(id, join.rule_id)) saidUnbooked(join, join.rule_id, `broadcast on air is left for “${other.title}”`); continue; }
-            console.log(`[Recordings] Schedule #${id}: it joined a broadcast on air, and ends for schedule #${other.id}`);
-            for (const r of recordingsDb.listBySchedule(id)) if (r.status === 'recording') recordingsDb.markPartial(r.id, 0);
-            await stop(id);
-            if (scheduledDb.getById(id)?.status === 'completed') setScheduleStatus(id, 'completed', { error: `Stopped early: “${other.title}” was due to record.` });
-        } catch (err) { console.warn(`[Recordings] Schedule #${id}: it did not make way (${(err as Error).message})`); }
+        if (ending.has(id)) continue;
+        const join = scheduledDb.getById(id)!, on = join.status === 'recording';
+        const other = on ? inJoinsWay(now + LEAD_MS, id, true) : inJoinsWay(recordingWindow(join).stopsAt, id);
+        if (!other) continue;
+        if (!on) { if (unbook(id, join.rule_id)) saidUnbooked(join, join.rule_id, `broadcast on air is left for “${other.title}”`); continue; }
+        console.log(`[Recordings] Schedule #${id}: it joined a broadcast on air, and ends for schedule #${other.id}`);
+        ending.add(id);
+        void end(id, other, stop).catch((err: Error) => console.warn(`[Recordings] Schedule #${id}: it did not make way (${err.message})`))
+            .finally(() => { ending.delete(id); if (scheduledDb.getById(id)?.status !== 'recording') ended(); });
     }
+    return ending.size > 0;
+}
+async function end(id: number, other: ScheduledRow, stop: (id: number) => Promise<void>): Promise<void> {
+    for (const r of recordingsDb.listBySchedule(id)) if (r.status === 'recording') recordingsDb.markPartial(r.id, 0);
+    await stop(id);
+    if (scheduledDb.getById(id)?.status === 'completed') setScheduleStatus(id, 'completed', { error: `Stopped early: “${other.title}” was due to record.` });
 }

@@ -833,6 +833,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 }
             }
         }
+        shareJoins(pass);
         // Codex on 4.4.0 (round 3, high): a rule whose guide could not be read (a game rule's is built apart from the shared
         // list, so that one being there says nothing) is tried again within a minute, a few times, not a quarter of an hour on
         unlisted = lacking;
@@ -842,6 +843,19 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
         return made;
     })().finally(() => { running = null; });
     return running;
+}
+
+/**
+ * A join is the booking of every rule that follows its game, as any other booking would be: the others find it held and make none, so
+ * its hits are theirs too. Else one of them would book a later showing of a game whose join a viewer cancelled.
+ */
+function shareJoins(pass: Pass): void {
+    const share = db().prepare(`INSERT OR IGNORE INTO recording_rule_hits (rule_id, identity, schedule_id, created_at)
+        SELECT r.id, h.identity, h.schedule_id, h.created_at FROM recording_rules r, recording_rule_hits h WHERE r.id = ? AND h.schedule_id = ?`);
+    for (const id of scheduledDb.joins()) {
+        const game = scheduledDb.gameOf(scheduledDb.getById(id)!);
+        for (const [rule, games] of pass.onAir ?? []) if (game && games.includes(game)) share.run(rule, id);
+    }
 }
 
 /** recordingEngine's tick: at most every 15 minutes (a guide sync calls evaluate() itself). */

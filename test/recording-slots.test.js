@@ -308,6 +308,24 @@ test('a connection that came free since the last look counts at the choice too',
     }
 });
 
+test('nothing is chosen while what it would cost cannot be worked out', async () => {
+    const first = book(1, { startIn: 60000 }), now = book(11, { startIn: -1000 });
+    const { candidates } = await route.routeFor(scheduled.getById(now.id));
+    routing.quarantine(B.id, candidates.find(c => c.providerId === B.id).channelKey);
+    await engine.tick();
+    assert.deepEqual((await listed()).get(now.id).beatenBy, [first.id]);
+    await db.sources.update(A.id, { type: 'm3u' }); // its address comes from the playlist
+    const d = sqlite.getDb(), gone = d.prepare("SELECT * FROM playlist_items WHERE type = 'live' AND stable_id = 's11'").all();
+    d.prepare("DELETE FROM playlist_items WHERE type = 'live' AND stable_id = 's11'").run(); // a sync took its channel away
+    try {
+        assert.deepEqual(await engine.chooseChecked(now.id, [first.id]), { changed: true, beatenBy: [first.id] });
+        assert.equal(scheduled.getById(now.id).chosen_at, null);
+    } finally {
+        for (const row of gone) d.prepare(`INSERT INTO playlist_items (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row));
+        await db.sources.update(A.id, { type: 'xtream' });
+    }
+});
+
 test('one that need not wait any more is not chosen over a booking it would not cost', async () => {
     const first = book(1, { startIn: 60000 }), now = book(11, { startIn: -1000 });
     const { candidates } = await route.routeFor(scheduled.getById(now.id));

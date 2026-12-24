@@ -200,6 +200,7 @@ function browser() {
     const history = {
         get state() { return entries[at]; },
         pushState(state) { entries.splice(at + 1, Infinity, state); at++; },
+        replaceState(state) { entries[at] = state; },
         back() { waiting.push(() => { at--; }); }
     };
     return { history, entries, at: () => at, arrive: () => waiting.splice(0).forEach(go => go()) };
@@ -249,15 +250,18 @@ test('closed by its button the entry goes with it; floating it has none, and Bac
     assert.match(webSource('js/app.js'), /if \(this\.pages\.recordings\?\.steppedBack\?\.\(e\.state\)\) return;/);
 });
 
-test('Forward onto the entry of a closed player steps back off it; a start on one does too', () => {
+test('the entry of a closed player is its page\'s own once come to, by Forward or Back; a start on one steps back off it', () => {
     const t = playerPage();
     t.open();
     t.web.history.back();
     t.popped();
     t.web.history.pushState({ page: 'recordings', player: true }); // as Forward lands on it
-    assert.equal(t.page.steppedBack(t.web.history.state), true);
-    assert.equal(t.popped(), true);
-    assert.equal(t.web.at(), 0);
+    assert.equal(t.page.steppedBack(t.web.history.state), true, 'the page it is on');
+    assert.deepEqual([t.web.at(), Boolean(t.web.history.state.player)], [1, false]);
+    t.web.history.pushState({ page: 'recordings', player: true });
+    t.page.app.currentPage = 'guide'; // Back from the Guide, gone to by its address with the player open
+    assert.equal(t.page.steppedBack(t.web.history.state), false, 'the app shows its page');
+    assert.deepEqual([t.web.at(), Boolean(t.web.history.state.player)], [2, false], 'Forward still leads to the Guide');
     assert.match(webSource('js/app.js'), /recordings\?\.dropStep\?\.\(\);[^\n]*\n\s*this\.navigateTo\(route\.page, 'replace'/);
 });
 

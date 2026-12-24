@@ -140,7 +140,8 @@ async function scheduleFromProgram({
         if (its && its !== wanted) throw new SlotTaken();
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
         // Codex on 4.4.0 (round 3): a viewer's own that a rule finds is not linked to the game: the link decides when it ends, and that is its maker's to say
-        // A viewer asks for a join: theirs too now, and to the end of what they asked for
+        // A viewer asks for a join: theirs too now, and to the end of what they asked for; never one told to stop, which would end all the same
+        if (existing && ruleId === null && isEnding(existing.id)) throw refusal('cancelling', existing, 'That recording is still being stopped. Try again in a moment.');
         if (existing && ruleId === null && scheduledDb.unjoin(existing.id) && programEnd > existing.program_end) {
             getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(programEnd, existing.id);
             existing.program_end = programEnd;
@@ -198,6 +199,8 @@ async function scheduleFromProgram({
     return answer;
 }
 
+/** A join that has been told to stop (recordingMakeWay.mts). */
+const isEnding = (id: number): boolean => active.get(id)?.stopRequested === true && scheduledDb.isJoin(id);
 /** What a join until `until` would not have the time to itself for: a recording on or beginning by then, or another join (not with `others`). */
 function inJoinsWay(until: number, self: number | null = null, others = false): ScheduledRow | undefined {
     const joins = scheduledDb.joins();
@@ -287,7 +290,7 @@ async function chooseChecked(id: number, expectBeatenBy: number[]): Promise<Retu
                     waitsToSpare(id, winner);
                 }
             }
-        } catch (e) { /* its channel cannot be found just now: as last seen */ }
+        } catch (e) { return { changed: true, beatenBy: listScheduled().find(r => r.id === id)?.beatenBy || [] }; } // its channel cannot be found just now, so neither can what it would cost
     }
     return chooseScheduled(id, { expectBeatenBy });
 }

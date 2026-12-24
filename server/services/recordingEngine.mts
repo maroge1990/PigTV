@@ -39,7 +39,7 @@ import { soundClockFor, beginAgain } from './recordingSound.mts'; // #549
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
-import { othersActive, recordingConnections, joinHolds, makeWay } from './recordingMakeWay.mts'; // joins (rules, on air) give way
+import { othersActive, recordingConnections, sharedUntil, makeWay } from './recordingMakeWay.mts'; // joins (rules, on air) give way
 import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider, keyToJoin,
     announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, sparedBy, CHANNEL_GONE, lookForChannels, noChannel } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
@@ -145,19 +145,15 @@ const SLOT_MISSED = 'Other recordings used the connections for recording for the
 const sharedRecordingKey = (schedule: ScheduledRow, settings: Settings): Promise<string | null> =>
     keyToJoin(schedule, settings, new Set(othersActive().map(entry => entry.ingestKey).filter(Boolean)));
 
-/** When the last of the running recordings on this shared ingest ends. */
-function sharedUntil(key: string): number {
-    return Math.max(0, ...othersActive().filter(entry => entry.ingestKey === key).map(entry => currentStopTime(entry.schedule)));
-}
-
 function listActive() {
     // 0173: each with the provider whose connection it holds, for the coordinator's
     // pools - the one it was started on, else its schedule's source.
     // 0177: a schedule waiting for a free connection to continue in its next part
     // holds no connection, so it is not listed.
+    const joins = scheduledDb.joins();
     return scheduledDb.findActive().filter(row => !continuations.has(row.id) && !unended.has(row.id)).map(row => {
         const entry = active.get(row.id);
-        return { ...row, providerId: entry && entry.providerId !== undefined ? entry.providerId : (row.source_id ?? null),
+        return { ...row, ...(joins.has(row.id) ? { join: true } : {}), providerId: entry && entry.providerId !== undefined ? entry.providerId : (row.source_id ?? null),
             ...(entry && entry.ingestKey ? { ingestKey: entry.ingestKey } : {}) }; // Wave 5: one connection per shared ingest
     });
 }
@@ -975,11 +971,11 @@ async function tick(): Promise<void> {
         // holding back a recording it clashes with
         try { recordingRules.checkOffGames(now, { tick: true }); } catch (err) { console.warn('[Recordings] Called-off games not checked:', (err as Error).message); }
 
-        await makeWay(now, async id => {
+        const generation = stopAllGeneration, ending = makeWay(now, async id => { // never waited for: a capture can take many seconds to close
             const cont = continuations.get(id);
-            await stopRecording(id, 'completed');
             if (cont && continuations.delete(id)) endSegmentCapture(id, cont.resume.recordingId, { why: 'another recording was due' });
-        });
+            await stopRecording(id, 'completed');
+        }, () => tickSoon(generation));
         const due = scheduledDb.findDueToStart(now);
         // #582: who has no channel, or has it back after a sync, is known before any booking is weighed against another
         for (const row of await lookForChannels(due.length ? scheduledDb.listUpcoming() : [])) waitForSlot(row, undefined, row.clash_winner ?? null);
@@ -1052,6 +1048,9 @@ async function tick(): Promise<void> {
                     continue;
                 }
 
+                // The connection it gets is one that a join, told to end, still holds: started as soon as that has closed (makeWay's tick).
+                if (ending && verdict.lease && choice.route && coordinator.overLimit(choice.route.candidates[choice.index]!.providerId, settings)) { coordinator.releaseLease(verdict.lease); continue; }
+
                 if (joins && atCap) choice.mustJoin = joins; // past the cap only by joining (#133)
                 if (outlasts) choice.epoch = epoch; // 0411: re-checked against a choice made while it starts
                 await startRecording(schedule, choice);
@@ -1079,8 +1078,7 @@ async function tick(): Promise<void> {
             if (startsAt - now <= leadMs && startsAt > now) {
                 // 0177: no warning when a provider has a free connection for it.
                 const providerId = await announceProviderFor(schedule, settingsForLead);
-                // nor when a join holds the connection it will get
-                if (providerId !== undefined && !joinHolds(providerId)) coordinator.announceUpcoming(schedule, settingsForLead, providerId);
+                if (providerId !== undefined) coordinator.announceUpcoming(schedule, settingsForLead, providerId);
             }
         }
 

@@ -109,3 +109,76 @@ test('one waiting to go on after its feed was lost ends so too', async () => {
     assert.equal(status(join), 'completed');
     assert.equal(engine._continuations.has(join.id), false);
 });
+
+/** Its capture does not answer: it closes only when this is over (or the stop gives up). */
+function deaf(s) {
+    const { proc } = engine._activeEntry(s.id), was = { write: proc.stdin.write, kill: proc.kill };
+    proc.stdin.write = () => true; proc.kill = () => true;
+    return () => { proc.stdin.write = was.write; proc.kill = was.kill; proc.kill('SIGKILL'); };
+}
+const slotsFor = async (n, run) => { await db.settings.update({ maxProviderStreams: n }); try { await run(); } finally { await db.settings.update({ maxProviderStreams: 1 }); } };
+
+test('a recording with a connection to spare never waits for the join to close', () => slotsFor(3, async () => {
+    const join = book(1, { cut: false });
+    await recording(join);
+    const answer = deaf(join), due = book(2);
+    try {
+        const from = Date.now();
+        await engine.tick();
+        assert.ok(Date.now() - from < 4000, `${Date.now() - from} ms`); // the stop gives up after 9 s
+        assert.deepEqual([status(join), status(due)], ['recording', 'recording']);
+    } finally { answer(); }
+    for (let i = 0; i < 100 && status(join) === 'recording'; i++) await sleep(50);
+    assert.equal(status(join), 'completed');
+}));
+
+test('one that needs the connection of the join starts as it closes, never beside it, and asks nobody', async () => {
+    const join = book(1, { cut: false });
+    await recording(join);
+    const answer = deaf(join), due = book(2);
+    try {
+        for (let i = 0; i < 3; i++) await engine.tick();
+        assert.deepEqual([status(join), status(due), coordinator._prompts.size, coordinator.listLeases().filter(l => !l.recordingId).length], ['recording', 'scheduled', 0, 0]);
+    } finally { answer(); }
+    for (let i = 0; i < 100 && status(due) !== 'recording'; i++) await sleep(50); // with no tick of the test's
+    assert.deepEqual([status(join), status(due)], ['completed', 'recording']);
+});
+
+test('the join ends a little before the other is due, not half an hour', async () => {
+    const at = (s, ms) => sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_start = ?, program_end = ? WHERE id = ?').run(Date.now() + ms, Date.now() + ms + 60000, s.id);
+    const join = book(1, { cut: false });
+    await recording(join);
+    const next = book(2); at(next, 60000);
+    await engine.tick(); await sleep(100);
+    assert.equal(status(join), 'recording');
+    at(next, 40000);
+    await engine.tick();
+    for (let i = 0; i < 100 && status(join) === 'recording'; i++) await sleep(50);
+    assert.deepEqual([status(join), status(next)], ['completed', 'scheduled']);
+});
+
+test('Record pressed on a join that has been told to stop says so, and is not answered with one about to end', async () => {
+    const join = book(1, { cut: false });
+    await recording(join);
+    const answer = deaf(join), row = scheduled.getById(join.id);
+    const press = () => engine.scheduleFromProgram({ sourceId: A.id, channelItemId: 'pos_1', title: row.title, programStart: row.program_start, programEnd: row.program_end, createdBy: 1 });
+    try {
+        book(2);
+        await Promise.race([engine.tick(), sleep(500)]);
+        await assert.rejects(press(), { status: 409, code: 'cancelling' });
+    } finally { answer(); }
+    for (let i = 0; i < 100 && status(join) === 'recording'; i++) await sleep(50);
+    assert.notEqual((await press()).id, join.id, 'a moment later it is booked');
+});
+
+test('somebody watching what is joined on the only connection is asked ahead for the next recording', async () => {
+    const join = book(1, { cut: false });
+    await recording(join);
+    engine._activeEntry(join.id).ingestKey = 'shared';
+    const viewer = await transcodeSession.createSession('http://provider.invalid/live/1.ts', { owner: 'device:1', live: true, providerId: A.id });
+    viewer.lastAccess = Date.now(); viewer.ingestKey = 'shared';
+    const next = book(2);
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET program_start = ?, program_end = ? WHERE id = ?').run(Date.now() + 2 * 60000, Date.now() + 9 * 60000, next.id);
+    await engine.tick();
+    assert.deepEqual([status(join), [...coordinator._prompts.keys()]], ['recording', [next.id]]);
+});

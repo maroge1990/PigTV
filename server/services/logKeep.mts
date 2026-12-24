@@ -44,7 +44,7 @@ export function scrub(text: string, secrets: readonly string[] = []): string {
     let out = maskSecrets(stripUrls(text)).replace(LOGIN, '$1***');
     // Longest first, so a value that holds another goes whole.
     for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
-        if (secret.length >= 3) out = out.split(secret).join('***');
+        if (secret.length >= 3) out = out.replace(new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), () => '***');
     }
     return redact(out)
         .replace(IPV6, m => (/::|[a-f]|(:[^:]*){5}/i.test(m) ? '[host]' : m))
