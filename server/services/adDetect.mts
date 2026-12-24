@@ -26,12 +26,15 @@ import type { BreaksJob } from './adBreaksChild.mts';
 import type { Verdict } from './adBreaks.mts';
 
 export interface Break { startMs: number; endMs: number }
-/** `by`: who found them (a marker's `source`). `stopped`: told to stop, so nothing is known. `retry`: what to do about a failure. */
-export interface Detection { ok: boolean; breaks: Break[]; error?: string; elapsedSec: number; by?: 'pigtv' | 'comskip'; stopped?: boolean; retry?: 'never' | 'free' }
+/** `by`: who found them (a marker's `source`). `stopped`: told to stop, so nothing is known. `retry`: what to do about a failure.
+ *  `unsure`: why our own look gave no verdict, when Comskip answered instead; `failed` then says it broke off. */
+export interface Detection { ok: boolean; breaks: Break[]; error?: string; elapsedSec: number; by?: 'pigtv' | 'comskip'; stopped?: boolean; retry?: 'never' | 'free'; unsure?: { why: string; failed: boolean } }
 interface Run { code: number | null; tail: string[]; timedOut: boolean; stopped?: boolean }
-interface RunOptions { timeoutMs?: number | null; signal?: AbortSignal | null; onStdout?: (d: Buffer) => void }
+interface RunOptions { timeoutMs?: number | null; signal?: AbortSignal | null; onStdout?: (d: Buffer) => void; endsItself?: boolean }
 type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 
+const KILL_AFTER_MS = 5000;
+let killAfterMs = KILL_AFTER_MS;
 const lazyRequire = createRequire(import.meta.url);
 const BREAKS_CHILD = lazyRequire.resolve('./adBreaksChild.mts');
 
@@ -50,7 +53,8 @@ function postTimeoutMs(durationSec: unknown): number {
 
 // Test seam: the process spawner (a fake Comskip) and availability.
 const impl: { spawn: Spawn; execFile: (cmd: string, args: string[], opts: { timeout: number }, done: (err: ExecFileException | null) => void) => unknown } = { spawn, execFile };
-function _setForTests({ spawn: s, available: a }: { spawn?: Spawn; available?: boolean | null } = {}): void {
+function _setForTests({ spawn: s, available: a, killAfter = KILL_AFTER_MS }: { spawn?: Spawn; available?: boolean | null; killAfter?: number } = {}): void {
+    killAfterMs = killAfter;
     impl.spawn = s || spawn;
     available = a === undefined ? null : a;
 }
@@ -109,8 +113,9 @@ function prepareRun(filePath: string, iniPath: string | undefined, { threads = C
 /**
  * Run one detector; resolves and never rejects. Always at the lowest priority, and in a process group of its own so that
  * what it started is stopped with it. `signal` stops it at once.
+ * `endsItself`: told to stop, it ends what it started and then itself (adBreaksChild), and is killed only if that takes too long.
  */
-function runProcess(command: string, args: string[], { timeoutMs = null, signal = null, onStdout }: RunOptions = {}): Promise<Run> {
+function runProcess(command: string, args: string[], { timeoutMs = null, signal = null, onStdout, endsItself = false }: RunOptions = {}): Promise<Run> {
     return new Promise((resolve) => {
         if (signal?.aborted) return resolve({ code: -1, tail: [], timedOut: false, stopped: true });
         const group = process.platform !== 'win32';
@@ -133,7 +138,14 @@ function runProcess(command: string, args: string[], { timeoutMs = null, signal 
         let timer: NodeJS.Timeout | null = null;
         let done = false;
         const finish = (r: Run) => { if (done) return; done = true; clearTimeout(timer!); signal?.removeEventListener('abort', onAbort); resolve(r); };
-        const kill = () => { try { if (group && proc.pid) process.kill(-proc.pid, 'SIGKILL'); else proc.kill('SIGKILL'); } catch (e) { /* already gone */ } };
+        const killAll = () => { try { if (group && proc.pid) process.kill(-proc.pid, 'SIGKILL'); else proc.kill('SIGKILL'); } catch (e) { /* already gone */ } };
+        const kill = () => {
+            if (!group || !endsItself) return killAll();
+            proc.kill('SIGTERM');
+            const late = setTimeout(killAll, killAfterMs);
+            late.unref?.();
+            proc.once('exit', () => clearTimeout(late));
+        };
         // Not waited for: a read stuck on the share can outlive its kill.
         const onAbort = () => { kill(); finish({ code: -1, tail, timedOut: false, stopped: true }); };
         signal?.addEventListener('abort', onAbort, { once: true });
@@ -151,15 +163,15 @@ function runProcess(command: string, args: string[], { timeoutMs = null, signal 
 }
 
 /** PigTV's own look. Not judged when it has nothing to go by, or could not run: `why` says which. */
-async function look(filePath: string, seconds: number, options: RunOptions): Promise<Verdict & { stopped?: boolean; failed?: boolean }> {
+async function look(filePath: string, seconds: number, options: RunOptions): Promise<Verdict & { stopped?: boolean; failed?: boolean; timedOut?: boolean }> {
     const job: BreaksJob = { ffmpeg: tools.ffmpegPath, file: filePath, seconds };
     let out = '';
-    const run = await runProcess(process.execPath, [BREAKS_CHILD, JSON.stringify(job)], { ...options, onStdout: d => { out += d; } });
+    const run = await runProcess(process.execPath, [BREAKS_CHILD, JSON.stringify(job)], { ...options, endsItself: true, onStdout: d => { out += d; } });
     if (run.stopped) return { judged: false, breaks: [], stopped: true };
     try {
         if (run.code === 0) return JSON.parse(out) as Verdict;
     } catch (e) { /* said below */ }
-    return { judged: false, failed: true, breaks: [], why: `it failed: ${run.tail.at(-1) || `exit code ${run.code}`}` };
+    return { judged: false, failed: true, timedOut: run.timedOut, breaks: [], why: `it failed: ${run.tail.at(-1) || `exit code ${run.code}`}` };
 }
 
 /** Read the EDL Comskip left in outDir and remove the directory. */
@@ -218,7 +230,11 @@ async function detect(filePath: string, { iniPath, durationSec = 0, timeoutMs = 
     if (!comskip) return { ok: false, breaks: [], error: `Could not tell the breaks apart (${own.why}), and Comskip is not installed in this image`, elapsedSec: elapsed() };
     const { outDir, args } = prepareRun(filePath, iniPath, { threads });
     const result = await runProcess('comskip', args, { timeoutMs, signal });
-    const found = { ...collect(outDir, filePath, result), elapsedSec: elapsed() };
+    const found: Detection = { ...collect(outDir, filePath, result), elapsedSec: elapsed() };
+    if (found.ok && !own.judged) {
+        found.unsure = { why: own.why ?? '', failed: own.failed === true };
+        if (!own.failed || own.timedOut) found.retry = 'never'; // looking again would end the same way
+    }
     if (!found.ok && !result.stopped && own.judged) return none(); // a second opinion that could not be had
     return result.timedOut && !own.failed ? { ...found, retry: 'never' } : found; // hours of work that would end the same way
 }
