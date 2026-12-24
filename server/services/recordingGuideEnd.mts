@@ -13,7 +13,7 @@
  *     an end moves): a guide that shortens a programme does not cut a recording short. A later
  *     correction back down returns it towards that original end.
  *   - At most MAX_EXTENSION_MS past the original end.
- *   - Nothing for a schedule whose stop time has already passed.
+ *   - Nothing for a schedule whose stop time has already passed, nor for one that ends before its listing on purpose (schedule_joined's `cut`).
  *
  * An unchanged guide cannot know about an overrun the provider never published: the post-buffer
  * (Settings -> Recording, or per schedule) stays the manual way to add time.
@@ -68,7 +68,7 @@ function guideEndFor(schedule: ScheduledRow, programmes: Programme[]) {
 
 /** Apply followStart, then guideEndFor, to every pending/running schedule. Returns [{ id, from, to, guideEnd }] (the end), with `start` when that moved. */
 function apply({ now = Date.now(), db = getDb() }: { now?: number; db?: Db } = {}): GuideMove[] {
-    const schedules = db.prepare<[], ScheduledRow>("SELECT * FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting', 'recording')")
+    const schedules = db.prepare<[], ScheduledRow>("SELECT * FROM scheduled_recordings WHERE status IN ('scheduled', 'waiting', 'recording') AND id NOT IN (SELECT schedule_id FROM schedule_joined WHERE cut = 1)")
         .all().filter(s => recordingWindow(s).stopsAt > now);
     const changes: GuideMove[] = [];
     const update = db.prepare(`UPDATE scheduled_recordings SET program_end = ?, program_end_original = COALESCE(program_end_original, ?) WHERE id = ?`);
