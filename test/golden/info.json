@@ -71,6 +71,7 @@
       "transcode"
     ]
   },
+  "serverId": "<serverId>",
   "version": "<version>",
   "warmingEnabled": false
 }

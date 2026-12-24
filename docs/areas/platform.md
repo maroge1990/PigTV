@@ -10,7 +10,7 @@ Start-up, the database, sign-in, settings, status, and what tests and builds the
 | Sources, settings, users | `server/db.mts`, `server/routes/settings.mts`, `server/retiredSettings.mts` |
 | Sign-in, devices, who may end a session | `server/auth.mts`, `server/authSecret.mts`, `server/routes/{auth,devices}.mts`, `server/services/{deviceAuth,sessionAccess,rateLimit}.mts` |
 | The error handler, gzip | `server/services/{serverErrors,compressionFilter}.mts` |
-| What a client may use | `server/routes/info.mts` (flags) |
+| What a client may use | `server/routes/info.mts` (flags); `services/serverId.mts` (the lasting id) |
 | Status page | `server/routes/status.mts`, `server/services/{channelHealth,playbackEvents,playbackInterruptions,loopDelay}.mts` |
 | Crashes, backups, alerts, slow requests | `server/services/{crashLog,dbBackup,dbMinimum,notify,slowRequestLog}.mts` |
 | Alerts on the iPhone and iPad (C-AD) | `routes/alerts.mts`; `services/alerts.mts` (what is told, once), `alertGames.mts`, `alertRecordings.mts`, `alertSystem.mts` (about what), `alertWords.mts` (names without a result), `alertDevices.mts` (devices, switches), `pushSend.mts`, `pushKey.mts` (Apple) |
