@@ -1,6 +1,6 @@
 # Advert breaks: our own look against the breaks read by eye (24 Dec 2026)
 
-Six recordings, at full size (50df9769, ffmpeg 8.0.1). No pictures here: they are broadcasts. Edges by eye are good to about 10 s.
+Six recordings, at full size (3453a1d9, ffmpeg 8.0.1). No pictures here: they are broadcasts. Edges by eye are good to about 10 s.
 
 | Recording | By eye | Comskip | Ours |
 |---|---|---|---|
@@ -24,11 +24,13 @@ Six recordings, at full size (50df9769, ffmpeg 8.0.1). No pictures here: they ar
   match up fails. Small copies did not show this one either: only a full-size run counts as proof.
 - Full size, third try (d0b7eb32): all 32 found, the same twice. One began 33 s early, over studio talk without the logo (216). A break
   now begins and ends only where the sound goes altogether or the picture is black, not at a pause in talk.
-- Full size, last run (50df9769), one ffmpeg thread on a Ryzen 9600X: 212 took 301 s, the HD ones 46 to 79 s; ffmpeg took up to 367 MB and
+- Full size, fourth run (50df9769), one ffmpeg thread on a Ryzen 9600X: 212 took 301 s, the HD ones 46 to 79 s; ffmpeg took up to 367 MB and
   node up to 570 MB. Not measured on the server's slower processor.
 - An independent check then made two wrong breaks from made-up pictures: 4:3 film between black sides, and half-time talk under a logo that
   never goes. A shrunk picture then counted only with
   narrow sides of one width (217: 11 or 12 of 384 columns).
 - A second check joined two breaks over the studio between them. Each run of full silences at the spacing of adverts is now a break of its own,
-  pauses in talk count for nothing, and shrunk adverts must come at least 4 times. 32 breaks are still found; the third of 216 is now three,
-  without the scoreboard page and the clip inside it. Made-up half-times, innings breaks, rain, pre-game and post-match give none.
+  pauses in talk count for nothing, and shrunk adverts must come at least 4 times. The third of 216 is now two,
+  without the match clip inside it; the first still covers the scoreboard page (about 30 s) between two runs of adverts. Made-up half-times, innings breaks, rain, pre-game and post-match give none.
+- Full size on that last rule (3453a1d9), once each: all 32 breaks found, none new; 212 took 301 s, the HD ones 45 to 78 s, ffmpeg up to 366 MB,
+  node up to 564 MB.
