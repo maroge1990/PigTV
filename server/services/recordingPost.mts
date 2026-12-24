@@ -87,6 +87,7 @@ function askForBreaks(id: number): Promise<void> {
 async function processAdDetectionQueue(): Promise<void> {
     if (detecting) return;
     if (jobs.capturing() > 0) return; // never compete with an active recording
+    if (adDetect.stillEnding()) return; // one at a time, also when the last was stopped and has not gone yet
 
     const all = (await getSettings()).adDetectionEnabled === true;
     if (detecting) return; // another call started meanwhile
