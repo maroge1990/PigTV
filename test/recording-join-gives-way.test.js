@@ -182,3 +182,16 @@ test('somebody watching what is joined on the only connection is asked ahead for
     await engine.tick();
     assert.deepEqual([status(join), [...coordinator._prompts.keys()]], ['recording', [next.id]]);
 });
+
+test('one that goes on elsewhere takes no connection a closing join still has either', async () => {
+    const join = book(1, { cut: false });
+    await recording(join);
+    const route = load('services/recordingRoute.mts'), settings = await db.settings.get();
+    const due = book(2), { candidates } = await route.routeFor(scheduled.getById(due.id));
+    assert.equal(await route.connectionFor(scheduled.getById(due.id), candidates[0], settings), null);
+    assert.equal(coordinator.listLeases().filter(l => !l.recordingId).length, 0, 'and holds none');
+    await engine.stopAllActive(3000);
+    const got = await route.connectionFor(scheduled.getById(due.id), candidates[0], settings);
+    assert.ok(got.lease);
+    coordinator.releaseLease(got.lease);
+});

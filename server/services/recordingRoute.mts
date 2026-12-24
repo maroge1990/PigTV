@@ -543,6 +543,7 @@ async function connectionFor(schedule: ScheduledRow, candidate: Candidate, setti
     if (joinId !== null) return { lease: null, joinId };
     const { lease } = await leaseOn(schedule, candidate.providerId, settings);
     if (!lease) coordinator.clearPrompt(schedule.id); // a recording that goes on never asks
+    else if (coordinator.overLimit(candidate.providerId, settings)) { coordinator.releaseLease(lease); return null; } // a join, told to end, still has it
     return lease && { lease, joinId };
 }
 
