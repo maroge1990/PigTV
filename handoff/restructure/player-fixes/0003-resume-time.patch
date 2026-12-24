@@ -1,0 +1,107 @@
+From ad0fe79e038734b813980bd0c8f45c84bfaa7252 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 07:09:46 +0000
+Subject: [PATCH] Players: the resume card shows the time it stopped at
+
+1.28.0 put the resume question on the shared card with one-width buttons, so "Resume from 1:05:09" became "Resume" and the
+time was only spoken. It is now a line under the title: "Stopped at 1:05:09".
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 39 +++++++++++++------
+ PigTVTests/PlayerLookTests.swift              | 14 +++++++
+ 2 files changed, 41 insertions(+), 12 deletions(-)
+
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index 53fe9ed..6991215 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -841,7 +841,6 @@ package struct RecordingPlayerScreen: View {
+     /// Runs after the player has stopped and saved its position (the caller
+     /// refreshes its recordings list so tiles show the new progress).
+     private let onClose: (() -> Void)?
+-    @FocusState private var resumeFocused: Bool
+ 
+     /// `fromStart` (C-L): a recording still in progress, played from its start; `fromLive` (#17): near its live edge;
+     /// `noLive` (#345): never Go to live (a finished game's recording opened from its Sport card).
+@@ -865,17 +864,8 @@ package struct RecordingPlayerScreen: View {
+                     }
+                 }
+             } else if let position = model.resumePrompt {
+-                PlayerStateCard(title: model.recording.title, close: { dismiss() }) {
+-                    Button { model.chooseResume(true) } label: { PigOneWidthLabel(RecordingActions.resume) }
+-                        .pigPrimaryButton()
+-                        .focused($resumeFocused)
+-                        .accessibilityLabel("Resume from \(RecordingResume.clock(position))")
+-                    Button { model.chooseResume(false) } label: { PigOneWidthLabel(RecordingActions.startAgain) }
+-                        .pigSecondaryButton()
+-                }
+-                .tvFocusSection()
+-                .defaultFocus($resumeFocused, true)
+-                .onAppear { resumeFocused = true }
++                RecordingResumeCard(title: model.recording.title, position: position, choose: { model.chooseResume($0) },
++                                    close: { dismiss() })
+             } else if model.ready {
+                 #if os(tvOS)
+                 RecordingPlayerView(model: model) { dismiss() }
+@@ -933,6 +923,31 @@ package struct RecordingPlayerScreen: View {
+     }
+ }
+ 
++/// Where to carry on: the time it stopped at is on the card, as on the Recordings pop-up's Resume (the button alone said it
++/// before 1.28.0, "Resume from 1:05:09").
++struct RecordingResumeCard: View {
++    let title: String
++    let position: Double
++    /// true: from `position`; false: from the start.
++    let choose: (Bool) -> Void
++    let close: () -> Void
++    @FocusState private var resumeFocused: Bool
++
++    var body: some View {
++        PlayerStateCard(title: title, message: "Stopped at \(RecordingResume.clock(position))", close: close) {
++            Button { choose(true) } label: { PigOneWidthLabel(RecordingActions.resume) }
++                .pigPrimaryButton()
++                .focused($resumeFocused)
++                .accessibilityLabel("Resume from \(RecordingResume.clock(position))")
++            Button { choose(false) } label: { PigOneWidthLabel(RecordingActions.startAgain) }
++                .pigSecondaryButton()
++        }
++        .tvFocusSection()
++        .defaultFocus($resumeFocused, true)
++        .onAppear { resumeFocused = true }
++    }
++}
++
+ // MARK: Sport recording card (#378, SPEC §2)
+ 
+ /// What the loaded Sport data says, for a recording's sport info card on the Apple TV: the games, the teams known by
+diff --git a/PigTVTests/PlayerLookTests.swift b/PigTVTests/PlayerLookTests.swift
+index 9df2753..97a17a1 100644
+--- a/PigTVTests/PlayerLookTests.swift
++++ b/PigTVTests/PlayerLookTests.swift
+@@ -61,6 +61,20 @@ final class PlayerLookTests: XCTestCase {
+     }
+     #endif
+ 
++    /// The resume card shows the time it would resume from (1.28.0 only spoke it), and each button does its own thing.
++    @MainActor
++    func testTheResumeCardShowsWhereItStopped() async throws {
++        var chosen: [Bool] = []
++        let screen = try HostedScreen(RecordingResumeCard(title: "Match of the Day", position: 3909, choose: { chosen.append($0) }, close: {}))
++        defer { screen.close() }
++        try await screen.until("no time on the card") { screen.elements.contains { !$0.isButton && $0.label == "Stopped at 1:05:09" } }
++        let resume = try XCTUnwrap(screen.button("Resume from 1:05:09"), screen.summary)
++        let again = try XCTUnwrap(screen.button(RecordingActions.startAgain), screen.summary)
++        resume.press()
++        again.press()
++        XCTAssertEqual(chosen, [true, false])
++    }
++
+     /// No picture: every one of these screens is the one card, and a failed poll puts nothing over the picture.
+     func testTheScreensWithoutAPictureUseTheCard() throws {
+         let live = try SourceFiles.text("ContentView.swift"), recording = try SourceFiles.text("RecordingPlayback.swift")
+-- 
+2.43.0
+

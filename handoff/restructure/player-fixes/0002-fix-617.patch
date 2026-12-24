@@ -1,0 +1,368 @@
+From cd67a18e3412c62df082d6c385a8e3b5b5b7d163 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 11:05:50 +0000
+Subject: [PATCH] Player: Record keeps going when the programme runs over
+
+Record in the player sent no minutes after the end and no game, so a race, or a game whose listing does not name both teams,
+was cut off at the listed end. It now leaves the minutes to the server, as the Guide's Record does, and names the game whose
+airing is exactly the programme being recorded, as a game card's does, so the recording ends with the game.
+
+The Sport front is asked for at the press, about four seconds at most and never in a programme's last seconds: an earlier
+answer may name a game the guide has since replaced. Without it the recording is the Guide's. The channel is found by its
+stable id, so one that took its place in the playlist is never recorded instead.
+
+Refs maroge1990/PigTV#617
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnWCRqFJgFJQ6pvk24W
+---
+ PigKit/Sources/PlayerUI/CustomPlayer.swift    |   2 +-
+ PigKit/Sources/PlayerUI/PadPlayerChrome.swift |   2 +-
+ PigKit/Sources/PlayerUI/PlayerExtras.swift    |   2 +-
+ PigKit/Sources/PlayerUI/PlayerShared.swift    |  60 +++++-
+ PigTVTests/PlayerRecordTests.swift            | 175 ++++++++++++++++++
+ .../RecordingAlreadyScheduledTests.swift      |   2 +-
+ PigTVTests/RecordingClashTests.swift          |   2 +-
+ docs/ARCHITECTURE.md                          |   3 +-
+ 8 files changed, 238 insertions(+), 10 deletions(-)
+ create mode 100644 PigTVTests/PlayerRecordTests.swift
+
+diff --git a/PigKit/Sources/PlayerUI/CustomPlayer.swift b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+index a0de13b..e4590fe 100644
+--- a/PigKit/Sources/PlayerUI/CustomPlayer.swift
++++ b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+@@ -559,7 +559,7 @@ package struct CustomPlayerView: View {
+             guard let browse, !busy else { notice = "No programme information to record"; return }
+             busy = true
+             Task {
+-                notice = await PlayerCommands.recordNow(playback: playback, browse: browse)
++                notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: app.sportPlay?.eventID)
+                 busy = false
+                 touch()
+             }
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+index b631a0e..b10c3a6 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+@@ -304,7 +304,7 @@ package struct PadLivePlayerChrome: View {
+                 guard playback.canRecord() else { return }
+                 busy = true
+                 Task {
+-                    notice = await PlayerCommands.recordNow(playback: playback, browse: browse)
++                    notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: app.sportPlay?.eventID)
+                     busy = false
+                 }
+             }
+diff --git a/PigKit/Sources/PlayerUI/PlayerExtras.swift b/PigKit/Sources/PlayerUI/PlayerExtras.swift
+index 57c43b6..4ff5474 100644
+--- a/PigKit/Sources/PlayerUI/PlayerExtras.swift
++++ b/PigKit/Sources/PlayerUI/PlayerExtras.swift
+@@ -615,7 +615,7 @@ package struct TouchPlayerChrome: View {
+                 guard playback.canRecord() else { return }
+                 busy = true
+                 Task {
+-                    notice = await PlayerCommands.recordNow(playback: playback, browse: browse)
++                    notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: app.sportPlay?.eventID)
+                     busy = false
+                 }
+             }
+diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
+index 8370893..8dedfbc 100644
+--- a/PigKit/Sources/PlayerUI/PlayerShared.swift
++++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
+@@ -655,15 +655,67 @@ enum PlayerCommands {
+         return (ok, ok ? (value ? "Added to favourites" : "Removed from favourites") : "Couldn't update favourites")
+     }
+ 
+-    /// Records what is on now on the playing channel (no padding).
+-    static func recordNow(playback: PlaybackModel, browse: BrowseModel) async -> String {
+-        guard let channel = browse.guideChannel(id: playback.channel.id), let programme = playback.programme() else {
++    /// The game `programme` on `channel` shows, for its recording (#617): one, not over, whose airing the Sport front lists there
++    /// in this very guide slot, start and end (`guideEndTime`: never an overrun's rolled-on end). An answer read before the
++    /// guide changed, or before the previous game ran over, names none. Every airing its card records is looked at
++    /// (`recordSlots`). Stable ids decide when both sides have one. A game not live yet counts, as on its card. The game the
++    /// play began with (`eventID`) when several match, else the only one; nil when that would be a guess.
++    static func recordedGame(_ front: SportFront?, eventID: String?, channel: GuideChannel, programme: GuideProgramme) -> String? {
++        let shown = (front?.games ?? []).compactMap { game -> (game: String, event: String)? in
++            guard !game.terminal, let event = SportFrontText.event(game), game.recordSlots.contains(where: { feed in
++                guard feed.sourceId == channel.sourceId else { return false }
++                guard feed.stableId != nil && channel.stableId != nil ? feed.stableId == channel.stableId : feed.rawID == channel.rawID
++                else { return false }
++                let airing = event.airing(on: feed)
++                return abs(airing.start - programme.startTime) < 60_000
++                    && abs((feed.guideEndTime ?? airing.end) - programme.endTime) < 60_000
++            }) else { return nil }
++            return (game.id, event.id)
++        }
++        if let eventID, let playing = shown.first(where: { $0.game == eventID || $0.event == eventID }) { return playing.game }
++        return shown.count == 1 ? shown[0].game : nil
++    }
++
++    /// The guide's row of the channel playing: by its stable id when it has one, so a playlist position another channel has
++    /// taken since the play began is never recorded in its place.
++    private static func guideRow(of playing: Channel, browse: BrowseModel) -> GuideChannel? {
++        let there = browse.guideChannel(id: playing.id)
++        guard playing.stableId != nil, there?.identityKey != playing.identityKey else { return there }
++        return browse.guide.first { $0.identityKey == playing.identityKey }
++    }
++
++    /// How long Record waits for the Sport front before it goes without a game.
++    static let frontWait: Duration = .seconds(4)
++
++    /// The Sport front asked for at the press, so from the server's guide as it is now: an answer read or asked for earlier
++    /// may name the game a changed guide has replaced. Nil without the feature, on a failure or after `frontWait`, and not
++    /// asked for in a programme's last seconds: the recording never depends on it.
++    private static func frontNow(_ client: APIClient, for programme: GuideProgramme) async -> SportFront? {
++        guard client.info?.features.sportFront == true, programme.end.timeIntervalSinceNow > 10 else { return nil }
++        let read = Task { () async -> SportFront? in try? await client.decodedOffMain("sports/front") }
++        let limit = Task {
++            try? await Task.sleep(for: frontWait)
++            read.cancel()
++        }
++        defer { limit.cancel() }
++        return await read.value
++    }
++
++    /// Records what is on now on the playing channel as every other Record does (#617): the server's own start-early and
++    /// finish-late minutes, and the game's id when the Sport front names it, so the recording ends with the game. Without it (no
++    /// answer, a league not followed) it is the Guide's Record: the programme and the minutes after.
++    /// `eventID`: the game the play began with (`AppModel.sportPlay`), nil for a play not from Sport.
++    static func recordNow(playback: PlaybackModel, browse: BrowseModel, eventID: String?) async -> String {
++        guard let channel = guideRow(of: playback.channel, browse: browse),
++              let programme = GuideNavigation.programme(in: channel.programmes, at: Date()) else {
+             return "No programme information to record"
+         }
+         if browse.scheduledKeys.contains(ScheduledRecording.key(channel: channel.name, start: programme.startTime)) {
+             return "Already scheduled — manage it in Recordings"
+         }
+-        let ok = await browse.schedule(channel: channel, programme: programme, before: 0, after: 0)
++        let front = await frontNow(browse.client, for: programme)
++        let ok = await browse.schedule(channel: channel, programme: programme, before: nil, after: nil,
++                                       gameId: recordedGame(front, eventID: eventID, channel: channel, programme: programme))
+         guard ok else { return browse.actionError ?? "Couldn't schedule the recording" }
+         if let already = browse.scheduleAlready { return already } // #329
+         // #148 (D-28): a clash is said at once, in the player too.
+diff --git a/PigTVTests/PlayerRecordTests.swift b/PigTVTests/PlayerRecordTests.swift
+new file mode 100644
+index 0000000..66168f9
+--- /dev/null
++++ b/PigTVTests/PlayerRecordTests.swift
+@@ -0,0 +1,175 @@
++import XCTest
++@testable import PigBase
++@testable import PigState
++@testable import PlayerUI
++@testable import SettingsUI
++@testable import SportCore
++
++/// #617: Record in the player sent "no minutes after" and no game, so the recording stopped at the listed end while the
++/// race or the match went on. It is sent as every other Record is: no minutes of its own (the server's start-early and
++/// finish-late apply) and the id of the game on air on the channel, so the recording ends with the game.
++@MainActor
++final class PlayerRecordTests: XCTestCase {
++    private static let hour = 3_600_000.0
++    private static let now = Date().timeIntervalSince1970 * 1000
++    private static let programme = GuideProgramme(title: "Formula 1", description: nil, startTime: now - hour, endTime: now + hour)
++
++    private static func row(stableId: String? = nil) -> GuideChannel {
++        GuideChannel(rawID: "11", sourceId: 1, name: "Fox Sports 506", logo: nil, category: nil, programmes: [programme], stableId: stableId)
++    }
++
++    /// A game of the Sport front on the playing channel, its guide slot from an hour ago to an hour from now.
++    private static func game(_ id: String, status: String = "live", onAir: Bool? = nil, on rawID: String = "11", start: Double = -1,
++                             end: Double = 1, guideEnd: Double? = nil, event: String? = nil, stableId: String? = nil) -> [String: Any] {
++        var feed: [String: Any] = ["sourceId": 1, "id": rawID, "name": "Fox Sports 506", "start": now + start * hour, "end": now + end * hour]
++        if let guideEnd { feed["guideEnd"] = now + guideEnd * hour }
++        if let stableId { feed["stableId"] = stableId }
++        var game: [String: Any] = ["id": id, "league": "F1", "title": "Mexico City GP", "start": now - hour, "status": status,
++                                   "freshness": "fresh", "progress": [:] as [String: Any], "availability": "matched", "broadcastStatus": "on-tv", "channels": [feed],
++                                   "events": event.map { [["id": $0, "start": now + start * hour, "end": now + end * hour] as [String: Any]] } ?? [],
++                                   "canWatch": true, "competitors": [] as [Any]]
++        if let onAir { game["onAir"] = onAir }
++        return game
++    }
++
++    private static func answer(_ games: [[String: Any]]) throws -> Data {
++        let json: [String: Any] = ["now": now, "spoilerFree": false, "scores": "fresh", "sports": [], "follows": [], "rails": [], "games": games]
++        return try JSONSerialization.data(withJSONObject: json)
++    }
++
++    private static func front(_ games: [[String: Any]]) throws -> SportFront {
++        let front = try JSONDecoder().decode(SportFront.self, from: answer(games))
++        XCTAssertEqual(front.games.count, games.count, "a sample game the app cannot read would prove nothing")
++        return front
++    }
++
++    /// What pressing Record in the player sends to the server. `front`: the Sport front the server has at the press (nil: it
++    /// fails), `slow` seconds late; `before`: the one the app read earlier, or (`crossing`) is still reading at the press.
++    private func sent(front: [[String: Any]]?, before: [[String: Any]]? = nil, crossing: Bool = false, slow: TimeInterval = 0,
++                      eventID: String? = nil, guide: [GuideChannel]? = nil, playing: GuideChannel? = nil) async throws -> [String: Any] {
++        let made = #"{"id":9,"title":"Formula 1","channel_name":"Fox Sports 506","program_start":1,"program_end":2,"status":"scheduled"}"#
++        let now = Locked<String?>(nil), delay = Locked<TimeInterval>(0)
++        let http = try LocalHTTPServer { request in
++            switch (request.method, request.path) {
++            case ("POST", "/api/recordings/schedule"): return .json(made, status: 201)
++            case ("GET", "/api/recordings/scheduled"), ("GET", "/api/recordings"): return .json("[]")
++            case ("GET", "/api/sports/front"):
++                var answer = now.value.map { LocalHTTPServer.Response.json($0) } ?? .json(#"{"error":"down"}"#, status: 500)
++                answer.delay = delay.value
++                return answer
++            default: return .notFound
++            }
++        }
++        defer { http.stop() }
++        let info = try JSONDecoder().decode(ServerInfo.self, from: Data(
++            #"{"name":"PigTV","version":"4.0.0","apiVersion":1,"features":{"library":true,"playbackResolve":true,"sportFront":true}}"#.utf8))
++        let client = APIClient(address: try ServerAddress(http.baseURL), token: "fixture", info: info, accountID: 1)
++        let browse = BrowseModel(client: client, accountID: 1)
++        browse.guide = guide ?? [Self.row()]
++        if let before {
++            now.value = String(decoding: try Self.answer(before), as: UTF8.self)
++            delay.value = crossing ? 1 : 0
++            let load = Task { await browse.sportFront.load() }
++            if crossing {
++                for _ in 0..<200 where http.requests(path: "/api/sports/front").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
++                XCTAssertEqual(http.requests(path: "/api/sports/front").count, 1, "asked for before the press")
++            } else {
++                await load.value
++                XCTAssertNotNil(browse.sportFront.front)
++            }
++        }
++        delay.value = slow
++        _ = try Self.front((front ?? []) + (before ?? []))
++        now.value = try front.map { String(decoding: try Self.answer($0), as: UTF8.self) }
++        let row = playing ?? Self.row()
++        let playback = PlaybackModel(channel: browse.asChannel(row), client: client, programmes: row.programmes)
++        let notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: eventID)
++        XCTAssertEqual(notice, "Recording Formula 1")
++        let request = try XCTUnwrap(http.requests(path: "/api/recordings/schedule").first)
++        return try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? [String: Any])
++    }
++
++    func testAProgrammeTakesTheServersMinutes() async throws {
++        let body = try await sent(front: nil)
++        XCTAssertNil(body["preBufferMin"], "the server's start-early minutes, not none")
++        XCTAssertNil(body["postBufferMin"], "the server's finish-late minutes, not none")
++        XCTAssertNil(body["gameId"])
++    }
++
++    func testTheGamePlayedFromSportIsNamed() async throws {
++        let body = try await sent(front: [Self.game("espn:f1:1", event: "ev1")], eventID: "ev1")
++        XCTAssertEqual(body["gameId"] as? String, "espn:f1:1", "the game's id, as its card sends, not the event's")
++        XCTAssertNil(body["postBufferMin"])
++    }
++
++    func testAGameWatchedFromTheGuideIsNamedToo() async throws {
++        let body = try await sent(front: [Self.game("espn:f1:1")])
++        XCTAssertEqual(body["gameId"] as? String, "espn:f1:1")
++    }
++
++    /// Codex rounds 1 and 2 (high): a Sport answer from before a guide change must not name the game another programme has
++    /// replaced, in the same slot too: the server would answer with that game's booking and record nothing.
++    func testAGameReadBeforeAGuideChangeIsNotNamed() async throws {
++        let replaced = try await sent(front: [], before: [Self.game("old")], eventID: "old")
++        XCTAssertNil(replaced["gameId"], "the server no longer lists it there")
++        let crossed = try await sent(front: [], before: [Self.game("old")], crossing: true, eventID: "old")
++        XCTAssertNil(crossed["gameId"], "asked for before the press, answered after it")
++        let failed = try await sent(front: nil, before: [Self.game("old")], eventID: "old")
++        XCTAssertNil(failed["gameId"], "no answer at the press: recorded as the Guide does")
++        XCTAssertNil(failed["postBufferMin"])
++    }
++
++    func testASlowSportAnswerDoesNotHoldUpTheRecording() async throws {
++        let pressed = Date()
++        let body = try await sent(front: [Self.game("race")], slow: 8)
++        XCTAssertNil(body["gameId"])
++        XCTAssertLessThan(Date().timeIntervalSince(pressed), 7, "sent without waiting for it")
++    }
++
++    /// Codex round 2 (high): the playing channel moved in the playlist and another took its position.
++    func testThePlayingChannelIsRecordedNotTheOneInItsOldPosition() async throws {
++        let other = GuideChannel(rawID: "11", sourceId: 1, name: "Other", logo: nil, category: nil, programmes: [Self.programme], stableId: "s2")
++        let moved = GuideChannel(rawID: "40", sourceId: 1, name: "Fox Sports 506", logo: nil, category: nil, programmes: [Self.programme], stableId: "s1")
++        let body = try await sent(front: [Self.game("other", stableId: "s2"), Self.game("race", on: "40", stableId: "s1")],
++                                  guide: [other, moved], playing: Self.row(stableId: "s1"))
++        XCTAssertEqual(body["channelItemId"] as? String, "40")
++        XCTAssertEqual(body["gameId"] as? String, "race")
++    }
++
++    /// Codex's fix check (high): nothing is recorded from a position or a programme that is not the playing channel's now.
++    func testNothingIsRecordedWithoutThePlayingChannelsOwnRow() async throws {
++        let http = try LocalHTTPServer { _ in .notFound }
++        defer { http.stop() }
++        let client = APIClient(address: try ServerAddress(http.baseURL), token: "fixture", accountID: 1)
++        let browse = BrowseModel(client: client, accountID: 1)
++        let playing = Self.row(stableId: "s1")
++        let playback = PlaybackModel(channel: browse.asChannel(playing), client: client, programmes: playing.programmes)
++        let empty = GuideChannel(rawID: "40", sourceId: 1, name: "Fox Sports 506", logo: nil, category: nil, programmes: [], stableId: "s1")
++        for guide in [[Self.row()], [empty]] { // its old position, now a channel without a stable id; its row, with nothing on
++            browse.guide = guide
++            let notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: nil)
++            XCTAssertEqual(notice, "No programme information to record")
++        }
++        XCTAssertTrue(http.requests(path: "/api/recordings/schedule").isEmpty)
++    }
++
++    func testOnlyTheGameOfThisProgrammeIsNamed() throws {
++        func named(_ games: [[String: Any]], eventID: String? = nil, stableId: String? = nil) throws -> String? {
++            PlayerCommands.recordedGame(try Self.front(games), eventID: eventID, channel: Self.row(stableId: stableId), programme: Self.programme)
++        }
++        XCTAssertEqual(try named([Self.game("a", status: "scheduled", onAir: true)]), "a", "coverage on air before play")
++        XCTAssertEqual(try named([Self.game("a", status: "scheduled")]), "a", "an answer read before the start")
++        XCTAssertEqual(try named([Self.game("a", end: 2, guideEnd: 1)]), "a", "running over: by its guide end, not the rolled-on one")
++        XCTAssertNil(try named([Self.game("a", start: -3, end: 1, guideEnd: -1)], eventID: "a"), "the game before it, still running over")
++        var test = Self.game("a", on: "12")
++        test["slots"] = Self.game("a")["channels"]
++        XCTAssertEqual(try named([test]), "a", "a Test's second day, listed in the card's later airings")
++        XCTAssertNil(try named([Self.game("a", status: "finished")], eventID: "a"), "over")
++        XCTAssertNil(try named([Self.game("a", on: "12")], eventID: "a"), "the play has moved to a channel without it")
++        XCTAssertNil(try named([Self.game("a"), Self.game("b")]), "two on one channel, neither chosen: no guess")
++        XCTAssertEqual(try named([Self.game("a"), Self.game("b")], eventID: "b"), "b")
++        XCTAssertNil(try named([Self.game("a", stableId: "s1")], stableId: "s2"), "a playlist position used again by another channel")
++        XCTAssertEqual(try named([Self.game("a", on: "99", stableId: "s1")], stableId: "s1"), "a", "the same channel, moved in the list")
++        XCTAssertNil(PlayerCommands.recordedGame(nil, eventID: "a", channel: Self.row(), programme: Self.programme), "no answer yet")
++    }
++}
+diff --git a/PigTVTests/RecordingAlreadyScheduledTests.swift b/PigTVTests/RecordingAlreadyScheduledTests.swift
+index cbb8aa5..84dfabf 100644
+--- a/PigTVTests/RecordingAlreadyScheduledTests.swift
++++ b/PigTVTests/RecordingAlreadyScheduledTests.swift
+@@ -62,7 +62,7 @@ final class RecordingAlreadyScheduledTests: XCTestCase {
+         let channel = GuideChannel(rawID: "12", sourceId: 1, name: "Fox Sports 503", logo: nil, category: nil, programmes: [programme])
+         browse.guide = [channel]
+         let playback = PlaybackModel(channel: browse.asChannel(channel), client: client, programmes: [programme])
+-        let notice = await PlayerCommands.recordNow(playback: playback, browse: browse)
++        let notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: nil)
+         XCTAssertEqual(notice, "Already set to record on ESPN HD.")
+     }
+ }
+diff --git a/PigTVTests/RecordingClashTests.swift b/PigTVTests/RecordingClashTests.swift
+index 5e66822..8d77898 100644
+--- a/PigTVTests/RecordingClashTests.swift
++++ b/PigTVTests/RecordingClashTests.swift
+@@ -64,7 +64,7 @@ final class RecordingClashTests: XCTestCase {
+         let channel = GuideChannel(rawID: "11", sourceId: 1, name: "Fox Cricket", logo: nil, category: nil, programmes: [programme])
+         browse.guide = [channel]
+         let playback = PlaybackModel(channel: browse.asChannel(channel), client: client, programmes: [programme])
+-        let notice = await PlayerCommands.recordNow(playback: playback, browse: browse)
++        let notice = await PlayerCommands.recordNow(playback: playback, browse: browse, eventID: nil)
+         XCTAssertEqual(notice, "Recording Cricket. Clashes with Footy (Fox Footy): one will wait or be missed.")
+     }
+ }
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index bc4627b..d347187 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -89,7 +89,8 @@ controls are not used for live play.
+   draws `ProgrammeMenuOverlay`, a card beside it (`ProgrammeMenuPlacement`), the page dimmed. While it is open the
+   grid's cells refuse focus (`menuOpen`) and the chrome is disabled, so focus stays in the card; Back closes it and the
+   grid's restore token puts focus back on the programme. Items (`ProgrammeMenu.items`, pure): RECORD — Record this
+-  programme (the server's own padding: the buffers are left out of the schedule), or Change recording (Apple 114: the
++  programme (the server's own padding: the buffers are left out of the schedule; the player's Record does the same and names
++  the game on air on the channel, `PlayerCommands.recordedGame`), or Change recording (Apple 114: the
+   record page on its schedule); Record every new episode (a series rule, `newOnly`), or for a Sport card (`isGame`,
+   Apple 115) Record this game / Record every <team> game; More options… (the record page through
+   `AppPresenter.record`) — then Watch from start
+-- 
+2.43.0
+

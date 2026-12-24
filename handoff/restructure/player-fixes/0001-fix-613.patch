@@ -1,0 +1,658 @@
+From 62c2600283d11b32436a7507518eb3779498d87e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 11:15:29 +0000
+Subject: [PATCH] Player: a channel chosen while a closed one is still tuning
+ plays
+
+Closing the player on the tuning card takes its cover away at once, but the play stays current until its resolve has
+answered and its stream is released, up to half a minute. A Watch from the Guide or Search was dropped without a word
+meanwhile. One from Sport, a Top Shelf link or "watch when it starts" was made as a switch, which opens no player: nothing
+started it, and every later live play was refused until the app went to the background.
+
+A play whose player has gone is now closing: a new one opens the player at once, waits for its release, then resolves, as a
+switch does, also when it had to wait for pages to close first; a release the server did not confirm is shown with Try
+again. The closed play's lists go as its cover starts to close, and the going cover never ends the play that follows it.
+
+Refs maroge1990/PigTV#613
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCwizRoxTSFKRttwF
+---
+ PigKit/Sources/PigKit/ContentView.swift |   2 +-
+ PigKit/Sources/PigState/AppModel.swift  |  90 ++++++++--
+ PigTVTests/PlayerCoverTests.swift       |  93 ++++++++++
+ PigTVTests/RealPlaybackTests.swift      | 229 ++++++++++++++++++++++++
+ PigTVTests/ZapListTests.swift           |  35 ++++
+ docs/ARCHITECTURE.md                    |   2 +
+ 6 files changed, 432 insertions(+), 19 deletions(-)
+
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index 509d713..13b543f 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -586,7 +586,7 @@ struct PlayerScreen: View {
+         }
+         #endif
+         .onAppear { app.playerAppeared(playback); playback.start() }
+-        .onDisappear { Task { await app.endPlayback(playback) } }
++        .onDisappear { app.playerDisappeared(playback) }
+ 
+     }
+ 
+diff --git a/PigKit/Sources/PigState/AppModel.swift b/PigKit/Sources/PigState/AppModel.swift
+index bcc3746..525fdbb 100644
+--- a/PigKit/Sources/PigState/AppModel.swift
++++ b/PigKit/Sources/PigState/AppModel.swift
+@@ -49,7 +49,15 @@ final package class AppModel: ChangeSuppressing {
+     /// #50: whether a live play is on, changed only when that does (a channel change replaces `playback` and leaves this):
+     /// what a page that only cares whether the player is up reads, so a zap does not re-evaluate it.
+     private(set) package var hasPlayback = false
+-    package var playerPresented = false
++    package var playerPresented = false {
++        // #613: what a play listed goes with its player, at once: a play that replaces it before its release, or before
++        // the cover has finished closing, never inherits its game or its channels.
++        didSet {
++            guard oldValue, !playerPresented else { return }
++            forgetPlayLists()
++            coverClosedAt = .now
++        }
++    }
+     /// #301: recording players on screen (each has its own cover); counted so one closing as another opens cannot clear it.
+     private(set) package var recordingPlayers = 0
+     /// True while any full-screen player (live or a recording) covers the pages: they ask for nothing then (#278, #301).
+@@ -422,6 +430,7 @@ final package class AppModel: ChangeSuppressing {
+     private func watchRefusals(_ client: APIClient) {
+         silencedPlaybacks = [] // a new session: the last one's plays are done with
+         shownReleaseAlert = nil
++        closedBeforeHandoff = nil
+         client.unauthorisedHandler = { [weak self] refused in self?.sessionRefused(by: refused) }
+     }
+ 
+@@ -745,8 +754,8 @@ final package class AppModel: ChangeSuppressing {
+         let channel = channel(for: link)
+         // #13: a Top Shelf channel zaps through the guide, not whatever list the last play left behind.
+         zapList = []
+-        if currentPlayback != nil {
+-            if currentPlayback?.channel.id != channel.id { switchPlayback(to: channel) }
++        if let shownPlayback {
++            if shownPlayback.channel.id != channel.id { switchPlayback(to: channel) }
+         } else {
+             playOverCovers { $0.beginPlayback(channel) }
+         }
+@@ -767,6 +776,7 @@ final package class AppModel: ChangeSuppressing {
+         cancelHandoff()
+         handoffGeneration &+= 1
+         let generation = handoffGeneration
++        if let closingPlayback { closedBeforeHandoff = closingPlayback }
+         NotificationCenter.default.post(name: .pigCloseCovers, object: nil)
+         pendingHandoff = Task { [weak self] in
+             do { try await Task.sleep(for: Self.coverCloseDelay) } catch { return }
+@@ -777,6 +787,10 @@ final package class AppModel: ChangeSuppressing {
+     }
+ 
+     @ObservationIgnored private var pendingHandoff: Task<Void, Never>?
++    /// #613: the closed play that was still being released when a play was asked for that had to wait (`playOverCovers`).
++    /// Its release may end meanwhile, unconfirmed: the next play made, that one or a newer one that overtook it, answers for
++    /// it before it resolves. Kept until then, until the release is confirmed, or until the session changes.
++    @ObservationIgnored private var closedBeforeHandoff: PlaybackModel?
+     @ObservationIgnored private var handoffGeneration = 0
+ 
+     /// #178: a play waiting for open pages to close is dropped.
+@@ -791,6 +805,25 @@ final package class AppModel: ChangeSuppressing {
+         if currentPlayback === model { playerShown = true }
+     }
+ 
++    /// The player screen went away for this play (PlayerScreen.onDisappear): the play ends. Except once, after a play was asked
++    /// for as the closed player's cover was still going (#613): that cover can show the current play (that one, or one
++    /// switched to since) for a moment before it goes, and its own opens next. It is watched until that has appeared.
++    package func playerDisappeared(_ model: PlaybackModel) {
++        if let closed = coverClosedAt, playerPresented, currentPlayback === model,
++           closed.duration(to: .now) < Self.goingCoverTime {
++            coverClosedAt = nil
++            playerShown = false
++            armPlayerWatchdog(model)
++        } else {
++            Task { await endPlayback(model) }
++        }
++    }
++
++    /// #613: when the last player's cover began to go.
++    @ObservationIgnored private var coverClosedAt: ContinuousClock.Instant?
++    /// Well over the time a cover takes to go (about half a second).
++    private static let goingCoverTime: Duration = .seconds(3)
++
+     /// D-39: the origin of the plays started inside `withPlayOrigin` (a page's action that runs once its cover closed).
+     @ObservationIgnored private var scopedPlayOrigin: String?
+ 
+@@ -832,12 +865,19 @@ final package class AppModel: ChangeSuppressing {
+         if browse?.isGuideHeading(id: channel.id) == true { return }
+         if afterStartOverRelease({ $0.beginPlayback(channel, origin: origin, airing: airing) }) { return }
+         cancelHandoff() // #178: whatever starts now wins over a play still waiting for pages to close
+-        guard !playbackBusy, currentPlayback == nil, !sessionEnding, let client else { return }
++        guard closingPlayback != nil || (!playbackBusy && currentPlayback == nil), !sessionEnding, let client else { return }
++        let closing = closingPlayback ?? closedBeforeHandoff
+         let model = PlaybackModel(channel: channel, client: client, programmes: browse?.programmes(for: channel) ?? [],
+                                   pressedAt: scopedPressedAt)
+         model.origin = origin ?? scopedPlayOrigin
+         if let airing { model.feedAiring = (start: airing.start, end: airing.end) }
+         prepareFallback(model)
++        // #613: the player opens at once; the closed play's stream is released before this one resolves, as in a switch.
++        if let closing {
++            model.replacing(closing)
++            closedBeforeHandoff = nil
++            if let shown = shownReleaseAlert, error == shown { error = nil } // the new player says it, with Try again
++        }
+         currentPlayback = model
+         playback = model
+         playbackBusy = true
+@@ -849,15 +889,23 @@ final package class AppModel: ChangeSuppressing {
+         armPlayerWatchdog(model)
+     }
+ 
++    /// The play whose player is on screen (or opening). Nil while a closed player's play is only waiting for the server.
++    private var shownPlayback: PlaybackModel? { playerPresented ? currentPlayback : nil }
++    /// #613: a play whose player was closed and whose stream is not released yet: closed while tuning, it waits for its
++    /// resolve to answer, up to half a minute. It is not a play to switch from; a new one opens the player and replaces it.
++    private var closingPlayback: PlaybackModel? { playerPresented ? nil : currentPlayback }
++
+     /// #14, #179: watches the play that is waiting for its player screen; a switch before it appears re-arms it for
+     /// the replacement, so an unseen play is always ended.
+     private func armPlayerWatchdog(_ model: PlaybackModel) {
+         guard let deadline = Self.playerAppearDeadline else { return }
+-        Task { [weak self] in
++        Task { // holds the app model until then: the play is ended even when its window has gone
+             try? await Task.sleep(for: deadline)
+-            guard let self, self.currentPlayback === model, !self.playerShown else { return }
+-            await self.endPlayback(model)
+-            self.error = "The player could not open. Try again."
++            guard currentPlayback === model, !playerShown else { return }
++            playerPresented = false // #613: nothing is on screen, so a new play need not wait for this one's release
++            await endPlayback(model)
++            guard currentPlayback == nil else { return } // one was asked for meanwhile
++            error = "The player could not open. Try again."
+         }
+     }
+ 
+@@ -897,7 +945,8 @@ final package class AppModel: ChangeSuppressing {
+             app.madeSwitch(to: channel, onSwitch)
+         }) { return true }
+         cancelHandoff() // #178
+-        guard let old = currentPlayback, let client, old.channel.id != channel.id, !sessionEnding else { return false }
++        // #613: only from a play on screen: a switch opens no player.
++        guard let old = shownPlayback, let client, old.channel.id != channel.id, !sessionEnding else { return false }
+         previousChannel = old.channel
+         previousContext = leavingContext ?? PlayContext(channelID: old.channel.id, sportPlay: sportPlay, zapList: zapList)
+         leavingContext = nil
+@@ -1080,8 +1129,8 @@ final package class AppModel: ChangeSuppressing {
+         #endif
+         if pendingWatch?.eventID == event.id { cancelPendingWatch() }
+         // 1.10.0 (Codex): the game and list the switch leaves, for the iPad's Last channel.
+-        if let currentPlayback, currentPlayback.channel.id != chosen.id {
+-            leavingContext = PlayContext(channelID: currentPlayback.channel.id, sportPlay: sportPlay, zapList: zapList)
++        if let shownPlayback, shownPlayback.channel.id != chosen.id {
++            leavingContext = PlayContext(channelID: shownPlayback.channel.id, sportPlay: sportPlay, zapList: zapList)
+         }
+         zapList = channels
+         // Codex R2 #5: with each feed's airing of the game, for the player's Quality choices.
+@@ -1095,8 +1144,8 @@ final package class AppModel: ChangeSuppressing {
+         // named with `withinAiring`. Given to the play itself, so a play deferred behind Start over keeps it.
+         let bounded = pick?.feed ?? (withinAiring ? channel : nil)
+         let airing = bounded.map { FeedAiring(start: event.start(on: $0), end: event.end(on: $0)) }
+-        if let currentPlayback {
+-            if currentPlayback.channel.id != chosen.id { switchPlayback(to: chosen, origin: origin, airing: airing) }
++        if let shownPlayback {
++            if shownPlayback.channel.id != chosen.id { switchPlayback(to: chosen, origin: origin, airing: airing) }
+         } else {
+             beginPlayback(chosen, origin: origin, airing: airing)
+         }
+@@ -1184,7 +1233,7 @@ final package class AppModel: ChangeSuppressing {
+             self.pendingWatch = nil
+             self.pendingWatchTask = nil
+             // #14: a page may be open when the time comes.
+-            if self.currentPlayback == nil {
++            if self.shownPlayback == nil {
+                 self.playOverCovers { $0.playSportEvent(event, channel: chosen) }
+             } else {
+                 self.playSportEvent(event, channel: chosen)
+@@ -1203,15 +1252,13 @@ final package class AppModel: ChangeSuppressing {
+     @discardableResult
+     package func endPlayback(_ model: PlaybackModel, reportingFailure: Bool = true) async -> Bool {
+         let message = await model.stop()
++        if message == nil, closedBeforeHandoff === model { closedBeforeHandoff = nil }
+         if currentPlayback === model {
+             currentPlayback = nil
+             playback = nil
+             playbackBusy = false
+             playerPresented = false
+-            // #13: the next play sets its own list; one that sets none zaps through the guide.
+-            zapList = []
+-            sportPlay = nil // #334: and lists channels unless it starts from Sport
+-            previousContext = nil // 1.10.0: a later play's Last channel tunes the channel alone, as before
++            forgetPlayLists()
+             warmer.playerClosed()
+             // #54: decided now, not by the caller: a play of a refused session's teardown never shows its release's failure.
+             if let message, reportingFailure, !silencedPlaybacks.contains(where: { $0 === model }) {
+@@ -1222,6 +1269,13 @@ final package class AppModel: ChangeSuppressing {
+         return message == nil
+     }
+ 
++    private func forgetPlayLists() {
++        // #13: the next play sets its own list; one that sets none zaps through the guide.
++        zapList = []
++        sportPlay = nil // #334: and lists channels unless it starts from Sport
++        previousContext = nil // 1.10.0: a later play's Last channel tunes the channel alone, as before
++    }
++
+     /// C-K: launch, foreground and the end of playback. Never during playback.
+     package func checkProviderReminders() async {
+         guard loggedIn else { return }
+diff --git a/PigTVTests/PlayerCoverTests.swift b/PigTVTests/PlayerCoverTests.swift
+index 8f5c0f0..b3c70cf 100644
+--- a/PigTVTests/PlayerCoverTests.swift
++++ b/PigTVTests/PlayerCoverTests.swift
+@@ -40,6 +40,91 @@ final class PlayerCoverTests: XCTestCase {
+         XCTAssertTrue(app.pagesCovered)
+     }
+ 
++    /// Codex review of #613: a play asked for while the closed player's cover is still moving away gets a player, whenever in
++    /// that movement it comes, and is not ended by the old cover's going. The real cover and player screen.
++    func testAPlayAskedForWhileTheCoverClosesGetsItsPlayer() async throws {
++        try await assertThePlayGetsItsPlayer(switchedAfter: nil)
++    }
++
++    /// Codex's check of the second round: so does one switched to before the old cover has gone.
++    func testAPlaySwitchedToWhileTheCoverClosesGetsItsPlayer() async throws {
++        try await assertThePlayGetsItsPlayer(switchedAfter: 30)
++    }
++
++    /// Opus review: and one asked for after the player's own Close, which ends the play before its cover goes.
++    func testAPlayAskedForAfterThePlayersOwnCloseGetsItsPlayer() async throws {
++        try await assertThePlayGetsItsPlayer(switchedAfter: nil, closedByThePlayer: true)
++    }
++
++    private func assertThePlayGetsItsPlayer(switchedAfter: Int?, closedByThePlayer: Bool = false) async throws {
++        for wait in [0, 50, 200, 400, 600, 900] {
++            let server = try FakePigTVServer(resolve: { count, _ in
++                var answer = FakePigTVServer.decision(session: "s\(count)")
++                answer.delay = count == 1 && closedByThePlayer ? 0 : 2
++                return answer
++            })
++            defer { server.http.stop() }
++            let app = AppModel()
++            app.injectHomeFixture()
++            let browse = try XCTUnwrap(app.browse)
++            app.configureClientForTesting(try server.client(), browse: browse)
++            let window = try host(LivePlayerCover(app: app))
++            window.frame = window.windowScene?.screen.bounds ?? window.frame
++            defer { window.rootViewController = nil; window.isHidden = true }
++            app.beginPlayback(browse.asChannel(browse.guide[0]))
++            let first = try XCTUnwrap(app.playback)
++            try await until { app.playerShown }
++            XCTAssertTrue(app.playerShown, "control: the first player opened")
++            try await Task.sleep(for: .seconds(1)) // its cover has settled
++            if closedByThePlayer {
++                await app.endPlayback(first)
++                XCTAssertFalse(app.playerPresented, "control: closed")
++            } else {
++                app.playerPresented = false
++            }
++            if wait > 0 { try await Task.sleep(for: .milliseconds(wait)) }
++            app.beginPlayback(browse.asChannel(browse.guide[1]))
++            if let switchedAfter {
++                try await Task.sleep(for: .milliseconds(switchedAfter))
++                app.switchPlayback(to: browse.asChannel(browse.guide[2]))
++            }
++            let second = try XCTUnwrap(app.playback)
++            XCTAssertFalse(first === second)
++            XCTAssertEqual(second.channel.id, browse.asChannel(browse.guide[switchedAfter == nil ? 1 : 2]).id)
++            try await Task.sleep(for: .seconds(3))
++            XCTAssertTrue(app.playback === second, "\(wait) ms: still the play")
++            XCTAssertFalse(second.stopping, "\(wait) ms: not ended by the old cover's going")
++            XCTAssertTrue(app.playerShown, "\(wait) ms: its screen appeared")
++            XCTAssertTrue(app.playerPresented, "\(wait) ms")
++            XCTAssertNotNil(window.rootViewController?.presentedViewController, "\(wait) ms: a player is on screen")
++            app.playerPresented = false
++            if let left = app.playback { await app.endPlayback(left) }
++            try await Task.sleep(for: .seconds(1))
++        }
++    }
++
++    /// Second Codex round of #613: a player whose window or page tree is taken away with the player still wanted ends its play
++    /// and releases its stream, as before.
++    func testAPlayerWhoseWindowGoesEndsItsPlay() async throws {
++        let server = try FakePigTVServer()
++        defer { server.http.stop() }
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        app.configureClientForTesting(try server.client(), browse: browse)
++        app.beginPlayback(browse.asChannel(browse.guide[0]))
++        let window = try host(PlayerHost(app: app))
++        try await until { app.playerShown && !server.resolves.isEmpty }
++        XCTAssertTrue(app.playerShown, "control: the player is on screen")
++        XCTAssertTrue(app.playerPresented)
++        window.rootViewController = nil
++        window.isHidden = true
++        try await until { app.playback == nil }
++        XCTAssertNil(app.playback)
++        XCTAssertFalse(app.playerPresented)
++        XCTAssertTrue(server.http.requests.contains { $0.method == "DELETE" && $0.path == "/api/playback/s1" })
++    }
++
+     /// The screen itself reports: presented on appear, not presented once it is gone.
+     func testTheRecordingPlayerScreenReportsItsCover() async throws {
+         final class Log: @unchecked Sendable { var events: [Bool] = [] }
+@@ -229,3 +314,11 @@ private struct CoverProbe: View {
+             .onAppear { report(cover) }
+     }
+ }
++
++/// ContentView's cover of the live player, over an empty page.
++private struct LivePlayerCover: View {
++    @Bindable var app: AppModel
++    var body: some View {
++        Color.black.fullScreenCover(isPresented: $app.playerPresented) { PlayerHost(app: app) }
++    }
++}
+diff --git a/PigTVTests/RealPlaybackTests.swift b/PigTVTests/RealPlaybackTests.swift
+index e238284..151f106 100644
+--- a/PigTVTests/RealPlaybackTests.swift
++++ b/PigTVTests/RealPlaybackTests.swift
+@@ -1650,6 +1650,235 @@ final class RealPlaybackTests: XCTestCase {
+         server.http.stop()
+     }
+ 
++    // MARK: A play asked for while a closed one is still being released (#613)
++
++    /// The first resolve takes `delay` to answer: long enough to close the player while it still says Tuning.
++    private func slowFirstServer(delay: TimeInterval = 1.5) throws -> FakePigTVServer {
++        try FakePigTVServer(resolve: { count, _ in
++            var answer = FakePigTVServer.decision(session: "s\(count)")
++            if count == 1 { answer.delay = delay }
++            return answer
++        })
++    }
++
++    /// The player screen appears (`PlayerScreen.onAppear`).
++    private func showPlayer(_ app: AppModel, _ playback: PlaybackModel) {
++        app.playerAppeared(playback)
++        playback.start()
++    }
++
++    /// Close on the tuning card: the cover goes at once, and its `onDisappear` ends the play.
++    @discardableResult
++    private func closePlayer(_ app: AppModel, _ playback: PlaybackModel) -> Task<Void, Never> {
++        app.playerPresented = false
++        return Task { _ = await app.endPlayback(playback) }
++    }
++
++    /// `first` is tuning and its player has just been closed; `second` was asked for next.
++    private func assertTheNextPlayTakesOver(_ app: AppModel, _ server: FakePigTVServer, first: PlaybackModel, closed: Task<Void, Never>,
++                                            file: StaticString = #filePath, line: UInt = #line) async throws -> PlaybackModel {
++        let second = try XCTUnwrap(app.playback, file: file, line: line)
++        XCTAssertFalse(first === second, "the choice made a play of its own", file: file, line: line)
++        XCTAssertTrue(app.playerPresented, "its player opens at once", file: file, line: line)
++        guard first !== second, app.playerPresented else { return second }
++        XCTAssertFalse(app.playerShown, "and is watched until it has appeared", file: file, line: line)
++        showPlayer(app, second)
++        try await waitFor("the second play", timeout: 20) { isPlaying(second) }
++        await closed.value
++        XCTAssertTrue(app.playback === second, "the closed play's end leaves it alone", file: file, line: line)
++        XCTAssertTrue(app.playerPresented, file: file, line: line)
++        let order = server.http.requests.map { "\($0.method) \($0.path)" }
++        let released = try XCTUnwrap(order.firstIndex(of: "DELETE /api/playback/s1"), file: file, line: line)
++        let resolved = try XCTUnwrap(order.lastIndex(of: "POST /api/playback/resolve"), file: file, line: line)
++        XCTAssertLessThan(released, resolved, "the closed play's stream goes first", file: file, line: line)
++        XCTAssertEqual(server.resolves.count, 2, file: file, line: line)
++        return second
++    }
++
++    /// Before, the press did nothing until the closed play's resolve had answered and its stream was released.
++    func testAChannelChosenWhileAClosedOneStillTunesPlays() async throws {
++        try requireFixture()
++        let server = try slowFirstServer()
++        defer { server.http.stop() }
++        let app = AppModel()
++        app.configureClientForTesting(try server.client())
++        app.beginPlayback(channel())
++        let first = try XCTUnwrap(app.playback)
++        showPlayer(app, first)
++        try await waitFor("the first resolve") { server.resolves.count == 1 }
++        let closed = closePlayer(app, first)
++        let wanted = channel()
++        app.beginPlayback(wanted)
++        XCTAssertEqual(app.playback?.channel.id, wanted.id)
++        let second = try await assertTheNextPlayTakesOver(app, server, first: first, closed: closed)
++        await app.endPlayback(second)
++        XCTAssertNil(app.playback)
++        XCTAssertFalse(app.playbackBusy, "and the next Watch works")
++    }
++
++    func testTheSameChannelChosenAgainWhileItsClosedPlayStillTunesPlays() async throws {
++        try requireFixture()
++        let server = try slowFirstServer()
++        defer { server.http.stop() }
++        let app = AppModel()
++        app.configureClientForTesting(try server.client())
++        let same = channel()
++        app.beginPlayback(same)
++        let first = try XCTUnwrap(app.playback)
++        showPlayer(app, first)
++        try await waitFor("the first resolve") { server.resolves.count == 1 }
++        let closed = closePlayer(app, first)
++        app.beginPlayback(same)
++        let second = try await assertTheNextPlayTakesOver(app, server, first: first, closed: closed)
++        await app.endPlayback(second)
++    }
++
++    /// Before, a game chosen then was switched to with no player on screen: nothing started it, and every later live play
++    /// was refused until the app went to the background.
++    func testAGameChosenWhileAClosedChannelStillTunesPlays() async throws {
++        try requireFixture()
++        let server = try slowFirstServer()
++        defer { server.http.stop() }
++        let (app, _, event) = try await sportApp(server)
++        app.beginPlayback(channel())
++        let first = try XCTUnwrap(app.playback)
++        showPlayer(app, first)
++        try await waitFor("the first resolve") { server.resolves.count == 1 }
++        let closed = closePlayer(app, first)
++        app.playSportEvent(event)
++        XCTAssertEqual(app.playback?.channel.id, "1:701")
++        let second = try await assertTheNextPlayTakesOver(app, server, first: first, closed: closed)
++        XCTAssertEqual(app.zapList.map(\.id), ["1:701", "1:702", "2:88"], "the game's channels, kept when the closed play ended")
++        XCTAssertEqual(app.sportPlay?.eventID, event.id)
++        await app.endPlayback(second)
++        XCTAssertFalse(app.playbackBusy)
++    }
++
++    /// The game itself, closed while tuning and chosen again.
++    func testAGameChosenAgainWhileItsClosedPlayStillTunesPlays() async throws {
++        try requireFixture()
++        let server = try slowFirstServer()
++        defer { server.http.stop() }
++        let (app, _, event) = try await sportApp(server)
++        app.playSportEvent(event)
++        let first = try XCTUnwrap(app.playback)
++        showPlayer(app, first)
++        try await waitFor("the first resolve") { server.resolves.count == 1 }
++        let closed = closePlayer(app, first)
++        app.playSportEvent(event)
++        let second = try await assertTheNextPlayTakesOver(app, server, first: first, closed: closed)
++        XCTAssertEqual(app.sportPlay?.eventID, event.id)
++        await app.endPlayback(second)
++    }
++
++    /// Closed and chosen twice before the first stream is released: only the last choice is tuned.
++    func testTheLatestChoiceWinsWhileAClosedPlayIsReleased() async throws {
++        try requireFixture()
++        let server = try slowFirstServer()
++        defer { server.http.stop() }
++        let app = AppModel()
++        app.configureClientForTesting(try server.client())
++        app.beginPlayback(channel())
++        let first = try XCTUnwrap(app.playback)
++        showPlayer(app, first)
++        try await waitFor("the first resolve") { server.resolves.count == 1 }
++        closePlayer(app, first)
++        app.beginPlayback(channel())
++        let second = try XCTUnwrap(app.playback)
++        XCTAssertFalse(first === second)
++        showPlayer(app, second)
++        let closed = closePlayer(app, second)
++        let wanted = channel()
++        app.beginPlayback(wanted)
++        XCTAssertEqual(app.playback?.channel.id, wanted.id)
++        let third = try await assertTheNextPlayTakesOver(app, server, first: second, closed: closed)
++        XCTAssertEqual(server.resolves.count, 2, "the one closed before its turn was never tuned")
++        await app.endPlayback(third)
++    }
++
++    /// What a closed play listed goes with its player, not with its release: the next play never inherits it. And with no
++    /// player on screen there is nothing to switch.
++    func testAClosedPlayLeavesNoListAndIsNeverSwitchedFrom() async throws {
++        let server = try slowFirstServer()
++        defer { server.http.stop() }
++        let (app, _, event) = try await sportApp(server)
++        app.playSportEvent(event)
++        let first = try XCTUnwrap(app.playback)
++        showPlayer(app, first)
++        try await waitFor("the first resolve") { server.resolves.count == 1 }
++        app.playerPresented = false
++        XCTAssertTrue(app.zapList.isEmpty, "gone as the cover starts to close, before its onDisappear ends the play")
++        XCTAssertNil(app.sportPlay)
++        let closed = closePlayer(app, first)
++        XCTAssertTrue(app.playback === first, "control: still being released")
++        XCTAssertFalse(app.switchPlayback(to: channel()))
++        XCTAssertTrue(app.playback === first)
++        await closed.value
++        XCTAssertNil(app.playback)
++        XCTAssertFalse(app.playbackBusy)
++    }
++
++    /// Codex review of #613: a link that comes while a closed play is being released waits for the pages to close, and that
++    /// release can fail meanwhile. Its play then resolves nothing: it shows the failure, and Try again releases first.
++    func testALinkWhoseClosedPlayCannotBeReleasedResolvesNothingUntilItIs() async throws {
++        try await assertNothingResolvesBeforeTheClosedPlayIsReleased { _, _ in }
++    }
++
++    /// Second Codex round: nor does a newer choice that overtakes the waiting link after that release failed.
++    func testAWatchThatOvertakesTheLinkAnswersForTheUnreleasedPlayToo() async throws {
++        try await assertNothingResolvesBeforeTheClosedPlayIsReleased { app, wanted in app.beginPlayback(wanted) }
++    }
++
++    func testANewerLinkThatOvertakesTheLinkAnswersForTheUnreleasedPlayToo() async throws {
++        try await assertNothingResolvesBeforeTheClosedPlayIsReleased { app, wanted in
++            AppModel.coverCloseDelay = .milliseconds(50)
++            app.playOverCovers { $0.beginPlayback(wanted) }
++        }
++    }
++
++    private func assertNothingResolvesBeforeTheClosedPlayIsReleased(
++        overtakenBy newer: (AppModel, Channel) -> Void) async throws {
++        try requireFixture()
++        let refuse = Locked(true)
++        let server = try FakePigTVServer(resolve: { count, _ in
++            var answer = FakePigTVServer.decision(session: "s\(count)")
++            if count == 1 { answer.delay = 0.5 }
++            return answer
++        }, routes: .init(answer: { request in
++            request.method == "DELETE" && request.path == "/api/playback/s1" && refuse.value
++                ? .json(#"{"error":"The stream could not be released."}"#, status: 500) : nil
++        }))
++        defer { server.http.stop() }
++        let delay = AppModel.coverCloseDelay
++        AppModel.coverCloseDelay = .seconds(3)
++        defer { AppModel.coverCloseDelay = delay }
++        let app = AppModel()
++        app.configureClientForTesting(try server.client())
++        app.beginPlayback(channel())
++        let first = try XCTUnwrap(app.playback)
++        showPlayer(app, first)
++        try await waitFor("the first resolve") { server.resolves.count == 1 }
++        let closed = closePlayer(app, first)
++        let linked = channel()
++        app.playOverCovers { $0.beginPlayback(linked) }
++        await closed.value
++        XCTAssertNil(app.playback, "control: the closed play ended before the pages had closed")
++        XCTAssertNotNil(app.error, "control: its release failed")
++        newer(app, channel())
++        try await waitFor("the link's play") { app.playback != nil }
++        let second = try XCTUnwrap(app.playback)
++        XCTAssertNil(app.error, "said in the player instead")
++        showPlayer(app, second)
++        try await waitFor("the release failure", timeout: 15) { second.error != nil }
++        XCTAssertEqual(server.resolves.count, 1, "no resolve while the first stream may still exist")
++        XCTAssertTrue(second.canRetry)
++        refuse.value = false
++        second.retry()
++        try await waitFor("the link's channel playing", timeout: 15) { isPlaying(second) }
++        XCTAssertEqual(server.resolves.count, 2)
++        await app.endPlayback(second)
++    }
++
+     /// 1.12.0 Codex R2 #6: a switch (the Quality list's among them) whose previous stream the server does not confirm
+     /// releasing resolves nothing: the new play shows the release's failure with Try again, which releases that stream
+     /// again first and only then resolves. Before, the stop's answer was dropped and the next resolve went out while the
+diff --git a/PigTVTests/ZapListTests.swift b/PigTVTests/ZapListTests.swift
+index 59f6b84..65a363f 100644
+--- a/PigTVTests/ZapListTests.swift
++++ b/PigTVTests/ZapListTests.swift
+@@ -309,6 +309,41 @@ final class PlayOverCoversTests: XCTestCase {
+         if let playback = app.playback { await app.endPlayback(playback) }
+     }
+ 
++    /// #613: a link that comes while a closed play is still being released closes the pages and opens its own player. Before,
++    /// it was a switch with no player on screen, and live TV stayed blocked.
++    func testALinkWhileAClosedPlayIsReleasedOpensItsPlayer() async throws {
++        let server = try FakePigTVServer(resolve: { count, _ in
++            var answer = FakePigTVServer.decision(session: "s\(count)")
++            answer.delay = 1.5
++            return answer
++        })
++        defer { server.http.stop() }
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        app.configureClientForTesting(try server.client(), browse: browse)
++        let delay = AppModel.coverCloseDelay
++        AppModel.coverCloseDelay = .milliseconds(50)
++        defer { AppModel.coverCloseDelay = delay }
++        app.beginPlayback(browse.asChannel(browse.guide[0]))
++        let first = try XCTUnwrap(app.playback)
++        app.playerAppeared(first)
++        first.start()
++        try await Task.sleep(for: .milliseconds(200))
++        app.playerPresented = false
++        let closed = Task { await app.endPlayback(first) }
++        let target = browse.guide[1]
++        app.open(try XCTUnwrap(URL(string: "pigtv://play?sourceId=\(target.sourceId)&id=\(target.rawID)")))
++        try await Task.sleep(for: .milliseconds(400))
++        XCTAssertEqual(app.playback?.channel.id, browse.asChannel(target).id)
++        XCTAssertTrue(app.playerPresented, "its player opens")
++        XCTAssertFalse(app.playerShown, "and is watched until it has appeared")
++        _ = await closed.value
++        XCTAssertEqual(app.playback?.channel.id, browse.asChannel(target).id, "the closed play's end leaves it alone")
++        if let playback = app.playback { await app.endPlayback(playback) }
++        XCTAssertFalse(app.playbackBusy)
++    }
++
+     /// #179: a second play before the player appears is watched too; the unseen replacement is ended.
+     func testASwitchBeforeThePlayerAppearsIsStillWatched() async throws {
+         let server = try FakePigTVServer()
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index bc4627b..035948d 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -342,6 +342,8 @@ controls are not used for live play.
+ 
+ - **Player exit (58):** `PlaybackModel.stopping` is published before item teardown. `PlayerScreen` keeps its black
+   background while `AppModel.endPlayback` awaits release; clearing `ready` during exit cannot show the tuning card again.
++  A player closed on the tuning card goes at once, while its play waits for its resolve and release: that play is closing,
++  not one to switch from. A new play opens the player at once and resolves after that release (PigTV #613).
+ - **Player layering:** conflict/error/reconnecting states replace the player. **tvOS:** `CustomPlayerView` (`CustomPlayer.swift`) is the only player — `PlayerLayerView` video + one chrome layer switching between hidden / info / scrub / switcher (`channels`) / tracks, driven by in-view remote handlers and `PlayerRemoteInput` (1.3.0, above), no AVKit. **iOS/iPadOS:** `NativePlayer` (AVPlayerViewController with **`showsPlaybackControls = false`** since build 31, so it only draws the picture) + PigTV's touch controls (`TouchPlayerChrome`, below). A1.2: the "Preparing…"/reconnecting states in `ContentView.swift`'s `PlayerScreen` show a `TuningCard` (channel `LogoTile`, name, current/next programme from cached guide data, a "Tuning…"/"Reconnecting…" spinner), not a bare `ProgressView` — **on iOS too since build 29**. Since 1.12.0 (item 4, T17, TC1-TC4; `TuningCardContent`, pure) the card has two contents with its rows in one order (identity, middle, timing, grey line, Tuning…, the slow-start line) and never "Next": a play from Sport whose game is in the cached Sport answer shows the competition badge and round, the teams' logos and names with the score (only where Live games would show it) or "v" (or an event and session), the live state in red (`TuningCardContent.isLive`: in play, at a break or on air before play) and the channel as the grey line; every other play shows the channel, the programme's art, title, start · bar · end and the episode. On the Apple TV nothing sits under the card: it holds the focus and Menu closes the player (`TuningCardContent.showsClose`); touch keeps Close. Tests `PlayerTuningCardTests`, `PlayerTuningUITests` (fixture `player-tuning` with `PIGTV_UI_TEST_TUNING_SPORT=1`).
+ - **iPhone/iPad player parity (build 29; Mark on iPad: no "Tuning…", the old channel sheet). The AVKit-controls and `TouchInfoOverlay` parts of this paragraph are superseded by build 31's touch controls (next bullet); the shared pieces remain.** Shared pieces live in `PlayerShared.swift` (both platforms, sizes in `PlayerMetrics`): `LogoTile` and `TuningCard` (moved out of `CustomPlayer.swift`/`ContentView.swift`), `PlayerChannelRow` (the TV side list's row: logo tile, name + muted number, now title, progress, pink outline on the current channel — the tvOS `channelRow` now draws it), `PlayerCommands` (Favourite and Record-now with their notices, used by the TV action row and iOS), `PlayerInfoText` (time range, progress, minutes left, "Next: …"; pure) and `AppModel.playerChannels` (zap list, else the guide). iOS-only in `PlayerExtras.swift` (the old `QuickGuidePanel` sheet is gone): `PlayerChannelPanel` (current channel highlighted and scrolled to; a tap calls `switchPlayback`), shown as `PlayerSidePanel` on iPad (regular width: 420 pt translucent panel from the leading edge, header with close, tap beside it closes) or as a bottom sheet on iPhone (`.medium`/`.large` detents, ultra-thin material, dark); and `TouchInfoOverlay` (logo, channel and muted number, programme, times · minutes left, progress with LIVE/BEHIND LIVE, next, **Favourite**, **Record**, **Last channel**), bottom-leading above AVKit's transport bar. **Chrome visibility:** AVKit has no public signal for its controls' visibility on iOS, so the top controls and the info overlay show/hide together on the same taps: `NativePlayer` adds an observe-only tap recogniser (`cancelsTouchesInView = false`, simultaneous) reporting whether the touch landed on a `UIControl` (AVKit's buttons/scrubber → keep up) or the picture (toggle), and they hide after 4 idle seconds unless paused, the panel or Go to number is open, or VoiceOver is running (`PlayerChromeTimer`, pure; the first tap after a channel starts keeps them up, since AVKit's controls are hidden then). The top row no longer repeats the channel name (the overlay has it). Tests `PlayerSharedTests`. **Fixture:** `PIGTV_UI_TEST_SCREEN=player` (with `PIGTV_UI_TEST_MEDIA=<local movie path>`, played via the DEBUG `PlaybackModel.playFixtureMedia`) · `player-channels` (panel open) · `player-tuning` (resolve to TEST-NET 192.0.2.1, so it stays on the card); `AppModel.injectPlayerFixture`. Screenshots `docs/evidence/2026-09-25-b29-{ipad,iphone}-*.jpg`.
+ - **Rewound live TV (Mark, 22 Dec 2026; `LiveViewing`)**: on every device the live player names the programme on screen,
+-- 
+2.43.0
+
