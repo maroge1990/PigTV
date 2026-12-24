@@ -242,11 +242,10 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   - A capture under way is never stopped or shortened. When it is not of its game after all, the game is booked beside it
     (`releaseHits`). Known limit: begun before ESPN corrected the time, it can keep the game waiting when there is one slot.
 
-- **A booking made by hand follows its programme** (D-97, `recordingGuideStart.mts`), only where that cannot lose the time it was made for: a guide
-  can be wrong, rename a programme or list a repeat. After a guide update, with its programme gone from its time and before it has begun: one for a game
-  (linked, or named by its title as for its end) goes, up to 6 h, to the airing of its title the game is in, once the game's official start has
-  left the old time. Any other starts up to 30 min earlier with its programme and still ends where it did, unless that time is another booking's;
-  a later end is followed as before. A bigger move of anything but a game is not followed. It goes back at once when the guide has the programme at
+- **A game's booking made by hand follows the game** (D-97, `recordingGuideStart.mts`). No other does: a guide alone proves no move, as it
+  can be wrong, rename a programme or list a repeat. After a guide update, with its programme gone from its time and before it has begun, one for a game
+  (linked, or named by its title as for its end) whose official start was inside its time goes, up to 6 h, to the airing of its title that has that
+  start now. Anything else keeps its start; a later end is followed as before. It goes back at once when the guide has the programme at
   the time it was made for again. `schedule_airing` keeps what this needs, written with the move. A request for a time it was moved
   from (sent twice, or from a guide read before) gets this booking, not a second one; with another episode there now it is refused, unless its
   description is that episode's.

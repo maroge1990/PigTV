@@ -140,38 +140,34 @@ test('nothing but a game goes to another time, whatever the guide says', async (
             const s = await make();
             for (let n = 0; n < 3; n++) { guide(rows); engine.followGuide(); }
             const [from, to] = times(s.id);
-            assert.ok(from <= 0 && from >= -30 * MIN && to >= H, `${what}: records ${from / MIN} to ${to / MIN}`);
+            assert.ok(from === 0 && to >= H, `${what}: records ${from / MIN} to ${to / MIN}`);
         }
     }
 });
 
-test('on up to half an hour earlier it starts with it, and ends where it did', async () => {
-    guide([airing(T), other(T + H)]);
-    const s = await book();
-    guide([airing(T - 10 * MIN), other(T + 50 * MIN)]);
-    engine.followGuide();
-    assert.deepEqual(times(s.id), [-10 * MIN, H]);
-    guide([airing(T - 25 * MIN), other(T + 35 * MIN)]);
-    engine.followGuide();
-    assert.deepEqual(times(s.id), [-25 * MIN, H]);
-    guide([airing(T - 45 * MIN), other(T + 15 * MIN)]);
-    engine.followGuide();
-    assert.deepEqual(times(s.id), [-25 * MIN, H], 'never more than half an hour in all');
-    guide([airing(T), other(T + H)]);
-    engine.followGuide();
-    assert.deepEqual(times(s.id), [0, H], 'and back');
+test('another part of the game, or a delayed showing, does not go to where the game begins', async () => {
+    const first = airing(T - 3 * H, { end: T - H });
+    plays(T - 3 * H);
+    for (const gameId of [GAME, null]) {
+        clean();
+        guide([first, airing(T, { end: T + 2 * H })]);
+        const s = await book({ gameId, programEnd: T + 2 * H });
+        guide([first, airing(T + 5 * MIN, { end: T + 2 * H })]);
+        engine.followGuide();
+        assert.deepEqual(times(s.id), [0, 2 * H]);
+    }
 });
 
-test('it does not start earlier into another booking', async () => {
+test('a game whose start moves before the guide does is followed once the guide has it', async () => {
     guide([airing(T)]);
-    const s = await book();
-    const before = bookOther(T - H);
-    guide([airing(T - 10 * MIN)]);
+    const s = await bookGame();
+    plays(T + 2 * H);
+    guide([airing(T)]);
     engine.followGuide();
     assert.equal(times(s.id)[0], 0);
-    scheduled.setStatus(before.id, 'cancelled');
+    guide([other(T), airing(T + 2 * H)]);
     engine.followGuide();
-    assert.equal(times(s.id)[0], -10 * MIN);
+    assert.equal(times(s.id)[0], 2 * H);
 });
 
 test('it is recorded at its new time', async () => {
@@ -289,9 +285,13 @@ test('a move that cannot be written whole is not written at all, and is made at 
 
 test('one moved by hand to another airing goes by that one', async () => {
     guide([airing(T), airing(T + 3 * H)]);
-    const s = await book();
+    const s = await bookGame({ gameId: null });
+    plays(T + 3 * H);
     engine.moveScheduled(s.id, { sourceId: A.id, channelItemId: 'pos_1', channelName: 'Fox Cricket 501', programStart: T + 3 * H, programEnd: T + 4 * H });
-    guide([airing(T), airing(T + 3 * H - 10 * MIN)]);
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ?').run(GAME, s.id);
     engine.followGuide();
-    assert.deepEqual(times(s.id), [3 * H - 10 * MIN, 4 * H]);
+    plays(T + 5 * H);
+    guide([airing(T), airing(T + 5 * H)]);
+    engine.followGuide();
+    assert.deepEqual(times(s.id), [5 * H, 6 * H]);
 });
