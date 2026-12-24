@@ -21,8 +21,8 @@ export interface Verdict { judged: boolean; why?: string; breaks: Span[] }
 export const WIDTH = 384;
 export const HEIGHT = 216;
 export const FRAME_BYTES = WIDTH * HEIGHT;
-export const SOUND_RATE = 8000;
-export const SOUND_STEP = SOUND_RATE / 10; // one loudness reading per 0.1 s
+export const SOUND_RATE = 11025; // the lowest FLV carries as plain samples
+export const SOUND_STEP = Math.floor(SOUND_RATE / 10); // one loudness reading per 0.1 s
 const MAX_HOURS = 48; // a time past this is a broken stamp
 const DIRECTIONS = 15; // with "no edge", half a byte
 const BORDER = 4;

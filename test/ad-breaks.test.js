@@ -142,3 +142,20 @@ test('from a file: ffmpeg reads the key frames and the sound once, and the verdi
         assert.deepEqual(await child({ file }, { left: true }), { code: 1, out: '', err: '' });
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('pictures and times that do not match up are a failure, never breaks at wrong times; a mixed-up log line is still read', { skip: process.platform === 'win32' }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ad-breaks-'));
+    const run = (name, lines, pictures) => new Promise((resolve) => {
+        const fake = path.join(dir, name);
+        fs.writeFileSync(fake, `#!${process.execPath}\nprocess.stderr.write(${JSON.stringify(lines.join(''))});process.stdout.write(Buffer.alloc(${pictures * W * H}));\n`, { mode: 0o755 });
+        const proc = spawn(process.execPath, [require.resolve('../server/services/adBreaksChild.mts'), JSON.stringify({ ffmpeg: fake, file: 'x', seconds: 60 })]);
+        let err = '';
+        proc.stderr.on('data', d => { err += d; });
+        proc.on('close', code => resolve({ code, err: err.trim() }));
+    });
+    const line = (n, more = '\n') => `[Parsed_showinfo_3 @ 0x1] n:${String(n).padStart(4)} pts:${String(n * 2).padStart(7)} pts_time:${n * 2}  duration:1${more}`;
+    try {
+        assert.deepEqual(await run('fine', [line(0), line(1, '[h264 @ 0x2] something else\n'), line(2, ''), line(3)], 4), { code: 0, err: '' });
+        for (const pictures of [2, 4]) assert.deepEqual(await run(`off${pictures}`, [line(0), line(1), line(2)], pictures), { code: 1, err: 'the pictures and their times do not match' });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

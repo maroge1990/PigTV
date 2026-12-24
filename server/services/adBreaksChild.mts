@@ -16,39 +16,29 @@ const every = Math.max(1.8, (job.seconds || 0) / 12000);
 const proc = spawn(job.ffmpeg, ['-nostdin', '-hide_banner', '-nostats', '-v', 'info', '-threads', '1', '-skip_frame', 'nokey', '-i', job.file,
     '-map', '0:v:0', '-vf', `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${every})',scale=${WIDTH}:${HEIGHT},format=gray,showinfo=checksum=0`,
     '-fps_mode', 'passthrough', '-threads', '1', '-f', 'rawvideo', 'pipe:1',
-    // Each piece's own time, as for the pictures. Not aresample's first_pts=0: where the sound's format changes (stereo adverts
-    // in a 5.1 match) ffmpeg starts the filters again, and each start then writes silence from 0 on (24 Dec 2026: 32 hours of it).
-    '-map', '0:a:0', '-af', `aresample=${SOUND_RATE},aformat=sample_fmts=s16:channel_layouts=mono,asetnsamples=n=${SOUND_STEP}:p=0,ashowinfo`, '-f', 's16le', 'pipe:3'],
+    // As FLV, which gives each piece of sound its own time. Not on stderr beside the pictures' times: two threads write there and their
+    // lines mix. Not aresample's first_pts=0 either: where the sound's format changes (stereo adverts in a 5.1 match) ffmpeg starts
+    // the filters again, and each start then writes silence from 0 on (both 24 Dec 2026, on full-size recordings).
+    '-map', '0:a:0', '-af', `aresample=${SOUND_RATE},aformat=sample_fmts=s16:channel_layouts=mono,asetnsamples=n=${SOUND_STEP}:p=0`,
+    '-c:a', 'pcm_s16le', '-flvflags', 'no_duration_filesize', '-f', 'flv', 'pipe:3'],
 { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
 process.stdin.on('close', () => { proc.kill('SIGKILL'); process.exit(1); }).resume();
 (process.stdin as Socket).unref();
 
 const watcher = new Watcher();
-// showinfo and ashowinfo tell each picture's and each piece of sound's time on stderr, in their order; either side may be ahead of the other.
+// showinfo tells each picture's time on stderr, in the order the pictures come; either may be ahead of the other.
 const times: number[] = [];
 const pictures: Buffer[] = [];
-const pieces: { t: number; bytes: number }[] = [];
-let heard = Buffer.alloc(0);
-const pair = (): void => {
-    while (times.length && pictures.length) watcher.picture(times.shift()!, pictures.shift()!);
-    let used = 0;
-    while (pieces.length && heard.length - used >= pieces[0]!.bytes) {
-        const { t, bytes } = pieces.shift()!;
-        watcher.sound(t, heard.subarray(used, used += bytes));
-    }
-    heard = heard.subarray(used);
-};
+const pair = (): void => { while (times.length && pictures.length) watcher.picture(times.shift()!, pictures.shift()!); };
 
 let line = '', said = '';
 proc.stderr!.setEncoding('utf8').on('data', (text: string) => {
     const lines = (line + text).split('\n');
     line = lines.pop()!;
     for (const l of lines) {
-        const t = /Parsed_showinfo.* pts_time:\s*(-?[\d.]+)/.exec(l);
-        const a = /Parsed_ashowinfo.* pts_time:\s*(\S+) .*nb_samples:(\d+)/.exec(l);
-        if (t) times.push(Number(t[1]));
-        else if (a) pieces.push({ t: Number(a[1]), bytes: Number(a[2]) * 2 });
-        else if (l.trim() && !/Parsed_a?showinfo/.test(l)) said = l.trim();
+        // Its line begins with these words in one write; what another thread says may be mixed in after them.
+        const t = [...l.matchAll(/n:\s*\d+ pts:\s*\S+ pts_time:\s*(-?[\d.]+)/g)];
+        if (t.length) times.push(...t.map(m => Number(m[1]))); else if (l.trim() && !l.includes('Parsed_showinfo')) said = l.trim();
     }
     pair();
 });
@@ -61,11 +51,26 @@ proc.stdout!.on('data', (chunk: Buffer) => {
     }
     pair();
 });
-(proc.stdio[3] as Readable).on('data', (chunk: Buffer) => { heard = Buffer.concat([heard, chunk]); pair(); });
+// FLV: a 13 byte start, then tags of 11 bytes (kind, size, time in ms), what they hold (sound: a format byte, then samples) and 4 bytes.
+let flv = Buffer.alloc(0), begun = false;
+(proc.stdio[3] as Readable).on('data', (chunk: Buffer) => {
+    flv = Buffer.concat([flv, chunk]);
+    let at = 0;
+    if (!begun) { if (flv.length < 13) return; at = 13; begun = true; }
+    while (flv.length >= at + 11) {
+        const size = flv.readUIntBE(at + 1, 3);
+        if (flv.length < at + 15 + size) break;
+        if (flv[at] === 8) watcher.sound((flv.readUIntBE(at + 4, 3) + flv[at + 7]! * 0x1000000) / 1000, flv.subarray(at + 12, at + 11 + size));
+        at += 15 + size;
+    }
+    flv = flv.subarray(at);
+});
 
 const fail = (why: string): void => { console.error(why); process.exitCode = 1; };
 proc.on('error', (err) => fail(err.message));
 proc.on('close', (code) => {
     if (code !== 0) return fail(said || `ffmpeg exited with code ${code}`);
+    // A time too many or too few would put every later picture in the wrong place, and the breaks with them.
+    if (times.length || pictures.length) return fail('the pictures and their times do not match');
     process.stdout.write(JSON.stringify(watcher.verdict()));
 });
