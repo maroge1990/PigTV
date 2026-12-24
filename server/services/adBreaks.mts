@@ -10,8 +10,8 @@
  *     first to the last of at least 3 cut points (the sound gone altogether, a black picture) that follow each other as adverts
  *     do. The logo gone is not enough: it also goes for a studio, and a score box alone goes for half-time and rain.
  *  4. Or: at least a minute of the picture shrunk a little between narrow black sides, which is how some channels show their
- *     adverts, logo and all. Always the same width, even on both sides, again and again, each with a cut point and
- *     most with several, and a full screen in between: a film has its sides all the time, and most have far wider ones.
+ *     adverts, logo and all. Always the same width, even on both sides, at least 6 times with
+ *     3 cut points inside (each needs 2), and a full screen in between: a film has its sides all the time, and most have far wider ones.
  * A missed break costs a press of a button, a wrong one a part of a game: in doubt there is no break.
  *
  * It says "not judged" when it has nothing to go by (too short to learn a mark, no mark that ever goes, no sound): Comskip
@@ -32,7 +32,7 @@ const DIRECTIONS = 15; // with "no edge", half a byte
 const BORDER = 4;
 const WINDOW_SEC = 1200, WINDOW_STEP = 600, SAMPLE_SEC = 11, MIN_SAMPLES = 40;
 const MIN_BREAK = 50, MIN_SHRUNK = 60, MAX_BREAK = 660, MIN_CUT_RATE = 0.4, MIN_CUT_POINTS = 3;
-const MIN_SHRINKS = 4;
+const MIN_SHRINKS = 6, MIN_SHRUNK_CUTS = 2;
 const MIN_SIDE = 5, MAX_SIDE = 16;
 const MAX_UNTOLD = 30;
 const MIN_PROGRAMME = 3.5; // from the first to the last of the pictures that show it: 3, or 2 where they are far apart
@@ -302,18 +302,21 @@ export function judge({ times, changed, black, shrunk, uneven, level }: Seen, ma
         while (b < n && times[b]! < times[a]! + FILM_SEC) b++;
         film = !filled(a, b);
     }
-    // A full screen, or a split one that stays as it is, is programme, however short: a stretch is cut there.
+    // A full screen, or a split one, is programme, however short: a stretch is cut there.
     const programme: Span[] = [];
     for (let i = 0; i < n;) {
         let j = i + 1;
-        const same = (k: number): boolean => (uneven[i] ? uneven[k]! !== 0 && Math.abs(uneven[k]! - uneven[i]!) <= 2 : shrunk[k] === 0);
+        // Like the one before it: a camera that moves changes the width slowly, an advert that is dark on one side at once.
+        const same = (k: number): boolean => (uneven[i] ? uneven[k]! !== 0 && Math.abs(uneven[k]! - uneven[k - 1]!) <= 5 : shrunk[k] === 0);
         if (!uneven[i] && shrunk[i] !== 0) { i = j; continue; }
         while (j < n && same(j)) j++;
         if (times[j - 1]! - times[i]! >= MIN_PROGRAMME) programme.push({ start: at(i), end: at(j) });
         i = j;
     }
-    // As long as an advert break before it is cut: a film is not one, however often it is cut.
-    const shrinks = film ? [] : stretches.filter(({ a, b, told }) => told && at(b) - at(a) <= MAX_BREAK).flatMap(({ a, b }) => {
+    const points = cuts.filter((c, i) => !i || c - cuts[i - 1]! > 2); // a black picture in a silence is one cut point
+    const cutsInside = ({ start, end: stop }: Span): number => points.filter(c => c > start && c < stop).length;
+    // Each part must show by itself that it is adverts. A stretch is as long as an advert break before it is cut: a film is not one, however often it is cut.
+    const shrinks = film ? [] : stretches.filter(({ a, b, told }) => told && at(b) - at(a) <= MAX_BREAK).map(({ a, b }) => {
         const parts: Span[] = [{ start: at(a), end: at(b) }];
         for (const p of programme) {
             const last = parts.at(-1)!;
@@ -322,12 +325,8 @@ export function judge({ times, changed, black, shrunk, uneven, level }: Seen, ma
         }
         return parts.filter(({ start, end: stop }) => stop - start >= MIN_SHRUNK && busy(start, stop));
     });
-    // The channel's way with adverts, not a few old clips: often, and most of them with several silences. Each needs one at least.
-    const within = (b: Span, points: number[]): number => points.filter(c => c >= b.start - 3 && c <= b.end + 3).length;
-    // A silence of 0.2 s that begins between two readings fills only one of them: that is enough for the one.
-    const short = runs(level.length, i => level[i]! < usual - 22).filter(([a, b]) => b - a >= 2 && level.slice(a, b).some(l => l < usual - 35)).map(([a, b]) => (a + b) / 20);
-    const sure = shrinks.filter(b => within(b, cuts) >= MIN_CUT_POINTS).length;
-    if (sure >= MIN_SHRINKS && sure >= shrinks.length / 2) found.push(...shrinks.filter(b => within(b, cuts) + within(b, short) > 0));
+    // The channel's way with adverts, not a few old clips: often, and with several cut points. A break cut in two counts once.
+    if (shrinks.filter(parts => parts.some(p => cutsInside(p) >= MIN_CUT_POINTS)).length >= MIN_SHRINKS) found.push(...shrinks.flat().filter(p => cutsInside(p) >= MIN_SHRUNK_CUTS));
 
     const breaks: Span[] = [];
     for (const f of found.sort((a, b) => a.start - b.start)) {
