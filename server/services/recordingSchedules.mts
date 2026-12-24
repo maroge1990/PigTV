@@ -97,7 +97,7 @@ async function scheduleFromProgram({
 
     // #329: the check and the insert are one synchronous transaction (no await in it), so two requests for one game
     // never both insert, whichever path (the route, a rule) makes them.
-    let replaced: ScheduledRow | null = null;
+    let replaced: ScheduledRow | null = null, lengthened: number | null = null;
     const write = getDb().transaction((): MadeSchedule => {
         // 1.16.0 (Codex 1100 fix check, high): `guard` (recordingRules: is the rule still eligible?) is asked inside the
         // transaction, after the settings await: false finds and writes nothing
@@ -140,7 +140,12 @@ async function scheduleFromProgram({
         if (its && its !== wanted) throw new SlotTaken();
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
         // Codex on 4.4.0 (round 3): a viewer's own that a rule finds is not linked to the game: the link decides when it ends, and that is its maker's to say
-        if (existing && ruleId === null) scheduledDb.unjoin(existing.id); // a viewer asks for it: theirs too now
+        // A viewer asks for a join: theirs too now, and to the end of what they asked for
+        if (existing && ruleId === null && scheduledDb.unjoin(existing.id) && programEnd > existing.program_end) {
+            getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(programEnd, existing.id);
+            existing.program_end = programEnd;
+            lengthened = existing.id;
+        }
         if (existing && !(exclude && exclude.has(existing.id))) return reused(ruleId !== null && existing.rule_id === null ? existing : linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
         // has stopped (a replacement made now would race the stop)
@@ -184,6 +189,11 @@ async function scheduleFromProgram({
     }
     if (!answer.refused && !answer.alreadyScheduled && answer.rule_id === null) noteAiring(getDb(), answer);
     if (replaced) saidUnbooked(replaced, ruleId, 'game moved to another channel');
+    if (lengthened !== null) {
+        choiceEpoch++; // new times can change who wins a clash
+        const entry = active.get(lengthened);
+        if (entry && !entry.stopRequested) armHardStop(lengthened, entry);
+    }
     return answer;
 }
 

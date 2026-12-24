@@ -154,9 +154,10 @@ function recordingConnections(): number {
 const sharedRecordingKey = (schedule: ScheduledRow, settings: Settings): Promise<string | null> =>
     keyToJoin(schedule, settings, new Set([...active.values()].map(entry => entry.ingestKey).filter(Boolean)));
 
-/** When the last of the running recordings on this shared ingest ends. */
+/** When the last of the running recordings on this shared ingest ends. Joins aside: one gives way, so its connection is no other's to count on. */
 function sharedUntil(key: string): number {
-    return Math.max(0, ...[...active.values()].filter(entry => entry.ingestKey === key).map(entry => currentStopTime(entry.schedule)));
+    const joins = scheduledDb.joins();
+    return Math.max(0, ...[...active.values()].filter(entry => entry.ingestKey === key && !joins.has(entry.schedule.id)).map(entry => currentStopTime(entry.schedule)));
 }
 
 function listActive() {
