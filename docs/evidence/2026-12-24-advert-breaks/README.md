@@ -22,3 +22,5 @@ Six recordings, small copies (384x216, key frames and sound). No pictures here: 
 - Full size, second try (8ce33706): every break came too early, by up to 5 minutes. The sound's times came on ffmpeg's log beside the
   pictures', and lines from two threads mixed. Sound now comes with its times inside (FLV), and a run whose pictures and times do not
   match up fails. Small copies did not show this one either: only a full-size run counts as proof.
+- Full size, third try (d0b7eb32): all 32 found, the same twice. One began 33 s early, over studio talk without the logo (216). A break
+  now begins and ends only where the sound goes altogether or the picture is black, not at a pause in talk.
