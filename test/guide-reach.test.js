@@ -39,6 +39,7 @@ test('an ordinary guide is not', () => {
     assert.equal(held(ends([99, 10], [1, 30]), ends([100, 10])), null, 'one far-off listing is cancelled');
     assert.equal(held(ends([80, 48]), ends([60, 48])), null, 'a quarter of the channels is gone');
     assert.equal(held(ends([100, 5]), ends([100, 1])), null, 'the one on screen has run out itself');
+    assert.equal(held(ends([90, -5], [10, 24]), ends([100, 1.6])), null, 'most of its channels have');
     assert.equal(held(ends([10, -5]), ends([10, -5])), null);
     assert.equal(held([], ends([10, 5])), null);
 });

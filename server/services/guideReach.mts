@@ -29,7 +29,7 @@ export function reachOf(ends: number[]): number {
  */
 export function muchLess(before: number[], after: number[], now: number): { from: number; to: number } | null {
     const ahead = (ends: number[]) => ends.reduce((sum, end) => sum + Math.min(FAR_MS, Math.max(0, end - now)), 0);
-    const channels = before.filter(end => end > now).length, from = ahead(before), to = ahead(after);
+    const channels = before.length, from = ahead(before), to = ahead(after);
     if (!channels || from / channels < RUN_OUT_MS || to >= from * LESS) return null;
     return { from: from / channels, to: to / channels };
 }
