@@ -33,6 +33,7 @@ export default Object.freeze({
     AUTH_SECRET_FILE: path.join(DATA_DIR, 'auth-secret'),
     PUSH_KEY_DIR: path.join(DATA_DIR, 'push'),
     CRASH_LOG_FILE: path.join(DATA_DIR, 'crashes.jsonl'),
+    LOGS_DIR: path.join(DATA_DIR, 'logs'),
     LOGOS_DIR: path.join(DATA_DIR, 'logos'),
     RECORDINGS_WORK_DIR: path.join(DATA_DIR, 'recordings-work'),
     RECORDING_THUMBS_DIR: path.join(DATA_DIR, 'recording-thumbs'),

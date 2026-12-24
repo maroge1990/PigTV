@@ -14,7 +14,7 @@ Object.assign(RecordingsPage.prototype, {
      * list answered it, for what the card says when this page has not loaded it.
      */
     async play(id, { watch = false, noLive = false, live = false, from, row = null } = {}) {
-        this.closePlayer();
+        this.closePlayer({ keepStep: true }); // the next player takes the same history entry
         const ask = this._playAsk, left = () => ask !== this._playAsk; // closed, asked again, or its page left meanwhile
         const known = (this.data.recordings || []).find(r => String(r.id) === String(id)) || row;
         let resumeAt = from || 0;
@@ -23,7 +23,8 @@ Object.assign(RecordingsPage.prototype, {
             if (left()) return;
             if (pos && pos.position_sec > 10 && !pos.watched) resumeAt = await this.askResume(id, pos.position_sec);
         }
-        if (resumeAt === null || left()) return; // left without choosing
+        if (left()) return;
+        if (resumeAt === null) return this.dropStep(); // left without choosing
 
         const overlay = document.createElement('div');
         overlay.className = 'recording-player-overlay';
@@ -35,6 +36,7 @@ Object.assign(RecordingsPage.prototype, {
 
         document.body.appendChild(overlay);
         this._playerOverlay = overlay;
+        this.takeStep();
         // Escape closes it, and focus returns to what opened it when it closes.
         this._playerOpener = document.activeElement;
         const controls = overlay._controls = new RecordingControls(overlay, { id, watching: watch, close: () => this.closePlayer(), clock: (sec) => this.formatClock(sec) });
@@ -43,7 +45,7 @@ Object.assign(RecordingsPage.prototype, {
         overlay.setAttribute('tabindex', '-1');
         overlay.focus?.(); // Tab goes on to Close
         // The page behind takes no focus while the player covers it; a floating picture gives it back.
-        controls.onFloat = (floating) => { this.coverPage(!floating); if (floating) this.focusPlayerOpener(); };
+        controls.onFloat = (floating) => { if (floating) this.dropStep(); else this.takeStep(); this.coverPage(!floating); if (floating) this.focusPlayerOpener(); };
         this.coverPage(true);
         if (this.app?.player?._playing) this.app.player.userStop(); // a floating channel ends: one thing plays
 
@@ -59,6 +61,30 @@ Object.assign(RecordingsPage.prototype, {
         else area.innerHTML = '';
         overlay.querySelector('.recording-player-box')?.classList?.toggle('has-status', !!kind);
         overlay._controls?.show();
+    },
+
+    // ----- #564: a player covering the page is a history entry of its own, so Back closes it and never leaves PigTV -----
+
+    takeStep() {
+        if (window.history && !window.history.state?.player) window.history.pushState({ ...window.history.state, player: true }, '', window.location.href);
+    },
+
+    /** The player is closed or floats: its entry goes. */
+    dropStep() {
+        if (window.history?.state?.player && !this._dropping) { this._dropping = true; window.history.back(); }
+    },
+
+    /** Back or Forward arrived, `state` the entry now shown. True when there is nothing more for the app to do. */
+    steppedBack(state) {
+        const overlay = this._playerOverlay, covering = Boolean(overlay) && !overlay.hidden;
+        if (this._dropping) {
+            this._dropping = false;
+            if (covering) this.takeStep(); // another was opened before the entry had gone
+            return true;
+        }
+        if (!covering) return false;
+        this.closePlayer();
+        return state?.page === this.app.currentPage;
     },
 
     coverPage(covered) {
@@ -404,7 +430,7 @@ Object.assign(RecordingsPage.prototype, {
         if (!this._playerOverlay) this.closePlayer();
     },
 
-    closePlayer() {
+    closePlayer({ keepStep = false } = {}) {
         this._playAsk = (this._playAsk || 0) + 1;
         this._resumeAsk?.close();
         this._resumeAsk = null;
@@ -419,5 +445,6 @@ Object.assign(RecordingsPage.prototype, {
             if (!controls?.floating) this.focusPlayerOpener(); // floating: the focus went back when it began
             this._playerOpener = null;
         }
+        if (!keepStep) this.dropStep();
     }
 });

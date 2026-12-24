@@ -164,10 +164,10 @@ function has(g: officialGames.OfficialGame, a: { start: number; end: number }): 
 /**
  * Is the showing on air to be recorded, though another is to come? When it has about as much of the game still to be played (three
  * quarters). Before play also only without a gap between them, and not for one that starts with the game (NEAR_MS); once play has
- * begun, waiting loses what is played meanwhile. A channel's block never goes before a broadcast of the game itself: it may show anything.
+ * begun, waiting loses what is played meanwhile.
  */
 const beats = (g: officialGames.OfficialGame, on: { start: number; end: number }, next: { start: number; end: number }, now: number): boolean =>
-    (!isBlock(g, on) || isBlock(g, next)) && on.end - Math.max(now, g.start) >= has(g, next) * 0.75 && (now >= g.start || (on.end >= next.start && next.start > g.start + NEAR_MS));
+    on.end - Math.max(now, g.start) >= has(g, next) * 0.75 && (now >= g.start || (on.end >= next.start && next.start > g.start + NEAR_MS));
 
 /**
  * #198 Team: the team's games in the fixture, each on the channel the guide airs it on. Leagues: those of the rule's
@@ -272,11 +272,12 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         const left = (a: { start: number; end: number }): number => a.end - Math.max(a.start, now, g.startKnown ? g.start : 0); // of the game
         // 0417 (0416 Codex round 2, high): each channel by its own airing (C-I merges overlapping broadcasts into one
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
-        const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (a.start > now || (onAir(g, a, now) && !(anyRule && saidNo(g.id, a)))))
+        const all = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (a.start > now || (onAir(g, a, now) && !(anyRule && saidNo(g.id, a)))))
             .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
+        // A channel's block may show anything: only without a broadcast of the game itself (half an hour of it or more), on air or to come.
+        const own = all.filter(a => !isBlock(g, a)), airings = own.some(a => a.end - Math.max(a.start, g.startKnown ? g.start : 0) >= 30 * 60e3) ? own : all;
         const most = Math.min(Math.max(...airings.map(left)), 2 * 3600e3), real = airings.filter(a => left(a) >= most / 4); // not a news block or a preview beside the game itself; one with half an hour of it always counts
-        const next = real.find(a => a.start > now), on = real.filter(a => a.start <= now && (!next || beats(g, a, next, now)));
-        const pick = on.find(a => !isBlock(g, a)) ?? on[0] ?? next;
+        const next = real.find(a => a.start > now), pick = real.find(a => a.start <= now && (!next || beats(g, a, next, now))) ?? next;
         if (!pick) continue;
         const { e, ch } = pick;
         out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: e.title, titles: [e.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
