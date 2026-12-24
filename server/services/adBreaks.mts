@@ -326,7 +326,9 @@ export function judge({ times, changed, black, shrunk, uneven, level }: Seen, ma
         return parts.filter(({ start, end: stop }) => stop - start >= MIN_SHRUNK && busy(start, stop));
     });
     // The channel's way with adverts, not a few old clips: often, and with several cut points. A break cut in two counts once.
-    if (shrinks.filter(parts => parts.some(p => cutsInside(p) >= MIN_CUT_POINTS)).length >= MIN_SHRINKS) found.push(...shrinks.flat().filter(p => cutsInside(p) >= MIN_SHRUNK_CUTS));
+    // And most are plainly adverts: a channel that also shows its replays so is left to the marks and Comskip.
+    const plain = shrinks.filter(parts => parts.some(p => cutsInside(p) >= MIN_CUT_POINTS)).length;
+    if (plain >= MIN_SHRINKS && plain >= shrinks.filter(parts => parts.length).length / 2) found.push(...shrinks.flat().filter(p => cutsInside(p) >= MIN_SHRUNK_CUTS));
 
     const breaks: Span[] = [];
     for (const f of found.sort((a, b) => a.start - b.start)) {
