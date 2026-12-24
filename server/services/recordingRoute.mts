@@ -421,6 +421,15 @@ function inOrder(route: Route, cost: (c: Candidate) => Cost, soundFirst = true):
     return [free, later].flatMap(tests => [...tests.map((ok): Test => (c) => good(c) && ok(c)), ...tests]);
 }
 
+/**
+ * Can a due booking record now without asking anybody, at no cost to another, as if no join held a connection? `pools`: where it could.
+ * What a join holds is in the way until recordingEngine.makeWay stops it.
+ */
+async function hasFreeWay(schedule: ScheduledRow, settings: Settings): Promise<{ ok: boolean; pools: string[] }> {
+    const route = await routeFor(schedule), best = inOrder(route, costOn(schedule, settings))[0]!;
+    return { ok: route.candidates.some(c => best(c) && (isFree(c, settings) || (ingest.enabled(settings) && !!liveIngestFor(c)))), pools: route.candidates.map(c => coordinator.poolOf(c.providerId)) };
+}
+
 interface Way { join?: number; free?: number; ask?: number }
 interface Place extends Way { beatenBy?: ScheduledRow }
 /** The first way a due recording can go, by what each candidate costs. */
@@ -630,7 +639,7 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
-    forgetGone,
+    forgetGone, hasFreeWay,
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, isFree, onFailed, failedAt, streamKey, noteRead, readsAnyway, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
     CHANNEL_GONE, GONE_MS, lookForChannels, noChannel, waitsForChannel, openRow, ruledOut, chooseProvider, sparedBy, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };
