@@ -293,9 +293,11 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     const shrinks = film ? [] : stretches.filter(s => s.told).map(({ a, b }) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
         stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop));
     // The channel's way with adverts, not a few old clips: often, and most of them with several silences. Each needs one at least.
-    const cutsIn = shrinks.map(b => cuts.filter(c => c >= b.start - 3 && c <= b.end + 3).length);
-    const sure = cutsIn.filter(c => c >= MIN_CUT_POINTS).length;
-    if (sure >= MIN_SHRINKS && sure >= shrinks.length / 2) found.push(...shrinks.filter((_, k) => cutsIn[k]));
+    const within = (b: Span, points: number[]): number => points.filter(c => c >= b.start - 3 && c <= b.end + 3).length;
+    // A silence of 0.2 s that begins between two readings fills only one of them: that is enough for the one.
+    const short = runs(level.length, i => level[i]! < usual - 22).filter(([a, b]) => b - a >= 2 && level.slice(a, b).some(l => l < usual - 35)).map(([a, b]) => (a + b) / 20);
+    const sure = shrinks.filter(b => within(b, cuts) >= MIN_CUT_POINTS).length;
+    if (sure >= MIN_SHRINKS && sure >= shrinks.length / 2) found.push(...shrinks.filter(b => within(b, cuts) + within(b, short) > 0));
 
     const breaks: Span[] = [];
     for (const f of found.sort((a, b) => a.start - b.start)) {
