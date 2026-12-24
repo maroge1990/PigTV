@@ -27,6 +27,8 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
   tell. It means the same data, not the same machine (a copy of the database has it too), and anyone can read or claim it: a
   client **never sends a saved sign-in to an address because its id matches**. It only keeps and shows what it holds for the
   same account, after a normal sign-in there.
+  It can change (a backup from before the id was restored, a new database), so a different id is no proof of a different server:
+  delete nothing for it. Two copies of one database can also give different people the same new account number.
 - **Minimum server for the Apple app: 0476 (from Apple 196, D-53).** The app refuses a server whose `build` parses as an integer below 476
   ("This PigTV server is too old for this app. Update the server, then try again."); a build that does not parse is accepted. From 196
   it assumes these flags are on and no longer reads them, so they must stay `true`, and their routes stay, while any Apple build from 196
