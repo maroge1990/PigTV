@@ -28,6 +28,7 @@ import { espnState, edgeKey } from './espnState.mts';
 import { period as periodOf, stateOf as periodState, countsOf, strip as stripWindow, NO_COUNTS } from './sportPeriods.mts';
 import * as sportCatalog from './sportCatalog.mts';
 import * as sportsScoresEspn from './sportsScoresEspn.mts';
+import * as homeBroadcast from './homeBroadcast.mts';
 import * as gameJoin from './gameJoin.mts';
 import type { GuideChannel, GuideEvent, JoinCandidate } from './gameJoin.mts';
 import * as sportsFixtures from './sportsFixtures.mts';
@@ -620,19 +621,24 @@ function channelsForGames<G extends JoinCandidate & { status?: string }>(joinGam
     const out = new Map<string, Raw[]>();
     const matched = matchForPages(joinGames, (events || []) as GuideEvent[], undefined, undefined, undefined, known);
     for (const g of joinGames) {
-        const seen = new Set<string>();
+        const seen = new Map<string, number>(); // a channel's place in the list
         const list: Raw[] = [];
+        const listedTo = new Map<Raw, number | undefined>(); // each one's end in the guide, not an overrun's
+        const shows = (c: Raw): boolean => homeBroadcast.showsGame(g, { start: c.start ?? g.start, end: listedTo.get(c) ?? Infinity });
+        const airing = (c: Raw): boolean => !c.overrun && c.start <= now! && now! < c.end; // its build-up, to watch until the game
         for (const e of matched.get(g.id) || []) {
             for (const ch of e.channels || []) {
                 const key = `${ch.sourceId}:${ch.id}`;
-                if (seen.has(key) || !airs(g, e, ch)) continue;
+                const at = seen.get(key);
+                if ((at !== undefined && (shows(list[at]) || airing(list[at]))) || !airs(g, e, ch)) continue;
                 const kept = overrun.keep(ch, e, ongoing(g.status), now!, observedAt!);
                 if (!kept) continue;
-                seen.add(key);
-                list.push(kept);
+                listedTo.set(kept, ch.end ?? e.end);
+                // each channel once, by its first listing, or by the one of the game itself where the first is of the build-up
+                if (at === undefined) { seen.set(key, list.length); list.push(kept); } else if (shows(kept)) list[at] = kept;
             }
         }
-        if (list.length) out.set(g.id, list);
+        if (list.length) out.set(g.id, homeBroadcast.forGame(g, list, now ?? Date.now(), c => listedTo.get(c)));
     }
     return out;
 }
