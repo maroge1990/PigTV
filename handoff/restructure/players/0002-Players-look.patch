@@ -1,0 +1,758 @@
+From 3eadd4b982130abda6fe91db98711b8c6fee1907 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:12 +0000
+Subject: [PATCH] Players: darker plates, one card for every screen without a
+ picture, stars, words on buttons
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ PigKit/Sources/PigKit/ContentView.swift       | 40 +++++----
+ PigKit/Sources/PigState/PlaybackModel.swift   |  2 +-
+ .../PigState/PlayerShared+PigState.swift      |  4 +-
+ PigKit/Sources/PlayerCore/PlayerPlate.swift   | 13 +++
+ .../PlayerCore/TuningCardContent.swift        | 17 +++-
+ PigKit/Sources/PlayerUI/CustomPlayer.swift    |  7 +-
+ PigKit/Sources/PlayerUI/PadPlayerChrome.swift | 10 +--
+ PigKit/Sources/PlayerUI/PadPlayerModel.swift  |  7 +-
+ PigKit/Sources/PlayerUI/PadPlayerViews.swift  | 10 +--
+ PigKit/Sources/PlayerUI/PlayerButtons.swift   |  4 +-
+ PigKit/Sources/PlayerUI/PlayerControls.swift  |  3 +-
+ PigKit/Sources/PlayerUI/PlayerExtras.swift    |  2 +-
+ PigKit/Sources/PlayerUI/PlayerShared.swift    |  3 +-
+ PigKit/Sources/PlayerUI/PlayerStateCard.swift | 81 +++++++++++++++++++
+ PigKit/Sources/PlayerUI/PlayerTVViews.swift   | 13 +--
+ .../Sources/PlayerUI/RecordingPlayback.swift  | 28 ++++---
+ PigKit/Sources/PlayerUI/RecordingPlayer.swift |  4 +-
+ .../PlayerUI/RecordingTouchChrome.swift       |  2 +-
+ .../PlayerUI/SportMetrics+PlayerUI.swift      |  4 +-
+ PigTVTests/PadPlayerModelTests.swift          |  4 +-
+ PigTVTests/PlayerButtonsTests.swift           |  2 +-
+ PigTVTests/PlayerLookTests.swift              | 72 +++++++++++++++++
+ PigTVUITests/BrandDepthUITests.swift          |  4 +-
+ 23 files changed, 258 insertions(+), 78 deletions(-)
+ create mode 100644 PigKit/Sources/PlayerCore/PlayerPlate.swift
+ create mode 100644 PigKit/Sources/PlayerUI/PlayerStateCard.swift
+ create mode 100644 PigTVTests/PlayerLookTests.swift
+
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index c7b4eea..509d713 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -427,31 +427,29 @@ struct PlayerScreen: View {
+                 // Keep the exit background instead of returning to tuning.
+                 Color.clear
+             } else if let message = playback.viewerConflict {
+-                VStack(spacing: PigSpacing.l) {
+-                    Text("Another device is watching").font(.title2.bold())
+-                    Text(message).multilineTextAlignment(.center)
+-                    Button("Keep watching there") { dismiss() }.pigPrimaryButton().playerStateFocus($stateFocus)
+-                    Button("Stop the other stream and watch here", role: .destructive) { playback.confirmViewerStop() }
+-                }.padding(PigSpacing.section).foregroundStyle(Color.pigMediaText)
++                PlayerStateCard(title: "Another device is watching", message: message, close: { dismiss() }) {
++                    Button { dismiss() } label: { PigOneWidthLabel("Keep watching there") }
++                        .pigPrimaryButton().playerStateFocus($stateFocus)
++                    Button(role: .destructive) { playback.confirmViewerStop() } label: { PigOneWidthLabel("Stop it and watch here") }
++                        .pigSecondaryButton()
++                }
+             } else if let conflict = playback.recordingConflict {
+-                VStack(spacing: PigSpacing.l) {
+-                    Text("A recording is in progress").font(.title2.bold())
+-                    Text("\(conflict.title) on \(conflict.channelName)")
+-                    Text("Watching live TV will stop the recording. What has already been recorded will be kept.")
+-                    Button("Keep recording") { dismiss() }.pigPrimaryButton().playerStateFocus($stateFocus)
+-                    Button("Stop recording and watch", role: .destructive) { playback.confirmRecordingStop() }
+-                }.padding(PigSpacing.section).foregroundStyle(Color.pigMediaText)
++                PlayerStateCard(title: "A recording is in progress",
++                                message: "\(conflict.title) on \(conflict.channelName). Watching live TV stops it; what has been recorded is kept.",
++                                close: { dismiss() }) {
++                    Button { dismiss() } label: { PigOneWidthLabel("Keep recording") }
++                        .pigPrimaryButton().playerStateFocus($stateFocus)
++                    Button(role: .destructive) { playback.confirmRecordingStop() } label: { PigOneWidthLabel("Stop recording and watch") }
++                        .pigSecondaryButton()
++                }
+             } else if let error = playback.error {
+-                VStack(spacing: PigSpacing.l) {
+-                    Text("Unable to play \(playback.channel.name)").font(.title2)
+-                    Text(error)
++                PlayerStateCard(title: "\(playback.channel.name) can’t play", message: error, hasActions: playback.canRetry,
++                                close: { dismiss() }) {
+                     if playback.canRetry {
+-                        Button(PageWords.tryAgain) { playback.retry() }.pigPrimaryButton().playerStateFocus($stateFocus)
+-                        Button(PageWords.closePlayer) { dismiss() }
+-                    } else {
+-                        Button(PageWords.closePlayer) { dismiss() }.playerStateFocus($stateFocus)
++                        Button { playback.retry() } label: { PigOneWidthLabel(PageWords.tryAgain) }
++                            .pigPrimaryButton().playerStateFocus($stateFocus)
+                     }
+-                }.padding(PigSpacing.section).foregroundStyle(Color.pigMediaText)
++                }
+             } else if playback.reconnecting {
+                 // Build 29: the tuning card on iOS too.
+                 VStack(spacing: PigSpacing.l) {
+diff --git a/PigKit/Sources/PigState/PlaybackModel.swift b/PigKit/Sources/PigState/PlaybackModel.swift
+index 81d3102..d8d7100 100644
+--- a/PigKit/Sources/PigState/PlaybackModel.swift
++++ b/PigKit/Sources/PigState/PlaybackModel.swift
+@@ -1345,7 +1345,7 @@ final package class PlaybackModel: ObservableObject, Identifiable {
+                 } catch {
+                     if Task.isCancelled || ended { return }
+                     if error as? PigTVError == .http(404) { return } // older server
+-                    coordinationWarning = "Recording notifications are temporarily unavailable."
++                    // Look review: a failed poll says nothing over the picture; the next one asks again.
+                 }
+                 do { try await Task.sleep(for: conflictInterval) }
+                 catch { return }
+diff --git a/PigKit/Sources/PigState/PlayerShared+PigState.swift b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+index ff816d1..b3373b3 100644
+--- a/PigKit/Sources/PigState/PlayerShared+PigState.swift
++++ b/PigKit/Sources/PigState/PlayerShared+PigState.swift
+@@ -205,9 +205,7 @@ nonisolated package enum PlayerGames {
+ 
+     /// The competitor's abbreviation, else the first three letters (or digits) of its name in capitals.
+     package static func code(_ team: SportsGame.Competitor) -> String {
+-        if let abbreviation = team.abbreviation { return abbreviation }
+-        let letters = String(team.name.filter { $0.isLetter || $0.isNumber }.prefix(3)).uppercased()
+-        return letters.isEmpty ? "?" : letters
++        SportTeamCode.code(name: team.name, abbreviation: team.abbreviation)
+     }
+ 
+     /// A badge without a logo shows the team code ("GB"), as the row does, not the name's initials ("GP").
+diff --git a/PigKit/Sources/PlayerCore/PlayerPlate.swift b/PigKit/Sources/PlayerCore/PlayerPlate.swift
+new file mode 100644
+index 0000000..e063d2e
+--- /dev/null
++++ b/PigKit/Sources/PlayerCore/PlayerPlate.swift
+@@ -0,0 +1,13 @@
++import Foundation
++
++/// How dark the players' glass is made under it, so words read over a bright picture (look review, 22 Dec 2026). The layout
++/// and the round icon buttons are as approved. The strengths are Mark's pick of 24 Dec 2026, seen over snow, a bright match
++/// and an evening match (PlayerGlass board): dark enough that the red clock reads over snow, light enough to stay glass.
++nonisolated package enum PlayerPlate {
++    /// The info card, the lists and the switcher's open row.
++    package static let panel = 0.45
++    /// A small pill over the picture. Darker than the panel: clear glass adds no dark of its own, regular glass does.
++    package static let pill = 0.55
++    /// A row darker than the plate by `dimming` of what is left (the switcher's peeks, the Quality list).
++    package static func panel(dimming: Double) -> Double { panel + (1 - panel) * min(1, max(0, dimming)) }
++}
+diff --git a/PigKit/Sources/PlayerCore/TuningCardContent.swift b/PigKit/Sources/PlayerCore/TuningCardContent.swift
+index dfdbedb..e731bac 100644
+--- a/PigKit/Sources/PlayerCore/TuningCardContent.swift
++++ b/PigKit/Sources/PlayerCore/TuningCardContent.swift
+@@ -8,16 +8,29 @@ import SportCore
+ // game is not cached, draws the programme (channel, art and title, start, bar, end, the episode). No row says "Next".
+ // Pure (`PlayerTuningCardTests`); `TuningCard` (PlayerShared.swift) draws it.
+ 
++/// A team's letters wherever a player draws one without a logo: its abbreviation, else the first three letters (or digits)
++/// of its name in capitals.
++nonisolated package enum SportTeamCode {
++    package static func code(name: String, abbreviation: String?) -> String {
++        if let abbreviation { return abbreviation }
++        let letters = String(name.filter { $0.isLetter || $0.isNumber }.prefix(3)).uppercased()
++        return letters.isEmpty ? "?" : letters
++    }
++}
++
+ /// TC2: a play from Sport, its game from the cached Sport answer.
+ nonisolated package struct TuningSport: Equatable, Sendable {
+     package struct Side: Equatable, Sendable {
+         package let name: String
+         /// A same-server logo path, or nil (the sport pages' fallback disc).
+         package let logo: String?
++        /// The letters on the badge without a logo: the team's code ("GB"), as the player's card and rows draw it.
++        package let code: String
+ 
+-        package init(name: String, logo: String?) {
++        package init(name: String, logo: String?, code: String? = nil) {
+             self.name = name
+             self.logo = logo
++            self.code = SportTeamCode.code(name: name, abbreviation: code)
+         }
+     }
+ 
+@@ -112,7 +125,7 @@ nonisolated package enum TuningCardContent: Equatable, Sendable {
+         let session = game.session?.trimmingCharacters(in: .whitespacesAndNewlines)
+         return TuningSport(competition: competition, badge: SportRowTile.badge(game),
+                            badgeColor: SportRowTile.badgeColorName(game, in: front), league: game.league,
+-                           sides: twoSides ? game.competitors.map { TuningSport.Side(name: $0.name, logo: $0.cachedLogo) } : nil,
++                           sides: twoSides ? game.competitors.map { TuningSport.Side(name: $0.name, logo: $0.cachedLogo, code: $0.abbreviation) } : nil,
+                            score: score, event: game.title, session: session?.isEmpty == false ? session : nil,
+                            timing: timing, live: isLive(status: game.status, onAirBeforePlay: game.isOnAir),
+                            channel: channel)
+diff --git a/PigKit/Sources/PlayerUI/CustomPlayer.swift b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+index cfe2169..a0de13b 100644
+--- a/PigKit/Sources/PlayerUI/CustomPlayer.swift
++++ b/PigKit/Sources/PlayerUI/CustomPlayer.swift
+@@ -610,7 +610,8 @@ package struct CustomPlayerView: View {
+                             clock: game.live ? status : nil, caption: game.live ? nil : status,
+                             grey: [game.league, game.game.session, channelWords].compactMap { $0 }.filter { !$0.isEmpty }
+                                 .joined(separator: " · ")) {
+-                qualityBadge
++                // N12: the Quality button beside it already says it.
++                if !buttons().row.contains(.quality) { qualityBadge }
+             }
+         } else {
+             // C-E: once rewound, describe what is on screen, not what is live.
+@@ -730,13 +731,13 @@ package struct CustomPlayerView: View {
+ 
+     /// A button on the progress row, rose while the remote is on it.
+     private func barPill(_ item: PlayerButton, _ shown: PlayerButtons) -> some View {
+-        PlayerBarPill(icon: icon(item), label: label(item),
++        PlayerBarPill(label: label(item),
+                       selected: buttonCursor.settled(in: shown).line == .bar && buttonCursor.current(in: shown) == item)
+     }
+ 
+     private func icon(_ item: PlayerButton) -> String {
+         switch item {
+-        case .favourite: return favourite ? "heart.fill" : "heart"
++        case .favourite: return favourite ? "star.fill" : "star"
+         case .playPause: return paused ? "play.fill" : "pause.fill"
+         default: return PlayerButtonText.icon(item)
+         }
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+index 7be33dd..b631a0e 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerChrome.swift
+@@ -288,7 +288,7 @@ package struct PadLivePlayerChrome: View {
+             PadCardButton(button: button, open: open, identifier: "player.channels") { touch(); state.tapListButton(button) }
+         case .favourite:
+             let favourite = browse.isFavourite(playback.channel)
+-            PadCardButton(button: button, icon: favourite ? "heart.fill" : "heart", label: favourite ? "Unfavourite" : "Favourite",
++            PadCardButton(button: button, icon: favourite ? "star.fill" : "star", label: favourite ? "Unfavourite" : "Favourite",
+                           accessibility: favourite ? "Remove from favourites" : "Add to favourites") {
+                 touch(); busy = true
+                 Task {
+@@ -359,7 +359,7 @@ package struct PadLivePlayerChrome: View {
+                     PadLiveSlot(now: now)
+                 } else {
+                     // Go to live stays on the bar when behind live.
+-                    PadBarPill(title: "Go to live", icon: "forward.end.fill") { touch(); playback.goToLive() }
++                    PadBarPill(title: "Go to live") { touch(); playback.goToLive() }
+                         .accessibilityIdentifier("player.goToLive")
+                 }
+             }
+@@ -699,14 +699,14 @@ struct PadRecordingChrome: View {
+         switch kind {
+         case .skipBreak:
+             if model.inBreak != nil {
+-                PadBarPill(title: PlayerButtonText.skipBreak, icon: PlayerButtonText.icon(.skipBreak), white: true) {
++                PadBarPill(title: PlayerButtonText.skipBreak, white: true) {
+                     touch(); model.skipBreak()
+                 }
+                 .accessibilityIdentifier("recording.skipBreak")
+             }
+         case .goLive:
+             if model.canGoLive {
+-                PadBarPill(title: RecordingGoLive.label, icon: RecordingGoLive.icon, red: true) { touch(); model.goLive() }
++                PadBarPill(title: RecordingGoLive.label, red: true) { touch(); model.goLive() }
+                     .accessibilityIdentifier("recording.goLive")
+             }
+         default:
+@@ -719,7 +719,7 @@ struct PadRecordingChrome: View {
+         HStack(spacing: PigSpacing.m) {
+             Text(RecordingGoLive.notice).font(.system(size: PigType.secondary, weight: .semibold))
+             Button { touch(); model.undoGoLive() } label: {
+-                Label(RecordingGoLive.backLabel(undo), systemImage: "arrow.uturn.backward")
++                Text(RecordingGoLive.backLabel(undo))
+                     .font(.system(size: PigType.secondary, weight: .semibold)).pigFigures().lineLimit(1).fixedSize()
+                     .padding(.horizontal, PigSpacing.l).frame(minHeight: 44)
+                     .background(Color.pigMediaText, in: Capsule())
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerModel.swift b/PigKit/Sources/PlayerUI/PadPlayerModel.swift
+index abad5e2..f8cf470 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerModel.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerModel.swift
+@@ -286,9 +286,10 @@ nonisolated enum PadPlayerList {
+ nonisolated package enum PadPlayerButton: String, Equatable, Hashable, Sendable {
+     case tracks, favourite, record, lastChannel, liveGames, quality, channels, autoSkip
+ 
+-    /// Live sport (P2, P3): no Favourite (the favourite is the channel's), Live games and Quality as two buttons.
++    /// Live sport (P2, P3): no Favourite (the favourite is the channel's), Live games and Quality as two buttons. In the
++    /// TV's order (Mark, 23 Dec 2026, `PlayerButton.liveSportOrder`), Live games, which only the iPad has here, last.
+     package static func liveSport(tracks: Bool, lastChannel: Bool) -> [PadPlayerButton] {
+-        [tracks ? .tracks : nil, .record, lastChannel ? .lastChannel : nil, .liveGames, .quality].compactMap { $0 }
++        [.record, .quality, tracks ? .tracks : nil, lastChannel ? .lastChannel : nil, .liveGames].compactMap { $0 }
+     }
+ 
+     /// Live TV (the TV's general card): Favourite kept; Channels opens the channel list (P6).
+@@ -322,7 +323,7 @@ nonisolated package enum PadPlayerButton: String, Equatable, Hashable, Sendable
+     package var icon: String {
+         switch self {
+         case .tracks: return "captions.bubble"
+-        case .favourite: return "heart"
++        case .favourite: return "star"
+         case .record: return "record.circle"
+         case .lastChannel: return "arrow.uturn.backward"
+         case .liveGames: return "sportscourt"
+diff --git a/PigKit/Sources/PlayerUI/PadPlayerViews.swift b/PigKit/Sources/PlayerUI/PadPlayerViews.swift
+index 214d3a8..6c8a35d 100644
+--- a/PigKit/Sources/PlayerUI/PadPlayerViews.swift
++++ b/PigKit/Sources/PlayerUI/PadPlayerViews.swift
+@@ -17,10 +17,11 @@ extension View {
+     @ViewBuilder
+     func padGlass(clear: Bool = false, interactive: Bool = false, in shape: some Shape) -> some View {
+         if clear {
+-            background(Color.pigMediaCanvas.opacity(0.2), in: shape) // brand: scrim (the local dimming under clear glass, P-D4)
++            background(Color.pigMediaCanvas.opacity(PlayerPlate.pill), in: shape) // brand: scrim (the local dimming under clear glass, P-D4)
+                 .glassEffect(interactive ? .clear.interactive() : .clear, in: shape)
+         } else {
+-            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
++            background(Color.pigMediaCanvas.opacity(PlayerPlate.panel), in: shape) // brand: scrim (the plate: words read over a bright picture)
++                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+         }
+     }
+ 
+@@ -270,14 +271,13 @@ struct PadArtworkSlot: View {
+ /// A pill on the progress row (Go to live, Skip break): 15 semibold, 36 high (its touch target 44).
+ struct PadBarPill: View {
+     let title: String
+-    let icon: String
+     var red = false
+     var white = false
+     let action: () -> Void
+ 
+     var body: some View {
+         Button(action: action) {
+-            Label(title, systemImage: icon)
++            Text(title)
+                 .font(.system(size: PigType.secondary, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                 .padding(.horizontal, PigSpacing.m).frame(height: 36)
+                 .background(Capsule().fill(red ? Color.pigDanger : white ? Color.pigMediaText : PlayerButtonFill.prominent))
+@@ -360,7 +360,7 @@ struct PadGlassPill: View {
+                 if iconOnly {
+                     Image(systemName: icon).frame(width: PadPlayerLayout.pillHeight)
+                 } else {
+-                    Label(title, systemImage: icon).padding(.horizontal, PigSpacing.l)
++                    Text(title).padding(.horizontal, PigSpacing.l)
+                 }
+             }
+             .font(.system(size: PadPlayerLayout.pillText, weight: .semibold))
+diff --git a/PigKit/Sources/PlayerUI/PlayerButtons.swift b/PigKit/Sources/PlayerUI/PlayerButtons.swift
+index 5fd5d7a..e836dcf 100644
+--- a/PigKit/Sources/PlayerUI/PlayerButtons.swift
++++ b/PigKit/Sources/PlayerUI/PlayerButtons.swift
+@@ -287,7 +287,7 @@ extension PlayerCursor {
+ 
+ /// The words and symbols the players give their buttons (one place for the Apple TV and the touch players).
+ nonisolated enum PlayerButtonText {
+-    static let startOver = "Start over"
++    static let startOver = "Start again"
+     static let skipBreak = "Skip break"
+     /// #378 (SPEC §2): the Apple TV card's Auto-skip button; its state is in the icon (`autoSkipIcon`).
+     static let autoSkipShort = "Auto-skip"
+@@ -307,7 +307,7 @@ nonisolated enum PlayerButtonText {
+         case .playPause: return "pause.fill"
+         case .autoSkip: return autoSkipIcon(on: false)
+         case .tracks: return "captions.bubble"
+-        case .favourite: return "heart"
++        case .favourite: return "star"
+         case .record: return "record.circle"
+         case .quality: return "sparkles.tv" // the TV card draws the feed's quality in its disc instead
+         case .lastChannel: return "arrow.uturn.backward"
+diff --git a/PigKit/Sources/PlayerUI/PlayerControls.swift b/PigKit/Sources/PlayerUI/PlayerControls.swift
+index 86dff20..7084a80 100644
+--- a/PigKit/Sources/PlayerUI/PlayerControls.swift
++++ b/PigKit/Sources/PlayerUI/PlayerControls.swift
+@@ -12,12 +12,11 @@ import AVKit
+ /// translucent white. Q2 B (D-85, S5 in the players): while the remote is on it, rose (`pigMediaAccent`) with the dark
+ /// on-accent label and the focus ring outside it. `destructive` (#335): the recording player's Go to live, red (D-67).
+ struct PlayerBarPill: View {
+-    let icon: String
+     let label: String
+     let selected: Bool
+     var destructive = false
+     var body: some View {
+-        Label(label, systemImage: icon)
++        Text(label)
+             // N10 (D-85; Codex review of 465, finding 12): 26 semibold and at least 56 high, as every TV button.
+             .font(PigButtonType.tv).lineLimit(1).fixedSize()
+             .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.s)
+diff --git a/PigKit/Sources/PlayerUI/PlayerExtras.swift b/PigKit/Sources/PlayerUI/PlayerExtras.swift
+index 20ded1f..57c43b6 100644
+--- a/PigKit/Sources/PlayerUI/PlayerExtras.swift
++++ b/PigKit/Sources/PlayerUI/PlayerExtras.swift
+@@ -601,7 +601,7 @@ package struct TouchPlayerChrome: View {
+         let favourite = browse.isFavourite(playback.channel)
+         let canRecord = playback.canRecord(at: now)
+         return HStack(spacing: PigSpacing.m) {
+-            PlayerPillButton(title: favourite ? "In favourites" : "Favourite", icon: favourite ? "heart.fill" : "heart",
++            PlayerPillButton(title: favourite ? "In favourites" : "Favourite", icon: favourite ? "star.fill" : "star",
+                              iconOnly: !regular, accessibility: favourite ? "Remove from favourites" : "Add to favourites") {
+                 touch(); busy = true
+                 Task {
+diff --git a/PigKit/Sources/PlayerUI/PlayerShared.swift b/PigKit/Sources/PlayerUI/PlayerShared.swift
+index d89f3ea..8370893 100644
+--- a/PigKit/Sources/PlayerUI/PlayerShared.swift
++++ b/PigKit/Sources/PlayerUI/PlayerShared.swift
+@@ -308,7 +308,8 @@ private struct TuningSportRows: View {
+ 
+     private func side(_ side: TuningSport.Side) -> some View {
+         VStack(spacing: PigSpacing.xs) {
+-            SportBadge(name: side.name, logo: side.logo, league: sport.league, client: client, size: TuningMetrics.logo)
++            SportBadge(name: side.name, logo: side.logo, league: sport.league, client: client, size: TuningMetrics.logo,
++                       monogram: side.code)
+             Text(side.name).font(.system(size: TuningMetrics.teamName, weight: .semibold))
+                 .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+         }
+diff --git a/PigKit/Sources/PlayerUI/PlayerStateCard.swift b/PigKit/Sources/PlayerUI/PlayerStateCard.swift
+new file mode 100644
+index 0000000..2b931ff
+--- /dev/null
++++ b/PigKit/Sources/PlayerUI/PlayerStateCard.swift
+@@ -0,0 +1,81 @@
++import SwiftUI
++import PigBase
++import PlayerCore
++
++/// Look review (22 Dec 2026): what a player says when there is no picture (an error, another device watching, a recording
++/// in the way, where to carry on), in the tuning card's look: its plate, width and padding, a title, one paragraph and the
++/// buttons stacked at one width. Before, plain text on black. On Apple TV there is no Close player (N5: Menu closes the
++/// player, `close`); with no button at all the card itself holds the focus, as the tuning card does.
++package struct PlayerStateCard<Actions: View>: View {
++    package let title: String
++    package var message: String? = nil
++    /// Whether `actions` draws a button on Apple TV (false: the card takes the focus).
++    package var hasActions = true
++    /// Menu on Apple TV, Close player on touch.
++    package let close: () -> Void
++    @ViewBuilder package let actions: () -> Actions
++
++    package init(title: String, message: String? = nil, hasActions: Bool = true, close: @escaping () -> Void,
++                 @ViewBuilder actions: @escaping () -> Actions) {
++        self.title = title
++        self.message = message
++        self.hasActions = hasActions
++        self.close = close
++        self.actions = actions
++    }
++
++    package var body: some View {
++        VStack(spacing: PlayerMetrics.tuningPadding * 0.5) {
++            Text(title).font(.system(size: PlayerStateCardMetrics.title, weight: .bold)).multilineTextAlignment(.center)
++                .accessibilityAddTraits(.isHeader)
++            if let message {
++                Text(message).font(.system(size: PlayerStateCardMetrics.text)).multilineTextAlignment(.center)
++                    .fixedSize(horizontal: false, vertical: true)
++            }
++            VStack(spacing: PigSpacing.m) {
++                actions()
++                if TuningCardContent.showsClose {
++                    Button(action: close) { PigOneWidthLabel(PageWords.closePlayer) }.pigSecondaryButton()
++                }
++            }
++            #if os(iOS)
++            .controlSize(.large)
++            #endif
++        }
++        .foregroundStyle(Color.pigMediaText)
++        .padding(PlayerMetrics.tuningPadding)
++        .frame(maxWidth: PlayerMetrics.tuningWidth)
++        .background(Color.pigMediaPanel, in: RoundedRectangle(cornerRadius: PigRadius.hero))
++        .background(Color.pigMediaText.opacity(0.08), in: RoundedRectangle(cornerRadius: PigRadius.hero))
++        .padding(PigSpacing.l)
++        .environment(\.colorScheme, .dark)
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("player.state")
++        #if os(tvOS)
++        .focusSection()
++        .modifier(HoldsFocus(holds: !hasActions))
++        .onExitCommand(perform: close)
++        #endif
++    }
++}
++
++#if os(tvOS)
++/// A screen with no button on it takes the focus itself, so the remote's Menu always reaches the player.
++struct HoldsFocus: ViewModifier {
++    var holds = true
++    @FocusState private var held: Bool
++    func body(content: Content) -> some View {
++        if holds { content.focusable().focused($held).onAppear { held = true } } else { content }
++    }
++}
++#endif
++
++nonisolated enum PlayerStateCardMetrics {
++    #if os(tvOS)
++    static let title: CGFloat = PigType.sectionTitle
++    static let text: CGFloat = PigType.body
++    #else
++    static let title: CGFloat = 22
++    static let text: CGFloat = 15
++    #endif
++}
+diff --git a/PigKit/Sources/PlayerUI/PlayerTVViews.swift b/PigKit/Sources/PlayerUI/PlayerTVViews.swift
+index 84836aa..a52d617 100644
+--- a/PigKit/Sources/PlayerUI/PlayerTVViews.swift
++++ b/PigKit/Sources/PlayerUI/PlayerTVViews.swift
+@@ -26,9 +26,10 @@ extension View {
+     func playerGlass(_ kind: PlayerGlass, in shape: some Shape) -> some View {
+         switch kind {
+         case .regular:
+-            glassEffect(.regular, in: shape)
++            background(Color.pigMediaCanvas.opacity(PlayerPlate.panel), in: shape) // brand: scrim (the plate: words read over a bright picture)
++                .glassEffect(.regular, in: shape)
+         case .clear:
+-            background(Color.pigMediaCanvas.opacity(0.35), in: shape) // brand: scrim (the local dimming under clear glass, P-D4)
++            background(Color.pigMediaCanvas.opacity(PlayerPlate.pill), in: shape) // brand: scrim (the local dimming under clear glass, P-D4)
+                 .glassEffect(.clear, in: shape)
+         }
+     }
+@@ -36,7 +37,7 @@ extension View {
+     /// Regular glass over a local dimming of `dimming`: the switcher's rows, from a peek (0.35) to the full row (0) as they
+     /// move (1.4.1), without changing what the glass is.
+     func playerGlass(dimming: Double, in shape: some Shape) -> some View {
+-        background(Color.pigMediaCanvas.opacity(dimming), in: shape) // brand: scrim (a peek is darker than the full row)
++        background(Color.pigMediaCanvas.opacity(PlayerPlate.panel(dimming: dimming)), in: shape) // brand: scrim (a peek is darker than the full row)
+             .glassEffect(.regular, in: shape)
+     }
+ 
+@@ -697,11 +698,10 @@ struct PlayerScrubPreview: View {
+ /// A pill over the picture that Select acts on (K13: Skip break, "Back to …"): clear glass, rose with the ring because
+ /// Select runs it; at the card's place (right 90, bottom 80).
+ struct PlayerFloatingPill: View {
+-    let icon: String
+     let label: String
+     var identifier = "player.floatingPill"
+     var body: some View {
+-        Label(label, systemImage: icon)
++        Text(label)
+             .font(PigButtonType.tv).lineLimit(1).fixedSize().pigFigures()
+             .padding(.horizontal, PigSpacing.l)
+             .frame(minHeight: PigButtonType.tvMinHeight)
+@@ -774,7 +774,8 @@ struct PlayerTracksCard: View {
+                 .padding(.horizontal, PigSpacing.m).padding(.vertical, PigSpacing.s)
+                 .background(lit ? Color.pigMediaText.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: PigRadius.compact))
+                 .overlay { RoundedRectangle(cornerRadius: PigRadius.compact).strokeBorder(lit ? Color.pigMediaAccent : .clear, lineWidth: PigFocus.ringWidth) }
+-                .scaleEffect(lit ? PlayerRowPanel.lift : 1, anchor: .leading)
++                // From the centre: grown from its left edge, the row's ✓ moved 17 pt as the focus came and went.
++                .scaleEffect(lit ? PlayerRowPanel.lift : 1)
+             }
+         }
+     }
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayback.swift b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+index 2d032bf..53fe9ed 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayback.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayback.swift
+@@ -858,22 +858,21 @@ package struct RecordingPlayerScreen: View {
+         ZStack {
+             Color.black.ignoresSafeArea()
+             if let error = model.error {
+-                VStack(spacing: PigSpacing.l) {
+-                    Text("Unable to play \(model.recording.title)").font(.title2)
+-                    Text(error)
+-                    if model.canRetry { Button(PageWords.tryAgain) { model.retry() }.pigPrimaryButton() }
+-                    Button(PageWords.closePlayer) { dismiss() }
+-                }.padding(PigSpacing.section).foregroundStyle(.white)
++                PlayerStateCard(title: "\(model.recording.title) can’t play", message: error, hasActions: model.canRetry,
++                                close: { dismiss() }) {
++                    if model.canRetry {
++                        Button { model.retry() } label: { PigOneWidthLabel(PageWords.tryAgain) }.pigPrimaryButton()
++                    }
++                }
+             } else if let position = model.resumePrompt {
+-                VStack(spacing: PigSpacing.l) {
+-                    Text(model.recording.title).font(.title2.bold()).multilineTextAlignment(.center)
+-                    Button("Resume from \(RecordingResume.clock(position))", systemImage: "play.fill") { model.chooseResume(true) }
++                PlayerStateCard(title: model.recording.title, close: { dismiss() }) {
++                    Button { model.chooseResume(true) } label: { PigOneWidthLabel(RecordingActions.resume) }
+                         .pigPrimaryButton()
+                         .focused($resumeFocused)
+-                    Button("Start over", systemImage: "arrow.counterclockwise") { model.chooseResume(false) }
+-                    Button(PageWords.closePlayer) { dismiss() }
++                        .accessibilityLabel("Resume from \(RecordingResume.clock(position))")
++                    Button { model.chooseResume(false) } label: { PigOneWidthLabel(RecordingActions.startAgain) }
++                        .pigSecondaryButton()
+                 }
+-                .padding(PigSpacing.section).foregroundStyle(.white)
+                 .tvFocusSection()
+                 .defaultFocus($resumeFocused, true)
+                 .onAppear { resumeFocused = true }
+@@ -886,8 +885,11 @@ package struct RecordingPlayerScreen: View {
+             } else {
+                 VStack(spacing: PigSpacing.l) {
+                     ProgressView(model.preparing ? "Preparing recording…" : "Loading recording…")
+-                    Button(PageWords.closePlayer) { dismiss() }
++                    if TuningCardContent.showsClose { Button(PageWords.closePlayer) { dismiss() } }
+                 }.foregroundStyle(.white)
++                #if os(tvOS)
++                .modifier(HoldsFocus())
++                #endif
+             }
+         }
+         .overlay {
+diff --git a/PigKit/Sources/PlayerUI/RecordingPlayer.swift b/PigKit/Sources/PlayerUI/RecordingPlayer.swift
+index a810500..ee84484 100644
+--- a/PigKit/Sources/PlayerUI/RecordingPlayer.swift
++++ b/PigKit/Sources/PlayerUI/RecordingPlayer.swift
+@@ -69,10 +69,10 @@ struct RecordingPlayerView: View {
+                     PlayerChromeLayer {
+                         // #335: for 8 s after Go to live the way back takes the pill's place (and Select).
+                         if chrome == .hidden, let undo = model.goLiveUndo {
+-                            PlayerFloatingPill(icon: "arrow.uturn.backward", label: RecordingGoLive.backLabel(undo),
++                            PlayerFloatingPill(label: RecordingGoLive.backLabel(undo),
+                                                identifier: "recording.goLiveUndo")
+                         } else if chrome == .hidden, model.inBreak != nil {
+-                            PlayerFloatingPill(icon: PlayerButtonText.icon(.skipBreak), label: PlayerButtonText.skipBreak,
++                            PlayerFloatingPill(label: PlayerButtonText.skipBreak,
+                                                identifier: "recording.skipBreak")
+                         }
+                         if chrome == .info { infoCard(timeline: model.timeline()) }
+diff --git a/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift b/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
+index 6010b9a..c2d0efa 100644
+--- a/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
++++ b/PigKit/Sources/PlayerUI/RecordingTouchChrome.swift
+@@ -64,7 +64,7 @@ struct RecordingTouchPlayer: View {
+                     if let undo = model.goLiveUndo { undoNotice(undo) }
+                     if model.inBreak != nil {
+                         Button { lastInput = Date(); model.skipBreak() } label: {
+-                            Label("Skip break", systemImage: "forward.end.fill")
++                            Text("Skip break")
+                                 .font(.headline).padding(.horizontal, PigSpacing.l).frame(minHeight: 44)
+                         }
+                         .buttonStyle(.borderedProminent).tint(Color.pigAccent)
+diff --git a/PigKit/Sources/PlayerUI/SportMetrics+PlayerUI.swift b/PigKit/Sources/PlayerUI/SportMetrics+PlayerUI.swift
+index baf68c7..f7ec97f 100644
+--- a/PigKit/Sources/PlayerUI/SportMetrics+PlayerUI.swift
++++ b/PigKit/Sources/PlayerUI/SportMetrics+PlayerUI.swift
+@@ -56,12 +56,12 @@ package struct QualityBadge: View {
+     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: PigRadius.inner, style: .continuous) }
+ 
+     private var text: Color {
+-        if chip.accent { return .pigOnAccent }
++        if chip.accent, !onDark { return .pigOnAccent }
+         return onDark ? .pigMediaText : .pigSecondary
+     }
+ 
+     private var fill: Color {
+-        if chip.accent { return .pigAccent }
++        if chip.accent, !onDark { return .pigAccent } // S5: nothing on the player's card is rose at rest
+         if !chip.measured { return .clear }
+         return onDark ? Color.pigMediaText.opacity(0.22) : .pigRaised
+     }
+diff --git a/PigTVTests/PadPlayerModelTests.swift b/PigTVTests/PadPlayerModelTests.swift
+index 3f80361..1f5e44c 100644
+--- a/PigTVTests/PadPlayerModelTests.swift
++++ b/PigTVTests/PadPlayerModelTests.swift
+@@ -127,9 +127,9 @@ final class PadPlayerModelTests: XCTestCase {
+ 
+     func testTheSportCardHasNoFavouriteAndTwoListButtons() {
+         let buttons = PadPlayerButton.liveSport(tracks: true, lastChannel: true)
+-        XCTAssertEqual(buttons, [.tracks, .record, .lastChannel, .liveGames, .quality])
++        XCTAssertEqual(buttons, [.record, .quality, .tracks, .lastChannel, .liveGames])
+         XCTAssertFalse(buttons.contains(.favourite))
+-        XCTAssertEqual(PadPlayerButton.liveSport(tracks: false, lastChannel: false), [.record, .liveGames, .quality])
++        XCTAssertEqual(PadPlayerButton.liveSport(tracks: false, lastChannel: false), [.record, .quality, .liveGames])
+         XCTAssertFalse(PadPlayerCard.showsNext(sport: true), "P3: no Next on the sport card")
+     }
+ 
+diff --git a/PigTVTests/PlayerButtonsTests.swift b/PigTVTests/PlayerButtonsTests.swift
+index d6eebaa..1ea938d 100644
+--- a/PigTVTests/PlayerButtonsTests.swift
++++ b/PigTVTests/PlayerButtonsTests.swift
+@@ -34,7 +34,7 @@ final class PlayerButtonsTests: XCTestCase {
+     /// The progress bar's buttons by name, on every player. Found by a planted fault (22 Dec 2026): Start over drawn as "Go to
+     /// live" failed no test.
+     func testTheProgressBarsButtonsSayWhatTheyDo() {
+-        XCTAssertEqual(PlayerButton.barOrder.map(PlayerButtonText.label), ["Start over", "Skip break", "Go to live"])
++        XCTAssertEqual(PlayerButton.barOrder.map(PlayerButtonText.label), ["Start again", "Skip break", "Go to live"])
+     }
+ 
+     /// 1.12.0 (item 5, T5; Q9 C, Mark 15 Dec 2026): a play from Sport's card is Pause · Record · Quality · Audio & subtitles
+diff --git a/PigTVTests/PlayerLookTests.swift b/PigTVTests/PlayerLookTests.swift
+new file mode 100644
+index 0000000..9df2753
+--- /dev/null
++++ b/PigTVTests/PlayerLookTests.swift
+@@ -0,0 +1,72 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PlayerCore
++@testable import PlayerUI
++
++/// The look review's player fixes (22 Dec 2026, app-review/FIXES-BY-SCREEN.md, "Player").
++final class PlayerLookTests: XCTestCase {
++    private typealias RGB = PigLogoContrast.RGB
++    private let white = RGB(red: 1, green: 1, blue: 1), black = RGB(red: 0, green: 0, blue: 0)
++
++    /// White words read over the brightest picture there is, on every plate, and so does the red clock on a panel. Before,
++    /// the plate had no dark of its own (the red clock measured 1.4:1 over snow) and a pill had 20 % to 35 %. A panel's
++    /// regular glass darkens the picture itself; a pill's clear glass is counted as nothing.
++    func testWordsReadOnEveryPlateOverAWhitePicture() {
++        let grey = 0.46 // what regular glass alone lets through over snow (measured 24 Dec 2026, tvOS 27 simulator)
++        let behindPanel = RGB(red: grey, green: grey, blue: grey)
++        for (name, dark, picture) in [("panel", PlayerPlate.panel, behindPanel), ("a peek", PlayerPlate.panel(dimming: 0), behindPanel),
++                                      ("pill", PlayerPlate.pill, white)] {
++            let plate = PigLogoContrast.blend(black, over: picture, amount: dark)
++            XCTAssertGreaterThanOrEqual(PigLogoContrast.ratio(white, plate), 4.5, name)
++        }
++        let panel = PigLogoContrast.blend(black, over: behindPanel, amount: PlayerPlate.panel)
++        let clock = RGB(red: 238.0 / 255, green: 95.0 / 255, blue: 85.0 / 255) // the live red as drawn on the card
++        XCTAssertGreaterThanOrEqual(PigLogoContrast.ratio(clock, panel), 3, "the red clock")
++    }
++
++    func testAPeekIsDarkerThanTheOpenRowAndNeverPastBlack() {
++        XCTAssertEqual(PlayerPlate.panel(dimming: 0), PlayerPlate.panel, accuracy: 1e-9)
++        XCTAssertGreaterThan(PlayerPlate.panel(dimming: 0.35), PlayerPlate.panel)
++        XCTAssertEqual(PlayerPlate.panel(dimming: 2), 1, accuracy: 1e-9)
++    }
++
++    /// GB on the tuning screen and in the player for the same game (before: "GP" from the name's initials while tuning).
++    func testTheTuningBadgeUsesTheTeamsCode() {
++        XCTAssertEqual(TuningSport.Side(name: "Green Bay Packers", logo: nil, code: "GB").code, "GB")
++        XCTAssertEqual(TuningSport.Side(name: "Chelsea", logo: nil).code, "CHE", "no abbreviation: the name's first letters")
++        XCTAssertEqual(TuningSport.Side(name: "", logo: nil).code, "?")
++    }
++
++    /// S9: a favourite is a star everywhere, the players included.
++    func testNoPlayerDrawsAHeart() throws {
++        for file in ["CustomPlayer.swift", "PlayerButtons.swift", "PlayerExtras.swift", "PadPlayerModel.swift", "PadPlayerChrome.swift"] {
++            let text = try SourceFiles.text(file)
++            XCTAssertFalse(text.contains("\"heart"), file)
++        }
++    }
++
++    #if os(tvOS)
++    /// A wait with nothing to press takes the focus itself, so Menu reaches the player (the loading page lost its button).
++    @MainActor
++    func testAWaitWithNoButtonHoldsTheFocus() async throws {
++        let screen = try HostedScreen(ProgressView("Loading").modifier(HoldsFocus()))
++        defer { screen.close() }
++        for _ in 0..<60 where UIFocusSystem.focusSystem(for: screen.window)?.focusedItem == nil {
++            try await Task.sleep(for: .milliseconds(50))
++        }
++        XCTAssertNotNil(UIFocusSystem.focusSystem(for: screen.window)?.focusedItem)
++        let recording = try SourceFiles.text("RecordingPlayback.swift")
++        XCTAssertTrue(recording.contains(".modifier(HoldsFocus())"))
++    }
++    #endif
++
++    /// No picture: every one of these screens is the one card, and a failed poll puts nothing over the picture.
++    func testTheScreensWithoutAPictureUseTheCard() throws {
++        let live = try SourceFiles.text("ContentView.swift"), recording = try SourceFiles.text("RecordingPlayback.swift")
++        let playback = try SourceFiles.text("PlaybackModel.swift")
++        XCTAssertEqual(live.components(separatedBy: "PlayerStateCard(").count - 1, 3, "error, another device, a recording")
++        XCTAssertEqual(recording.components(separatedBy: "PlayerStateCard(").count - 1, 2, "error, resume")
++        XCTAssertFalse(playback.contains("notifications are temporarily unavailable"))
++    }
++}
+diff --git a/PigTVUITests/BrandDepthUITests.swift b/PigTVUITests/BrandDepthUITests.swift
+index ab50d80..06408f5 100644
+--- a/PigTVUITests/BrandDepthUITests.swift
++++ b/PigTVUITests/BrandDepthUITests.swift
+@@ -258,8 +258,8 @@ final class BrandDepthUITests: XCTestCase {
+                 let app = launch(screen, mode)
+                 focus(app, label: "Try again")
+                 shot(app, "\(screen)-retry-focus-\(mode)")
+-                focus(app, label: "Close player")
+-                shot(app, "\(screen)-back-focus-\(mode)")
++                // Look review (N5): Menu closes a player on Apple TV; no page there draws a Close player.
++                XCTAssertFalse(app.buttons["Close player"].exists, screen)
+                 app.terminate()
+             }
+             let app = launch("pairing", mode)
+-- 
+2.43.0
+

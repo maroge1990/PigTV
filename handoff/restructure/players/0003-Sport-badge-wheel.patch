@@ -1,0 +1,84 @@
+From d117fb5a74e96e3c8e960219ab9f2cef85768e79 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 22:39:49 +0000
+Subject: [PATCH] Sport: the motorsport badge is a wheel with spokes
+
+The car drawing's wheel is three ovals, which read as a target on a badge. The badge has its own drawing: a round tyre,
+the rim, the hub and five spokes. The big line art on cards and tiles is unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../Sources/PlayerUI/SportLineArt+PlayerUI.swift  | 15 +++++++++++++--
+ PigTVTests/SportLookTests.swift                   | 13 ++++++++++++-
+ 2 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/PlayerUI/SportLineArt+PlayerUI.swift b/PigKit/Sources/PlayerUI/SportLineArt+PlayerUI.swift
+index 0a48ccb..eb4f9f0 100644
+--- a/PigKit/Sources/PlayerUI/SportLineArt+PlayerUI.swift
++++ b/PigKit/Sources/PlayerUI/SportLineArt+PlayerUI.swift
+@@ -14,17 +14,28 @@ nonisolated extension SportLineArtRules {
+     static func badgeStroke(_ side: CGFloat) -> CGFloat { max(1.5, (side / 22 * 10).rounded() / 10) }
+ 
+     /// Look review: a badge draws the drawing's main object alone, by stroke number in `SportLineArtData` (the ball; the
+-    /// stumps and bat; the posts and ball; a wheel). Fitted whole, long pitch, net and grid lines shrank it to a fragment.
++    /// stumps and bat; the posts and ball). Fitted whole, long pitch, net and grid lines shrank it to a fragment.
+     /// The other sports' drawings are one object already.
+     static let badgeStrokes: [String: [Int]] = [
+         "Football": Array(20...27) + Array(29...37) + Array(39...44) + Array(46...61) + [63],
+         "Cricket": [5, 7, 8, 10, 11] + Array(13...19) + Array(23...27),
+         "Australian football": [1, 3] + Array(6...14) + [16, 17, 19, 20],
+         "Rugby league": Array(4...9) + [12, 13, 14],
+-        "Motorsport": [71, 72, 73],
+     ]
+ 
++    /// Motorsport's badge has a drawing of its own: the car's wheels are plain ovals, which read as a target at this size.
++    /// A wheel seen from the front: the tyre, the rim, the hub and five spokes.
++    static let badgeWheel: [[CGPoint]] = {
++        func point(_ turn: Double, _ radius: Double) -> CGPoint {
++            CGPoint(x: radius * sin(turn * 2 * .pi), y: -radius * cos(turn * 2 * .pi))
++        }
++        let rings: [[CGPoint]] = [50, 33, 8].map { radius in (0...48).map { point(Double($0) / 48, radius) } }
++        let spokes: [[CGPoint]] = (0..<5).map { [point(Double($0) / 5, 8), point(Double($0) / 5, 33)] }
++        return rings + spokes
++    }()
++
+     static func badgeArt(_ sport: String) -> [[CGPoint]] {
++        if sport == "Motorsport" { return badgeWheel }
+         let all = strokes(sport)
+         guard let chosen = badgeStrokes[sport] else { return all }
+         return chosen.filter(all.indices.contains).map { all[$0] }
+diff --git a/PigTVTests/SportLookTests.swift b/PigTVTests/SportLookTests.swift
+index 45f5cfe..95f08fa 100644
+--- a/PigTVTests/SportLookTests.swift
++++ b/PigTVTests/SportLookTests.swift
+@@ -7,7 +7,7 @@ import XCTest
+ 
+ /// The look review's Sport fixes (22 Dec 2026, app-review/FIXES-BY-SCREEN.md, "Sport").
+ final class SportLookTests: XCTestCase {
+-    /// A badge draws the drawing's main object alone: a ball is round, a wheel tall or round, never a wide pitch.
++    /// A badge draws the drawing's main object alone: a ball is round, never a wide pitch.
+     func testABadgeDrawsTheMainObjectOfTheLineArt() throws {
+         for (sport, chosen) in SportLineArtRules.badgeStrokes {
+             let all = SportLineArtRules.strokes(sport)
+@@ -20,6 +20,17 @@ final class SportLookTests: XCTestCase {
+         XCTAssertEqual(SportLineArtRules.badgeArt("Golf").count, SportLineArtRules.strokes("Golf").count, "one object already: whole")
+     }
+ 
++    /// The motorsport badge was three ovals, a target: it is a round wheel with spokes, the first straight up.
++    func testTheMotorsportBadgeIsAWheelWithSpokes() throws {
++        let box = try XCTUnwrap(SportLineArtRules.bounds("Motorsport"))
++        XCTAssertEqual(box.width, 100, accuracy: 0.01)
++        XCTAssertEqual(box.height, 100, accuracy: 0.01)
++        let spokes = SportLineArtRules.badgeArt("Motorsport").filter { $0.count == 2 }
++        XCTAssertEqual(spokes.count, 5)
++        XCTAssertEqual(try XCTUnwrap(spokes.first?.last).y, -33, accuracy: 0.01)
++        XCTAssertNotNil(SportLineArtRules.badgePath("Motorsport", side: 24))
++    }
++
+     /// Mark, 23 Dec: the hold menu says what the press does, as the Recordings menu.
+     func testTheHoldMenuSaysMarkAsWatched() throws {
+         let page = try SourceFiles.text("SportHomePage.swift")
+-- 
+2.43.0
+
