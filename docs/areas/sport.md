@@ -14,6 +14,7 @@ Guide programmes are recognised as games, joined to fixtures and scores (mostly 
 | Upcoming, to the end of the season | `services/sportUpcoming.mts` |
 | A sport's page | `services/sportPage{F1,NFL,League,Cricket,Events}.mts`; shared: `sportPageState`, `sportPageCache`, `sportPeriods` |
 | Follows, sports and leagues offered | `services/sportPagePrefs.mts`, `sportCatalog.mts`, `sportGroups.mts`, `sportTeamIds.mts`, `sportSuggestions.mts` |
+| A game's home country and a channel's, and the order both watching and recording use (D-101) | `services/homeBroadcast.mts` |
 | Hiding scores, recordings of a game | `services/sportWatchState.mts`, `sportDue.mts`, `sportPageRec.mts` |
 | Late games, coverage before play | `services/sportOverrun.mts`, `services/sportOnAir.mts` |
 
@@ -26,6 +27,7 @@ C-P/C-Q/C-S/C-T/C-V pages · looks: [`DESIGN.md`](../DESIGN.md) › Sport pages.
 - Scores: `sports-dashboard*`, `sport-collector-*`, `sports-live*`, `sports-store-*`, `sports-history-*`, `sport-scores-off*`, `espn-state*`
 - Home, upcoming, pages: `sport-front*`, `sport-upcoming*`, `sport-page*`, `sport-periods*`, `sport-on-air*`, `sport-overrun*`, `sport-team-colours*`
 - Follows: `sport-page-prefs*`, `sport-follows-order*`, `sport-team-ids*`, `sport-suggestions*`, `sports-settings*`
+- Home broadcasts: `home-broadcast*`
 - Joining at large: `scripts/fake-scores.js`; the replay in [`TESTING.md`](../TESTING.md) › Sports replay
 
 **Watch for:** a score must never show where scores are hidden. In a sport batch only high review findings are fixed (AGENTS.md ›

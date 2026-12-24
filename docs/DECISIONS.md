@@ -1197,3 +1197,15 @@ reviews.
 - **Choice:** off at first; every alert goes when it is due, and the phone's own Focus silences it. The setting stays, with
   those hours ready, for whoever switches it on.
 - **Consequence:** replaces D-95's "start on".
+
+### D-101. A game's home broadcast first, if it is HD or better (25 Dec 2026; Mark)
+
+- **Context:** a rule recorded Arsenal v Man Utd from NBC: it took the listing starting nearest kick-off, and Sky Sports' began with its
+  build-up, though Sky had it in 4K. Quality only settled a tie.
+- **Choice:** Mark: the broadcast of the country the competition is played in comes first if it is HD or better, over a better picture from
+  elsewhere, for rules and in the order channels are offered: "the same for both recording and live play", so one test says what is a home
+  showing (`homeBroadcast.showsGame`). The country is read from a channel's name, its guide id, then its groups
+  (`homeBroadcast.mts`); not from broadcasters' names, which placed few and some wrongly. Claude: a British club's European games are at home
+  in the UK; competitions with no one home, or one not broadcast in English, stay as they were.
+- **Consequence:** an unknown country is no preference, never a refusal. Every game is booked as before first; its booking then moves to the home
+  broadcast if that shows the game live and costs no booking, and back if a later one needs the room. One a viewer chose stays. Such recordings are longer, with the build-up.

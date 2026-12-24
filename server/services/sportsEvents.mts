@@ -34,7 +34,7 @@
  * only the very first one, with nothing cached, waits for a build. See "the cache and the
  * request" below.
  */
-const { qualityLabel, qualityRank } = channelQuality;
+const { qualityLabel } = channelQuality;
 import * as channelMeasurements from './channelMeasurements.mts';
 import crypto from 'crypto';
 import path from 'path';
@@ -50,6 +50,7 @@ import * as sportsFixtures from './sportsFixtures.mts';
 import * as officialGames from './officialGames.mts';
 import * as sportDemand from './sportDemand.mts';
 import * as channelQuality from './channelQuality.mts';
+import * as homeBroadcast from './homeBroadcast.mts';
 import * as sqlite from '../db/sqlite.mts';
 import * as libraryRev from './libraryRev.mts';
 import * as sportPagePrefs from './sportPagePrefs.mts';
@@ -78,6 +79,7 @@ export interface EventChannel {
     sourceId: number; id: string; stableId: string | null; name: string; number: number | null; logo: string | null;
     quality: Quality | null;
     health?: string | null; measured?: Measured; nameKey?: string;
+    region?: string | null; // homeBroadcast.mts: its country, when known; never sent
 }
 /** One cached sport item (all kinds). */
 export interface SportEvent {
@@ -99,6 +101,7 @@ export interface Built {
 export interface ChannelOut {
     sourceId: number; id: string; stableId: string | null; name: string; number: number | null; logo: string | null;
     quality: Quality | null; nameKey?: string | undefined; measured?: Measured; start?: number; end?: number;
+    region?: string | null; homeFor?: string | null; // the recording rules' own reading only (homeBroadcast.countsFor)
 }
 /** An event as C-I answers it. */
 export interface EventOut {
@@ -542,10 +545,11 @@ function normaliseTitle(title: unknown, channelName = ''): string {
 
 // #348: 'blank' (a blank or placeholder picture in the last 6 h, applyHealth's sport-only value) ranks with flaky.
 const healthRank = (h: string | null | undefined) => (h === 'ok' ? 0 : h === 'flaky' || h === 'blank' ? 2 : 1);
-// #348: a channel PigTV has measured ranks by what it measured, not by its name's tag ("Sportsnet Event 4K" measured
-// at 1080p is FHD here); an unmeasured one keeps the name rule. Only the order: C-I's `quality` stays the name's.
-const MEASURED_QUALITY: Record<string, Quality> = { '4K': 'UHD', '1080': 'FHD', '720': 'HD', SD: 'SD' };
-const rankQuality = (ch: EventChannel) => qualityRank((ch.measured && MEASURED_QUALITY[ch.measured.label]) || ch.quality);
+/** An event's channels, best first, with its home broadcasts before the rest (D-101): after bestWithinName, which moves copies of one name about. Not for the rules,
+ * which book as if there were none and then move the booking (recordingHome.mts). */
+const homeFirst = (ev: SportEvent, channels: EventChannel[], forRules = false): EventChannel[] => (forRules ? channels
+    : homeBroadcast.homeFirst(ev.league, [ev.title, ...(ev.aliases || [])], channels, ch => ({ start: ev.start, end: ev.end, ...ownTimes(ev, ch) })));
+const rankQuality = (ch: EventChannel): number => homeBroadcast.pictureRank(ch); // (read when called: the modules import each other)
 
 // ---- the follow list -----------------------------------------------------------
 
@@ -575,7 +579,7 @@ function followsChanged() {
 // ---- building the events --------------------------------------------------------
 
 /** Visible live channels, once per identity, in guide order, with what ordering needs. */
-function visibleChannels(db: Db): EventChannel[] {
+function visibleChannels(db: Db, { regions = false } = {}): EventChannel[] {
     const rows = db.prepare<[], {
         item_id: string; source_id: number; name: string; stream_icon: string | null; category_id: string | null;
         data: string | null; stable_id: string | null; tvg_id: string | null; channel_key: string; channel_number: number | null;
@@ -587,14 +591,17 @@ function visibleChannels(db: Db): EventChannel[] {
         WHERE ${VISIBLE_SQL}
         ORDER BY COALESCE(p.sort_order, 999999999) ASC, p.name ASC, p.id ASC
     `).all();
+    const groupName = new Map(!regions ? [] : db.prepare<[], { source_id: number; category_id: string; name: string }>("SELECT source_id, category_id, name FROM categories WHERE type = 'live'").all()
+        .map(c => [`${c.source_id}:${c.category_id}`, c.name] as const));
+    const groups = new Map<EventChannel, (string | undefined)[]>();
     const byKey = new Map<string, EventChannel>();
     for (const r of rows) {
         const key = `${r.source_id}:${r.channel_key}`;
         const sport = sportCategories.isSport(r.source_id, r.category_id!);
-        const seen = byKey.get(key);
-        if (seen) { seen.sportChannel = seen.sportChannel || sport; continue; } // cross-listed
+        const seen = byKey.get(key), group = groupName.get(`${r.source_id}:${r.category_id}`);
+        if (seen) { seen.sportChannel = seen.sportChannel || sport; groups.get(seen)!.push(group); continue; } // cross-listed
         const tvgId = epgMapping.rowTvgId(r.source_id, r);
-        byKey.set(key, {
+        const channel: EventChannel = {
             key,
             order: byKey.size,
             tvgId,
@@ -607,8 +614,11 @@ function visibleChannels(db: Db): EventChannel[] {
             number: r.channel_number ?? null,
             logo: r.stream_icon || null,
             quality: qualityLabel(r.name) as Quality | null
-        });
+        };
+        byKey.set(key, channel);
+        groups.set(channel, [group]);
     }
+    if (regions) for (const [ch, of] of groups) ch.region = homeBroadcast.regionFrom(ch.name, ch.tvgId, of);
     return [...byKey.values()];
 }
 
@@ -644,7 +654,7 @@ function buildEvents({ from, follow: keywords, decorateChannels, moves } = {} as
     const rosters = new Map([...rosterLeagues].map(league => [league, sportsFixtures.teamsOf(league, db)]));
     const follow = compileFollow(wanted, rosters);
     // One read: which providers are off, and the channels that leaves.
-    const { off, channels } = db.transaction(() => ({ off: providersOff(), channels: visibleChannels(db) }))();
+    const { off, channels } = db.transaction(() => ({ off: providersOff(), channels: visibleChannels(db, { regions: true }) }))();
     if (decorateChannels) decorateChannels(channels);
     channelHealth.applyHealth(channels, Date.now(), { blank: true }); // #348: 'blank' only orders; C-I never sends health
     // #265 step 2 (D-65): the measured quality, where the audit or a play has measured the channel.
@@ -958,6 +968,7 @@ async function runJob(job: Job) {
         await indexLive(built);
         if (job.generation === generation && built.off === job.off) { // not reset() meanwhile, nor a provider switched before it read
             cache = { key: job.key, bucket: job.bucket, built }; // atomically replaces the previous result
+            homeBroadcast.remember(built.events);
             stats.builds++;
             stats.revision++;
             built.rev = stats.revision;
@@ -1164,6 +1175,7 @@ function liveEventFor({ sourceId, stableId = null, itemId = null, eventId = null
 /** For tests: answer from this build, as if it were the last one. */
 function _useBuilt(built: Built | null) {
     if (built) built.off = providersOff();
+    homeBroadcast.remember(built?.events ?? []);
     cache = built ? { key: 'test', bucket: Date.now(), built } : null;
 }
 
@@ -1306,13 +1318,13 @@ function overrunOut(ev: SportEvent, now: number, isFav: FavTest, end: number, wi
     return { ...out, end, live: true, channels: out.channels.map(ch => (ch.end === undefined ? ch : { ...ch, end })) };
 }
 
-/** One cached event as C-I answers it: its channels best first (quality: measured, else the name's; health ok, favourite, guide order). */
-function eventOut(ev: SportEvent, now: number, isFav: FavTest, withRule = false): EventOut {
-    const channels: EventChannel[] = bestWithinName(ev.channels.slice().sort((a, b) =>
+/** One cached event as C-I answers it: its channels best first (a home broadcast in HD or better, D-101; quality: measured, else the name's; health ok, favourite, guide order). */
+function eventOut(ev: SportEvent, now: number, isFav: FavTest, withRule = false, forRules = false): EventOut {
+    const channels: EventChannel[] = homeFirst(ev, bestWithinName(ev.channels.slice().sort((a, b) =>
         rankQuality(a) - rankQuality(b)
         || healthRank(a.health) - healthRank(b.health)
         || (isFav(b) ? 1 : 0) - (isFav(a) ? 1 : 0)
-        || a.order - b.order));
+        || a.order - b.order)), forRules);
     const out: EventOut = {
         id: ev.id,
         kind: ev.kind,
@@ -1324,7 +1336,8 @@ function eventOut(ev: SportEvent, now: number, isFav: FavTest, withRule = false)
         live: ev.start <= now && now < ev.end,
         channels: channels.map(ch => ({
             sourceId: ch.sourceId, id: ch.id, stableId: ch.stableId, name: ch.name,
-            number: ch.number, logo: ch.logo, quality: ch.quality, nameKey: ch.nameKey, ...(ch.measured ? { measured: ch.measured } : {}), ...ownTimes(ev, ch)
+            number: ch.number, logo: ch.logo, quality: ch.quality, nameKey: ch.nameKey, ...(ch.measured ? { measured: ch.measured } : {}), ...ownTimes(ev, ch),
+            ...(forRules ? { region: ch.region ?? null, homeFor: homeBroadcast.countsFor(ch) } : {})
         }))
     };
     if (withRule) { out.rule = ev.rule; out.match = ev.match; out.kindRule = ev.kindRule; }
@@ -1401,7 +1414,7 @@ async function eventsFor({ hours, userId, now = Date.now(), withRule = false, in
         if (!all && !DEFAULT_KINDS.has(ev.kind)) continue;
         if (past.has(ev)) { events.push(overrunOut(ev, now, isFav, past.get(ev)!, withRule)); continue; }
         if (!(ev.end > now && ev.start < now + span && ev.end > after) || (!all && !unlisted && offList(ev, now))) continue;
-        events.push(eventOut(ev, now, isFav, withRule));
+        events.push(eventOut(ev, now, isFav, withRule, current));
     }
     events.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
         || (a.live === b.live ? 0 : a.live ? -1 : 1) || a.start - b.start || a.title.localeCompare(b.title));
@@ -1435,7 +1448,7 @@ async function dvrEvents({ hours, now = Date.now(), leagues = [], reach = false,
     const built = moves ? (await computeBuild(bucket, [...follow, ...extra].sort(), moves)).built : await dvrCache!.promise;
     const span = (reach ? REACH_HOURS : clampHours(hours)) * HOUR_MS, after = keptFrom(built), isFav = favouriteTest(null);
     const events = built.events.filter(ev => DEFAULT_KINDS.has(ev.kind) && ev.end > now && ev.start < now + span && ev.end > after)
-        .map(ev => eventOut(ev, now, isFav));
+        .map(ev => eventOut(ev, now, isFav, false, true));
     return { now, events };
 }
 
@@ -1502,7 +1515,7 @@ async function prepareBuilt(built: Built): Promise<Prep> {
     for (let i = 0; i < sorted.length; i++) {
         const ev = sorted[i]!;
         for (const ch of ev.channels) if (!jsons.has(ch)) jsons.set(ch, channelJson(ch));
-        const channels: EventChannel[] = bestWithinName(ev.channels.slice().sort(byBaseOrder));
+        const channels: EventChannel[] = homeFirst(ev, bestWithinName(ev.channels.slice().sort(byBaseOrder)));
         const entry: PrepEntry = {
             ev, kind: KIND_ORDER[ev.kind],
             head: JSON.stringify({ id: ev.id, kind: ev.kind, title: ev.title, aliases: ev.aliases, league: ev.league, start: ev.start, end: ev.end })
@@ -1534,11 +1547,11 @@ function favouriteTails(prep: Prep, favs: Set<string>, favSig: string): Map<Prep
     for (const k of favs) {
         for (const entry of prep.byFav.get(k) || []) {
             if (tails.has(entry)) continue;
-            const channels: EventChannel[] = bestWithinName(entry.ev.channels.slice().sort((a, b) =>
+            const channels: EventChannel[] = homeFirst(entry.ev, bestWithinName(entry.ev.channels.slice().sort((a, b) =>
                 rankQuality(a) - rankQuality(b)
                 || healthRank(a.health) - healthRank(b.health)
                 || (isFav(b) ? 1 : 0) - (isFav(a) ? 1 : 0)
-                || a.order - b.order));
+                || a.order - b.order)));
             tails.set(entry, channelsTail(entry.ev, channels, prep.jsons));
         }
     }

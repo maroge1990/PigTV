@@ -20,6 +20,7 @@
  * #194 (D-41): every card is a fixture's game. The guide only adds channels to one; it never makes a card of its own.
  */
 import { bareChannelId } from './channelIds.mts';
+import * as homeBroadcast from './homeBroadcast.mts';
 import * as sportCatalog from './sportCatalog.mts';
 import * as sportPageCricket from './sportPageCricket.mts';
 import * as sportGroups from './sportGroups.mts';
@@ -465,6 +466,15 @@ async function front({ userId, events, ended = null, now = Date.now(), matches =
     const response = await dashboard.response({ eventsBody: cached.body, options: { now, userId, timezone, nations,
         league: null, leagues, follow: null, broadLeagues: new Set(),
         keepFinishedToday: true, teams: store.view(prefs).teams, spoilerFree: prefs.spoilerFree, channelTimes: true, upcomingHours: 72, endedEvents, guideCards: false } }) as DashboardResponse;
+    // D-101: a home broadcast first, as recordings choose; `slots` are the channels, then their later airings
+    for (const g of response.games) {
+        // a channel listing its build-up and the game one after the other shows the game: its `slots` that follow on count
+        const listedTo = (c: CardChannel): number | null | undefined => (g.slots || []).reduce((end, s) => (end != null && s.sourceId === c.sourceId && (s.stableId || s.id) === (c.stableId || c.id)
+            && s.start != null && s.start >= end && s.start <= end + 15 * 60e3 ? s.guideEnd ?? s.end : end), c.guideEnd ?? c.end);
+        const channels = homeBroadcast.forGame(g, g.channels || [], now, listedTo);
+        if (Array.isArray(g.slots)) g.slots = [...channels, ...g.slots.slice(channels.length)];
+        g.channels = channels;
+    }
     await withRecordings(response.games, { userId, now });
     safeFollows(response, store.view(prefs).teams);
     if (matches) Object.assign(matches, response.followMatches || {});
