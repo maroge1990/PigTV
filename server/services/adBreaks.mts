@@ -84,6 +84,8 @@ export class Watcher {
     black: number[] = [];
     shrunk: number[] = [];
     level: number[] = [];     // dB, one per 0.1 s
+    #now = new Uint8Array(FRAME_BYTES); // used again for every picture, as is #half: new ones pile up faster than they are cleared away
+    #half = Buffer.alloc(FRAME_BYTES / 2);
     #edges: Buffer[] = [];    // each picture's edge directions, packed
     #before: Uint8Array | null = null;
     #open: Window[] = [];
@@ -103,7 +105,7 @@ export class Watcher {
         const sides = Math.max(mean(p, 10, 180, 0, 3), mean(p, 10, 180, WIDTH - 3, WIDTH));
         this.shrunk.push(sides < 22 && mean(p, 10, 180, 0, WIDTH) > 28 ? 1 : 0);
 
-        const edges = new Uint8Array(FRAME_BYTES);
+        const edges = this.#now.fill(0), packed = this.#half;
         for (let y = BORDER; y < HEIGHT - BORDER; y++) {
             for (let i = y * WIDTH + BORDER, end = (y + 1) * WIDTH - BORDER; i < end; i++) {
                 const a = p[i - WIDTH - 1]!, b = p[i - WIDTH + 1]!, c = p[i + WIDTH - 1]!, d = p[i + WIDTH + 1]!;
@@ -112,9 +114,8 @@ export class Watcher {
                 if (gx * gx + gy * gy > 3600) edges[i] = 1 + (Math.round(Math.atan2(gy, gx) * DIRECTIONS / (2 * Math.PI)) + DIRECTIONS) % DIRECTIONS;
             }
         }
-        const packed = Buffer.alloc(FRAME_BYTES / 2);
         for (let i = 0; i < FRAME_BYTES; i += 2) packed[i >> 1] = edges[i]! | (edges[i + 1]! << 4);
-        this.#edges.push(zlib.deflateRawSync(packed, { level: 1 }));
+        this.#edges.push(Buffer.from(zlib.deflateRawSync(packed, { level: 1 }))); // a copy: no larger than what it holds
 
         while (t >= this.#nextWindow) {
             this.#open.push({ from: this.#nextWindow, samples: 0, last: -Infinity, x: new Float32Array(FRAME_BYTES), y: new Float32Array(FRAME_BYTES) });
@@ -202,9 +203,12 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     if (!(gap > 0) || gap > MAX_FRAME_GAP) return no('key frames too far apart');
     const at = (i: number): number => (i < n ? times[i]! : end);
 
-    const quiet = median(level) - 22;
-    const cuts = [...runs(level.length, i => level[i]! < quiet).filter(([a, b]) => b - a >= 2).map(([a, b]) => (a + b) / 20),
-        ...runs(n, i => black[i] === 1).map(([a]) => times[a]!)].sort((a, b) => a - b);
+    const usual = median(level);
+    const silences = (depth: number): number[] => runs(level.length, i => level[i]! < usual - depth).filter(([a, b]) => b - a >= 2).map(([a, b]) => (a + b) / 20);
+    const blacks = runs(n, i => black[i] === 1).map(([a]) => times[a]!);
+    const cuts = [...silences(22), ...blacks].sort((a, b) => a - b);
+    // Where a break may begin or end: between adverts the sound goes altogether, while somebody talking only pauses.
+    const edges = [...silences(35), ...blacks].sort((a, b) => a - b);
     /** Changes of picture and cut points between a and b: adverts have many of both. */
     const busy = (a: number, b: number): boolean => {
         let differ = 0, all = 0;
@@ -228,8 +232,10 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
             for (const c of inside) { const last = chains.at(-1); if (last && c - last.at(-1)! <= 65) last.push(c); else chains.push([c]); }
             const good = chains.filter(c => c.at(-1)! - c[0]! >= 45);
             if (!good.length) continue;
-            const a = Math.max(start, good[0]![0]!), b = Math.min(stop, good.at(-1)!.at(-1)!);
-            if (b - a <= MAX_BREAK) out.push({ start: a, end: b });
+            const from = good[0]![0]!, to = good.at(-1)!.at(-1)!;
+            const sure = edges.filter(c => c >= from - 0.5 && c <= to + 0.5);
+            const a = Math.max(start, start < 5 ? from : sure[0] ?? to), b = Math.min(stop, stop > end - 5 ? to : sure.at(-1) ?? from);
+            if (b - a >= 45 && b - a <= MAX_BREAK) out.push({ start: a, end: b });
         }
         return out;
     };

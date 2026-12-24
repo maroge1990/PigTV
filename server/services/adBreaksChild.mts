@@ -29,7 +29,8 @@ const watcher = new Watcher();
 // showinfo tells each picture's time on stderr, in the order the pictures come; either may be ahead of the other.
 const times: number[] = [];
 const pictures: Buffer[] = [];
-const pair = (): void => { while (times.length && pictures.length) watcher.picture(times.shift()!, pictures.shift()!); };
+const spare: Buffer[] = []; // pictures done with, to be filled again
+const pair = (): void => { while (times.length && pictures.length) { const p = pictures.shift()!; watcher.picture(times.shift()!, p); spare.push(p); } };
 
 let line = '', said = '';
 proc.stderr!.setEncoding('utf8').on('data', (text: string) => {
@@ -42,12 +43,12 @@ proc.stderr!.setEncoding('utf8').on('data', (text: string) => {
     }
     pair();
 });
-let part = Buffer.alloc(FRAME_BYTES), filled = 0;
+let part: Buffer = Buffer.alloc(FRAME_BYTES), filled = 0;
 proc.stdout!.on('data', (chunk: Buffer) => {
     for (let i = 0; i < chunk.length;) {
         const n = chunk.copy(part, filled, i, i + FRAME_BYTES - filled);
         i += n; filled += n;
-        if (filled === FRAME_BYTES) { pictures.push(part); part = Buffer.alloc(FRAME_BYTES); filled = 0; }
+        if (filled === FRAME_BYTES) { pictures.push(part); part = spare.pop() ?? Buffer.alloc(FRAME_BYTES); filled = 0; }
     }
     pair();
 });
