@@ -3128,7 +3128,7 @@ export interface components {
                 segmentTypes?: string[] | null;
                 strategies?: string[] | null;
             } | null;
-            /** @description This installation's lasting id (CLIENT-CONTRACT §1); missing on an older server or when it cannot be read */
+            /** @description This installation's lasting id (CLIENT-CONTRACT, Rules); missing on an older server or when it cannot be read */
             serverId?: string | null;
             version?: string | null;
             warmingEnabled?: boolean | null;

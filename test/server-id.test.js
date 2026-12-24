@@ -49,7 +49,7 @@ test('an id another process stored between the read and the insert is the one an
     assert.deepEqual(stored(), ['theirs']);
 });
 
-test('the id is still there when the database is opened again (an update, or an older version and back)', () => {
+test('the id is in the database file, not only in memory', () => {
     const id = serverId();
     const Database = require('better-sqlite3');
     const file = sqlite.getDb().name;
