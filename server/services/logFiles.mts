@@ -1,74 +1,81 @@
 /**
  * The log, kept in data/logs/ for 30 days: the container's own log goes with every update, so what happened before one could
- * not be looked into. One file a day (UTC), `pigtv-YYYY-MM-DD.log`, each line with its time, readable by its owner only.
- * The folder never grows past TOTAL_MAX: a day holds DAY_MAX at most (so one noisy day cannot push the others out), and
- * the oldest days go first. Every line is written at once, so the last ones before a stop or a crash are there; a disk
- * that is full or read-only loses lines and nothing else. start/logFilter.mts takes credentials and addresses out first.
+ * not be looked into. Writing a line never waits for the disk: lines go to one writer process (services/logWriter.mts)
+ * through a queue with a limit, worker threads through the main one. Past the limit lines are counted and dropped, and
+ * stopping the server waits STOP_MS at most for what is still on its way. services/logKeep.mts says what of a line is kept.
  */
-import fs from 'node:fs';
-import path from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { BroadcastChannel, isMainThread } from 'node:worker_threads';
+import { scrub } from './logKeep.mts';
 
-export const KEEP_DAYS = 30;
-export const DAY_MAX = 50 * 1024 * 1024;
-export const TOTAL_MAX = 200 * 1024 * 1024;
+export const QUEUE_MAX = 1024 * 1024; // characters waiting for the writer
+export const STOP_MS = 2000;
+const RESTART_MS = 60 * 1000;
+const WRITER = new URL(import.meta.resolve('./logWriter.mts'));
+// Set by keepIn(): a worker thread started afterwards has its own copy of this module, and sends its lines to the main one.
+const ON_VAR = 'PIGTV_KEPT_LOGS';
+const CHANNEL = 'pigtv-kept-log';
 
-const FILE = /^pigtv-(\d{4}-\d{2}-\d{2})\.log$/;
-// Set by keepIn(): a worker thread started afterwards has its own copy of this module, and keeps its lines too.
-const FOLDER_VAR = 'PIGTV_KEPT_LOGS';
+let folder: string | null = null;
+let secrets: () => string[] = () => [];
+let child: ChildProcess | null = null;
+let failedAt = 0, dropped = 0;
+let listener: BroadcastChannel | null = null;
+const up: BroadcastChannel | null = !isMainThread && process.env[ON_VAR] ? new BroadcastChannel(CHANNEL) : null;
+up?.unref();
 
-export interface Limits { keepDays?: number; dayMax?: number; totalMax?: number }
-
-/** Remove days past keeping, then the oldest until the others leave room for a full day. */
-function prune(dir: string, today: string, { keepDays = KEEP_DAYS, dayMax = DAY_MAX, totalMax = TOTAL_MAX }: Limits): void {
-    const oldest = new Date(Date.parse(today) - (keepDays - 1) * 86400000).toISOString().slice(0, 10);
-    const others: { file: string; size: number }[] = [];
-    for (const name of fs.readdirSync(dir).sort()) {
-        const day = FILE.exec(name)?.[1];
-        if (!day || day === today) continue;
-        const file = path.join(dir, name);
-        if (day < oldest) fs.rmSync(file, { force: true });
-        else others.push({ file, size: fs.statSync(file).size });
-    }
-    let total = others.reduce((sum, o) => sum + o.size, 0);
-    for (const { file, size } of others) {
-        if (total <= totalMax - dayMax) break;
-        fs.rmSync(file, { force: true });
-        total -= size;
-    }
+function writerProcess(): ChildProcess | null {
+    if (child || Date.now() - failedAt < RESTART_MS) return child;
+    const mine = spawn(process.execPath, [fileURLToPath(WRITER), folder!], { stdio: ['pipe', 'ignore', 'ignore'] });
+    const gone = () => { if (child === mine) { child = null; failedAt = Date.now(); } };
+    mine.on('error', gone);
+    mine.on('exit', gone);
+    mine.stdin!.on('error', () => {});
+    mine.unref(); // never what keeps the server running
+    (mine.stdin as unknown as { unref?: () => void }).unref?.();
+    child = mine;
+    return mine;
 }
 
-/** A writer of lines into `dir`. It never throws. */
-export function writer(dir: string, limits: Limits = {}): (line: string, now?: number) => void {
-    const dayMax = limits.dayMax ?? DAY_MAX;
-    let pruned = '', full = '';
-    return (line, now = Date.now()) => {
-        try {
-            const at = new Date(now).toISOString(), today = at.slice(0, 10), file = path.join(dir, `pigtv-${today}.log`);
-            if (full === today) return;
-            if (pruned !== today) {
-                fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-                pruned = today;
-                prune(dir, today, limits);
-            }
-            let size = 0;
-            try { size = fs.statSync(file).size; } catch { /* the day's first line */ }
-            let text = `${at} ${line}\n`;
-            if (size + Buffer.byteLength(text) > dayMax) {
-                full = today;
-                text = `${at} [Logs] Today's log is full; nothing more is kept until tomorrow (UTC).\n`;
-            }
-            fs.appendFileSync(file, text, { mode: 0o600 });
-        } catch { pruned = ''; /* tried again at the next line */ }
-    };
+function send(text: string): void {
+    try {
+        const stdin = writerProcess()?.stdin;
+        if (!stdin || stdin.writableLength > QUEUE_MAX) { dropped++; return; }
+        let values: string[] = [];
+        try { values = secrets(); } catch { /* the patterns still apply */ }
+        if (dropped) { stdin.write(`[Logs] ${dropped} lines were not kept: the log could not be written fast enough.\n`); dropped = 0; }
+        stdin.write(`${scrub(text, values)}\n`);
+    } catch { dropped++; }
 }
 
-let kept = process.env[FOLDER_VAR] ? writer(process.env[FOLDER_VAR]) : null;
-
-/** From now on, keep this process's lines in `dir`. */
-export function keepIn(dir: string): void {
-    process.env[FOLDER_VAR] = dir;
-    kept = writer(dir);
+/** From now on, keep this process's lines in `dir`. `values` names what must never be in them. Main thread only. */
+export function keepIn(dir: string, values: () => string[] = () => []): void {
+    folder = dir;
+    secrets = values;
+    process.env[ON_VAR] = '1';
+    listener ??= new BroadcastChannel(CHANNEL);
+    listener.onmessage = (event) => { send(String((event as { data: unknown }).data)); };
+    listener.unref();
 }
 
-export const keeping = (): boolean => kept !== null;
-export const keep = (line: string): void => kept?.(line);
+export const keeping = (): boolean => folder !== null || up !== null;
+
+/** One line, already made safe by keptText(). */
+export function keep(text: string): void {
+    if (up) up.postMessage(text);
+    else if (folder !== null) send(text);
+}
+
+/** At stop: hand the writer what is left and give it STOP_MS to finish. */
+export async function drain(ms = STOP_MS): Promise<void> {
+    const mine = child;
+    child = null;
+    folder = null;
+    if (!mine) return;
+    await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => { mine.kill('SIGKILL'); resolve(); }, ms);
+        mine.once('exit', () => { clearTimeout(timer); resolve(); });
+        mine.stdin!.end();
+    });
+}
