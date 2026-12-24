@@ -120,6 +120,15 @@ test('an all-day block on air is not recorded for hours before the game, whose o
     espn(30); guide = [block]; assert.deepEqual(await booked(), ['one -60']);
 });
 
+test('an all-day block on air never takes the place of the game\'s own broadcast, booked before the last half hour or not', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' });
+    const own = listing('two', 51, 171), block = listing('one', -45, 13 * 60); // the game starts in half an hour, its own broadcast 21 minutes later
+    espn(31); guide = [own, block]; assert.deepEqual(await booked(), ['two 51']);
+    espn(30); assert.deepEqual(await booked(), ['two 51']);
+    again(); assert.deepEqual(await booked(), ['two 51']);
+    again(); espn(-10, { state: 'live' }); assert.deepEqual(await booked(), ['two 51'], 'nor once play has begun');
+});
+
 test('a short block beside the game itself is never taken for it', async () => {
     rule('team', 'Arsenal', { sport: 'Football' }); espn(20);
     for (const from of [-10, 5]) { // on air, or still to start
