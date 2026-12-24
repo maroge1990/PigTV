@@ -2,29 +2,30 @@
  * A recording booked by hand follows its programme when the guide moves it, earlier or later (Mark, 24 Dec 2026, D-97). A rule's
  * bookings are moved by their rule (recordingRules), and what is recording already is never moved.
  *
- * The guide has no lasting id for an airing. So while a booking's programme is at its time, what else the guide lists under
- * that title nearby is noted (`schedule_airing`), with its episode and description. When a sync then no longer has it at that time,
- * it has moved to an airing of the same title on the same channel that was not there before, within MOVE_WINDOW_MS. A repeat that was
- * always listed is no move, even when its own time shifts, nor is another episode. When two fit about as well, or the guide has nothing at
- * the old time, the booking stays as it was made. A guide can be wrong for one update, so where a booking was is kept (`places`): it goes
- * back once the guide has its programme there again, and an ask for an old time is answered with it (followedFrom).
+ * One principle: it is moved only when that is certain, else it records the time it was made for, as it would without this. The guide has
+ * no lasting id for an airing, and can be wrong for one update. So: while the programme is at its time it is noted (`schedule_airing`)
+ * whether it is the only one of its title and episode there, within ONLY_MS. It moves when it is gone from its time, exactly one is
+ * listed within ONLY_MS, and two guide updates in a row say so. And it goes back at once when the time it was made for has it again.
  */
 import * as epgMapping from './epgMapping.mts';
 import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import type { Db } from '../db/types.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 
-export interface Airing { title: string; start_time: number; end_time: number; description?: string | null; data?: string | null }
+export interface Airing { title: string; start_time: number; end_time: number; source_id?: number; description?: string | null; data?: string | null }
 interface Episode { ep: string; sub: string }
-/** What the guide listed when it last had the programme at its booked time (`start`) on this guide id. */
-export interface Note { guide: string; start: number; others: number[]; episode: Episode; description: string | null;
-    /** Every start it has had here once it moved, this one too, the one to go back to first. */ places?: number[] }
+/** What the guide listed when it last had the programme at its booked time (`start`) on this guide id. `only`: no other airing could have been it. */
+export interface Note { guide: string; start: number; only: boolean; episode: Episode; description: string | null;
+    /** Every start it has had once it moved, the one it was made for first. */ places?: number[] | undefined;
+    /** Where the last update said it had gone: `gen`, that update of the guide it is in. */ seen?: Seen | undefined }
+interface Seen { start: number; source: number; gen: number; at: number }
 interface ItemRow { item_id: string; stable_id: string | null; tvg_id: string | null; data: string | null }
 
-export const MOVE_WINDOW_MS = 6 * 60 * 60 * 1000; // less than a day, so a daily programme's next airing is never a move
+export const MOVE_WINDOW_MS = 6 * 60 * 60 * 1000;
+const ONLY_MS = 12 * 60 * 60 * 1000; // less than a day, so a daily programme's next airing does not count
+const AGAIN_MS = 60 * 60 * 1000; // two updates closer than this most likely read the same file
 export const SAME_START_MS = 2 * 60 * 1000;
 const NUDGE_MS = 30 * 60 * 1000;
-const PLACES_MAX = 10;
 
 export function normTitle(t: unknown): string {
     return String(t || '').toLowerCase()
@@ -75,33 +76,26 @@ export function airingAt(schedule: ScheduledRow, programmes: Airing[], note: Not
         .sort((a, b) => Math.abs(a.start_time - schedule.program_start) - Math.abs(b.start_time - schedule.program_start))[0] || null;
 }
 
-/** Pure: where the booking's programme is now, when `programmes` (its channel's, MOVE_WINDOW_MS around) no longer has it at its time; null when it has, or nothing says where. */
+/** The airings that could be the booking's programme somewhere else than at its time. */
+const elsewhere = (schedule: ScheduledRow, programmes: Airing[], episode: Episode): Airing[] => programmes.filter(p => normTitle(p.title) === normTitle(schedule.title)
+    && !near(p.start_time, schedule.program_start) && sameEpisode(episodeOf(p), episode) !== false);
+
+/** Pure: where the booking's programme is now, when `programmes` (its channel's, ONLY_MS around) no longer has it at its time; null when it has, or that is not certain. */
 export function movedTo(schedule: ScheduledRow, programmes: Airing[], note: Note, now: number): Airing | null {
-    if (airingAt(schedule, programmes, note)) return null;
-    const from = schedule.program_start, off = (a: Airing): number => Math.abs(a.start_time - from);
-    const titled = programmes.filter(p => normTitle(p.title) === normTitle(schedule.title) && !near(p.start_time, from));
-    const added = titled.filter(p => !note.others.some(o => near(o, p.start_time)));
-    // Another airing gone from its time has gone to the new one nearest to it, unless that is nearer to the booking's own time.
-    const theirs = new Set(note.others.filter(o => !titled.some(p => near(p.start_time, o))).map(o => {
-        const apart = (p: Airing): number => Math.abs(p.start_time - o), [to] = [...added].sort((a, b) => apart(a) - apart(b));
-        return to && apart(to) <= off(to) ? to.start_time : null;
-    }));
-    let fits = added.filter(p => p.end_time > now && p.end_time > p.start_time && off(p) <= MOVE_WINDOW_MS && !theirs.has(p.start_time) && !otherEpisode(p, note));
-    for (const same of [(p: Airing) => sameEpisode(episodeOf(p), note.episode) === true, (p: Airing) => !!note.description && p.description === note.description]) {
-        if (fits.some(same)) fits = fits.filter(same);
-    }
-    fits.sort((a, b) => off(a) - off(b));
-    const [to] = fits, next = to && fits.find(p => !near(p.start_time, to.start_time)); // one airing can be in two guides
-    if (!to || (next && off(to) * 2 >= off(next))) return null;
+    if (!note.only || airingAt(schedule, programmes, note)) return null;
+    const found = elsewhere(schedule, programmes, note.episode), from = schedule.program_start;
+    const to = found.find(p => p.source_id === note.seen?.source) ?? found[0]; // one airing can be in two guides
+    if (!to || found.some(p => !near(p.start_time, to.start_time))) return null;
+    const off = Math.abs(to.start_time - from);
+    if (off > MOVE_WINDOW_MS || to.end_time <= now || to.end_time <= to.start_time) return null;
     // A guide with a hole at the old time says nothing about what was there, unless the programme is only nudged.
-    if (off(to) > NUDGE_MS && !programmes.some(p => p.start_time <= from && p.end_time > from)) return null;
-    return to;
+    return off <= NUDGE_MS || programmes.some(p => p.start_time <= from && p.end_time > from) ? to : null;
 }
 
-/** The programmes on a guide id around a time: twice as far as a move goes, so another airing that comes within reach was known. */
+/** The programmes on a guide id around a time. */
 const around = (db: Db, guide: string, at: number): Airing[] => db.prepare<[string, number, number], Airing>(`
-    SELECT title, start_time, end_time, description, data FROM epg_live WHERE channel_id = ? AND start_time BETWEEN ? AND ? ORDER BY start_time`)
-    .all(guide, at - 2 * MOVE_WINDOW_MS, at + 2 * MOVE_WINDOW_MS);
+    SELECT title, start_time, end_time, source_id, description, data FROM epg_live WHERE channel_id = ? AND start_time BETWEEN ? AND ? ORDER BY start_time`)
+    .all(guide, at - ONLY_MS, at + ONLY_MS);
 
 function readNote(db: Db, schedule: ScheduledRow): Note | null {
     const row = db.prepare<[number], { note: string }>('SELECT note FROM schedule_airing WHERE schedule_id = ?').get(schedule.id);
@@ -110,10 +104,12 @@ function readNote(db: Db, schedule: ScheduledRow): Note | null {
     return note.start === schedule.program_start ? note : null; // of the time it has now
 }
 
+function saveNote(db: Db, id: number, note: Note): void {
+    db.prepare('INSERT INTO schedule_airing (schedule_id, note) VALUES (?, ?) ON CONFLICT(schedule_id) DO UPDATE SET note = excluded.note WHERE note != excluded.note').run(id, JSON.stringify(note));
+}
 function writeNote(db: Db, schedule: ScheduledRow, guide: string, airing: Airing, programmes: Airing[], places?: number[]): void {
-    const others = programmes.filter(p => normTitle(p.title) === normTitle(schedule.title) && !near(p.start_time, schedule.program_start)).map(p => p.start_time);
-    const note = JSON.stringify({ guide, start: schedule.program_start, others, episode: episodeOf(airing), description: airing.description || null, ...(places ? { places } : {}) } satisfies Note);
-    db.prepare('INSERT INTO schedule_airing (schedule_id, note) VALUES (?, ?) ON CONFLICT(schedule_id) DO UPDATE SET note = excluded.note WHERE note != excluded.note').run(schedule.id, note);
+    const episode = episodeOf(airing);
+    saveNote(db, schedule.id, { guide, start: schedule.program_start, only: !elsewhere(schedule, programmes, episode).length, episode, description: airing.description || null, places });
 }
 
 /** A booking just made by hand, or moved to another airing: what the guide lists now is noted, so the next sync can tell a move. Never throws. */
@@ -127,39 +123,43 @@ export function noteAiring(db: Db, schedule: ScheduledRow): void {
     } catch (e) { console.warn(`[Recordings] Schedule #${schedule.id}: its programme could not be noted (${(e as Error).message}); looked at again after the next guide update`); }
 }
 
-/** The airing at a time it had before, one to go back to: the guide has its programme there again. Not one that has begun, while it is listed where the booking is. */
+/** The airing at the time it was made for, when the guide has moved it from there and now has it there again. Not one that has begun, while it is listed where the booking is. */
 function backTo(db: Db, schedule: ScheduledRow, note: Note, here: Airing | null, now: number): Airing | null {
-    const places = note.places ?? [];
-    for (const start of places.slice(0, Math.max(0, places.findIndex(p => near(p, schedule.program_start))))) {
-        const airing = airingAt({ ...schedule, program_start: start }, around(db, note.guide, start), note);
-        if (airing && (here ? airing.start_time : airing.end_time) > now) return airing;
-    }
-    return null;
+    const start = note.places?.[0];
+    if (start === undefined || near(start, schedule.program_start)) return null;
+    const airing = airingAt({ ...schedule, program_start: start }, around(db, note.guide, start), note);
+    return airing && (here ? airing.start_time : airing.end_time) > now ? airing : null;
 }
 
-/** The places of a booking that goes `from` one `to` another: a new one is less sure than the one it leaves. */
-function placesWith(places: number[] = [], from: number, to: number): number[] {
-    const all = places.length ? [...places] : [from];
-    if (!all.some(p => near(p, to))) all.splice(all.findIndex(p => near(p, from)) + 1, 0, to);
-    return all.slice(0, PLACES_MAX);
-}
-
-/** Did the guide move this booking away from `start`? null when not, or when another episode is there now; `listed`: the guide has its programme there again. */
-export function wasAt(db: Db, schedule: ScheduledRow, start: number): { listed: boolean } | null {
+/**
+ * Did the guide move this booking away from `start`? null when not. Else what the guide has of its title there now: nothing (`gone`), the
+ * programme again (`back`), or another episode (`other`): an ask for that time may mean either.
+ */
+export function wasAt(db: Db, schedule: ScheduledRow, start: number): { now: 'gone' | 'back' | 'other'; airing?: Airing | undefined; note: Note } | null {
     const note = schedule.rule_id === null ? readNote(db, schedule) : null;
     if (!note?.places?.some(p => near(p, start)) || near(start, schedule.program_start)) return null;
     const guide = tvgIdFor(db, schedule);
     const there = (guide ? around(db, guide, start) : []).filter(p => near(p.start_time, start) && normTitle(p.title) === normTitle(schedule.title));
-    return there.length && there.every(p => otherEpisode(p, note)) ? null : { listed: there.length > 0 };
+    return { now: !there.length ? 'gone' : there.some(p => !otherEpisode(p, note)) ? 'back' : 'other', airing: there[0], note };
 }
 
-/** The booking of a programme asked for at a time the guide has moved it from (a request sent twice, or a guide read before), or null. */
-export function followedFrom(db: Db, ask: { sourceId: number; channelItemId: string; stableId: string | null; title: unknown; start: number }): ScheduledRow | null {
-    return db.prepare<[number, string | null, string], ScheduledRow>(`
+/**
+ * The booking of a programme asked for at a time the guide has moved it from (a request sent twice, or a guide read before), or null.
+ * `unclear`: another episode is there now, and the ask does not show by its description that it means that one.
+ */
+export function followedFrom(db: Db, ask: { sourceId: number; channelItemId: string; stableId: string | null; title: unknown; description: unknown; start: number }): { row: ScheduledRow; unclear: boolean } | null {
+    const rows = db.prepare<[number, string | null, string], ScheduledRow>(`
         SELECT s.* FROM scheduled_recordings s JOIN schedule_airing a ON a.schedule_id = s.id
         WHERE s.source_id = ? AND (s.channel_stable_id = ? OR (s.channel_stable_id IS NULL AND s.channel_item_id = ?))
           AND s.status IN ('scheduled', 'waiting', 'recording') AND COALESCE(s.cancelling, 0) = 0 ORDER BY s.id`)
-        .all(ask.sourceId, ask.stableId, ask.channelItemId).find(s => normTitle(s.title) === normTitle(ask.title) && wasAt(db, s, ask.start)) ?? null;
+        .all(ask.sourceId, ask.stableId, ask.channelItemId);
+    for (const row of rows) {
+        const was = normTitle(row.title) === normTitle(ask.title) ? wasAt(db, row, ask.start) : null;
+        if (!was) continue;
+        const meansOther = was.now === 'other' && !!ask.description && ask.description === was.airing!.description && ask.description !== was.note.description;
+        if (!meansOther) return { row, unclear: was.now === 'other' };
+    }
+    return null;
 }
 
 /**
@@ -171,11 +171,23 @@ export function followStart(db: Db, schedule: ScheduledRow, guide: string, now: 
     const programmes = around(db, guide, schedule.program_start), kept = readNote(db, schedule);
     const note = kept?.guide === guide ? kept : null; // of the channel it has now
     const airing = airingAt(schedule, programmes, note);
-    const to = note && (backTo(db, schedule, note, airing, now) ?? (airing ? null : movedTo(schedule, programmes, note, now)));
-    const moved = to && moveTo(db, schedule, guide, to, placesWith(note.places, schedule.program_start, to.start_time));
-    if (moved) return moved;
+    const back = note && backTo(db, schedule, note, airing, now), to = back ?? (note && movedTo(schedule, programmes, note, now));
+    if (note && to && (back || saidTwice(db, schedule, note, to, now))) {
+        const moved = moveTo(db, schedule, guide, to, [...new Set([...(note.places ?? [schedule.program_start]), to.start_time])]);
+        if (moved) return moved;
+    }
     if (airing) writeNote(db, schedule, guide, airing, programmes, kept?.places);
+    else if (note?.seen && !to) saveNote(db, schedule.id, { ...note, seen: undefined }); // not two in a row
     return schedule;
+}
+
+/** Did an update before this one put the programme there too? If not, it is noted that this one does. */
+function saidTwice(db: Db, schedule: ScheduledRow, note: Note, to: Airing, now: number): boolean {
+    const source = to.source_id!, gen = db.prepare<[number], { active_gen: number }>('SELECT active_gen FROM epg_state WHERE source_id = ?').get(source)?.active_gen ?? 0;
+    const { seen } = note;
+    if (seen && seen.source === source && near(seen.start, to.start_time)) return seen.gen !== gen && now - seen.at >= AGAIN_MS;
+    saveNote(db, schedule.id, { ...note, seen: { start: to.start_time, source, gen, at: now } });
+    return false;
 }
 
 /** The booking at its programme's new time, or null when it stays. All of it is written or none: without its note it could not move again. */
