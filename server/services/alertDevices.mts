@@ -117,7 +117,8 @@ function forgetUser(userId: number | string, { account = false }: { account?: bo
     db.prepare('DELETE FROM push_devices WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alert_sends WHERE alert_id IN (SELECT id FROM alerts WHERE user_id = ?)').run(user);
     if (!account) return;
-    db.prepare('DELETE FROM push_seen WHERE user_id = ?').run(user);
+    // the address's number stays its 30 days, with no account: a late write from before it must still be refused
+    db.prepare("UPDATE push_seen SET user_id = '', at = ? WHERE user_id = ?").run(Date.now(), user);
     db.prepare('DELETE FROM push_retired WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alert_prefs WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alerts WHERE user_id = ?').run(user);
