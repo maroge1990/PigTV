@@ -280,7 +280,7 @@ router.post('/scheduled/:id/choose/checked', async (req, res) => {
     try {
         const asked = req.body && Array.isArray(req.body.beatenBy) && req.body.beatenBy.every(Number.isInteger) ? req.body.beatenBy : null;
         if (!asked) return res.status(400).json({ error: 'beatenBy must be a list of schedule ids' });
-        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), { expectBeatenBy: asked });
+        const chosen = await recordingEngine.chooseChecked(parseInt(req.params.id), asked);
         if (!chosen) return res.status(410).json({ error: 'No upcoming schedule with that id', code: 'gone' });
         if (chosen.changed) return res.status(409).json({ error: 'That clash has changed. Look at it again, then choose.', code: 'clashChanged', beatenBy: chosen.beatenBy });
         res.json(chosen);
