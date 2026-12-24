@@ -52,9 +52,10 @@ function isExpected(row: ScheduledRow, expect: ExpectedBooking): boolean {
  * anything is awaited, so while its recording stops a new request for the same programme or game makes a new schedule
  * (never this one, which the cancel then ends), and nothing starts it; a cancel that fails clears the mark (its status is
  * unchanged), as does one that finishes. `notStarted` and `expect` are the caller's conditions: they are checked with
- * nothing awaited before the mark, so neither a start nor a move can come between.
+ * nothing awaited before the mark, so neither a start nor a move can come between. `byViewer`: someone asked for it, which
+ * is kept with the mark, for the rules.
  */
-async function cancelScheduled(id: number, { cancelOnly = false, notStarted = false, expect = null }: { cancelOnly?: boolean; notStarted?: boolean; expect?: ExpectedBooking | null } = {}) {
+async function cancelScheduled(id: number, { cancelOnly = false, notStarted = false, expect = null, byViewer = false }: { byViewer?: boolean; cancelOnly?: boolean; notStarted?: boolean; expect?: ExpectedBooking | null } = {}) {
     const schedule = scheduledDb.getById(id);
     if (!schedule) throw notFound('Scheduled recording not found');
     // 1.18.0 (Codex R1, high): a cancel only (an app's held Undo) never deletes a problem and its failed files.
@@ -65,9 +66,11 @@ async function cancelScheduled(id: number, { cancelOnly = false, notStarted = fa
     if (notStarted && schedule.status === 'recording') throw refuse('That recording has already started.', 'started', schedule.status);
     const marked = ['scheduled', 'waiting', 'recording'].includes(schedule.status) && scheduledDb.setCancelling(id, true);
     try {
+        if (marked && byViewer) scheduledDb.setViewerNo(id, true);
         return await cancelMarked(id, schedule);
     } finally {
         if (marked) scheduledDb.setCancelling(id, false);
+        if (marked && byViewer && scheduledDb.getById(id)?.status !== 'cancelled') scheduledDb.setViewerNo(id, false);
     }
 }
 
@@ -199,6 +202,8 @@ async function deleteRecordingOnce(id: number): Promise<void> {
     const left: { path: string; identity: string | null }[] = [];
     for (const file of new Set(files)) {
         // #151: a name in this one's family that another recording points at is that recording's.
+        // #580: what was in its work folder went with that (removeWork); a folder still there may be another recording's.
+        if (rec.work_dir && file.startsWith(rec.work_dir + path.sep)) continue;
         if (owners.anothers(file, id, { exact: file === rec.file_path || file === rec.segment_original })) continue;
         let identity: string | null = null;
         try {

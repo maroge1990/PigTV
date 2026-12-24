@@ -119,6 +119,16 @@ test('the provider closing a live response mid-play counts as a provider reason'
     assert.equal(ts.providerFailureIn(['[libx264 @ 0x1] some encoder complaint']), false);
 });
 
+test('#586: a session whose ffmpeg could not keep up with its feed is never the provider\'s fault either, also seen as a stall', () => {
+    for (const how of ['exit', 'stall']) for (const [reason, blamed] of [['slow-consumer', false], ['upstream-lost', true]]) {
+        const lost = [];
+        const session = Object.assign(Object.create(ts.TranscodeSession.prototype), { stderrTail: [], _lostNoted: false,
+            feedLost: { reason, providerReason: blamed }, emit: (name, data) => lost.push(data) });
+        session.noteLost(how);
+        assert.equal(lost[0].providerReason, blamed, `${how}, ${reason}`);
+    }
+});
+
 // #38: a full transcode tmpfs (two UHD plays, a standby) makes ffmpeg fail writing its segments: "No space left on device",
 // often beside "Input/output error", and the watchdog then sees no new files (a stall). Both read as the provider's fault,
 // quarantining a channel that is fine. A full local disk is never a provider reason.

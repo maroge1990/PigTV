@@ -48,7 +48,7 @@
  * too: the provider then sees one connection more than it allows. So the decision
  * that admits somebody also takes a LEASE on the connection, in the same tick,
  * before anything is awaited. A lease is { id, providerId, pool, owner, purpose
- * ('viewer' | 'recording' | 'standby' | 'warm'), createdAt, expiresAt, sessionId,
+ * ('viewer' | 'recording' | 'standby'), createdAt, expiresAt, sessionId,
  * onReclaim }. While it is unbound it counts in its pool like the session it will
  * become; bind() hands the count over to the session (never both), and it is
  * released on a failed probe, a cancel or a departure. One that nobody released
@@ -56,19 +56,13 @@
  * Recordings bind to the recording (the schedule's row is what listActive() counts),
  * and a lease already listed there is not counted twice.
  *
- * An unbound standby or warm lease is as reclaimable as the session it will be: a
+ * An unbound standby lease is as reclaimable as the session it will be: a
  * viewer that arrives during its probe takes the connection and the lease's
  * onReclaim tells its owner to stop. The probe itself is cancelled, and the lease counts
  * until it has closed its connection (beginReading), so the newcomer never opens a second
  * one beside it. tryReserveFree() is the way for work that must
- * never disturb anybody (a standby, a warm channel) to take a connection: a lease
+ * never disturb anybody (a standby) to take a connection: a lease
  * only when one is free right now, atomically, else null.
- *
- * Warm (R11, off by default; services/channelWarming.mts): a session started for the
- * channel a viewer is likely to play next, on a connection nobody wants. Like a
- * standby it is abandoned from the start, and it is the FIRST thing reclaimed (before
- * a standby): unasked and silently, no prompt, no terminal-status note, and it never
- * displaces a recording or a viewer - it is only ever started on a free connection.
  */
 
 import * as transcodeSession from './transcodeSession.mts';
@@ -78,7 +72,6 @@ import * as db from '../db.mts';
 import { accountKeyFor } from './accountKey.mts';
 import * as ingest from './ingest.mts';
 import * as accounts from './providerAccounts.mts';
-import * as channelWarming from './channelWarming.mts';
 import type { Settings, Source } from '../db.mts';
 import type { WindowRow } from './recordingWindow.mts';
 const { recordingWindow } = recordingWindowModule;
@@ -88,7 +81,7 @@ export type Owner = string | null | undefined;
 export type ProviderId = number | string | null | undefined;
 /** 'primary', or the source id of a backup (or of another main provider). */
 export type Pool = 'primary' | number;
-type Purpose = 'viewer' | 'recording' | 'standby' | 'warm';
+type Purpose = 'viewer' | 'recording' | 'standby';
 type SomeSettings = Partial<Settings>;
 
 /** A schedule as a recording asks for its connection. */
@@ -117,7 +110,7 @@ type LeaseRef = Lease | string | null | undefined;
 /** What holds a viewer's connection: a session, a lease that will become one, or a shared ingest with its sessions. */
 export interface ActiveStream {
     id: string; type: string; url?: string | null; idleMs: number; paused?: boolean; startTime: number; owner: string | null; providerId: number | null;
-    standby: boolean; warm: boolean; ingestKey?: string; lease?: Lease; members?: ActiveStream[]; recordIdleMs?: number; lingering?: boolean; pinned?: boolean;
+    standby: boolean; ingestKey?: string; lease?: Lease; members?: ActiveStream[]; recordIdleMs?: number; lingering?: boolean; pinned?: boolean;
 }
 /** A running recording, as recordingEngine.listActive gives it (or a recording's lease in its shape). */
 export interface RunningRecording {
@@ -294,22 +287,19 @@ function activeStreams(): ActiveStream[] {
         // 0189: a relay's hot standby (services/streamRelay.mts). Nobody watches it: it counts
         // as abandoned from the start, so whoever needs its connection takes it unasked.
         standby: s.standby === true,
-        // R12: a session started ahead for the channel its owner may play next. Nobody
-        // watches it either, and it is reclaimed before even a standby.
-        warm: s.warm === true,
         // Wave 5: the shared ingest it reads (sessions on one ingest hold one connection).
         ...(s.ingestKey ? { ingestKey: s.ingestKey } : {})
     }));
 }
 
-/** Abandoned: silent for the idle timeout, or a standby (0189) or a warm session (R12), which never have a viewer. */
+/** Abandoned: silent for the idle timeout, or a standby (0189), which never has a viewer. */
 // #37: for a recording a paused play's stream is as good as abandoned (Mark: a recording that needs it takes it). A
 // shared ingest's group is, when every reader is paused or idle (recordIdleMs).
 /** #306: how long a reclaimed stream was silent, for the log; a shared ingest feed has no viewer, so no idle time. */
 const silentText = (idleMs: number): string => (Number.isFinite(idleMs) ? `${Math.round(idleMs / 1000)}s silent` : 'a shared feed with no viewer');
 const recordIdle = (s: ActiveStream): number => (typeof s.recordIdleMs === 'number' ? s.recordIdleMs : s.paused === true ? Infinity : s.idleMs);
-const isStale = (s: ActiveStream, cutoffMs: number): boolean => s.standby === true || s.warm === true || recordIdle(s) >= cutoffMs;
-const idleText = (s: ActiveStream): string => (s.warm ? 'a warm session' : s.standby ? 'a standby' : `${Math.round(s.idleMs / 1000)}s idle`);
+const isStale = (s: ActiveStream, cutoffMs: number): boolean => s.standby === true || recordIdle(s) >= cutoffMs;
+const idleText = (s: ActiveStream): string => (s.standby ? 'a standby' : `${Math.round(s.idleMs / 1000)}s idle`);
 
 // ---------------------------------------------------------------------------
 // Leases (R11)
@@ -322,7 +312,7 @@ const LEASE_TTL_MS = 60 * 1000;
 // dropped when its ffmpeg exits, and this is only the net under that.
 const BOUND_RECORDING_KEEP_MS = 24 * 60 * 60 * 1000;
 
-// A lease is never idle: it is a start in progress, so only its purpose (standby, warm) can make it reclaimable.
+// A lease is never idle: it is a start in progress, so only its purpose (standby) can make it reclaimable.
 const LEASE_IDLE_MS = 0;
 
 const leases = new Map<string, Lease>(); // lease id -> lease
@@ -458,14 +448,6 @@ function releaseUnbound(lease: LeaseRef): boolean {
     return releaseLease(l);
 }
 
-/** A warm session was adopted by its owner (or any lease changes what it stands for). */
-function convertLease(lease: LeaseRef, purpose: Purpose): boolean {
-    const l = leases.get(leaseId(lease));
-    if (!l) return false;
-    l.purpose = purpose;
-    return true;
-}
-
 /** Leases not yet bound in this pool, optionally of one kind of purpose (see streamsInPool / recordingsInPool). */
 function unboundLeasesInPool(pool: Pool, dir: Directory): Lease[] {
     pruneLeases();
@@ -483,8 +465,7 @@ function leaseAsStream(l: Lease): ActiveStream {
         startTime: l.createdAt,
         owner: l.owner,
         providerId: l.providerId as number | null,
-        standby: l.purpose === 'standby',
-        warm: l.purpose === 'warm'
+        standby: l.purpose === 'standby'
     };
 }
 
@@ -528,35 +509,11 @@ function hasFreeConnection(providerId: ProviderId, settings: SomeSettings = {}):
  * R11: a lease on a free connection of this provider, or null. "Free" is hasFreeConnection's
  * meaning - nobody is disturbed, nothing is reclaimed - and the check and the lease are one
  * synchronous step, so two callers cannot both find the same connection free. For work that
- * starts after an await (a standby's probe, a warm channel's start) and must not take anything.
+ * starts after an await (a standby's probe) and must not take anything.
  */
 function tryReserveFree(providerId: ProviderId, purpose: Purpose, settings: SomeSettings = {}, extra: LeaseOptions = {}): Lease | null {
     if (!hasFreeConnection(providerId, settings)) return null;
     return takeLease(providerId, purpose, extra);
-}
-
-/**
- * Continuity before speculation: a standby keeps what is being WATCHED going, a warm channel is
- * only a guess at what might be. So when a provider's only spare connection holds a warm channel,
- * a standby takes it (anything else still needs a free one: tryReserveFree). The lease is taken in
- * the same synchronous step as the decision, and the warm stream is released before this returns,
- * so the caller's probe starts only once the provider has one connection fewer.
- */
-async function reserveTakingWarm(providerId: ProviderId, purpose: Purpose, settings: SomeSettings = {}, extra: LeaseOptions = {}): Promise<Lease | null> {
-    const free = tryReserveFree(providerId, purpose, settings, extra);
-    if (free) return free;
-    const dir = providerDirectory();
-    const pool = poolKey(providerId, dir);
-    const recordings = recordingsNow();
-    const streams = streamsInPool(pool, dir, recordings);
-    const warm = streams.find(s => s.warm);
-    if (!warm) return null;
-    // Room once the warm one is gone, and only then.
-    if (streams.length - 1 + recordingsInPool(recordings, pool, dir).length >= providerLimit(providerId, settings, dir)) return null;
-    const lease = takeLease(providerId, purpose, extra);
-    console.log(`[Coordinator] Releasing ${warm.id} (warm) for a ${purpose}: keeping the playing channel going comes first`);
-    if (await releasedFor(lease, [warm])) return lease;
-    return null; // its feed stays open for a recording: there is no connection to take
 }
 
 /** 0189: do two providers share a connection pool (the same provider, or the same account)? */
@@ -685,7 +642,7 @@ function streamsInPool(pool: Pool, dir: Directory, recordings: RunningRecording[
         let g = groups.get(s.ingestKey);
         if (!g) {
             g = { id: s.id, type: 'ingest', ingestKey: s.ingestKey, members: [], idleMs: Infinity, startTime: s.startTime,
-                owner: s.owner, providerId: s.providerId, standby: true, warm: true, paused: false, recordIdleMs: Infinity };
+                owner: s.owner, providerId: s.providerId, standby: true, paused: false, recordIdleMs: Infinity };
             groups.set(s.ingestKey, g);
             out.push(g);
         }
@@ -697,18 +654,17 @@ function streamsInPool(pool: Pool, dir: Directory, recordings: RunningRecording[
         g.recordIdleMs = Math.min(g.recordIdleMs, s.paused === true ? Infinity : s.idleMs);
         if (g.owner !== s.owner) g.owner = null;
         g.standby = g.standby && s.standby;
-        g.warm = g.warm && s.warm;
     }
     for (const i of idle) {
         if (groups.has(i.key) || recKeys.has(i.key)) continue;
         out.push({ id: `ingest-${i.id}`, type: 'ingest', ingestKey: i.key, members: [], idleMs: Infinity, startTime: i.startedAt,
-            owner: null, providerId: i.providerId as number | null, standby: false, warm: false, lingering: true });
+            owner: null, providerId: i.providerId as number | null, standby: false, lingering: true });
     }
     for (const i of pinned) {
         if (groups.has(i.key) || recKeys.has(i.key)) continue;
         const owners = new Set([...i.subs].map(s => s.info.owner));
         out.push({ id: `ingest-${i.id}`, type: 'ingest', ingestKey: i.key, members: [], idleMs: i.lastByteAt ? Date.now() - i.lastByteAt : Infinity, startTime: i.startedAt,
-            owner: owners.size === 1 ? [...owners][0]! : null, providerId: i.providerId as number | null, standby: false, warm: false, pinned: true });
+            owner: owners.size === 1 ? [...owners][0]! : null, providerId: i.providerId as number | null, standby: false, pinned: true });
     }
     return [...out, ...pending];
 }
@@ -828,7 +784,7 @@ function ownStreamsElsewhere(owner: Owner, providerId: ProviderId, dir: Director
 /** The provider of this owner's most recently started stream; undefined when it has none. */
 function ownerProvider(owner: Owner): number | string | null | undefined {
     if (!owner) return undefined;
-    const mine = activeStreams().filter(s => s.owner === owner && !s.warm).sort((a, b) => b.startTime - a.startTime);
+    const mine = activeStreams().filter(s => s.owner === owner).sort((a, b) => b.startTime - a.startTime);
     return mine.length ? mine[0]!.providerId : undefined;
 }
 
@@ -938,8 +894,6 @@ async function releaseOne(stream: ActiveStream, feedKey: string | null, giveUpRe
     }
     try {
         await transcodeSession.removeSession(stream.id);
-        // R12: a warm session's owner-side bookkeeping (the count of reclaimed ones).
-        if (stream.warm) { try { channelWarming.noteReclaimed(stream.id); } catch (e) { /* observation only */ } }
         return true;
     } catch (err: any) {
         console.error(`[Coordinator] Could not release ${stream.id}:`, err.message);
@@ -978,17 +932,17 @@ async function requestForRecording(schedule: ScheduleRow, settings: SomeSettings
         return leased({ allowed: true, reason: 'A provider connection is free' });
     }
 
-    // 0189 / R12: a warm session (first) and a standby give way, whoever else is on the provider:
-    // with them gone there may be a free connection and nobody to ask.
-    const giveWay = [...streams.filter(s => s.warm), ...streams.filter(s => s.standby && !s.warm)];
+    // 0189: a standby gives way, whoever else is on the provider:
+    // with it gone there may be a free connection and nobody to ask.
+    const giveWay = streams.filter(s => s.standby);
     if (giveWay.length) {
         const needed = streams.length - limit + 1;
         const going = giveWay.slice(0, needed);
         const enough = going.length >= needed;
         // Enough of them: the decision is made now, so the lease is taken before the first release.
-        const verdict = enough ? leased({ allowed: true, reason: going.every(s => s.warm) ? 'A warm session gave up its connection' : 'A standby gave up its connection' }) : null;
+        const verdict = enough ? leased({ allowed: true, reason: 'A standby gave up its connection' }) : null;
         const freed = await releasedFor(verdict?.lease, going, { before: (s) => {
-            console.log(s.warm ? `[Coordinator] Releasing warm session ${s.id} for recording #${schedule.id}` : `[Coordinator] Releasing standby ${s.id} for recording #${schedule.id}`);
+            console.log(`[Coordinator] Releasing standby ${s.id} for recording #${schedule.id}`);
         } });
         if (!freed) return KEPT;
         if (verdict) {
@@ -1173,9 +1127,9 @@ function announceUpcoming(schedule: ScheduleRow, settings: SomeSettings = {}, pr
     // Only the viewers of the provider the recording will use are warned (0173).
     const dir = providerDirectory();
     const limit = leftByRecordings(providerId, settings, schedule.id, dir);
-    // 0189 / R12: a standby or a warm session is not a viewer to warn; it gives way when the recording starts.
+    // 0189: a standby is not a viewer to warn; it gives way when the recording starts.
     // (Held by recordings alone, a viewer giving up would free nothing.)
-    if (limit < 1 || streamsInPool(poolKey(providerId, dir), dir).filter(s => !s.standby && !s.warm).length < limit) return;
+    if (limit < 1 || streamsInPool(poolKey(providerId, dir), dir).filter(s => !s.standby).length < limit) return;
     const key = promptKey(schedule);
     if (prompts.get(schedule.id)?.key === key) return; // 1079: one about another channel (moved since) is replaced
     // dueSince stays null: the answer-timeout (0158) counts from when the recording
@@ -1229,12 +1183,12 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
     // FR-11: ...and its earlier stream on this provider goes too, even when nothing needs the
     // connection: a play joining the ingest that stream reads, or finding a free connection, left
     // it running (ffmpeg, relay) until the idle sweep. One session at a time, never its ingest
-    // group, so the ingest being joined is not closed; not a standby, a warm session or `adopt`.
+    // group, so the ingest being joined is not closed; not a standby or `adopt`.
     // A paired device only: a plain login is one owner across every browser and tab it is open in.
     const ownHere = (release: Release[] = []) => {
         if (!owner || !String(owner).startsWith('device:')) return [];
         const gone = new Set(release.flatMap(({ stream }) => [stream.id, ...(stream.members || []).map(m => m.id)]));
-        return activeStreams().filter(s => s.owner === owner && !s.standby && !s.warm && s.id !== adopt && !spared(s)
+        return activeStreams().filter(s => s.owner === owner && !s.standby && s.id !== adopt && !spared(s)
             && poolKey(s.providerId, dir) === pool && !gone.has(s.id)).map(s => ({ stream: s, cause: 'replacement' }));
     };
     const running = recordingsNow(); // read once: every count below sees the same list
@@ -1243,9 +1197,9 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
     // The caller is asking to open one more connection, so count it. A
     // recording holds a connection of its own: its ffmpeg talks to the
     // provider directly and never appears in the viewer registries.
-    // Most idle first; a standby (0189) before any of them, and a warm session (R12) before that.
-    // `adopt` (R12) is a warm session this very request is about to turn into its viewer
-    // session: it already holds the connection the +1 below asks for, so it is not counted.
+    // Most idle first; a standby (0189) before any of them.
+    // `adopt` is a session this very request takes over (a relay's renewal): it already holds
+    // the connection the +1 below asks for, so it is not counted.
     // Wave 5: joining an ingest that already holds a connection here asks for no new one, and
     // that ingest is never released to make room for joining it.
     const joining = ingestInPool(joinIngest, pool, dir, running);
@@ -1254,7 +1208,7 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
     if (joinOnly) return joining ? { allowed: true, release: [], joining: true } : { allowed: false, release: [] };
     const streams = streamsInPool(pool, dir, running).filter(s => !adopt || s.id !== adopt)
         .filter(s => !(joining && s.ingestKey === joinIngest))
-        .sort((a, b) => ((b.warm === true) as unknown as number) - ((a.warm === true) as unknown as number) || ((b.standby === true) as unknown as number) - ((a.standby === true) as unknown as number) || b.idleMs - a.idleMs);
+        .sort((a, b) => ((b.standby === true) as unknown as number) - ((a.standby === true) as unknown as number) || b.idleMs - a.idleMs);
     let need = streams.length + recordings.length + (joining ? 0 : 1) - limit;
     if (joining && need > 0) need = 0; // it costs nothing: nobody need go for it
     if (need <= 0) return { allowed: true, release: [...ownHere(), ...elsewhere()], ...(joining ? { joining: true, joinId: ingest.openId(joinIngest!) } : {}) };
@@ -1274,7 +1228,6 @@ function requestForViewer({ force = false, settings = {}, owner = null, provider
             need--;
         }
     };
-    take(streams.filter(s => s.warm), 'warm');
     take(streams.filter(s => s.standby), 'standby');
     take(streams.filter(s => !s.paused && s.idleMs >= idleMs), 'idle'); // #37: a paused play is asked about, never taken
     take(streams.filter(s => owner && s.owner === owner && !spared(s)), 'replacement');
@@ -1397,11 +1350,9 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
         if (!verdict.allowed) return verdict;
         // R11: the lease on the connection is taken here, in the tick of the decision and before
         // the first release is awaited, so a contender arriving while those finish (or while the
-        // caller probes) counts it. Not for an adopted warm session: it holds its own lease.
+        // caller probes) counts it.
         // Wave 5: joining a shared ingest takes no connection, so no lease.
-        const adoptsWarmLease = opts.adopt && activeStreams().some(s => s.id === opts.adopt && s.warm
-            && samePool(s.providerId, opts.providerId));
-        if (!adoptsWarmLease && !verdict.joining) verdict.lease = takeLease(opts.providerId, 'viewer', { owner: opts.owner, relay: opts.relay || null });
+        if (!verdict.joining) verdict.lease = takeLease(opts.providerId, 'viewer', { owner: opts.owner, relay: opts.relay || null });
         // #520: this viewer's own connection may be given to someone else while the ones before it are ended: nothing more
         // goes for it then, as when it left.
         let lost = false;
@@ -1427,11 +1378,11 @@ async function admitViewer(opts: ViewerRequest = {}): Promise<Verdict> {
                     // an explicit DELETE goes to transcodeSession.removeSession, the idle
                     // sweep and the stall watchdog end sessions on their own, and a
                     // recording reclaims streams via requestForRecording.
-                    // A warm session or a lease is not a stream anybody could be told was taken over.
-                    if (stream.type !== 'ingest' && !stream.warm && !stream.lease) noteReplaced(stream);
+                    // A lease is not a stream anybody could be told was taken over.
+                    if (stream.type !== 'ingest' && !stream.lease) noteReplaced(stream);
                 },
                 // A shared feed's viewers one by one: one who is spared after all was not taken over.
-                member: (viewer) => { if (!viewer.warm) noteReplaced(viewer); }
+                member: (viewer) => { noteReplaced(viewer); }
             });
             verdict.release = [...released, ...verdict.release];
             if (freed && !gone()) {
@@ -1460,12 +1411,10 @@ export {
     // Leases (R11)
     takeLease,
     tryReserveFree,
-    reserveTakingWarm,
     bindLease,
     bindLeaseToRecording,
     releaseLease,
     releaseUnbound,
-    convertLease,
     leaseAlive,
     takeoverDecided,
     beginReading,

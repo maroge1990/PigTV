@@ -21,6 +21,7 @@ const EXPECTED_SKIP = [
     'test/hls-finite-source.test.js',
     'test/hls-timestamp-skew.test.js',
     'test/ingest-join-avsync.test.js',
+    'test/live-downmix.test.js',
     'test/logo-alpha.test.js',
     'test/recording-codec-probe.test.js',
     'test/recording-move-ffmpeg.test.js',

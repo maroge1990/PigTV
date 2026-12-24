@@ -59,8 +59,8 @@ A play is worked out in `playbackResolve.mts` (the route only reads the request 
 - **A start stopped on request is not a failure** (0180). `stop()` sets `stopRequested`; `playbackStrategy.resolve` then throws `superseded` (route: HTTP 499, `{error: "Playback was replaced by a newer request", superseded: true}`) instead of failing over. Nothing is noted: no breaker, quarantine, channel-health row or failure event. The route also keeps a per-owner generation and starts no further candidate once the owner's newer resolve exists.
 - **One walk through the providers** (D-7): starting a viewer on the first candidate that can be admitted without disturbing
   anybody (admit, start on the lease, give back a lease the start did not bind) is `playbackStart.mts`, used by the route's first
-  pass and the relay's cold switch. Its header names the starts that are deliberately not this walk (forced pass, warm adopt,
-  standby, warming, recording).
+  pass and the relay's cold switch. Its header names the starts that are deliberately not this walk (forced pass,
+  standby, recording).
 - **A failed start fails fast** (0113). `waitForPlaylist` returns as soon as ffmpeg has ended without a playlist (it used to poll out the
   15 s). `classifyInputFailure()` turns ffmpeg's `Server returned 4xx/404/5xx` / `Connection refused` into a fixed sentence for the
   resolve error (never the URL or ffmpeg's words). A **4xx other than 404, or a 5xx, within ffmpeg's first 3 s** (the provider allows
@@ -242,7 +242,7 @@ rebased the step first (a reconnect showed up only as repeated content, and ever
 - **Cold switch** (recovery only): the lost leg is quarantined, candidates are planned again, and the first that starts
   becomes the next leg; if none does, the relay ends (404, the client re-resolves: the old behaviour).
 - **Standby**: 20 s into a play, a second copy on the first other provider with a *free* connection, owned by
-  `standby:<relay id>`; a viewer or recording that needs that connection takes it without a prompt, and a standby may take a warmed channel's connection (0202).
+  `standby:<relay id>`; a viewer or recording that needs that connection takes it without a prompt.
   When the playing leg writes nothing for `PIGTV_RELAY_SWITCH_MS` (10 s) the standby is spliced in.
 - A feed the shared ingest finds **repeating the same clip** (#324, [`ingest.md`](ingest.md) › Looping feed) ends as lost:
   the relay switches with reason `repeating` (`<provider> kept repeating the same N s clip`), to the standby when one is ready.
@@ -258,7 +258,7 @@ rebased the step first (a reconnect showed up only as repeated content, and ever
 - **The placeholder file** (#348): a live channel's candidate that answers with a file (the probe says its media ends;
   the ingest's Content-Length alone never counts, an HLS manifest has one) of the placeholder's shape (1920x1080 at 30 fps) or at most 15 min long is the provider's placeholder: no
   session starts, its probe, profile and measurement are dropped, it is held back 3 min, and the walk tries the next
-  candidate (`playbackStrategy.isPlaceholderFile`). A long real-rate file plays as before. Warming, a relay's takeover
+  candidate (`playbackStrategy.isPlaceholderFile`). A long real-rate file plays as before. A relay's takeover
   and its standby refuse the file and pass over a held-back provider too; a planned renewal does not ask (it joins the feed it holds).
 - **Mid-play, without a shared feed** (#348): the 20 s blank verdict on a play that reads the provider itself (a file, or
   the shared connection off) is the placeholder when the source has its shape or a length; the play ends as lost with
@@ -286,9 +286,9 @@ discontinuity exactly at each leg change, every leg stopped, no timer left).
 | Event (where it is seen) | Action |
 |---|---|
 | The playing leg writes (`tick` → `ingest`) | Its segments join the list; `starting` → `playing`. Nothing else |
-| Leg lost: stall, exit, broken timestamps, repeating clip, placeholder (`tick`, `leg.lost`) | `switchOver`: a ready standby is promoted (`promoted`); else the old leg is retired first, the providers are planned again and the first that starts is the next leg (cold). Nothing starts: `failed` (`no-candidate`). Leg 0 as the placeholder: `failed` at once |
+| Leg lost: stall, exit, broken timestamps, repeating clip, placeholder (`tick`, `leg.lost`) | `switchOver`: a ready standby is promoted (`promoted`); else the old leg is retired first, the providers are planned again and the first that starts is the next leg (cold). A loss of our own (an ffmpeg exit without a provider reason, a full disk, a reader too slow for its feed, also when seen as a stall) quarantines nothing; from the third in 5 minutes, each of a leg that wrote for less than a minute, the providers go round: one not lost on lately first, then the one lost on the longest ago (#586). Nothing starts: `failed` (`no-candidate`). Leg 0 as the placeholder: `failed` at once |
 | The playing leg writes nothing for 10 s with a standby ready (`tick`) | The standby is promoted (`stalled`); never without a ready one |
-| Standby due (20 s in, then every 60 s while there is none) | `startStandby`: a lease on a free connection in another pool (or one a warm channel holds), then a standby leg; nothing free, nothing started |
+| Standby due (20 s in, then every 60 s while there is none) | `startStandby`: a lease on a free connection in another pool, then a standby leg; nothing free, nothing started |
 | Standby lost, or its connection taken (`tendStandby`) | Dropped (`failed` / `reclaimed` shown), retried in 60 s; the play goes on |
 | The shared ingest reconnects on a leg with renewal on (`timeline-restart`) | The session stops itself; within the budget (3 a minute) a **planned renewal**: same feed, same candidate, never the standby, never a re-plan, no interruption counted; a new leg joins the same ingest behind a discontinuity. It joins only the feed its pin holds (0909, #371): admitted as a join (no lease, nothing released), probed and started on that feed or not at all, never a feed or a direct read of its own (nor a session that would not read it); when that feed is not the live one the channel's key leads to, or it is lost for the provider's reason, `renewal-failed`; when it is released (a reclaim, a takeover, shutdown) the play ends quietly. A newer play arriving while the new leg starts still cancels it. Over the budget: ordinary failover (`renewal-budget`, the channel quarantined), then the primary once more without renewal. **A renewal that cannot land** (#4, 0904: its new leg has no playlist, or the ingest does not settle within 20 s): `renewal-failed` is noted and counted as an interruption, the channel is quarantined on that provider (the renewal's own start never counts toward the provider-wide breaker, 0905), renewal is off for the rest of the play, and the play recovers as from a stall of the leg: a ready standby, else the provider walk (without the failed feed), else that feed once more without renewal (a fresh start, also when the provider lost the pinned feed; #371). Only that ordinary path finding nothing ends the play (`no-candidate`) |
 | The ingest ends under the leg (upstream lost) | As a lost leg |

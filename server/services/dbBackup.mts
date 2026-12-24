@@ -475,21 +475,30 @@ export function backupSync(dbPath: string, { reason = 'manual', now = Date.now()
 
 // 0489: VACUUM INTO on a read-only connection of its own, in a worker thread (a read transaction
 // under WAL, so the server keeps writing meanwhile).
-const VACUUM_WORKER = `
+// #596: and the copy's quick_check there too: on the server's own thread it held every stream for as long as it read.
+const COPY_WORKER = `
 const { parentPort, workerData } = require('worker_threads');
 const Database = require(workerData.driver);
 const src = new Database(workerData.src, { readonly: true, fileMustExist: true });
 try { src.prepare('VACUUM INTO ?').run(workerData.dest); } finally { src.close(); }
-parentPort.postMessage('done');
+const copy = new Database(workerData.dest, { readonly: true, fileMustExist: true });
+let result;
+try { result = copy.pragma('quick_check', { simple: true }); } finally { copy.close(); }
+parentPort.postMessage(result);
 `;
 
-function vacuumIntoInWorker(src: string, dest: string): Promise<void> {
+/** Copies `src` to `dest` and checks the copy (as check() does), in a worker. Rejects unless the copy is sound. */
+function copyInWorker(src: string, dest: string): Promise<void> {
     return new Promise((resolve, reject) => {
-        const worker = new Worker(VACUUM_WORKER, { eval: true, workerData: { src, dest, driver: lazyRequire.resolve('better-sqlite3') } });
-        let done = false;
-        worker.once('message', () => { done = true; });
+        const worker = new Worker(COPY_WORKER, { eval: true, workerData: { src, dest, driver: lazyRequire.resolve('better-sqlite3') } });
+        let result: unknown = null;
+        worker.once('message', r => { result = r; });
         worker.once('error', reject);
-        worker.once('exit', code => (done && code === 0) ? resolve() : reject(new Error(`the copy stopped (exit ${code})`)));
+        worker.once('exit', code => {
+            if (code !== 0 || result === null) reject(new Error(`the copy stopped (exit ${code})`));
+            else if (result !== 'ok') reject(new Error(`the copy failed its integrity check (${result})`));
+            else resolve();
+        });
     });
 }
 
@@ -500,13 +509,12 @@ function vacuumIntoInWorker(src: string, dest: string): Promise<void> {
 export async function backup(dbPath: string, { reason = 'manual', now = Date.now() }: CopyOptions = {}): Promise<string> {
     const target = prepare(dbPath, reason, now);
     try {
-        await vacuumIntoInWorker(dbPath, target.partial);
+        await copyInWorker(dbPath, target.partial);
     } catch (err) {
         ours.delete(target.partial);
         try { fs.unlinkSync(target.partial); } catch { /* none */ }
         throw err;
     }
-    check(target.partial);
     const gz = path.join(target.dir, `${target.base}.db.gz.${random()}.partial`);
     ours.add(gz);
     let packed = false;

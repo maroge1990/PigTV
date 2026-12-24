@@ -227,12 +227,12 @@ function initSchema() {
             created_by INTEGER,
             created_at INTEGER NOT NULL
         );
-        -- 0270: files a deleted recording's writer made and may still hold (recordingOwners):
-        -- removed when that writer ends, or at the next start.
         CREATE TABLE IF NOT EXISTS recording_folders (
             identity TEXT PRIMARY KEY       -- #580: written into the work folder too; kept after the recording is deleted
         );
 
+        -- 0270: files a deleted recording's writer made and may still hold (recordingOwners):
+        -- removed when that writer ends, or at the next start.
         CREATE TABLE IF NOT EXISTS recording_cleanup (
             path TEXT PRIMARY KEY,
             recording_id INTEGER,
@@ -247,6 +247,8 @@ function initSchema() {
         );
         CREATE INDEX IF NOT EXISTS idx_rule_hits_schedule ON recording_rule_hits(schedule_id);
     `);
+    // #580: whose folder it is, once the mark is safely in it. Here, not on the recording's row, which the API gives out whole.
+    try { db.exec('ALTER TABLE recording_folders ADD COLUMN recording_id INTEGER'); } catch (e) { /* already present */ }
     try {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN rule_id INTEGER');
     } catch (e) { /* already present */ }
@@ -283,6 +285,13 @@ function initSchema() {
             game_id TEXT NOT NULL
         );
     `);
+    // The bookings a viewer cancelled themselves, their own too (cancelScheduled's `byViewer`): a rule does not start one's
+    // broadcast again (ruleCandidates.saidNo). Older builds ignore the table.
+    db.exec('CREATE TABLE IF NOT EXISTS schedule_viewer_no (schedule_id INTEGER PRIMARY KEY)');
+    try {
+        db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_viewer_no_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_viewer_no WHERE schedule_id = OLD.id; END;`);
+    } catch (e) { /* a partial test db */ }
     // ... and whether a viewer has changed a rule's booking since (its start early or finish late): then no rule cancels it for its game's new date
     try {
         db.exec('ALTER TABLE schedule_rule_made ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
@@ -568,6 +577,11 @@ const scheduled = {
     setCancelling(id: number, on: boolean): boolean {
         initSchema();
         return getDb().prepare('UPDATE scheduled_recordings SET cancelling = ? WHERE id = ?').run(on ? 1 : null, id).changes > 0;
+    },
+
+    /** A viewer cancels it (`on`), or that failed. */
+    setViewerNo(id: number, on: boolean): void {
+        getDb().prepare(on ? 'INSERT OR IGNORE INTO schedule_viewer_no (schedule_id) VALUES (?)' : 'DELETE FROM schedule_viewer_no WHERE schedule_id = ?').run(id);
     },
 
     setStatus(id: number, status: ScheduleStatus, extra: StatusExtra = {}): ScheduledRow | null {
@@ -861,7 +875,6 @@ const recordings = {
             ORDER BY ended_at ASC, id ASC`).all();
     },
 
-    /** The highest number a recording was ever given in this database; deleting one never gives its number out again. */
     /** #580: the identity of a work folder this database made. A number alone can be given out again after a restore. */
     noteFolder(identity: string): void {
         initSchema();
@@ -871,7 +884,28 @@ const recordings = {
         initSchema();
         return !!getDb().prepare('SELECT 1 FROM recording_folders WHERE identity = ?').get(identity);
     },
+    /** Its folder has no mark that counts: until it has one, the number alone says whose it is. */
+    folderUnmarked(id: number): void {
+        initSchema();
+        getDb().prepare('UPDATE recording_folders SET recording_id = NULL WHERE recording_id = ?').run(id);
+    },
+    /** The mark is in the recording's folder: from here a folder of its number without it is another's. */
+    folderMarked(identity: string, id: number): void {
+        getDb().prepare('UPDATE recording_folders SET recording_id = ? WHERE identity = ?').run(id, identity);
+    },
+    /**
+     * Is a folder with this mark (null: none) the recording's own? One marked before the recording was noted beside the mark (or whose
+     * note was not written) is, when this database made the mark: it gives a number out once. No mark: unless its own has one,
+     * it was made by a build before the marks, and its number is all there is to go by.
+     */
+    ownsFolder(id: number, identity: string | null): boolean {
+        initSchema();
+        if (!identity) return !getDb().prepare('SELECT 1 FROM recording_folders WHERE recording_id = ?').get(id);
+        const mark = getDb().prepare<[string], { recording_id: number | null }>('SELECT recording_id FROM recording_folders WHERE identity = ?').get(identity);
+        return !!mark && (mark.recording_id === null || mark.recording_id === id);
+    },
 
+    /** The highest number a recording was ever given in this database; deleting one never gives its number out again. */
     lastId(): number {
         initSchema();
         return getDb().prepare<[], { seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'recordings'").get()?.seq ?? 0;

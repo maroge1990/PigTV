@@ -8,7 +8,7 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
-import { clashOutcome, shutOut, storedHolds } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
+import { clashOutcome, shutOut, waitsNow } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
 import { channelIdentity, openRow, noChannel, forgetGone } from './recordingRoute.mts';
@@ -68,6 +68,18 @@ function listingOf(sourceId: number, itemId: string, stableId: string | null = n
         return rows.length ? { itemId: (at || rows[0])!.itemId, guideId } : null;
     }
     return at || (rows.length ? { itemId: rows[0]!.itemId, guideId: null } : null);
+}
+
+/**
+ * D-42: the place among clashes of a booking that replaces another (`old`): the old one's, but behind those only the new one
+ * clashes with, which nothing stood in the way of. A tie goes to the lower id: theirs. Accepted: when one of those was set later
+ * than one the old booking beat, the new one is behind that one too (a single place cannot be before it and after the other).
+ */
+function placeOf(old: ScheduledRow, made: WindowRow): number {
+    const to = recordingWindow(made), was = recordingWindow(old);
+    const meets = (a: { startsAt: number; stopsAt: number }, b: { startsAt: number; stopsAt: number }): boolean => a.startsAt < b.stopsAt && b.startsAt < a.stopsAt;
+    const newly = scheduledDb.listPending().filter(s => s.id !== old.id).filter(s => { const w = recordingWindow(s); return meets(w, to) && !meets(w, was); });
+    return Math.max(old.created_at, ...newly.map(s => s.created_at));
 }
 
 /** The slot a rule asks for is booked for another game (scheduleFromProgram). */
@@ -150,7 +162,7 @@ async function scheduleFromProgram({
             pre_buffer_min: pre!,
             post_buffer_min: post!,
             created_by: createdBy || null,
-            created_at: Date.now(),
+            created_at: replaced ? placeOf(replaced, { program_start: programStart, program_end: programEnd, pre_buffer_min: pre, post_buffer_min: post }) : Date.now(),
             // #409 (Codex fix check on 1118, high): a rule's pass: its rule_id and its schedule_rule_made entry with the insert itself, never
             // stamped afterwards (a later stamp could take a row it only found)
             rule_id: Number.isInteger(ruleId) ? ruleId : null
@@ -414,13 +426,12 @@ let choiceEpoch = 0;
  * 0411 (0410 Codex round 1, high): the schedules each one waits for, by id: those that win its clash now (clashOutcome,
  * `hard`), else the winner it already lost to (`clash_winner`), for as long as that one holds: until it is cancelled,
  * deleted or never started (missed), or their windows no longer overlap. A winner that recorded or failed keeps the
- * hold, so a loser never records the part after the winner (D-42: it waits until someone chooses it). The overlap is
+ * hold, so a loser never records the part after the winner (D-42: it waits until someone chooses it), nor holds back another (#575). The overlap is
  * judged to `floor`, not an overrun (`stopsAt`): a schedule due during a winner's overtime is not held for it and starts late.
  */
 function holds(rows: ScheduledRow[], settings: Partial<Settings>): Map<number, number[]> & { epoch?: number } {
-    const out = new Map(clashOutcome(rows.filter(r => !noChannel(r)), settings, { hard: true }).beatenBy);
-    for (const [id, winner] of storedHolds(rows, out, openRow)) out.set(id, [winner]);
-    return out;
+    const { beatenBy, held } = waitsNow(rows, (from) => clashOutcome(from.filter(r => !noChannel(r)), settings, { hard: true }).beatenBy, openRow);
+    return new Map([...beatenBy, ...[...held].map(([id, winner]): [number, number[]] => [id, [winner]])]);
 }
 /** The schedule `id` waits for now, or null. */
 function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null | undefined {

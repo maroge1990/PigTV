@@ -120,7 +120,7 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
             // 0174 (C-J): a channel resolve answers `provider: { id, name, role, via,
             // failover }` - which provider it plays on, and whether it failed over.
             providers: true,
-            // R12: POST /api/playback/warm exists (it does nothing unless `warmingEnabled`).
+            // R12: POST /api/playback/warm exists; it does nothing since D-96. The Apple builds from 196 on count on the flag.
             warming: true,
             // R3: GET /api/recordings/:id/watch exists, and /api/recordings rows carry `watch_live`
             // (true while a segmented recording in progress can be played from the start).
@@ -149,10 +149,8 @@ async function sendInfo(req: Request, res: Response): Promise<void> {
             alerts: true // C-AD: /api/alerts, the app's own alerts (its `available` says whether a push key is installed)
         },
 
-        // R12: whether the admin has switched channel warming on (the warmNextChannel setting).
-        warmingEnabled: await (async () => {
-            try { return (await settings.get()).warmNextChannel === true; } catch (e) { return false; }
-        })(),
+        // R12: always off since D-96: nothing is started ahead.
+        warmingEnabled: false,
 
         // What the server can produce, so a client knows what to ask for.
         comskipAvailable,

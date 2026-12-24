@@ -18,7 +18,7 @@ import * as providerAccounts from './providerAccounts.mts';
 import * as providerRouting from './providerRouting.mts';
 import * as folderHealth from './recordingFolderHealth.mts';
 import { workRoot } from './recordingEpochs.mts';
-import { WARN_AFTER_MS } from './fixtureWatch.mts';
+import { WARN_AFTER_MS, CRITICAL_AFTER_MS } from './fixtureWatch.mts';
 import { day, tidy } from './alertWords.mts';
 import type { Fact, Kind, Listeners } from './alerts.mts';
 
@@ -45,8 +45,9 @@ const NEWS_MS = 2 * DAY;
 const SPACE_WAIT_MS = 3000, SPACE_OLD_MS = 10 * MIN;
 
 /** A problem there is now. `after`: told once it has lasted this long; `source`: only this provider's recordings are at risk.
+ * `once`: not said again each day.
  * `unsure`: nothing says so now, nor that it is mended: one told stays open, one not told waits, and is forgotten once 'long'. */
-interface Problem { key: string; kind: string; text: string; after?: number; source?: number; unsure?: 'lately' | 'long' | undefined }
+interface Problem { key: string; kind: string; text: string; after?: number; source?: number; once?: boolean; unsure?: 'lately' | 'long' | undefined }
 interface Item { key: string; since: number; text: string; over?: boolean; /** the paired device it is about */ device?: string }
 interface Episode { key: string; kind: string; since: number; text: string; good: number | null; over: number }
 
@@ -86,10 +87,17 @@ export const probes: Record<string, (now: number) => Problem[] | null> = {
     },
     fixtures(now): Problem[] | null {
         if (uptime.ms() < TRIED_MS) return null;
-        const late = sqlite.getDb().prepare<[number], { league: string }>('SELECT league FROM sport_fixture_reads WHERE read_at < ?').all(now - WARN_AFTER_MS);
+        const late = sqlite.getDb().prepare<[number], { league: string; read_at: number }>('SELECT league, read_at FROM sport_fixture_reads WHERE read_at < ?').all(now - WARN_AFTER_MS);
         if (!late.length) return [];
         const recorded = lazyRequire('./recordingRules.mts').recordingLeagues() as Set<string>;
-        return late.some(r => recorded.has(r.league)) ? [{ key: 'fixtures', kind: 'dataStale', text: 'Sport fixtures are not updating. A game that moves may not be recorded.' }] : [];
+        const needed = late.filter(r => recorded.has(r.league));
+        if (!needed.length) return [];
+        const stale: Problem = { key: 'fixtures', kind: 'dataStale', text: 'Sport fixtures are not updating. A game that moves may not be recorded.' };
+        // #591 (Mark, 23 Dec 2026: three days is critical): said in place of the first, which stays open until it is over, and once:
+        // one told goes on until every competition is read again, though the one it was about already is
+        const told = episode('fixtures:critical');
+        if (!needed.some(r => r.read_at < now - CRITICAL_AFTER_MS) && !(told && toldOf(told).length)) return [stale];
+        return [{ ...stale, unsure: 'lately' }, { key: 'fixtures:critical', kind: 'dataStale', once: true, text: 'Critical: sport fixtures have not updated for three days. PigTV’s server probably needs a change.' }];
     },
     backup(now): Problem[] | null {
         if (process.env.PIGTV_DB_BACKUPS === '0') return [];
@@ -178,10 +186,11 @@ function episodes(now: number, admins: string[]): Fact<Item>[] {
             const lasted = now - e.since, days = Math.floor(lasted / DAY), first = `${e.key}:${e.since}`, item = { key: e.key, since: e.since, text: p.text };
             if (lasted < (p.after ?? 0) || p.unsure) continue;
             if (!seen.get(first)) { if (!toldLately(e, now)) fact(first, e, item, admins); }
+            else if (p.once) fact(first, e, item, admins); // (told already: keeps it from being forgotten, and so told again)
             else if (days > 0 && !seen.get(`${first}:${days}`) && atRisk(now, p.source)) fact(`${first}:${days}`, e, item, admins);
         }
         for (const e of own.filter(x => !problems.some(p => p.key === x.key))) {
-            const key = `${e.key}:${e.since}:over`, text = overText(e.key);
+            const key = `${e.key}:${e.since}:over`, text = problems.some(p => e.key.startsWith(`${p.key}:`)) ? null : overText(e.key); // (the rest of it goes on)
             const gone = part === 'provider' && !providers().some(s => `provider:${s.id}` === e.key);
             const users = e.over || !text || gone ? [] : toldOf(e).filter(u => admins.includes(u));
             // after a restart nobody knows: open a while for its next fault, then forgotten

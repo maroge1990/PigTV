@@ -11,7 +11,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn } from './childSpawn.mts';
 import type { ChildProcess } from 'node:child_process';
 import { settings as settingsDb, getUserAgent } from '../db.mts';
 import type { Settings } from '../db.mts';

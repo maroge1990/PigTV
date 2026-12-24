@@ -303,12 +303,6 @@ class StatusPage {
         return `<div class="settings-section status-section"><h3>${UI.escape(title)}</h3>${body}</div>`;
     }
 
-    /** #61: one line when channel warming is on and has channels ready; nothing when it is off or empty. */
-    renderWarming(warming) {
-        const n = warming && warming.enabled ? Number(warming.active) || 0 : 0;
-        return n > 0 ? `<p class="setting-hint">Warming: ${n} ${n === 1 ? 'channel' : 'channels'} ready</p>` : '';
-    }
-
     table(headers, rows, empty) {
         if (!rows.length) return empty ? UI.stateBlock('empty', empty) : '';
         return `<div class="user-list-container"><table class="user-table status-table">
@@ -348,7 +342,7 @@ class StatusPage {
             'Nothing fetched yet (no followed league ESPN covers, or the first refresh has not run)'));
     }
 
-    /** R16: what each connection is for. The purpose is shown as the server sent it, so a new one (warm) just appears. */
+    /** R16: what each connection is for. The purpose is shown as the server sent it, so a new one just appears. */
     renderUses(uses) {
         if (!Array.isArray(uses) || !uses.length) return '<span class="setting-hint">idle</span>';
         const e = (v) => UI.escape(v);
@@ -467,8 +461,7 @@ class StatusPage {
                 `<button type="button" class="btn btn-sm btn-danger" data-kill-session="${e(s.id)}" title="Stop this stream and free its provider connection">Stop</button>`
             ]),
             'Nothing is playing')
-            + (sessions.length > 1 ? '<p><button type="button" class="btn btn-sm btn-danger" data-kill-all>Stop all streams</button></p>' : '')
-            + this.renderWarming(status.warming)));
+            + (sessions.length > 1 ? '<p><button type="button" class="btn btn-sm btn-danger" data-kill-all>Stop all streams</button></p>' : '')));
 
         add('providers', this.renderProviders(status.providers));
 

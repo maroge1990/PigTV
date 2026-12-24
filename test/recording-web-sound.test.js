@@ -154,7 +154,7 @@ test('stereo.mp4 sends the web\'s version by any range, on the share and in appd
 
 test('a stereo copy that is cut short is not kept', { skip }, async () => {
     const out = path.join(sandbox, 'cut.mp4'), cut = media.buildNativeRemuxArgs(dolby, out, await media.probeCodecs(dolby), { stereo: true })
-        .map(a => (/^pan=/.test(a) ? `${a},atrim=end=6` : a));
+        .map(a => (/^aresample=.*ochl=stereo/.test(a) ? `${a},atrim=end=6` : a));
     ff(cut.filter(a => a !== '-y'));
     await assert.rejects(io.hideStereo(out), /the stereo copy is 6\.\d s long/);
 });

@@ -350,11 +350,11 @@ app.listen(PORT, async (err) => {
     }, 2000);
 
     // R12: a database copy once a day (the first check 5 min after start). #43: not while a play (a viewer's session:
-    // warm and standby ones are nobody watching) or a recording is active, for at most 6 h.
+    // nobody watches a standby) or a recording is active, for at most 6 h.
     try {
         dbBackup.startNightly(databasePath(), {
             busy: () => syncService.isSyncingAny(),
-            active: () => transcodeSession.getAllSessions().some(x => !x.warm && !x.standby)
+            active: () => transcodeSession.getAllSessions().some(x => !x.standby)
                 || recordingEngine.listActive().length > 0
         });
     } catch (err) {

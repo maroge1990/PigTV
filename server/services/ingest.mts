@@ -73,8 +73,9 @@ const tuning = {
     bufferBytes: num('PIGTV_INGEST_BUFFER_MB', 48, 4) * 1024 * 1024,
     bufferMs: num('PIGTV_INGEST_BUFFER_SEC', 20, 4) * 1000,
     slowBytes: num('PIGTV_INGEST_SLOW_MB', 16, 1) * 1024 * 1024,
-    // #568: a recording over that limit is still ended only when it stays there this long (a burst it is reading its way
-    // through is not lag), or once all such recordings together hold burstBytes: more than 60 s of one 4K channel, sent at once.
+    // #568, #585: a reader over that limit is still ended only when it stays there this long (a burst it is reading its way
+    // through is not lag), or once all such readers of its kind (recordings; everything else) together hold burstBytes:
+    // more than 60 s of one 4K channel, sent at once.
     slowMs: 15000,
     burstBytes: 128 * 1024 * 1024,
     reconnectMs: num('PIGTV_INGEST_RECONNECT_MS', 10000, 1000),
@@ -98,7 +99,12 @@ const tuning = {
     // rate, PLACEHOLDER_RUN times in a row, end the feed. 0 turns the check off.
     placeholderCheck: num('PIGTV_INGEST_PLACEHOLDER_CHECK', 1, 0) !== 0,
     placeholderShortMs: placeholderRule.SHORT_CONNECTION_MS,
-    backoffMs: [500, 1000, 2000, 4000]
+    // The waits before each try to reconnect; from the first again once a connection has brought steadyMs of programme (#588),
+    // by its own clock where it has one, and by a real flow of bytes: a chunk counts for the time since the last one, at
+    // most what it would take at flowBytesPerMs (64 kbps). A feed that drops more often than that waits longer each time.
+    backoffMs: [500, 1000, 2000, 4000],
+    steadyMs: 5 * 60 * 1000,
+    flowBytesPerMs: 8
 };
 
 const enabled = (settings: Partial<Settings> | null | undefined): boolean => !!settings && settings.sharedIngestEnabled === true;
@@ -150,7 +156,7 @@ function alignedPatOffset(buf: Buffer): number {
     return -1;
 }
 
-/** #568: the recordings over the slow-reader limit now: they share one allowance (burstBytes). */
+/** #568, #585: the readers over the slow-reader limit now. Recordings share one allowance (burstBytes), all others another: viewers never use up a recording's. */
 const burstReaders: Set<Subscription> = new Set();
 
 class Subscription extends Readable {
@@ -163,8 +169,10 @@ class Subscription extends Readable {
     declare patCarry: Buffer | null;
     declare patTimer?: NodeJS.Timeout;
     declare backlogBytes: number;
-    /** #568: since when a recording has been over the slow-reader limit; null while it is under. */
+    /** #568: since when it has been over the slow-reader limit; null while it is under. */
     declare slowSince: number | null;
+    /** #585: ended as too slow: what it had not read is thrown away. */
+    declare discarding: boolean;
     declare loopFilter?: (candidate: Candidate) => boolean;
     /** #558: a recording that tried this feed again only because its own copy is busy: it leaves a loop, with nowhere to go too. */
     declare endOnLoop?: boolean;
@@ -180,6 +188,7 @@ class Subscription extends Readable {
         this.patCarry = null;
         this.backlogBytes = 0;
         this.slowSince = null;
+        this.discarding = false;
     }
     override _read(): void { /* data is pushed by the ingest; pausing only grows our queue, which eviction bounds */ }
     deliver(chunk: Buffer): void {
@@ -203,19 +212,39 @@ class Subscription extends Readable {
         // #309: the join backlog is counted apart (it is handed over before the reader can read):
         // only what is queued beyond its unread part is lag.
         const unreadBacklog = Math.max(0, this.backlogBytes - (this.bytesOut - this.readableLength));
-        if (this.tooFarBehind(this.readableLength - unreadBacklog)) this.finish('slow-consumer', { providerReason: false });
+        this.tooFarBehind(this.readableLength - unreadBacklog)?.endAsTooSlow();
     }
-    /** A reader is over the limit; a recording has slowMs to get back under it (#568). */
-    tooFarBehind(lag: number): boolean {
-        if (lag <= tuning.slowBytes) { this.slowSince = null; burstReaders.delete(this); return false; }
-        if (this.info.purpose !== 'recording') return true;
+    get recording(): boolean { return this.info.purpose === 'recording'; }
+    /**
+     * Over the limit, a reader has slowMs to get back under it (#568 recordings, #585 the rest: ffmpeg may still be starting).
+     * The reader to end, if any: this one, or, with the viewers' allowance used up, the viewer that has been over the longest.
+     */
+    tooFarBehind(lag: number): Subscription | null {
+        if (lag <= tuning.slowBytes) { this.slowSince = null; burstReaders.delete(this); return null; }
         this.slowSince ??= performance.now();
         burstReaders.add(this);
-        let held = 0;
-        for (const s of burstReaders) held += s.readableLength;
-        return held > tuning.burstBytes || performance.now() - this.slowSince >= tuning.slowMs;
+        if (performance.now() - this.slowSince >= tuning.slowMs) return this;
+        const sharing = [...burstReaders].filter(s => s.recording === this.recording);
+        if (sharing.reduce((held, s) => held + s.readableLength, 0) <= tuning.burstBytes) return null;
+        return this.recording ? this : sharing.reduce((a, b) => (b.slowSince! < a.slowSince! ? b : a));
     }
-    /** Caught up while the feed was silent: the 15 s start again at the next burst. One that has ended still counts until it is read out. */
+    /** A recording still writes what waits for it; anybody else is too far behind to want it, and it is let go at once (#585). */
+    endAsTooSlow(): void {
+        this.ingest.log(`a reader (${this.info.purpose || 'unnamed'}) is ended as too slow: ${(this.readableLength / 1048576).toFixed(1)} MB unread`);
+        this.finish('slow-consumer', { providerReason: false });
+        if (this.recording) return;
+        burstReaders.delete(this);
+        this.discarding = true;
+        this.discard();
+    }
+    /** Small reads, one a turn: a read of the whole queue would copy it first. 'end' follows, as after the last byte. */
+    discard(): void {
+        if (this.read(64 * 1024) !== null) setImmediate(() => this.discard());
+    }
+    override emit(event: string | symbol, ...args: unknown[]): boolean {
+        return event === 'data' && this.discarding ? false : super.emit(event, ...args);
+    }
+    /** Caught up while the feed was silent: the 15 s start again at the next burst. A recording that has ended still counts until it is read out. */
     override read(size?: number): unknown {
         const chunk: unknown = super.read(size);
         if (this.slowSince !== null && this.readableLength <= tuning.slowBytes) { this.slowSince = null; burstReaders.delete(this); }
@@ -303,6 +332,10 @@ class Ingest extends EventEmitter {
     declare subs: Set<Subscription>;
     declare bytesIn: number;
     declare reconnects: number;
+    /** #588: the tries since the feed was last steady; `reconnects` counts its whole life. */
+    declare backoffStep: number;
+    /** #588: how long this connection has been bringing a real flow of bytes. */
+    declare flowedMs: number;
     declare startedAt: number;
     declare liveAt?: number;
     declare reconnectedAt?: number;
@@ -354,6 +387,8 @@ class Ingest extends EventEmitter {
         this.subs = new Set();
         this.bytesIn = 0;
         this.reconnects = 0;
+        this.backoffStep = 0;
+        this.flowedMs = 0;
         this.startedAt = Date.now();
         this.lastByteAt = 0;
         this.pace = new FeedPace();
@@ -464,6 +499,8 @@ class Ingest extends EventEmitter {
         if (this.loop) this.loop.reset();
         this.connStartAt = Date.now();
         this.connBytes = 0;
+        this.flowedMs = 0;
+        this.lastByteAt = Date.now();
         this.learningAt = Date.now();
         this.learningWorst = 0;
         if (this.state === 'connecting') {
@@ -489,6 +526,7 @@ class Ingest extends EventEmitter {
         const now = Date.now();
         this.bytesIn += chunk.length;
         this.connBytes += chunk.length;
+        this.flowedMs += Math.min(now - this.lastByteAt, chunk.length / tuning.flowBytesPerMs);
         this.lastByteAt = now;
         const wasMeasured = this.pace.measured;
         if (wasMeasured) this.learningWorst = Math.max(this.learningWorst, this.pace.observe(now));
@@ -657,6 +695,7 @@ class Ingest extends EventEmitter {
             this.learn(Date.now());
             lagLimit.flush(this.lagLimit);
             this.learningAt = null;
+            if (Math.min(this.flowedMs, this.pace.measured ? this.pace.media * 1000 : Infinity) >= tuning.steadyMs) this.backoffStep = 0;
             this.state = 'reconnecting';
             this.reconnectingForLag = forLag;
             this.lostSince = Date.now();
@@ -664,8 +703,9 @@ class Ingest extends EventEmitter {
         }
         const elapsed = Date.now() - this.lostSince!;
         if (elapsed >= tuning.reconnectMs) return this.fail(why);
-        const delay = tuning.backoffMs[Math.min(this.reconnects, tuning.backoffMs.length - 1)]!;
+        const delay = tuning.backoffMs[Math.min(this.backoffStep, tuning.backoffMs.length - 1)]!;
         this.reconnects++;
+        this.backoffStep++;
         clearTimeout(this.retryTimer);
         this.retryTimer = setTimeout(() => {
             if (this.closed) return;
