@@ -712,6 +712,10 @@ export function initSchema(): void {
         try { db.exec(`ALTER TABLE ${table} ADD COLUMN app_client TEXT`); } catch (e) { /* present */ }
     }
 
+    // An unreleased version of `push_seen` kept the address itself: a database that ran it starts that table again.
+    const seen = db.prepare<[], { name: string }>("SELECT name FROM pragma_table_info('push_seen')").all();
+    if (seen.length && !seen.some(c => c.name === 'digest')) db.exec('DROP TABLE push_seen');
+
     // App alerts (services/alerts.mts). `push_devices`: where Apple reaches an app that asked for alerts, by the id the app
     // made for itself. `alert_prefs`: an account's switches and quiet hours. `alert_facts`: what has been looked at, so
     // nothing is told twice. `alerts` and `alert_sends`: what is told to whom, written before it is sent.

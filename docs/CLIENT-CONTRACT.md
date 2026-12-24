@@ -2017,7 +2017,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
   older than a write already seen for that id or address, or than the id's removal, answers 409 `stale` with `seq`, the
   highest seen: the app carries on from above it and sends once more (its clock may have been put back). The app makes a
   new `installId` whenever alerts go off or the account changes. A `seq` more than ten years ahead of the
-  server's clock is refused with 400 and nothing is kept; the app ignores such a number in a refusal. A server without these (a step back) sends no `to`, and
+  server's clock is refused with 400 and nothing is kept (a DELETE with one still removes the registration); the app ignores such a number in a refusal. A server without these (a step back) sends no `to`, and
   its alerts' buttons only open a page.
 - **Never a score or a result.** A game is its two sides, or "your game" when they are not known. With Hide scores on, a finals game is
   only its stage, in this server's own words ("your semi-final"), never the feed's; a game whose stage

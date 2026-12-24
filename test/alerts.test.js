@@ -407,8 +407,15 @@ test('a phone whose clock was ahead is told where to carry on from', async () =>
 test('a number far ahead of the clock is refused and does not hold the phone', async () => {
     const put = (user, n, seq) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(1), platform: 'iPhone', seq });
     assert.equal((await put(mark, 1, Number.MAX_SAFE_INTEGER)).status, 400);
-    assert.equal((await call(mark, 'DELETE', `/devices/${install(1)}?seq=${Number.MAX_SAFE_INTEGER}`)).status, 400);
     assert.equal((await put(anna, 2, Date.now())).status, 200);
+});
+
+test('signing out with a number far ahead still removes the phone, and one already stored counts for nothing', async () => {
+    assert.equal((await join(mark, 1)).status, 200);
+    assert.equal((await call(mark, 'DELETE', `/devices/${install(1)}?seq=${Number.MAX_SAFE_INTEGER}`)).status, 200);
+    assert.equal(alertDevices.list(mark.id).length, 0);
+    sqlite.getDb().prepare('UPDATE push_seen SET seq = ?').run(Number.MAX_SAFE_INTEGER);
+    assert.equal((await call(anna, 'PUT', `/devices/${install(2)}`, { token: phone(1), platform: 'iPhone', seq: Date.now() })).status, 200);
 });
 
 test('a removed phone is remembered without its address, and not past a month or its account', async () => {
