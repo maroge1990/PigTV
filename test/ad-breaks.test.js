@@ -93,11 +93,12 @@ test('talk without the logo just before the adverts is not skipped: a pause in i
 });
 
 /** What was seen and heard, made straight from the times: `quiet` where the sound goes for half a second, `black` a black picture. */
-function made({ seconds = 3600, busy, quiet = [], pauses = [], black = [], shrunk = () => 0, marks }) {
+function made({ seconds = 3600, busy, quiet = [], pauses = [], readings = {}, black = [], shrunk = () => 0, marks }) {
     const times = Array.from({ length: seconds / EVERY }, (_, i) => i * EVERY);
     const level = Array.from({ length: seconds * 10 }, () => 70);
     for (const q of quiet) for (let k = 0; k < 5; k++) if (q * 10 + k < level.length) level[Math.round(q * 10) + k] = 0;
     for (const q of pauses) for (let k = 0; k < 3; k++) level[Math.round(q * 10) + k] = 45;
+    for (const [at, down] of Object.entries(readings)) down.forEach((d, k) => { level[at * 10 + k] = 70 - d; });
     const seen = { times, changed: times.map(t => (busy(t) ? 1 : 0)), black: times.map(t => (black.includes(t) ? 1 : 0)), shrunk: times.map(shrunk), level };
     return judge(seen, marks.map(m => Uint8Array.from(times, t => (m(t) ? 1 : 0))));
 }
@@ -144,6 +145,10 @@ test('a channel that shrinks its adverts does so every time: one of them may hav
     const ads = [300, 800, 1300, 1800, 2300].map(a => [a, a + 120]), ad = (t) => inside(ads, t);
     near(made({ busy: ad, quiet: [360, ...ads.slice(1).flatMap(every30)], shrunk: t => (ad(t) ? 11 : 0), marks: [() => true] }).breaks, ads);
     near(made({ busy: ad, quiet: ads.slice(1).flatMap(every30), pauses: [320, 340, 360, 380], shrunk: t => (ad(t) ? 11 : 0), marks: [() => true] }).breaks, ads.slice(1));
+    // The one silence of such a break fell across two readings, 0.1 s each (24 Dec 2026, dB under the usual).
+    const one = (down) => made({ busy: ad, quiet: ads.slice(1).flatMap(every30), readings: { 416: down }, shrunk: t => (ad(t) ? 11 : 0), marks: [() => true] }).breaks;
+    near(one([9.1, 20.4, 45.2, 30.4, 8.8]), ads);
+    near(one([9.1, 20.4, 34, 30.4, 8.8]), ads.slice(1)); // a pause in talk
 });
 
 // What is not play and not adverts either, on each kind of channel. A studio changes picture as often as adverts do, its talk pauses
