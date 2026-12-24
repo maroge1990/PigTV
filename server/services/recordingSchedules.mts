@@ -33,6 +33,8 @@ export interface ProgramAsk {
     replaces?: number | null;
     /** The official game this is for when it is not linked to one (`gameId`): a Test's day. */
     fixtureId?: string | null;
+    /** A rule's, of a broadcast already on air (recordingsDb.joins). */
+    joined?: { cut: boolean } | null;
     /** Whether a programme at a time is not of a game, by the start that has now (recordingRules): what records it is no booking of the game. */
     notOf?: ((gameId: string, start: number, end: number) => boolean) | null;
 }
@@ -79,7 +81,7 @@ class SlotTaken extends Error {}
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
-    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null, replaces = null, fixtureId = null, notOf = null
+    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null, replaces = null, fixtureId = null, notOf = null, joined = null
 }: ProgramAsk): Promise<MadeSchedule> {
     if (!sourceId || !channelItemId) throw new Error('sourceId and channelItemId are required');
     // Store the bare item_id, not the client's composite m3u_<source>_<item>
@@ -138,6 +140,7 @@ async function scheduleFromProgram({
         if (its && its !== wanted) throw new SlotTaken();
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
         // Codex on 4.4.0 (round 3): a viewer's own that a rule finds is not linked to the game: the link decides when it ends, and that is its maker's to say
+        if (existing && ruleId === null) scheduledDb.unjoin(existing.id); // a viewer asks for it: theirs too now
         if (existing && !(exclude && exclude.has(existing.id))) return reused(ruleId !== null && existing.rule_id === null ? existing : linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
         // has stopped (a replacement made now would race the stop)
@@ -165,7 +168,7 @@ async function scheduleFromProgram({
             // #409 (Codex fix check on 1118, high): a rule's pass: its rule_id and its schedule_rule_made entry with the insert itself, never
             // stamped afterwards (a later stamp could take a row it only found)
             rule_id: Number.isInteger(ruleId) ? ruleId : null
-        });
+        }, joined);
         // R6: the programme's artwork, when the guide has it.
         const image = programmeImage(sourceId, channelItemId, programStart);
         if (image) {
@@ -389,6 +392,7 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
             chosen_at = NULL, clash_winner = NULL WHERE id = ?`)
             .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), listed ? listed.guideId : null, target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
+        scheduledDb.unjoin(id);
         // #582: nor does any other wait for where this one was: it lost to a booking that has gone from there
         getDb().prepare('UPDATE scheduled_recordings SET clash_winner = NULL WHERE clash_winner = ?').run(id);
         return { from: row, to: scheduledDb.getById(id) };
@@ -469,7 +473,11 @@ function movedInGuide(id: number): void { coordinator.clearPrompt(id); choiceEpo
  */
 function holds(rows: ScheduledRow[], settings: Partial<Settings>): Map<number, number[]> & { epoch?: number } {
     const { beatenBy, held } = waitsNow(rows, (from) => clashOutcome(from.filter(r => !noChannel(r)), settings, { hard: true }).beatenBy, openRow);
-    return new Map([...beatenBy, ...[...held].map(([id, winner]): [number, number[]] => [id, [winner]])]);
+    const out: Map<number, number[]> = new Map([...beatenBy, ...[...held].map(([id, winner]): [number, number[]] => [id, [winner]])]);
+    // a join that is recording waits for nobody: it gives way when the other is due (recordingEngine.makeWay)
+    const joins = scheduledDb.joins();
+    for (const r of rows) if (r.status === 'recording' && joins.has(r.id)) out.delete(r.id);
+    return out;
 }
 /** The schedule `id` waits for now, or null. */
 function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null | undefined {

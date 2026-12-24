@@ -635,6 +635,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   is still to start, on that airing's times (as `team` rules since 0417), not the event's merged bounds.
   Since the release after 4.17.2 (additive) a `sport`, `team` or `game` rule also records an airing already on air, before its game begins and until it ends, but only where it would book nothing else (no airing still to come, no booking there before): the
   schedule's `program_start` is then in the past as it is made, and it starts at once, as one a viewer makes on a programme on air.
+  It gives way to every other schedule: `waiting` while one clashes with it, and if one comes due with no other connection it is stopped
+  (`completed`, `error` "Stopped early: “<title>” needed the connection."). A showing listed later is still booked beside it.
 - **Since 0444 (#49): "Change recording".** `PUT /api/recordings/scheduled/:id` `{preBufferMin?, postBufferMin?}` (any
   signed-in user or paired device, as `DELETE`; whole minutes, 0-60 and 0-180 as a rule's, else 400; a field left out
   is unchanged) → 200 the row as `GET /recordings/scheduled` lists it (with its new `stopsAt`). Not started (`scheduled`,

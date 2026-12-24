@@ -522,3 +522,22 @@ test('a schedule due during another\'s event overrun waits for a slot and starts
     await until(() => recordings.listBySchedule(later.id)[0]?.status === 'recording', 'the second one starts once the first stops at its event stop', 8000);
     assert.equal(recordings.listBySchedule(first.id)[0]?.status === 'recording', false, 'the first has stopped');
 });
+
+// A rule's booking of a broadcast it found already on air (recordingsDb.joins) gives way to every other (recording-join-gives-way.test.js) ...
+const join = (...a) => { const s = schedule(...a); sqlite.getDb().prepare('INSERT INTO schedule_joined (schedule_id) VALUES (?)').run(s.id); return s; };
+const recording = (s, label, ms) => until(() => recordings.listBySchedule(s.id)[0]?.status === 'recording', label, ms);
+test('... but not to one on its own channel, nor to another that joined', async () => {
+    const on = join();
+    await recording(on, 'the join');
+    const same = schedule();
+    await recording(same, 'the same channel');
+    const other = join('pos_2', 'fl');
+    for (let i = 0; i < 3; i++) await engine.tick();
+    assert.deepEqual([on, same, other].map(statusOf), ['recording', 'recording', 'waiting']);
+});
+
+test('a join waits when another booking needs the connection before it ends', async () => {
+    const later = schedule('pos_2', 'fl', { startIn: 30000 }), on = join();
+    await engine.tick();
+    assert.deepEqual([statusOf(on), statusOf(later)], ['waiting', 'scheduled']);
+});

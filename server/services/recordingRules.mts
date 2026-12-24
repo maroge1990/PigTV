@@ -689,8 +689,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 continue;
             }
             // An airing of a provider disabled since the lists were read neither pairs with a booking nor moves it.
-            // One already on air comes last: it never stands before one still to come in a clash.
-            candidates = candidates.filter(c => !notListed(c.sourceId)).sort((a, b) => Number(a.start <= now) - Number(b.start <= now));
+            candidates = candidates.filter(c => !notListed(c.sourceId));
             // Episodes first (their identity), then everything else by instance (pairInstances).
             const episodes: Episodes = rule.kind === 'series' ? resolveEpisodes(rule.id, candidates, now) : { resolved: new Map(), taken: new Set(), ownerOf: new Map(), namedBy: new Map() };
             // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes
@@ -703,7 +702,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 const live = db().prepare<[number], Pick<Rule, 'enabled' | 'created_by'>>('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
                 if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) return false;
                 if (c && notListed(c.sourceId)) return false; // disabled since this pass read the channels
-                if (c?.refused?.()) return false; // a viewer cancelled it since this pass read it
+                if (c?.joins?.held()) return false; // booked, or cancelled by a viewer, since this pass read it
                 const its = c && gameIdOfAiring(c);
                 if (its && (calledOff(its) || notOfGame(its, c.start, c.end))) return false; // #377: called off, or given another time, since this pass read the game
                 return !(c && rule.kind === 'team' && c.league && !teamLeagues(rule).includes(c.league));
@@ -772,7 +771,9 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 const another = (id: number): boolean => (episodes.ownerOf.has(id) ? episodes.ownerOf.get(id) !== c.identity
                     : [...(episodes.namedBy.get(id) || [])].some(i => i !== c.identity));
                 const othersNow = c.episode && prior && another(prior.schedule_id);
-                if (prior && !(declined.get(c)?.has(prior.schedule_id)) && !othersNow) continue;
+                // A join holds back no showing still to come, whatever became of it, unless a viewer cancelled it.
+                const joined = prior && !c.joins && scheduledDb.isJoin(prior.schedule_id);
+                if (prior && !joined && !(declined.get(c)?.has(prior.schedule_id)) && !othersNow) continue;
                 // 0269: an episode's new schedule is never the one another episode has in that slot.
                 const exclude = c.episode ? new Set([...episodes.ownerOf.keys(), ...episodes.namedBy.keys()].filter(another)) : null;
                 if (!eligible(c)) continue;
@@ -781,7 +782,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                         sourceId: c.sourceId, channelItemId: c.channelId, channelName: c.channelName, channelLogo: c.channelLogo,
                         title: c.title, description: c.description, programStart: c.start, programEnd: c.end,
                         preBufferMin: rule.pre_buffer_min ?? undefined, postBufferMin: rule.post_buffer_min ?? undefined,
-                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, fixtureId: c.fixtureId ?? null, notOf: notOfGame, guard: () => eligible(c), ruleId: rule.id,
+                        createdBy: rule.created_by, exclude, gameId: c.gameId || null, fixtureId: c.fixtureId ?? null, notOf: notOfGame, guard: () => eligible(c), ruleId: rule.id, joined: c.joins ?? null,
                         ...(replaces?.has(c) ? { replaces: replaces.get(c)!, listedAs: c.stableId } : {}) // its new channel must still be there
                     });
                     if (schedule.refused) continue;
