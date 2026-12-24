@@ -1,0 +1,39 @@
+From 9ece3a50d97599a88372ff1296c3dbe9eec922d3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:24:23 +1100
+Subject: [PATCH] test: Diagnostics opens to its own Home screen row, not the
+ menu summary beside it
+
+Settings-setup 0004 renamed the page's rows ("Top Shelf extension" is "Apple TV") and gave the menu's
+summary the same labels, so BrandDepthUITests waited for a row that is gone. It now waits for the page's
+"Home screen row" with its own value, which the summary's line can never be. The "settings.page" half is
+dropped: Diagnostics never carried that identifier.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PigTVUITests/BrandDepthUITests.swift | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/PigTVUITests/BrandDepthUITests.swift b/PigTVUITests/BrandDepthUITests.swift
+index 06408f51..679ac9e3 100644
+--- a/PigTVUITests/BrandDepthUITests.swift
++++ b/PigTVUITests/BrandDepthUITests.swift
+@@ -217,7 +217,12 @@ final class BrandDepthUITests: XCTestCase {
+             // D-44 batch 6: Diagnostics is its own page beside the menu; #279 (Apple 201): a press opens it.
+             focus(settings, id: "settings.menu.diagnostics")
+             XCUIRemote.shared.press(.select)
+-            XCTAssertTrue(settings.staticTexts["Top Shelf extension"].waitForExistence(timeout: 5) || settings.otherElements["settings.page"].exists)
++            // 1.30.0: the page's rows are "Home screen row" and "Apple TV", the same labels as the menu's summary beside it
++            // ("Home screen row: When PigTV last updated it"). Only the page's row carries a value of its own (Checking…,
++            // Not updated yet, Updated …), so the check waits for that row and the summary's line can never meet it.
++            let pageRow = settings.descendants(matching: .any).matching(NSPredicate(
++                format: "label BEGINSWITH %@ AND NOT (label CONTAINS %@)", "Home screen row", "When PigTV last updated it")).firstMatch
++            XCTAssertTrue(pageRow.waitForExistence(timeout: 5), "Diagnostics did not open: \(settings.debugDescription)")
+             shot(settings, "settings-diagnostics-\(mode)")
+             settings.terminate()
+         }
+-- 
+2.53.0
+
