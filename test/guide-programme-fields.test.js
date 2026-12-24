@@ -27,7 +27,8 @@ let server, base, token;
 
 const PLAYLIST = '#EXTM3U\n'
     + '#EXTINF:-1 tvg-id="ent" group-title="Entertainment",Entertainment One\nhttp://provider.invalid/live/u/p/1.ts\n'
-    + '#EXTINF:-1 tvg-id="espn" group-title="US Sports",ESPN\nhttp://provider.invalid/live/u/p/2.ts\n';
+    + '#EXTINF:-1 tvg-id="espn" group-title="US Sports",ESPN\nhttp://provider.invalid/live/u/p/2.ts\n'
+    + '#EXTINF:-1 tvg-id="bare" group-title="Other",Bare\nhttp://provider.invalid/live/u/p/3.ts\n';
 
 before(async () => {
     const admin = await db.users.create({ username: 'owner', role: 'admin' });
@@ -44,6 +45,10 @@ before(async () => {
     ins.run('ent', NOW + 20 * M, NOW + 80 * M, 'Doctor Who', null, 1, data({ sub: 'Wild Blue Yonder', ep: 'S2E5' }));
     ins.run('ent', NOW + 80 * M, NOW + 140 * M, 'News at Ten', null, 8, null);
     ins.run('ent', NOW + 140 * M, NOW + 200 * M, 'Late Film', null, null, data({ img: 'javascript:alert(1)' }));
+    ins.run('ent', NOW + 200 * M, NOW + 230 * M, null, null, null, data({ sub: 'Nameless Hour' }));
+    ins.run('ent', NOW + 230 * M, NOW + 260 * M, ' ', null, null, null);
+    ins.run('bare', NOW - 10 * M, NOW + 20 * M, null, null, null, null);
+    ins.run('bare', NOW + 20 * M, NOW + 80 * M, '', null, null, null);
     ins.run('espn', NOW - 10 * M, NOW + 2 * H, 'NBA: Lakers v Celtics', JSON.stringify(['Basketball']), null, null);
     ins.run('espn', NOW + 3 * H, NOW + 5 * H, 'Classic: Lakers v Celtics 2019', JSON.stringify(['Sport', 'Basketball']), null, null);
     const { LIVE_HOURS } = load('services/sportsClassify.mts');
@@ -87,6 +92,21 @@ test('#56: subtitle, episode, new and image where the guide knows them; absent w
     assert.ok(!('live' in dw1), 'live absent when not known to be live');
     assert.ok(!('image' in film), 'only an http(s) image');
     assert.doesNotMatch(raw, /images\.provider\.invalid|secret/, 'never the provider address');
+});
+
+test('#638: a programme listed without a title has one wherever clients get it, and no series rule', async () => {
+    const { byName } = await guide();
+    assert.deepEqual(byName['Entertainment One'].slice(4).map(p => p.title), ['No title', 'No title'], 'null and only spaces');
+    assert.deepEqual(byName.Bare.map(p => p.title), ['No title', 'No title'], 'null and empty');
+    const get = async (p, init) => { const r = await fetch(`${base}/api/library${p}`, { ...init, headers: { Authorization: `Bearer ${token}` } }); return { status: r.status, body: await r.json() }; };
+    const bare = (await get('/channels?limit=50')).body.channels.find(c => c.name === 'Bare');
+    assert.equal(bare.now.title, 'No title');
+    assert.equal(bare.next.title, 'No title');
+    const found = (await get('/search?q=Nameless')).body.programmes;
+    assert.deepEqual(found.map(p => [p.title, p.subtitle]), [['No title', 'Nameless Hour']], 'found by its subtitle');
+    const { validate } = load('services/recordingRules.mts');
+    const made = validate({ kind: 'series', match: 'No title', sourceId: bare.sourceId, channelId: bare.id });
+    assert.match(made.error, /has no title/);
 });
 
 test('#56: a live sport game\'s airing is live, its replay is not (from the built event list, never building one)', async () => {
