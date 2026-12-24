@@ -195,3 +195,34 @@ test('one that goes on elsewhere takes no connection a closing join still has ei
     assert.ok(got.lease);
     coordinator.releaseLease(got.lease);
 });
+
+// Codex on 4.22.0: it waited some seconds for the main provider while a backup had the channel and a connection
+test('one with a free backup copy starts there at once while the join closes, and so does one that goes on after a break', async () => {
+    const B = await db.sources.create({ type: 'xtream', name: 'Backup', url: 'http://backup.invalid', username: 'b', password: 'x', role: 'backup', priority: 1 }), d = sqlite.getDb();
+    d.prepare(`INSERT INTO channel_links (primary_source_id, primary_key, backup_source_id, backup_stream_id, method, status, rank, score, updated_at) VALUES (?, 's2', ?, '9', 'exact', 'auto', 1, 100, 1)`).run(A.id, B.id);
+    let answer;
+    try {
+        const join = book(1, { cut: false });
+        await recording(join);
+        answer = deaf(join);
+        const due = book(2), route = load('services/recordingRoute.mts'), settings = await db.settings.get(), way = await route.routeFor(scheduled.getById(due.id));
+        assert.deepEqual(way.candidates.map(c => c.providerId), [A.id, B.id]);
+        const next = route.nextWay(way, settings, null, scheduled.getById(due.id), null);
+        assert.equal(next.route.candidates[next.index].providerId, B.id, 'after a break');
+        await engine.tick();
+        assert.deepEqual([status(join), status(due)], ['recording', 'recording']);
+        assert.equal(recordings.getById(engine._activeEntry(due.id).recordingId).provider_id, B.id);
+        answer(); for (let i = 0; i < 100 && status(join) === 'recording'; i++) await sleep(50);
+        assert.equal(route.nextWay(way, settings, null, scheduled.getById(due.id), null).index, 0, 'the main one again, once it has closed');
+    } finally { answer?.(); await engine.stopAllActive(3000); await db.sources.delete(B.id); }
+});
+
+test('Record pressed on a join under way with minutes after the end keeps it on for them', async () => {
+    const join = book(1, { cut: false });
+    await recording(join);
+    const row = scheduled.getById(join.id), entry = engine._activeEntry(join.id), was = entry.hardStopTimer;
+    await engine.scheduleFromProgram({ sourceId: A.id, channelItemId: 'pos_1', title: row.title, programStart: row.program_start, programEnd: row.program_end, postBufferMin: 20, createdBy: 1 });
+    assert.equal(scheduled.getById(join.id).post_buffer_min, 20);
+    assert.notEqual(entry.hardStopTimer, was);
+    assert.ok(Math.abs(entry.hardStopTimer._idleTimeout - (row.program_end + 20 * 60000 - Date.now())) < 5000);
+});
