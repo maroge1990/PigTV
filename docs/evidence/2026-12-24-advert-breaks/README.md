@@ -16,3 +16,6 @@ Six recordings, small copies (384x216, key frames and sound). No pictures here: 
 - The limits were set on these files, so this says little about new ones.
 - The first rule for a mark that stays on in adverts failed when the mark was learned twice (212: no break found), and its first repair
   dropped the logo of 214. The rule now asks whether a mark ever goes for adverts itself; both have a test.
+- Full size, first try (b82af207): 212 lost 6 of its 8 breaks and ffmpeg took 2.7 GB. ffmpeg starts its sound filters again where the sound's
+  format changes, and `aresample=first_pts=0` then wrote silence from 0 each time: 32 hours of sound for 3.5. The small copies had one
+  format throughout and hid it. Sound is now placed by its own times; a test changes between stereo and 5.1 and starts it late.
