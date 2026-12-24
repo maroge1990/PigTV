@@ -119,14 +119,13 @@ function gameIn(schedule: ScheduledRow): string | null {
         return start !== null && holds({ start: schedule.program_start, end: schedule.program_end_original ?? schedule.program_end }, start) ? id : null;
     } catch (e) { return null; }
 }
-/** When a game begins now, or null when that is not known. The scores list has the next days; the fixtures every game to come, some without a settled time yet. */
+/** When a game begins now, or null when that is not known. The fixtures come first: they have every game to come, by the newest answer about it, some without a settled time yet. */
 function startOf(game: string | null): number | null {
     if (game === null) return null;
     try {
-        const listed = sportsDashboard.store().game(game)?.start;
-        if (listed) return listed;
         const fixture = officialGames.game(game);
-        return fixture?.startKnown && !officialGames.isOff(fixture.state) ? fixture.start : null;
+        if (!fixture) return sportsDashboard.store().game(game)?.start ?? null;
+        return fixture.startKnown && !officialGames.isOff(fixture.state) ? fixture.start : null;
     } catch (e) { return null; }
 }
 
