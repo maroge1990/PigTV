@@ -4,6 +4,7 @@ import type { Db } from '../db/types.mts';
 import { sources } from '../db.mts';
 import type * as epgParser from './epgParser.mts';
 import * as feedCheck from './feedCheck.mts';
+import * as guideReach from './guideReach.mts';
 import * as programmeSearch from './programmeSearch.mts';
 import * as epgMapping from './epgMapping.mts';
 import { normaliseName } from './epgLogoFallback.mts';
@@ -51,11 +52,11 @@ function categoriesJson(list: unknown) {
  * feed carries (nothing is trimmed by time); the Sport list (C-I) looks up to 72 h ahead, so a
  * shorter feed is called out.
  */
-export function epgCoverageLine(lastStop: number, now = Date.now()) {
-    if (!lastStop) return '[Sync] EPG coverage: no programme has an end time';
-    const ahead = Math.round((lastStop - now) / 3600000);
+export function epgCoverageLine(until: number, now = Date.now()) {
+    if (!until) return '[Sync] EPG coverage: no programme has an end time';
+    const ahead = Math.round((until - now) / 3600000);
     const short = ahead < 72 ? ' (less than the 72 h the Sport list looks ahead)' : '';
-    return `[Sync] EPG covers until ${new Date(lastStop).toISOString()}, ${ahead} h ahead${short}`;
+    return `[Sync] EPG covers until ${new Date(until).toISOString()}, ${ahead} h ahead${short}`;
 }
 
 /**
@@ -190,7 +191,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
     let allChannels = [];
     let totalProgrammes = 0;
     let batchCount = 0;
-    let lastStop = 0; // 0153: how far ahead the feed reaches (the Sport list looks 72 h ahead)
+    const lastEnds = new Map<string, number>(); // each guide channel's last programme end
     const newGen = activeGen + 1;
     let retired: number[] = []; // the backups whose guide this one replaces
     // Anything not live at this point is debris from an interrupted sync.
@@ -232,7 +233,7 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
             if (batch.programmes.length > 0) {
                 for (const p of batch.programmes) {
                     const stop = p.stop ? p.stop.getTime() : 0;
-                    if (stop > lastStop) lastStop = stop;
+                    if (stop > (lastEnds.get(p.channelId) ?? -1)) lastEnds.set(p.channelId, stop);
                 }
                 insertProgrammes(batch.programmes);
                 totalProgrammes += batch.programmes.length;
@@ -249,7 +250,8 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
         }
 
         console.log(`[Sync] EPG Parsed: ${allChannels.length} channels, ${totalProgrammes} programmes`);
-        console.log(epgCoverageLine(lastStop));
+        const until = guideReach.reachOf(lastEnds.values()); // 0153: how far ahead the feed reaches (the Sport list looks 72 h ahead)
+        console.log(epgCoverageLine(until));
         logMemory();
 
         // A feed with no programmes at all is a broken feed, not a guide
@@ -262,25 +264,25 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
 
         // #42: a guide much smaller, or reaching much less far ahead, than the one on screen is held.
         if (!acceptSmaller) {
-            const prev = db.prepare(`SELECT COUNT(*) AS n, MAX(end_time) AS stop FROM epg_programs
-                WHERE source_id = ? AND gen = ?`).get(sourceId, activeGen) as any;
+            const prev = db.prepare('SELECT COUNT(*) AS n FROM epg_programs WHERE source_id = ? AND gen = ?').get(sourceId, activeGen) as { n: number };
             const now = Date.now();
-            const prevAhead = (prev.stop || 0) - now;
+            const prevAhead = (guideReach.reach(sourceId, activeGen) ?? 0) - now;
             const shrunk = prev.n >= SHRINK.minGuide && totalProgrammes < prev.n * SHRINK.guide;
-            const shorter = prevAhead > SHRINK.guideHorizonMs && (lastStop - now) < prevAhead * SHRINK.guide;
+            const shorter = prevAhead > SHRINK.guideHorizonMs && (until - now) < prevAhead * SHRINK.guide;
             if (shrunk || shorter) {
                 await purgeEpgRows(sourceId, '=', newGen);
                 const hours = (ms: number) => Math.max(0, Math.round(ms / 3600e3));
                 throw heldError(shrunk
                     ? `Held: the guide had ${totalProgrammes.toLocaleString('en-AU')} programmes against `
                       + `${prev.n.toLocaleString('en-AU')} last time; the last good guide is kept`
-                    : `Held: the guide reached ${hours(lastStop - now)} h ahead against ${hours(prevAhead)} h; the last good guide is kept`);
+                    : `Held: the guide reached ${hours(until - now)} h ahead against ${hours(prevAhead)} h; the last good guide is kept`);
             }
         }
 
         // The swap: one small write, so readers see the old guide or
         // the new one and never a mixture or an empty table.
         retired = guideGoesLive(sourceId, newGen);
+        guideReach.remember(sourceId, newGen, until);
 
         epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
         // 0159: the Sport tab's event list is keyed on the guide version (among

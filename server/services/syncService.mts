@@ -14,6 +14,7 @@ import * as backupChannels from './backupChannels.mts';
 import * as hiddenChannels from './hiddenChannels.mts';
 import * as epgParser from './epgParser.mts';
 import * as feedCheck from './feedCheck.mts';
+import * as guideReach from './guideReach.mts';
 import * as channelLinks from './channelLinks.mts';
 import * as rawChannels from './rawChannels.mts';
 import { dropRows } from './providerRemoval.mts';
@@ -95,7 +96,7 @@ class SyncService {
         this._currentInterval = null;
         this._retries = new Map(); // #11: sourceId -> { attempt, timer }
         this._guideTimer = null;
-        this._guideAhead = new Map(); // #11: sourceId -> the active guide's last end (ms)
+        this._guideAhead = new Map(); // #11: sourceId -> how far its live guide reaches (ms)
         this._guideAlerted = new Set();
         this.resultFingerprintVersion = RESULT_FINGERPRINT_VERSION; // I-7: a test may change it
         this._switching = null; // turnToSwitch
@@ -180,11 +181,10 @@ class SyncService {
         this._retries.set(sourceId, { attempt: attempt + 1, timer });
     }
 
-    /** #11: how far each source's live guide reaches (its last programme end), re-read after syncs and hourly. */
+    /** #11: how far each source's live guide reaches (guideReach.mts), re-read after syncs and hourly. */
     guideReach(): Map<number, number> {
-        const rows = getDb().prepare(`SELECT p.source_id AS id, MAX(p.end_time) AS stop FROM epg_programs p
-            JOIN epg_state s ON s.source_id = p.source_id AND s.active_gen = p.gen GROUP BY p.source_id`).all();
-        return new Map(rows.map((r: any) => [r.id, r.stop] as [number, number]));
+        const live = getDb().prepare<[], { id: number; gen: number }>('SELECT source_id AS id, active_gen AS gen FROM epg_state').all();
+        return new Map(live.map(s => [s.id, guideReach.reach(s.id, s.gen)] as const).filter((r): r is [number, number] => r[1] !== null));
     }
 
     /** #11: raise a guide reaching less than 36 h ahead (webhook once per episode); Status reads `guideAhead()`. */

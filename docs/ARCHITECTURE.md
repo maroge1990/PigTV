@@ -168,7 +168,8 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
   (`record`, `forgetPlay`), any write on the server's connection (`total_changes()`) or another process's commit
   (`data_version`: the audit import script), or on a new database handle.
 - `/api/library/*` fill a missing logo from the EPG (by tvg-id, then by name).
-- **A guide running out** (0350, #11): a live guide whose last programme ends less than 36 h ahead is on Status's Needs
+- **A guide running out** (0350, #11): a live guide reaching less than 36 h ahead (the furthest twentieth of
+  its channels aside, so a few listing months ahead hide nothing, #629: `guideReach.mts`) is on Status's Needs
   attention and sends the `guide-stale` webhook once per episode. At start-up a source is synced when any of its feeds
   failed, was held or was cut off, or its oldest success is older than the admin's interval.
 - **Ingest-time changes only show after a sync:** a redeploy skips any source synced in the last 24 h (`syncIfStale`), so use
