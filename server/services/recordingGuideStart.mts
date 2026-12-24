@@ -1,19 +1,14 @@
 /**
- * A recording booked by hand follows its programme when the guide moves it (Mark, 24 Dec 2026, D-97), but only where the time it was
+ * A game's recording booked by hand follows it when the guide moves it (Mark, 24 Dec 2026, D-97), but only where the time it was
  * made for cannot be lost by it: a guide has no lasting id for an airing, can be wrong, rename one, or list a repeat. A rule's bookings
- * are moved by their rule (recordingRules), and what is recording already is never moved. After a guide update, with its programme gone from its time:
- *
- *   - One for a game goes, up to MOVE_WINDOW_MS, to the airing of its title the game is in, once the game itself (its official start, not the
- *     guide's) has left the time it was made for.
- *   - Any other only starts earlier, up to NUDGE_MS, and still ends where it did, so the time it was made for is recorded too; not when
- *     that time is another booking's. (One that is on later only ends later: recordingGuideEnd.)
- *
- * It goes back at once when the guide has its programme at the time it was made for again.
+ * are moved by their rule (recordingRules), and what is recording already is never moved. After a guide update, with its programme gone from its time,
+ * it goes, up to MOVE_WINDOW_MS, to the airing of its title the game is in, once the game itself has left the time it was made for: its
+ * official start, not the guide's, which was inside that time (another part of the game, or a delayed showing, never had it). It goes back
+ * at once when the guide has its programme at the time it was made for again. Anything else keeps its start; a later end is followed (recordingGuideEnd).
  */
 import * as epgMapping from './epgMapping.mts';
 import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
-import { recordingWindow } from './recordingWindow.mts';
 import { gameFor } from './recordingGuideEnd.mts';
 import type { Db } from '../db/types.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
@@ -21,14 +16,13 @@ import type { ScheduledRow } from '../db/recordingsDb.mts';
 export interface Airing { title: string; start_time: number; end_time: number; description?: string | null; data?: string | null }
 interface Episode { ep: string; sub: string }
 /** What the guide said of the programme when it last had it at the booking's time (`start`) on this guide id. */
-export interface Note { guide: string; start: number; episode: Episode; description: string | null; /** the game it is for */ game: string | null;
+export interface Note { guide: string; start: number; episode: Episode; description: string | null; /** the game that began in its slot */ game: string | null;
     /** Once it moved: the time it was made for, and every start it has had. */ made?: Slot | undefined; places?: number[] | undefined }
 interface Slot { start: number; end: number }
 interface ItemRow { item_id: string; stable_id: string | null; tvg_id: string | null; data: string | null }
 
 export const MOVE_WINDOW_MS = 6 * 60 * 60 * 1000;
 export const SAME_START_MS = 2 * 60 * 1000;
-const NUDGE_MS = 30 * 60 * 1000;
 
 export function normTitle(t: unknown): string {
     return String(t || '').toLowerCase()
@@ -87,17 +81,15 @@ const around = (db: Db, guide: string, at: number): Airing[] => db.prepare<[stri
 /** The time a booking was made for: its own, until it moves. */
 const madeFor = (schedule: ScheduledRow, note: Note): Slot => note.made ?? { start: schedule.program_start, end: schedule.program_end_original ?? schedule.program_end };
 
+const holds = (slot: Slot, at: number): boolean => slot.start <= at && slot.end > at;
+
 /** Pure: where the booking records now, when `programmes` (its channel's) no longer has its programme at its time; null when it stays. `gameStart`: when its game begins, null when not known or for none. */
-export function movedTo(schedule: ScheduledRow, programmes: Airing[], note: Note, now: number, gameStart: number | null = null): Slot | null {
-    if (airingAt(schedule, programmes, note)) return null;
-    const made = madeFor(schedule, note), during = (p: { start_time: number; end_time: number }): boolean => gameStart !== null && p.start_time <= gameStart && p.end_time > gameStart;
-    const its = programmes.filter(p => normTitle(p.title) === normTitle(schedule.title) && p.end_time > p.start_time && !otherEpisode(p, note));
-    if (gameStart !== null && !during({ start_time: made.start, end_time: made.end })) {
-        const to = its.find(p => during(p) && p.end_time > now && Math.abs(p.start_time - made.start) <= MOVE_WINDOW_MS);
-        if (to) return near(to.start_time, schedule.program_start) ? null : { start: to.start_time, end: to.start_time + made.end - made.start };
-    }
-    const early = its.filter(p => p.start_time < schedule.program_start && p.start_time >= made.start - NUDGE_MS).pop();
-    return early && schedule.program_start <= made.start ? { start: early.start_time, end: schedule.program_end } : null;
+export function movedTo(schedule: ScheduledRow, programmes: Airing[], note: Note, now: number, gameStart: number | null): Slot | null {
+    const made = madeFor(schedule, note);
+    if (gameStart === null || holds(made, gameStart) || airingAt(schedule, programmes, note)) return null;
+    const to = programmes.find(p => normTitle(p.title) === normTitle(schedule.title) && !otherEpisode(p, note) && holds({ start: p.start_time, end: p.end_time }, gameStart)
+        && p.end_time > now && Math.abs(p.start_time - made.start) <= MOVE_WINDOW_MS);
+    return to && !near(to.start_time, schedule.program_start) ? { start: to.start_time, end: to.start_time + made.end - made.start } : null;
 }
 
 function readNote(db: Db, schedule: ScheduledRow): Note | null {
@@ -112,14 +104,15 @@ function saveNote(db: Db, id: number, note: Note): void {
 }
 function writeNote(db: Db, schedule: ScheduledRow, guide: string, airing: Airing, kept: Note | null): void {
     saveNote(db, schedule.id, { guide, start: schedule.program_start, episode: episodeOf(airing), description: airing.description || null,
-        game: kept?.game ?? gameOf(schedule), made: kept?.made, places: kept?.places });
+        game: kept?.game ?? gameIn(schedule), made: kept?.made, places: kept?.places });
 }
 
-/** The game a booking records: the one it is linked to, else the one its title and time name (as its end goes by), or null. */
-function gameOf(schedule: ScheduledRow): string | null {
-    const id = scheduledDb.gameOf(schedule);
-    if (id) return id;
-    try { return gameFor(schedule, sportsDashboard.store().catalog())?.id ?? null; } catch (e) { return null; }
+/** The game that begins in a booking's time: the one it is linked to, else the one its title and time name (as its end goes by), or null. */
+function gameIn(schedule: ScheduledRow): string | null {
+    try {
+        const id = scheduledDb.gameOf(schedule) ?? gameFor(schedule, sportsDashboard.store().catalog())?.id ?? null, start = startOf(id);
+        return start !== null && holds({ start: schedule.program_start, end: schedule.program_end_original ?? schedule.program_end }, start) ? id : null;
+    } catch (e) { return null; }
 }
 /** When a game begins now, or null when that is not known. */
 function startOf(game: string | null): number | null {
@@ -190,18 +183,12 @@ export function followStart(db: Db, schedule: ScheduledRow, guide: string, now: 
     return schedule;
 }
 
-/** Does the time a booking would now begin in, before its own, belong to another? Recording longer must never cost either. */
-function meetsAnother(schedule: ScheduledRow, to: Slot): boolean {
-    const was = recordingWindow(schedule), will = recordingWindow({ ...schedule, program_start: to.start });
-    return scheduledDb.listUpcoming().some(s => { const w = recordingWindow(s); return s.id !== schedule.id && w.startsAt < was.startsAt && w.floor > will.startsAt; });
-}
-
 /** The booking at its new time, or null when it stays. All of it is written or none: without its note it could not move again. */
 function moveTo(db: Db, schedule: ScheduledRow, note: Note, to: Slot): ScheduledRow | null {
     const taken = [scheduledDb.findByProgram(schedule.source_id, String(schedule.channel_item_id), to.start, schedule.channel_stable_id),
         schedule.sport_game_id ? scheduledDb.findActiveByGame(schedule.sport_game_id, to.start, to.end, schedule.id) : null].find(s => s && s.id !== schedule.id);
-    if (taken || (to.end === schedule.program_end && to.start < schedule.program_start && meetsAnother(schedule, to))) {
-        console.log(`[Recordings] Schedule #${schedule.id} "${schedule.title}": moved in the guide onto what ${taken ? `schedule #${taken.id}` : 'another'} records; it stays`);
+    if (taken) {
+        console.log(`[Recordings] Schedule #${schedule.id} "${schedule.title}": moved in the guide onto what schedule #${taken.id} records; it stays`);
         return null;
     }
     const moved = db.transaction((): ScheduledRow | null => {
