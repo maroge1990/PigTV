@@ -1049,7 +1049,7 @@ async function tick(): Promise<void> {
                 }
                 if (!verdict.allowed) {
                     // D-93: no `clash_winner`, which would hold it for good: it starts once a provider that costs nobody is free.
-                    if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); waitsToSpare(current.id, choice.beatenBy); continue; }
+                    if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); waitsToSpare(current.id, choice.beatenBy, { joinKey: joins, full: atCap }); continue; }
                     // the reason it waits now; one that would join was not weighed against a clash: what it lost to stays
                     waitForSlot(current, verdict.reason, outlasts && verdict.reason !== CHANNEL_GONE ? null : current.clash_winner);
                     continue;
@@ -1215,7 +1215,7 @@ export {
 };
 export { cancelScheduled, cancelOffBooking, deleteRecording } from './recordingRemoval.mts';
 // Schedules (recordingSchedules.mts); linkGame is for tests: a schedule linked to its game
-export { scheduleFromProgram, linkGame, listScheduled, chooseScheduled, editScheduled, moveScheduled } from './recordingSchedules.mts';
+export { scheduleFromProgram, linkGame, listScheduled, chooseScheduled, chooseChecked, editScheduled, moveScheduled } from './recordingSchedules.mts';
 export type { ProgramAsk, MadeSchedule, Edited } from './recordingSchedules.mts';
 export { get as getFolderHealth } from './recordingFolderHealth.mts';
 // Playable files (recordingMedia.mts)
