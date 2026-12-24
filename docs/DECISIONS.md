@@ -1165,12 +1165,12 @@ reviews.
   false and `POST /api/playback/warm` answers 204, as it did while off. `warmNextChannel` is a retired setting. The unshared connection of
   D-92 is still there.
 
-### D-97. A recording booked by hand follows its programme when the guide moves it (24 Dec 2026; Mark)
+### D-97. A game's recording booked by hand follows the game when it is moved (24 Dec 2026; Mark)
 
 - **Context:** only its end followed the guide. A programme moved to another time was missed, and what replaced it was recorded. A rule's
   bookings already followed.
-- **Choice:** Mark: it follows, earlier or later. Claude's rules, after four reviews each found a guide that would lose the recording: a guide
-  alone proves no move. A game is followed when its official start moved too; anything else only starts up to 30 minutes earlier, or ends later.
+- **Choice:** Mark: it follows, earlier or later. Claude's rules, after five reviews each found a guide that would lose a recording: a guide
+  alone proves no move, so only a game is followed, when its official start moved too. Any other booking keeps its start.
 - **Consequence:** a moved booking can clash with another, which the clash rules settle as for any booking (D-42, D-93). It keeps a choice made for it in a clash.
 
 ### D-98. Poor sound rather than a lost booking (24 Dec 2026; Mark)
