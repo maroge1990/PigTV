@@ -1164,3 +1164,10 @@ reviews.
 - **Consequence:** an installed Apple app still reads the `warming` flag and has the call, so the flag stays true, `warmingEnabled` stays
   false and `POST /api/playback/warm` answers 204, as it did while off. `warmNextChannel` is a retired setting. The unshared connection of
   D-92 is still there.
+
+### D-98. Poor sound rather than a lost booking (24 Dec 2026; Mark)
+
+- **Context:** a recording took the copy with good sound (D-91) even where a later booking could record only there. That one was then missed,
+  and no list said so.
+- **Choice:** Mark: record both. The copy with wrong sound is taken when the good one would cost another booking.
+- **Consequence:** amends D-91 and D-93. A recording that finds the fault at its start begins again only on a copy no other booking needs.

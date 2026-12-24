@@ -46,9 +46,9 @@ export type Edited = { row: Row; status?: never; error?: never } | { status: num
 
 const coordinator = streamCoordinator as unknown as Coordinator;
 
-/** The engine's own step an edit needs: a running recording's stop is timed again. */
-let armHardStop: (scheduleId: number, entry: CaptureEntry) => void;
-function wire(steps: { armHardStop: typeof armHardStop }): void { ({ armHardStop } = steps); }
+/** The engine's own steps: for an edit, a running recording's stop is timed again; for a choice, what a due booking would cost is weighed as at its start. */
+let armHardStop: (scheduleId: number, entry: CaptureEntry) => void, wouldSpare: (schedule: ScheduledRow, settings: Settings) => Promise<ScheduledRow | null>;
+function wire(steps: { armHardStop: typeof armHardStop; wouldSpare: typeof wouldSpare }): void { ({ armHardStop, wouldSpare } = steps); }
 
 /**
  * Where a channel is listed now: { itemId, guideId } or null. One stream (`stableId`) can be listed under several guide ids:
@@ -229,6 +229,37 @@ function chooseScheduled(id: number, { expectBeatenBy = null }: { expectBeatenBy
     return listScheduled().find(r => r.id === id) || null;
 }
 
+/** Due bookings that wait only so as not to cost one made first its provider (the engine's last look at each): the booking they wait for. */
+const sparing: Map<number, number> = new Map();
+/** Those of them that still do, by what their rows say now. */
+function sparedNow(rows: ScheduledRow[]): Map<number, number[]> {
+    const out: Map<number, number[]> = new Map();
+    for (const [id, winnerId] of sparing) {
+        const row = rows.find(r => r.id === id), winner = rows.find(r => r.id === winnerId);
+        if (row?.status === 'waiting' && winner && !row.clash_winner && row.error === clashReason(winner)) out.set(id, [winnerId]);
+        else if (!row || row.status !== 'waiting' || !winner) sparing.delete(id);
+    }
+    return out;
+}
+function waitsToSpare(id: number, winner: ScheduledRow): void { sparing.set(id, winner.id); }
+/** chooseScheduled over the winners the viewer was asked about: for one that waits to spare another, what it would cost is worked out again first, as its providers and the recordings running may have changed since the last look. */
+async function chooseChecked(id: number, expectBeatenBy: number[]): Promise<ReturnType<typeof chooseScheduled>> {
+    const row = sparing.has(id) ? stillPending(id) : null;
+    if (row) {
+        try {
+            const winner = await wouldSpare(row, await db.settings.get()), now = stillPending(id);
+            if (sparing.has(id) && now && now.program_start === row.program_start && now.channel_stable_id === row.channel_stable_id) {
+                if (!winner) sparing.delete(id);
+                else if (winner.id !== sparing.get(id)) {
+                    setScheduleStatus(id, 'waiting', { error: clashReason(winner) }, { pendingOnly: true });
+                    waitsToSpare(id, winner);
+                }
+            }
+        } catch (e) { /* its channel cannot be found just now: as last seen */ }
+    }
+    return chooseScheduled(id, { expectBeatenBy });
+}
+
 /**
  * The upcoming/in-progress list, same as ever, plus - only when asked - schedules
  * that ended up missed or failed whose programme ended within the last 7 days
@@ -239,11 +270,12 @@ function listScheduled({ includeRecent = false, settings = null }: { includeRece
     // R6 (additive): `image` in place of image_url, the only change to these rows.
     // #12 (C-M, additive): `conflictsWith` lists the schedules this one clashes with, when there are any.
     // #12 (D-42, additive): `beatenBy` lists those that win its clashes: this one waits for them (clashReason), or
-    // for the connection a running one holds (D-93, shutOut).
+    // for the connection a running one holds (D-93, shutOut), or one that needs the only provider free for it (sparing).
     const rows = scheduledDb.listUpcoming();
     const known = settings || db.settings.getSync();
-    const found = clashOutcome(rows, known).conflicts;
-    const beatenBy = new Map([...shutOut(rows.filter(r => !noChannel(r)), known), ...holds(rows, known)]);
+    const found = clashOutcome(rows, known).conflicts, spared = sparedNow(rows);
+    for (const [id, [winner]] of spared) if (!found.get(winner!)?.includes(id)) found.set(winner!, [...(found.get(winner!) ?? []), id]); // said on both
+    const beatenBy = new Map([...spared, ...shutOut(rows.filter(r => !noChannel(r)), known), ...holds(rows, known)]);
     const upcoming = rows.map((r): Clashing => found.has(r.id) || beatenBy.has(r.id)
         ? { ...r, conflictsWith: found.get(r.id) || beatenBy.get(r.id), ...(beatenBy.has(r.id) ? { beatenBy: beatenBy.get(r.id) } : {}) } : r)
         .map(withEndView(rows)).map(withImage) as Listed<Clashing & EndView>[];
@@ -429,6 +461,6 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 
 export {
     unbook, saidUnbooked,
-    wire, scheduleFromProgram, linkGame, chooseScheduled, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
-    clashReason, CLASH_PREFIX, choiceEpoch, holds, holderOf
+    wire, scheduleFromProgram, linkGame, chooseScheduled, chooseChecked, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
+    clashReason, CLASH_PREFIX, choiceEpoch, waitsToSpare, holds, holderOf
 };
