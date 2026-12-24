@@ -8,7 +8,11 @@
  *     marks tell of (a second logo some channels keep up) says nothing, and is left out.
  *  3. A break: 50 s to 11 min without any useful mark, where most pictures differ from the one before and with at least 3 cut
  *     points (a silence, a black picture), trimmed to the first and last of them.
- *  4. Or: at least a minute of the picture shrunk between black sides, which is how some channels show their adverts.
+ *     Where a mark that says nothing still shows, silences at the spacing of adverts are asked for too: it may be the logo,
+ *     and a score box alone also goes for half-time.
+ *  4. Or: at least a minute of the picture shrunk a little between narrow black sides, which is how some channels show their
+ *     adverts, logo and all. Always the same width, more than once in a recording; an old 4:3 film has far wider sides.
+ * A missed break costs a press of a button, a wrong one a part of a game: in doubt there is no break.
  *
  * It says "not judged" when it has nothing to go by (too short to learn a mark, no mark that ever goes, no sound): Comskip
  * is asked then. The limits come from six recordings (24 Dec 2026): docs/architecture/recording.md.
@@ -28,6 +32,8 @@ const DIRECTIONS = 15; // with "no edge", half a byte
 const BORDER = 4;
 const WINDOW_SEC = 1200, WINDOW_STEP = 600, SAMPLE_SEC = 11, MIN_SAMPLES = 40;
 const MIN_BREAK = 50, MIN_SHRUNK = 60, MAX_BREAK = 660, MIN_CUT_RATE = 0.4, MIN_CUT_POINTS = 3;
+const MIN_SIDE = 5, MAX_SIDE = 24;
+const AD_SPACING = 65; // no advert is longer, so between two of them the sound goes at least this often
 const MAX_SHARE = 0.5; // more of a recording than this called adverts: the marks were not the broadcaster's
 const MAX_FRAME_GAP = 6; // key frames further apart than this cannot place a break
 
@@ -77,12 +83,22 @@ function mean(p: Uint8Array, y0: number, y1: number, x0: number, x1: number, ste
     return sum / n;
 }
 
+/** The width of the black strip at both sides of a picture shrunk a little; 0 when there is none, or a wide one. */
+function narrowSides(p: Uint8Array): number {
+    const column = (x: number): number => mean(p, 10, 180, x, x + 1);
+    const strip = (at: (x: number) => number): number => { let w = 0; while (w <= MAX_SIDE && column(at(w)) < 22) w++; return w; };
+    const left = (x: number): number => x, right = (x: number): number => WIDTH - 1 - x;
+    // The narrower one tells: beyond the other the picture itself may be dark for a while.
+    const l = strip(left), r = strip(right), w = Math.min(l, r), at = l <= r ? left : right;
+    return w >= MIN_SIDE && w <= MAX_SIDE && column(at(w + 1)) - column(at(w - 2)) >= 12 ? w : 0;
+}
+
 /** Takes the pictures and the sound as they are decoded, keeping only what the verdict needs. */
 export class Watcher {
     times: number[] = [];
     changed: number[] = [];   // 1: this picture differs from the one before
     black: number[] = [];
-    shrunk: number[] = [];
+    shrunk: number[] = [];    // how many columns are black at each side, when that is a narrow, sharp-edged strip; else 0
     level: number[] = [];     // dB, one per 0.1 s
     #now = new Uint8Array(FRAME_BYTES); // used again for every picture, as is #half: new ones pile up faster than they are cleared away
     #half = Buffer.alloc(FRAME_BYTES / 2);
@@ -102,8 +118,7 @@ export class Watcher {
         this.#before = grid;
         this.changed.push(diff / grid.length > 18 ? 1 : 0);
         this.black.push(mean(p, 8, 190, 0, WIDTH, 7) < 20 ? 1 : 0);
-        const sides = Math.max(mean(p, 10, 180, 0, 3), mean(p, 10, 180, WIDTH - 3, WIDTH));
-        this.shrunk.push(sides < 22 && mean(p, 10, 180, 0, WIDTH) > 28 ? 1 : 0);
+        this.shrunk.push(narrowSides(p));
 
         const edges = this.#now.fill(0), packed = this.#half;
         for (let y = BORDER; y < HEIGHT - BORDER; y++) {
@@ -229,12 +244,12 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
             if (start < 5) inside.unshift(start);
             if (stop > end - 5) inside.push(stop);
             const chains: number[][] = [];
-            for (const c of inside) { const last = chains.at(-1); if (last && c - last.at(-1)! <= 65) last.push(c); else chains.push([c]); }
+            for (const c of inside) { const last = chains.at(-1); if (last && c - last.at(-1)! <= AD_SPACING) last.push(c); else chains.push([c]); }
             const good = chains.filter(c => c.at(-1)! - c[0]! >= 45);
             if (!good.length) continue;
             const from = good[0]![0]!, to = good.at(-1)!.at(-1)!;
             const sure = edges.filter(c => c >= from - 0.5 && c <= to + 0.5);
-            const a = Math.max(start, start < 5 ? from : sure[0] ?? to), b = Math.min(stop, stop > end - 5 ? to : sure.at(-1) ?? from);
+            const a = Math.max(start, start < 5 ? from : sure[0] ?? to), b = Math.min(stop, sure.at(-1) ?? from);
             if (b - a >= 45 && b - a <= MAX_BREAK) out.push({ start: a, end: b });
         }
         return out;
@@ -251,11 +266,25 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     });
     const any = Uint8Array.from({ length: n }, (_, i) => (useful.some(m => m[i]) ? 1 : 0));
     const known = any.reduce((a, b) => a + b, 0) / n > 0.5;
-    const found = known ? without(any) : [];
-    const small = shareAround(Uint8Array.from(shrunk), Math.floor(31 / gap) | 1);
-    for (const [a, b] of runs(n, i => small[i]! > 0.5)) {
-        if (at(b) - at(a) >= MIN_SHRUNK && at(b) - at(a) <= MAX_BREAK && busy(at(a), at(b))) found.push({ start: at(a), end: at(b) });
-    }
+    const silent = marks.map(steady).filter(m => !useful.some(u => u.every((v, i) => v === m[i])));
+    /** Whether a mark that says nothing shows through most of it. */
+    const marked = (b: Span): boolean => {
+        const during = Array.from({ length: n }, (_, i) => i).filter(i => times[i]! >= b.start && times[i]! < b.end);
+        return silent.some(m => during.reduce((s, i) => s + m[i]!, 0) >= during.length / 2);
+    };
+    /** Silences or black pictures all the way through, as between adverts. */
+    const spaced = (b: Span): boolean => {
+        const at: number[] = [];
+        for (const c of edges) if (c >= b.start - 1 && c <= b.end + 1 && !(c - at.at(-1)! <= 5)) at.push(c);
+        return at.length >= MIN_CUT_POINTS && [b.start, ...at, b.end].every((c, i, all) => i === 0 || c - all[i - 1]! <= AD_SPACING);
+    };
+    const found = known ? without(any).filter(b => !marked(b) || spaced(b)) : [];
+    const widths = shrunk.filter(w => w > 0);
+    const width = median(widths);
+    const small = shareAround(Uint8Array.from(shrunk, w => (w > 0 && Math.abs(w - width) <= 1 ? 1 : 0)), Math.floor(31 / gap) | 1);
+    const shrinks = runs(n, i => small[i]! > 0.5).map(([a, b]) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
+        stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop) && edges.some(c => c >= start - 3 && c <= stop + 3));
+    if (shrinks.length > 1) found.push(...shrinks);
 
     const breaks: Span[] = [];
     for (const f of found.sort((a, b) => a.start - b.start)) {

@@ -29,7 +29,7 @@ function* television({ seconds, ads = [], calm = [], logo = true, stay = false, 
         const mark = (x0, y0) => { for (let y = y0; y < y0 + 14; y++) for (let x = x0; x < x0 + 30; x++) p[y * W + x] = (x - x0) % 10 < 5 ? 255 : 0; };
         if (logo && !ad && !inside(calm, t)) mark(330, 14);
         if (stay) mark(20, 190);
-        if (ad && shrink) for (let y = 0; y < H; y++) { p.fill(0, y * W, y * W + 6); p.fill(0, (y + 1) * W - 6, (y + 1) * W); }
+        if (ad && shrink) for (let y = 0; y < H; y++) { p.fill(0, y * W, y * W + 11); p.fill(0, (y + 1) * W - 11, (y + 1) * W); }
         yield { t, p };
     }
 }
@@ -88,6 +88,44 @@ test('talk without the logo just before the adverts is not skipped: a pause in i
     const seen = { times, changed: times.map(t => (bare(t) ? 1 : 0)), black: times.map(() => 0), shrunk: times.map(() => 0),
         level: Array.from({ length: n * EVERY * 10 + 10 }, (_, k) => (ADS.some(([a, b]) => k >= a * 10 && k <= b * 10 + 5) && k % 300 < 5 ? 5 : inside([talk], k / 10) && k % 200 < 4 ? 45 : 70)) };
     near(judge(seen, [Uint8Array.from(times, t => (bare(t) ? 0 : 1))]).breaks, ADS);
+});
+
+/** What was seen and heard, made straight from the times: `quiet` where the sound goes for half a second, `black` a black picture. */
+function made({ seconds = 3600, busy, quiet = [], black = [], shrunk = () => 0, marks }) {
+    const times = Array.from({ length: seconds / EVERY }, (_, i) => i * EVERY);
+    const level = Array.from({ length: seconds * 10 }, () => 70);
+    for (const q of quiet) for (let k = 0; k < 5; k++) if (q * 10 + k < level.length) level[Math.round(q * 10) + k] = 0;
+    const seen = { times, changed: times.map(t => (busy(t) ? 1 : 0)), black: times.map(t => (black.includes(t) ? 1 : 0)), shrunk: times.map(shrunk), level };
+    return judge(seen, marks.map(m => Uint8Array.from(times, t => (m(t) ? 1 : 0))));
+}
+const every30 = ([a, b]) => Array.from({ length: (b - a) / 30 + 1 }, (_, k) => a + k * 30);
+
+test('an old 4:3 film between black sides is not a break, and neither is one shrunk stretch alone', () => {
+    const film = (t) => t >= 1500 && t < 1800;
+    for (const width of [48, 11]) {
+        assert.deepEqual(made({ busy: film, quiet: every30([1500, 1800]), shrunk: t => (film(t) ? width : 0), marks: [() => true] }).breaks, []);
+    }
+    // And from the pictures themselves: twice, with cuts and silences, but sides as wide as 4:3 has them.
+    const w = new Watcher(), tv = { seconds: 1200, ads: ADS, logo: false };
+    for (const { t, p } of television(tv)) {
+        if (inside(ADS, t)) for (let y = 0; y < H; y++) { p.fill(0, y * W, y * W + 48); p.fill(0, (y + 1) * W - 48, (y + 1) * W); }
+        w.picture(t, p);
+    }
+    const s = sound(tv);
+    for (let i = 0; i < s.length; i += 1600) w.sound(i / 16000, s.subarray(i, i + 1600));
+    assert.deepEqual(w.verdict().breaks, []);
+});
+
+test('with a logo that never goes, the score box alone does not make a break of half-time or of talk after the match', () => {
+    const studio = [1500, 2036], after = [3000, 3600], ads = [2400, 2580];
+    const play = (t) => !inside([studio, after, ads], t);
+    const v = made({ busy: t => !play(t), black: [1502, 1700, 2034, 3002, 3300], quiet: every30(ads), marks: [() => true, play] });
+    near(v.breaks, [ads]); // real adverts under that logo are still found: silences all the way through
+});
+
+test('at the end of the file too a break ends at a silence', () => {
+    const ads = [3300, 3480], bare = (t) => t >= ads[0];
+    near(made({ busy: bare, quiet: every30(ads), marks: [t => !bare(t)] }).breaks, [ads]);
 });
 
 test('the logo hidden while the picture hardly changes is not a break', () => {
