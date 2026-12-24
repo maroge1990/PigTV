@@ -1156,6 +1156,15 @@ reviews.
 - **Consequence:** an alert can be up to a minute late. Quiet hours (10 pm to 7 am) start on and can be changed: Claude's proposal,
   not confirmed by Mark. The key is a file on the server only.
 
+### D-96. Nothing starts the next channel ahead of a play (24 Dec 2026; Mark)
+
+- **Context:** a server could start the channel a viewer would probably play next on a spare connection (R12). It was fixed as off (D-92),
+  so it never ran, and playback, admission and the relay each carried a branch for it.
+- **Choice:** Mark: remove it. Everything else plays, records and hands over connections as before.
+- **Consequence:** an installed Apple app still reads the `warming` flag and has the call, so the flag stays true, `warmingEnabled` stays
+  false and `POST /api/playback/warm` answers 204, as it did while off. `warmNextChannel` is a retired setting. The unshared connection of
+  D-92 is still there.
+
 ### D-97. A game's recording booked by hand follows the game when it is moved (24 Dec 2026; Mark)
 
 - **Context:** only its end followed the guide. A programme moved to another time was missed, and what replaced it was recorded. A rule's
