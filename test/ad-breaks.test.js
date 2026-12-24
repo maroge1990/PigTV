@@ -81,6 +81,15 @@ test('the logo is not taken for a mark that stays on because the score box goes 
     assert.equal(judge(seen, [logo, score]).breaks.length, 2);
 });
 
+test('talk without the logo just before the adverts is not skipped: a pause in it is not the silence between adverts', () => {
+    // Half-time studio talk (24 Dec 2026): no logo, many cuts, short pauses, then the adverts.
+    const n = 600, times = Array.from({ length: n }, (_, i) => i * EVERY), talk = [ADS[1][0] - 60, ADS[1][0]];
+    const bare = (t) => inside([...ADS, talk], t);
+    const seen = { times, changed: times.map(t => (bare(t) ? 1 : 0)), black: times.map(() => 0), shrunk: times.map(() => 0),
+        level: Array.from({ length: n * EVERY * 10 + 10 }, (_, k) => (ADS.some(([a, b]) => k >= a * 10 && k <= b * 10 + 5) && k % 300 < 5 ? 5 : inside([talk], k / 10) && k % 200 < 4 ? 45 : 70)) };
+    near(judge(seen, [Uint8Array.from(times, t => (bare(t) ? 0 : 1))]).breaks, ADS);
+});
+
 test('the logo hidden while the picture hardly changes is not a break', () => {
     const v = look({ seconds: 1200, ads: ADS, calm: [[500, 700]] });
     near(v.breaks, ADS);
