@@ -22,6 +22,11 @@ live parts of `SWIFT-CLIENT-HANDOFF.md` on 13 October 2026; their history (the C
 - **Pairing (since 4.1.0, D-89).** `pairing` (an integer, `1` now; a server that does not send it is `0`) also answers in the fallback.
   It moves only when the app and the server need each other's newer build. An app built for a higher number says to update the
   server, one built for a lower number says to update the app; nothing is inferred from version numbers.
+- **`serverId` in `/api/info` (#645).** A random id made once and kept in the database, so the app knows its server at any address
+  (its downloads are kept by it). Missing on an older server, in the fallback, and when it can't be read: then the client can't
+  tell. It means the same data, not the same machine (a copy of the database has it too), and anyone can read or claim it: a
+  client **never sends a saved sign-in to an address because its id matches**. It only keeps and shows what it holds for the
+  same account, after a normal sign-in there.
 - **Minimum server for the Apple app: 0476 (from Apple 196, D-53).** The app refuses a server whose `build` parses as an integer below 476
   ("This PigTV server is too old for this app. Update the server, then try again."); a build that does not parse is accepted. From 196
   it assumes these flags are on and no longer reads them, so they must stay `true`, and their routes stay, while any Apple build from 196
