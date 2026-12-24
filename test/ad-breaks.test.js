@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
-const { Watcher, WIDTH: W, HEIGHT: H } = require('../server/services/adBreaks.mts');
+const { Watcher, judge, WIDTH: W, HEIGHT: H } = require('../server/services/adBreaks.mts');
 
 // The advert-break finder on made-up television: one small grey picture every 2 seconds, and its sound.
 const EVERY = 2;
@@ -60,6 +60,25 @@ test('breaks are the stretches without the logo, from their first silence to the
 
 test('a second mark that stays on through adverts does not hide them', () => {
     near(look({ seconds: 1200, ads: ADS, stay: true }).breaks, ADS);
+});
+
+test('a mark that stays on is known for one also when it was learned twice', () => {
+    // A 4K match (24 Dec 2026): two boxes for the one small mark at the bottom right, each vouching for the other.
+    const n = 600, ad = (i) => inside(ADS, i * EVERY);
+    const each = (f) => Array.from({ length: n }, (_, i) => f(i));
+    const seen = { times: each(i => i * EVERY), changed: each(i => (ad(i) ? 1 : 0)), black: each(() => 0), shrunk: each(() => 0),
+        level: Array.from({ length: n * EVERY * 10 }, (_, k) => (inside(ADS, k / 10) && k % 300 < 5 ? 0 : 70)) };
+    const on = Uint8Array.from(each(() => 1)); on.fill(0, 0, 25); // most of the recording, not all of it
+    const marks = [Uint8Array.from(each(i => (ad(i) ? 0 : 1))), on, on];
+    assert.equal(judge(seen, marks).breaks.length, 2);
+});
+
+test('the logo is not taken for a mark that stays on because the score box goes more often', () => {
+    const n = 600, times = Array.from({ length: n }, (_, i) => i * EVERY), ad = (t) => inside(ADS, t), replay = (t) => t % 200 >= 100;
+    const seen = { times, changed: times.map(t => (ad(t) || replay(t) ? 1 : 0)), black: times.map(() => 0), shrunk: times.map(() => 0),
+        level: Array.from({ length: n * EVERY * 10 }, (_, k) => (inside(ADS, k / 10) && k % 300 < 5 ? 0 : 70)) };
+    const logo = Uint8Array.from(times, t => (ad(t) ? 0 : 1)), score = Uint8Array.from(times, t => (ad(t) || replay(t) ? 0 : 1));
+    assert.equal(judge(seen, [logo, score]).breaks.length, 2);
 });
 
 test('the logo hidden while the picture hardly changes is not a break', () => {

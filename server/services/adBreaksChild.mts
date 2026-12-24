@@ -11,8 +11,8 @@ import type { Socket } from 'node:net';
 export interface BreaksJob { ffmpeg: string; file: string; seconds: number }
 
 const job = JSON.parse(process.argv[2]!) as BreaksJob;
-// No closer than this: a channel that sends a key frame twice a second would otherwise fill the memory over a long night.
-const every = Math.max(0.9, (job.seconds || 0) / 15000);
+// One picture about every 2 seconds, further apart in a very long recording: each is kept (about 20 KB) until the end.
+const every = Math.max(1.8, (job.seconds || 0) / 12000);
 const proc = spawn(job.ffmpeg, ['-nostdin', '-hide_banner', '-nostats', '-v', 'info', '-threads', '1', '-skip_frame', 'nokey', '-i', job.file,
     '-map', '0:v:0', '-vf', `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${every})',scale=${WIDTH}:${HEIGHT},format=gray,showinfo=checksum=0`,
     '-fps_mode', 'passthrough', '-threads', '1', '-f', 'rawvideo', 'pipe:1',

@@ -2,7 +2,7 @@
  * Commercial break detection.
  *
  * Finds the breaks in a finished recording: first by PigTV's own look at the broadcaster's marks (adBreaks.mts, in a
- * process of its own), then, when that has nothing to go by or fails, with Comskip. It
+ * process of its own), then, when that finds none, has nothing to go by or fails, with Comskip. It
  * marks rather than cuts, deliberately: a false positive removes programme
  * content permanently and is only discovered while watching, whereas a missed
  * advert is a mild irritation. Marking is reversible, lets the detection be
@@ -190,7 +190,7 @@ function collect(outDir: string, filePath: string, result: Run): Omit<Detection,
 }
 
 /**
- * Detect breaks in a finished file: by our own look, else by Comskip. Each has `timeoutMs` to itself.
+ * Detect breaks in a finished file: by our own look, else (it found none, or could not judge) by Comskip. Each has `timeoutMs` to itself.
  */
 async function detect(filePath: string, { iniPath, durationSec = 0, timeoutMs = postTimeoutMs(durationSec), threads = COMSKIP_THREADS, signal = null }:
     { iniPath?: string; durationSec?: number | null; timeoutMs?: number; threads?: number; signal?: AbortSignal | null } = {}): Promise<Detection> {
@@ -207,16 +207,19 @@ async function detect(filePath: string, { iniPath, durationSec = 0, timeoutMs = 
     const elapsed = () => Math.round((Date.now() - started) / 1000);
     const own = await look(filePath, Number(durationSec) || 0, { timeoutMs, signal });
     if (own.stopped) return { ok: false, breaks: [], stopped: true, elapsedSec: elapsed() };
-    if (own.judged) {
+    if (own.breaks.length) {
         return { ok: true, by: 'pigtv', elapsedSec: elapsed(),
             breaks: own.breaks.map(b => ({ startMs: Math.round(b.start * 1000), endMs: Math.round(b.end * 1000) })) };
     }
     const comskip = await isAvailable();
-    console.log(`[AdDetect] Our own look did not judge it (${own.why})${comskip ? '; asking Comskip' : ''}`);
+    console.log(`[AdDetect] Our own look ${own.judged ? 'found none' : `did not judge it (${own.why})`}${comskip ? '; asking Comskip' : ''}`);
+    const none = (): Detection => ({ ok: true, by: 'pigtv', breaks: [], elapsedSec: elapsed() });
+    if (!comskip && own.judged) return none();
     if (!comskip) return { ok: false, breaks: [], error: `Could not tell the breaks apart (${own.why}), and Comskip is not installed in this image`, elapsedSec: elapsed() };
     const { outDir, args } = prepareRun(filePath, iniPath, { threads });
     const result = await runProcess('comskip', args, { timeoutMs, signal });
     const found = { ...collect(outDir, filePath, result), elapsedSec: elapsed() };
+    if (!found.ok && !result.stopped && own.judged) return none(); // a second opinion that could not be had
     return result.timedOut && !own.failed ? { ...found, retry: 'never' } : found; // hours of work that would end the same way
 }
 
