@@ -8,7 +8,6 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
-import { noteAiring, followedFrom, wasAt, normTitle } from './recordingGuideStart.mts';
 import { clashOutcome, shutOut, waitsNow } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
@@ -71,8 +70,6 @@ function listingOf(sourceId: number, itemId: string, stableId: string | null = n
     return at || (rows.length ? { itemId: rows[0]!.itemId, guideId: null } : null);
 }
 
-/** D-97: asked for at a time the guide has moved a booking from, where it has another episode now. */
-const OTHER_EPISODE = 'The guide has moved the episode you set to record at that time, and it still records at its new time. Another episode is on at that time now.';
 /** The slot a rule asks for is booked for another game (scheduleFromProgram). */
 class SlotTaken extends Error {}
 
@@ -123,14 +120,6 @@ async function scheduleFromProgram({
         // By the channel's identity: its list position may hold another channel's booking since a reorder (#377).
         const stableId = channelIdentity(sourceId, channelItemId);
         const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart, stableId);
-        // D-97: asked for where the guide has moved it from (sent twice, or from a guide read before): that booking, never a second one
-        const followed = ruleId === null && !(existing && normTitle(existing.title) === normTitle(title))
-            ? followedFrom(getDb(), { sourceId: Number(sourceId), channelItemId: String(channelItemId), stableId, title, description, start: programStart }) : null;
-        const itsGame = followed && scheduledDb.gameOf(followed.row);
-        if (followed && !(validGameId(gameId) && itsGame && itsGame !== gameId)) {
-            if (followed.unclear) throw refusal('programme_moved', followed.row, OTHER_EPISODE);
-            return reused(linkGame(followed.row, gameId));
-        }
         // Codex on 4.4.0 (round 2, high): the slot is another game's: a rule neither counts it as this game's booking nor gives
         // up the one it has. Thrown, so nothing of this transaction stays
         // (round 3: also one booked for a Test's day, whose game is in schedule_fixture alone, and one asked for by such a day: `fixtureId`)
@@ -179,7 +168,6 @@ async function scheduleFromProgram({
         if (err instanceof SlotTaken) return { refused: true };
         throw err;
     }
-    if (!answer.refused && !answer.alreadyScheduled && answer.rule_id === null) noteAiring(getDb(), answer);
     if (replaced) saidUnbooked(replaced, ruleId, 'game moved to another channel');
     return answer;
 }
@@ -372,10 +360,7 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
         const identity: string | null = stableId || channelIdentity(sourceId, channelItemId);
         const sameFeed = Number(row.source_id) === sourceId
             && (row.channel_stable_id ? row.channel_stable_id === identity : String(row.channel_item_id) === channelItemId);
-        // D-97: or it was, and the guide has moved it on since
-        const was = sameFeed ? wasAt(getDb(), row, programStart)?.now : null;
-        if (sameFeed && (Number(row.program_start) === programStart || was === 'gone')) return { same: row };
-        if (was === 'other') return { status: 409, error: OTHER_EPISODE };
+        if (sameFeed && Number(row.program_start) === programStart) return { same: row };
         const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart, identity);
         if (there && there.id !== id) return { status: 409, error: `Something else is already set to record on ${there.channel_name || 'that channel'} at that time.` };
         // #347 (Codex sign-off): one game, one active schedule per airing, as POST /recordings/schedule: never moved onto an
@@ -395,7 +380,6 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
     })();
     if (result.error) return result;
     if (result.same) return { row: listScheduled().find(r => r.id === id) || withImage(result.same) };
-    noteAiring(getDb(), result.to!);
     forgetGone(id);
     coordinator.clearPrompt(id); // a viewer asked for the old channel's connection is asked no more
     choiceEpoch++; // a start under way re-checks (startStillWanted: the row no longer names its channel)
@@ -457,8 +441,6 @@ function clashReason(winner: ScheduledRow): string {
 }
 const CLASH_PREFIX = 'Clashes with ';
 let choiceEpoch = 0;
-/** The guide moved a booking (recordingGuideStart): nobody is asked for its old time, and a start under way looks again at who records. */
-function movedInGuide(id: number): void { coordinator.clearPrompt(id); choiceEpoch++; }
 
 /**
  * 0411 (0410 Codex round 1, high): the schedules each one waits for, by id: those that win its clash now (clashOutcome,
@@ -480,5 +462,5 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 export {
     unbook, saidUnbooked,
     wire, scheduleFromProgram, linkGame, chooseScheduled, chooseChecked, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
-    clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, waitsToSpare, holds, holderOf
+    clashReason, CLASH_PREFIX, choiceEpoch, waitsToSpare, holds, holderOf
 };

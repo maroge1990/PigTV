@@ -9,6 +9,6 @@ import { providerValues } from '../services/logKeep.mts';
 // it is being opened must not open it a second time (null: asked again at the next line).
 keepIn(roots.LOGS_DIR, () => {
     if (!isOpen()) return null;
-    const rows = getDb().prepare<[], { data: string }>('SELECT data FROM app_sources').all();
+    const rows = getDb().prepare<[], { data: string }>('SELECT data FROM app_sources UNION ALL SELECT m3u_login FROM provider_accounts WHERE m3u_login IS NOT NULL').all();
     return providerValues(rows.map(r => JSON.parse(r.data)));
 });
