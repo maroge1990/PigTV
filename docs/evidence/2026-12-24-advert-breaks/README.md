@@ -1,6 +1,6 @@
 # Advert breaks: our own look against the breaks read by eye (24 Dec 2026)
 
-Six recordings, small copies (384x216, key frames and sound). No pictures here: they are broadcasts. Edges by eye are good to about 10 s.
+Six recordings, at full size (50df9769, ffmpeg 8.0.1). No pictures here: they are broadcasts. Edges by eye are good to about 10 s.
 
 | Recording | By eye | Comskip | Ours |
 |---|---|---|---|
@@ -11,8 +11,8 @@ Six recordings, small copies (384x216, key frames and sound). No pictures here: 
 | 218 cricket, 4K, 7 min | 1 | 1 | not judged, so Comskip |
 | 219 quiz, 720p, 4 min | 1 | 1 | not judged, so Comskip |
 
-- No mark covers live play. One starts about 19 s early, over half-time studio talk (216). Several start late or end early (212 twice, 216
-  twice): those leave some adverts in, and take nothing out.
+- No mark covers live play, and none starts more than 10 s early. The first of 214 also covers the sponsor and titles after its adverts
+  (36 s). Several start late or end early, the last of 216 by 103 s: those leave some adverts in.
 - The limits were set on these files, so this says little about new ones.
 - The first rule for a mark that stays on in adverts failed when the mark was learned twice (212: no break found), and its first repair
   dropped the logo of 214. The rule now asks whether a mark ever goes for adverts itself; both have a test.
@@ -24,3 +24,5 @@ Six recordings, small copies (384x216, key frames and sound). No pictures here: 
   match up fails. Small copies did not show this one either: only a full-size run counts as proof.
 - Full size, third try (d0b7eb32): all 32 found, the same twice. One began 33 s early, over studio talk without the logo (216). A break
   now begins and ends only where the sound goes altogether or the picture is black, not at a pause in talk.
+- Full size, last run (50df9769), one ffmpeg thread on a Ryzen 9600X: 212 took 301 s, the HD ones 46 to 79 s; ffmpeg took up to 367 MB and
+  node up to 570 MB. Not measured on the server's slower processor.
