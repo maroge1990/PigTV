@@ -2,6 +2,7 @@ import { inspect, format } from 'node:util';
 import { redact, stripUrls } from '../redact.mts';
 import { maskSecrets } from '../services/secretMask.mts';
 import { keep, keeping } from '../services/logFiles.mts';
+import { keptText } from '../services/logKeep.mts';
 
 // Every line the server logs goes through here, so a log call that forgets redact() still prints nothing it should not. Its
 // own module, so index.mts (and each worker thread, which has a console of its own) can have it done before the next
@@ -37,11 +38,6 @@ export function lineOf(args: unknown[], problem: boolean): string {
     return problem ? maskSecrets(stripUrls(text)) : redact(text);
 }
 
-// A failed lookup or connection names its host with no scheme around it: the kept copy loses that too.
-const NAMED_HOST = /\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|ECONNRESET|EHOSTUNREACH|resolve hostname) [\w.-]*[a-z][\w-]*\.[\w.-]+(:\d+)?/gi;
-/** A printed line as it is kept for 30 days: an ordinary line loses its addresses there too. */
-const keptLine = (line: string, problem: boolean): string => (problem ? line : maskSecrets(stripUrls(line))).replace(NAMED_HOST, '$1 [host]');
-
 for (const [level, problem] of [['log', false], ['info', false], ['debug', false], ['warn', true], ['error', true]] as const) {
     const print = console[level].bind(console);
     console[level] = (...args: unknown[]) => {
@@ -49,6 +45,7 @@ for (const [level, problem] of [['log', false], ['info', false], ['debug', false
         let line: string;
         try { line = lineOf(args, problem); } catch { line = '[a line that could not be written]'; }
         print('%s', line);
-        if (keeping()) { try { keep(keptLine(line, problem)); } catch { /* printed already */ } }
+        // The copy kept for 30 days holds less (services/logKeep.mts).
+        if (keeping()) { try { const kept = keptText(args); if (kept !== null) keep(kept); } catch { /* printed already */ } }
     };
 }

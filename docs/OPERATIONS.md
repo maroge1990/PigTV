@@ -117,9 +117,14 @@ the container as healthy/unhealthy.
 The container's own log goes with every update (the container is made anew), so PigTV also keeps what it logs in
 `data/logs/` (on Unraid `/mnt/user/appdata/pigtv/data/logs/`): one file a day, `pigtv-YYYY-MM-DD.log`, days and times in
 UTC, for 30 days. The folder stays under 200 MB: a day keeps 50 MB at most and says when it is full, and the oldest days
-go first. The files are readable by their owner only. Addresses, logins in addresses and anything that looks like a
-password or token are removed before a line is written (best effort, as for crash records below), so treat them as
-admin-only. A weekly appdata backup can keep them: they are small and capped. They are not in the database backups.
+go first. The files are readable by their owner only, and a folder or file that is a link is not written to.
+
+The kept copy holds less than the container's log: the first line of each message, an error as its name, code and place,
+no objects' contents and no raw ffmpeg output. Addresses, hosts, logins, tokens and the providers' own names and passwords
+are removed before a line is written (best effort, so treat the files as admin-only). A separate process does the writing:
+a disk that stops answering loses lines, never a recording or a play. A start refused because the database is too old is
+only in the container's own log. A weekly appdata backup can keep the files: they are small and capped. They are not in
+the database backups.
 
 ## Crashes and restarts
 
