@@ -1,0 +1,174 @@
+From a3efd2275a957c441c4f28b1fc4fce1e022690e7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:14:20 +0000
+Subject: [PATCH 8/8] Sport: what Codex found in its second round
+
+A narrow iPad window has the iPhone's Sport home (Mark, 23 Dec), a filter's choice that has gone falls back to All, and
+the source checks follow the code this series removed.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/SportUI/SportFrontView.swift  | 8 +++++++-
+ PigKit/Sources/SportUI/SportHomePage.swift   | 9 ++++++---
+ PigKit/Sources/SportUI/SportListFilter.swift | 5 ++++-
+ PigTVTests/SportHoldMenuTests.swift          | 2 --
+ PigTVTests/SportHomePhoneTests.swift         | 9 +++++++++
+ PigTVTests/SportListFilterTests.swift        | 9 +++++++++
+ PigTVUITests/SportHeaderPinUITests.swift     | 2 +-
+ 7 files changed, 36 insertions(+), 8 deletions(-)
+
+diff --git a/PigKit/Sources/SportUI/SportFrontView.swift b/PigKit/Sources/SportUI/SportFrontView.swift
+index ee14e33f..f1003bf6 100644
+--- a/PigKit/Sources/SportUI/SportFrontView.swift
++++ b/PigKit/Sources/SportUI/SportFrontView.swift
+@@ -11,6 +11,12 @@ struct SportFrontView: View {
+     static let origin = "sport-front"
+     let app: AppModel
+     let browse: BrowseModel
++    #if os(iOS)
++    @Environment(\.horizontalSizeClass) private var sizeClass
++
++    /// The iPhone's page: on an iPhone, and in an iPad window too narrow for the columns (Mark, 23 Dec 2026).
++    nonisolated static func phone(isPad: Bool = PadIdiom.isPad, width: UserInterfaceSizeClass?) -> Bool { !isPad || width == .compact }
++    #endif
+ 
+     var body: some View {
+         NavigationStack {
+@@ -22,7 +28,7 @@ struct SportFrontView: View {
+         }
+         #if os(iOS)
+         // 1.8.0 (A3, Mark 14 Dec: Sport screens only): no header row on the iPad; the pig sits on the tab line, top-left.
+-        .overlay(alignment: .topLeading) { if PadIdiom.isPad { SportPadPig() } }
++        .overlay(alignment: .topLeading) { if !Self.phone(width: sizeClass) { SportPadPig() } }
+         #endif
+         // The event page and channel picker belong to the screen (SportPresenter), with the plays' origin.
+         .sportPages(app: app, browse: browse, clock: Date(), origin: Self.origin)
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index b6cbf412..cea7e5d6 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -304,6 +304,9 @@ struct SportHomePage: View {
+     /// #452 (Codex R2, high): All live games emptied by a refresh while a pop-up is over it closes once that has gone.
+     @State private var autoClose = SportListAutoClose()
+     @Environment(\.sportPresenter) private var presenter
++    #if os(iOS)
++    @Environment(\.horizontalSizeClass) private var sizeClass
++    #endif
+     #if os(tvOS)
+     @FocusState private var focus: String?
+     /// Focus has come into the page since it appeared (the first arrival is steered to the first live game).
+@@ -348,13 +351,13 @@ struct SportHomePage: View {
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
+             #if os(iOS)
+-            if PadIdiom.isPad {
++            if SportFrontView.phone(width: sizeClass) {
++                phonePage(now: context.date)
++            } else {
+                 GeometryReader { proxy in
+                     page(size: proxy.size, now: context.date)
+                 }
+                 .ignoresSafeArea()
+-            } else {
+-                phonePage(now: context.date)
+             }
+             #else
+             GeometryReader { proxy in
+diff --git a/PigKit/Sources/SportUI/SportListFilter.swift b/PigKit/Sources/SportUI/SportListFilter.swift
+index 3b969897..ace4df42 100644
+--- a/PigKit/Sources/SportUI/SportListFilter.swift
++++ b/PigKit/Sources/SportUI/SportListFilter.swift
+@@ -73,6 +73,9 @@ nonisolated enum SportListFilter {
+         return out
+     }
+ 
++    /// A choice made in the pop-up, applied after it has gone: nil (its "All …") when a refresh meanwhile took it away.
++    static func applied(_ picked: Option, choices: [String]) -> String? { picked.value.flatMap { choices.contains($0) ? $0 : nil } }
++
+     /// The pill's words, the same on the TV and the iPad: the chosen value, else the filter's name (#451, 1.21.0: before,
+     /// its "All …").
+     static func label(_ kind: Kind, value: String?) -> String { value ?? kind.name }
+@@ -168,7 +171,7 @@ struct SportListFilterPill: View {
+     private func applyPicked() {
+         guard let option = picked else { return }
+         picked = nil
+-        set(option.value)
++        set(SportListFilter.applied(option, choices: choices))
+     }
+ }
+ 
+diff --git a/PigTVTests/SportHoldMenuTests.swift b/PigTVTests/SportHoldMenuTests.swift
+index 88559a78..56b3ad36 100644
+--- a/PigTVTests/SportHoldMenuTests.swift
++++ b/PigTVTests/SportHoldMenuTests.swift
+@@ -320,11 +320,9 @@ final class SportHoldMenuTests: XCTestCase {
+         XCTAssertTrue(show(pages.generation))
+         XCTAssertTrue(SportRecordFlow.lateFailureShows(pressed: app.presenter.generation, presenter: app.presenter,
+                                                        browse: browse, current: browse))
+-        // The menu hands its screen's presenter to the flow.
+         let flow = try SourceFiles.text("SportGameCard.swift")
+         XCTAssertTrue(flow.contains("let pagesPressed = pages?.generation"))
+         XCTAssertEqual(flow.components(separatedBy: "pages: pages, pagesPressed: pagesPressed) else { return }").count - 1, 2)
+-        XCTAssertTrue(flow.contains("flow.run(item, event: event, game: game, team: team, card: card, pages: pages)"))
+     }
+ 
+     /// Fails before the 1.19.0 Codex R1 fix (medium): the held row reached only the Apple TV's focus code, so on the iPad
+diff --git a/PigTVTests/SportHomePhoneTests.swift b/PigTVTests/SportHomePhoneTests.swift
+index aee408aa..6e83b4d2 100644
+--- a/PigTVTests/SportHomePhoneTests.swift
++++ b/PigTVTests/SportHomePhoneTests.swift
+@@ -39,6 +39,15 @@ final class SportHomePhoneTests: XCTestCase {
+ }
+ 
+ #if os(iOS)
++final class SportNarrowWindowTests: XCTestCase {
++    /// Mark, 23 Dec 2026: an iPad window too narrow for the columns shows the iPhone's page.
++    func testANarrowIPadWindowHasTheIPhonesSportHome() {
++        XCTAssertTrue(SportFrontView.phone(isPad: true, width: .compact))
++        XCTAssertFalse(SportFrontView.phone(isPad: true, width: .regular))
++        XCTAssertTrue(SportFrontView.phone(isPad: false, width: .regular), "a large iPhone on its side")
++    }
++}
++
+ /// The page and its two lists as an iPhone draws them. Holds and pulls stay in PigTVUITests.
+ @MainActor
+ final class SportHomePhoneHostedTests: XCTestCase {
+diff --git a/PigTVTests/SportListFilterTests.swift b/PigTVTests/SportListFilterTests.swift
+index af891097..8c35b5d3 100644
+--- a/PigTVTests/SportListFilterTests.swift
++++ b/PigTVTests/SportListFilterTests.swift
+@@ -21,6 +21,15 @@ final class SportListFilterTests: XCTestCase {
+         XCTAssertEqual(Set(cricket.map(\.id)).count, cricket.count, "the rows' ids are unique")
+     }
+ 
++    /// Fails before the iPhone review's fix: a sport whose last game ended as the pop-up closed was still chosen, and the
++    /// list was empty.
++    func testAChoiceThatWentWhileThePopUpClosedFallsBackToAll() {
++        let golf = SportListFilter.Option(title: "Golf", value: "Golf", chosen: false)
++        XCTAssertEqual(SportListFilter.applied(golf, choices: ["Football", "Golf"]), "Golf")
++        XCTAssertNil(SportListFilter.applied(golf, choices: ["Football"]))
++        XCTAssertNil(SportListFilter.applied(.init(title: "All sports", value: nil, chosen: false), choices: ["Football"]))
++    }
++
+     func testAFilterWithoutAllHasOnlyItsChoices() {
+         let order = SportListFilter.options(all: nil, choices: SportHomeRules.Order.allCases.map(\.title),
+                                             value: SportHomeRules.Order.startTime.title)
+diff --git a/PigTVUITests/SportHeaderPinUITests.swift b/PigTVUITests/SportHeaderPinUITests.swift
+index dc68e148..c3134b39 100644
+--- a/PigTVUITests/SportHeaderPinUITests.swift
++++ b/PigTVUITests/SportHeaderPinUITests.swift
+@@ -90,7 +90,7 @@ final class SportHeaderPinUITests: XCTestCase {
+         #if os(tvOS)
+         for _ in 0..<10 { XCUIRemote.shared.press(.down); Thread.sleep(forTimeInterval: 0.4) }
+         #else
+-        let page = app.scrollViews.containing(.any, identifier: "sport.front").firstMatch
++        let page = app.scrollViews.firstMatch
+         page.swipeUp(velocity: .slow)
+         page.swipeUp(velocity: .slow)
+         #endif
+-- 
+2.43.0
+

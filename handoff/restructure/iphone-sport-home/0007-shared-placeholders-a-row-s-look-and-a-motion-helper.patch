@@ -1,0 +1,193 @@
+From d5cce7132bf29b7868c27d5d9be0de06c19c84af Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:35:06 +0000
+Subject: [PATCH 7/8] shared: placeholders, a row's look and a motion helper
+ only the sport pages used go
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigBase/PageStateViews.swift | 80 ---------------------
+ PigKit/Sources/PigBase/PigMotion.swift      |  6 --
+ PigKit/Sources/PigBase/TVActionStyle.swift  | 39 ----------
+ PigTVTests/BrandRulesTests.swift            |  2 +-
+ 4 files changed, 1 insertion(+), 126 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/PageStateViews.swift b/PigKit/Sources/PigBase/PageStateViews.swift
+index 1b44e3a6..dfc8267a 100644
+--- a/PigKit/Sources/PigBase/PageStateViews.swift
++++ b/PigKit/Sources/PigBase/PageStateViews.swift
+@@ -435,26 +435,6 @@ package struct PigLoadingPage<Content: View>: View {
+ 
+ // MARK: Placeholder parts shared by the page layouts
+ 
+-/// A card in a rail: a kicker, a title and a line.
+-package struct PigPlaceholderCard: View {
+-    package var width: CGFloat? = nil
+-    package var height: CGFloat
+-    package var body: some View {
+-        PigPlaceholderBlock(width: width, height: height, inset: PigSpacing.m) {
+-            VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                PigPlaceholderBar(width: 110)
+-                PigPlaceholderBar(width: 240, height: PigPlaceholderMetrics.title)
+-                PigPlaceholderBar(width: 190)
+-            }
+-        }
+-    }
+-
+-    package init(width: CGFloat? = nil, height: CGFloat) {
+-        self.width = width
+-        self.height = height
+-    }
+-}
+-
+ /// A section's title line.
+ package struct PigPlaceholderTitle: View {
+     package var width: CGFloat = 300
+@@ -464,63 +444,3 @@ package struct PigPlaceholderTitle: View {
+         self.width = width
+     }
+ }
+-
+-/// A list of rows: a badge, a name and a value each.
+-package struct PigPlaceholderRows: View {
+-    package var count: Int
+-    package var badge = true
+-    package var body: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            ForEach(0..<count, id: \.self) { _ in
+-                HStack(spacing: PigSpacing.m) {
+-                    if badge { PigPlaceholderDisc() }
+-                    PigPlaceholderBar(width: 200)
+-                    Spacer(minLength: 0)
+-                    PigPlaceholderBar(width: 80)
+-                }
+-                .frame(height: PigPlaceholderMetrics.rowHeight)
+-            }
+-        }
+-    }
+-
+-    package init(count: Int, badge: Bool = true) {
+-        self.count = count
+-        self.badge = badge
+-    }
+-}
+-
+-/// A grid of game cards, `columns` across (or as many as fit: cards of `cardWidth`, or at least `minimum` wide and
+-/// sharing the row, as the real grid's columns are).
+-package struct PigPlaceholderGrid: View {
+-    package var count: Int
+-    package var cardWidth: CGFloat?
+-    package var cardHeight: CGFloat
+-    package var columns: Int? = nil
+-    package var minimum: CGFloat? = nil
+-    package var gap: CGFloat
+-
+-    package var body: some View {
+-        let items: [GridItem] = columns.map { Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .top), count: $0) }
+-            ?? [GridItem(.adaptive(minimum: cardWidth ?? minimum ?? 260, maximum: cardWidth ?? .infinity), spacing: gap,
+-                         alignment: .topLeading)]
+-        LazyVGrid(columns: items, alignment: .leading, spacing: gap) {
+-            ForEach(0..<count, id: \.self) { _ in PigPlaceholderCard(width: columns == nil ? cardWidth : nil, height: cardHeight) }
+-        }
+-    }
+-
+-    package init(
+-        count: Int,
+-        cardWidth: CGFloat? = nil,
+-        cardHeight: CGFloat,
+-        columns: Int? = nil,
+-        minimum: CGFloat? = nil,
+-        gap: CGFloat
+-    ) {
+-        self.count = count
+-        self.cardWidth = cardWidth
+-        self.cardHeight = cardHeight
+-        self.columns = columns
+-        self.minimum = minimum
+-        self.gap = gap
+-    }
+-}
+diff --git a/PigKit/Sources/PigBase/PigMotion.swift b/PigKit/Sources/PigBase/PigMotion.swift
+index 1cfbb2d7..c3a5c7cb 100644
+--- a/PigKit/Sources/PigBase/PigMotion.swift
++++ b/PigKit/Sources/PigBase/PigMotion.swift
+@@ -122,12 +122,6 @@ extension View {
+     package func pigSlide(from edge: Edge) -> some View { modifier(PigSlideModifier(edge: edge)) }
+ }
+ 
+-/// `withAnimation` with a named animation, or none (`nil` under Reduce Motion for a change that moves).
+-@MainActor package func pigWithAnimation<Result>(moves: Bool = false, momentum: Bool = false, reduceMotion: Bool,
+-                                         _ body: () throws -> Result) rethrows -> Result {
+-    try withAnimation(PigMotion.animation(moves: moves, momentum: momentum, reduceMotion: reduceMotion), body)
+-}
+-
+ /// Apple's checklist (#280): a plain card or row on touch shows that it is pressed: it dims, and without Reduce Motion
+ /// settles a little. Before Apple 206 the iPhone's plain cards (Sport, Recordings, Scheduled, On now) gave no sign.
+ package struct PigPressStyle: ButtonStyle {
+diff --git a/PigKit/Sources/PigBase/TVActionStyle.swift b/PigKit/Sources/PigBase/TVActionStyle.swift
+index 8b519905..7d9c2c56 100644
+--- a/PigKit/Sources/PigBase/TVActionStyle.swift
++++ b/PigKit/Sources/PigBase/TVActionStyle.swift
+@@ -140,45 +140,6 @@ package enum PigFocusRing {
+     package static func inset(inside: Bool) -> CGFloat { inside ? PigFocus.ringOutset : 0 }
+ }
+ 
+-/// Codex round 2 M7: a display-only row. On the Apple TV it is focusable (the remote scrolls a long list to its last
+-/// row) with the rows' focus look, but it is not a button: VoiceOver reads it, and there is nothing to activate. On
+-/// touch, the row as it is.
+-package struct PigDisplayRow: ViewModifier {
+-    package var cornerRadius: CGFloat
+-    /// A11: the ring on the row's own edge (a row in a card that clips; `PigSurfaceButtonStyle.ringInside`).
+-    package var ringInside = false
+-    package func body(content: Content) -> some View {
+-        #if os(tvOS)
+-        PigDisplayRowLook(cornerRadius: cornerRadius, ringInside: ringInside) { content }
+-            .focusable()
+-            .accessibilityElement(children: .combine)
+-        #else
+-        content
+-        #endif
+-    }
+-
+-    package init(cornerRadius: CGFloat, ringInside: Bool = false) {
+-        self.cornerRadius = cornerRadius
+-        self.ringInside = ringInside
+-    }
+-}
+-
+-#if os(tvOS)
+-private struct PigDisplayRowLook<Label: View>: View {
+-    let cornerRadius: CGFloat
+-    var ringInside = false
+-    @ViewBuilder let label: () -> Label
+-    @Environment(\.isFocused) private var focused
+-    @Environment(\.colorScheme) private var scheme
+-    var body: some View {
+-        label().modifier(PigFocusSurface(focused: focused, scheme: scheme,
+-                                         shape: RoundedRectangle(cornerRadius: cornerRadius)
+-                                             .inset(by: PigFocusRing.inset(inside: ringInside)),
+-                                         drawSurface: false, restingFill: nil, lift: ringInside ? .cell : .row))
+-    }
+-}
+-#endif
+-
+ /// D-44 (Apple 107): a row of the long-press menu: nothing drawn until focused (tvOS) or pressed (touch), then the shared
+ /// focus look (PigFocus.swift).
+ package struct PigMenuRowStyle: ButtonStyle {
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index f4fe9bf2..89d0c371 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -216,7 +216,7 @@ final class BrandRulesTests: XCTestCase {
+     private static let focusStyles: Set<String> = [
+         "PigFocusSurface", "PigSecondaryButtonStyle", "PigSurfaceButtonStyle", "PigMenuRowStyle", "PigPrimaryButtonStyle",
+         "GuideFilterStyle", "SettingsMenuRowStyle", "SignInTileStyle", "GuideGridProgrammeView", "GuideGridTileView",
+-        "PigDisplayRowLook", "PigRootPillStyle", "GuideDayChipStyle", "SportGameTileStyle",
++        "PigRootPillStyle", "GuideDayChipStyle", "SportGameTileStyle",
+         "SportHomeLaneButtonStyle", // 1.19.0 (#432 A2): the Sport home's full-width lane buttons
+         "PigChoiceHalfStyle", // 1.19.0 (#405): a half of the two-way choice (Upcoming's Following / All events)
+         "GuideCategoryButtonStyle", "GuideCategoryRowStyle",
+-- 
+2.43.0
+

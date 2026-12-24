@@ -1,0 +1,290 @@
+From 37a13597d849819773b5977781593a469dea07ff Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:26:38 +0000
+Subject: [PATCH 3/8] shared: hold menus and lists of choices as rows in the
+ iPhone's sheet
+
+A hold menu (pigHoldMenu) and a filter's choices (PigSheetChoices) for the
+iPhone's sheet, and how tall a sheet is when its content scrolls its own list.
+The iPad and the Apple TV keep the system menu. Nothing uses them yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigBase/PadCard.swift       |   2 +-
+ PigKit/Sources/PigBase/PigPopUpSheet.swift |  40 ++++-
+ PigKit/Sources/PigBase/PigSheetRows.swift  | 165 +++++++++++++++++++++
+ 3 files changed, 198 insertions(+), 9 deletions(-)
+ create mode 100644 PigKit/Sources/PigBase/PigSheetRows.swift
+
+diff --git a/PigKit/Sources/PigBase/PadCard.swift b/PigKit/Sources/PigBase/PadCard.swift
+index 0be7352a..94dff409 100644
+--- a/PigKit/Sources/PigBase/PadCard.swift
++++ b/PigKit/Sources/PigBase/PadCard.swift
+@@ -25,7 +25,7 @@ package struct PadCard<Content: View>: View {
+         #if os(iOS)
+         // The iPhone's sheet, up from the bottom edge.
+         if PigPopUpShape.device == .sheet {
+-            PigPopUpSheet(scrolls: hug && maxHeight == nil, close: close) {
++            PigPopUpSheet(fit: hug ? (maxHeight == nil ? .scrolls : .ownScroll) : .tall, close: close) {
+                 if chrome { content().padding(PigSheetMetrics.padding) } else { content() }
+             }
+         } else {
+diff --git a/PigKit/Sources/PigBase/PigPopUpSheet.swift b/PigKit/Sources/PigBase/PigPopUpSheet.swift
+index 345a474f..bdb074e2 100644
+--- a/PigKit/Sources/PigBase/PigPopUpSheet.swift
++++ b/PigKit/Sources/PigBase/PigPopUpSheet.swift
+@@ -114,6 +114,18 @@ extension View {
+     }
+ }
+ 
++extension View {
++    /// A pop-up card's own padding; in the iPhone's sheet the sheet's, which clears the grab bar.
++    package func pigPopUpPadding(_ own: EdgeInsets) -> some View { modifier(PigPopUpOwnPadding(own: own)) }
++}
++
++private struct PigPopUpOwnPadding: ViewModifier {
++    let own: EdgeInsets
++    @Environment(\.pigPopUpInSheet) private var inSheet
++
++    func body(content: Content) -> some View { content.padding(inSheet ? PigSheetMetrics.padding : own) }
++}
++
+ private struct PigPopUpOwnWidth: ViewModifier {
+     let width: CGFloat
+     let alignment: Alignment
+@@ -135,10 +147,19 @@ private struct PigPopUpOwnSurface: ViewModifier {
+ }
+ 
+ #if os(iOS)
+-/// A pop-up on the iPhone: its content on the sheet (above). `scrolls`: the sheet is as tall as the content, which
+-/// scrolls once it is taller than the room; false: the content takes all the room and scrolls its own lists.
++/// How tall a sheet is and who scrolls a long one.
++nonisolated package enum PigSheetFit: Equatable, Sendable {
++    /// As tall as its content; one taller than the room scrolls, all of it.
++    case scrolls
++    /// As tall as its content, which holds its own scroll view (a heading that stays above a list).
++    case ownScroll
++    /// All the room, whatever it holds (a list that loads as it goes).
++    case tall
++}
++
++/// A pop-up on the iPhone: its content on the sheet (above).
+ package struct PigPopUpSheet<Content: View>: View {
+-    package let scrolls: Bool
++    package let fit: PigSheetFit
+     package let close: () -> Void
+     @ViewBuilder package let content: () -> Content
+     @Environment(\.pigPopUpCard) private var card
+@@ -171,14 +192,17 @@ package struct PigPopUpSheet<Content: View>: View {
+         let shape = UnevenRoundedRectangle(topLeadingRadius: PigSheetMetrics.corner, topTrailingRadius: PigSheetMetrics.corner,
+                                            style: .continuous)
+         return Group {
+-            if scrolls {
++            switch fit {
++            case .scrolls:
+                 PigSheetHug(most: room) {
+                     ScrollView(.vertical) { content().frame(maxWidth: .infinity) }
+                         .scrollBounceBehavior(.basedOnSize)
+                         .scrollIndicators(.hidden)
+                         .pigSheetPullsToClose(close: requestClose)
+                 }
+-            } else {
++            case .ownScroll:
++                PigSheetHug(most: room) { content().frame(maxWidth: .infinity) }
++            case .tall:
+                 content().frame(maxWidth: .infinity).frame(height: room, alignment: .top)
+             }
+         }
+@@ -228,14 +252,14 @@ package struct PigPopUpSheet<Content: View>: View {
+             }
+     }
+ 
+-    package init(scrolls: Bool = true, close: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
+-        self.scrolls = scrolls
++    package init(fit: PigSheetFit = .scrolls, close: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
++        self.fit = fit
+         self.close = close
+         self.content = content
+     }
+ }
+ 
+-/// As tall as the scroll view's content, never more than `most` (it scrolls from there).
++/// As tall as its content would be, never more than `most` (its scroll view scrolls from there).
+ private struct PigSheetHug: Layout {
+     let most: CGFloat
+ 
+diff --git a/PigKit/Sources/PigBase/PigSheetRows.swift b/PigKit/Sources/PigBase/PigSheetRows.swift
+new file mode 100644
+index 00000000..9bc5a8cb
+--- /dev/null
++++ b/PigKit/Sources/PigBase/PigSheetRows.swift
+@@ -0,0 +1,165 @@
++import SwiftUI
++
++// The rows the iPhone's sheets share (iPhone design spec, section 6: hold menus and filters are sheets too): a hold
++// menu's actions and a list of choices, words only, 52 pt high. The iPad and the Apple TV keep the system's menus.
++
++nonisolated package enum PigSheetRowMetrics {
++    package static let height: CGFloat = 52
++    package static let gap: CGFloat = 8
++    package static let corner: CGFloat = 14
++    package static let words: CGFloat = 17
++    package static let title: CGFloat = 22
++    /// How long a finger rests before a hold menu opens (the system menu's own).
++    package static let hold: Double = 0.5
++}
++
++extension View {
++    /// What holding this shows: the system's menu; on the iPhone the same actions as rows in a sheet under `title`.
++    /// `offers` is asked at the hold: a card with no action opens nothing.
++    @ViewBuilder
++    package func pigHoldMenu<Items: View>(_ title: String, offers: @escaping () -> Bool = { true },
++                                          @ViewBuilder items: @escaping () -> Items) -> some View {
++        #if os(iOS)
++        if PigPopUpShape.device == .sheet {
++            modifier(PigHoldSheet(title: title, offers: offers, items: items))
++        } else {
++            contextMenu { items() }
++        }
++        #else
++        contextMenu { items() }
++        #endif
++    }
++}
++
++#if os(iOS)
++private struct PigHoldSheet<Items: View>: ViewModifier {
++    let title: String
++    let offers: () -> Bool
++    let items: () -> Items
++    @State private var shown = false
++
++    func body(content: Content) -> some View {
++        content
++            // Before the card's own press, so letting go of a hold is never also a press.
++            .highPriorityGesture(LongPressGesture(minimumDuration: PigSheetRowMetrics.hold).onEnded { _ in open() })
++            .accessibilityAction(named: "Show menu", open)
++            .sensoryFeedback(.impact, trigger: shown) { _, now in now }
++            .pigPopUp(isPresented: $shown) {
++                VStack(alignment: .leading, spacing: PigSheetRowMetrics.gap) {
++                    PigSheetTitle(title)
++                    items().buttonStyle(PigHoldRowStyle())
++                }
++                .padding(PigSheetMetrics.padding)
++                .frame(maxWidth: .infinity, alignment: .leading)
++                .accessibilityElement(children: .contain)
++                .accessibilityIdentifier("hold.menu")
++                .pigPopUpPresentation(width: .narrow)
++            }
++    }
++
++    private func open() {
++        if offers() { shown = true }
++    }
++}
++
++/// An action's row: the sheet closes, then the action runs (what it opens waits for the sheet to have gone).
++private struct PigHoldRowStyle: PrimitiveButtonStyle {
++    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
++
++    private struct Row: View {
++        let configuration: Configuration
++        @Environment(\.pigPopUpDismiss) private var dismiss
++
++        var body: some View {
++            Button {
++                dismiss?()
++                configuration.trigger()
++            } label: {
++                configuration.label.labelStyle(.titleOnly)
++            }
++            .buttonStyle(PigSheetRowStyle())
++        }
++    }
++}
++
++/// A choice from a list (a filter's sports, its order): each a row, the chosen one ticked.
++package struct PigSheetChoices: View {
++    package struct Choice: Identifiable {
++        package let id: String
++        package let title: String
++        package let chosen: Bool
++
++        package init(id: String, title: String, chosen: Bool) {
++            self.id = id
++            self.title = title
++            self.chosen = chosen
++        }
++    }
++
++    let title: String
++    let choices: [Choice]
++    let identifier: String
++    let choose: (Choice) -> Void
++
++    package init(title: String, choices: [Choice], identifier: String, choose: @escaping (Choice) -> Void) {
++        self.title = title
++        self.choices = choices
++        self.identifier = identifier
++        self.choose = choose
++    }
++
++    package var body: some View {
++        VStack(alignment: .leading, spacing: PigSheetRowMetrics.gap) {
++            PigSheetTitle(title)
++            ForEach(choices) { choice in
++                Button { choose(choice) } label: {
++                    HStack {
++                        Text(choice.title)
++                        Spacer(minLength: PigSpacing.m)
++                        if choice.chosen {
++                            Image(systemName: "checkmark").foregroundStyle(Color.pigAccentText).accessibilityHidden(true)
++                        }
++                    }
++                }
++                .buttonStyle(PigSheetRowStyle())
++                .accessibilityAddTraits(choice.chosen ? .isSelected : [])
++                .accessibilityIdentifier("\(identifier).\(choice.id)")
++            }
++        }
++        .padding(PigSheetMetrics.padding)
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier(identifier)
++    }
++}
++
++/// A sheet's heading.
++package struct PigSheetTitle: View {
++    let words: String
++
++    package init(_ words: String) { self.words = words }
++
++    package var body: some View {
++        Text(words).font(.system(size: PigSheetRowMetrics.title, weight: .bold)).foregroundStyle(Color.pigText).lineLimit(2)
++            .padding(.bottom, PigSpacing.xs)
++            .accessibilityAddTraits(.isHeader)
++    }
++}
++
++/// A row of a sheet: words at the left on the raised surface.
++package struct PigSheetRowStyle: ButtonStyle {
++    package init() {}
++
++    package func makeBody(configuration: Configuration) -> some View {
++        let shape = RoundedRectangle(cornerRadius: PigSheetRowMetrics.corner, style: .continuous)
++        configuration.label
++            .font(.system(size: PigSheetRowMetrics.words, weight: .semibold))
++            .foregroundStyle(Color.pigText)
++            .lineLimit(1)
++            .padding(.horizontal, PigSpacing.l)
++            .frame(maxWidth: .infinity, minHeight: PigSheetRowMetrics.height, alignment: .leading)
++            .background(Color.pigRaised, in: shape)
++            .contentShape(shape)
++            .opacity(PigPress.opacity(pressed: configuration.isPressed))
++    }
++}
++#endif
+-- 
+2.43.0
+

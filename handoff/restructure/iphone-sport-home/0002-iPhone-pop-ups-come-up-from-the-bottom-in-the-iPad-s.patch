@@ -1,0 +1,785 @@
+From db130470cbe14f6489c24f1618e9b4059c5f0cc0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:24:01 +0000
+Subject: [PATCH 2/8] iPhone pop-ups come up from the bottom, in the iPad's
+ host
+
+The shared piece of the new iPhone screens (design spec, section 6). The
+iPhone gets the iPad's pop-up host (one at a time, the page blurred under the
+scrim) and draws each pop-up as a sheet: full width, as tall as its content up
+to the page's header, closed by a swipe down or a tap outside. A page sheet
+over the tabs hosts its own, as the tabs' host is under it. The iPad and the
+Apple TV keep their centred cards.
+
+No area's own layout changes here; each takes the sheet's width and surface
+(pigPopUpWidth, pigPopUpSurface) in its own commit. Not compiled yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigBase/PadCard.swift          |  17 +-
+ PigKit/Sources/PigBase/PigPopUp.swift         |  19 +-
+ PigKit/Sources/PigBase/PigPopUpHost.swift     |  42 ++-
+ PigKit/Sources/PigBase/PigPopUpSheet.swift    | 288 ++++++++++++++++++
+ .../Sources/PigKit/AppPresenter+PigKit.swift  |   1 +
+ PigKit/Sources/PigKit/ContentView.swift       |   1 +
+ PigKit/Sources/PigKit/LibraryView.swift       |   2 +-
+ .../SportUI/DetailComponents+SportUI.swift    |   6 +-
+ PigTVTests/PigPopUpSheetTests.swift           | 156 ++++++++++
+ PigTVTests/PigPopUpStructureTests.swift       |   2 +-
+ docs/ARCHITECTURE.md                          |   8 +-
+ docs/areas/shared.md                          |   2 +-
+ 12 files changed, 526 insertions(+), 18 deletions(-)
+ create mode 100644 PigKit/Sources/PigBase/PigPopUpSheet.swift
+ create mode 100644 PigTVTests/PigPopUpSheetTests.swift
+
+diff --git a/PigKit/Sources/PigBase/PadCard.swift b/PigKit/Sources/PigBase/PadCard.swift
+index afc7f200..0be7352a 100644
+--- a/PigKit/Sources/PigBase/PadCard.swift
++++ b/PigKit/Sources/PigBase/PadCard.swift
+@@ -5,7 +5,7 @@ import SwiftUI
+ // columns before it would scroll), a tap outside closes it. Cards never stack (a second one replaces the first).
+ // 1.11.1 (items 13-14): present it with `pigPopUp` (the iPad's pop-up host, `PigPopUpHost`): the host draws the one
+ // backdrop over the blurred page and the card fades and grows in (`pigPopUpCard`: from 97 % for the wide card, 94 % for
+-// the others); the card sets no background of its own.
++// the others); the card sets no background of its own. On the iPhone it is a sheet instead (`PigPopUpSheet`).
+ 
+ package struct PadCard<Content: View>: View {
+     package let width: PadCardWidth
+@@ -22,6 +22,21 @@ package struct PadCard<Content: View>: View {
+     @ViewBuilder package let content: () -> Content
+ 
+     package var body: some View {
++        #if os(iOS)
++        // The iPhone's sheet, up from the bottom edge.
++        if PigPopUpShape.device == .sheet {
++            PigPopUpSheet(scrolls: hug && maxHeight == nil, close: close) {
++                if chrome { content().padding(PigSheetMetrics.padding) } else { content() }
++            }
++        } else {
++            card
++        }
++        #else
++        card
++        #endif
++    }
++
++    private var card: some View {
+         GeometryReader { proxy in
+             let screen = proxy.size
+             let room = maxHeight ?? PadCardMetrics.maxHeight(screen: screen.height)
+diff --git a/PigKit/Sources/PigBase/PigPopUp.swift b/PigKit/Sources/PigBase/PigPopUp.swift
+index 9c8b8289..37820ffa 100644
+--- a/PigKit/Sources/PigBase/PigPopUp.swift
++++ b/PigKit/Sources/PigBase/PigPopUp.swift
+@@ -177,7 +177,7 @@ extension View {
+ }
+ #else
+ /// What a pop-up sits on: the page it came from, blurred and dimmed (the presentation's background, so the page stays
+-/// under it). 1.11.1 (item 14): the iPhone's; on the iPad the pop-up host's S16 backdrop replaces it (the real page
++/// under it). 1.11.1 (item 14): only where there is no host; on the iPad and the iPhone the pop-up host's S16 backdrop replaces it (the real page
+ /// blurred 6 pt under a 15 % scrim, `PigPopUpHost`; under Reduce Transparency no blur and a solid scrim). The Apple TV
+ /// draws S16 from a capture of the page (1.12.0, item 1, above).
+ package struct PigPopUpBackdrop: View {
+@@ -214,7 +214,7 @@ extension View {
+     }
+ 
+     /// 1.11.1 (item 14): the one background a pop-up's presentation sets, `PigPopUpBackdrop`, where it is a cover (the
+-    /// Apple TV; the iPhone, "iPhone later"). Hosted on the iPad it sets none: the host's backdrop is the only one.
++    /// Apple TV). Hosted on the iPad and the iPhone it sets none: the host's backdrop is the only one.
+     package func pigPopUpBackground() -> some View {
+         modifier(PigPopUpBackground())
+     }
+@@ -222,8 +222,23 @@ extension View {
+ 
+ private struct PigPopUpPresentation: ViewModifier {
+     let width: PadCardWidth?
++    @Environment(\.pigPopUpDismiss) private var dismissHosted
++    @Environment(\.dismiss) private var dismiss
+ 
+     func body(content: Content) -> some View {
++        #if os(iOS)
++        // The iPhone's sheet, up from the bottom edge (nil: the content draws its own, a `PadCard`).
++        if PigPopUpShape.device == .sheet, width != nil {
++            PigPopUpSheet(close: { if let dismissHosted { dismissHosted() } else { dismiss() } }) { content }
++        } else {
++            centred(content)
++        }
++        #else
++        centred(content)
++        #endif
++    }
++
++    private func centred(_ content: Content) -> some View {
+         grown(content)
+             .frame(maxWidth: .infinity, maxHeight: .infinity)
+             .pigPopUpBackground()
+diff --git a/PigKit/Sources/PigBase/PigPopUpHost.swift b/PigKit/Sources/PigBase/PigPopUpHost.swift
+index 719b7ebd..744b70b7 100644
+--- a/PigKit/Sources/PigBase/PigPopUpHost.swift
++++ b/PigKit/Sources/PigBase/PigPopUpHost.swift
+@@ -17,6 +17,9 @@ import UIKit
+ // stays up under the pop-up another site opens from it (Record, Choose quality, the game card), one level, under its
+ // own scrim; once that one has gone the list is up again as it was (`PigPopUpFlow.parent`). The page stays blurred
+ // under both. On the Apple TV the list's cover presents those over itself (`appPopUpsOver`, `sportPagesOver`).
++// The iPhone has the host too: the same one pop-up over the blurred page, as a sheet up from the bottom edge
++// (`PigPopUpSheet`, `PigPopUpShape`). A page of its own over the tabs (a sheet, Search) has a host of its own
++// (`pigPopUpOverPage`), so what it opens is over it and not under.
+ 
+ /// One pop-up the host shows, or will once what is up has gone. Its content is the presenting site's, kept fresh by the
+ /// site (`PigPopUpRelay`) and drawn in the site's environment, as a cover's would be.
+@@ -429,7 +432,7 @@ nonisolated package struct PigPopUpCardState: Equatable, Sendable {
+ }
+ 
+ extension EnvironmentValues {
+-    /// The iPad's pop-up host, under the root that installs it (`pigPopUpHost`); nil elsewhere (the Apple TV, the iPhone).
++    /// The pop-up host (the iPad, the iPhone), under the root that installs it (`pigPopUpHost`); nil elsewhere (the Apple TV).
+     package var pigPopUpHost: PigPopUpHost? {
+         get { self[PigPopUpHostKey.self] }
+         set { self[PigPopUpHostKey.self] = newValue }
+@@ -458,11 +461,26 @@ extension EnvironmentValues {
+ // MARK: The root and its overlay
+ 
+ extension View {
+-    /// Installs `host` over this view on the iPad: the view (the tabs) blurs under the backdrop and the pop-up, and is
+-    /// hidden from VoiceOver while one is up. Elsewhere nothing changes.
++    /// Installs `host` over this view on the iPad and the iPhone: the view (the tabs) blurs under the backdrop and the
++    /// pop-up, and is hidden from VoiceOver while one is up. Nothing changes on the Apple TV.
+     @ViewBuilder
+     package func pigPopUpHost(_ host: PigPopUpHost) -> some View {
+-        if PadIdiom.isPad { modifier(PigPopUpRoot(host: host)) } else { self }
++        #if os(tvOS)
++        self
++        #else
++        modifier(PigPopUpRoot(host: host))
++        #endif
++    }
++
++    /// A page that covers the tabs on the iPhone (a page sheet, Search) hosts its own pop-ups: the tabs' host is under it.
++    /// Nothing changes on the iPad and the Apple TV.
++    @ViewBuilder
++    package func pigPopUpOverPage() -> some View {
++        #if os(tvOS)
++        self
++        #else
++        if PadIdiom.isPad { self } else { modifier(PigPopUpPageHost()) }
++        #endif
+     }
+ 
+     /// A tab's page: hidden from VoiceOver while a hosted pop-up covers it. The root's own `accessibilityHidden` does not
+@@ -485,6 +503,15 @@ private struct PigPopUpCoveredPage: ViewModifier {
+     }
+ }
+ 
++#if os(iOS)
++/// `pigPopUpOverPage`: the page's own host.
++private struct PigPopUpPageHost: ViewModifier {
++    @State private var host = PigPopUpHost.forLaunch()
++
++    func body(content: Content) -> some View { content.pigPopUpHost(host) }
++}
++#endif
++
+ private struct PigPopUpRoot: ViewModifier {
+     let host: PigPopUpHost
+     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+@@ -574,7 +601,7 @@ private struct PigPopUpLayer: View {
+                 // #453 (1.20.1): in the host's appearance now, not the one in the site's copy of its environment.
+                 .environment(\.self, PigPopUpHost.drawnEnvironment(entry.environment, colorScheme: colorScheme))
+                 .animation(PigMotion.popUp(PigPopUpMotion.fadeCurve(into: drawn, reduceMotion: reduceMotion))) {
+-                    $0.opacity(PigPopUpMotion.cardOpacity(drawn, reduceMotion: reduceMotion))
++                    $0.opacity(PigPopUpMotion.opacity(drawn, shape: .device, reduceMotion: reduceMotion))
+                 }
+                 .accessibilityElement(children: .contain)
+                 .accessibilityAddTraits(.isModal)
+@@ -701,7 +728,8 @@ final package class PigPopUpTabBar {
+ 
+     /// The host's `coversTabBar` changed.
+     package func cover(_ covers: Bool) {
+-        wanted = covers
++        // The iPhone's sheet comes up over its tab bar, which stays (hiding it would move the page under the sheet).
++        wanted = covers && PigPopUpShape.device == .card
+         check?.cancel()
+         check = nil
+         apply(attempt: 0)
+@@ -939,7 +967,7 @@ private struct PigPopUpDismissDisabled: ViewModifier {
+ // MARK: The sites
+ 
+ extension View {
+-    /// A pop-up for `item`: on the iPad, in the root's host over the blurred page; elsewhere `fullScreenCover(item:)`
++    /// A pop-up for `item`: on the iPad and the iPhone, in the host over the blurred page; elsewhere `fullScreenCover(item:)`
+     /// with the same arguments. `onDismiss` runs once it has gone (or was dropped before it showed).
+     /// `afterClose` (Codex round 2) runs only for a request that was shown, once its close has finished: a viewer's
+     /// action kept for after the card (play, open a menu) belongs to the card it was chosen on, never to one dropped
+diff --git a/PigKit/Sources/PigBase/PigPopUpSheet.swift b/PigKit/Sources/PigBase/PigPopUpSheet.swift
+new file mode 100644
+index 00000000..345a474f
+--- /dev/null
++++ b/PigKit/Sources/PigBase/PigPopUpSheet.swift
+@@ -0,0 +1,288 @@
++import SwiftUI
++
++// The iPhone's pop-ups (iPhone design spec, section 6; Mark, 22 Dec 2026): every pop-up comes up from the bottom edge, the
++// full width of the screen, as tall as what it holds and never past the page's header; a list longer than that scrolls
++// inside. A small grab bar at the top; a swipe down, a tap outside, Escape or VoiceOver's escape closes it. It is shown by
++// the same host as the iPad's cards (`PigPopUpHost`: one at a time, the page blurred under the scrim, the page hidden from
++// VoiceOver), so only its shape and its motion differ. The iPad and the Apple TV keep their centred cards.
++
++/// The shape a pop-up takes on a device.
++nonisolated package enum PigPopUpShape: Equatable, Sendable {
++    /// Centred, fading and growing in (the iPad, the Apple TV).
++    case card
++    /// Up from the bottom edge (the iPhone).
++    case sheet
++
++    package static func of(isPad: Bool, tv: Bool) -> PigPopUpShape { tv || isPad ? .card : .sheet }
++
++    /// This device's.
++    package static var device: PigPopUpShape {
++        #if os(tvOS)
++        .card
++        #else
++        of(isPad: PadIdiom.isPad, tv: false)
++        #endif
++    }
++}
++
++/// The sheet's sizes and what a drag on it means. Pure (PigPopUpSheetTests).
++nonisolated package enum PigSheetMetrics {
++    package static let corner: CGFloat = 28
++    package static let grab = CGSize(width: 38, height: 5)
++    package static let grabTop: CGFloat = 8
++    /// The strip at the top that always drags the sheet, whatever scrolls under it.
++    package static let grabStrip: CGFloat = 26
++    /// A `PadCard`'s padding in the sheet: its first line clears the grab bar.
++    package static let padding = EdgeInsets(top: 26, leading: 16, bottom: 24, trailing: 16)
++    /// The page left showing above the tallest sheet: its header (752 of an 844 pt phone); less on a phone held sideways.
++    package static let clearance: CGFloat = 92
++    package static let sidewaysClearance: CGFloat = 24
++    /// How far the content's own foot padding runs into the home indicator's strip (never under a keyboard).
++    package static func footOverlap(_ foot: CGFloat) -> CGFloat { foot > 44 ? 0 : min(foot, 20) }
++
++    /// The tallest the sheet's content may be. `screen` is the whole window, `foot` the home indicator's strip or the
++    /// keyboard, which the content stays above.
++    package static func tallest(screen: CGSize, foot: CGFloat) -> CGFloat {
++        let clear = screen.height > screen.width ? clearance : sidewaysClearance
++        return max(0, screen.height - clear - foot + footOverlap(foot))
++    }
++
++    /// How far past its top a list inside is pulled to close the sheet (a list's rubber band moves about half as far as the
++    /// finger).
++    package static let overscroll: CGFloat = 60
++
++    /// Whether letting go closes it: a quarter of its height or 120 pt down, or a flick that would end that far.
++    package static func closes(dragged: CGFloat, predicted: CGFloat, height: CGFloat) -> Bool {
++        guard dragged > 0 else { return false }
++        let far = min(120, height / 4)
++        return dragged >= far || predicted >= 2.5 * far
++    }
++}
++
++extension PigPopUpMotion {
++    /// How much of the sheet is up: 0 below the screen's edge, 1 in place. Reduce Motion: in place throughout (it fades).
++    nonisolated package static func sheetShown(_ stage: Stage, reduceMotion: Bool) -> Double {
++        if reduceMotion { return 1 }
++        switch stage {
++        case .before, .after: return 0
++        case .open: return 1
++        case .held(let ms):
++            // A critically damped spring from rest, as `sheetCurve`'s.
++            let angle = 2 * Double.pi / springResponse * ms / 1000
++            return 1 - exp(-angle) * (1 + angle)
++        }
++    }
++
++    /// The slide: the pop-ups' spring with no overshoot at all (it would lift the sheet off the screen's edge), and the
++    /// pop-ups' own close.
++    nonisolated package static func sheetCurve(into stage: Stage, reduceMotion: Bool) -> Curve {
++        if reduceMotion { return .instant }
++        switch stage {
++        case .open: return .settle(response: springResponse, damping: 1)
++        case .after: return .decelerate(seconds: scaleCloseSeconds)
++        case .before, .held: return .instant
++        }
++    }
++
++    /// The pop-up's opacity: a sheet only fades under Reduce Motion.
++    nonisolated package static func opacity(_ stage: Stage, shape: PigPopUpShape, reduceMotion: Bool) -> Double {
++        shape == .sheet && !reduceMotion ? 1 : cardOpacity(stage, reduceMotion: reduceMotion)
++    }
++}
++
++private struct PigPopUpInSheetKey: EnvironmentKey {
++    static let defaultValue = false
++}
++
++extension EnvironmentValues {
++    /// Inside the iPhone's sheet: a card draws no surface or width of its own there (`pigPopUpWidth`, `pigPopUpSurface`).
++    package var pigPopUpInSheet: Bool {
++        get { self[PigPopUpInSheetKey.self] }
++        set { self[PigPopUpInSheetKey.self] = newValue }
++    }
++}
++
++extension View {
++    /// A pop-up card's own width; in the iPhone's sheet it takes the sheet's.
++    package func pigPopUpWidth(_ width: CGFloat, alignment: Alignment = .leading) -> some View {
++        modifier(PigPopUpOwnWidth(width: width, alignment: alignment))
++    }
++
++    /// A pop-up card's own surface; in the iPhone's sheet the sheet draws it.
++    package func pigPopUpSurface(_ colour: Color = .pigSurface, radius: CGFloat = PigRadius.hero) -> some View {
++        modifier(PigPopUpOwnSurface(colour: colour, radius: radius))
++    }
++}
++
++private struct PigPopUpOwnWidth: ViewModifier {
++    let width: CGFloat
++    let alignment: Alignment
++    @Environment(\.pigPopUpInSheet) private var inSheet
++
++    func body(content: Content) -> some View {
++        content.frame(minWidth: inSheet ? 0 : width, maxWidth: inSheet ? .infinity : width, alignment: alignment)
++    }
++}
++
++private struct PigPopUpOwnSurface: ViewModifier {
++    let colour: Color
++    let radius: CGFloat
++    @Environment(\.pigPopUpInSheet) private var inSheet
++
++    func body(content: Content) -> some View {
++        content.background(inSheet ? Color.clear : colour, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
++    }
++}
++
++#if os(iOS)
++/// A pop-up on the iPhone: its content on the sheet (above). `scrolls`: the sheet is as tall as the content, which
++/// scrolls once it is taller than the room; false: the content takes all the room and scrolls its own lists.
++package struct PigPopUpSheet<Content: View>: View {
++    package let scrolls: Bool
++    package let close: () -> Void
++    @ViewBuilder package let content: () -> Content
++    @Environment(\.pigPopUpCard) private var card
++    @Environment(\.pigPopUpHost) private var host
++    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
++    /// How far down a finger has pulled it.
++    @State private var pulled: CGFloat = 0
++    @State private var height: CGFloat = 0
++
++    package var body: some View {
++        GeometryReader { proxy in
++            let insets = proxy.safeAreaInsets
++            let screen = CGSize(width: proxy.size.width + insets.leading + insets.trailing,
++                                height: proxy.size.height + insets.top + insets.bottom)
++            ZStack(alignment: .bottom) {
++                // In a cover (no host) nothing else takes the tap outside.
++                if card == nil {
++                    Color.clear.contentShape(Rectangle()).ignoresSafeArea().onTapGesture(perform: close).accessibilityHidden(true)
++                }
++                sheet(room: PigSheetMetrics.tallest(screen: screen, foot: insets.bottom), foot: insets.bottom)
++            }
++            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
++        }
++        .pigPopUpBackground()
++    }
++
++    private func sheet(room: CGFloat, foot: CGFloat) -> some View {
++        let stage = card?.stage ?? .open
++        let reduceMotion = card?.reduceMotion ?? systemReduceMotion
++        let shape = UnevenRoundedRectangle(topLeadingRadius: PigSheetMetrics.corner, topTrailingRadius: PigSheetMetrics.corner,
++                                           style: .continuous)
++        return Group {
++            if scrolls {
++                PigSheetHug(most: room) {
++                    ScrollView(.vertical) { content().frame(maxWidth: .infinity) }
++                        .scrollBounceBehavior(.basedOnSize)
++                        .scrollIndicators(.hidden)
++                        .pigSheetPullsToClose(close: requestClose)
++                }
++            } else {
++                content().frame(maxWidth: .infinity).frame(height: room, alignment: .top)
++            }
++        }
++        .environment(\.pigPopUpInSheet, true)
++        .overlay(alignment: .top) { grab }
++        .padding(.bottom, -PigSheetMetrics.footOverlap(foot))
++        .contentShape(Rectangle())
++        .gesture(pull)
++        .clipShape(PigSheetClip(corner: PigSheetMetrics.corner))
++        .background { shape.fill(Color.pigSurface).ignoresSafeArea(edges: [.bottom, .horizontal]) }
++        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
++        .offset(y: pulled)
++        .animation(PigMotion.popUp(PigPopUpMotion.sheetCurve(into: stage, reduceMotion: reduceMotion))) {
++            $0.offset(y: ((height > 0 ? height : room) + foot) * CGFloat(1 - PigPopUpMotion.sheetShown(stage, reduceMotion: reduceMotion)))
++        }
++        .accessibilityElement(children: .contain)
++        .accessibilityAction(.escape, close)
++        .accessibilityIdentifier("pop.sheet")
++    }
++
++    /// Through the host when hosted, so a sheet kept up while it saves stays (`pigPopUpDismissDisabled`).
++    private func requestClose() {
++        if let host, card != nil { host.requestClose() } else { close() }
++    }
++
++    private var grab: some View {
++        Capsule().fill(Color.pigText.opacity(0.35))
++            .frame(width: PigSheetMetrics.grab.width, height: PigSheetMetrics.grab.height)
++            .padding(.top, PigSheetMetrics.grabTop)
++            .frame(maxWidth: .infinity, minHeight: PigSheetMetrics.grabStrip, alignment: .top)
++            .contentShape(Rectangle())
++            .highPriorityGesture(pull)
++            .accessibilityHidden(true)
++    }
++
++    /// A pull down follows the finger. A list inside keeps its own scrolling (its gesture wins over this one).
++    private var pull: some Gesture {
++        DragGesture(minimumDistance: 10, coordinateSpace: .global)
++            .onChanged { pulled = max(0, $0.translation.height) }
++            .onEnded { value in
++                if PigSheetMetrics.closes(dragged: value.translation.height, predicted: value.predictedEndTranslation.height,
++                                          height: height) {
++                    requestClose()
++                }
++                // Still up (it was let go early, or its content keeps it up while it saves): back into place.
++                if card == nil || host?.stage != .after { withAnimation(PigMotion.popUp(.settle(response: 0.3, damping: 1))) { pulled = 0 } }
++            }
++    }
++
++    package init(scrolls: Bool = true, close: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
++        self.scrolls = scrolls
++        self.close = close
++        self.content = content
++    }
++}
++
++/// As tall as the scroll view's content, never more than `most` (it scrolls from there).
++private struct PigSheetHug: Layout {
++    let most: CGFloat
++
++    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
++        guard let list = subviews.first else { return .zero }
++        let ideal = list.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
++        return CGSize(width: proposal.width ?? ideal.width, height: min(ideal.height, most))
++    }
++
++    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
++        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
++    }
++}
++
++/// The sheet's rounded top; its sides and foot run on past the safe area, so nothing is cut there.
++nonisolated private struct PigSheetClip: Shape {
++    let corner: CGFloat
++
++    func path(in rect: CGRect) -> Path {
++        let past: CGFloat = 200
++        return UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
++            .path(in: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + past))
++    }
++}
++
++extension View {
++    /// A list scrolling inside the sheet: pulled down well past its top and let go, it closes the sheet.
++    package func pigSheetPullsToClose(close: @escaping () -> Void) -> some View {
++        modifier(PigSheetPullsToClose(close: close))
++    }
++}
++
++private struct PigSheetPullsToClose: ViewModifier {
++    let close: () -> Void
++    /// How far past its top the list is, kept out of the view's state (it changes on every frame of a scroll).
++    @State private var top = Past()
++
++    private final class Past { var pull: CGFloat = 0 }
++
++    func body(content: Content) -> some View {
++        content
++            .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, now in
++                top.pull = now
++            }
++            .onScrollPhaseChange { old, new in
++                if old == .interacting, new != .interacting, top.pull >= PigSheetMetrics.overscroll { close() }
++            }
++    }
++}
++#endif
+diff --git a/PigKit/Sources/PigKit/AppPresenter+PigKit.swift b/PigKit/Sources/PigKit/AppPresenter+PigKit.swift
+index 1118b7aa..c551079d 100644
+--- a/PigKit/Sources/PigKit/AppPresenter+PigKit.swift
++++ b/PigKit/Sources/PigKit/AppPresenter+PigKit.swift
+@@ -54,6 +54,7 @@ extension View {
+                 if let browse, case .search(let from) = item {
+                     // iOS only (`coversScreen`): Search as a full page, as the Guide's.
+                     AppSearchHost(app: app, browse: browse, from: from)
++                        .pigPopUpOverPage()
+                 } else if let browse, case .recordingPlayer(let recording, let noLive, let fromLive) = item {
+                     RecordingPlayerScreen(recording: recording, client: browse.client, fromStart: !fromLive, fromLive: fromLive,
+                                           noLive: noLive) {
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index e266ac4c..01f11417 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -114,6 +114,7 @@ struct ContentView: View {
+             NavigationStack {
+                 RecordingDownloadsPage(client: session.client, offline: true, credential: session.credential) { offlineDownloads = nil }
+             }
++            .pigPopUpOverPage()
+         }
+         #endif
+         #if os(tvOS)
+diff --git a/PigKit/Sources/PigKit/LibraryView.swift b/PigKit/Sources/PigKit/LibraryView.swift
+index d8b04f2b..913bb74c 100644
+--- a/PigKit/Sources/PigKit/LibraryView.swift
++++ b/PigKit/Sources/PigKit/LibraryView.swift
+@@ -169,7 +169,7 @@ struct LibraryView: View {
+         // #49 groundwork: the app-level presentation layer's page, above every tab.
+         .appPresentations(model.presenter, app: model, browse: model.browse)
+         #if os(iOS)
+-        // 1.11.1 (items 13-14): every centred pop-up on the iPad, in one overlay over the blurred tabs (the iPad only).
++        // 1.11.1 (items 13-14): every pop-up on the iPad and the iPhone, in one overlay over the blurred tabs.
+         .pigPopUpHost(popUps)
+         #endif
+         #if DEBUG
+diff --git a/PigKit/Sources/SportUI/DetailComponents+SportUI.swift b/PigKit/Sources/SportUI/DetailComponents+SportUI.swift
+index 301a80be..ebdf7b85 100644
+--- a/PigKit/Sources/SportUI/DetailComponents+SportUI.swift
++++ b/PigKit/Sources/SportUI/DetailComponents+SportUI.swift
+@@ -240,7 +240,7 @@ extension View {
+         fullScreenCover(item: item, content: page)
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in item.wrappedValue = nil }
+         #else
+-        sheet(item: item, content: page)
++        sheet(item: item) { page($0).pigPopUpOverPage() }
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in item.wrappedValue = nil }
+         #endif
+     }
+@@ -254,7 +254,7 @@ extension View {
+         fullScreenCover(item: item, onDismiss: onDismiss, content: page)
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in item.wrappedValue = nil }
+         #else
+-        sheet(item: item, onDismiss: onDismiss, content: page)
++        sheet(item: item, onDismiss: onDismiss) { page($0).pigPopUpOverPage() }
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in item.wrappedValue = nil }
+         #endif
+     }
+@@ -266,7 +266,7 @@ extension View {
+         fullScreenCover(isPresented: isPresented, onDismiss: onDismiss, content: page)
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in isPresented.wrappedValue = false }
+         #else
+-        sheet(isPresented: isPresented, onDismiss: onDismiss, content: page)
++        sheet(isPresented: isPresented, onDismiss: onDismiss) { page().pigPopUpOverPage() }
+             .onReceive(NotificationCenter.default.publisher(for: .pigCloseCovers)) { _ in isPresented.wrappedValue = false }
+         #endif
+     }
+diff --git a/PigTVTests/PigPopUpSheetTests.swift b/PigTVTests/PigPopUpSheetTests.swift
+new file mode 100644
+index 00000000..a313638f
+--- /dev/null
++++ b/PigTVTests/PigPopUpSheetTests.swift
+@@ -0,0 +1,156 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++
++/// The iPhone's pop-ups come up from the bottom edge (iPhone design spec, section 6): the sheet's sizes, what a pull on it
++/// means and its motion, pure; then a real one in the host. Before, an iPhone pop-up was a full-screen cover with a card
++/// in its middle, so none of this existed.
++final class PigPopUpSheetTests: XCTestCase {
++    func testOnlyTheIPhoneDrawsASheet() {
++        XCTAssertEqual(PigPopUpShape.of(isPad: false, tv: false), .sheet)
++        XCTAssertEqual(PigPopUpShape.of(isPad: true, tv: false), .card, "the iPad keeps its centred card")
++        XCTAssertEqual(PigPopUpShape.of(isPad: false, tv: true), .card, "the Apple TV too")
++    }
++
++    func testTheTallestSheetLeavesThePageHeader() {
++        let phone = CGSize(width: 390, height: 844)
++        // 752 of 844 is the sheet from its top to the screen's edge: the content, less what the home indicator keeps.
++        let content = PigSheetMetrics.tallest(screen: phone, foot: 34)
++        XCTAssertEqual(content + 34 - PigSheetMetrics.footOverlap(34), 752, accuracy: 0.01)
++        XCTAssertEqual(PigSheetMetrics.tallest(screen: phone, foot: 336), 844 - 92 - 336, accuracy: 0.01,
++                       "above the keyboard, never under it")
++        XCTAssertEqual(PigSheetMetrics.tallest(screen: CGSize(width: 844, height: 390), foot: 21), 390 - 24 - 21 + 20,
++                       accuracy: 0.01, "held sideways it keeps less of the page")
++        XCTAssertEqual(PigSheetMetrics.tallest(screen: .zero, foot: 34), 0, "never negative")
++    }
++
++    func testAPullClosesItOnlyFarOrFastEnough() {
++        XCTAssertFalse(PigSheetMetrics.closes(dragged: 60, predicted: 80, height: 700), "a small pull springs back")
++        XCTAssertTrue(PigSheetMetrics.closes(dragged: 120, predicted: 120, height: 700))
++        XCTAssertTrue(PigSheetMetrics.closes(dragged: 40, predicted: 400, height: 700), "a flick")
++        XCTAssertTrue(PigSheetMetrics.closes(dragged: 60, predicted: 60, height: 240), "a quarter of a short sheet")
++        XCTAssertFalse(PigSheetMetrics.closes(dragged: -50, predicted: 500, height: 700), "never upwards")
++    }
++
++    func testItSlidesUpAndUnderReduceMotionOnlyFades() {
++        XCTAssertEqual(PigPopUpMotion.sheetShown(.before, reduceMotion: false), 0)
++        XCTAssertEqual(PigPopUpMotion.sheetShown(.open, reduceMotion: false), 1)
++        XCTAssertEqual(PigPopUpMotion.sheetShown(.after, reduceMotion: false), 0)
++        for ms in stride(from: 0.0, through: 600, by: 20) {
++            let shown = PigPopUpMotion.sheetShown(.held(milliseconds: ms), reduceMotion: false)
++            XCTAssertTrue((0...1).contains(shown), "it never lifts off the screen's edge (\(ms) ms: \(shown))")
++        }
++        XCTAssertEqual(PigPopUpMotion.sheetCurve(into: .open, reduceMotion: false), .settle(response: 0.30, damping: 1))
++        XCTAssertEqual(PigPopUpMotion.sheetCurve(into: .after, reduceMotion: false), .decelerate(seconds: 0.18))
++        XCTAssertEqual(PigPopUpMotion.opacity(.before, shape: .sheet, reduceMotion: false), 1, "it slides, it doesn't fade")
++
++        for stage in [PigPopUpMotion.Stage.before, .open, .after] {
++            XCTAssertEqual(PigPopUpMotion.sheetShown(stage, reduceMotion: true), 1, "Reduce Motion: in place throughout")
++            XCTAssertEqual(PigPopUpMotion.opacity(stage, shape: .sheet, reduceMotion: true),
++                           PigPopUpMotion.cardOpacity(stage, reduceMotion: true), "Reduce Motion: a fade")
++        }
++    }
++
++    func testTheCardsFadeIsUnchanged() {
++        for stage in [PigPopUpMotion.Stage.before, .open, .after, .held(milliseconds: 60)] {
++            for reduceMotion in [false, true] {
++                XCTAssertEqual(PigPopUpMotion.opacity(stage, shape: .card, reduceMotion: reduceMotion),
++                               PigPopUpMotion.cardOpacity(stage, reduceMotion: reduceMotion))
++            }
++        }
++    }
++}
++
++#if os(iOS)
++/// The sheet itself, in the host over a page.
++@MainActor
++final class PigPopUpSheetHostedTests: XCTestCase {
++    private var wasPad = false
++    private var screen: HostedScreen?
++    private let phone = CGSize(width: 390, height: 844)
++
++    override func setUp() async throws {
++        wasPad = PadIdiom.isPad
++        PadIdiom.isPad = false
++    }
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++        PadIdiom.isPad = wasPad
++    }
++
++    @Observable final class Site {
++        var shown = false
++        var dismissed = 0
++    }
++
++    private struct Page: View {
++        @Bindable var site: Site
++        let host: PigPopUpHost
++        let rows: Int
++
++        var body: some View {
++            Color.black
++                .pigPopUp(isPresented: $site.shown, onDismiss: { site.dismissed += 1 }) {
++                    VStack(spacing: 0) {
++                        ForEach(0..<rows, id: \.self) { row in
++                            Text("Row \(row)").frame(maxWidth: .infinity).frame(height: 50).accessibilityIdentifier("row.\(row)")
++                        }
++                    }
++                    .pigPopUpWidth(500)
++                    .pigPopUpSurface()
++                    .pigPopUpPresentation(width: .narrow)
++                }
++                .pigPopUpHost(host)
++        }
++    }
++
++    private func open(rows: Int) async throws -> (HostedScreen, Site, PigPopUpHost) {
++        let site = Site(), host = PigPopUpHost()
++        let shown = try HostedScreen(Page(site: site, host: host, rows: rows), size: phone)
++        screen = shown
++        site.shown = true
++        try await wait { host.stage == .open && shown.element("row.0") != nil }
++        // Its slide has settled.
++        try await wait { abs((shown.element("pop.sheet")?.frame.maxY ?? 0) - self.phone.height) < 60 }
++        return (shown, site, host)
++    }
++
++    private func wait(_ met: () -> Bool) async throws {
++        for _ in 0..<100 where !met() { try await Task.sleep(for: .milliseconds(50)) }
++        XCTAssertTrue(met(), "waited 5 s")
++    }
++
++    func testAShortPopUpSitsAtTheBottomTheFullWidthAsTallAsItsContent() async throws {
++        let (shown, _, _) = try await open(rows: 3)
++        let sheet = try XCTUnwrap(shown.element("pop.sheet"))
++        XCTAssertEqual(sheet.frame.width, phone.width, accuracy: 1, "a card's own width (500) gives way to the screen's")
++        XCTAssertEqual(sheet.frame.height, 150, accuracy: 1)
++        XCTAssertGreaterThan(sheet.frame.minY, phone.height / 2)
++    }
++
++    func testALongPopUpStopsBelowThePageHeader() async throws {
++        let (shown, _, _) = try await open(rows: 40)
++        let sheet = try XCTUnwrap(shown.element("pop.sheet"))
++        XCTAssertGreaterThanOrEqual(sheet.frame.minY, PigSheetMetrics.clearance - 1)
++        XCTAssertLessThan(sheet.frame.height, 753)
++    }
++
++    func testClosingItTellsTheSiteOnce() async throws {
++        let (_, site, host) = try await open(rows: 3)
++        host.requestClose()
++        try await wait { site.dismissed == 1 }
++        XCTAssertFalse(site.shown)
++        XCTAssertNil(host.entry)
++    }
++
++    func testItStaysWhileItSaves() async throws {
++        let (_, site, host) = try await open(rows: 3)
++        host.dismissDisabled = true
++        host.requestClose()
++        XCTAssertEqual(host.stage, .open)
++        XCTAssertTrue(site.shown)
++    }
++}
++#endif
+diff --git a/PigTVTests/PigPopUpStructureTests.swift b/PigTVTests/PigPopUpStructureTests.swift
+index 5474d788..e1893611 100644
+--- a/PigTVTests/PigPopUpStructureTests.swift
++++ b/PigTVTests/PigPopUpStructureTests.swift
+@@ -29,7 +29,7 @@ final class PigPopUpStructureTests: XCTestCase {
+     /// Every presentation the iOS code may still make, by file: how many, and why it is not an iPad pop-up.
+     static let allowed: [String: [Kind: (count: Int, reason: String)]] = [
+         "PigPopUp.swift": [.background: (1, "the Apple TV's and the iPhone's pop-up cover backdrop (PigPopUpBackground: none when hosted)")],
+-        "PigPopUpHost.swift": [.cover: (2, "pigPopUp's cover where there is no host: the iPhone (iPhone later) and the Apple TV")],
++        "PigPopUpHost.swift": [.cover: (2, "pigPopUp's cover where there is no host: the Apple TV, and a page over the tabs without one")],
+         "RecordPage.swift": [.background: (1, "the iPhone's Record sheet, a page background (SheetSize: none when hosted on the iPad)"),
+                              .detents: (1, "the iPhone's half-height Record sheet")],
+         "DetailComponents.swift": [.background: (1, "DetailPage: a full page in a sheet (none when hosted: the sport event card)"),
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index b7f0a05a..8117e763 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -240,8 +240,12 @@ controls are not used for live play.
+   alone (`PigPopUpBackdrop`, `PigPopUpMotion.backdropLook`). A video under the card shows frozen. The card fades and
+   grows from 94 % (97 % for the wide card) to 100 %; Reduce Motion fades only. Closing plays first, then the cover
+   leaves; a request made meanwhile waits for the native `onDismiss` (`PigPopUpMotion.CoverFlow`), so covers never
+-  stack. The iPad keeps its overlay host (`pigPopUpHost`, 1.11.1), the iPhone its backdrop. Tests
+-  `PigPopUpMotionTests`, `PigPopUpStructureTests`.
++  stack. The iPad keeps its overlay host (`pigPopUpHost`, 1.11.1). Tests `PigPopUpMotionTests`, `PigPopUpStructureTests`.
++  **iPhone pop-ups (`PigPopUpSheet.swift`).** The same host as the iPad's (one at a time, the page blurred under the scrim),
++  drawn as a sheet up from the bottom edge: full width, as tall as its content, never past the page's header, then it
++  scrolls. A swipe down or a tap outside closes it; Reduce Motion fades it. A card inside uses `pigPopUpWidth` and
++  `pigPopUpSurface`, so the sheet's width and surface win. A page sheet over the tabs hosts its own (`pigPopUpOverPage`,
++  in `detailCover`): the tabs' host is under it. Tests `PigPopUpSheetTests`.
+ 
+ ## Guide grid and focus model
+ 
+diff --git a/docs/areas/shared.md b/docs/areas/shared.md
+index b7ce6fe6..48976fca 100644
+--- a/docs/areas/shared.md
++++ b/docs/areas/shared.md
+@@ -7,7 +7,7 @@ Used by every area, so a change here is tested everywhere. First ask whether it
+ | Start, tabs, links | `PigTVApp`, `ContentView`, `LibraryView`, `LinkGate`, `AppFreshness` |
+ | The signed-in app; the pages' data | `AppModel`; `BrowseModel` (hands on to `GuideData`, `RecordingsData`, `SportData`), `BrowseStores` |
+ | Server calls and shapes | `APIClient`, `AccountSession`, `Models`, `DVRModels`; generated client: `Tools/generate-pigapi.sh` |
+-| What is presented over the tabs | `AppPresenter`; pop-ups `PigPopUp`, `PigPopUpHost`, `PigPopUpMotion`, `PigPopUpFlow` |
++| What is presented over the tabs | `AppPresenter`; pop-ups `PigPopUp`, `PigPopUpHost`, `PigPopUpMotion`, `PigPopUpFlow`; the iPhone's sheet `PigPopUpSheet` |
+ | Loading, empty, error, offline | `PageState`, `PageStateViews`, `PagePlaceholders` |
+ | Looks: roles, cards, buttons, focus | `PigBrandRoles`, `CardStyles`, `TVActionStyle`, `PigFocus`, `PigChoice`, `PigSwitch`, `PigMotion`, `BrandLayout` |
+ | Headers, tab bar, splash | `PigRootHeader`, `PigCornerMark`, `TabBarStyle`, `TabPush`, `BrandSplash` |
+-- 
+2.43.0
+

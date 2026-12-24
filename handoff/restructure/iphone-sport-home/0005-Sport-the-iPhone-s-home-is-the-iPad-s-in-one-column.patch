@@ -1,0 +1,1477 @@
+From c35326e3b88d1471c8c47d0d5c969f4426174110 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:30:06 +0000
+Subject: [PATCH 5/8] Sport: the iPhone's home is the iPad's, in one column
+
+Live now, Coming up and Catch up on one long page, three full-width cards each,
+and the full lists, filters and hold menus as sheets. iPad and Apple TV draw what
+they drew. The old iPhone home stays until the next commit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/SportCore/SportHomeRules.swift |   8 +
+ .../SportCore/SportLiveGridRules.swift        |   4 +
+ PigKit/Sources/SportUI/SportFrontView.swift   |   9 +-
+ PigKit/Sources/SportUI/SportGameCard.swift    |  46 ++--
+ PigKit/Sources/SportUI/SportHoldMenu.swift    |  20 +-
+ PigKit/Sources/SportUI/SportHomePage.swift    | 204 +++++++++-----
+ PigKit/Sources/SportUI/SportHomePhone.swift   | 255 ++++++++++++++++++
+ PigKit/Sources/SportUI/SportListFilter.swift  |  57 ++--
+ PigKit/Sources/SportUI/SportPages.swift       |  11 +-
+ .../Sources/SportUI/SportScheduleViews.swift  |  80 +++++-
+ PigTVTests/SportHoldMenuTests.swift           |  13 +-
+ PigTVTests/SportHomePhoneTests.swift          | 129 +++++++++
+ PigTVTests/SportListFilterTests.swift         |   1 +
+ PigTVTests/SportUpcomingPagingTests.swift     |   2 +-
+ PigTVTests/TouchJourneyRulesTests.swift       |   2 +-
+ PigTVUITests/PhoneUprightUITests.swift        |   2 +-
+ docs/ARCHITECTURE.md                          |   9 +-
+ docs/areas/sport.md                           |   6 +-
+ 18 files changed, 705 insertions(+), 153 deletions(-)
+ create mode 100644 PigKit/Sources/SportUI/SportHomePhone.swift
+ create mode 100644 PigTVTests/SportHomePhoneTests.swift
+
+diff --git a/PigKit/Sources/SportCore/SportHomeRules.swift b/PigKit/Sources/SportCore/SportHomeRules.swift
+index 2c5dc50d..dfbbd8e4 100644
+--- a/PigKit/Sources/SportCore/SportHomeRules.swift
++++ b/PigKit/Sources/SportCore/SportHomeRules.swift
+@@ -120,6 +120,14 @@ nonisolated package enum SportHomeRules {
+         return drawn.map { Lane(column: $0, span: spans[$0] ?? 1, limit: (spans[$0] ?? 1) * rows) }
+     }
+ 
++    /// The iPhone's sections: Live now, Coming up, Catch up, three cards each (Mark, 22 Dec 2026); one with nothing in it
++    /// is not drawn. `unknown` as in `lanes`.
++    package static func phoneLanes(catchUp: Int, live: Int, comingUp: Int, unknown: Bool = false) -> [Lane] {
++        let counts: [(Column, Int)] = [(.liveNow, live), (.comingUp, comingUp), (.catchUp, catchUp)]
++        return counts.filter { $0.1 > 0 || ($0.0 == .comingUp && unknown) }
++            .map { Lane(column: $0.0, span: 1, limit: perColumn) }
++    }
++
+     /// Where a lane's card goes: rows of `across`, left to right, then down (a two-lane column two across, an iPad in
+     /// portrait three).
+     package static func cell(_ index: Int, across: Int) -> (row: Int, column: Int) {
+diff --git a/PigKit/Sources/SportCore/SportLiveGridRules.swift b/PigKit/Sources/SportCore/SportLiveGridRules.swift
+index face5f37..dc48e6d0 100644
+--- a/PigKit/Sources/SportCore/SportLiveGridRules.swift
++++ b/PigKit/Sources/SportCore/SportLiveGridRules.swift
+@@ -121,6 +121,10 @@ nonisolated package enum SportLiveGridRules {
+         }
+     }
+ 
++    /// The iPhone's set (iPhone design spec, section 1): the same card, 124 high at the page's full width.
++    package static let phone = Sizes(badge: 34, name: 20, score: 28, topLine: 13.5, padding: 10, topGap: 0, sideGap: 0, side: 14,
++                                     bottom: 10, overs: 12, session: 13.5, bar: 4, height: 124, spread: true)
++
+     /// The iPad's size from its window (`PadMetrics.size`: a longer side of 1300 pt or more is the 13-inch).
+     package static func padDevice(width: Double, height: Double) -> Device {
+         PadMetrics(width: width, height: height).size == .large ? .pad13 : .pad11
+diff --git a/PigKit/Sources/SportUI/SportFrontView.swift b/PigKit/Sources/SportUI/SportFrontView.swift
+index 63315761..f9b13c61 100644
+--- a/PigKit/Sources/SportUI/SportFrontView.swift
++++ b/PigKit/Sources/SportUI/SportFrontView.swift
+@@ -4,10 +4,8 @@ import PigState
+ import PlayerUI
+ import SportCore
+ 
+-// C-R (#21, D-39): the Sport tab. The Apple TV and the iPad draw the three-column Sport home (`SportHomePage`, 1.14.0),
+-// the iPhone `SportFrontPhonePage` (sport-followed-redesign, 8 Dec 2026), whose sports open a page on the tab's stack
+-// (`SportRoute`). The per-sport pages are the iPhone's only (Mark, 21 Dec 2026). Every play started here is recorded with
+-// origin "sport-front".
++// C-R (#21, D-39): the Sport tab: `SportHomePage` on every device. A sport's page is pushed on the tab's stack
++// (`SportRoute`). Every play started here is recorded with origin "sport-front".
+ 
+ struct SportFrontView: View {
+     static let origin = "sport-front"
+@@ -64,7 +62,8 @@ struct SportFrontView: View {
+ 
+     private var phone: some View {
+         NavigationStack(path: $navigation.path) {
+-            SportFrontPhonePage(app: app, browse: browse) { sport in navigation.path.append(SportRoute(sport: sport)) }
++            // The iPad's home in one column.
++            SportHomePage(app: app, browse: browse)
+                 .pigTabRootBackdrop()
+                 .toolbar(.hidden, for: .navigationBar)
+                 .navigationDestination(for: SportRoute.self) { route in
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index e6820a74..8898b70d 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -300,10 +300,8 @@ package enum SportGamePress {
+     }
+ }
+ 
+-/// #345: a game card's hold menu, the same on every card: Watch another channel (live, several channels), the RECORD
+-/// section, Remind me (before); a page's own items (Make this the hero) follow it. Decided when it opens.
+-/// 1.12.1 (items E and F): on the Apple TV and iPad, Record (or Change recording: the Record pop-up) and Choose quality
+-/// (`SportHoldMenu`), then Remind me; the iPhone keeps the menu above.
++/// #345: a game card's hold menu, the same on every card and every device: Record (or Change recording: the Record pop-up)
++/// and Choose quality (`SportHoldMenu`), then Remind me (before). A page's own items follow it. Decided when it opens.
+ struct SportCardMenu: View {
+     let flow: SportRecordFlow
+     /// The C-R card, or nil for a fixture known only by its event.
+@@ -319,18 +317,30 @@ struct SportCardMenu: View {
+     @Environment(\.sportPresenter) private var presenter
+     @Environment(\.sportMenuGate) private var gate
+ 
++    /// Whether a hold on `game` has anything to offer now (the iPhone's sheet never opens empty).
++    static func offers(flow: SportRecordFlow, game: SportsGame?, event: SportEvent? = nil, presenter: SportPresenter?) -> Bool {
++        let now = Date()
++        let hold = SportCardRules.menuHold(game: game, event: event, watchEvent: nil, now: now)
++        guard let shown = SportCardRules.menuEvent(game: game, event: event) else {
++            return hold.record && game.flatMap { presenter?.futureOffer($0) } != nil
++        }
++        let items = hold.record ? flow.menuItems(shown, game: game, team: nil, card: nil, now: now) : []
++        let quality = presenter == nil ? [] : SportHoldMenu.qualityRows(SportHoldMenu.feedsOnAir(shown, now: now), event: shown)
++        return hold.remind || !SportHoldMenu.rows(recordItems: items, qualityRows: quality).isEmpty
++    }
++
+     var body: some View {
+         let now = Date()
+         let shown = SportCardRules.menuEvent(game: game, event: event)
+         let hold = SportCardRules.menuHold(game: game, event: event, watchEvent: watchEvent, now: now)
+-        if let shown, SportHoldMenu.twoRowsHere {
++        if let shown {
+             let watching = watchEvent ?? shown
+-            // 1.12.1 (items E and F): the Apple TV and iPad: Record (or Change recording) and Choose quality, no header.
++            // 1.12.1 (items E and F): Record (or Change recording) and Choose quality, no header.
+             let items = hold.record ? flow.menuItems(shown, game: game, team: team, card: card, now: now) : []
+             let feeds = SportHoldMenu.feedsOnAir(watching, now: now)
+             let quality = presenter == nil ? [] : SportHoldMenu.qualityRows(feeds, event: watching)
+             ForEach(SportHoldMenu.rows(recordItems: items, qualityRows: quality), id: \.id) { row in
+-                Button(row.title) {
++                PigHoldButton(row.title) {
+                     let open: @MainActor () -> Void
+                     switch row {
+                     case .record, .changeRecording:
+@@ -343,21 +353,7 @@ struct SportCardMenu: View {
+                 .accessibilityIdentifier("menu.\(row.id)")
+             }
+             if hold.remind {
+-                Button("Remind me") { flow.remind(shown) }
+-                    .accessibilityIdentifier("menu.remind")
+-            }
+-        } else if let shown {
+-            // 1.12.0 (item 12, Q7 B): not on Apple TV (Select plays the best feed; the player's Quality list chooses).
+-            if hold.watchAnother, SportPage.offersChoice, let presenter {
+-                Button("Watch another channel") {
+-                    let open: @MainActor () -> Void = { presenter.open(watchEvent ?? shown, .channels, gameID: game?.id ?? card) }
+-                    if let gate { gate(open) } else { open() }
+-                }
+-                    .accessibilityIdentifier("menu.watchAnother")
+-            }
+-            if hold.record { SportRecordMenu(flow: flow, event: shown, game: game, team: team, card: card) }
+-            if hold.remind {
+-                Button("Remind me") { flow.remind(shown) }
++                PigHoldButton("Remind me") { flow.remind(shown) }
+                     .accessibilityIdentifier("menu.remind")
+             }
+         } else if let game, hold.record {
+@@ -378,10 +374,10 @@ private struct SportListingMenu: View {
+     var body: some View {
+         if let presenter, let offer = presenter.futureOffer(game) {
+             Section("Record") {
+-                Button(offer == .record ? SportFutureRecord.recordTitle : SportFutureRecord.cancelTitle,
+-                       role: offer == .record ? nil : .destructive) { presenter.answerFuture(game) }
++                PigHoldButton(offer == .record ? SportFutureRecord.recordTitle : SportFutureRecord.cancelTitle,
++                              role: offer == .record ? nil : .destructive) { presenter.answerFuture(game) }
+                     .accessibilityIdentifier("menu.recordWhenListed")
+-                Button(ProgrammeMenuItem.moreOptions.title) {
++                PigHoldButton(ProgrammeMenuItem.moreOptions.title) {
+                     let open: @MainActor () -> Void = { flow.recordWhenListed(game, team: team, presenter: presenter) }
+                     if let gate { gate(open) } else { open() }
+                 }
+diff --git a/PigKit/Sources/SportUI/SportHoldMenu.swift b/PigKit/Sources/SportUI/SportHoldMenu.swift
+index acd4f234..05c0b583 100644
+--- a/PigKit/Sources/SportUI/SportHoldMenu.swift
++++ b/PigKit/Sources/SportUI/SportHoldMenu.swift
+@@ -14,7 +14,7 @@ import UIKit
+ // it plays as Select plays it, through `SportFeeds.pick`). Remind me and a page's own items (Make this the hero) stay
+ // below. Before, the TV drew a "Record" header row that could not be chosen, then "Record this game" and "More options…"
+ // (both Record), and 1.12.0 had taken away its only way to pick a feed before playing (Watch another channel). No channel
+-// pop-up returns. The iPhone keeps its menu until its parity build.
++// pop-up returns. The iPhone has the same two rows, in a sheet (`pigHoldMenu`).
+ 
+ /// The hold menu's rows. Pure; tested (`SportHoldMenuTests`).
+ nonisolated enum SportHoldMenu {
+@@ -40,9 +40,6 @@ nonisolated enum SportHoldMenu {
+         }
+     }
+ 
+-    /// Whether a device draws the two-row menu: the Apple TV and the iPad; the iPhone keeps its own.
+-    static func twoRows(phone: Bool) -> Bool { !phone }
+-
+     /// The rows for a card whose RECORD items (`SportRecordFlow.menuItems`: none once it has ended, or while an earlier
+     /// recording of it is being cancelled) are `recordItems` and whose feeds on air now read as `qualityRows`.
+     static func rows(recordItems: [ProgrammeMenuItem], qualityRows: [FeedQualityLabel.Row]) -> [Row] {
+@@ -194,17 +191,6 @@ nonisolated struct SportListReturn: Equatable, Sendable {
+     }
+ }
+ 
+-extension SportHoldMenu {
+-    /// This device's answer (`twoRows(phone:)`).
+-    @MainActor static var twoRowsHere: Bool {
+-        #if os(tvOS)
+-        twoRows(phone: false)
+-        #else
+-        twoRows(phone: UIDevice.current.userInterfaceIdiom == .phone)
+-        #endif
+-    }
+-}
+-
+ /// 1.12.1 (item E): the Choose quality card, a pop-up over the page it came from (the TV's cover, the iPad's card host):
+ /// the kicker Watch (rose), the game, one meta line, then one row per feed on air, quality first, ✓ on the one Select
+ /// plays now. Choosing keeps that feed for the game and plays it; Back (Menu), a tap outside or Escape closes it.
+@@ -255,12 +241,12 @@ struct SportQualityCard: View {
+             .focusSection()
+             #endif
+         }
+-        .padding(Metrics.padding)
++        .pigPopUpPadding(Metrics.padding)
+         .frame(maxWidth: Metrics.cardWidth, alignment: .leading)
+         #if os(tvOS)
+         .frame(width: Metrics.cardWidth, alignment: .leading)
+         #endif
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .pigPopUpSurface()
+         #if os(tvOS)
+         .onExitCommand(perform: close)
+         .frame(maxWidth: .infinity, maxHeight: .infinity)
+diff --git a/PigKit/Sources/SportUI/SportHomePage.swift b/PigKit/Sources/SportUI/SportHomePage.swift
+index 6ed8a94b..b6cbf412 100644
+--- a/PigKit/Sources/SportUI/SportHomePage.swift
++++ b/PigKit/Sources/SportUI/SportHomePage.swift
+@@ -13,7 +13,7 @@ import SportCore
+ // row). A heading reads "Live now 15"; 1.19.0 (#432, A2/B2) the full-width button under each lane opens its full list:
+ // Catch up's "All recordings" the Recordings tab, "All live games" the All live games pop-up, "All coming up" the
+ // Upcoming pop-up (1.15.0, Mock 6: `SportUpcomingCard`). Four cards a lane on a 13-inch iPad in landscape. No banners, no "Live and
+-// starting soon" row, no sport chips (the sport pages keep their code; the iPhone keeps its page). A card is one target:
++// starting soon" row, no sport chips (the iPhone's is this page in one column, `SportHomePhone`). A card is one target:
+ // press acts by its context (`SportGamePress`; a recording plays as Recordings does), hold opens its menu
+ // (`SportCardMenu`; a recording's Start again, Watched, Delete). Apple TV: focus first lands on the first live game.
+ 
+@@ -35,6 +35,13 @@ nonisolated package struct SportHomeLayout: Equatable, Sendable {
+     /// #448 (Codex R2, medium): cards across a stacked section: 3, fewer in a narrow window (each card keeps
+     /// `SportLiveGridRules.Sizes.minimumWidth`).
+     package var perRow: Int = SportHomeRules.perColumn
++    /// The iPhone's one long page (`SportHomeLayout.phone`): its own order, type and gaps.
++    package var phone = false
++
++    /// Between a section's heading, cards and button.
++    package var rowGap: Double { phone ? gap : Self.cardGap }
++    /// Between stacked sections.
++    package var sectionGap: Double { phone ? SportPhoneHomeMetrics.sectionGap : Self.cardGap }
+ 
+     /// #448 (Codex R1, medium): a card is never shorter than its family's `minimumHeight` (both side rows whole), nor
+     /// than 120 pt with sizes derived from the card.
+@@ -130,7 +137,8 @@ nonisolated package struct SportHomeLayout: Equatable, Sendable {
+         rows: Int = SportHomeRules.perColumn,
+         family: SportLiveGridRules.Sizes? = nil,
+         scrolls: Bool = false,
+-        perRow: Int = SportHomeRules.perColumn
++        perRow: Int = SportHomeRules.perColumn,
++        phone: Bool = false
+     ) {
+         self.stacked = stacked
+         self.cardWidth = cardWidth
+@@ -141,6 +149,7 @@ nonisolated package struct SportHomeLayout: Equatable, Sendable {
+         self.family = family
+         self.scrolls = scrolls
+         self.perRow = perRow
++        self.phone = phone
+     }
+ }
+ 
+@@ -338,11 +347,19 @@ struct SportHomePage: View {
+ 
+     var body: some View {
+         TimelineView(.periodic(from: .now, by: 30)) { context in
++            #if os(iOS)
++            if PadIdiom.isPad {
++                GeometryReader { proxy in
++                    page(size: proxy.size, now: context.date)
++                }
++                .ignoresSafeArea()
++            } else {
++                phonePage(now: context.date)
++            }
++            #else
+             GeometryReader { proxy in
+                 page(size: proxy.size, now: context.date)
+             }
+-            #if os(iOS)
+-            .ignoresSafeArea()
+             #endif
+         }
+         #if os(tvOS)
+@@ -457,34 +474,69 @@ struct SportHomePage: View {
+         #endif
+         let layout = SportHomeLayout.make(width: room.width, height: room.height, portrait: portrait, device: device,
+                                           fillsScreen: fills)
+-        VStack(alignment: .leading, spacing: 0) {
+-            switch model.state {
+-            case .loading:
+-                SportHomePlaceholder(layout: layout)
+-            case .failed(let failure):
+-                PigErrorState(failure: failure, retry: { await model.load() }, identifier: "sport.front.error", schedule: model.schedule)
+-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+-            case .empty, .emptyStale, .content, .stale:
+-                if stale {
+-                    PigStaleNotice(since: model.state.staleSince, retry: { await model.load() }, identifier: "sport.front.stale")
+-                        .frame(height: SportHomeLayout.notice, alignment: .center)
+-                }
+-                if model.front != nil, !settled, !known {
+-                    SportHomePlaceholder(layout: layout)
+-                } else if let front = model.front {
+-                    // #448 (Codex R1, medium): cards at their least height in a short window: the page scrolls.
+-                    if layout.scrolls {
+-                        ScrollView(.vertical) { columns(front, layout: layout, now: now) }
+-                    } else {
++        VStack(alignment: .leading, spacing: 0) { states(layout: layout, now: now) }
++        .padding(inset)
++        .frame(width: size.width, height: size.height, alignment: .topLeading)
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("sport.front")
++    }
++
++    #if os(iOS)
++    /// The iPhone's: the page's header, then one column that scrolls.
++    private func phonePage(now: Date) -> some View {
++        VStack(alignment: .leading, spacing: PigSpacing.m) {
++            SportTabHeader(now: now)
++            GeometryReader { proxy in
++                let layout = SportHomeLayout.phone(width: Double(proxy.size.width) - 2 * SportPhoneHomeMetrics.margin)
++                VStack(alignment: .leading, spacing: 0) { states(layout: layout, now: now) }
++                    .padding(.horizontal, SportPhoneHomeMetrics.margin)
++                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
++                    .accessibilityElement(children: .contain)
++                    .accessibilityIdentifier("sport.front")
++            }
++        }
++    }
++    #endif
++
++    /// What the page shows for its state: the shapes while it loads, the error, or its sections.
++    @ViewBuilder
++    private func states(layout: SportHomeLayout, now: Date) -> some View {
++        let stale = model.state.isStale
++        switch model.state {
++        case .loading:
++            placeholder(layout)
++        case .failed(let failure):
++            PigErrorState(failure: failure, retry: { await model.load() }, identifier: "sport.front.error", schedule: model.schedule)
++                .frame(maxWidth: .infinity, maxHeight: .infinity)
++        case .empty, .emptyStale, .content, .stale:
++            if stale {
++                PigStaleNotice(since: model.state.staleSince, retry: { await model.load() }, identifier: "sport.front.stale")
++                    .frame(height: SportHomeLayout.notice, alignment: .center)
++            }
++            if model.front != nil, !settled, !known {
++                placeholder(layout)
++            } else if let front = model.front {
++                // #448 (Codex R1, medium): cards at their least height in a short window: the page scrolls.
++                if layout.scrolls {
++                    ScrollView(.vertical) {
+                         columns(front, layout: layout, now: now)
++                            .padding(.bottom, layout.phone ? SportPhoneHomeMetrics.foot : 0)
+                     }
++                    .scrollIndicators(layout.phone ? .hidden : .automatic)
++                } else {
++                    columns(front, layout: layout, now: now)
+                 }
+             }
+         }
+-        .padding(inset)
+-        .frame(width: size.width, height: size.height, alignment: .topLeading)
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("sport.front")
++    }
++
++    @ViewBuilder
++    private func placeholder(_ layout: SportHomeLayout) -> some View {
++        #if os(iOS)
++        if layout.phone { SportPhoneHomePlaceholder(layout: layout) } else { SportHomePlaceholder(layout: layout) }
++        #else
++        SportHomePlaceholder(layout: layout)
++        #endif
+     }
+ 
+     @ViewBuilder
+@@ -496,8 +548,10 @@ struct SportHomePage: View {
+         // #437 (Codex R2, high): a failed ask never hides the way into Upcoming.
+         let unknown = comingUp.isEmpty && topUp.unsure
+         // #489: no empty columns; the ones on screen hold while the page is in use.
+-        let wanted = SportHomeRules.lanes(catchUp: catchUp.count, live: live.count, comingUp: comingUp.count,
+-                                          rows: layout.rows, stacked: layout.stacked, unknown: unknown)
++        let wanted = layout.phone
++            ? SportHomeRules.phoneLanes(catchUp: catchUp.count, live: live.count, comingUp: comingUp.count, unknown: unknown)
++            : SportHomeRules.lanes(catchUp: catchUp.count, live: live.count, comingUp: comingUp.count,
++                                   rows: layout.rows, stacked: layout.stacked, unknown: unknown)
+         let shape = SportHomeSteady.Shape(rows: layout.rows, stacked: layout.stacked)
+         if wanted.isEmpty {
+             // Nothing in any column: one message, never three (with nothing followed, how to start).
+@@ -533,7 +587,7 @@ struct SportHomePage: View {
+             }
+             Group {
+                 if layout.stacked {
+-                    VStack(alignment: .leading, spacing: CGFloat(SportHomeLayout.cardGap)) { sections }
++                    VStack(alignment: .leading, spacing: CGFloat(layout.sectionGap)) { sections }
+                 } else {
+                     HStack(alignment: .top, spacing: CGFloat(layout.gap)) { sections }
+                 }
+@@ -645,7 +699,7 @@ struct SportHomePage: View {
+                                                            layout: SportHomeLayout,
+                                                            @ViewBuilder card: @escaping (Item) -> Card) -> some View {
+         SportLaneCards(across: layout.across(span: lane.span), gap: CGFloat(layout.gap),
+-                       rowGap: CGFloat(SportHomeLayout.cardGap)) {
++                       rowGap: CGFloat(layout.rowGap)) {
+             ForEach(SportHomeRules.shown(items, limit: lane.limit)) { item in card(item) }
+         }
+     }
+@@ -655,8 +709,8 @@ struct SportHomePage: View {
+                                       @ViewBuilder cards: () -> Cards) -> some View {
+         let column = lane.column
+         let width = CGFloat(layout.laneWidth(span: lane.span))
+-        return VStack(alignment: .leading, spacing: CGFloat(SportHomeLayout.cardGap)) {
+-            heading(column, count: count, note: column == .liveNow && front.scoresUnavailable)
++        return VStack(alignment: .leading, spacing: CGFloat(layout.rowGap)) {
++            heading(column, count: count, note: column == .liveNow && front.scoresUnavailable, phone: layout.phone)
+                 .frame(height: CGFloat(layout.headingHeight), alignment: .bottomLeading)
+             if count == 0 {
+                 Text(unknown ? SportUpcomingPaging.incompleteWords : column.emptyWords).font(.system(size: layout.metrics.name)).foregroundStyle(Color.pigSecondary)
+@@ -667,7 +721,7 @@ struct SportHomePage: View {
+             }
+             // #432 (A2, B2): the lane's button under its cards, at the lane's width; a lane that has just
+             // emptied has none (its words), except Coming up while its later games could not be read (#437 Codex R2).
+-            if SportHomeRules.opens(column, count: count, unknown: unknown) { laneButton(column) }
++            if SportHomeRules.opens(column, count: count, unknown: unknown) { laneButton(column, phone: layout.phone) }
+         }
+         .frame(width: layout.stacked ? nil : width, alignment: .topLeading)
+         #if os(tvOS)
+@@ -679,10 +733,10 @@ struct SportHomePage: View {
+ 
+     /// "Live now 15": the title and the count in grey. #432 (A2): no chevron and never a focus target; the lane's button
+     /// opens the list (on the Apple TV focus goes cards -> button, one way into each list).
+-    private func heading(_ column: SportHomeRules.Column, count: Int, note: Bool) -> some View {
++    private func heading(_ column: SportHomeRules.Column, count: Int, note: Bool, phone: Bool) -> some View {
+         HStack(alignment: .firstTextBaseline, spacing: PigSpacing.s) {
+-            Text(column.title).font(SportHomeHeadingMetrics.title)
+-            Text("\(count)").font(SportHomeHeadingMetrics.count).foregroundStyle(Color.pigSecondary).pigFigures()
++            Text(column.title).font(phone ? SportHomeHeadingMetrics.phoneTitle : SportHomeHeadingMetrics.title)
++            Text("\(count)").font(phone ? SportHomeHeadingMetrics.phoneCount : SportHomeHeadingMetrics.count).foregroundStyle(Color.pigSecondary).pigFigures()
+             if note {
+                 Text(SportFrontBannerRules.noScoresTitle).font(SportHomeHeadingMetrics.note).foregroundStyle(Color.pigSecondary)
+                     .lineLimit(1)
+@@ -698,9 +752,9 @@ struct SportHomePage: View {
+     }
+ 
+     /// #432 (A2, B2): "All recordings", "All live games", "All coming up": full lane width, the cards' corner.
+-    private func laneButton(_ column: SportHomeRules.Column) -> some View {
++    private func laneButton(_ column: SportHomeRules.Column, phone: Bool) -> some View {
+         Button { open(column) } label: { Text(column.buttonTitle).lineLimit(1) }
+-            .buttonStyle(SportHomeLaneButtonStyle(height: CGFloat(SportHomeLayout.button)))
++            .buttonStyle(SportHomeLaneButtonStyle(height: CGFloat(SportHomeLayout.button), small: phone))
+             #if os(tvOS)
+             .focused($focus, equals: SportHomeRules.buttonID(column))
+             #endif
+@@ -742,6 +796,8 @@ struct SportHomePage: View {
+         let status = kind == .live ? SportHomeRules.liveStatus(game, in: front, hidden: hidden, now: now)
+             : { let when = SportHomeRules.when(game.start, timed: timed); return timed ? "\(when.day) \(when.time)" : when.day }()
+         return Button {
++            // The iPhone: letting go of a hold is never also a press (its hold menu is a sheet).
++            if layout.phone, !cardPress.take(now: Date()) { return }
+             if planned != nil { openUpcoming(at: game.id) } else { SportGamePress.select(game, app: app, presenter: presenter) }
+         } label: {
+             SportHomeGameCard(kind: kind, game: game, front: front, labels: model.labels, hidden: hidden, now: now,
+@@ -751,7 +807,9 @@ struct SportHomePage: View {
+         #if os(tvOS)
+         .focused($focus, equals: SportHomeRules.cardID(column, game.id))
+         #endif
+-        .contextMenu { if planned == nil { SportCardMenu(flow: flow, game: game) } }
++        .pigHoldMenu(game.title, offers: { planned == nil && SportCardMenu.offers(flow: flow, game: game, presenter: presenter) }) {
++            if planned == nil { SportCardMenu(flow: flow, game: game) }
++        }
+         .accessibilityLabel(SportHomeSpeech.game(game, competition: top.competition, status: status, scores: scores,
+                                                  mark: mark, followed: game.followed == true))
+         .accessibilityIdentifier("sport.front.game.\(game.id)")
+@@ -764,6 +822,7 @@ struct SportHomePage: View {
+             ?? SportHomeRules.competitionLogo(league: card.league, in: front.games)
+         let gameId = recording.gameId ?? ""
+         return Button {
++            if layout.phone, !cardPress.take(now: Date()) { return }
+             // Item 11: one still being recorded asks Watch from start or Watch from live.
+             SportGamePress.playRecording(.watch, gameId: gameId, recordingId: recording.id, exact: true, asksLive: true,
+                                          app: app)
+@@ -777,17 +836,17 @@ struct SportHomePage: View {
+         #if os(tvOS)
+         .focused($focus, equals: SportHomeRules.cardID(.catchUp, String(recording.id)))
+         #endif
+-        .contextMenu {
+-            Button("Start again") {
++        .pigHoldMenu(card.sides.count == 2 ? "\(card.sides[0].name) v \(card.sides[1].name)" : card.title) {
++            PigHoldButton("Start again") {
+                 SportGamePress.playRecording(.fromStart, gameId: gameId, recordingId: recording.id, exact: true, app: app)
+             }
+             .accessibilityIdentifier("menu.startAgain")
+-            Button(RecordingActions.watchedLabel(watched: false)) {
++            PigHoldButton(RecordingActions.watchedLabel(watched: false)) {
+                 SportGamePress.recordingAction(.toggleWatched, gameId: gameId, recordingId: recording.id, app: app,
+                                                watched: true)
+             }
+             .accessibilityIdentifier("menu.watched")
+-            Button("Delete", role: .destructive) {
++            PigHoldButton("Delete", role: .destructive) {
+                 SportGamePress.recordingAction(.delete, gameId: gameId, recordingId: recording.id, app: app,
+                                                asksFirst: { deleting = $0 })
+             }
+@@ -836,7 +895,7 @@ struct SportHomePage: View {
+             #if os(tvOS)
+             upcoming
+             #else
+-            PadCard(width: .wide, hug: false, close: { list = nil }) { upcoming }
++            PadCard(width: .wide, chrome: PadIdiom.isPad, hug: false, close: { list = nil }) { upcoming }
+             #endif
+         } else if shown == .live, let front = model.front {
+             // 1.20.0 (L2b): All live games is the home's Live now card at fixed sizes in an even 3-column grid
+@@ -854,18 +913,30 @@ struct SportHomePage: View {
+             #else
+             // #454 (1.20.1, F1): the pop-up is the screen less 24 pt a side and draws its own card (`SportPadHomeList`);
+             // its sizes are Board F's fixed numbers, chosen by the window's size (`SportLiveGridRules.pad`).
+-            GeometryReader { proxy in
+-                let grid = SportLiveGridRules.pad(screenWidth: Double(proxy.size.width),
+-                                                  screenHeight: Double(proxy.size.height), count: games.count,
+-                                                  fillsScreen: SportWindow.fillsScreen(width: Double(proxy.size.width)))
+-                PadCard(width: .wide, chrome: false, maxHeight: grid.popUpHeight, close: { list = nil }) {
+-                    SportPadHomeList(title: title, count: SportHomeRules.gamesCount(games.count), pills: pills, games: games,
+-                                     grid: grid, arriveAt: arrival) { game in
+-                        listTile(game, front: front, grid: grid)
++            if !PadIdiom.isPad {
++                PigPopUpSheet(fit: .ownScroll, close: { list = nil }) {
++                    SportPhoneLiveList(title: title, count: SportHomeRules.gamesCount(games.count), pills: pills, games: games,
++                                       arriveAt: arrival, close: { list = nil }) { game in
++                        listButton(game) {
++                            SportPhoneListRow(live: game, front: front, hidden: hidden, now: Date(), mark: mark(game),
++                                              client: browse.client)
++                        }
++                    }
++                }
++            } else {
++                GeometryReader { proxy in
++                    let grid = SportLiveGridRules.pad(screenWidth: Double(proxy.size.width),
++                                                      screenHeight: Double(proxy.size.height), count: games.count,
++                                                      fillsScreen: SportWindow.fillsScreen(width: Double(proxy.size.width)))
++                    PadCard(width: .wide, chrome: false, maxHeight: grid.popUpHeight, close: { list = nil }) {
++                        SportPadHomeList(title: title, count: SportHomeRules.gamesCount(games.count), pills: pills, games: games,
++                                         grid: grid, arriveAt: arrival) { game in
++                            listTile(game, front: front, grid: grid)
++                        }
+                     }
+                 }
++                .ignoresSafeArea(.container)
+             }
+-            .ignoresSafeArea(.container)
+             #endif
+         }
+     }
+@@ -875,8 +946,17 @@ struct SportHomePage: View {
+         let metrics = SportHomeCardMetrics(width: CGFloat(grid.columnWidth), height: CGFloat(grid.sizes.tileHeight),
+                                            fixed: grid.sizes)
+         let probe = SportLiveGridProbe.prefix(game.id)
++        return listButton(game) {
++            SportLiveGridTile(game: game, front: front, labels: model.labels, hidden: hidden, now: Date(),
++                              client: browse.client, metrics: metrics, mark: mark, probe: probe)
++        }
++        .sportLiveGridProbes(probe)
++    }
++
++    /// A game in All live games, however it is drawn: its press, its hold menu.
++    private func listButton(_ game: SportsGame, @ViewBuilder label: () -> some View) -> some View {
+         // #429 (1.19.0): a hold never also presses the tile (`tilePress`); the menu opens over the list.
+-        return Button {
++        Button {
+             guard tilePress.take(now: Date()) else { return }
+             // #452 (1.20.1): Record (a game whose airing has ended) opens over the list, which stays; a play closes it.
+             if SportGamePress.opensPopUp(game, app: app) {
+@@ -886,16 +966,16 @@ struct SportHomePage: View {
+             chosen = game
+             list = nil
+         } label: {
+-            SportLiveGridTile(game: game, front: front, labels: model.labels, hidden: hidden, now: Date(),
+-                              client: browse.client, metrics: metrics, mark: mark, probe: probe)
++            label()
+         }
+         .buttonStyle(SportGameTileStyle(press: $tilePress))
+-        .contextMenu { SportCardMenu(flow: flow, game: game) }
++        .pigHoldMenu(game.title, offers: { SportCardMenu.offers(flow: flow, game: game, presenter: presenter) }) {
++            SportCardMenu(flow: flow, game: game)
++        }
+         // #452 (1.20.1): no gate: the menu's Record and Choose quality open their pop-ups over the list, which stays
+         // (before, #429 closed it, ran the action and opened the list again on this tile afterwards).
+         .environment(\.sportMenuGate, nil)
+         .accessibilityIdentifier("sport.home.list.game.\(game.id)")
+-        .sportLiveGridProbes(probe)
+     }
+ 
+     private func openList(_ shown: SportHomeList) {
+@@ -1030,6 +1110,8 @@ struct SportPadHomeList<Tile: View>: View {
+ #endif
+ 
+ nonisolated enum SportHomeHeadingMetrics {
++    static let phoneTitle: Font = .system(size: CGFloat(SportPhoneHomeMetrics.title), weight: .bold)
++    static let phoneCount: Font = .system(size: CGFloat(SportPhoneHomeMetrics.count))
+     #if os(tvOS)
+     static let title: Font = .system(size: PigType.sectionTitle, weight: .heavy)
+     static let count: Font = .system(size: PigType.cardTitle, weight: .semibold)
+@@ -1050,6 +1132,8 @@ nonisolated enum SportHomeHeadingMetrics {
+ /// and ring (the primary action's colours, `PigPrimaryButtonStyle`); iPad: the translucent bar with the text colour.
+ struct SportHomeLaneButtonStyle: ButtonStyle {
+     let height: CGFloat
++    /// The iPhone's type.
++    var small = false
+     @Environment(\.isFocused) private var focused
+ 
+     func makeBody(configuration: Configuration) -> some View {
+@@ -1066,7 +1150,7 @@ struct SportHomeLaneButtonStyle: ButtonStyle {
+             .pigFocus(focused, in: shape, lift: .control)
+         #else
+         configuration.label
+-            .font(.system(size: PigPadType.cardTitle, weight: .semibold))
++            .font(.system(size: small ? CGFloat(SportPhoneHomeMetrics.button) : PigPadType.cardTitle, weight: .semibold))
+             .padding(.horizontal, PigSpacing.l)
+             .frame(maxWidth: .infinity, minHeight: height)
+             .foregroundStyle(PigSecondaryButtonStyle.touchWords)
+diff --git a/PigKit/Sources/SportUI/SportHomePhone.swift b/PigKit/Sources/SportUI/SportHomePhone.swift
+new file mode 100644
+index 00000000..3517aa5b
+--- /dev/null
++++ b/PigKit/Sources/SportUI/SportHomePhone.swift
+@@ -0,0 +1,255 @@
++import SwiftUI
++import PigBase
++import PigState
++import PlayerCore
++import PlayerUI
++import SportCore
++
++// The iPhone's Sport home (iPhone design spec, section 1; Mark, 22 Dec 2026): the iPad's home on one long page. Live now,
++// Coming up, Catch up, three of the shipped cards each at the full width, then the button into the full list. It is
++// `SportHomePage` itself (the same rules, presses, lists and pauses); here are its layout and the rows its two full lists
++// draw in their sheets.
++
++extension SportHomeLayout {
++    /// The iPhone's one column, `width` between the page's margins.
++    nonisolated package static func phone(width: Double) -> SportHomeLayout {
++        let family = SportLiveGridRules.phone
++        return SportHomeLayout(stacked: true, cardWidth: max(0, width), cardHeight: family.tileHeight, gap: SportPhoneHomeMetrics.gap,
++                               headingHeight: SportPhoneHomeMetrics.heading, family: family, scrolls: true, perRow: 1, phone: true)
++    }
++}
++
++nonisolated package enum SportPhoneHomeMetrics {
++    package static let margin: Double = 16
++    package static let gap: Double = 8
++    /// Between two sections.
++    package static let sectionGap: Double = 22
++    package static let heading: Double = 26
++    package static let foot: Double = 24
++    /// A full list's rows (`SportPhoneListRow`).
++    package static let row: Double = 62
++    package static let upcomingRow: Double = 78
++    package static let rowCorner: Double = 14
++    package static let rowBadge: Double = 23
++    package static let rowName: Double = 15.5
++    package static let rowDetail: Double = 12.5
++    package static let rowLive: Double = 13
++    package static let lineGap: Double = 3
++    /// A section's name and count, and the words of a card's button.
++    package static let title: Double = 19
++    package static let count: Double = 15
++    package static let button: Double = 16
++    package static let rowStatus: Double = 84
++}
++
++#if os(iOS)
++/// A game in a full list: its two sides, a line each (or an event's title and session), then the score and its clock, or
++/// the day and time.
++struct SportPhoneListRow: View {
++    struct Side {
++        let name: String
++        let logo: String?
++        var monogram: String? = nil
++        var followed = false
++        var score: String? = nil
++    }
++
++    enum Content {
++        case sides([Side])
++        case event(title: String, subtitle: String?, logo: String?, followed: Bool)
++    }
++
++    enum Status {
++        case live(String)
++        case upcoming(day: String, time: String)
++    }
++
++    private typealias M = SportPhoneHomeMetrics
++
++    let content: Content
++    let status: Status
++    let league: String
++    /// Over the sides (Coming up).
++    var competition: String? = nil
++    let mark: PigRecordingState?
++    let client: APIClient?
++
++    var body: some View {
++        HStack(spacing: PigSpacing.m) {
++            VStack(alignment: .leading, spacing: M.lineGap) {
++                if let competition {
++                    Text(competition).font(.system(size: M.rowDetail)).foregroundStyle(Color.pigSecondary).lineLimit(1)
++                }
++                switch content {
++                case .sides(let sides):
++                    ForEach(sides.indices, id: \.self) { line(sides[$0]) }
++                case .event(let title, let subtitle, let logo, let followed):
++                    event(title, subtitle, logo: logo, followed: followed)
++                }
++            }
++            .frame(maxWidth: .infinity, alignment: .leading)
++            trailing.frame(width: M.rowStatus, alignment: .trailing)
++        }
++        .padding(.horizontal, PigSpacing.m)
++        .frame(maxWidth: .infinity, minHeight: competition == nil ? M.row : M.upcomingRow)
++        .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: M.rowCorner, style: .continuous))
++    }
++
++    private func line(_ side: Side) -> some View {
++        HStack(spacing: PigSpacing.s) {
++            SportBadge(name: side.name, logo: side.logo, league: league, client: client, size: M.rowBadge,
++                       monogram: side.monogram, ground: .surface)
++            Text(side.name).font(.system(size: M.rowName, weight: .semibold)).lineLimit(1)
++            if side.followed { star }
++            Spacer(minLength: PigSpacing.xs)
++            if let score = side.score {
++                Text(score).font(.system(size: M.rowName, weight: .heavy)).pigFigures().lineLimit(1).fixedSize()
++            }
++        }
++    }
++
++    private func event(_ title: String, _ subtitle: String?, logo: String?, followed: Bool) -> some View {
++        HStack(spacing: PigSpacing.s) {
++            if let logo { SportCompetitionLogo(logo: logo, client: client, height: M.rowBadge, maxWidth: M.rowBadge * 2) }
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                HStack(spacing: PigSpacing.xs) {
++                    Text(title).font(.system(size: M.rowName, weight: .semibold)).lineLimit(subtitle == nil ? 2 : 1)
++                    if followed { star }
++                }
++                if let subtitle {
++                    Text(subtitle).font(.system(size: M.rowDetail)).foregroundStyle(Color.pigSecondary).lineLimit(1)
++                }
++            }
++        }
++    }
++
++    private var star: some View {
++        Image(systemName: "star.fill").font(.system(size: M.rowName * 0.6)).foregroundStyle(Color.pigAccentText)
++            .accessibilityHidden(true)
++    }
++
++    private var trailing: some View {
++        HStack(spacing: PigSpacing.xs) {
++            if let mark { PigRecordingMark(state: mark, size: 12) }
++            switch status {
++            case .live(let words):
++                Text(words).font(.system(size: M.rowLive, weight: .semibold)).foregroundStyle(Color.pigLiveText)
++                    .pigFigures().lineLimit(1).pigMinimumScale(0.85, size: M.rowDetail)
++            case .upcoming(let day, let time):
++                VStack(alignment: .trailing, spacing: PigSpacing.xxs) {
++                    if !time.isEmpty { Text(time).font(.system(size: M.rowName, weight: .bold)).pigFigures() }
++                    Text(day).font(.system(size: M.rowDetail)).foregroundStyle(Color.pigSecondary)
++                }
++                .lineLimit(1)
++            }
++        }
++    }
++}
++
++extension SportPhoneListRow {
++    /// A game of All live games.
++    init(live game: SportsGame, front: SportFront, hidden: Bool, now: Date, mark: PigRecordingState?, client: APIClient?) {
++        let stars = SportFrontLayout.cardStars(game, names: front.follows.map(\.name), firstWhenUnknown: true).sides
++        let scores = SportHomeRules.scores(game, in: front, hidden: hidden)
++        self.init(content: Self.content(game, stars: stars, scores: scores),
++                  status: .live(SportHomeRules.liveStatus(game, in: front, hidden: hidden, now: now)), league: game.league,
++                  mark: mark, client: client)
++    }
++
++    /// A row of Coming up.
++    init(upcoming row: SportScheduleRules.Row, front: SportFront, client: APIClient?) {
++        let content: Content
++        if let game = row.game, game.competitors.count == 2, !row.multiSession {
++            let stars = SportFrontLayout.cardStars(game, names: front.follows.map(\.name), firstWhenUnknown: true).sides
++            content = Self.content(game, stars: stars, scores: nil)
++        } else {
++            var logo: String?
++            if case .logo(let found) = row.art { logo = found }
++            content = .event(title: row.title, subtitle: row.subtitle, logo: logo, followed: row.followed)
++        }
++        self.init(content: content, status: .upcoming(day: row.day, time: row.time), league: row.league,
++                  competition: row.competition, mark: row.mark, client: client)
++    }
++
++    private static func content(_ game: SportsGame, stars: [Int], scores: [SportHomeRules.Score]?) -> Content {
++        guard game.competitors.count == 2 else {
++            let lines = SportHomeRules.eventLines(game)
++            return .event(title: lines.title, subtitle: lines.subtitle, logo: game.cachedCompetitionLogo,
++                          followed: game.followed == true)
++        }
++        return .sides(game.competitors.indices.map { index in
++            let side = game.competitors[index]
++            return Side(name: side.name, logo: side.cachedLogo, monogram: side.abbreviation, followed: stars.contains(index),
++                        score: scores.flatMap { $0.indices.contains(index) ? $0[index].value : nil })
++        })
++    }
++}
++
++/// All live games in its sheet: the title and count, the two filters, then the rows, which scroll under them.
++struct SportPhoneLiveList<Tile: View>: View {
++    let title: String
++    let count: String
++    let pills: SportHomeListPills
++    let games: [SportsGame]
++    var arriveAt: SportsGame.ID? = nil
++    let close: () -> Void
++    @ViewBuilder let tile: (SportsGame) -> Tile
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: PigSpacing.m) {
++            VStack(alignment: .leading, spacing: PigSpacing.m) {
++                HStack(alignment: .firstTextBaseline, spacing: PigSpacing.s) {
++                    Text(title).font(.system(size: PigSheetRowMetrics.title, weight: .bold)).accessibilityAddTraits(.isHeader)
++                    Text(count).font(.system(size: SportPhoneHomeMetrics.count)).foregroundStyle(Color.pigSecondary).pigFigures()
++                }
++                .lineLimit(1)
++                .accessibilityIdentifier("sport.list.heading")
++                pills
++            }
++            .padding(.horizontal, PigSheetMetrics.padding.leading)
++            ScrollViewReader { proxy in
++                ScrollView(.vertical) {
++                    // Not lazy: the sheet is as tall as its rows.
++                    VStack(spacing: SportPhoneHomeMetrics.gap) {
++                        ForEach(games) { game in tile(game).id(game.id) }
++                    }
++                    .padding(.horizontal, PigSheetMetrics.padding.leading)
++                    .padding(.bottom, PigSheetMetrics.padding.bottom)
++                }
++                .scrollIndicators(.hidden)
++                .scrollBounceBehavior(.basedOnSize)
++                .pigSheetPullsToClose(close: close)
++                .accessibilityIdentifier("sport.list.scroll")
++                .onAppear {
++                    guard let target = SportListReturn.scrollTarget(arriveAt, in: games.map(\.id)) else { return }
++                    Task { @MainActor in proxy.scrollTo(target, anchor: .center) }
++                }
++            }
++        }
++        .padding(.top, PigSheetMetrics.padding.top)
++    }
++}
++
++/// The page while its first answer comes.
++struct SportPhoneHomePlaceholder: View {
++    let layout: SportHomeLayout
++
++    var body: some View {
++        PigLoadingPage(identifier: "sport.front.loading") {
++            VStack(alignment: .leading, spacing: SportPhoneHomeMetrics.sectionGap) {
++                ForEach(0..<2, id: \.self) { _ in
++                    VStack(alignment: .leading, spacing: SportPhoneHomeMetrics.gap) {
++                        PigPlaceholderBar(width: 120).frame(height: layout.headingHeight, alignment: .bottomLeading)
++                        ForEach(0..<layout.rows, id: \.self) { _ in
++                            PigPlaceholderBlock(width: layout.cardWidth, height: layout.cardHeight)
++                        }
++                        PigPlaceholderBlock(width: layout.cardWidth, height: SportHomeLayout.button)
++                    }
++                }
++            }
++            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
++            .clipped()
++        }
++    }
++}
++#endif
+diff --git a/PigKit/Sources/SportUI/SportListFilter.swift b/PigKit/Sources/SportUI/SportListFilter.swift
+index bed9d46a..3b969897 100644
+--- a/PigKit/Sources/SportUI/SportListFilter.swift
++++ b/PigKit/Sources/SportUI/SportListFilter.swift
+@@ -43,13 +43,14 @@ nonisolated enum SportListFilter {
+     }
+ 
+     /// #451 (1.21.0): how a platform presents the filter: the TV a button and the app's choice pop-up (tvOS draws a
+-    /// Menu's label in its own grey whatever its style), the iPad the system Menu.
++    /// Menu's label in its own grey whatever its style), the iPhone the same (every list of choices is a sheet there), the
++    /// iPad the system Menu.
+     enum Presentation: Equatable, Sendable {
+         case menu
+         case buttonAndPopUp
+     }
+ 
+-    static func presentation(tv: Bool) -> Presentation { tv ? .buttonAndPopUp : .menu }
++    static func presentation(tv: Bool, phone: Bool = false) -> Presentation { tv || phone ? .buttonAndPopUp : .menu }
+ 
+     struct Option: Identifiable, Equatable, Sendable {
+         let title: String
+@@ -77,21 +78,19 @@ nonisolated enum SportListFilter {
+     static func label(_ kind: Kind, value: String?) -> String { value ?? kind.name }
+ }
+ 
+-/// One filter: the pill and its choices (`SportListFilter`): on the iPad the system Menu, on the Apple TV a button that
+-/// opens the choice pop-up (`SportListFilterChoiceCard`, #451).
++/// One filter: the pill and its choices (`SportListFilter`): on the iPad the system Menu, on the Apple TV (#451,
++/// `SportListFilterChoiceCard`) and the iPhone (`PigSheetChoices`) a button that opens the choices.
+ struct SportListFilterPill: View {
+     let kind: SportListFilter.Kind
+     let choices: [String]
+     let value: String?
+     let identifier: String
+     let set: (String?) -> Void
+-    #if os(tvOS)
+     /// The choice pop-up is up.
+     @State private var choosing = false
+     /// The row chosen in it, applied once it has gone: new words could swap the header's layout (`ViewThatFits`) and take
+     /// the pill, and the cover it presents, away while it is up.
+     @State private var picked: SportListFilter.Option?
+-    #endif
+ 
+     private var options: [SportListFilter.Option] {
+         SportListFilter.options(all: kind.all, choices: choices, value: value)
+@@ -120,6 +119,28 @@ struct SportListFilterPill: View {
+                 .pigPopUpPresentation(width: .narrow)
+             }
+         #else
++        if SportListFilter.presentation(tv: false, phone: !PadIdiom.isPad) == .buttonAndPopUp {
++            Button { choosing = true } label: { capsule }
++                .pigPressable()
++                .accessibilityIdentifier(identifier)
++                .pigPopUp(isPresented: $choosing, afterClose: { applyPicked() }) {
++                    let options = options
++                    PigSheetChoices(title: kind.name,
++                                    choices: options.map { PigSheetChoices.Choice(id: $0.id, title: $0.title, chosen: $0.chosen) },
++                                    identifier: "sport.filter.option") { choice in
++                        picked = options.first { $0.id == choice.id }
++                        choosing = false
++                    }
++                    .pigPopUpPresentation(width: .narrow)
++                }
++        } else {
++            menu
++        }
++        #endif
++    }
++
++    #if os(iOS)
++    private var menu: some View {
+         Menu {
+             ForEach(options) { option in
+                 Button { set(option.value) } label: {
+@@ -127,26 +148,28 @@ struct SportListFilterPill: View {
+                 }
+             }
+         } label: {
+-            words
+-                .foregroundStyle(Color.pigText)
+-                .padding(.horizontal, SportUpcomingMetrics.pillInset)
+-                // #451 (1.20.1, G3): the two-way choice's height exactly, so the header's controls line up.
+-                .frame(height: SportUpcomingMetrics.pillHeight)
+-                .background(Color.pigRaised, in: Capsule())
+-                // #451 (1.20.1): the 40 pt pill answers a touch over 44 pt (`PigVerticalHitArea`, nothing drawn).
+-                .contentShape(PigVerticalHitArea(minHeight: PigTouch.minTarget))
++            capsule
+         }
+         .accessibilityIdentifier(identifier)
+-        #endif
+     }
+ 
+-    #if os(tvOS)
++    private var capsule: some View {
++        words
++            .foregroundStyle(Color.pigText)
++            .padding(.horizontal, SportUpcomingMetrics.pillInset)
++            // #451 (1.20.1, G3): the two-way choice's height exactly, so the header's controls line up.
++            .frame(height: SportUpcomingMetrics.pillHeight)
++            .background(Color.pigRaised, in: Capsule())
++            // #451 (1.20.1): the 40 pt pill answers a touch over 44 pt (`PigVerticalHitArea`, nothing drawn).
++            .contentShape(PigVerticalHitArea(minHeight: PigTouch.minTarget))
++    }
++    #endif
++
+     private func applyPicked() {
+         guard let option = picked else { return }
+         picked = nil
+         set(option.value)
+     }
+-    #endif
+ }
+ 
+ #if os(tvOS)
+diff --git a/PigKit/Sources/SportUI/SportPages.swift b/PigKit/Sources/SportUI/SportPages.swift
+index 6b73fecb..7c28b6e0 100644
+--- a/PigKit/Sources/SportUI/SportPages.swift
++++ b/PigKit/Sources/SportUI/SportPages.swift
+@@ -61,13 +61,16 @@ private struct SportPages: ViewModifier {
+     /// The pages' presentation: everything but the iPad's cards. #452 (1.20.1): not while a full list's cover on the
+     /// Apple TV has claimed them (`sportPagesOver`).
+     private var pagesBinding: Binding<SportPresentation?> {
+-        Binding(get: { PadIdiom.isPad || presenter.popUpLayer != nil ? nil : presenter.presented },
+-                set: { if !PadIdiom.isPad { presenter.presented = $0 } })
++        #if os(tvOS)
++        Binding(get: { presenter.popUpLayer != nil ? nil : presenter.presented }, set: { presenter.presented = $0 })
++        #else
++        .constant(nil)
++        #endif
+     }
+ 
+-    /// The iPad's cards (A2).
++    /// The iPad's cards (A2), the iPhone's sheets.
+     private var cardsBinding: Binding<SportPresentation?> {
+-        Binding(get: { PadIdiom.isPad ? presenter.presented : nil }, set: { if PadIdiom.isPad { presenter.presented = $0 } })
++        Binding(get: { presenter.presented }, set: { presenter.presented = $0 })
+     }
+ 
+     #if os(iOS)
+diff --git a/PigKit/Sources/SportUI/SportScheduleViews.swift b/PigKit/Sources/SportUI/SportScheduleViews.swift
+index e4396fa2..79e722b5 100644
+--- a/PigKit/Sources/SportUI/SportScheduleViews.swift
++++ b/PigKit/Sources/SportUI/SportScheduleViews.swift
+@@ -365,9 +365,19 @@ struct SportUpcomingCard: View {
+             if focus == nil { focus = arrival(rows) }
+         }
+         #else
++        if PadIdiom.isPad {
++            padContent(list(all: all, rows: rows, chosen: chosen, paging: paging), open: open)
++        } else {
++            phoneContent(list(all: all, rows: rows, chosen: chosen, paging: paging), open: open)
++        }
++        #endif
++    }
++
++    #if os(iOS)
++    private func padContent(_ list: some View, open: SportScheduleRules.Row?) -> some View {
+         GeometryReader { proxy in
+             ZStack(alignment: .trailing) {
+-                list(all: all, rows: rows, chosen: chosen, paging: paging)
++                list
+                     .opacity(open == nil ? 1 : 0.45)
+                     .allowsHitTesting(open == nil)
+                 if let open {
+@@ -381,9 +391,32 @@ struct SportUpcomingCard: View {
+                 }
+             }
+         }
+-        #endif
+     }
+ 
++    /// The iPhone's: the list across the sheet; a weekend's or a Test's sessions come up over it from the bottom.
++    private func phoneContent(_ list: some View, open: SportScheduleRules.Row?) -> some View {
++        GeometryReader { proxy in
++            ZStack(alignment: .bottom) {
++                list
++                    .padding(.top, PigSheetMetrics.padding.top)
++                    .padding(.horizontal, PigSheetMetrics.padding.leading)
++                    .opacity(open == nil ? 1 : 0.45)
++                    .allowsHitTesting(open == nil)
++                    .accessibilityHidden(open != nil)
++                if let open {
++                    Color.clear.contentShape(Rectangle()).onTapGesture { closePanel(open.id) }
++                        .accessibilityHidden(true)
++                    SportSessionsPanel(row: open, timeZone: timeZone, client: browse.client, mark: { sessionMark($0, $1) }, waits: { sessionWaits($0, $1) },
++                                       press: { pressSession($0, in: open) }, close: { closePanel(open.id) })
++                        .frame(height: proxy.size.height * 0.6)
++                        .accessibilityAction(.escape) { closePanel(open.id) }
++                        .pigSlide(from: .bottom)
++                }
++            }
++        }
++    }
++    #endif
++
+     private func list(all: [SportScheduleRules.Row], rows: [SportScheduleRules.Row], chosen: SportScheduleRules.Filter,
+                       paging: SportUpcomingLoader?) -> some View {
+         VStack(alignment: .leading, spacing: PigSpacing.m) {
+@@ -409,13 +442,13 @@ struct SportUpcomingCard: View {
+                     // with Try again, above them.
+                     firstPageRetry
+                 }
+-                columnHeadings
++                if !SportUpcomingMetrics.phone { columnHeadings }
+                 ScrollViewReader { proxy in
+                     ScrollView(.vertical) {
+-                        LazyVStack(alignment: .leading, spacing: PigSpacing.xs) {
++                        LazyVStack(alignment: .leading, spacing: SportUpcomingMetrics.phone ? SportPhoneHomeMetrics.gap : PigSpacing.xs) {
+                             ForEach(rows) { row in
+                                 rowButton(row).id(row.id)
+-                                if row.id != rows.last?.id { Divider().overlay(Color.pigBorder) }
++                                if !SportUpcomingMetrics.phone, row.id != rows.last?.id { Divider().overlay(Color.pigBorder) }
+                             }
+                             if let paging { pagingFooter(paging) }
+                         }
+@@ -429,6 +462,7 @@ struct SportUpcomingCard: View {
+                     .scrollIndicators(.hidden)
+                     .accessibilityIdentifier("sport.upcoming.scroll")
+                     #if os(iOS)
++                    .modifier(SportUpcomingPull())
+                     // #429 (1.19.0 Codex R1, medium): back after a hold-menu action (or from a Top Shelf link), the iPad
+                     // scrolls the held row into view once the list has laid out; its row may come only
+                     // with a later page, so a later list scrolls once too.
+@@ -602,19 +636,27 @@ struct SportUpcomingCard: View {
+         return Button {
+             if rowPress.take(now: Date()) { press(row) }
+         } label: {
++            #if os(iOS)
++            if PadIdiom.isPad {
++                SportScheduleRowView(row: row, client: browse.client)
++            } else {
++                SportPhoneListRow(upcoming: row, front: front, client: browse.client)
++            }
++            #else
+             SportScheduleRowView(row: row, client: browse.client)
++            #endif
+         }
+         .buttonStyle(SportGameTileStyle(press: $rowPress))
+         #if os(tvOS)
+         .focused($focus, equals: row.id)
+         #endif
+-        .contextMenu {
++        .pigHoldMenu(row.title, offers: { offersMenu(row) }) {
+             if row.planned == nil {
+                 SportCardMenu(flow: flow, game: row.game, event: row.game == nil ? row.event : nil)
+             } else if case .ask(_, let offer) = plannedPress(row) {
+                 // #540: a planned row's menu is Record alone, and only when the press would record.
+                 let item: SportHoldMenu.Row = offer == .record ? .record : .changeRecording
+-                Button(item.title) {
++                PigHoldButton(item.title) {
+                     if let menuThen { menuThen(place) { pressPlanned(row) } } else { closeThen { pressPlanned(row) } }
+                 }
+                 .accessibilityIdentifier("menu.\(item.id)")
+@@ -627,6 +669,15 @@ struct SportUpcomingCard: View {
+         .accessibilityIdentifier("sport.upcoming.row.\(row.id)")
+     }
+ 
++    /// Whether a hold on `row` has anything to offer (`rowButton`'s menu).
++    private func offersMenu(_ row: SportScheduleRules.Row) -> Bool {
++        guard row.planned == nil else {
++            if case .ask = plannedPress(row) { return true }
++            return false
++        }
++        return SportCardMenu.offers(flow: flow, game: row.game, event: row.game == nil ? row.event : nil, presenter: presenter)
++    }
++
+     /// Where focus arrives: the linked game's row (or the weekend holding it), else the first row.
+     private func arrival(_ rows: [SportScheduleRules.Row]) -> String? {
+         arrivalRow(rows) ?? rows.first?.id
+@@ -801,6 +852,7 @@ private struct SportAnswersReader: View {
+ 
+ nonisolated enum SportUpcomingMetrics {
+     #if os(tvOS)
++    static let phone = false
+     static let title: CGFloat = PigType.pageTitle
+     static let range: CGFloat = PigType.cardTitle
+     /// #451 (1.20.1, G3): between the header controls (the choice and the pills).
+@@ -812,7 +864,8 @@ nonisolated enum SportUpcomingMetrics {
+     /// The sessions panel's rows (half the card, less the panel's own padding): narrower, so a bigger lift and more room.
+     static let panelInset: CGFloat = PigFocusLift.tile.focusRoom(forWidth: SportScheduleRowMetrics.cardWidth * 0.5 - 2 * PigSpacing.l)
+     #else
+-    static let title: CGFloat = PigPadType.title
++    static var phone: Bool { !PadIdiom.isPad }
++    static var title: CGFloat { phone ? PigSheetRowMetrics.title : PigPadType.title }
+     static let range: CGFloat = PigPadType.label
+     static let controlGap: CGFloat = 8
+     /// Touch draws no focus ring or lift: no room.
+@@ -826,6 +879,17 @@ nonisolated enum SportUpcomingMetrics {
+     static let pillInset: CGFloat = PigChoiceMetrics.halfHorizontal
+ }
+ 
++#if os(iOS)
++/// The iPhone's list pulled down past its top closes the sheet.
++private struct SportUpcomingPull: ViewModifier {
++    @Environment(\.pigPopUpDismiss) private var dismiss
++
++    func body(content: Content) -> some View {
++        if PadIdiom.isPad { content } else { content.pigSheetPullsToClose { dismiss?() } }
++    }
++}
++#endif
++
+ // MARK: Sessions panel (Mock 7)
+ 
+ /// The right-hand panel inside the Upcoming pop-up: the kicker (competition · dates, the zone at the right), the title
+diff --git a/PigTVTests/SportHoldMenuTests.swift b/PigTVTests/SportHoldMenuTests.swift
+index d3cac312..88559a78 100644
+--- a/PigTVTests/SportHoldMenuTests.swift
++++ b/PigTVTests/SportHoldMenuTests.swift
+@@ -22,11 +22,6 @@ final class SportHoldMenuTests: XCTestCase {
+                    endTime: (now.timeIntervalSince1970 + 3600) * 1000, channels: channels)
+     }
+ 
+-    func testTheTVAndIPadDrawTwoRowsTheIPhoneKeepsItsMenu() {
+-        XCTAssertTrue(SportHoldMenu.twoRows(phone: false))
+-        XCTAssertFalse(SportHoldMenu.twoRows(phone: true))
+-    }
+-
+     func testAGameOnTwoFeedsOffersRecordAndChooseQuality() {
+         let feeds = [feed("a", "Kayo 4K", .uhd), feed("b", "ESPN HD", .fhd)]
+         let rows = SportHoldMenu.qualityRows(feeds, event: event(feeds))
+@@ -94,15 +89,15 @@ final class SportHoldMenuTests: XCTestCase {
+         XCTAssertEqual(SportHoldMenu.keptIDs(event: shown, gameID: nil), ["e1"])
+     }
+ 
+-    /// The card's menu draws these rows on the TV and iPad with no "Record" section header.
++    /// The card's menu draws these rows on every device with no "Record" section header.
+     func testTheCardMenuUsesTheTwoRows() throws {
+         let card = try SourceFiles.text("SportGameCard.swift")
+         let start = try XCTUnwrap(card.range(of: "struct SportCardMenu: View {")).upperBound
+         let end = try XCTUnwrap(card.range(of: "private struct SportListingMenu")).lowerBound
+         let menu = String(card[start..<end])
+-        let two = try XCTUnwrap(menu.range(of: "if let shown, SportHoldMenu.twoRowsHere {"))
+-        let phone = try XCTUnwrap(menu.range(of: "} else if let shown {"))
+-        let twoRows = String(menu[two.upperBound..<phone.lowerBound])
++        let first = try XCTUnwrap(menu.range(of: "        if let shown {"))
++        let listing = try XCTUnwrap(menu.range(of: "} else if let game, hold.record {"))
++        let twoRows = String(menu[first.upperBound..<listing.lowerBound])
+         XCTAssertTrue(twoRows.contains("SportHoldMenu.rows(recordItems: items, qualityRows: quality)"))
+         XCTAssertTrue(twoRows.contains("flow.record(shown, game: game, team: team, card: card)"), "Record opens the pop-up")
+         XCTAssertTrue(twoRows.contains("presenter?.open(watching, .quality"), "Choose quality opens the list")
+diff --git a/PigTVTests/SportHomePhoneTests.swift b/PigTVTests/SportHomePhoneTests.swift
+new file mode 100644
+index 00000000..aee408aa
+--- /dev/null
++++ b/PigTVTests/SportHomePhoneTests.swift
+@@ -0,0 +1,129 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PigKit
++@testable import PigShared
++@testable import PigState
++@testable import SportCore
++@testable import SportUI
++
++/// The iPhone's Sport home: the iPad's in one column (iPhone design spec, section 1).
++final class SportHomePhoneTests: XCTestCase {
++    func testTheSectionsGoLiveNowComingUpCatchUp() {
++        XCTAssertEqual(SportHomeRules.phoneLanes(catchUp: 9, live: 5, comingUp: 4).map(\.column), [.liveNow, .comingUp, .catchUp])
++        XCTAssertEqual(SportHomeRules.phoneLanes(catchUp: 9, live: 5, comingUp: 4).map(\.limit), [3, 3, 3], "three cards each")
++        XCTAssertEqual(SportHomeRules.phoneLanes(catchUp: 1, live: 0, comingUp: 0).map(\.column), [.catchUp], "an empty section goes")
++        XCTAssertEqual(SportHomeRules.phoneLanes(catchUp: 0, live: 1, comingUp: 0, unknown: true).map(\.column), [.liveNow, .comingUp],
++                       "#437: the way into Coming up stays when its later games could not be read")
++        XCTAssertTrue(SportHomeRules.phoneLanes(catchUp: 0, live: 0, comingUp: 0).isEmpty)
++    }
++
++    func testOneCardAcrossTheScreenBetweenItsMargins() {
++        let layout = SportHomeLayout.phone(width: 390 - 2 * SportPhoneHomeMetrics.margin)
++        XCTAssertEqual(layout.cardWidth, 358)
++        XCTAssertEqual(layout.cardHeight, 124)
++        XCTAssertEqual(layout.across(span: 1), 1)
++        XCTAssertTrue(layout.scrolls)
++        XCTAssertEqual(layout.rowGap, 8)
++        XCTAssertGreaterThanOrEqual(layout.cardHeight, SportHomeLayout.minimumCardHeight(SportLiveGridRules.phone))
++    }
++
++    func testTheIPadsAndAppleTVsLayoutsAreNotThePhones() {
++        for layout in [SportHomeLayout.make(width: 1700, height: 900, portrait: false, device: .tv),
++                       SportHomeLayout.make(width: 780, height: 1100, portrait: true, device: .pad11)] {
++            XCTAssertFalse(layout.phone)
++            XCTAssertEqual(layout.rowGap, SportHomeLayout.cardGap)
++            XCTAssertEqual(layout.sectionGap, SportHomeLayout.cardGap)
++        }
++    }
++}
++
++#if os(iOS)
++/// The page and its two lists as an iPhone draws them. Holds and pulls stay in PigTVUITests.
++@MainActor
++final class SportHomePhoneHostedTests: XCTestCase {
++    private var wasPad = false
++    private var screen: HostedScreen?
++    private let phone = CGSize(width: 390, height: 844)
++    private static let hour = 3_600_000.0
++    private static let packers = "espn:football/nfl:401", chiefs = "espn:football/nfl:406"
++
++    override func setUp() async throws {
++        wasPad = PadIdiom.isPad
++        PadIdiom.isPad = false
++    }
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++        PadIdiom.isPad = wasPad
++    }
++
++    private func open() async throws -> HostedScreen {
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true)
++        let browse = try XCTUnwrap(app.browse)
++        let now = Date().timeIntervalSince1970 * 1000
++        let recordings: [[String: Any]] = [
++            ["id": 901, "title": "Packers v Bears", "status": "completed", "started_at": now - 3 * Self.hour, "duration_sec": 10_800,
++             "watched": false, "gameId": "espn:football/nfl:405", "teams": [["name": "Packers"], ["name": "Bears"]]],
++        ]
++        browse.recordings += try JSONDecoder().decode([Recording].self, from: JSONSerialization.data(withJSONObject: recordings))
++        browse.sportFront.setFixture(try JSONDecoder().decode(SportFront.self, from: Fixture.data("sport-front-0381.json")))
++        browse.f1Page.setFixture(F1Page(available: false))
++        let shown = try HostedScreen(SportFrontView(app: app, browse: browse)
++            .appPresentations(app.presenter, app: app, browse: browse)
++            .pigPopUpHost(PigPopUpHost()), size: phone)
++        screen = shown
++        try await shown.find("sport.home.liveNow", "the Sport home")
++        return shown
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    func testOneColumnOfFullWidthCardsInTheAgreedOrder() async throws {
++        let screen = try await open()
++        let live = try await screen.find("sport.home.liveNow").frame, coming = try await screen.find("sport.home.comingUp").frame
++        let catchUp = try await screen.find("sport.home.catchUp").frame
++        XCTAssertLessThan(live.maxY, coming.minY)
++        XCTAssertLessThan(coming.maxY, catchUp.minY)
++        let cards = screen.elements.filter { $0.identifier.hasPrefix("sport.front.game.") && $0.isButton }
++        XCTAssertGreaterThan(cards.count, 2)
++        for card in cards {
++            XCTAssertEqual(card.frame.minX, 16, accuracy: 1, card.identifier)
++            XCTAssertEqual(card.frame.width, 358, accuracy: 1, card.identifier)
++        }
++        for button in ["liveNow", "comingUp", "catchUp"] {
++            let height = try await screen.find("sport.home.button.\(button)").frame.height
++            XCTAssertGreaterThanOrEqual(height, 44, button)
++        }
++        XCTAssertTrue(screen.identifiers(startingWith: "sport.chip.").isEmpty, "no sport chips")
++        XCTAssertFalse(screen.exists("sport.front.banners"))
++    }
++
++    func testAllLiveGamesComesUpFromTheBottomAsRows() async throws {
++        let screen = try await open()
++        try await press(screen, "sport.home.button.liveNow")
++        let sheet = try await screen.find("pop.sheet")
++        XCTAssertEqual(sheet.frame.width, 390, accuracy: 1)
++        let row = try await screen.find("sport.home.list.game.\(Self.packers)", "the list's rows")
++        XCTAssertEqual(row.frame.width, 358, accuracy: 1)
++        XCTAssertLessThan(row.frame.height, 80, "a row, not a card")
++        try await press(screen, "sport.home.list.sport")
++        try await screen.until("the sports, over the list") { !screen.identifiers(startingWith: "sport.filter.option").isEmpty }
++    }
++
++    func testComingUpComesUpFromTheBottom() async throws {
++        let screen = try await open()
++        try await press(screen, "sport.home.button.comingUp")
++        try await screen.find("sport.upcoming.range", "Coming up")
++        XCTAssertTrue(screen.exists("pop.sheet"))
++        let row = try XCTUnwrap(screen.elements.first { $0.identifier.hasPrefix("sport.upcoming.row.") && $0.isButton }, screen.summary)
++        XCTAssertLessThanOrEqual(row.frame.maxX, 390 - 15, "nothing runs off the side")
++        XCTAssertGreaterThanOrEqual(row.frame.minX, 15)
++    }
++}
++#endif
+diff --git a/PigTVTests/SportListFilterTests.swift b/PigTVTests/SportListFilterTests.swift
+index c259047b..af891097 100644
+--- a/PigTVTests/SportListFilterTests.swift
++++ b/PigTVTests/SportListFilterTests.swift
+@@ -66,6 +66,7 @@ final class SportListFilterTests: XCTestCase {
+     func testOnTheTVTheFilterIsAButtonAndPopUpNotAMenu() throws {
+         XCTAssertEqual(SportListFilter.presentation(tv: true), .buttonAndPopUp)
+         XCTAssertEqual(SportListFilter.presentation(tv: false), .menu)
++        XCTAssertEqual(SportListFilter.presentation(tv: false, phone: true), .buttonAndPopUp, "the iPhone's is a sheet")
+         let source = try SourceFiles.text("SportListFilter.swift")
+         let pill = try XCTUnwrap(source.range(of: "struct SportListFilterPill: View {")).upperBound
+         let end = try XCTUnwrap(source.range(of: "nonisolated enum SportListFilterLook {")).lowerBound
+diff --git a/PigTVTests/SportUpcomingPagingTests.swift b/PigTVTests/SportUpcomingPagingTests.swift
+index 1097785c..7e31f9a5 100644
+--- a/PigTVTests/SportUpcomingPagingTests.swift
++++ b/PigTVTests/SportUpcomingPagingTests.swift
+@@ -646,7 +646,7 @@ final class SportUpcomingPagingTests: XCTestCase {
+     func testAFailedFirstPageWithNearRowsStillOffersTryAgain() throws {
+         let views = try SourceFiles.text("SportScheduleViews.swift")
+         let rowsBranch = try XCTUnwrap(views.range(of: "if pages.firstPageFailed {\n"))
+-        let headings = try XCTUnwrap(views.range(of: "columnHeadings\n                ScrollViewReader"))
++        let headings = try XCTUnwrap(views.range(of: "columnHeadings }\n                ScrollViewReader"))
+         XCTAssertLessThan(rowsBranch.lowerBound, headings.lowerBound, "Try again above the rows")
+     }
+ }
+diff --git a/PigTVTests/TouchJourneyRulesTests.swift b/PigTVTests/TouchJourneyRulesTests.swift
+index 1ba120cd..6588cedc 100644
+--- a/PigTVTests/TouchJourneyRulesTests.swift
++++ b/PigTVTests/TouchJourneyRulesTests.swift
+@@ -63,7 +63,7 @@ final class TouchJourneyRulesTests: XCTestCase {
+         browse.nflPage.setFixture(NFLPage(available: false))
+         let screen = try HostedScreen(LibraryView(model: app))
+         self.screen = screen
+-        try await screen.find("sport.front", "the Sport home")
++        try await screen.find(PadIdiom.isPad ? "sport.front" : "sport.home.liveNow", "the Sport home")
+         return screen
+     }
+ 
+diff --git a/PigTVUITests/PhoneUprightUITests.swift b/PigTVUITests/PhoneUprightUITests.swift
+index ef7d9bd5..71fa4a85 100644
+--- a/PigTVUITests/PhoneUprightUITests.swift
++++ b/PigTVUITests/PhoneUprightUITests.swift
+@@ -10,7 +10,7 @@ final class PhoneUprightUITests: XCTestCase {
+ 
+     @MainActor func testSportAndRecordingsStayUprightWhenThePhoneIsTurned() throws {
+         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("an iPhone only: an iPad turns everywhere") }
+-        for (screen, element) in [("home", "sport.front.carousel"), ("tab-recordings", "recordings.stack.card")] {
++        for (screen, element) in [("home", "sport.front"), ("tab-recordings", "recordings.stack.card")] {
+             XCUIDevice.shared.orientation = .portrait
+             let app = XCUIApplication()
+             app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = screen
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 8117e763..33cda0d8 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -581,8 +581,13 @@ controls are not used for live play.
+   Library's gap whose visible height ends through the next row's first badges (`SportLiveGridRules`; the TV's
+   `SportLiveGridTVCard`, the iPad's `SportPadHomeList` in a hugging `PadCard`). UI tests read the tiles' parts as
+   frames with `PIGTV_UI_TEST_FRAME_PROBE=1` (DEBUG, `SportLiveGridProbe`). The Apple TV's
+-  clock is UIKit in `PigTabBarWatcher` (`PigTabClockLayout`), on every tab. The front page and sport pages below are
+-  the iPhone's alone (Mark, 22 Dec 2026: the TV and iPad versions, which nothing opened any more, were removed).
++  clock is UIKit in `PigTabBarWatcher` (`PigTabClockLayout`), on every tab.
++- **Sport home on the iPhone (iPhone design spec, 1)**: the same `SportHomePage` in one column that scrolls
++  (`SportHomeLayout.phone`, `SportHomePhone.swift`): the tab's header, then Live now, Coming up and Catch up
++  (`SportHomeRules.phoneLanes`), three full-width cards each (`SportLiveGridRules.phone`) and the button into the full
++  list. All live games and All coming up are sheets of rows (`SportPhoneListRow`; Coming up's carry the competition
++  over the two sides); a filter opens its choices as a sheet over the list, and a weekend's sessions come up over it.
++  A hold opens the card's menu as a sheet (`pigHoldMenu`), never one with nothing in it (`SportCardMenu.offers`).
+ - **Follow cards' data (D-84, Apple 421)**: one card per follow from C-Z (`SportBanners`,
+   `SportFrontBannerModels.swift`), built from C-R (`SportFrontBannerRules.fallback`) when the server has no
+   `sportFrontBanners` flag or C-Z has not answered. Pure rules (`SportFrontBannerRules`): the shown event and session,
+diff --git a/docs/areas/sport.md b/docs/areas/sport.md
+index db2c7621..815377f9 100644
+--- a/docs/areas/sport.md
++++ b/docs/areas/sport.md
+@@ -5,8 +5,8 @@ The Sport tab, a sport's pages, the banners, follows and hide-scores. The server
+ | Looking for | File |
+ |---|---|
+ | The tab: which layout a device gets | `SportsLandingView`, `SportFrontView` |
+-| Home on Apple TV and iPad | `SportHomePage`, `SportHomeCards`, `SportFrontPadPage`; rules `SportHomeRules`, `SportHomeColumns` |
+-| Home on iPhone | `SportFrontPhonePage`, `SportFrontPhoneCards`, `SportPhoneModels` |
++| Home | `SportHomePage`, `SportHomeCards`, `SportHomePhone` (iPhone), `SportFrontPadPage` (the iPad's pig); rules `SportHomeRules`, `SportHomeColumns` |
++| The iPhone's old home | `SportFrontPhonePage`, `SportFrontPhoneCards`, `SportPhoneModels` |
+ | Banners | `SportFrontBanners`; `SportFrontBannerModels`, `SportFrontBannerRules` |
+ | Home's data and refresh | `SportFrontModel`, `SportFrontModels`, `SportData` |
+ | Full lists: Live now, Coming up | `SportLiveGrid`, `SportListFilter`, `SportScheduleViews`; `SportLiveGridRules`, `SportListCardRules`, `SportScheduleRules`, `SportUpcomingPaging`, `SportPlannedRecord` |
+@@ -21,7 +21,7 @@ The Sport tab, a sport's pages, the banners, follows and hide-scores. The server
+ C-P/C-Q/C-S/C-T/C-V pages.
+ 
+ **Unit tests:**
+-- Home: `SportHomeRulesTests`, `SportHomeColumnsTests`, `SportFrontTests`, `SportFrontLayoutTests`, `SportFrontPhoneTests`
++- Home: `SportHomeRulesTests`, `SportHomeColumnsTests`, `SportHomePhoneTests`, `SportFrontTests`, `SportFrontLayoutTests`, `SportFrontPhoneTests`
+ - Banners: `SportFrontBannersTests`
+ - Lists and cards: `SportScheduleRulesTests`, `SportUpcomingPagingTests`, `SportPlannedRecordTests`, `SportLiveGridRulesTests`, `SportCard*Tests`, `SportListFilterTests`
+ - Pages: `SportPage*Tests`, `CricketPageTests`, `F1PageTests`, `NFLPageTests`, `SportEventsTests`
+-- 
+2.43.0
+
