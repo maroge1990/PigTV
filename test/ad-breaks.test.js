@@ -43,7 +43,7 @@ function look(tv) {
     const w = new Watcher();
     for (const { t, p } of television(tv)) w.picture(t, p);
     const s = sound(tv);
-    for (let i = 0; i < s.length; i += 65537) w.sound(s.subarray(i, i + 65537)); // pieces that split a sample
+    for (let i = 0; i < s.length; i += 1600) w.sound(i / 16000, s.subarray(i, i + 1600));
     return w.verdict();
 }
 const near = (breaks, ads) => {
@@ -124,6 +124,18 @@ test('from a file: ffmpeg reads the key frames and the sound once, and the verdi
         const run = await child({ file });
         assert.equal(run.code, 0, run.err);
         near(JSON.parse(run.out).breaks, ADS);
+        // The adverts in stereo, the programme in 5.1, and the sound beginning 6 s after the picture.
+        const parts = [[6, ...ADS[0]], [ADS[0][1], ...ADS[1]], [ADS[1][1], 1200, 1200]].flatMap(([from, ad, to]) => [[from, ad, 6], [ad, to, 2]]).filter(([a, b]) => b > a);
+        const raw = sound(tv);
+        parts.forEach(([a, b, channels], k) => assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 's16le', '-ar', '8000', '-ac', '1', '-i', 'pipe:0', '-ar', '48000', '-ac', String(channels),
+            '-c:a', 'ac3', '-output_ts_offset', String(a), '-f', 'mpegts', path.join(dir, `a${k}.ts`)], { input: raw.subarray(a * 16000, b * 16000) }).status, 0));
+        const joined = path.join(dir, 'a.ts'), mixed = path.join(dir, 'mixed.mkv');
+        fs.writeFileSync(joined, Buffer.concat(parts.map((_, k) => fs.readFileSync(path.join(dir, `a${k}.ts`)))));
+        const mux = spawnSync('ffmpeg', ['-v', 'error', '-copyts', '-i', file, '-i', joined, '-map', '0:v', '-map', '1:a', '-c', 'copy', mixed]);
+        assert.equal(mux.status, 0, String(mux.stderr));
+        const changing = await child({ file: mixed });
+        assert.equal(changing.code, 0, changing.err);
+        near(JSON.parse(changing.out).breaks, ADS);
         const bad = await child({ file: path.join(dir, 'none.mkv') });
         assert.equal(bad.code, 1);
         assert.match(bad.err, /No such file|Error opening/);
