@@ -1171,7 +1171,7 @@ reviews.
 - **Context:** only its end followed the guide. A programme moved to another time was missed, and what replaced it was recorded. A rule's
   bookings already followed.
 - **Choice:** Mark: it follows, earlier or later. Claude's rules: the same title on the same channel within 6 hours, at a time the guide did not
-  list before; when that is not clear, it stays.
+  list before; when that is not clear, it stays. It goes back when the guide has it at its old time again.
 - **Consequence:** a moved booking can clash with another, which the clash rules settle as for any booking (D-42, D-93). It keeps a choice made for it in a clash.
 
 ### D-98. Poor sound rather than a lost booking (24 Dec 2026; Mark)
