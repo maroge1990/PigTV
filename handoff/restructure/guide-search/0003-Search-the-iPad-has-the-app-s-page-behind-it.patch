@@ -1,0 +1,127 @@
+From 163317266660c07ea6362dcee77428d4b8374659 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:14 +0000
+Subject: [PATCH 13/19] Search: the iPad has the app's page behind it and a
+ field that can be seen
+
+Words alone on the Search buttons.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ PigKit/Sources/SearchUI/SearchTab.swift    | 22 +++++++++++-----------
+ PigKit/Sources/SearchUI/SearchTabPad.swift |  9 ++++++---
+ PigTVTests/SearchLookTests.swift           | 10 ++++++++++
+ 3 files changed, 27 insertions(+), 14 deletions(-)
+ create mode 100644 PigTVTests/SearchLookTests.swift
+
+diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
+index 343a34d..11b20ec 100644
+--- a/PigKit/Sources/SearchUI/SearchTab.swift
++++ b/PigKit/Sources/SearchUI/SearchTab.swift
+@@ -518,39 +518,39 @@ package struct SearchTabPage: View {
+         case .team(let team):
+             if canToggle(item) {
+                 if isFollowed(item) {
+-                    Button("Unfollow \(team.name)", systemImage: "minus") { toggleFollow(team) }
++                    Button("Unfollow \(team.name)") { toggleFollow(team) }
+                 } else {
+-                    Button("Follow \(team.name)", systemImage: "plus") { toggleFollow(team) }
++                    Button("Follow \(team.name)") { toggleFollow(team) }
+                 }
+             }
+         case .game(let event):
+             if SearchTabList.isLive(event, now: now) {
+-                Button("Watch", systemImage: "play.fill") {
++                Button("Watch") {
+                     // Only the channels airing it at the press, best first (never one whose airing has ended).
+                     guard let onAir = SportCardRules.playable(event, now: Date()) else { return }
+                     remember(); actions.watchGame(onAir)
+                 }
+             }
+             if event.end > now {
+-                Button("Record", systemImage: "record.circle") { remember(); actions.recordGame(event) }
++                Button("Record") { remember(); actions.recordGame(event) }
+             }
+         case .programme(let hit):
+-            Button("Programme details", systemImage: "info.circle") { remember(); open(hit.channel, hit.programme) }
++            Button("Programme details") { remember(); open(hit.channel, hit.programme) }
+             if hit.programme.isLive(at: now) {
+-                Button("Watch", systemImage: "play.fill") {
++                Button("Watch") {
+                     guard hit.programme.isLive(at: Date()) else { return }
+                     remember(); actions.watchChannel(hit.channel)
+                 }
+             }
+             if hit.programme.end > now && !isScheduled(item) {
+-                Button("Record", systemImage: "record.circle") { remember(); actions.recordProgramme(hit.channel, hit.programme) }
++                Button("Record") { remember(); actions.recordProgramme(hit.channel, hit.programme) }
+             }
+-            Button("Channel schedule", systemImage: "list.bullet") { remember(); open(hit.channel) }
++            Button("Channel schedule") { remember(); open(hit.channel) }
+         case .channel(let channel):
+-            Button("Watch", systemImage: "play.fill") { remember(); actions.watchChannel(channel) }
+-            Button("Channel schedule", systemImage: "list.bullet") { remember(); open(channel) }
++            Button("Watch") { remember(); actions.watchChannel(channel) }
++            Button("Channel schedule") { remember(); open(channel) }
+         case .recording(let recording):
+-            Button("Play", systemImage: "play.fill") { remember(); actions.playRecording(recording) }
++            Button("Play") { remember(); actions.playRecording(recording) }
+         }
+     }
+ 
+diff --git a/PigKit/Sources/SearchUI/SearchTabPad.swift b/PigKit/Sources/SearchUI/SearchTabPad.swift
+index e292cde..aca8606 100644
+--- a/PigKit/Sources/SearchUI/SearchTabPad.swift
++++ b/PigKit/Sources/SearchUI/SearchTabPad.swift
+@@ -158,6 +158,8 @@ package struct SearchTabPad: View {
+             // The page lays itself out in the window's points (A3: the tab bar floats over its top); the keyboard too.
+             .ignoresSafeArea()
+         }
++        // The page every tab stands on (it had none: plain black, or white with the field lost on it).
++        .pigTabRootBackdrop()
+         .ignoresSafeArea(.keyboard)
+         .overlay(alignment: .topLeading) { SportPadPig() }
+         .onAppear {
+@@ -248,7 +250,8 @@ package struct SearchTabPad: View {
+         .padding(.leading, PigSpacing.l)
+         .frame(height: CGFloat(SearchPadLayout.fieldHeight))
+         .frame(maxWidth: .infinity, alignment: .leading)
+-        .background(Color.pigSurface, in: Capsule())
++        // Raised: the surface is white on a light page that is nearly white.
++        .background(Color.pigRaised, in: Capsule())
+     }
+ 
+     /// Under the field: the recent searches before typing, else the search's state, else the pills and the list.
+@@ -520,10 +523,10 @@ package struct SearchTabPad: View {
+         .buttonStyle(.plain)
+         .contextMenu {
+             if SearchTabList.isLive(event, now: now) {
+-                Button("Watch", systemImage: "play.fill") { perform(item, .watch) }
++                Button("Watch") { perform(item, .watch) }
+             }
+             if event.end > now {
+-                Button("Record", systemImage: "record.circle") { perform(item, .record) }
++                Button("Record") { perform(item, .record) }
+             }
+         }
+         .accessibilityLabel(SportScheduleRules.speech(row, search: true))
+diff --git a/PigTVTests/SearchLookTests.swift b/PigTVTests/SearchLookTests.swift
+new file mode 100644
+index 0000000..b56b367
+--- /dev/null
++++ b/PigTVTests/SearchLookTests.swift
+@@ -0,0 +1,10 @@
++import XCTest
++
++/// The look review's Search fixes (22 Dec 2026, app-review/FIXES-BY-SCREEN.md).
++final class SearchLookTests: XCTestCase {
++    /// The iPad's Search tab stands on the page every tab has.
++    func testTheSearchTabHasThePagesBackdrop() throws {
++        let page = try SourceFiles.text("SearchTabPad.swift")
++        XCTAssertTrue(page.contains(".pigTabRootBackdrop()"))
++    }
++}
+-- 
+2.43.0
+
