@@ -132,12 +132,12 @@ export function noteAiring(db: Db, schedule: ScheduledRow): void {
 
 /**
  * Is its programme at the time it was made for again, when the guide has moved it from there? Not once that has begun, while it is listed where the booking is.
- * Its game may begin in that time again though the guide has it some minutes off: that counts when the game is not where the booking is now.
+ * Its game may begin in that time again though the guide has it some minutes off: that counts when the guide or the game is not where the booking is now.
  */
 function isBack(db: Db, schedule: ScheduledRow, note: Note, here: Airing | null, now: number): boolean {
     if (!note.made || near(note.made.start, schedule.program_start)) return false;
     const game = startOf(note.game);
-    if (game !== null && holds(note.made, game) && !holds({ start: schedule.program_start, end: schedule.program_end_original ?? schedule.program_end }, game)) return note.made.end > now;
+    if (game !== null && holds(note.made, game) && (!here || !holds({ start: schedule.program_start, end: schedule.program_end_original ?? schedule.program_end }, game))) return note.made.end > now;
     const airing = airingAt({ ...schedule, program_start: note.made.start }, around(db, note.guide, note.made.start), note);
     return !!airing && (here ? airing.start_time : airing.end_time) > now;
 }
@@ -193,6 +193,7 @@ function moveTo(db: Db, schedule: ScheduledRow, note: Note, to: Slot): Scheduled
     const taken = [scheduledDb.findByProgram(schedule.source_id, String(schedule.channel_item_id), to.start, schedule.channel_stable_id),
         schedule.sport_game_id ? scheduledDb.findActiveByGame(schedule.sport_game_id, to.start, to.end, schedule.id) : null].find(s => s && s.id !== schedule.id);
     if (taken) {
+        scheduledDb.unjoin(taken.id); // now a viewer's too: it no longer gives way
         console.log(`[Recordings] Schedule #${schedule.id} "${schedule.title}": moved in the guide onto what schedule #${taken.id} records; it stays`);
         return null;
     }

@@ -182,6 +182,17 @@ test('a game moved away and then to a little after its first time is recorded at
         assert.equal(times(s.id)[0], 0, 'and stays');
         clean();
     }
+    // moved by less than it lasts: it begins in both times, and the guide no longer has it at the other
+    for (const late of [5, 30]) {
+        const long = (start) => airing(start, { end: start + 3 * H });
+        guide([long(T)]);
+        const s = await bookGame({ programEnd: T + 3 * H });
+        plays(T - 2 * H); guide([long(T - 2 * H), other(T + H)]); engine.followGuide();
+        assert.equal(times(s.id)[0], -2 * H);
+        plays(T + late * MIN - 10 * MIN); guide([other(T - 2 * H), other(T - H, T + late * MIN), long(T + late * MIN)]); engine.followGuide();
+        assert.equal(times(s.id)[0], 0, `two hours earlier, then ${late} minutes late`);
+        clean();
+    }
 });
 
 test('it is recorded at its new time', async () => {
@@ -232,7 +243,9 @@ test("a rule's booking is left to its rule, one being cancelled stays, and neith
     stays('being cancelled');
     d.prepare('UPDATE scheduled_recordings SET cancelling = NULL WHERE id = ?').run(s.id);
     const there = await book({ programStart: T + H, programEnd: T + 2 * H });
+    d.prepare('INSERT INTO schedule_joined (schedule_id) VALUES (?)').run(there.id);
     stays('another has it');
+    assert.equal(scheduled.joins().size, 0, 'a rule\'s that joined it on air gives way no more: it is the only one with the game');
     scheduled.setStatus(there.id, 'cancelled');
     engine.followGuide();
     assert.equal(times(s.id)[0], H);
