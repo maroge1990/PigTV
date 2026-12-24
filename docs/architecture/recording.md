@@ -37,8 +37,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   **A join (24 Dec 2026):** a rule's booking of a broadcast already on air (`ruleCandidates.onAir`), marked in `schedule_joined`. PigTV must
   record what it would have without it, so there is one at a time, and only while nothing else is recorded or due before its end
   (`inJoinsWay`): it is not made, or taken back, otherwise, and stopped, spare connection or not, 45 s before another recording is due
-  (`recordingMakeWay.mts`). Nothing waits for that stop but a recording whose connection it still holds (`overLimit`), and that one takes another copy that is free at once first (`heldByJoin`). The clash rules and the count of
-  connections left for a recording never see it. It is the booking of every rule that follows its game (`shareJoins`; cancelled before a rule had noted it: `joinRefused`). It holds back no showing still to come
+  (`recordingMakeWay.mts`). Nothing waits for that stop but a recording whose connection it still holds (`overLimit`), and that one takes another copy that is free at once first (`heldByJoin`); it waits the few seconds all the same where that copy has wrong sound, has just failed or would cost another booking. The clash rules and the count of
+  connections left for a recording never see it. It is the booking of every rule that follows its game (`shareJoins`; cancelled before a rule had noted it: `joinRefused`, until the game is asked for again, `asked_at`). It holds back no showing still to come
   (`findActiveByGame`, the rules' pairing). A viewer's choice, or asking for it themselves, makes it a booking like any other, with the longer of the two finish-late minutes.
   **Where it starts (D-93):** `placeFor()` takes, of a shared connection open for its channel and the free providers, the first that costs no
   other booking (`costsOf()`; one waiting for a winner it lost to counts only in choosing between providers, never to wait or ask), then the first that costs only later ones; at each of the two a copy with wrong sound (#549) comes last (D-98); else it asks a viewer where that costs no earlier one; else it waits with
