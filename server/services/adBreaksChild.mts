@@ -1,9 +1,11 @@
 /**
  * Runs adBreaks over one recording, in a process of its own (started by adDetect.mts): hours of pictures would hold up the
  * server. One ffmpeg reads the file once: its key frames, small and grey, and its sound. The verdict goes to standard output
- * as JSON. When the server ends or kills this process, its ffmpeg ends with it.
+ * as JSON. Told to stop (SIGTERM, or its standard input closes: the server ended), it ends its ffmpeg first and waits for it: in
+ * the container the server is process 1, which never clears away a process that lost its parent.
  */
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { FRAME_BYTES, HEIGHT, SOUND_RATE, SOUND_STEP, WIDTH, Watcher } from './adBreaks.mts';
 import type { Readable } from 'node:stream';
 import type { Socket } from 'node:net';
@@ -13,7 +15,17 @@ export interface BreaksJob { ffmpeg: string; file: string; seconds: number }
 const job = JSON.parse(process.argv[2]!) as BreaksJob;
 // One picture about every 2 seconds, further apart in a very long recording: each is kept (about 20 KB) until the end.
 const every = Math.max(1.8, (job.seconds || 0) / 12000);
-const proc = spawn(job.ffmpeg, ['-nostdin', '-hide_banner', '-nostats', '-v', 'info', '-threads', '1', '-skip_frame', 'nokey', '-i', job.file,
+let ffmpeg: ChildProcess | null = null, stopped = false;
+const stop = (): void => {
+    stopped = true;
+    process.exitCode = 1;
+    if (!ffmpeg?.pid || ffmpeg.exitCode !== null || ffmpeg.signalCode !== null) process.exit(1);
+    ffmpeg.once('exit', () => process.exit(1));
+    ffmpeg.kill('SIGKILL');
+};
+process.on('SIGTERM', stop);
+process.on('uncaughtException', (err) => { console.error(err.message); stop(); });
+const proc = ffmpeg = spawn(job.ffmpeg, ['-nostdin', '-hide_banner', '-nostats', '-v', 'info', '-threads', '1', '-skip_frame', 'nokey', '-i', job.file,
     '-map', '0:v:0', '-vf', `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${every})',scale=${WIDTH}:${HEIGHT},format=gray,showinfo=checksum=0`,
     '-fps_mode', 'passthrough', '-threads', '1', '-f', 'rawvideo', 'pipe:1',
     // As FLV, which gives each piece of sound its own time. Not on stderr beside the pictures' times: two threads write there and their
@@ -22,7 +34,7 @@ const proc = spawn(job.ffmpeg, ['-nostdin', '-hide_banner', '-nostats', '-v', 'i
     '-map', '0:a:0', '-af', `aresample=${SOUND_RATE},aformat=sample_fmts=s16:channel_layouts=mono,asetnsamples=n=${SOUND_STEP}:p=0`,
     '-c:a', 'pcm_s16le', '-flvflags', 'no_duration_filesize', '-f', 'flv', 'pipe:3'],
 { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
-process.stdin.on('close', () => { proc.kill('SIGKILL'); process.exit(1); }).resume();
+process.stdin.on('close', stop).resume();
 (process.stdin as Socket).unref();
 
 const watcher = new Watcher();
@@ -70,6 +82,7 @@ let flv = Buffer.alloc(0), begun = false;
 const fail = (why: string): void => { console.error(why); process.exitCode = 1; };
 proc.on('error', (err) => fail(err.message));
 proc.on('close', (code) => {
+    if (stopped) return;
     if (code !== 0) return fail(said || `ffmpeg exited with code ${code}`);
     // A time too many or too few would put every later picture in the wrong place, and the breaks with them.
     if (times.length || pictures.length) return fail('the pictures and their times do not match');
