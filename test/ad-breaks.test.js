@@ -91,10 +91,11 @@ test('talk without the logo just before the adverts is not skipped: a pause in i
 });
 
 /** What was seen and heard, made straight from the times: `quiet` where the sound goes for half a second, `black` a black picture. */
-function made({ seconds = 3600, busy, quiet = [], black = [], shrunk = () => 0, marks }) {
+function made({ seconds = 3600, busy, quiet = [], pauses = [], black = [], shrunk = () => 0, marks }) {
     const times = Array.from({ length: seconds / EVERY }, (_, i) => i * EVERY);
     const level = Array.from({ length: seconds * 10 }, () => 70);
     for (const q of quiet) for (let k = 0; k < 5; k++) if (q * 10 + k < level.length) level[Math.round(q * 10) + k] = 0;
+    for (const q of pauses) for (let k = 0; k < 3; k++) level[Math.round(q * 10) + k] = 45;
     const seen = { times, changed: times.map(t => (busy(t) ? 1 : 0)), black: times.map(t => (black.includes(t) ? 1 : 0)), shrunk: times.map(shrunk), level };
     return judge(seen, marks.map(m => Uint8Array.from(times, t => (m(t) ? 1 : 0))));
 }
@@ -114,6 +115,12 @@ test('an old 4:3 film between black sides is not a break, and neither is one shr
     const s = sound(tv);
     for (let i = 0; i < s.length; i += 1600) w.sound(i / 16000, s.subarray(i, i + 1600));
     assert.deepEqual(w.verdict().breaks, []);
+});
+
+test('adverts in a shrunk picture need no more than one pause in the sound', () => {
+    // A break of 24 Dec 2026 had a single silence, just long enough to count on some readings.
+    const ads = [[900, 1080], [2400, 2520]], ad = (t) => inside(ads, t);
+    near(made({ busy: ad, pauses: [1070, 2410], shrunk: t => (ad(t) ? 11 : 0), marks: [() => true] }).breaks, ads);
 });
 
 test('with a logo that never goes, the score box alone does not make a break of half-time or of talk after the match', () => {

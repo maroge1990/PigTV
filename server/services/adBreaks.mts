@@ -283,7 +283,7 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     const width = median(widths);
     const small = shareAround(Uint8Array.from(shrunk, w => (w > 0 && Math.abs(w - width) <= 1 ? 1 : 0)), Math.floor(31 / gap) | 1);
     const shrinks = runs(n, i => small[i]! > 0.5).map(([a, b]) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
-        stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop) && edges.some(c => c >= start - 3 && c <= stop + 3));
+        stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop) && points(start, stop) > 0); // one pause is enough: the picture tells the rest
     if (shrinks.length > 1) found.push(...shrinks);
 
     const breaks: Span[] = [];
