@@ -19,7 +19,7 @@ const playlist = (n) => ['#EXTM3U', ...Array.from({ length: n }, (_, i) =>
     [`#EXTINF:-1 tvg-id="ch${i}" group-title="Group ${i % 5}",Channel ${i}`, `http://p.invalid/live/u/p/${1000 + i}.ts`]).flat()].join('\n');
 const fmt = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
 /** `per` programmes on each of 40 channels, back to back, `minutes` each from an hour ago. */
-const guide = (per, minutes = 30) => {
+const guide = (per, minutes = 30, extra = []) => {
     const step = minutes * 60e3;
     const start = Date.now() - 3600e3;
     const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<tv>'];
@@ -27,7 +27,7 @@ const guide = (per, minutes = 30) => {
     for (let c = 0; c < 40; c++) for (let i = 0; i < per; i++) {
         out.push(`<programme start="${fmt(start + i * step)}" stop="${fmt(start + (i + 1) * step)}" channel="ch${c}"><title>Show ${i}</title></programme>`);
     }
-    out.push('</tv>');
+    out.push(...extra, '</tv>');
     return out.join('\n');
 };
 let M3U = playlist(200);
@@ -105,6 +105,58 @@ test('a guide with far fewer programmes, or reaching far less ahead, is held; ac
     await sync.syncSource(source.id, { acceptSmaller: true });
     assert.equal(programmes(), 800);
     assert.equal(status('epg').status, 'success');
+});
+
+test('#629: channels listing months ahead do not count: once they are gone an ordinary guide still lands', async () => {
+    const DAY = 24 * 3600e3, now = Date.now();
+    const far = `<programme start="${fmt(now + 400 * DAY)}" stop="${fmt(now + 420 * DAY)}" channel="ch0"><title>Next event</title></programme>`;
+    const reach = () => sync.guideReach().get(source.id) - Date.now();
+    const forget = () => load('services/guideReach.mts').forget(source.id); // as after a restart: read from the rows
+    for (const restarted of [false, true]) {
+        XML = guide(100, 30, [far]);
+        await sync.syncSource(source.id, { acceptSmaller: true });
+        assert.equal(programmes(), 4001);
+        if (restarted) forget();
+        assert.ok(reach() < 3 * DAY, `39 of 40 channels end in two days; the guide is said to reach ${Math.round(reach() / DAY)} days ahead`);
+        if (restarted) forget();
+        XML = guide(101);
+        await sync.syncSource(source.id);
+        assert.equal(status('epg').status, 'success', status('epg').error);
+        assert.equal(programmes(), 4040);
+    }
+    // Most channels left out, by a guide that keeps most of its programmes: held.
+    const part = (from, to, step, hours) => Array.from({ length: to - from }, (_, c) => Array.from({ length: hours * 60 / step }, (_, i) =>
+        `<programme start="${fmt(now + i * step * 60e3)}" stop="${fmt(now + (i + 1) * step * 60e3)}" channel="ch${from + c}"><title>Show</title></programme>`)).flat(2);
+    const rest = part(24, 40, 15, 24);
+    XML = guide(0, 30, [...part(0, 24, 240, 72), ...rest]);
+    await sync.syncSource(source.id, { acceptSmaller: true });
+    const full = programmes();
+    XML = guide(0, 30, rest);
+    assert.ok(rest.length > full / 2);
+    await sync.syncSource(source.id);
+    assert.equal(status('epg').status, 'held');
+    assert.equal(programmes(), full);
+    XML = guide(101);
+    await sync.syncSource(source.id, { acceptSmaller: true });
+    // Every channel cut short is still held, whatever one of them lists.
+    XML = guide(100, 5, [far]);
+    await sync.syncSource(source.id);
+    assert.match(status('epg').error, /^Held: the guide reached \d+ h ahead against \d+ h/);
+    assert.equal(programmes(), 4040);
+});
+
+test('#629: a guide taken away leaves nothing a later, shorter one is held against', async () => {
+    XML = guide(100);
+    await sync.syncSource(source.id, { acceptSmaller: true });
+    sync.guideReach();
+    const { epgUrl } = await db.sources.getById(source.id);
+    await load('services/guideWrite.mts').dropGuide(source.id);
+    assert.equal(sync.guideReach().get(source.id), undefined);
+    XML = guide(20);
+    await db.sources.update(source.id, { epgUrl });
+    await sync.syncSource(source.id);
+    assert.equal(status('epg').status, 'success', status('epg').error);
+    assert.ok(sync.guideReach().get(source.id) - Date.now() < 10 * 3600e3);
 });
 
 test('a source synced for the first time has no baseline: nothing is held', async () => {

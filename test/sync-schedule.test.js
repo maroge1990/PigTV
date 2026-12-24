@@ -18,13 +18,16 @@ const sqlite = load('db/sqlite.mts');
 const sync = load('services/syncService.mts').default;
 
 const fmt = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
-const guide = (hoursAhead) => {
+const guide = (hoursAhead, far = false) => {
     const start = Date.now() - 3600e3, out = ['<tv><channel id="c"><display-name>C</display-name></channel>'];
-    for (let t = start; t < Date.now() + hoursAhead * 3600e3; t += 3600e3) {
-        out.push(`<programme start="${fmt(t)}" stop="${fmt(t + 3600e3)}" channel="c"><title>Show</title></programme>`);
+    const show = (t, channel) => out.push(`<programme start="${fmt(t)}" stop="${fmt(t + 3600e3)}" channel="${channel}"><title>Show</title></programme>`);
+    for (const channel of far ? Array.from({ length: 40 }, (_, i) => `c${i}`) : ['c']) {
+        for (let t = start; t < Date.now() + hoursAhead * 3600e3; t += 3600e3) show(t, channel);
     }
+    if (far) show(Date.now() + 400 * 24 * 3600e3, 'c0');
     return out.concat('</tv>').join('\n');
 };
+
 const state = { playlistFails: 0, guideFails: 0, guideHours: 96, requests: [], hooks: [] };
 const provider = http.createServer((req, res) => {
     const url = req.url.split('?')[0];
@@ -32,7 +35,7 @@ const provider = http.createServer((req, res) => {
     if (url === '/hook') { let b = ''; req.on('data', c => b += c); req.on('end', () => { state.hooks.push(JSON.parse(b)); res.end('{}'); }); return; }
     if (url === '/xmltv.php') {
         if (state.guideFails > 0) { state.guideFails--; res.statusCode = 500; return res.end('busy'); }
-        res.setHeader('content-type', 'application/xml'); return res.end(guide(state.guideHours));
+        res.setHeader('content-type', 'application/xml'); return res.end(guide(state.guideHours, state.far));
     }
     if (url === '/get.php' && state.playlistFails > 0) { state.playlistFails--; res.statusCode = 503; return res.end('busy'); }
     res.setHeader('content-type', 'audio/x-mpegurl');
@@ -121,4 +124,17 @@ test('a guide reaching less than 36 h ahead is raised once by webhook and shows 
         await sync.checkGuide();
     }
     await until(() => state.hooks.length === 2, 'the alert of the next shortage');
+});
+
+test('#629: a guide running out is raised although one of its 40 channels lists something months ahead', async () => {
+    state.guideHours = 96;
+    await sync.syncSource(source.id, { acceptSmaller: true });
+    await sync.checkGuide(); // the last shortage is over
+    load('services/notify.mts')._reset();
+    const before = state.hooks.length;
+    Object.assign(state, { guideHours: 10, far: true });
+    await sync.syncSource(source.id, { acceptSmaller: true });
+    await sync.checkGuide();
+    await until(() => state.hooks.length > before, 'the webhook');
+    assert.match(state.hooks.at(-1).message, /^Strong8K's guide covers only 1\d hours ahead/);
 });
