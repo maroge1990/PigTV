@@ -1,8 +1,7 @@
 /**
  * Commercial break detection.
  *
- * Finds the breaks in a finished recording: first by PigTV's own look at the broadcaster's marks (adBreaks.mts, in a
- * process of its own), then, when that finds none, has nothing to go by or fails, with Comskip. It
+ * Runs Comskip over a finished recording and stores the breaks it finds. It
  * marks rather than cuts, deliberately: a false positive removes programme
  * content permanently and is only discovered while watching, whereas a missed
  * advert is a mild irritation. Marking is reversible, lets the detection be
@@ -15,25 +14,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { spawn } from './childSpawn.mts';
-import { createRequire } from 'node:module';
+import { spawn, execFile } from 'node:child_process';
 import * as recordingSegments from './recordingSegments.mts';
-import { tools } from './recordingMedia.mts';
-import type { ChildProcess, ExecFileException, SpawnOptions } from 'node:child_process';
+import type { ChildProcess, ExecFileException } from 'node:child_process';
 import type { ShareError } from './shareFs.mts';
-import type { BreaksJob } from './adBreaksChild.mts';
-import type { Verdict } from './adBreaks.mts';
 
 export interface Break { startMs: number; endMs: number }
-/** `by`: who found them (a marker's `source`). `stopped`: told to stop, so nothing is known. `retry`: what to do about a failure. */
-export interface Detection { ok: boolean; breaks: Break[]; error?: string; elapsedSec: number; by?: 'pigtv' | 'comskip'; stopped?: boolean; retry?: 'never' | 'free' }
-interface Run { code: number | null; tail: string[]; timedOut: boolean; stopped?: boolean }
-interface RunOptions { timeoutMs?: number | null; signal?: AbortSignal | null; onStdout?: (d: Buffer) => void }
-type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
+export interface Detection { ok: boolean; breaks: Break[]; error?: string; elapsedSec: number }
+interface Run { code: number | null; tail: string[]; timedOut: boolean }
 
-const lazyRequire = createRequire(import.meta.url);
-const BREAKS_CHILD = lazyRequire.resolve('./adBreaksChild.mts');
 
 const DEFAULT_INI = '/app/config/comskip.ini';
 
@@ -49,8 +38,8 @@ function postTimeoutMs(durationSec: unknown): number {
 }
 
 // Test seam: the process spawner (a fake Comskip) and availability.
-const impl: { spawn: Spawn; execFile: (cmd: string, args: string[], opts: { timeout: number }, done: (err: ExecFileException | null) => void) => unknown } = { spawn, execFile };
-function _setForTests({ spawn: s, available: a }: { spawn?: Spawn; available?: boolean | null } = {}): void {
+const impl: { spawn: (cmd: string, args: string[]) => ChildProcess; execFile: (cmd: string, args: string[], opts: { timeout: number }, done: (err: ExecFileException | null) => void) => unknown } = { spawn, execFile };
+function _setForTests({ spawn: s, available: a }: { spawn?: (cmd: string, args: string[]) => ChildProcess; available?: boolean | null } = {}): void {
     impl.spawn = s || spawn;
     available = a === undefined ? null : a;
 }
@@ -106,17 +95,12 @@ function prepareRun(filePath: string, iniPath: string | undefined, { threads = C
     return { outDir, args };
 }
 
-/**
- * Run one detector; resolves and never rejects. Always at the lowest priority, and in a process group of its own so that
- * what it started is stopped with it. `signal` stops it at once.
- */
-function runProcess(command: string, args: string[], { timeoutMs = null, signal = null, onStdout }: RunOptions = {}): Promise<Run> {
+/** Run Comskip; resolves { code, tail, timedOut } and never rejects. */
+function runProcess(args: string[], { timeoutMs = null }: { timeoutMs?: number | null } = {}): Promise<Run> {
     return new Promise((resolve) => {
-        if (signal?.aborted) return resolve({ code: -1, tail: [], timedOut: false, stopped: true });
-        const group = process.platform !== 'win32';
         let proc: ChildProcess;
         try {
-            proc = group ? impl.spawn('nice', ['-n', '19', command, ...args], { detached: true }) : impl.spawn(command, args, {});
+            proc = impl.spawn('comskip', args);
         } catch (err) {
             return resolve({ code: -1, tail: [(err as Error).message], timedOut: false });
         }
@@ -127,45 +111,31 @@ function runProcess(command: string, args: string[], { timeoutMs = null, signal 
                 if (line.trim()) { tail.push(line.trim()); if (tail.length > 20) tail.shift(); }
             }
         };
-        proc.stdout?.on('data', onStdout || keep);
+        proc.stdout?.on('data', keep);
         proc.stderr?.on('data', keep);
 
         let timer: NodeJS.Timeout | null = null;
         let done = false;
-        const finish = (r: Run) => { if (done) return; done = true; clearTimeout(timer!); signal?.removeEventListener('abort', onAbort); resolve(r); };
-        const kill = () => { try { if (group && proc.pid) process.kill(-proc.pid, 'SIGKILL'); else proc.kill('SIGKILL'); } catch (e) { /* already gone */ } };
-        // Not waited for: a read stuck on the share can outlive its kill.
-        const onAbort = () => { kill(); finish({ code: -1, tail, timedOut: false, stopped: true }); };
-        signal?.addEventListener('abort', onAbort, { once: true });
-        if (timeoutMs) {
+        const finish = (r: Run) => { if (done) return; done = true; clearTimeout(timer!); resolve(r); };
+        const arm = (ms: number, why: string) => {
+            if (done) return;
+            clearTimeout(timer!);
             timer = setTimeout(() => {
-                kill();
-                finish({ code: -1, tail: [...tail, `Timed out after ${Math.round(timeoutMs / 60000)} minutes`], timedOut: true });
-            }, timeoutMs);
+                try { proc.kill('SIGKILL'); } catch (e) { /* already gone */ }
+                finish({ code: -1, tail: [...tail, why], timedOut: true });
+            }, ms);
             timer.unref?.();
-        }
+        };
+        if (timeoutMs) arm(timeoutMs, `Timed out after ${Math.round(timeoutMs / 60000)} minutes`);
 
         proc.on('error', (err) => finish({ code: -1, tail: [err.message], timedOut: false }));
         proc.on('close', (code) => finish({ code, tail, timedOut: false }));
     });
 }
 
-/** PigTV's own look. Not judged when it has nothing to go by, or could not run: `why` says which. */
-async function look(filePath: string, seconds: number, options: RunOptions): Promise<Verdict & { stopped?: boolean; failed?: boolean }> {
-    const job: BreaksJob = { ffmpeg: tools.ffmpegPath, file: filePath, seconds };
-    let out = '';
-    const run = await runProcess(process.execPath, [BREAKS_CHILD, JSON.stringify(job)], { ...options, onStdout: d => { out += d; } });
-    if (run.stopped) return { judged: false, breaks: [], stopped: true };
-    try {
-        if (run.code === 0) return JSON.parse(out) as Verdict;
-    } catch (e) { /* said below */ }
-    return { judged: false, failed: true, breaks: [], why: `it failed: ${run.tail.at(-1) || `exit code ${run.code}`}` };
-}
-
 /** Read the EDL Comskip left in outDir and remove the directory. */
 function collect(outDir: string, filePath: string, result: Run): Omit<Detection, 'elapsedSec'> {
     try {
-        if (result.stopped) return { ok: false, breaks: [], stopped: true };
         const edlFile = fs.readdirSync(outDir).find(f => f.endsWith('.edl'));
 
         // Comskip returns 1 when it finds no commercials, which is a result
@@ -181,7 +151,7 @@ function collect(outDir: string, filePath: string, result: Run): Omit<Detection,
 
         const breaks = parseEdl(fs.readFileSync(path.join(outDir, edlFile), 'utf8'));
         console.log(`[AdDetect] Found ${breaks.length} break(s) in ${path.basename(filePath)}`);
-        return { ok: true, breaks, by: 'comskip' };
+        return { ok: true, breaks };
     } catch (err) {
         return { ok: false, breaks: [], error: (err as Error).message };
     } finally {
@@ -190,37 +160,27 @@ function collect(outDir: string, filePath: string, result: Run): Omit<Detection,
 }
 
 /**
- * Detect breaks in a finished file: by our own look, else (it found none, or could not judge) by Comskip. Each has `timeoutMs` to itself.
+ * Detect breaks in a finished file.
+ *
+ * @returns {Promise<{ok: boolean, breaks: Array, error?: string, elapsedSec: number}>}
  */
-async function detect(filePath: string, { iniPath, durationSec = 0, timeoutMs = postTimeoutMs(durationSec), threads = COMSKIP_THREADS, signal = null }:
-    { iniPath?: string; durationSec?: number | null; timeoutMs?: number; threads?: number; signal?: AbortSignal | null } = {}): Promise<Detection> {
+async function detect(filePath: string, { iniPath, timeoutMs = postTimeoutMs(0), threads = COMSKIP_THREADS }: { iniPath?: string; timeoutMs?: number; threads?: number } = {}): Promise<Detection> {
+    if (!(await isAvailable())) {
+        return { ok: false, breaks: [], error: 'Comskip is not installed in this image', elapsedSec: 0 };
+    }
     // #289: bounded for a file on the recordings share (a helper with a deadline), never a call on the event loop.
     let there = false;
     try { there = await recordingSegments.ioFor(filePath).exists(filePath); } catch (e) {
-        if (e && (e as ShareError).code === 'SHARE_UNRESPONSIVE') return { ok: false, breaks: [], error: 'The recordings folder is not responding', elapsedSec: 0, retry: 'free' };
+        if (e && (e as ShareError).code === 'SHARE_UNRESPONSIVE') return { ok: false, breaks: [], error: 'The recordings folder is not responding', elapsedSec: 0 };
     }
     if (!there) {
         return { ok: false, breaks: [], error: 'Recording file is missing', elapsedSec: 0 };
     }
 
     const started = Date.now();
-    const elapsed = () => Math.round((Date.now() - started) / 1000);
-    const own = await look(filePath, Number(durationSec) || 0, { timeoutMs, signal });
-    if (own.stopped) return { ok: false, breaks: [], stopped: true, elapsedSec: elapsed() };
-    if (own.breaks.length) {
-        return { ok: true, by: 'pigtv', elapsedSec: elapsed(),
-            breaks: own.breaks.map(b => ({ startMs: Math.round(b.start * 1000), endMs: Math.round(b.end * 1000) })) };
-    }
-    const comskip = await isAvailable();
-    console.log(`[AdDetect] Our own look ${own.judged ? 'found none' : `did not judge it (${own.why})`}${comskip ? '; asking Comskip' : ''}`);
-    const none = (): Detection => ({ ok: true, by: 'pigtv', breaks: [], elapsedSec: elapsed() });
-    if (!comskip && own.judged) return none();
-    if (!comskip) return { ok: false, breaks: [], error: `Could not tell the breaks apart (${own.why}), and Comskip is not installed in this image`, elapsedSec: elapsed() };
     const { outDir, args } = prepareRun(filePath, iniPath, { threads });
-    const result = await runProcess('comskip', args, { timeoutMs, signal });
-    const found = { ...collect(outDir, filePath, result), elapsedSec: elapsed() };
-    if (!found.ok && !result.stopped && own.judged) return none(); // a second opinion that could not be had
-    return result.timedOut && !own.failed ? { ...found, retry: 'never' } : found; // hours of work that would end the same way
+    const result = await runProcess(args, { timeoutMs });
+    return { ...collect(outDir, filePath, result), elapsedSec: Math.round((Date.now() - started) / 1000) };
 }
 
 export {

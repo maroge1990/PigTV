@@ -37,8 +37,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   **A join (24 Dec 2026):** a rule's booking of a broadcast already on air (`ruleCandidates.onAir`), marked in `schedule_joined`. PigTV must
   record what it would have without it, so there is one at a time, and only while nothing else is recorded or due before its end
   (`inJoinsWay`): it is not made, or taken back, otherwise, and stopped, spare connection or not, 45 s before another recording is due
-  (`recordingMakeWay.mts`). Nothing waits for that stop but a recording whose connection it still holds (`overLimit`), and that one takes another copy that is free at once first (`heldByJoin`). The clash rules and the count of
-  connections left for a recording never see it. It is the booking of every rule that follows its game (`shareJoins`; cancelled before a rule had noted it: `joinRefused`). It holds back no showing still to come
+  (`recordingMakeWay.mts`). Nothing waits for that stop but a recording whose connection it still holds (`overLimit`), and that one takes another copy that is free at once first (`heldByJoin`); it waits the few seconds all the same where that copy has wrong sound, has just failed or would cost another booking. The clash rules and the count of
+  connections left for a recording never see it. It is the booking of every rule that follows its game (`shareJoins`; cancelled before a rule had noted it: `joinRefused`, until the game is asked for again, `asked_at`). It holds back no showing still to come
   (`findActiveByGame`, the rules' pairing). A viewer's choice, or asking for it themselves, makes it a booking like any other, with the longer of the two finish-late minutes.
   **Where it starts (D-93):** `placeFor()` takes, of a shared connection open for its channel and the free providers, the first that costs no
   other booking (`costsOf()`; one waiting for a winner it lost to counts only in choosing between providers, never to wait or ask), then the first that costs only later ones; at each of the two a copy with wrong sound (#549) comes last (D-98); else it asks a viewer where that costs no earlier one; else it waits with
@@ -376,30 +376,6 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   partials and of folders of recordings gone or unfinished (also run after each run), the folders are brought down to
   the budget. Accounting, eviction and the sweep use async fs (appdata), so none of it holds the event loop; a folder
   replaced by a new generation is moved aside and removed after the swap.
-
-## Advert breaks
-
-`recordingPost.mts` runs one detection at a time over finished recordings (setting `adDetectionEnabled`, or somebody asked).
-`adDetect.mts` asks two detectors in turn, each at the lowest priority (`nice`) and in a process group of its own:
-
-1. **Our own look** (`adBreaksChild.mts` runs one ffmpeg over the file, `adBreaks.mts` decides; its header has the method). It reads
-   key frames only, so 4K takes minutes, where Comskip decodes every frame and ran out of time.
-2. **Comskip**, when the first found none, had nothing to go by (too short to learn the channel's marks, a mark that never goes) or
-   failed. Our "none" stands if Comskip then fails. Markers carry who found them (`source`: `pigtv` or `comskip`); a new run replaces all of them.
-
-- **A capture outranks it:** a run is stopped within a second of one starting (killed, not waited for), goes back to `pending` with no try
-  spent, and starts from the beginning when nothing records.
-- **Failures:** three tries, 15 minutes and then 2 hours apart (`ad_detect_tries`, a table of its own so that no client row changes); the
-  status stays `failed` in between. A Comskip that ran out of time on a file our look could not judge is not tried
-  again (a file that seems missing is: the share may be back); a share that does not answer costs no try. A try is counted before it runs, so a run that brings the server down ends too.
-- **Going back to an older server** (before D-99) leaves the `pigtv` markers: it removes only its own when it looks again, so a recording looked
-  at anew there may have both.
-- **What it cannot tell:** a studio without the logo whose sound goes altogether every 40 s or less, or once within 65 s of an advert, looks like
-  adverts; it takes that much programme with it. Breaks with fewer than 3 full silences are missed.
-  Four or more old clips of 1 to 11 minutes with sides as narrow as shrunk adverts have (5 to 16 of 384 columns), full silences in them and full
-  screens between them, look like shrunk adverts too.
-  Two shrunk breaks with more than 30 s between them that is dark or an old clip are both left unmarked.
-- **Limits:** the thresholds were set on six recordings (24 Dec 2026), nearly all sport. Ordinary television is barely tried.
 
 ## Ownership and cleanup
 

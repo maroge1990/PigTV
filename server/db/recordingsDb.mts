@@ -119,16 +119,6 @@ function initSchema() {
         CREATE INDEX IF NOT EXISTS idx_markers_recording ON recording_markers(recording_id, start_ms);
     `);
 
-    // How often break detection was tried on a recording, and when a failed one is tried again. Not columns of the
-    // recording: those are what the clients read.
-    db.exec(`
-        CREATE TABLE IF NOT EXISTS ad_detect_tries (
-            recording_id INTEGER PRIMARY KEY,
-            tries INTEGER NOT NULL DEFAULT 0,
-            retry_at INTEGER NOT NULL DEFAULT 0
-        );
-    `);
-
     // 0207: where each login stopped watching a recording. One row per (recording, user):
     // the Apple TV and the phone of one login share it (a paired device's token names the
     // login's user id), two logins never see each other's. user_id is TEXT, as devices.user_id
@@ -298,6 +288,7 @@ function initSchema() {
     // The bookings a viewer cancelled themselves, their own too (cancelScheduled's `byViewer`): a rule does not start one's
     // broadcast again (ruleCandidates.held). Older builds ignore the table.
     db.exec('CREATE TABLE IF NOT EXISTS schedule_viewer_no (schedule_id INTEGER PRIMARY KEY)');
+    try { db.exec('ALTER TABLE schedule_viewer_no ADD COLUMN at INTEGER'); } catch (e) { /* already present */ } // when; null: before this was kept
     try {
         db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_viewer_no_gone AFTER DELETE ON scheduled_recordings
             BEGIN DELETE FROM schedule_viewer_no WHERE schedule_id = OLD.id; END;`);
@@ -356,6 +347,8 @@ function initSchema() {
     try {
         db.exec('ALTER TABLE recording_rules ADD COLUMN postponed_at INTEGER');
     } catch (e) { /* already present */ }
+    // When a viewer last asked for a 'game' rule's game again (null: only when it was made): a join cancelled before that holds back nothing of it.
+    try { db.exec('ALTER TABLE recording_rules ADD COLUMN asked_at INTEGER'); } catch (e) { /* already present */ }
     // #377 (Codex round 2): a copy of each postponed game's rule, which a build before 1147 deletes 36 h after the old
     // date: put back once this build runs again (recordingRules.restorePostponed). Older builds ignore the table.
     db.exec('CREATE TABLE IF NOT EXISTS postponed_rules (game_id TEXT PRIMARY KEY, data TEXT NOT NULL)');
@@ -625,7 +618,8 @@ const scheduled = {
 
     /** A viewer cancels it (`on`), or that failed. */
     setViewerNo(id: number, on: boolean): void {
-        getDb().prepare(on ? 'INSERT OR IGNORE INTO schedule_viewer_no (schedule_id) VALUES (?)' : 'DELETE FROM schedule_viewer_no WHERE schedule_id = ?').run(id);
+        if (on) getDb().prepare('INSERT INTO schedule_viewer_no (schedule_id, at) VALUES (?, ?) ON CONFLICT (schedule_id) DO UPDATE SET at = excluded.at').run(id, Date.now());
+        else getDb().prepare('DELETE FROM schedule_viewer_no WHERE schedule_id = ?').run(id);
     },
 
     setStatus(id: number, status: ScheduleStatus, extra: StatusExtra = {}): ScheduledRow | null {
@@ -706,35 +700,21 @@ const recordings = {
             .run(status, error, id);
     },
 
-    /** Waiting for break detection: new ones first, then those that failed fewer than `maxTries` times and are due again. */
-    findPendingAdDetection(now = Date.now(), maxTries = 3): RecordingRow[] {
+    findPendingAdDetection(): RecordingRow[] {
         const db = getDb();
         initSchema();
         return db.prepare<unknown[], RecordingRow>(`
-            SELECT r.* FROM recordings r LEFT JOIN ad_detect_tries t ON t.recording_id = r.id
-            WHERE r.status = 'completed' AND (r.ad_detect_status = 'pending'
-                OR (r.ad_detect_status IN ('failed', 'unavailable') AND COALESCE(t.tries, 0) < ? AND COALESCE(t.retry_at, 0) <= ?))
-            ORDER BY r.ad_detect_status = 'pending' DESC, r.ended_at ASC
-        `).all(maxTries, now);
-    },
-
-    adDetectTries(id: number): number {
-        const db = getDb();
-        initSchema();
-        return db.prepare<[number], { tries: number }>('SELECT tries FROM ad_detect_tries WHERE recording_id = ?').get(id)?.tries ?? 0;
-    },
-
-    setAdDetectTries(id: number, tries: number, retryAt = 0): void {
-        const db = getDb();
-        initSchema();
-        db.prepare('INSERT OR REPLACE INTO ad_detect_tries (recording_id, tries, retry_at) VALUES (?, ?, ?)').run(id, tries, retryAt);
+            SELECT * FROM recordings
+            WHERE status = 'completed' AND ad_detect_status = 'pending'
+            ORDER BY ended_at ASC
+        `).all();
     },
 
     replaceMarkers(recordingId: number, markers: { startMs: number; endMs: number; type?: string }[], source = 'comskip'): void {
         const db = getDb();
         initSchema();
         const now = Date.now();
-        const wipe = db.prepare('DELETE FROM recording_markers WHERE recording_id = ?'); // whichever detector found the old ones
+        const wipe = db.prepare('DELETE FROM recording_markers WHERE recording_id = ? AND source = ?');
         const add = db.prepare(`
             INSERT INTO recording_markers (recording_id, start_ms, end_ms, type, source, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -742,7 +722,7 @@ const recordings = {
         // One transaction: a half-replaced marker set would have the player
         // skipping into the middle of the programme.
         db.transaction(() => {
-            wipe.run(recordingId);
+            wipe.run(recordingId, source);
             for (const m of markers) {
                 add.run(recordingId, m.startMs, m.endMs, m.type || 'ad', source, now);
             }
@@ -1001,7 +981,6 @@ const recordings = {
             // 0207: nobody can resume a recording that is gone.
             db.prepare('DELETE FROM recording_positions WHERE recording_id = ?').run(id);
             db.prepare('DELETE FROM recording_markers WHERE recording_id = ?').run(id);
-            db.prepare('DELETE FROM ad_detect_tries WHERE recording_id = ?').run(id);
         })();
     },
 

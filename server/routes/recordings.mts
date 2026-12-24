@@ -3,7 +3,6 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import { requireAuth } from '../auth.mts';
-import { askForBreaks } from '../services/recordingPost.mts';
 import * as recordingEngine from '../services/recordingEngine.mts';
 import * as thumbs from '../services/recordingThumbs.mts'; // #378: scrubbing previews
 import { recordings as recordingsDb } from '../db/recordingsDb.mts';
@@ -627,7 +626,8 @@ router.post('/:id/detect-ads', async (req, res) => {
             return res.status(409).json({ error: 'Already analysing' });
         }
 
-        askForBreaks(rec.id).catch(err =>
+        recordingsDb.setAdDetectStatus(rec.id, 'pending', null);
+        recordingEngine.processAdDetectionQueue({ manual: true }).catch(err =>
             console.error('[Recordings] Break detection error:', err.message));
 
         res.json({ success: true, queued: true });
