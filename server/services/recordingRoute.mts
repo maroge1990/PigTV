@@ -452,7 +452,7 @@ function placeFor(route: Route, schedule: ScheduledRow, settings: Settings): Pla
 /** #137: the candidate whose shared connection a running recording has open under this key, or -1. */
 const promisedOn = (route: Route, settings: Settings, joinKey: string | null): number =>
     (joinKey && ingest.enabled(settings) ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1);
-/** What a start was weighed with (chooseProvider), to weigh it again. */
+/** What a start is weighed with: the running recording's shared connection it could join, and whether no other slot is left. */
 export interface Weighed { joinKey: string | null; full: boolean }
 /** Where a due recording that may not simply join `joinKey` goes; with no slot left (`full`) that is its only way. */
 function placeOf(route: Route, schedule: ScheduledRow, settings: Settings, { joinKey, full }: Weighed): Place {
@@ -462,8 +462,9 @@ function placeOf(route: Route, schedule: ScheduledRow, settings: Settings, { joi
     return earlier ? { beatenBy: earlier } : { join: promised };
 }
 /** The booking a due one waits to spare, as things are now (chooseProvider's `beatenBy`); nobody is asked and nothing is taken. */
-async function sparedBy(schedule: ScheduledRow, settings: Settings, weighed: Weighed): Promise<ScheduledRow | null> {
-    return placeOf(await routeFor(schedule), schedule, settings, weighed).beatenBy ?? null;
+async function sparedBy(schedule: ScheduledRow, settings: Settings, weighedNow: () => Weighed): Promise<ScheduledRow | null> {
+    const route = await routeFor(schedule), weighed = weighedNow();
+    return weighed.full && !weighed.joinKey ? null : placeOf(route, schedule, settings, weighed).beatenBy ?? null; // no slot: it waits for that
 }
 
 /** The first candidate whose provider has a connection no recording holds: the only kind a viewer can be asked to give up. -1: none. */

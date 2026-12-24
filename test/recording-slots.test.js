@@ -278,6 +278,36 @@ test('the booking named is the one lost on the provider it would really take, wo
     } finally { forget(); }
 });
 
+test('a connection that came free since the last look counts at the choice too', async () => {
+    connections(C.id, 2);
+    const d = sqlite.getDb(), settings = await db.settings.get();
+    await db.settings.update({ sharedIngestEnabled: true });
+    d.prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id) VALUES (?, ?, '21', 'live', 'Channel 21', 'Sport', 0, 21, 's21')`).run(`${B.id}:21`, B.id);
+    const onMain = book(1, { startIn: 60000 }), onSecond = book(21, { startIn: 60000 }), now = book(12, { startIn: -1000 });
+    d.prepare('UPDATE scheduled_recordings SET source_id = ? WHERE id = ?').run(B.id, onSecond.id);
+    const { candidates } = await route.routeFor(scheduled.getById(now.id)), way = (p) => candidates.find(c => c.providerId === p.id);
+    // Its channel records on Second for another half a minute, over a shared connection, with wrong sound; Third's two record something else.
+    const sharing = book(12, { startIn: -HOUR, lasts: HOUR + 30000, status: 'recording', on: B }), [busy, other] = [2, 1].map(n => book(n, { startIn: -HOUR, lasts: HOUR + 30000, status: 'recording', on: C }));
+    watching(B);
+    engine._active.set(sharing.id, { schedule: scheduled.getById(sharing.id), providerId: B.id, ingestKey: route.ingestKeyOf(way(B)) });
+    for (const s of [busy, other]) engine._active.set(s.id, { schedule: scheduled.getById(s.id), providerId: C.id });
+    route.noteWrongSound(way(B));
+    routing.quarantine(C.id, way(C).channelKey);
+    try {
+        await engine.tick();
+        assert.deepEqual((await listed()).get(now.id).beatenBy, [onSecond.id], 'no slot is left: it could only join');
+        engine._active.delete(busy.id);
+        scheduled.setStatus(busy.id, 'completed');
+        running = running.filter(r => r.id !== busy.id);
+        assert.deepEqual(await engine.chooseChecked(now.id, [onSecond.id]), { changed: true, beatenBy: [onMain.id] });
+        assert.equal(scheduled.getById(now.id).chosen_at, null);
+    } finally {
+        for (const s of [sharing, busy, other]) { engine._active.delete(s.id); scheduled.setStatus(s.id, 'completed'); }
+        d.prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run();
+        await db.settings.update({ sharedIngestEnabled: settings.sharedIngestEnabled });
+    }
+});
+
 test('one that need not wait any more is not chosen over a booking it would not cost', async () => {
     const first = book(1, { startIn: 60000 }), now = book(11, { startIn: -1000 });
     const { candidates } = await route.routeFor(scheduled.getById(now.id));
