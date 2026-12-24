@@ -378,8 +378,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
 
 1. **Our own look** (`adBreaksChild.mts` runs one ffmpeg over the file, `adBreaks.mts` decides; its header has the method). It reads
    key frames only, so 4K takes minutes, where Comskip decodes every frame and ran out of time.
-2. **Comskip**, only when the first has nothing to go by (too short to learn the channel's marks, a mark that never goes) or failed.
-   A verdict of "no breaks" from the first is final. Markers carry who found them (`source`: `pigtv` or `comskip`); a new run replaces all of them.
+2. **Comskip**, when the first found none, had nothing to go by (too short to learn the channel's marks, a mark that never goes) or
+   failed. Our "none" stands if Comskip then fails. Markers carry who found them (`source`: `pigtv` or `comskip`); a new run replaces all of them.
 
 - **A capture outranks it:** a run is stopped within a second of one starting (killed, not waited for), goes back to `pending` with no try
   spent, and starts from the beginning when nothing records.

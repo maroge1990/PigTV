@@ -48,6 +48,7 @@ function fakeSpawn(cmd, args) {
     return proc;
 }
 const started = async (n) => { await until(() => procs.length === n, `detector ${n} started`); return procs[n - 1]; };
+const FOUND = { judged: true, breaks: [{ start: 1, end: 90 }] };
 const NOT_JUDGED = { judged: false, why: 'no mark that goes during adverts', breaks: [] };
 
 beforeEach(async () => {
@@ -100,12 +101,16 @@ test('our own look comes first: what it finds replaces every older mark, and Com
     assert.equal(procs.length, 1);
 });
 
-test('it judged and found none: no breaks, and Comskip is not asked', async () => {
-    const id = makeRecording();
-    const run = post.processAdDetectionQueue();
-    (await started(1)).says({ judged: true, breaks: [] });
-    await run;
-    assert.deepEqual([status(id), marks(id), procs.length], ['done', [], 1]);
+test('it found none: Comskip gives a second opinion, and a Comskip that fails leaves it at none', async () => {
+    for (const edl of ['5\t65\t0\n', null]) {
+        const id = makeRecording();
+        procs = [];
+        const run = post.processAdDetectionQueue();
+        (await started(1)).says({ judged: true, breaks: [] });
+        (await started(2)).exit(edl);
+        await run;
+        assert.deepEqual([status(id), marks(id)], ['done', edl ? [[5000, 65000, 'comskip']] : []]);
+    }
 });
 
 for (const [name, end] of [['has nothing to go by', p => p.says(NOT_JUDGED)], ['fails', p => p.breaks('Invalid data')]]) {
@@ -149,10 +154,28 @@ test('a recording that starts stops a run at once, with no try spent; it begins 
         assert.equal(procs.length, before, 'not while it records');
         jobs.capturing = () => 0;
         const again = post.processAdDetectionQueue();
-        (await started(before + 1)).says({ judged: true, breaks: [] });
+        (await started(before + 1)).says(FOUND);
         await again;
         assert.equal(status(id), 'done');
     }
+});
+
+test('stopping a run ends every process it started, the ffmpeg too', { skip: process.platform === 'win32' }, async () => {
+    const media = load('services/recordingMedia.mts');
+    const pidFile = path.join(sandbox, 'ffmpeg.pid'), endless = path.join(sandbox, 'endless-ffmpeg');
+    fs.writeFileSync(endless, `#!/bin/sh\necho $$ > '${pidFile}.part'; mv '${pidFile}.part' '${pidFile}'\nexec sleep 600\n`, { mode: 0o755 });
+    const real = media.tools.ffmpegPath;
+    media.setToolPaths({ ffmpegPath: endless });
+    adDetect._setForTests({ available: false }); // the real programs, but for ffmpeg
+    try {
+        const id = makeRecording();
+        const run = post.processAdDetectionQueue();
+        const pid = Number(await until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8'), 'ffmpeg started'));
+        jobs.capturing = () => 1;
+        await run;
+        assert.equal(status(id), 'pending');
+        await until(() => { try { process.kill(pid, 0); return /^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return true; } }, 'ffmpeg gone');
+    } finally { media.setToolPaths({ ffmpegPath: real }); }
 });
 
 test('a recording deleted while it is looked at: the run stops and marks nothing', async () => {
@@ -185,7 +208,7 @@ test('a failed run is tried again after 15 minutes, then after 2 hours, then no 
     assert.equal(due(1e6), false, 'three tries in all');
     procs = [];
     const run = post.askForBreaks(id);
-    (await started(1)).says({ judged: true, breaks: [] });
+    (await started(1)).says(FOUND);
     await run;
     assert.equal(status(id), 'done');
 });
@@ -194,7 +217,7 @@ test('a failure from before this build is tried again; a missing file is not', a
     const old = makeRecording();
     recordings.setAdDetectStatus(old, 'failed', 'Timed out after 105 minutes');
     const run = post.processAdDetectionQueue();
-    (await started(1)).says({ judged: true, breaks: [] });
+    (await started(1)).says(FOUND);
     await run;
     assert.equal(status(old), 'done');
 
@@ -210,7 +233,7 @@ test('new recordings go before one that is tried again, and the one asked for be
     recordings.setAdDetectStatus(failed, 'failed', 'x');
     assert.deepEqual(recordings.findPendingAdDetection().map(r => r.id), [first, second, failed]);
     const run = post.askForBreaks(second);
-    (await started(1)).says({ judged: true, breaks: [] });
+    (await started(1)).says(FOUND);
     await run;
     assert.equal(status(second), 'done');
     assert.equal(status(first), 'pending');
@@ -227,7 +250,7 @@ test('with detection off only what was asked for is looked at, also after giving
     await run;
     jobs.capturing = () => 0;
     const again = post.processAdDetectionQueue(); // the next tick
-    (await started(2)).says({ judged: true, breaks: [] });
+    (await started(2)).says(FOUND);
     await again;
     assert.deepEqual([status(id), status(other)], ['done', 'pending']);
     await post.processAdDetectionQueue();

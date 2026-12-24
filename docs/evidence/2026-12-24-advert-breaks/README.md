@@ -1,0 +1,18 @@
+# Advert breaks: our own look against the breaks read by eye (24 Dec 2026)
+
+Six recordings, small copies (384x216, key frames and sound). No pictures here: they are broadcasts. Edges by eye are good to about 10 s.
+
+| Recording | By eye | Comskip | Ours |
+|---|---|---|---|
+| 212 football, 4K HEVC, 3 h 31 | 8 | 0 (out of time) | 8 |
+| 214 football, 1080p50, 2 h 06 | 4 | 4 | 4 |
+| 216 football, 1080p60, 2 h 02 | 4 | 4 | 4 |
+| 217 sports talk, 720p30, 3 h 14 (logo stays, picture shrinks) | 16 | 0 | 16 |
+| 218 cricket, 4K, 7 min | 1 | 1 | not judged, so Comskip |
+| 219 quiz, 720p, 4 min | 1 | 1 | not judged, so Comskip |
+
+- No mark covers live play. One starts about 19 s early, over half-time studio talk (216). Several start late or end early (212 twice, 216
+  twice): those leave some adverts in, and take nothing out.
+- The limits were set on these files, so this says little about new ones.
+- The first rule for a mark that stays on in adverts failed when the mark was learned twice (212: no break found), and its first repair
+  dropped the logo of 214. The rule now asks whether a mark ever goes for adverts itself; both have a test.
