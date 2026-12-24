@@ -28,22 +28,25 @@ const QUIET: QuietHours = { on: false, from: '22:00', to: '07:00' };
 
 const getDb = (): Db => sqlite.getDb();
 
+/** A write that is behind, and the highest number seen: an app whose own count has fallen behind goes on from there. */
+export interface Behind { after: number }
+
 /**
  * `newId`: another account's app has this `installId`, at another address (only the same phone, which sends both,
- * changes hands). `stale`: a later write has been here, or the id was removed after this one was made.
+ * changes hands). `Behind`: a later write has been here, or the id was removed after this one was made.
  */
-function register(r: Registration, now = Date.now()): 'ok' | 'newId' | 'stale' {
+function register(r: Registration, now = Date.now()): 'ok' | 'newId' | Behind {
     const db = getDb(), user = String(r.userId);
     return db.transaction(() => {
         const held = db.prepare<[string], PushDevice>('SELECT * FROM push_devices WHERE install_id = ?').get(r.installId);
         if (held && held.user_id !== user && held.token !== r.token) return 'newId';
         if (r.seq !== undefined) {
             const gone = db.prepare<[string, string], { seq: number }>('SELECT seq FROM push_retired WHERE install_id = ? AND user_id = ?').get(r.installId, user);
-            const later = db.prepare<[string, string, number], { n: number }>('SELECT COUNT(*) AS n FROM push_devices WHERE (install_id = ? OR token = ?) AND seq > ?').get(r.installId, r.token, r.seq)!.n;
+            const row = db.prepare<[string, string], { seq: number }>('SELECT COALESCE(MAX(seq), 0) AS seq FROM push_devices WHERE install_id = ? OR token = ?').get(r.installId, r.token)!.seq;
             db.prepare('DELETE FROM push_seen WHERE at < ? AND token NOT IN (SELECT token FROM push_devices)').run(now - RETIRED_MS);
             // the address's highest number outlives its rows: the next account may have come and gone
             const seen = db.prepare<[string], { seq: number }>('SELECT seq FROM push_seen WHERE token = ?').get(r.token);
-            if ((gone && gone.seq >= r.seq) || later || (seen && seen.seq > r.seq)) return 'stale';
+            if ((gone && gone.seq >= r.seq) || row > r.seq || (seen && seen.seq > r.seq)) return { after: Math.max(gone?.seq ?? 0, row, seen?.seq ?? 0) };
             db.prepare('INSERT INTO push_seen (token, seq, at) VALUES (?, ?, ?) ON CONFLICT (token) DO UPDATE SET seq = excluded.seq, at = excluded.at').run(r.token, r.seq, now);
         }
         db.prepare('DELETE FROM push_devices WHERE install_id = ? OR token = ?').run(r.installId, r.token);
@@ -103,7 +106,7 @@ function forgetUser(userId: number | string, { account = false }: { account?: bo
 }
 
 /** As kept: `by`, the paired device that switched a kind off, or last changed the quiet hours and what they were before it did. */
-interface Held { off: string[]; quietHours: QuietHours; by: { kinds: Record<string, string>; quiet?: { device: string; before: QuietHours } } }
+interface Held { off: string[]; quietHours: QuietHours; /** the account set the quiet hours: only a choice is kept */ chosen: boolean; by: { kinds: Record<string, string>; quiet?: { device: string; before: QuietHours } } }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const isTime = (v: unknown): v is string => typeof v === 'string' && TIME.test(v);
@@ -117,6 +120,7 @@ function heldPrefs(userId: number | string): Held {
     return {
         off: Array.isArray(held.off) ? held.off.filter(k => typeof k === 'string') : [],
         quietHours: isQuiet(quiet) ? { on: quiet.on, from: quiet.from, to: quiet.to } : { ...QUIET },
+        chosen: isQuiet(quiet),
         by: { kinds: { ...held.by?.kinds }, ...(held.by?.quiet && isQuiet(held.by.quiet.before) ? { quiet: held.by.quiet } : {}) }
     };
 }
@@ -138,7 +142,7 @@ function setPrefs(userId: number | string, change: { kinds?: Record<string, bool
             if (device) by.quiet = { device, before: now.quietHours }; else delete by.quiet;
         }
         db.prepare('INSERT OR REPLACE INTO alert_prefs (user_id, data) VALUES (?, ?)')
-            .run(String(userId), JSON.stringify({ off: [...off].sort(), quietHours, by }));
+            .run(String(userId), JSON.stringify({ off: [...off].sort(), ...(now.chosen || change.quietHours ? { quietHours } : {}), by }));
     })();
 }
 

@@ -394,6 +394,22 @@ test('an account keeps its twenty latest devices', async () => {
 });
 
 // ---------------------------------------------------------------- switches and quiet hours
+test('a phone whose clock was ahead is told where to carry on from', async () => {
+    const put = (n, seq) => call(mark, 'PUT', `/devices/${install(n)}`, { token: phone(1), platform: 'iPhone', seq });
+    const ahead = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    assert.equal((await put(1, ahead)).status, 200);
+    assert.equal((await call(mark, 'DELETE', `/devices/${install(1)}?seq=${ahead + 1}`)).status, 200);
+    const behind = await put(2, Date.now()); // the clock put right, the app installed again
+    assert.deepEqual([behind.status, behind.body.code, behind.body.seq], [409, 'stale', ahead + 1]);
+    assert.equal((await put(2, behind.body.seq + 1)).status, 200);
+});
+
+test('switching a kind off keeps no quiet hours the account never set', async () => {
+    sqlite.getDb().exec('DELETE FROM alert_prefs');
+    await call(anna, 'PUT', '', { kinds: { recordingReady: false } });
+    assert.equal('quietHours' in JSON.parse(sqlite.getDb().prepare('SELECT data FROM alert_prefs').get().data), false);
+});
+
 test('quiet hours are off until they are asked for', async () => {
     sqlite.getDb().exec('DELETE FROM alert_prefs');
     assert.deepEqual((await call(anna, 'GET')).body.quietHours, { on: false, from: '22:00', to: '07:00' });

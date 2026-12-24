@@ -88,7 +88,7 @@ router.put('/devices/:installId', async (req, res) => {
     const { id, sessionEpoch = 0, deviceId = null } = req.user!;
     const registered = alertDevices.register({ installId, userId: id, epoch: sessionEpoch, deviceId, token: token.toLowerCase(), name: cleanLabel(name, 64), platform, on, seq });
     if (registered === 'newId') return res.status(409).json({ error: 'Another app is registered with this installId: make a new one and register again', code: 'newId' });
-    if (registered === 'stale') return res.status(409).json({ error: 'A later change of this registration has already arrived', code: 'stale' });
+    if (registered !== 'ok') return res.status(409).json({ error: 'A later change of this registration has already arrived', code: 'stale', seq: registered.after });
     await alerts.joined();
     res.json(view(req));
 });
