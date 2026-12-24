@@ -172,6 +172,8 @@ The `channelNumbers` flag is always sent (its off switch went in 0204).
   its channels aside, so a few listing months ahead hide nothing, #629: `guideReach.mts`) is on Status's Needs
   attention and sends the `guide-stale` webhook once per episode. At start-up a source is synced when any of its feeds
   failed, was held or was cut off, or its oldest success is older than the admin's interval.
+- **A new guide with much less to come is held** (#42, #629, `guideReach.muchLess`): under 70% of the hours still ahead on all
+  channels together (three days each at most), or under half as many programmes; not once the one on screen has under 6 h left.
 - **Ingest-time changes only show after a sync:** a redeploy skips any source synced in the last 24 h (`syncIfStale`), so use
   Settings → Sources → the source's refresh button (⟳, "Refresh Data"), which these docs call **Sync now**.
 - Favourites store the bare channel id (`channelIds.js`); `GET /api/favorites` re-presents the composite form (the web no

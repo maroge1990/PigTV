@@ -1,55 +1,58 @@
 /**
  * How far ahead a source's guide reaches, for the "guide running out" alert (syncService.checkGuide), and whether a new one
- * was cut short, for the hold on it (guideWrite.mts). #629: both went by the last programme's end, so four channels listing
- * a year ahead hid that all the others ran out, and once they were gone every new guide was held.
+ * lists much less of what is to come, for the hold on it (guideWrite.mts). #629: both went by the last programme's end, so
+ * four channels listing a year ahead hid that all the others ran out, and once they were gone every new guide was held.
+ * Both work from `ends`: the last programme end of each guide channel, in no order.
  */
 import { getDb } from '../db/sqlite.mts';
 
-/** The channels listing furthest ahead that do not count: up to one in twenty. */
+const HOUR_MS = 3600e3;
+/** The channels listing furthest ahead that do not count for the alert: up to one in twenty. */
 const STRAY = 0.05;
+/** What a channel lists beyond three days counts for nothing in the hold. */
+const FAR_MS = 72 * HOUR_MS;
+/** A new guide with less than this share of the hours still to come is held... */
+const LESS = 0.7;
+/** ... unless the one on screen has less than this left on the average channel: it is not worth keeping. */
+const RUN_OUT_MS = 6 * HOUR_MS;
 
-/** The end that one in twenty of a guide's channels reaches, from each channel's last end. 0 for no channels. */
-export function reachOf(ends: Iterable<number>): number {
+/** The end that one in twenty of a guide's channels reaches. 0 for no channels. */
+export function reachOf(ends: number[]): number {
     const sorted = [...ends].sort((a, b) => b - a);
     return sorted[Math.ceil(sorted.length * STRAY) - 1] ?? 0;
 }
 
-const CUT_FROM_MS = 12 * 3600e3;
-const middle = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1]!;
-
 /**
- * Whether most channels lose more than half of what they had ahead: `before` and `after` are the guides' last ends by channel.
- * Each channel is held against itself, and only one in both guides that had 12 h or more ahead, so a channel that comes,
- * goes or lists a year ahead decides nothing (a guide missing many is held by its size). A hold ends by itself: the old
- * guide has less ahead every hour. The middle reach of those channels in the two guides, or null.
+ * Whether the guide with `after` has much less to come than the one with `before`, channels it leaves out included: the time
+ * ahead of all channels added up. Not channel by channel, so one whose id the provider changes is not lost. Both as the
+ * average for a channel of the old guide, or null when it has not.
  */
-export function cutShort(before: Map<string, number>, after: Map<string, number>, now: number): { from: number; to: number } | null {
-    const pairs = [...before].filter(([id, end]) => end - now >= CUT_FROM_MS && after.has(id)).map(([id, end]) => [end - now, after.get(id)! - now] as const);
-    if (pairs.filter(([from, to]) => to < from / 2).length <= pairs.length / 2) return null;
-    return { from: middle(pairs.map(p => p[0])), to: middle(pairs.map(p => p[1])) };
+export function muchLess(before: number[], after: number[], now: number): { from: number; to: number } | null {
+    const ahead = (ends: number[]) => ends.reduce((sum, end) => sum + Math.min(FAR_MS, Math.max(0, end - now)), 0);
+    const channels = before.filter(end => end > now).length, from = ahead(before), to = ahead(after);
+    if (!channels || from / channels < RUN_OUT_MS || to >= from * LESS) return null;
+    return { from: from / channels, to: to / channels };
 }
 
-/** Each channel's last programme end in a generation of a source's guide. */
-export function lastEnds(sourceId: number, gen: number): Map<string, number> {
-    return new Map(getDb().prepare<[number, number], { id: string; stop: number }>(`SELECT channel_id AS id, MAX(end_time) AS stop
-        FROM epg_programs WHERE source_id = ? AND gen = ? GROUP BY channel_id`).all(sourceId, gen).map(r => [r.id, r.stop]));
+/** Each source's guide on screen: its rows do not change, and reading them all holds the server for 0.2 s in production. */
+const kept = new Map<number, { gen: number; ends: number[] }>();
+
+/** The generation just written and on screen, known without reading it back. */
+export function remember(sourceId: number, gen: number, ends: number[]): void {
+    kept.set(sourceId, { gen, ends });
 }
 
-/** Each source's last answer: the rows of a generation on screen do not change, and reading them all takes 0.2 s in production. */
-const kept = new Map<number, { gen: number; until: number }>();
-
-/** The reach of the generation just written, known without reading it back. */
-export function remember(sourceId: number, gen: number, until: number): void {
-    kept.set(sourceId, { gen, until });
+/** Its guide is taken away: the next one can have the same generation. */
+export function forget(sourceId: number): void {
+    kept.delete(sourceId);
 }
 
-/** The reach of this generation of a source's guide; null when it has no programmes. */
-export function reach(sourceId: number, gen: number): number | null {
+/** The ends in the generation of a source's guide that is on screen. */
+export function endsOf(sourceId: number, gen: number): number[] {
     const known = kept.get(sourceId);
-    if (known?.gen === gen) return known.until;
-    const ends = lastEnds(sourceId, gen);
-    if (!ends.size) return null;
-    const until = reachOf(ends.values());
-    remember(sourceId, gen, until);
-    return until;
+    if (known?.gen === gen) return known.ends;
+    const ends = getDb().prepare<[number, number], { stop: number }>(`SELECT MAX(end_time) AS stop FROM epg_programs
+        WHERE source_id = ? AND gen = ? GROUP BY channel_id`).all(sourceId, gen).map(r => r.stop);
+    if (ends.length) remember(sourceId, gen, ends);
+    return ends;
 }

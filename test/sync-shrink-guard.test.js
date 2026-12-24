@@ -111,7 +111,7 @@ test('#629: channels listing months ahead do not count: once they are gone an or
     const DAY = 24 * 3600e3, now = Date.now();
     const far = `<programme start="${fmt(now + 400 * DAY)}" stop="${fmt(now + 420 * DAY)}" channel="ch0"><title>Next event</title></programme>`;
     const reach = () => sync.guideReach().get(source.id) - Date.now();
-    const forget = () => load('services/guideReach.mts').remember(source.id, -1, 0); // as after a restart: read from the rows
+    const forget = () => load('services/guideReach.mts').forget(source.id); // as after a restart: read from the rows
     for (const restarted of [false, true]) {
         XML = guide(100, 30, [far]);
         await sync.syncSource(source.id, { acceptSmaller: true });
@@ -124,6 +124,20 @@ test('#629: channels listing months ahead do not count: once they are gone an or
         assert.equal(status('epg').status, 'success', status('epg').error);
         assert.equal(programmes(), 4040);
     }
+    // Most channels left out, by a guide that keeps most of its programmes: held.
+    const part = (from, to, step, hours) => Array.from({ length: to - from }, (_, c) => Array.from({ length: hours * 60 / step }, (_, i) =>
+        `<programme start="${fmt(now + i * step * 60e3)}" stop="${fmt(now + (i + 1) * step * 60e3)}" channel="ch${from + c}"><title>Show</title></programme>`)).flat(2);
+    const rest = part(24, 40, 15, 24);
+    XML = guide(0, 30, [...part(0, 24, 240, 72), ...rest]);
+    await sync.syncSource(source.id, { acceptSmaller: true });
+    const full = programmes();
+    XML = guide(0, 30, rest);
+    assert.ok(rest.length > full / 2);
+    await sync.syncSource(source.id);
+    assert.equal(status('epg').status, 'held');
+    assert.equal(programmes(), full);
+    XML = guide(101);
+    await sync.syncSource(source.id, { acceptSmaller: true });
     // Every channel cut short is still held, whatever one of them lists.
     XML = guide(100, 5, [far]);
     await sync.syncSource(source.id);

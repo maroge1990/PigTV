@@ -184,7 +184,8 @@ class SyncService {
     /** #11: how far each source's live guide reaches (guideReach.mts), re-read after syncs and hourly. */
     guideReach(): Map<number, number> {
         const live = getDb().prepare<[], { id: number; gen: number }>('SELECT source_id AS id, active_gen AS gen FROM epg_state').all();
-        return new Map(live.map(s => [s.id, guideReach.reach(s.id, s.gen)] as const).filter((r): r is [number, number] => r[1] !== null));
+        return new Map(live.map(s => [s.id, guideReach.endsOf(s.id, s.gen)] as const).filter(([, ends]) => ends.length)
+            .map(([id, ends]) => [id, guideReach.reachOf(ends)]));
     }
 
     /** #11: raise a guide reaching less than 36 h ahead (webhook once per episode); Status reads `guideAhead()`. */

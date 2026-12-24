@@ -118,6 +118,7 @@ export async function dropGuide(sourceId: number, wanted: () => boolean = () => 
     const had = db.prepare('SELECT 1 FROM epg_programs WHERE source_id = ? LIMIT 1').get(sourceId);
     db.prepare(`DELETE FROM sync_status WHERE source_id = ? AND type = 'epg'`).run(sourceId);
     feedCheck.forget(sourceId, 'guide');
+    guideReach.forget(sourceId);
     if (!had) { db.prepare('DELETE FROM epg_state WHERE source_id = ?').run(sourceId); return; }
     withGuideMatches(() => db.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, -1)').run(sourceId)); // off the lists at once
     const removed = await purgeEpgRows(sourceId, '<>', -1, wanted);
@@ -250,8 +251,8 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
         }
 
         console.log(`[Sync] EPG Parsed: ${allChannels.length} channels, ${totalProgrammes} programmes`);
-        const until = guideReach.reachOf(lastEnds.values()); // 0153: how far ahead the feed reaches (the Sport list looks 72 h ahead)
-        console.log(epgCoverageLine(until));
+        const ends = [...lastEnds.values()];
+        console.log(epgCoverageLine(guideReach.reachOf(ends))); // 0153: the Sport list looks 72 h ahead
         logMemory();
 
         // A feed with no programmes at all is a broken feed, not a guide
@@ -262,25 +263,25 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
             return false;
         }
 
-        // #42: a guide much smaller, or reaching much less far ahead on most channels, than the one on screen is held.
+        // #42: a guide much smaller, or with much less to come (guideReach.mts), than the one on screen is held.
         if (!acceptSmaller) {
             const prev = db.prepare('SELECT COUNT(*) AS n FROM epg_programs WHERE source_id = ? AND gen = ?').get(sourceId, activeGen) as { n: number };
             const shrunk = prev.n >= SHRINK.minGuide && totalProgrammes < prev.n * SHRINK.guide;
-            const cut = shrunk ? null : guideReach.cutShort(guideReach.lastEnds(sourceId, activeGen), lastEnds, Date.now());
-            if (shrunk || cut) {
+            const less = shrunk || !prev.n ? null : guideReach.muchLess(guideReach.endsOf(sourceId, activeGen), ends, Date.now());
+            if (shrunk || less) {
                 await purgeEpgRows(sourceId, '=', newGen);
                 const hours = (ms: number) => Math.max(0, Math.round(ms / 3600e3));
                 throw heldError(shrunk
                     ? `Held: the guide had ${totalProgrammes.toLocaleString('en-AU')} programmes against `
                       + `${prev.n.toLocaleString('en-AU')} last time; the last good guide is kept`
-                    : `Held: the guide reached ${hours(cut!.to)} h ahead against ${hours(cut!.from)} h; the last good guide is kept`);
+                    : `Held: the guide reached ${hours(less!.to)} h ahead against ${hours(less!.from)} h on average; the last good guide is kept`);
             }
         }
 
         // The swap: one small write, so readers see the old guide or
         // the new one and never a mixture or an empty table.
         retired = guideGoesLive(sourceId, newGen);
-        guideReach.remember(sourceId, newGen, until);
+        guideReach.remember(sourceId, newGen, ends);
 
         epgMapping.reset(); // which guide ids have programmes, before anything below reads the new guide
         // 0159: the Sport tab's event list is keyed on the guide version (among

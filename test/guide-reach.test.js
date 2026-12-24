@@ -7,7 +7,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('guide-reach');
 const load = p => require(path.join(sandbox, 'server', p));
 const { getDb } = load('db/sqlite.mts');
-const { reachOf, reach, remember, cutShort } = load('services/guideReach.mts');
+const { reachOf, endsOf, remember, forget, muchLess } = load('services/guideReach.mts');
 after(() => { try { getDb().close(); } catch { /* closed */ } removeSandbox(sandbox); });
 
 const ends = (...groups) => groups.flatMap(([n, end]) => Array(n).fill(end));
@@ -21,29 +21,38 @@ test('up to one channel in twenty listing further ahead does not count', () => {
 });
 
 const H = 3600e3;
-/** A guide: `channels` of `n` ids each from `first`, ending `hours` from now (0). */
-const guideOf = (...groups) => new Map(groups.flatMap(([first, n, hours]) => Array.from({ length: n }, (_, i) => [`c${first + i}`, hours * H])));
+const held = (before, after) => muchLess(before.map(h => h * H), after.map(h => h * H), 0);
 
-test('cut short: most channels lose over half of what they had ahead', () => {
-    const before = guideOf([0, 96, 32], [96, 4, 96]);
-    assert.deepEqual(cutShort(before, guideOf([0, 100, 12]), 0), { from: 32 * H, to: 12 * H }, 'also when most had less than 36 h');
-    assert.equal(cutShort(before, guideOf([0, 96, 32], [96, 4, 12]), 0), null, 'a few are');
-    assert.equal(cutShort(before, guideOf([0, 96, 32]), 0), null, 'the far ones are gone');
-    assert.equal(cutShort(guideOf([0, 5, 120], [5, 95, 48]), guideOf([0, 5, 120], [5, 96, 48]), 0), null, 'a channel is added');
-    assert.equal(cutShort(before, guideOf([500, 100, 12]), 0), null, 'other channels altogether: nothing to compare');
-    assert.equal(cutShort(guideOf([0, 100, 11]), guideOf([0, 100, 1]), 0), null, 'the old guide has run out itself');
-    assert.equal(cutShort(new Map(), guideOf([0, 100, 1]), 0), null);
+test('a guide with much less to come is held', () => {
+    const before = ends([96, 32], [4, 96]);
+    assert.ok(held(before, ends([100, 12])), 'every channel cut short, though most had less than 36 h');
+    assert.ok(held(ends([60, 72], [40, 24]), ends([40, 24])), 'most channels left out');
+    assert.ok(held(ends([49, 72], [51, 24]), ends([100, 24])), 'just under half of them cut short');
+    assert.deepEqual(held(ends([10, 48]), ends([10, 12])), { from: 48 * H, to: 12 * H });
+});
+
+test('an ordinary guide is not', () => {
+    const before = ends([96, 32], [4, 9000]);
+    assert.equal(held(before, ends([96, 32])), null, 'a few that listed far ahead are gone');
+    assert.equal(held(before, ends([96, 32], [4, 12])), null, 'or list less');
+    assert.equal(held(ends([5, 120], [95, 48]), ends([5, 120], [96, 48])), null, 'a channel is added');
+    assert.equal(held(ends([99, 10], [1, 30]), ends([100, 10])), null, 'one far-off listing is cancelled');
+    assert.equal(held(ends([80, 48]), ends([60, 48])), null, 'a quarter of the channels is gone');
+    assert.equal(held(ends([100, 5]), ends([100, 1])), null, 'the one on screen has run out itself');
+    assert.equal(held(ends([10, -5]), ends([10, -5])), null);
+    assert.equal(held([], ends([10, 5])), null);
 });
 
 test('kept for its own generation only; worked out from the rows when it is not', () => {
     const add = getDb().prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, gen) VALUES (?, 7, 0, ?, ?, 3)');
-    for (let i = 0; i < 40; i++) add.run(`c${i}`, i ? 48 : 9000, 'Show');
-    assert.equal(reach(7, 2), null, 'no programmes');
-    assert.equal(reach(7, 3), 48);
+    for (const end of [20, 48]) for (let i = 0; i < 3; i++) add.run(`c${i}`, end + i, 'Show');
+    assert.deepEqual(endsOf(7, 2), [], 'no programmes');
+    assert.deepEqual(endsOf(7, 3).sort(), [48, 49, 50]);
     getDb().prepare('DELETE FROM epg_programs WHERE source_id = 7').run();
-    assert.equal(reach(7, 3), 48, 'not read again');
-    assert.equal(reach(7, 4), null);
-    remember(7, 4, 60);
-    assert.equal(reach(7, 4), 60);
-    assert.equal(reach(7, 3), null, 'an earlier generation is not answered for it');
+    assert.equal(endsOf(7, 3).length, 3, 'not read again');
+    assert.deepEqual(endsOf(7, 4), []);
+    remember(7, 4, [60]);
+    assert.deepEqual(endsOf(7, 4), [60]);
+    forget(7);
+    assert.deepEqual(endsOf(7, 4), []);
 });
