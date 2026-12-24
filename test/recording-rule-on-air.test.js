@@ -127,6 +127,8 @@ test('an all-day block on air never takes the place of the game\'s own broadcast
     espn(30); assert.deepEqual(await booked(), ['two 51']);
     again(); assert.deepEqual(await booked(), ['two 51']);
     again(); espn(-10, { state: 'live' }); assert.deepEqual(await booked(), ['two 51'], 'nor once play has begun');
+    again(); espn(-21, { state: 'live' }); guide = [listing('one', -31, 18 * 60), listing('two', -1, 119)];
+    assert.deepEqual(await booked(), ['two -1'], 'nor when both are on air, the block nearer to the start');
 });
 
 test('a short block beside the game itself is never taken for it', async () => {

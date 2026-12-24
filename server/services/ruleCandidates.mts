@@ -275,7 +275,8 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (a.start > now || (onAir(g, a, now) && !(anyRule && saidNo(g.id, a)))))
             .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
         const most = Math.min(Math.max(...airings.map(left)), 2 * 3600e3), real = airings.filter(a => left(a) >= most / 4); // not a news block or a preview beside the game itself; one with half an hour of it always counts
-        const next = real.find(a => a.start > now), pick = real.find(a => a.start <= now && (!next || beats(g, a, next, now))) ?? next;
+        const next = real.find(a => a.start > now), on = real.filter(a => a.start <= now && (!next || beats(g, a, next, now)));
+        const pick = on.find(a => !isBlock(g, a)) ?? on[0] ?? next;
         if (!pick) continue;
         const { e, ch } = pick;
         out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: e.title, titles: [e.title, g.title], anyChannel: false, start: pick.start, end: pick.end,
