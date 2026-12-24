@@ -34,6 +34,7 @@ const WINDOW_SEC = 1200, WINDOW_STEP = 600, SAMPLE_SEC = 11, MIN_SAMPLES = 40;
 const MIN_BREAK = 50, MIN_SHRUNK = 60, MAX_BREAK = 660, MIN_CUT_RATE = 0.4, MIN_CUT_POINTS = 3;
 const MIN_SHRINKS = 4;
 const MIN_SIDE = 5, MAX_SIDE = 16;
+const MAX_UNTOLD = 30;
 const FILM_SEC = 3600; // an hour in which most pictures do not reach the edges is a film with sides of its own, not a channel's adverts
 const AD_SPACING = 65; // no advert is longer, so between two of them the sound goes at least this often
 const AD_LENGTH = 40;  // and on average they are shorter than this
@@ -276,18 +277,21 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     const edge = [0]; // how many pictures before each one reach an edge
     for (const w of shrunk) edge.push(edge.at(-1)! + (w === 0 ? 1 : 0));
     const filled = (a: number, b: number): boolean => (edge[b]! - edge[a]!) * 2 >= b - a;
-    // A film between black sides is too dark in places to show them. That does not end the stretch: only a picture that fills the screen does.
-    const stretches: [number, number][] = [];
+    // A film between black sides is too dark in places to show them, so only pictures that fill the screen end a stretch. When it
+    // cannot be told for longer than a moment (a night scene, but also an old clip or dark play between two breaks), none of it counts.
+    const stretches: { a: number; b: number; told: boolean }[] = [];
     for (const [a, b] of runs(n, i => small[i]! > 0.5)) {
         const last = stretches.at(-1);
-        if (last && !filled(last[1], a)) last[1] = b; else stretches.push([a, b]);
+        if (!last || filled(last.b, a)) { stretches.push({ a, b, told: true }); continue; }
+        if (at(a) - at(last.b) > MAX_UNTOLD) last.told = false;
+        last.b = b;
     }
     let film = false;
     for (let a = 0, b = 0; b < n && !film; a++) {
         while (b < n && times[b]! < times[a]! + FILM_SEC) b++;
         film = !filled(a, b);
     }
-    const shrinks = film ? [] : stretches.map(([a, b]) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
+    const shrinks = film ? [] : stretches.filter(s => s.told).map(({ a, b }) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
         stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop));
     // The channel's way with adverts, not a few old clips: often, and most of them with several silences.
     const sure = shrinks.filter(b => cuts.filter(c => c >= b.start - 3 && c <= b.end + 3).length >= MIN_CUT_POINTS).length;

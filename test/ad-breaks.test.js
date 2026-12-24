@@ -8,6 +8,7 @@ const { Watcher, judge, WIDTH: W, HEIGHT: H } = require('../server/services/adBr
 
 // The advert-break finder on made-up television: one small grey picture every 2 seconds, and its sound.
 const EVERY = 2;
+const PICTURE_EVERY = 5; // in made-up pictures, which are slow to make and to look at: judge() is given the long recordings directly
 
 /** A repeatable random number, 0 to 1. */
 const random = (seed) => { let s = seed; return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; };
@@ -21,7 +22,7 @@ const inside = (spans, t) => spans.some(([a, b]) => t >= a && t < b);
 function* television({ seconds, ads = [], calm = [], logo = true, stay = false, shrink = false }) {
     const rnd = random(7);
     let scene = null;
-    for (let t = 0; t < seconds; t += EVERY) {
+    for (let t = 0; t < seconds; t += PICTURE_EVERY) {
         const ad = inside(ads, t);
         if (!scene || ad || t % 40 === 0) scene = { dx: Math.floor(rnd() * 96), dy: Math.floor(rnd() * 72), grey: Array.from({ length: 20 }, () => 40 + Math.floor(rnd() * 170)) };
         const p = Buffer.alloc(W * H);
@@ -33,10 +34,11 @@ function* television({ seconds, ads = [], calm = [], logo = true, stay = false, 
         yield { t, p };
     }
 }
+const TONE = Buffer.from(Int16Array.from({ length: 16 }, (_, i) => (i < 8 ? 6000 : -6000)).buffer);
+/** 16-bit mono at 8000 a second: a tone, silent for half a second around each advert's ends. */
 function sound({ seconds, ads = [] }) {
-    const b = Buffer.alloc(seconds * 8000 * 2);
-    const quiet = ads.flatMap(([a, z]) => Array.from({ length: (z - a) / 30 + 1 }, (_, k) => [a + k * 30 - 0.25, a + k * 30 + 0.25]));
-    for (let i = 0; i < seconds * 8000; i++) if (!inside(quiet, i / 8000)) b.writeInt16LE(i % 16 < 8 ? 6000 : -6000, i * 2);
+    const b = Buffer.alloc(seconds * 16000, TONE);
+    for (const [a, z] of ads) for (let q = a; q <= z; q += 30) b.fill(0, Math.max(0, (q - 0.25) * 16000), (q + 0.25) * 16000);
     return b;
 }
 function look(tv) {
@@ -105,34 +107,17 @@ test('old film between black sides is not a break: too wide, or too few', () => 
     const clips = (n) => Array.from({ length: n }, (_, k) => [300 + k * 400, 400 + k * 400]);
     const film = (spans, width) => made({ busy: t => inside(spans, t), quiet: spans.flatMap(every30), shrunk: t => (inside(spans, t) ? width : 0), marks: [() => true] }).breaks;
     assert.deepEqual(film(clips(3), 12), []);
-    // And from the pictures themselves: often enough, with cuts and silences, but sides as wide as 4:3 or 14:9 has them.
-    for (const side of [48, 24]) {
-        const w = new Watcher(), ads = [[120, 240], [400, 520], [680, 800], [960, 1080]], tv = { seconds: 1200, ads, logo: false };
-        for (const { t, p } of television(tv)) {
-            if (inside(ads, t)) for (let y = 0; y < H; y++) { p.fill(0, y * W, y * W + side); p.fill(0, (y + 1) * W - side, (y + 1) * W); }
-            w.picture(t, p);
-        }
-        const s = sound(tv);
-        for (let i = 0; i < s.length; i += 1600) w.sound(i / 16000, s.subarray(i, i + 1600));
-        assert.deepEqual(w.verdict().breaks, [], `${side} columns`);
-    }
+    // Often enough, with cuts and silences, but sides as wide as 4:3 or 14:9 has them: these are not told from a dark picture.
+    assert.deepEqual(film(clips(6), -1), []);
+});
+
+test('the sides of a picture: how wide when narrow, 0 when it fills the screen, -1 when that cannot be told', () => {
+    const told = (side, grey) => { const w = new Watcher(), p = Buffer.alloc(W * H); for (let y = 0; y < H; y++) p.fill(grey, y * W + side, (y + 1) * W - side); w.picture(0, p); return w.shrunk[0]; };
+    assert.deepEqual([[0, 120], [3, 120], [8, 120], [12, 120], [16, 120], [24, 120], [48, 120], [12, 12], [0, 12]].map(([side, grey]) => told(side, grey)), [0, 0, 8, 12, 16, -1, -1, -1, -1]);
 });
 
 test('a film with narrow black sides is not adverts, however its night scenes cut it up', () => {
     // 1.66:1 has sides of 12 or 13 columns, as shrunk adverts do. In a night scene they cannot be told from the picture.
-    const day = [[60, 240], [500, 680], [940, 1120], [1380, 1560], [1820, 2000]];
-    const w = new Watcher(), tv = { seconds: 2200, ads: day };
-    for (const { t, p } of television({ ...tv, logo: false })) {
-        if (!inside(day, t)) p.fill(12);
-        for (let y = 0; y < H; y++) { p.fill(0, y * W, y * W + 12); p.fill(0, (y + 1) * W - 12, (y + 1) * W); }
-        for (let y = 14; y < 28; y++) for (let x = 330; x < 360; x++) p[y * W + x] = x % 10 < 5 ? 255 : 0;
-        w.picture(t, p);
-    }
-    const s = sound(tv);
-    for (let i = 0; i < s.length; i += 1600) w.sound(i / 16000, s.subarray(i, i + 1600));
-    assert.ok(w.shrunk.includes(12) && w.shrunk.includes(-1) && !w.shrunk.includes(0), 'sides seen by day, not told by night');
-    assert.deepEqual(w.verdict().breaks, []);
-
     const part = (spans, dark = () => false, seconds = 18000) => made({ seconds, busy: () => true, quiet: spans.flatMap(every30),
         shrunk: t => (dark(t) ? -1 : inside(spans, t) ? 12 : 0), marks: [() => true] }).breaks;
     // In a five hour recording, and cut into pieces of 9 minutes by adverts that fill the screen.
@@ -140,6 +125,17 @@ test('a film with narrow black sides is not adverts, however its night scenes cu
     assert.deepEqual(part(pieces), []);
     // Half an hour of it, too short to fill an hour: only the night scenes cut it up.
     assert.deepEqual(part([[3000, 4700]], t => t >= 3000 && t < 4700 && (t - 3000) % 340 > 240), []);
+    // All of a film.
+    assert.deepEqual(part([[0, 6600]], t => t % 440 >= 180, 6600), []);
+});
+
+test('what lies between two shrunk breaks is not marked with them when its sides cannot be told', () => {
+    const ads = [300, 1000, 1700, 2400, 3100, 3800].map(a => [a, a + 120]), pair = [[4500, 4620], [4800, 4920]], all = [...ads, ...pair];
+    const seen = (between) => made({ seconds: 6000, busy: () => true, quiet: all.flatMap(every30), marks: [() => true],
+        shrunk: t => (inside(all, t) ? 11 : t >= 4620 && t < 4800 ? between(t) : 0) }).breaks;
+    near(seen(() => 0), all);
+    near(seen(() => -1), ads); // an old clip
+    near(seen(t => (t % 10 < 6 ? -1 : 0)), ads); // dark play
 });
 
 test('a channel that shrinks its adverts does so every time: one of them may have a single pause', () => {
@@ -210,16 +206,16 @@ const ffmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 test('from a file: ffmpeg reads the key frames and the sound once, and the verdict is the same', { skip: !ffmpeg && 'no ffmpeg' }, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pigtv-ad-breaks-'));
     try {
-        const tv = { seconds: 1200, ads: ADS };
+        const ads = [[120, 240], [400, 490]], tv = { seconds: 600, ads };
         fs.writeFileSync(path.join(dir, 's.raw'), sound(tv));
         const file = path.join(dir, 'tv.mkv');
-        const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${W}x${H}`, '-r', `1/${EVERY}`, '-i', 'pipe:0',
-            '-f', 's16le', '-ar', '8000', '-ac', '1', '-i', path.join(dir, 's.raw'), '-pix_fmt', 'yuv420p', '-c:v', 'mpeg4', '-q:v', '2', '-g', '1', '-c:a', 'aac', file],
+        const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${W}x${H}`, '-r', `1/${PICTURE_EVERY}`, '-i', 'pipe:0',
+            '-f', 's16le', '-ar', '8000', '-ac', '1', '-i', path.join(dir, 's.raw'), '-pix_fmt', 'yuv420p', '-c:v', 'mpeg4', '-q:v', '2', '-g', '1', '-c:a', 'flac', file],
         { input: Buffer.concat([...television(tv)].map(f => f.p)), maxBuffer: 1e9 });
         assert.equal(made.status, 0, String(made.stderr));
         // As the server starts it: its standard input stays open, and closing that (the server ended) ends it.
         const child = (job, { left = false } = {}) => new Promise((resolve) => {
-            const proc = spawn(process.execPath, [require.resolve('../server/services/adBreaksChild.mts'), JSON.stringify({ ffmpeg: 'ffmpeg', seconds: 1200, ...job })]);
+            const proc = spawn(process.execPath, [require.resolve('../server/services/adBreaksChild.mts'), JSON.stringify({ ffmpeg: 'ffmpeg', seconds: 600, ...job })]);
             const said = { out: '', err: '' };
             proc.stdout.on('data', d => { said.out += d; });
             proc.stderr.on('data', d => { said.err += d; });
@@ -228,11 +224,11 @@ test('from a file: ffmpeg reads the key frames and the sound once, and the verdi
         });
         const run = await child({ file });
         assert.equal(run.code, 0, run.err);
-        near(JSON.parse(run.out).breaks, ADS);
+        near(JSON.parse(run.out).breaks, ads);
         // The adverts in stereo, the programme in 5.1, and the sound beginning 6 s after the picture.
-        const parts = [[6, ...ADS[0]], [ADS[0][1], ...ADS[1]], [ADS[1][1], 1200, 1200]].flatMap(([from, ad, to]) => [[from, ad, 6], [ad, to, 2]]).filter(([a, b]) => b > a);
+        const parts = [[6, ...ads[0]], [ads[0][1], ...ads[1]], [ads[1][1], 600, 600]].flatMap(([from, ad, to]) => [[from, ad, 6], [ad, to, 2]]).filter(([a, b]) => b > a);
         const raw = sound(tv);
-        parts.forEach(([a, b, channels], k) => assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 's16le', '-ar', '8000', '-ac', '1', '-i', 'pipe:0', '-ar', '48000', '-ac', String(channels),
+        parts.forEach(([a, b, channels], k) => assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 's16le', '-ar', '8000', '-ac', '1', '-i', 'pipe:0', '-ar', '32000', '-ac', String(channels),
             '-c:a', 'ac3', '-output_ts_offset', String(a), '-f', 'mpegts', path.join(dir, `a${k}.ts`)], { input: raw.subarray(a * 16000, b * 16000) }).status, 0));
         const joined = path.join(dir, 'a.ts'), mixed = path.join(dir, 'mixed.mkv');
         fs.writeFileSync(joined, Buffer.concat(parts.map((_, k) => fs.readFileSync(path.join(dir, `a${k}.ts`)))));
@@ -240,7 +236,7 @@ test('from a file: ffmpeg reads the key frames and the sound once, and the verdi
         assert.equal(mux.status, 0, String(mux.stderr));
         const changing = await child({ file: mixed });
         assert.equal(changing.code, 0, changing.err);
-        near(JSON.parse(changing.out).breaks, ADS);
+        near(JSON.parse(changing.out).breaks, ads);
         const bad = await child({ file: path.join(dir, 'none.mkv') });
         assert.equal(bad.code, 1);
         assert.match(bad.err, /No such file|Error opening/);

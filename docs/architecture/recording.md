@@ -390,6 +390,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   adverts; it takes that much programme with it. Breaks with fewer than 3 full silences are missed.
   Four or more old clips of 1 to 11 minutes with sides as narrow as shrunk adverts have (5 to 16 of 384 columns), full silences in them and full
   screens between them, look like shrunk adverts too.
+  Two shrunk breaks with more than 30 s between them that is dark or an old clip are both left unmarked.
 - **Limits:** the thresholds were set on six recordings (24 Dec 2026), nearly all sport. Ordinary television is barely tried.
 
 ## Ownership and cleanup
