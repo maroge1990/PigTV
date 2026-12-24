@@ -51,7 +51,7 @@ test('with one connection, a join is stopped for the booking that comes due, and
     await recording(join);
     const due = book(2);
     await recording(due);
-    assert.deepEqual([status(join), scheduled.getById(join.id).error], ['completed', 'Stopped early: “On 2” needed the connection.']);
+    assert.deepEqual([status(join), scheduled.getById(join.id).error], ['completed', 'Stopped early: “On 2” was due to record.']);
     await drainSegmentQueue(segments, recordings);
     assert.equal(recordings.listBySchedule(join.id)[0].status, 'completed');
 });
@@ -79,13 +79,33 @@ test('no viewer is asked for a connection that a join holds', async () => {
     } finally { await db.settings.update({ maxProviderStreams: 1 }); }
 });
 
-test('with room for both, both record', async () => {
+test('with room for both, it ends too: what else is recorded never depends on it', async () => {
     await db.settings.update({ maxProviderStreams: 3 });
     try {
         const join = book(1, { cut: false });
         await recording(join);
         const due = book(2);
         await recording(due);
-        assert.equal(status(join), 'recording');
+        assert.equal(status(join), 'completed');
     } finally { await db.settings.update({ maxProviderStreams: 1 }); }
+});
+
+test('nor is one started beside another recording, or before one that begins in its time', async () => {
+    const first = book(1);
+    await recording(first);
+    const join = book(2, { cut: false });
+    await engine.tick();
+    assert.deepEqual([status(first), status(join)], ['recording', 'cancelled'], 'taken back, for its rule to make again');
+});
+
+test('one waiting to go on after its feed was lost ends so too', async () => {
+    const join = book(1, { cut: false });
+    await recording(join);
+    const entry = engine._activeEntry(join.id), { recordingId } = entry;
+    await engine._closeCapture(entry);
+    engine._continuations.set(join.id, { schedule: scheduled.getById(join.id), resume: { recordingId, before: [] }, starting: true });
+    const due = book(2);
+    await recording(due);
+    assert.equal(status(join), 'completed');
+    assert.equal(engine._continuations.has(join.id), false);
 });
