@@ -24,8 +24,10 @@ async function getSettings() {
 const MAX_TRIES = 3;
 const RETRY_AFTER_MS = [15 * 60 * 1000, 2 * 3600 * 1000];
 /** How often a run looks whether it must stop. For tests. */
-export const tuning = { yieldEveryMs: 1000 };
+export const tuning = { yieldEveryMs: 1000, stuckAfterSec: 60 };
 
+const STUCK = 'Waiting: the last search for breaks was stopped but still hangs on the recordings folder. If this stays, restart the server.';
+let saidStuck = false;
 let detecting = false;
 const asked: Set<number> = new Set(); // somebody pressed "Find breaks": looked for even with detection off
 
@@ -87,7 +89,6 @@ function askForBreaks(id: number): Promise<void> {
 async function processAdDetectionQueue(): Promise<void> {
     if (detecting) return;
     if (jobs.capturing() > 0) return; // never compete with an active recording
-    if (adDetect.stillEnding()) return; // one at a time, also when the last was stopped and has not gone yet
 
     const all = (await getSettings()).adDetectionEnabled === true;
     if (detecting) return; // another call started meanwhile
@@ -95,6 +96,16 @@ async function processAdDetectionQueue(): Promise<void> {
     const waiting = recordingsDb.findPendingAdDetection(Date.now(), MAX_TRIES).filter(r => r.id !== jobs.preparing);
     const next = waiting.find(r => asked.has(r.id)) ?? (all ? waiting[0] : undefined);
     if (!next) return;
+    // One at a time, also when the last was stopped and has not gone yet.
+    const ending = adDetect.stillEnding();
+    if (ending) {
+        if (ending < tuning.stuckAfterSec || next.ad_detect_error === STUCK) return;
+        recordingsDb.setAdDetectStatus(next.id, 'pending', STUCK);
+        if (!saidStuck) console.warn(`[Recordings] ${STUCK}`);
+        saidStuck = true;
+        return;
+    }
+    saidStuck = false;
 
     detecting = true;
     jobs.detecting = next.id;
