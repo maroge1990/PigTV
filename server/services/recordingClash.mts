@@ -52,11 +52,10 @@ const CLASH_LIST_MAX = 10; // ids per schedule in conflictsWith
 /**
  * #12 (D-42: the recording scheduled first wins): which of two clashing schedules keeps the connection. A recording
  * already running keeps it (the rule never stops one); then a schedule someone chose (the latest choice first); then
- * the one scheduled first. A join (recordingsDb.joins: a rule's, of a broadcast that was on air already) comes after them
- * all, running or not: it gives way (recordingEngine.makeWay). -1 when a outranks b.
+ * the one scheduled first. -1 when a outranks b.
  */
-function outranks(a: ScheduledRow, b: ScheduledRow, joins: Set<number> = scheduledDb.joins()): -1 | 0 | 1 {
-    const key = (r: ScheduledRow) => [joins.has(r.id) ? 1 : 0, r.status === 'recording' ? 0 : 1, r.chosen_at ? 0 : 1, -(r.chosen_at || 0), r.created_at || 0, r.id];
+function outranks(a: ScheduledRow, b: ScheduledRow): -1 | 0 | 1 {
+    const key = (r: ScheduledRow) => [r.status === 'recording' ? 0 : 1, r.chosen_at ? 0 : 1, -(r.chosen_at || 0), r.created_at || 0, r.id];
     const x = key(a), y = key(b);
     for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i]! < y[i]! ? -1 : 1;
     return 0;
@@ -78,9 +77,10 @@ function outranks(a: ScheduledRow, b: ScheduledRow, joins: Set<number> = schedul
  * list takes it where it is. `on`: schedules taken as on that pool (chooseProvider, trying one). Recordings of one channel on two pools
  * are two connections; one not started yet shares an open one of its channel only while that is there.
  */
-function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = false, on = null }: { hard?: boolean; on?: Map<number, Pool> | null } = {}): { conflicts: Map<number, number[]>; beatenBy: Map<number, number[]> } {
+function clashOutcome(given: ScheduledRow[], settings: ClashSettings, { hard = false, on = null }: { hard?: boolean; on?: Map<number, Pool> | null } = {}): { conflicts: Map<number, number[]>; beatenBy: Map<number, number[]> } {
     const sharing = ingest.enabled(settings);
-    const cap = recordingSlots(settings), joins = scheduledDb.joins();
+    const cap = recordingSlots(settings);
+    const joins = scheduledDb.joins(), rows = given.filter(r => !joins.has(r.id)); // a join is recorded only while nothing else is (recordingMakeWay.mts)
     // Worked out only when asked: most rows never meet another.
     const placed = new Map(hard ? [] : coordinator.recordingPools());
     for (const [id, pool] of on || []) placed.set(id, pool);
@@ -157,7 +157,7 @@ function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = fa
     const beaten: Map<number, Set<number>> = new Map();
     const bestOf: Map<string, ScheduledRow> = new Map(); // a connection's best schedule now; dropped when it leaves, found again when asked
     const best = (key: string): ScheduledRow => {
-        if (!bestOf.has(key)) { let top: ScheduledRow | null = null; for (const r of byKey.get(key)!) if (!top || outranks(r, top, joins) < 0) top = r; bestOf.set(key, top!); }
+        if (!bestOf.has(key)) { let top: ScheduledRow | null = null; for (const r of byKey.get(key)!) if (!top || outranks(r, top) < 0) top = r; bestOf.set(key, top!); }
         return bestOf.get(key)!;
     };
     for (let i = 0; i < events.length;) {
@@ -168,7 +168,7 @@ function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = fa
             if (starts) {
                 if (!byKey.has(key!)) byKey.set(key!, new Set());
                 byKey.get(key!)!.add(r);
-                if (bestOf.has(key!) && outranks(r, bestOf.get(key!)!, joins) < 0) bestOf.set(key!, r);
+                if (bestOf.has(key!) && outranks(r, bestOf.get(key!)!) < 0) bestOf.set(key!, r);
                 continue;
             }
             const group = byKey.get(key!);
@@ -200,7 +200,7 @@ function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = fa
         }
         // D-42: connections in rank order while they fit; the rest are beaten by those that got one.
         const admitted: Map<string, Group> = new Map(); // (one on an open connection is running, so it outranks those that join it: `best` holds)
-        for (const key of [...wanted.keys()].sort((a, b) => outranks(best(a), best(b), joins))) {
+        for (const key of [...wanted.keys()].sort((a, b) => outranks(best(a), best(b)))) {
             admitted.set(key, wanted.get(key)!);
             if (!overloaded(admitted)) continue;
             admitted.delete(key);
@@ -261,10 +261,8 @@ export interface Cost { some: boolean; any: boolean; earlier: ScheduledRow | nul
  * never stopped, so it then comes before every one of them) that are not beaten with things as they are now (waitsNow, as holds()
  * has it). One that waits for the winner it already lost to will not record as things are, and to wait for it could be to wait for
  * each other. But it may yet record, once what holds it back is missed or cancelled, or someone chooses it: it counts in `some` alone.
- * A join is no cost to any but another join: it gives way.
  */
-function costsOf(schedule: ScheduledRow, all: ScheduledRow[], settings: ClashSettings, getById: (id: number) => ScheduledRow | null | undefined): (pool: Pool) => Cost {
-    const joins = scheduledDb.joins(), booked = joins.has(schedule.id) ? all : all.filter(r => !joins.has(r.id));
+function costsOf(schedule: ScheduledRow, booked: ScheduledRow[], settings: ClashSettings, getById: (id: number) => ScheduledRow | null | undefined): (pool: Pool) => Cost {
     const running = coordinator.recordingPools();
     const beatenOn = (from: ScheduledRow[], on: Map<number, Pool>) => clashOutcome(from, settings, { hard: true, on }).beatenBy;
     const { beatenBy: listed, held } = waitsNow(booked, from => beatenOn(from, running), getById);
@@ -276,10 +274,10 @@ function costsOf(schedule: ScheduledRow, all: ScheduledRow[], settings: ClashSet
         let cost = known.get(pool);
         if (!cost) {
             const on = new Map([...running, [schedule.id, pool]]), beaten = beatenOn(started, on);
-            const out = rows.filter(r => r.id !== schedule.id && beaten.has(r.id) && !anyway.has(r.id));
-            const lost = out.filter(r => !listed.has(r.id)).sort((a, b) => outranks(a, b, joins));
-            const some = out.length > 0 || (held.size > 0 && [...beatenOn([...started, ...booked.filter(r => r.id !== schedule.id && held.has(r.id))], on).keys()].some(id => held.has(id) && !listed.has(id)));
-            cost = { some, any: lost.length > 0, earlier: lost.find(r => outranks(r, schedule, joins) < 0) ?? null };
+            const all = rows.filter(r => r.id !== schedule.id && beaten.has(r.id) && !anyway.has(r.id));
+            const lost = all.filter(r => !listed.has(r.id)).sort(outranks);
+            const some = all.length > 0 || (held.size > 0 && [...beatenOn([...started, ...booked.filter(r => r.id !== schedule.id && held.has(r.id))], on).keys()].some(id => held.has(id) && !listed.has(id)));
+            cost = { some, any: lost.length > 0, earlier: lost.find(r => outranks(r, schedule) < 0) ?? null };
             known.set(pool, cost);
         }
         return cost;

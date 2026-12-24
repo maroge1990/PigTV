@@ -74,7 +74,7 @@ function listingOf(sourceId: number, itemId: string, stableId: string | null = n
 }
 
 /** D-97: asked for at a time the guide has moved a booking from, where it has another episode now. */
-const OTHER_EPISODE = 'The guide has moved the episode you set to record at that time, and it still records at its new time. Another episode is on at that time now.';
+const OTHER_EPISODE = 'The guide has moved the episode you set to record at that time, and it still records at its new time. Another episode is on at that time now. To record both, cancel the one you have, set this one, then set the other again.';
 /** The slot a rule asks for is booked for another game (scheduleFromProgram). */
 class SlotTaken extends Error {}
 
@@ -152,6 +152,7 @@ async function scheduleFromProgram({
         const going = scheduledDb.findCancellingFor({ gameId: validGameId(gameId) ? gameId : null, start: programStart, end: programEnd,
             sourceId, channelItemId: String(channelItemId), stableId });
         if (going) throw refusal('cancelling', going, 'That recording is still being cancelled. Try again in a moment.');
+        if (joined && inJoinsWay(programEnd + post! * 60000)) return { refused: true } as const;
 
         const created = scheduledDb.create({
             title: title || 'Untitled Program',
@@ -195,6 +196,12 @@ async function scheduleFromProgram({
         if (entry && !entry.stopRequested) armHardStop(lengthened, entry);
     }
     return answer;
+}
+
+/** What a join until `until` would not have the time to itself for: a recording on or beginning by then, or another join (not with `others`). */
+function inJoinsWay(until: number, self: number | null = null, others = false): ScheduledRow | undefined {
+    const joins = scheduledDb.joins();
+    return scheduledDb.listUpcoming().find(r => r.id !== self && !r.cancelling && (joins.has(r.id) ? !others : r.status === 'recording' || recordingWindow(r).startsAt <= until));
 }
 
 /** Cancels a rule's booking that has not started, and clears every rule's hit on it (no viewer cancelled it); its caller says so once that is written (saidUnbooked). -> the booking as it was, or null (started, or not the rule's). */
@@ -483,11 +490,7 @@ function movedInGuide(id: number): void { coordinator.clearPrompt(id); choiceEpo
  */
 function holds(rows: ScheduledRow[], settings: Partial<Settings>): Map<number, number[]> & { epoch?: number } {
     const { beatenBy, held } = waitsNow(rows, (from) => clashOutcome(from.filter(r => !noChannel(r)), settings, { hard: true }).beatenBy, openRow);
-    const out: Map<number, number[]> = new Map([...beatenBy, ...[...held].map(([id, winner]): [number, number[]] => [id, [winner]])]);
-    // a join that is recording waits for nobody: it gives way when the other is due (recordingEngine.makeWay)
-    const joins = scheduledDb.joins();
-    for (const r of rows) if (r.status === 'recording' && joins.has(r.id)) out.delete(r.id);
-    return out;
+    return new Map([...beatenBy, ...[...held].map(([id, winner]): [number, number[]] => [id, [winner]])]);
 }
 /** The schedule `id` waits for now, or null. */
 function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null | undefined {
@@ -496,7 +499,7 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 }
 
 export {
-    unbook, saidUnbooked,
+    unbook, saidUnbooked, inJoinsWay,
     wire, scheduleFromProgram, linkGame, chooseScheduled, chooseChecked, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
     clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, waitsToSpare, holds, holderOf
 };

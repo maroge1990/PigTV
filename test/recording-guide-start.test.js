@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 
-// D-97: a recording booked by hand follows its programme when the guide moves its start. The real engine in a sandboxed
+// D-97: a recording booked by hand follows its programme when the guide moves its start, where that cannot lose the time it was made for. The real engine in a sandboxed
 // database, as recording-guide-end.test.js; before, only the end followed.
 const sandbox = serverSandbox('rec-guide-start');
 process.chdir(sandbox);
@@ -51,22 +51,23 @@ after(async () => {
     removeSandbox(sandbox);
 });
 
-let gen = 0, latest = [];
+let gen = 0;
 /** A guide update. */
 function guide(rows) {
     const d = sqlite.getDb();
-    latest = rows;
     d.prepare('DELETE FROM epg_programs').run();
     d.prepare('INSERT OR REPLACE INTO epg_state (source_id, active_gen) VALUES (?, ?)').run(A.id, ++gen);
     const ins = d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, description, data, gen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     for (const r of rows) ins.run(r.channel || 'fox.au', A.id, r.start, r.end, r.title, r.description || null, r.data ? JSON.stringify(r.data) : null, gen);
 }
-/** That update and the next one, two hours later, which says the same. */
-function follow() {
-    const first = engine.followGuide({ now: Date.now() - 2 * H });
-    guide(latest);
-    return [...first, ...engine.followGuide()];
-}
+/** The score store's games, as ESPN has them now: the one GAME, beginning ten minutes into its slot. */
+const GAME = 'espn:cricket:1', games = [];
+const plays = (slot) => { games.length = 0; if (slot !== null) games.push({ id: GAME, league: 'Cricket', start: slot + 10 * MIN, competitors: [{ name: 'Australia' }, { name: 'South Africa' }] }); };
+before(() => {
+    const store = load('services/sportsDashboard.mts').store();
+    store.catalog = () => games;
+    store.game = (id) => games.find(g => g.id === id) || null;
+});
 
 const SHOW = 'Australia v South Africa';
 const airing = (start, extra = {}) => ({ title: SHOW, start, end: start + H, ...extra });
@@ -74,218 +75,208 @@ const other = (start, end = start + H, title = 'Something Else') => ({ title, st
 /** Booked by hand, as the app books: what the guide lists then is what it is booked from. */
 const book = (extra = {}) => engine.scheduleFromProgram({ sourceId: A.id, channelItemId: 'pos_1', channelName: 'Fox Cricket 501', title: SHOW, description: null,
     programStart: T, programEnd: T + H, preBufferMin: 0, postBufferMin: 0, createdBy: 1, ...extra });
-const schedule2 = (start) => scheduled.create({ title: 'Other', description: null, source_id: A.id, channel_item_id: 'pos_2', channel_stable_id: 's502', channel_name: 'Two', channel_logo: null,
-    program_start: start, program_end: start + H, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: Date.now() });
+const bookGame = (extra = {}) => { plays(T); return book({ gameId: GAME, ...extra }); };
+const bookOther = (start, lasts = H) => scheduled.create({ title: 'Other', description: null, source_id: A.id, channel_item_id: 'pos_2', channel_stable_id: 's502', channel_name: 'Two', channel_logo: null,
+    program_start: start, program_end: start + lasts, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: Date.now() });
 const times = (id) => { const s = scheduled.getById(id); return [s.program_start - T, s.program_end - T]; };
-afterEach(() => { sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run(); });
+const clean = () => sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
+afterEach(() => { clean(); games.length = 0; });
 
-for (const [what, by] of [['later', 90 * MIN], ['earlier', -90 * MIN], ['a few minutes later', 5 * MIN], ['a few minutes earlier', -5 * MIN]]) {
-    test(`a booking made by hand follows its programme ${what}, and back again`, async () => {
+for (const [what, by] of [['later', 90 * MIN], ['earlier', -90 * MIN]]) {
+    test(`a game booked by hand is recorded ${what} when it is moved, and back again`, async () => {
         guide([airing(T), other(T + H)]);
-        const s = await book();
+        const s = await bookGame();
         guide([other(T - H, T + H), airing(T + by)]);
-        const change = follow().pop();
+        engine.followGuide();
+        assert.deepEqual(times(s.id), [0, H], 'the guide alone says nothing');
+        plays(T + by);
+        const change = engine.followGuide().pop();
         assert.deepEqual([change.id, change.start], [s.id, T + by]);
         assert.deepEqual(times(s.id), [by, by + H]);
-        assert.deepEqual(follow(), [], 'once');
-        guide([airing(T), other(T + H, T + 4 * H), other(T - 4 * H, T)]);
-        follow();
+        assert.deepEqual(engine.followGuide(), [], 'once');
+        plays(T);
+        guide([airing(T), airing(T + by)]);
+        engine.followGuide();
         assert.deepEqual(times(s.id), [0, H]);
     });
 }
 
+test('a game stays unless its own start left the old time and is in the new airing', async () => {
+    const moved = async (start, rows) => { clean(); guide([airing(T)]); const s = await bookGame(); plays(start); guide(rows); engine.followGuide(); return times(s.id)[0]; };
+    const rows = [other(T), airing(T + 2 * H)];
+    assert.equal(await moved(T, rows), 0, 'it has not moved');
+    assert.equal(await moved(null, rows), 0, 'not known');
+    assert.equal(await moved(T + 5 * H, rows), 0, 'to another time than the guide says');
+    assert.equal(await moved(T + 2 * H, [airing(T), airing(T + 2 * H)]), 0, 'the guide has it at its time too');
+    assert.equal(await moved(T + 2 * H, [other(T), airing(T + 2 * H, { channel: 'other.au' })]), 0, 'on another channel');
+    assert.equal(await moved(T + 8 * H, [other(T), airing(T + 8 * H)]), 0, 'too far');
+    assert.equal(await moved(T + 2 * H, [other(T), airing(T + 2 * H), airing(T + 4 * H)]), 2 * H, 'a repeat after it is no matter');
+});
+
+test('one booked from the guide is a game too, when its title names one', async () => {
+    const guideEnd = load('services/recordingGuideEnd.mts');
+    const title = 'AFL: Geelong v Hawthorn', at = (start) => ({ id: GAME, league: 'AFL', start: start + 10 * MIN, title: 'Geelong v Hawthorn', end: null, session: null, circuit: null, format: null,
+        competitors: ['Geelong', 'Hawthorn'].map(name => ({ id: name, name, logo: null, aliases: [name, `${name} FC`] })) });
+    games.push(at(T));
+    guide([airing(T, { title })]);
+    const s = await book({ title });
+    assert.equal(guideEnd.gameFor(scheduled.getById(s.id), games)?.id, GAME);
+    games[0] = at(T + 3 * H);
+    guide([other(T), airing(T + 3 * H, { title })]);
+    engine.followGuide();
+    assert.equal(times(s.id)[0], 3 * H);
+});
+
+// What the reviews of the wider rules found: none of these may take the recording off the time it was made for.
+test('nothing but a game goes to another time, whatever the guide says', async () => {
+    const repeat = airing(T + 4 * H), day = [other(T - H, T, 'Before'), airing(T), other(T + H, T + 2 * H, 'After')];
+    const cases = [['a repeat', [other(T), repeat]], ['a hole', [repeat]], ['earlier', [other(T), airing(T - 3 * H)]], ['a repeat closer', [other(T - H, T + 10 * MIN), airing(T + 10 * MIN)]],
+        ...[`${SHOW} Live`, `Live Cricket: ${SHOW}`, `${SHOW} - Day 1`, 'Cricket: AUS v SA', 'To Be Announced', '新闻'].map(name => [name, [other(T, T + H, name), repeat]]),
+        ...[60, -60, 30, -30].map(by => [`the whole guide ${by} min out`, day.map(r => ({ ...r, start: r.start + by * MIN, end: r.end + by * MIN }))])];
+    for (const [what, rows] of cases) {
+        for (const make of [book, bookGame]) {
+            clean();
+            guide(day);
+            const s = await make();
+            for (let n = 0; n < 3; n++) { guide(rows); engine.followGuide(); }
+            const [from, to] = times(s.id);
+            assert.ok(from === 0 && to >= H, `${what}: records ${from / MIN} to ${to / MIN}`);
+        }
+    }
+});
+
+test('another part of the game, or a delayed showing, does not go to where the game begins', async () => {
+    const first = airing(T - 3 * H, { end: T - H });
+    plays(T - 3 * H);
+    for (const gameId of [GAME, null]) {
+        clean();
+        guide([first, airing(T, { end: T + 2 * H })]);
+        const s = await book({ gameId, programEnd: T + 2 * H });
+        guide([first, airing(T + 5 * MIN, { end: T + 2 * H })]);
+        engine.followGuide();
+        assert.deepEqual(times(s.id), [0, 2 * H]);
+    }
+});
+
+test('a game whose start moves before the guide does is followed once the guide has it', async () => {
+    guide([airing(T)]);
+    const s = await bookGame();
+    plays(T + 2 * H);
+    guide([airing(T)]);
+    engine.followGuide();
+    assert.equal(times(s.id)[0], 0);
+    guide([other(T), airing(T + 2 * H)]);
+    engine.followGuide();
+    assert.equal(times(s.id)[0], 2 * H);
+});
+
+test('a game moved away and then to a little after its first time is recorded at that first time', async () => {
+    for (const late of [5, 30, 45]) {
+        guide([airing(T)]);
+        const s = await bookGame();
+        plays(T + 4 * H); guide([other(T), airing(T + 4 * H)]); engine.followGuide();
+        assert.equal(times(s.id)[0], 4 * H);
+        plays(T + late * MIN - 10 * MIN); guide([other(T - H, T + late * MIN), airing(T + late * MIN)]); engine.followGuide();
+        assert.equal(times(s.id)[0], 0, `${late} minutes`);
+        engine.followGuide();
+        assert.equal(times(s.id)[0], 0, 'and stays');
+        clean();
+    }
+    // moved by less than it lasts: it begins in both times, and the guide no longer has it at the other
+    for (const late of [5, 30]) {
+        const long = (start) => airing(start, { end: start + 3 * H });
+        guide([long(T)]);
+        const s = await bookGame({ programEnd: T + 3 * H });
+        plays(T - 2 * H); guide([long(T - 2 * H), other(T + H)]); engine.followGuide();
+        assert.equal(times(s.id)[0], -2 * H);
+        plays(T + late * MIN - 10 * MIN); guide([other(T - 2 * H), other(T - H, T + late * MIN), long(T + late * MIN)]); engine.followGuide();
+        assert.equal(times(s.id)[0], 0, `two hours earlier, then ${late} minutes late`);
+        clean();
+    }
+});
+
 test('it is recorded at its new time', async () => {
     guide([airing(T), other(T + H)]);
-    const s = await book();
+    const s = await bookGame();
     const real = Date.now, began = real();
     try {
         Date.now = () => T - 2 * H + (real() - began);
+        plays(T - 2 * H);
         guide([airing(T - 2 * H), other(T - H, T + H)]);
-        follow();
+        engine.followGuide();
         for (let i = 0; i < 100 && scheduled.getById(s.id).status !== 'recording'; i++) { await engine.tick(); await sleep(30); }
         assert.equal(scheduled.getById(s.id).status, 'recording');
-        // begun: it never takes a later airing
+        plays(T + H); // begun: it never takes a later airing
         guide([other(T - 2 * H), airing(T + H)]);
-        follow();
+        engine.followGuide();
         assert.equal(times(s.id)[0], -2 * H);
         await engine.stopAllActive(3000);
     } finally { Date.now = real; }
 });
 
-test('it keeps at least the length it was booked for, and more when the guide gives more', async () => {
-    guide([airing(T)]);
-    const s = await book();
-    guide([other(T), airing(T + H, { end: T + 1.5 * H })]);
-    follow();
-    assert.deepEqual(times(s.id), [H, 2 * H]);
-    guide([other(T, T + 2 * H), airing(T + 2 * H, { end: T + 4 * H })]);
-    follow();
-    assert.deepEqual(times(s.id), [2 * H, 4 * H]);
-});
-
-/** Booked with `before` in the guide; `after` is the next one. -> where the booking is then, from its time. */
-async function after1(before, after, extra) {
-    guide(before);
-    const s = await book(extra);
-    guide(after);
-    follow();
-    return times(s.id)[0];
+/** A game's booking that has moved by `by`. */
+async function movedGame(by, { rows = [other(T), airing(T + by)], extra = {}, first = [airing(T)] } = {}) {
+    guide(first);
+    const s = await bookGame(extra);
+    plays(T + by);
+    guide(rows);
+    engine.followGuide();
+    return s;
 }
-test('it stays when nothing says that its programme has moved', async () => {
-    const clean = () => sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
-    const repeat = airing(T + 3 * H);
-    assert.equal(await after1([airing(T), repeat], [other(T), repeat]), 0, 'a repeat that was always there');
-    clean();
-    assert.equal(await after1([airing(T)], [airing(T), airing(T + H)]), 0, 'it is still there, and is on again');
-    clean();
-    assert.equal(await after1([airing(T)], [other(T), airing(T + 24 * H)]), 0, "tomorrow's");
-    clean();
-    assert.equal(await after1([airing(T)], [other(T, T + H, 'Cricket')]), 0, 'only renamed');
-    clean();
-    assert.equal(await after1([airing(T)], [airing(T + 2 * H)]), 0, 'the guide has a hole at its time');
-    clean();
-    assert.equal(await after1([airing(T)], [other(T), airing(T + H, { channel: 'other.au' })]), 0, 'on another channel');
-    clean();
-    assert.equal(await after1([airing(T)], [other(T - H, T + H), airing(T - 2 * H), airing(T + 2 * H)]), 0, 'two fit as well');
-    clean();
-    assert.equal(await after1([airing(T + 10 * MIN)], [other(T), airing(T + H)]), 0, 'booked at a time of its own, never the guide\'s');
-});
-
-test('the episode says which one it is', async () => {
-    const e = (start, ep) => airing(start, { data: { ep, sub: null } });
-    assert.equal(await after1([e(T, 'S1E5')], [other(T), e(T + H, 'S1E6'), e(T + 2 * H, 'S1E5')]), 2 * H);
-    sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
-    assert.equal(await after1([e(T, 'S1E5')], [other(T), e(T + H, 'S1E6')]), 0, 'another episode is not it');
-    sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
-    assert.equal(await after1([e(T, 'S1E5')], [e(T, 'S1E4'), e(T + H, 'S1E5')]), H, 'another episode has its slot');
-    sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
-    const d = (start, description) => airing(start, { description });
-    assert.equal(await after1([d(T, 'Day 2')], [other(T), d(T + H, 'Day 1'), d(T + 90 * MIN, 'Day 2')]), 0, 'a description does not: guides reword it');
-});
-
-test('one of a whole evening of half hours stays, whatever moves', async () => {
-    const row = (by) => [-2, -1, 0, 1, 2].map(k => airing(T + k * 30 * MIN + by, { end: T + (k + 1) * 30 * MIN + by }));
-    assert.equal(await after1(row(0), row(5 * MIN), { programEnd: T + 30 * MIN }), 0);
-});
-
-test("a rule's booking is left to its rule, one being cancelled stays, and neither does it move onto another booking", async () => {
-    guide([airing(T), other(T + H)]);
-    const s = await book();
-    const d = sqlite.getDb();
-    const moved = [other(T), airing(T + H)];
-    d.prepare('UPDATE scheduled_recordings SET rule_id = 99 WHERE id = ?').run(s.id);
-    guide(moved);
-    follow();
-    assert.equal(times(s.id)[0], 0);
-    d.prepare('UPDATE scheduled_recordings SET rule_id = NULL, cancelling = 1 WHERE id = ?').run(s.id);
-    follow();
-    assert.equal(times(s.id)[0], 0);
-    d.prepare('UPDATE scheduled_recordings SET cancelling = NULL WHERE id = ?').run(s.id);
-    const there = await book({ programStart: T + H, programEnd: T + 2 * H });
-    follow();
-    assert.deepEqual([times(s.id)[0], times(there.id)[0]], [0, H]);
-    scheduled.setStatus(there.id, 'cancelled');
-    follow();
-    assert.equal(times(s.id)[0], H);
-});
-
-test('one that was waiting waits no more, a start under way gives up, and one made before this build is noted at the next update', async () => {
-    guide([airing(T)]);
-    const s = await book();
-    const d = sqlite.getDb();
-    d.prepare('DELETE FROM schedule_airing').run();
-    guide([airing(T), other(T + H)]);
-    follow();
-    scheduled.setStatus(s.id, 'waiting', { error: 'Waiting: x', clash_winner: 7 });
-    const getting = scheduled.getById(s.id);
-    guide([other(T), airing(T + H)]);
-    follow();
-    const now = scheduled.getById(s.id);
-    assert.deepEqual([now.status, now.error, now.clash_winner, now.program_start], ['scheduled', null, null, T + H]);
-    assert.equal(engine._startStillWanted(getting), false);
-    d.prepare('DELETE FROM scheduled_recordings WHERE id = ?').run(s.id);
-    assert.equal(d.prepare('SELECT COUNT(*) AS n FROM schedule_airing').get().n, 0, 'its note goes with it');
-});
-
-test('what had lost to it at its old time waits for it no more', async () => {
-    guide([airing(T)]);
-    const s = await book(), loser = schedule2(T);
-    scheduled.setStatus(loser.id, 'waiting', { error: 'Clashes with x', clash_winner: s.id });
-    guide([other(T), airing(T + 30 * MIN)]);
-    follow();
-    assert.equal(times(s.id)[0], 30 * MIN);
-    assert.equal(scheduled.getById(loser.id).clash_winner, null);
-});
-
-test('one moved by hand to another airing follows that one', async () => {
-    guide([airing(T), airing(T + 3 * H)]);
-    const s = await book();
-    engine.moveScheduled(s.id, { sourceId: A.id, channelItemId: 'pos_1', channelName: 'Fox Cricket 501', programStart: T + 3 * H, programEnd: T + 4 * H });
-    guide([airing(T + 3 * H)]);
-    follow();
-    guide([other(T + 3 * H), airing(T + 4 * H)]);
-    follow();
-    assert.deepEqual(times(s.id), [4 * H, 5 * H]);
-});
-
-test('a repeat that was listed and only shifts is no move, whatever the bad update has at its own time', async () => {
-    const clean = () => sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
-    const repeat = (by) => airing(T + 90 * MIN + by);
-    assert.equal(await after1([airing(T), repeat(0)], [other(T), repeat(5 * MIN)]), 0);
-    clean();
-    assert.equal(await after1([airing(T), airing(T + 6 * H + 5 * MIN)], [other(T), airing(T + 5.9 * H)]), 0, 'nor one from just out of reach');
-    clean();
-    assert.equal(await after1([airing(T), repeat(0)], [other(T - H, T + 45 * MIN), airing(T + 45 * MIN), repeat(5 * MIN)]), 0, 'nor when both seem to have moved');
-    clean();
-    assert.equal(await after1([airing(T), airing(T + 40 * MIN)], [other(T - H, T + 10 * MIN), airing(T + 10 * MIN)]), 0, 'nor one that comes close to its time');
-});
-
-test('it goes back once the guide has it at its old time again, though it is still listed where it went', async () => {
-    guide([airing(T), other(T + H)]);
-    const s = await book();
-    guide([other(T), airing(T + 90 * MIN)]); // a repeat nobody had heard of
-    follow();
-    assert.equal(times(s.id)[0], 90 * MIN);
-    guide([other(T), airing(T + 95 * MIN)]);
-    follow();
-    guide([airing(T), airing(T + 95 * MIN)]);
-    follow();
-    assert.deepEqual(times(s.id), [0, H]);
-    follow();
-    assert.equal(times(s.id)[0], 0, 'and stays');
-    // another episode at the old time is not it
-    const e = (start, ep) => airing(start, { data: { ep, sub: null } });
-    guide([e(T, 'S1E5')]);
-    follow();
-    guide([other(T), e(T + H, 'S1E5')]);
-    follow();
-    guide([e(T, 'S1E4'), e(T + H, 'S1E5')]);
-    follow();
-    assert.equal(times(s.id)[0], H);
-});
 
 test('it does not go back to a time that has begun while it is still to come', async () => {
-    guide([airing(T)]);
-    const s = await book();
-    guide([other(T), airing(T + 2 * H)]);
-    follow();
+    const s = await movedGame(2 * H);
     guide([airing(T), airing(T + 2 * H)]);
     engine.followGuide({ now: T + 20 * MIN });
     assert.equal(times(s.id)[0], 2 * H);
 });
 
-test('asked for again at its old time, it is the same booking', async () => {
+test("a rule's booking is left to its rule, one being cancelled stays, and neither does it move onto another booking", async () => {
     guide([airing(T), other(T + H)]);
-    const s = await book();
-    guide([other(T - H, T + 45 * MIN), airing(T + 45 * MIN)]);
-    follow();
+    const s = await bookGame(), d = sqlite.getDb();
+    plays(T + H);
+    guide([other(T), airing(T + H)]);
+    const stays = (what) => { engine.followGuide(); assert.equal(times(s.id)[0], 0, what); };
+    d.prepare('UPDATE scheduled_recordings SET rule_id = 99 WHERE id = ?').run(s.id);
+    stays('a rule has it');
+    d.prepare('UPDATE scheduled_recordings SET rule_id = NULL, cancelling = 1 WHERE id = ?').run(s.id);
+    stays('being cancelled');
+    d.prepare('UPDATE scheduled_recordings SET cancelling = NULL WHERE id = ?').run(s.id);
+    const there = await book({ programStart: T + H, programEnd: T + 2 * H });
+    d.prepare('INSERT INTO schedule_joined (schedule_id) VALUES (?)').run(there.id);
+    stays('another has it');
+    assert.equal(scheduled.joins().size, 0, 'a rule\'s that joined it on air gives way no more: it is the only one with the game');
+    scheduled.setStatus(there.id, 'cancelled');
+    engine.followGuide();
+    assert.equal(times(s.id)[0], H);
+});
+
+test('one that was waiting waits no more, what had lost to it is free, and a start under way gives up', async () => {
+    guide([airing(T)]);
+    const s = await bookGame(), loser = bookOther(T), d = sqlite.getDb();
+    scheduled.setStatus(s.id, 'waiting', { error: 'Waiting: x', clash_winner: 7 });
+    scheduled.setStatus(loser.id, 'waiting', { error: 'Clashes with x', clash_winner: s.id });
+    const getting = scheduled.getById(s.id);
+    plays(T + H);
+    guide([other(T), airing(T + H)]);
+    engine.followGuide();
+    const now = scheduled.getById(s.id);
+    assert.deepEqual([now.status, now.error, now.clash_winner, now.program_start], ['scheduled', null, null, T + H]);
+    assert.equal(scheduled.getById(loser.id).clash_winner, null);
+    assert.equal(engine._startStillWanted(getting), false);
+    clean();
+    assert.equal(d.prepare('SELECT COUNT(*) AS n FROM schedule_airing').get().n, 0, 'its note goes with it');
+});
+
+test('asked for again at its old time, it is the same booking', async () => {
+    const s = await movedGame(90 * MIN);
     const count = () => sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_recordings').get().n;
     await book();
     const again = await book();
-    assert.deepEqual([again.id, again.program_start, count()], [s.id, T + 45 * MIN, 1]);
+    assert.deepEqual([again.id, again.program_start, count()], [s.id, T + 90 * MIN, 1]);
     // a move to this channel sent twice changes nothing either
     const move = { sourceId: A.id, channelItemId: 'pos_1', channelName: 'Fox Cricket 501', programStart: T, programEnd: T + H };
-    assert.equal(engine.moveScheduled(s.id, move).row.program_start, T + 45 * MIN);
+    assert.equal(engine.moveScheduled(s.id, move).row.program_start, T + 90 * MIN);
     // another programme, and one at a time it never had, are bookings of their own
     assert.notEqual((await book({ title: 'Something Else' })).id, s.id);
     assert.notEqual((await book({ programStart: T + 3 * H, programEnd: T + 4 * H })).id, s.id);
@@ -295,10 +286,7 @@ test('asked for again at its old time, it is the same booking', async () => {
 test('another episode at its old time: booked when the ask shows it means that one, else neither is guessed', async () => {
     const e = (start, ep) => airing(start, { data: { ep, sub: null }, description: `About ${ep}` });
     const ask = { description: 'About S1E4' };
-    guide([e(T, 'S1E4')]);
-    const s = await book(ask);
-    guide([e(T, 'S1E3'), e(T + 2 * H, 'S1E4')]);
-    follow();
+    const s = await movedGame(2 * H, { first: [e(T, 'S1E4')], rows: [e(T, 'S1E3'), e(T + 2 * H, 'S1E4')], extra: ask });
     assert.equal(times(s.id)[0], 2 * H);
     for (const again of [ask, {}, { description: 'Something' }]) {
         await assert.rejects(book(again), (err) => err.status === 409 && err.code === 'programme_moved' && err.scheduleId === s.id);
@@ -309,35 +297,28 @@ test('another episode at its old time: booked when the ask shows it means that o
     assert.notEqual((await book({ description: 'About S1E3' })).id, s.id);
 });
 
-test('one update alone moves nothing, nor two that differ, nor the same one read twice', async () => {
-    guide([airing(T)]);
-    const s = await book(), at = Date.now() - 12 * H, moved = [other(T), airing(T + H)];
-    const update = (rows, now) => { guide(rows); engine.followGuide({ now }); return times(s.id)[0]; };
-    assert.equal(update([other(T - 2 * H, T + H), airing(T - 3 * H)], at), 0, 'earlier, once');
-    assert.equal(update([airing(T)], at + 2 * H), 0, 'and right again');
-    assert.equal(update(moved, at + 4 * H), 0);
-    engine.followGuide({ now: at + 6 * H }); // a restart: the guide is the same one
-    assert.equal(times(s.id)[0], 0);
-    assert.equal(update([other(T), airing(T + 2 * H)], at + 6 * H), 0, 'another time');
-    assert.equal(update([other(T)], at + 8 * H), 0, 'nowhere');
-    assert.equal(update(moved, at + 9 * H), 0, 'so this is the first again');
-    assert.equal(update(moved, at + 9 * H + 10 * MIN), 0, 'synced again by hand');
-    assert.equal(update(moved, at + 11 * H), H);
-});
-
 test('a move that cannot be written whole is not written at all, and is made at the next update', async () => {
     guide([airing(T)]);
-    const s = await book(), loser = schedule2(T), d = sqlite.getDb();
+    const s = await bookGame(), loser = bookOther(T), d = sqlite.getDb();
     scheduled.setStatus(loser.id, 'waiting', { error: 'Clashes with x', clash_winner: s.id });
+    plays(T + H);
     guide([other(T), airing(T + H)]);
-    engine.followGuide({ now: Date.now() - 2 * H });
-    guide(latest);
     d.exec("CREATE TEMP TRIGGER no_note BEFORE UPDATE ON schedule_airing BEGIN SELECT RAISE(ABORT, 'disk full'); END");
     try { engine.followGuide(); } finally { d.exec('DROP TRIGGER no_note'); }
     assert.deepEqual([times(s.id)[0], scheduled.getById(loser.id).clash_winner], [0, s.id]);
-    follow();
+    engine.followGuide();
     assert.deepEqual([times(s.id)[0], scheduled.getById(loser.id).clash_winner], [H, null]);
-    guide([airing(T), other(T + H)]);
-    follow();
-    assert.equal(times(s.id)[0], 0, 'and back');
+});
+
+test('one moved by hand to another airing goes by that one', async () => {
+    guide([airing(T), airing(T + 3 * H)]);
+    const s = await bookGame({ gameId: null });
+    plays(T + 3 * H);
+    engine.moveScheduled(s.id, { sourceId: A.id, channelItemId: 'pos_1', channelName: 'Fox Cricket 501', programStart: T + 3 * H, programEnd: T + 4 * H });
+    sqlite.getDb().prepare('UPDATE scheduled_recordings SET sport_game_id = ? WHERE id = ?').run(GAME, s.id);
+    engine.followGuide();
+    plays(T + 5 * H);
+    guide([airing(T), airing(T + 5 * H)]);
+    engine.followGuide();
+    assert.deepEqual(times(s.id), [5 * H, 6 * H]);
 });

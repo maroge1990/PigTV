@@ -225,10 +225,11 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - `recordings/scheduled` rows: `program_end` can **move later** after scheduling (0214, R4: it follows the guide after a
   sync, never earlier than first scheduled, at most +3 h); a client re-reads it rather than caching it. The additive
   `program_end_original` is the end it was made with (null until it moves).
-  A schedule booked by hand can also move as a whole after a sync, `program_start` too, earlier or later (D-97; a rule's: C-M): match it
+  A game's schedule booked by hand can also move as a whole after a sync, `program_start` too, earlier or later (D-97; a rule's: C-M): match it
   by its id, and to a programme by the times it has now. Scheduled (or moved) again at a time it was moved from, it is answered as it is
   now, with its new `program_start`, and nothing is made. When another episode is on at that time now and the ask's `description` is not that
   one's, nothing is made or moved: **409**, from `POST /api/recordings/schedule` with `code: "programme_moved"` and the booking's `scheduleId`.
+  The way out, which `error` says: cancel that booking, make this one, then make that one again at its new time.
 - Additive and safe: `/api/version` and `/api/info` fields; `waiting` rows; `finite`/`durationSec`/`videoRange`/`fps` in
   resolve `info`; unknown `/api/*` answers `404 {"error":"No such API endpoint"}`.
 
@@ -635,8 +636,8 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   is still to start, on that airing's times (as `team` rules since 0417), not the event's merged bounds.
   Since the release after 4.17.2 (additive) a `sport`, `team` or `game` rule also records an airing already on air, before its game begins and until it ends, but only where it would book nothing else (no airing still to come, no booking there before): the
   schedule's `program_start` is then in the past as it is made, and it starts at once, as one a viewer makes on a programme on air.
-  It gives way to every other schedule: `waiting` while one clashes with it, and if one comes due with no other connection it is stopped
-  (`completed`, `error` "Stopped early: “<title>” needed the connection."). A showing listed later is still booked beside it.
+  Only while nothing else is recorded or due before its end, one at a time: taken back (`cancelled`) if something is booked in its time before it starts, stopped when another
+  schedule is due (`completed`, `error` "Stopped early: “<title>” was due to record."). A showing listed later is still booked beside it.
 - **Since 0444 (#49): "Change recording".** `PUT /api/recordings/scheduled/:id` `{preBufferMin?, postBufferMin?}` (any
   signed-in user or paired device, as `DELETE`; whole minutes, 0-60 and 0-180 as a rule's, else 400; a field left out
   is unchanged) → 200 the row as `GET /recordings/scheduled` lists it (with its new `stopsAt`). Not started (`scheduled`,

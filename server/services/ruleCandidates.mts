@@ -37,13 +37,13 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
     const out: AiringCandidate[] = [];
     // by the listing alone: as far as pairEvents looks. #207 (as gameAirings): the best channel whose own airing is still
     // to start, on that airing's times
-    const byListing = (ev: SportEvent, game: officialGames.OfficialGame | null = null, join: Airing | null = null): void => {
+    const byListing = (ev: SportEvent, game: officialGames.OfficialGame | null = null, join: Airing | null = null, all: Airing[] = []): void => {
         const airings = (ev.channels || []).map(ch => airingOf(ev, ch)).filter(a => a.end > a.start && !(game && notOf(game, a.start, a.end)));
         const pick = join ?? airings.find(a => a.start > now);
         if (!pick || pick.start > now + SPORT_HOURS * 3600 * 1000) return;
         const { ch } = pick;
         out.push({ identity: `event:${ev.id}`, title: ev.title, titles: [ev.title, ...(ev.aliases || [])], anyChannel: true, start: pick.start, end: pick.end,
-            sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null, ...(game ? { fixtureId: game.id, ...(join ? { joins: { held: () => held(game, join), cut: false } } : {}) } : {}) });
+            sourceId: ch.sourceId, channelId: String(ch.id), stableId: ch.stableId || null, channelName: ch.name, channelLogo: ch.logo || null, description: null, ...(game ? { fixtureId: game.id, ...(join ? { joins: { held: () => held(game, join, all), cut: false } } : {}) } : {}) });
     };
     const followsListing = (ev: SportEvent): boolean => follows(ev.title, ev.aliases || [], ev.league);
     const isGame = (ev: SportEvent): boolean => !ev.kind || ev.kind === 'event';
@@ -60,8 +60,8 @@ export async function sportCandidates(rule: Rule, now: number, pass: Pass): Prom
         its.forEach(ev => byListing(ev, g));
         // by the time, as a Test or a tournament has many: not where one still to come overlaps it, nor of an event that has one (its identity is that one's)
         const all = its.flatMap(ev => (ev.channels || []).map(ch => airingOf(ev, ch))).filter(a => a.end > a.start && !notOf(g, a.start, a.end)), later = all.filter(a => a.start > now);
-        const join = joinable(g, all.filter(a => !later.some(l => l.e === a.e || l.start < a.end)), now);
-        if (join) byListing(join.e, g, join);
+        const join = joinable(g, all.filter(a => !later.some(l => l.e === a.e || l.start < a.end)), now, all);
+        if (join) byListing(join.e, g, join, all);
     }
     const taken = new Set([...joined.values()].flat().concat([...loose]).map(ev => ev.id));
     const left = events.filter(ev => isGame(ev) && !taken.has(ev.id) && ev.start > now && followsListing(ev));
@@ -137,43 +137,48 @@ const airingOf = (e: SportEvent, ch: EventChannel): Airing => ({ e, ch,
  * NEAR_MS of the start (it only leads up to the game); nor yet a channel's block before BLOCK_LEAD_MS of the start: it would
  * record for hours, and the game's own listing may still come. A match is over by `latest`, whatever ESPN's last word: none is joined
  * after it, and a block is recorded until then (longer only while ESPN says it is on, as any). It is booked as a join
- * (recordingsDb.joins), which gives way to every other booking and holds back none.
+ * (recordingsDb.joins): only while nothing else is recorded or due, one at a time (recordingMakeWay.mts).
  */
 const BLOCK_LEAD_MS = 30 * 60e3; // two passes of the rules
 interface Airing { e: SportEvent; ch: EventChannel; start: number; end: number }
 const onAir = (g: officialGames.OfficialGame, a: Airing, now: number): boolean =>
     a.start <= now && a.end > now && a.end > g.start + NEAR_MS && g.startKnown && g.state !== 'finished' && !officialGames.isOff(g.state)
     && (now >= g.start - BLOCK_LEAD_MS || !isBlock(g, a)) && !(oneMatch(g) && now >= latest(g));
-/** The hours a match is over in, delays too. */
-const matchHours = (g: officialGames.OfficialGame): number => Math.min(usualHours(g.league, g.format), 8) * 1.5;
+/** A match's own hours, and those it is over in, delays too. */
+const playHours = (g: officialGames.OfficialGame): number => Math.min(usualHours(g.league, g.format), 8), matchHours = (g: officialGames.OfficialGame): number => playHours(g) * 1.5;
 const latest = (g: officialGames.OfficialGame): number => g.start + matchHours(g) * 3600e3;
-/** Longer than any showing of the game itself: a channel's block. A race's broadcast has much before and after it; a tournament's or a Test's day, or a fight night, goes on for most of a day (tennis up to 14 h). */
+/** Clearly longer than any showing of the game itself, its studio and all: a channel's block. A race's broadcast has much before and after it; a tournament's or a Test's day, or a fight night, goes on for most of a day (tennis up to 14 h). */
 function isBlock(g: officialGames.OfficialGame, a: Airing): boolean {
-    return a.end - a.start > (oneMatch(g) ? matchHours(g) : MOTOR.has(g.league) ? usualHours(g.league, g.format) * 3 : 16) * 3600e3;
+    return a.end - a.start > (oneMatch(g) ? matchHours(g) + 2 : MOTOR.has(g.league) ? usualHours(g.league, g.format) * 3 : 16) * 3600e3;
 }
-/** The one of `airings` (none still to come: the caller's part) to record from now: a broadcast before a channel's block, then the one that ends last. */
-const joinable = (g: officialGames.OfficialGame, airings: Airing[], now: number): Airing | undefined => airings.filter(a => onAir(g, a, now) && !held(g, a))
-    .sort((a, b) => Number(isBlock(g, a)) - Number(isBlock(g, b)) || b.end - a.end)[0];
+/**
+ * The one of `airings` (none still to come: the caller's part) to record from now: a broadcast before a channel's block, then the one
+ * with the most of the game left (a match's own time: what is on after it counts for nothing), then the shorter. `all`: the game's.
+ */
+function joinable(g: officialGames.OfficialGame, airings: Airing[], now: number, all: Airing[]): Airing | undefined {
+    const till = (a: Airing): number => (oneMatch(g) ? Math.min(a.end, g.start + playHours(g) * 3600e3) : a.end);
+    return airings.filter(a => onAir(g, a, now) && !held(g, a, all))
+        .sort((a, b) => Number(isBlock(g, a)) - Number(isBlock(g, b)) || till(b) - till(a) || a.end - b.end)[0];
+}
 
 /** The booking `s` was over this time: for a match at all (what a viewer stopped is not joined on another channel), else for more than half of the shorter, by the end it was made with (the guide may have moved it into the next session). */
 const SAME_TIME = 'MIN(COALESCE(s.program_end_original, s.program_end), @end) - MAX(s.program_start, @start) > CASE WHEN @match = 1 THEN 0 ELSE MIN(COALESCE(s.program_end_original, s.program_end) - s.program_start, @end - @start) / 2 END';
 /** ... and of this game, or a Test's day of it. */
 const LINKED = `(s.sport_game_id = @gameId OR EXISTS (SELECT 1 FROM schedule_fixture f WHERE f.schedule_id = s.id AND f.game_id = @gameId)
     OR EXISTS (SELECT 1 FROM recording_rule_hits h WHERE h.schedule_id = s.id AND h.identity = 'game:' || @gameId))`;
-/** ... or of no known game, on the airing's own channel: one made from the guide by hand, if it has the listing's title. */
-const ON_CHANNEL = `(s.sport_game_id IS NULL AND NOT EXISTS (SELECT 1 FROM schedule_fixture f WHERE f.schedule_id = s.id) AND s.source_id = @sourceId
-    AND CASE WHEN s.channel_stable_id IS NULL THEN s.channel_item_id = @itemId ELSE s.channel_stable_id = @stableId END)`;
+/** ... or of no known game: one made from the guide by hand, on whatever channel, if it has the title of one of the game's listings. */
+const UNLINKED = '(s.sport_game_id IS NULL AND NOT EXISTS (SELECT 1 FROM schedule_fixture f WHERE f.schedule_id = s.id))';
 /** A viewer cancelled it. A rule's booking that is no longer wanted loses its rule_id; before schedule_viewer_no, one still a rule's is all that tells. */
 const VIEWER_NO = "(s.status = 'cancelled' AND (s.rule_id IS NOT NULL OR EXISTS (SELECT 1 FROM schedule_viewer_no v WHERE v.schedule_id = s.id)))";
 /**
  * Whether the game has a booking over this time already, whatever became of it, one a viewer cancelled or stopped too. A match also by
  * one still to begin at any time: it has one booking, which a showing on air never moves or replaces.
  */
-function held(g: officialGames.OfficialGame, { e, ch, start, end }: Airing): boolean {
-    const titles = new Set([e.title, ...(e.aliases || [])].map(fold));
+function held(g: officialGames.OfficialGame, { start, end }: Airing, all: Airing[]): boolean {
+    const titles = new Set([g.title, ...all.flatMap(({ e }) => [e.title, ...(e.aliases || [])])].filter(Boolean).map(fold));
     return db().prepare<unknown[], { title: string; linked: number }>(`SELECT s.title, ${LINKED} AS linked FROM scheduled_recordings s
-        WHERE (${SAME_TIME} AND (${LINKED} OR ${ON_CHANNEL}) AND (s.status <> 'cancelled' OR ${VIEWER_NO})) OR (@match = 1 AND s.status IN ('scheduled', 'waiting', 'recording') AND ${LINKED})`)
-        .all({ gameId: g.id, start, end, sourceId: ch.sourceId, itemId: bareChannelId(ch.id), stableId: ch.stableId || null, match: Number(oneMatch(g)) }).some(s => s.linked || titles.has(fold(s.title)));
+        WHERE (${SAME_TIME} AND (${LINKED} OR ${UNLINKED}) AND (s.status <> 'cancelled' OR ${VIEWER_NO})) OR (@match = 1 AND s.status IN ('scheduled', 'waiting', 'recording') AND ${LINKED})`)
+        .all({ gameId: g.id, start, end, match: Number(oneMatch(g)) }).some(s => s.linked || titles.has(fold(s.title)));
 }
 
 /**
@@ -282,12 +287,12 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         // event, its bounds the widest): the best channel whose own airing is still to start, on that airing's times.
         const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end));
         const next = airings.filter(a => a.start > now).sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start))[0];
-        const pick = next ?? joinable(g, airings, now);
+        const pick = next ?? joinable(g, airings, now, airings);
         if (!pick) continue;
         const { e, ch } = pick, end = next ? pick.end : Math.min(pick.end, latest(g));
         out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: e.title, titles: [e.title, g.title], anyChannel: false, start: pick.start, end,
             sourceId: ch.sourceId, channelId: bareChannelId(ch.id), stableId: ch.stableId || null,
-            channelName: ch.name, channelLogo: ch.logo || null, description: null, ...(next ? {} : { joins: { held: () => held(g, pick), cut: end < pick.end } }),
+            channelName: ch.name, channelLogo: ch.logo || null, description: null, ...(next ? {} : { joins: { held: () => held(g, pick, airings), cut: end < pick.end } }),
             ...(g.startKnown ? {} : { listed: s => events.some(ev => (ev.channels || []).some(c => { const a = airingOf(ev, c); return a.start === s.program_start
                 && s.source_id === c.sourceId && (s.channel_stable_id ? s.channel_stable_id === c.stableId : s.channel_item_id === bareChannelId(c.id)) && fold(ev.title) === fold(s.title); })) }) });
     }

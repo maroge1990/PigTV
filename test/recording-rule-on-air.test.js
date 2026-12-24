@@ -95,10 +95,15 @@ test('an all-day block on air never takes the place of the game\'s own broadcast
     assert.deepEqual(await booked(), ['one -145'], 'with no other, the block is taken');
 });
 
-test('of several on air, the one that ends last', async () => {
+test('of several on air, the one with the most of the game left', async () => {
     rule('team', 'Arsenal', { sport: 'Football' }); espn(-30, { state: 'live' });
     guide = [listing('one', -35, 20), listing('two', -60, 90)];
     assert.deepEqual(await booked(), ['two -60']);
+    // Codex on 4.21.0: the whole match with its studio, over three hours, was taken for a channel's block, and a part of it recorded
+    again(); espn(-20, { state: 'live' }); guide = [listing('one', -50, 135), listing('two', -20, 15)];
+    assert.deepEqual(await booked(), ['one -50']);
+    again(); guide = [listing('one', -50, 135), listing('two', -25, 105)]; // both have all of it: the one with less after it
+    assert.deepEqual(await booked(), ['two -25']);
 });
 
 test('one the viewer stopped is not started again', async () => {
@@ -175,6 +180,10 @@ test('one the viewer booked by hand and cancelled is not started by a rule, what
     again();
     await engine.cancelScheduled((await byHand(-40, 90)).id); // not a viewer: its provider was removed, its rule deleted
     assert.deepEqual(await booked(), ['one -40']);
+    // Codex on 4.21.0: from the guide on one channel, and the rule recorded it on the other that shows it
+    again(); guide = [listing('one', -40, 90), listing('two', -30, 100, 'Arsenal vs Chelsea')];
+    await engine.cancelScheduled((await byHand(-40, 90, null)).id, { byViewer: true });
+    assert.deepEqual(await booked(), []);
 });
 
 test('another programme the viewer cancelled on that channel does not hold back the game', async () => {
@@ -288,29 +297,34 @@ test('what is on air never changes what else is booked, over random guides', asy
 // ---- The check on f86213de: over several passes a join cost a recording made before
 const scheduled = load('db/recordingsDb.mts').scheduled, schedules = load('services/recordingSchedules.mts');
 const holds = async () => new Map(schedules.holds(scheduled.listUpcoming(), await db.settings.get()));
-const race = (channel, from, to) => listing(channel, from, to, 'Formula 1: Italian Grand Prix - Race', 'F1');
+const raceOn = (channel, from, to) => listing(channel, from, to, 'Formula 1: Italian Grand Prix - Race', 'F1');
 const RACE = { id: 'espn:racing/f1:9', league: 'F1', sides: [], title: 'Italian Grand Prix', session: 'Race' };
 
-test('a join comes after every other booking for the one connection, made before it or after it, recording or not', async () => {
-    rule('team', 'Arsenal', { sport: 'Football' }); rule('sport', 'F1');
-    espn(-20, { state: 'live' }); espn(55, RACE);
-    const [game, f1] = [listing('one', -30, 100), race('two', 50, 180)];
-    for (const [first, running] of [[[game, f1], false], [[game], false], [[game], true]]) {
-        again(); guide = first; await booked();
-        const join = active().find(s => s.channel_name === 'one');
-        if (running) scheduled.setStatus(join.id, 'recording');
-        guide = [game, f1]; await booked();
-        const other = active().find(s => s.channel_name === 'two'), beaten = await holds();
-        assert.equal(beaten.has(other.id), false, 'the race is held by nobody');
-        assert.deepEqual(beaten.get(join.id), running ? undefined : [other.id]);
-        scheduled.choose(join.id); // a viewer's word makes it one like any other
-        assert.deepEqual((await holds()).get(other.id), [join.id]);
+test('a game is joined only while nothing else is recorded or due before its end, one at a time', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' });
+    guide = [listing('one', -30, 100)]; espn(-20, { state: 'live' });
+    const other = (from, to, status, joined) => { const made = scheduled.create({ title: 'Other', description: null, source_id: source.id, channel_item_id: 'pos_two', channel_stable_id: 'two', channel_name: 'other', channel_logo: null,
+        program_start: NOW + from * M, program_end: NOW + to * M, pre_buffer_min: 0, post_buffer_min: 0, created_by: 1, created_at: 1 }, joined); scheduled.setStatus(made.id, status); return made; };
+    for (const [from, to, status, joined, found] of [[-60, -5, 'recording', null, 0], [-10, 20, 'waiting', null, 0], [90, 200, 'scheduled', null, 0], [101, 200, 'scheduled', null, 1], [-90, 5, 'completed', null, 1], [-10, 20, 'recording', { cut: false }, 0]]) {
+        again(); const { id } = other(from, to, status, joined);
+        assert.equal((await booked()).filter(s => s.startsWith('one')).length, found, `${from} to ${to} ${status}`);
+        if (!found) { scheduled.setStatus(id, 'completed'); assert.equal((await booked()).filter(s => s.startsWith('one')).length, 1, 'once it is over'); }
     }
+    // it is weighed with no other: none waits for it, nor it for any
+    again(); await booked(); other(20, 60, 'scheduled');
+    assert.equal((await holds()).size, 0);
+    // taken back while something else is due, and made again when nothing is
+    const way = load('services/recordingMakeWay.mts'), [join, race] = active();
+    await way.makeWay(NOW, async () => assert.fail('it was not on'));
+    assert.deepEqual([join, race].map(s => scheduled.getById(s.id).status), ['cancelled', 'scheduled']);
+    assert.equal((await booked()).filter(s => s.startsWith('one')).length, 0);
+    scheduled.setStatus(race.id, 'cancelled');
+    assert.equal((await booked()).filter(s => s.startsWith('one')).length, 1);
 });
 
 test('a join holds back no showing still to come, unless the viewer cancelled it', async () => {
     const games = [[() => { rule('team', 'Arsenal', { sport: 'Football' }); espn(-20, { state: 'live' }); }, listing('one', -30, 40), listing('two', 30, 140)],
-        [() => { rule('sport', 'F1'); espn(-20, { ...RACE, state: 'live' }); }, { ...race('one', -30, 40), id: 'e' }, { ...race('two', 30, 140), id: 'e' }]];
+        [() => { rule('sport', 'F1'); espn(-20, { ...RACE, state: 'live' }); }, { ...raceOn('one', -30, 40), id: 'e' }, { ...raceOn('two', 30, 140), id: 'e' }]];
     for (const [make, on, next] of games) for (const became of ['scheduled', 'waiting', 'recording', 'completed', 'failed', 'missed', 'cancelled']) {
         again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); make();
         guide = [on]; assert.deepEqual(await booked(), ['one -30']);
@@ -355,6 +369,7 @@ test('a join the viewer then asks for is theirs', async () => {
 // Many passes and one connection, the guide changing between them: whatever was recorded before is recorded just the same, from and
 // to the same minute. The engine is a simple one here (recording-join-gives-way.test.js has the real one): who waits is the server's own word.
 test('over many passes with one connection, no join costs a recording made before', async () => {
+    const way = load('services/recordingMakeWay.mts');
     let made = 0, joined = 0;
     const run = async (seed, blind) => {
         let x = seed * 2654435761 >>> 0;
@@ -386,11 +401,10 @@ test('over many passes with one connection, no join costs a recording made befor
             const rows = () => scheduled.listUpcoming(), running = () => rows().filter(s => s.status === 'recording'), joins = scheduled.joins();
             for (const id of joins) wasJoin.add(id);
             for (const s of running()) if (floor(s) <= now) over(s, t, 'completed');
+            await way.makeWay(now, async id => over({ id }, t, 'completed'));
             const held = new Map(schedules.holds(rows(), db.settings.getSync()));
             for (const s of scheduled.findDueToStart(now)) {
                 if (held.has(s.id)) { scheduled.setStatus(s.id, 'waiting', { clash_winner: held.get(s.id)[0] }); continue; }
-                const inWay = running().filter(r => channelOf(r) !== channelOf(s));
-                if (!joins.has(s.id)) for (const r of inWay) if (joins.has(r.id)) over(r, t, 'completed');
                 if (running().some(r => channelOf(r) !== channelOf(s))) { scheduled.setStatus(s.id, 'waiting'); continue; }
                 scheduled.setStatus(s.id, 'recording', { clash_winner: null }); began.set(s.id, t);
                 if (fails && joins.has(s.id)) over(s, t, 'failed');
