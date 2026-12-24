@@ -1,6 +1,6 @@
 /**
  * The log, kept in data/logs/ for 30 days: the container's own log goes with every update, so what happened before one could
- * not be looked into. Writing a line never waits for the disk: lines go to one writer process (services/logWriter.mts)
+ * not be looked into. Writing a line never waits for the disk: lines go to one writer process (services/logWriterChild.mts)
  * through a queue with a limit, worker threads through the main one. Past the limit lines are counted and dropped, and
  * stopping the server waits STOP_MS at most for what is still on its way. services/logKeep.mts says what of a line is kept.
  */
@@ -12,7 +12,7 @@ import { scrub } from './logKeep.mts';
 export const QUEUE_MAX = 1024 * 1024; // characters waiting for the writer
 export const STOP_MS = 2000;
 const RESTART_MS = 60 * 1000;
-const WRITER = new URL(import.meta.resolve('./logWriter.mts'));
+const WRITER = new URL(import.meta.resolve('./logWriterChild.mts'));
 // Set by keepIn(): a worker thread started afterwards has its own copy of this module, and sends its lines to the main one.
 const ON_VAR = 'PIGTV_KEPT_LOGS';
 const CHANNEL = 'pigtv-kept-log';
