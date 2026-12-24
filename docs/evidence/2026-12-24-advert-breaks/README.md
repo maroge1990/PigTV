@@ -27,5 +27,8 @@ Six recordings, at full size (50df9769, ffmpeg 8.0.1). No pictures here: they ar
 - Full size, last run (50df9769), one ffmpeg thread on a Ryzen 9600X: 212 took 301 s, the HD ones 46 to 79 s; ffmpeg took up to 367 MB and
   node up to 570 MB. Not measured on the server's slower processor.
 - An independent check then made two wrong breaks from made-up pictures: 4:3 film between black sides, and half-time talk under a logo that
-  never goes. Now a shrunk picture counts only with narrow sides of one width, more than once (217: 11 or 12 of 384 columns at each side), and
-  under a mark that stays on the silences must come at least every 65 s. The small copies still give the same 32 breaks.
+  never goes. A shrunk picture then counted only with
+  narrow sides of one width (217: 11 or 12 of 384 columns).
+- A second check joined two breaks over the studio between them. Each run of full silences at the spacing of adverts is now a break of its own,
+  pauses in talk count for nothing, and shrunk adverts must come at least 4 times. 32 breaks are still found; the third of 216 is now three,
+  without the scoreboard page and the clip inside it. Made-up half-times, innings breaks, rain, pre-game and post-match give none.

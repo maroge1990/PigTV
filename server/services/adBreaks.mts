@@ -6,12 +6,12 @@
  *  1. Marks: edges that lie in the same place, pointing the same way, through a 20 minute stretch, grouped into boxes.
  *  2. How strongly each mark shows in every key frame. One that never goes for adverts itself and shows through those the other
  *     marks tell of (a second logo some channels keep up) says nothing, and is left out.
- *  3. A break: 50 s to 11 min without any useful mark, where most pictures differ from the one before and with at least 3 cut
- *     points (a silence, a black picture), trimmed to the first and last of them.
- *     Where a mark that says nothing still shows, silences at the spacing of adverts are asked for too: it may be the logo,
- *     and a score box alone also goes for half-time.
+ *  3. A break: 50 s to 11 min inside a stretch without any useful mark, where most pictures differ from the one before, from the
+ *     first to the last of at least 3 cut points (the sound gone altogether, a black picture) that follow each other as adverts
+ *     do. The logo gone is not enough: it also goes for a studio, and a score box alone goes for half-time and rain.
  *  4. Or: at least a minute of the picture shrunk a little between narrow black sides, which is how some channels show their
- *     adverts, logo and all. Always the same width, more than once in a recording; an old 4:3 film has far wider sides.
+ *     adverts, logo and all. Always the same width, again and again, most of them with several cut points; an old film has far
+ *     wider sides.
  * A missed break costs a press of a button, a wrong one a part of a game: in doubt there is no break.
  *
  * It says "not judged" when it has nothing to go by (too short to learn a mark, no mark that ever goes, no sound): Comskip
@@ -32,8 +32,10 @@ const DIRECTIONS = 15; // with "no edge", half a byte
 const BORDER = 4;
 const WINDOW_SEC = 1200, WINDOW_STEP = 600, SAMPLE_SEC = 11, MIN_SAMPLES = 40;
 const MIN_BREAK = 50, MIN_SHRUNK = 60, MAX_BREAK = 660, MIN_CUT_RATE = 0.4, MIN_CUT_POINTS = 3;
-const MIN_SIDE = 5, MAX_SIDE = 24;
+const MIN_SHRINKS = 4;
+const MIN_SIDE = 5, MAX_SIDE = 16;
 const AD_SPACING = 65; // no advert is longer, so between two of them the sound goes at least this often
+const AD_LENGTH = 40;  // and on average they are shorter than this
 const MAX_SHARE = 0.5; // more of a recording than this called adverts: the marks were not the broadcaster's
 const MAX_FRAME_GAP = 6; // key frames further apart than this cannot place a break
 
@@ -221,38 +223,37 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     const usual = median(level);
     const silences = (depth: number): number[] => runs(level.length, i => level[i]! < usual - depth).filter(([a, b]) => b - a >= 2).map(([a, b]) => (a + b) / 20);
     const blacks = runs(n, i => black[i] === 1).map(([a]) => times[a]!);
-    const cuts = [...silences(22), ...blacks].sort((a, b) => a - b);
-    // Where a break may begin or end: between adverts the sound goes altogether, while somebody talking only pauses.
-    const edges = [...silences(35), ...blacks].sort((a, b) => a - b);
-    /** Changes of picture and cut points between a and b: adverts have many of both. */
+    // Between adverts the sound goes altogether, or the picture is black; somebody talking only pauses.
+    const cuts = [...silences(35), ...blacks].sort((a, b) => a - b);
+    /** Whether most pictures between a and b differ from the one before. */
     const busy = (a: number, b: number): boolean => {
         let differ = 0, all = 0;
         for (let i = 0; i < n; i++) if (times[i]! > a + 3 && times[i]! < b - 3) { all++; differ += changed[i]!; }
         return all > 0 && differ / all >= MIN_CUT_RATE;
     };
-    const points = (a: number, b: number): number => cuts.filter(c => c >= a - 3 && c <= b + 3).length;
-    /** The stretches of adverts by one mark, or by several together: where none shows. Trimmed to the cut points at each end. */
+    /**
+     * The runs of adverts between a and b: cut points that follow each other as adverts do, from the first to the last. Each run
+     * is a break of its own: what lies between two of them (a studio, a clip) is programme.
+     */
+    const adverts = (a: number, b: number): Span[] => {
+        const chains: number[][] = [];
+        for (const c of cuts) {
+            if (c < a - 3 || c > b + 3) continue;
+            const last = chains.at(-1);
+            if (!last || c - last.at(-1)! > AD_SPACING) chains.push([c]); else if (c - last.at(-1)! > 5) last.push(c); else if (last.length > 1) last[last.length - 1] = c;
+        }
+        return chains.filter(c => c.length >= MIN_CUT_POINTS && (c.at(-1)! - c[0]!) / (c.length - 1) <= AD_LENGTH)
+            .map(c => ({ start: Math.max(a, c[0]!), end: Math.min(b, c.at(-1)!) }))
+            .filter(c => c.end - c.start >= MIN_BREAK && c.end - c.start <= MAX_BREAK && busy(c.start, c.end));
+    };
+    /** The adverts by one mark, or by several together: where none shows. */
     const without = (on: Uint8Array): Span[] => {
-        const gone: Span[] = [], out: Span[] = [];
+        const gone: Span[] = [];
         for (const [a, b] of runs(n, i => !on[i])) {
             const last = gone.at(-1);
             if (last && at(a) - last.end < 6) last.end = at(b); else gone.push({ start: at(a), end: at(b) });
         }
-        for (const { start, end: stop } of gone) {
-            if (stop - start < MIN_BREAK || !busy(start, stop) || points(start, stop) < MIN_CUT_POINTS) continue;
-            const inside = cuts.filter(c => c >= start - 3 && c <= stop + 3);
-            if (start < 5) inside.unshift(start);
-            if (stop > end - 5) inside.push(stop);
-            const chains: number[][] = [];
-            for (const c of inside) { const last = chains.at(-1); if (last && c - last.at(-1)! <= AD_SPACING) last.push(c); else chains.push([c]); }
-            const good = chains.filter(c => c.at(-1)! - c[0]! >= 45);
-            if (!good.length) continue;
-            const from = good[0]![0]!, to = good.at(-1)!.at(-1)!;
-            const sure = edges.filter(c => c >= from - 0.5 && c <= to + 0.5);
-            const a = Math.max(start, start < 5 ? from : sure[0] ?? to), b = Math.min(stop, sure.at(-1) ?? from);
-            if (b - a >= 45 && b - a <= MAX_BREAK) out.push({ start: a, end: b });
-        }
-        return out;
+        return gone.flatMap(g => adverts(g.start, g.end));
     };
 
     const shown = marks.map(steady).filter(m => { const s = m.reduce((a, b) => a + b, 0) / n; return s > 0.05 && s < 0.97; });
@@ -266,25 +267,15 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     });
     const any = Uint8Array.from({ length: n }, (_, i) => (useful.some(m => m[i]) ? 1 : 0));
     const known = any.reduce((a, b) => a + b, 0) / n > 0.5;
-    const silent = marks.map(steady).filter(m => !useful.some(u => u.every((v, i) => v === m[i])));
-    /** Whether a mark that says nothing shows through most of it. */
-    const marked = (b: Span): boolean => {
-        const during = Array.from({ length: n }, (_, i) => i).filter(i => times[i]! >= b.start && times[i]! < b.end);
-        return silent.some(m => during.reduce((s, i) => s + m[i]!, 0) >= during.length / 2);
-    };
-    /** Silences or black pictures all the way through, as between adverts. */
-    const spaced = (b: Span): boolean => {
-        const at: number[] = [];
-        for (const c of edges) if (c >= b.start - 1 && c <= b.end + 1 && !(c - at.at(-1)! <= 5)) at.push(c);
-        return at.length >= MIN_CUT_POINTS && [b.start, ...at, b.end].every((c, i, all) => i === 0 || c - all[i - 1]! <= AD_SPACING);
-    };
-    const found = known ? without(any).filter(b => !marked(b) || spaced(b)) : [];
+    const found = known ? without(any) : [];
     const widths = shrunk.filter(w => w > 0);
     const width = median(widths);
     const small = shareAround(Uint8Array.from(shrunk, w => (w > 0 && Math.abs(w - width) <= 1 ? 1 : 0)), Math.floor(31 / gap) | 1);
     const shrinks = runs(n, i => small[i]! > 0.5).map(([a, b]) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
-        stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop) && points(start, stop) > 0); // one pause is enough: the picture tells the rest
-    if (shrinks.length > 1) found.push(...shrinks);
+        stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop));
+    // The channel's way with adverts, not a few old clips: often, and most of them with several silences.
+    const sure = shrinks.filter(b => cuts.filter(c => c >= b.start - 3 && c <= b.end + 3).length >= MIN_CUT_POINTS).length;
+    if (sure >= MIN_SHRINKS && sure >= shrinks.length / 2) found.push(...shrinks);
 
     const breaks: Span[] = [];
     for (const f of found.sort((a, b) => a.start - b.start)) {

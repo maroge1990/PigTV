@@ -386,6 +386,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   again (a file that seems missing is: the share may be back); a share that does not answer costs no try. A try is counted before it runs, so a run that brings the server down ends too.
 - **Going back to an older server** (before D-99) leaves the `pigtv` markers: it removes only its own when it looks again, so a recording looked
   at anew there may have both.
+- **What it cannot tell:** a studio without the logo whose sound goes altogether every 40 s or less, or once within 65 s of an advert, looks like
+  adverts; it takes that much programme with it. Breaks with fewer than 3 full silences are missed.
 - **Limits:** the thresholds were set on six recordings (24 Dec 2026), nearly all sport. Ordinary television is barely tried.
 
 ## Ownership and cleanup

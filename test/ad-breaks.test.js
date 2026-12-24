@@ -101,33 +101,59 @@ function made({ seconds = 3600, busy, quiet = [], pauses = [], black = [], shrun
 }
 const every30 = ([a, b]) => Array.from({ length: (b - a) / 30 + 1 }, (_, k) => a + k * 30);
 
-test('an old 4:3 film between black sides is not a break, and neither is one shrunk stretch alone', () => {
-    const film = (t) => t >= 1500 && t < 1800;
-    for (const width of [48, 11]) {
-        assert.deepEqual(made({ busy: film, quiet: every30([1500, 1800]), shrunk: t => (film(t) ? width : 0), marks: [() => true] }).breaks, []);
+test('old film between black sides is not a break: too wide, or too few', () => {
+    const clips = (n) => Array.from({ length: n }, (_, k) => [300 + k * 400, 400 + k * 400]);
+    const film = (spans, width) => made({ busy: t => inside(spans, t), quiet: spans.flatMap(every30), shrunk: t => (inside(spans, t) ? width : 0), marks: [() => true] }).breaks;
+    assert.deepEqual(film(clips(3), 12), []);
+    // And from the pictures themselves: often enough, with cuts and silences, but sides as wide as 4:3 or 14:9 has them.
+    for (const side of [48, 24]) {
+        const w = new Watcher(), ads = [[120, 240], [400, 520], [680, 800], [960, 1080]], tv = { seconds: 1200, ads, logo: false };
+        for (const { t, p } of television(tv)) {
+            if (inside(ads, t)) for (let y = 0; y < H; y++) { p.fill(0, y * W, y * W + side); p.fill(0, (y + 1) * W - side, (y + 1) * W); }
+            w.picture(t, p);
+        }
+        const s = sound(tv);
+        for (let i = 0; i < s.length; i += 1600) w.sound(i / 16000, s.subarray(i, i + 1600));
+        assert.deepEqual(w.verdict().breaks, [], `${side} columns`);
     }
-    // And from the pictures themselves: twice, with cuts and silences, but sides as wide as 4:3 has them.
-    const w = new Watcher(), tv = { seconds: 1200, ads: ADS, logo: false };
-    for (const { t, p } of television(tv)) {
-        if (inside(ADS, t)) for (let y = 0; y < H; y++) { p.fill(0, y * W, y * W + 48); p.fill(0, (y + 1) * W - 48, (y + 1) * W); }
-        w.picture(t, p);
-    }
-    const s = sound(tv);
-    for (let i = 0; i < s.length; i += 1600) w.sound(i / 16000, s.subarray(i, i + 1600));
-    assert.deepEqual(w.verdict().breaks, []);
 });
 
-test('adverts in a shrunk picture need no more than one pause in the sound', () => {
-    // A break of 24 Dec 2026 had a single silence, just long enough to count on some readings.
-    const ads = [[900, 1080], [2400, 2520]], ad = (t) => inside(ads, t);
-    near(made({ busy: ad, pauses: [1070, 2410], shrunk: t => (ad(t) ? 11 : 0), marks: [() => true] }).breaks, ads);
+test('a channel that shrinks its adverts does so every time: one of them may have a single pause', () => {
+    // 24 Dec 2026: 5 of 16 breaks had fewer than 3 silences.
+    const ads = [300, 800, 1300, 1800, 2300].map(a => [a, a + 120]), ad = (t) => inside(ads, t);
+    near(made({ busy: ad, quiet: ads.slice(1).flatMap(every30), pauses: [360], shrunk: t => (ad(t) ? 11 : 0), marks: [() => true] }).breaks, ads);
 });
 
-test('with a logo that never goes, the score box alone does not make a break of half-time or of talk after the match', () => {
-    const studio = [1500, 2036], after = [3000, 3600], ads = [2400, 2580];
-    const play = (t) => !inside([studio, after, ads], t);
-    const v = made({ busy: t => !play(t), black: [1502, 1700, 2034, 3002, 3300], quiet: every30(ads), marks: [() => true, play] });
-    near(v.breaks, [ads]); // real adverts under that logo are still found: silences all the way through
+// What is not play and not adverts either, on each kind of channel. A studio changes picture as often as adverts do, its talk pauses
+// every few seconds, and a sting (the sound gone, or a black picture) opens and closes each of its items.
+const CHANNELS = { 'a logo that goes in adverts': (m) => [m.logo, m.score], 'a logo that never goes': (m) => [() => true, m.score],
+    'only the score box': (m) => [m.score], 'the logo gone in the studio too': (m) => [m.score, m.score] };
+const PLACES = {
+    'half-time': { studio: [[1500, 1620], [1800, 2100], [2280, 2400]], ads: [[1620, 1800], [2100, 2280]] },
+    'an innings break': { studio: [[1500, 1680], [1860, 2700]], ads: [[1680, 1860], [2700, 2880]] },
+    'a rain delay': { studio: [[1200, 1500], [1650, 2600]], ads: [[1500, 1650]] },
+    'before the game': { studio: [[0, 500], [680, 900]], ads: [[500, 680]] },
+    'after the game': { studio: [[3000, 3200], [3320, 3600]], ads: [[3200, 3320]] },
+    'after the game, without adverts': { studio: [[3000, 3600]], ads: [] },
+    'half-time without adverts': { studio: [[1500, 2036]], ads: [] }
+};
+for (const [channel, marks] of Object.entries(CHANNELS)) {
+    test(`programme that is not play is never a break, on a channel with ${channel}`, () => {
+        for (const [place, { studio, ads }] of Object.entries(PLACES)) for (const sting of ['quiet', 'black', 'none']) for (const item of [45, 60, 90, 170]) {
+            const talk = (t) => inside(studio, t), ad = (t) => inside(ads, t);
+            const items = studio.flatMap(([a, b]) => Array.from({ length: Math.floor((b - a) / item) + 1 }, (_, k) => 2 * Math.round((a + k * item) / 2)))
+                .filter(t => !ads.some(([a, b]) => t >= a - 66 && t <= b + 66)); // a sting next to adverts cannot be told from them
+            const v = made({ busy: t => talk(t) || ad(t), quiet: [...ads.flatMap(every30), ...(sting === 'quiet' ? items : [])], black: sting === 'black' ? items : [],
+                pauses: studio.flatMap(([a, b]) => Array.from({ length: Math.floor((b - a) / 7) }, (_, k) => a + 3 + k * 7)),
+                marks: marks({ logo: t => !ad(t), score: t => !talk(t) && !ad(t) }) });
+            try { near(v.breaks, ads); } catch (err) { err.message = `${place}, sting ${sting} every ${item} s: ${err.message}`; throw err; }
+        }
+    });
+}
+
+test('studio between two breaks, without the logo, is not in either', () => {
+    const ads = [[2700, 2790], [3090, 3210]], bare = (t) => t >= 2700 && t < 3210;
+    near(made({ busy: bare, quiet: ads.flatMap(every30), marks: [t => !bare(t)] }).breaks, ads);
 });
 
 test('at the end of the file too a break ends at a silence', () => {
@@ -141,9 +167,10 @@ test('the logo hidden while the picture hardly changes is not a break', () => {
 });
 
 test('adverts shown in a shrunk picture are found with no mark to go by', () => {
-    const v = look({ seconds: 1200, ads: ADS, logo: false, shrink: true });
+    const ads = [[120, 240], [400, 520], [680, 800], [960, 1080]];
+    const v = look({ seconds: 1200, ads, logo: false, shrink: true });
     assert.equal(v.judged, true);
-    near(v.breaks, ADS);
+    near(v.breaks, ads);
 });
 
 test('it does not judge what it has nothing to go by', () => {
