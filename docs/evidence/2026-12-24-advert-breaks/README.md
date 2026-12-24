@@ -19,3 +19,6 @@ Six recordings, small copies (384x216, key frames and sound). No pictures here: 
 - Full size, first try (b82af207): 212 lost 6 of its 8 breaks and ffmpeg took 2.7 GB. ffmpeg starts its sound filters again where the sound's
   format changes, and `aresample=first_pts=0` then wrote silence from 0 each time: 32 hours of sound for 3.5. The small copies had one
   format throughout and hid it. Sound is now placed by its own times; a test changes between stereo and 5.1 and starts it late.
+- Full size, second try (8ce33706): every break came too early, by up to 5 minutes. The sound's times came on ffmpeg's log beside the
+  pictures', and lines from two threads mixed. Sound now comes with its times inside (FLV), and a run whose pictures and times do not
+  match up fails. Small copies did not show this one either: only a full-size run counts as proof.
