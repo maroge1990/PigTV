@@ -243,7 +243,9 @@ test("a rule's booking is left to its rule, one being cancelled stays, and neith
     stays('being cancelled');
     d.prepare('UPDATE scheduled_recordings SET cancelling = NULL WHERE id = ?').run(s.id);
     const there = await book({ programStart: T + H, programEnd: T + 2 * H });
+    d.prepare('INSERT INTO schedule_joined (schedule_id) VALUES (?)').run(there.id);
     stays('another has it');
+    assert.equal(scheduled.joins().size, 0, 'a rule\'s that joined it on air gives way no more: it is the only one with the game');
     scheduled.setStatus(there.id, 'cancelled');
     engine.followGuide();
     assert.equal(times(s.id)[0], H);
