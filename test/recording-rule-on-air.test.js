@@ -371,6 +371,35 @@ test('a join cancelled before every rule has noted it holds back their later sho
     assert.ok(asked);
 });
 
+// Codex on 4.22.1: the rule was older than the cancelled join, however lately its game had been asked for
+test('Record pressed again on a game whose join was cancelled is a new ask, of that rule alone and until the next cancel', async () => {
+    const start = (...more) => { again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); espn(-20, { state: 'live' }); rule('game', 'Arsenal v Chelsea', { game: ID }); more.forEach(k => rule(...k)); guide = [listing('one', -30, 40)]; };
+    const cancel = () => engine.cancelScheduled(active()[0].id, { byViewer: true }), press = () => { const r = rules.create({ kind: 'game', gameId: ID }); assert.equal(r.existing, true, r.error); }, wait = () => new Promise(r => setTimeout(r, 5));
+    const later = async () => { guide = [listing('two', 30, 140)]; return booked(); };
+    start(); assert.deepEqual(await booked(), ['one -30']); await cancel(); await wait(); press();
+    assert.deepEqual(await later(), ['two 30']);
+    start(); await booked(); await wait(); press(); await wait(); await cancel(); // asked first, cancelled after
+    assert.deepEqual(await later(), []);
+    start(['sport', 'EPL']); await booked(); await cancel(); await wait(); press();
+    sqlite.getDb().exec("UPDATE recording_rules SET enabled = 0 WHERE kind = 'game'; DELETE FROM recording_rule_hits WHERE rule_id = (SELECT id FROM recording_rules WHERE kind = 'sport')");
+    assert.deepEqual(await later(), [], 'the other keeps to the cancel');
+    // asked for again while the cancelled one is still closing: a pass then does not undo it
+    start(['sport', 'EPL']); await booked(); const [join] = active();
+    scheduled.setCancelling(join.id, true); scheduled.setViewerNo(join.id, true); await wait(); press();
+    await booked(); scheduled.setStatus(join.id, 'cancelled'); scheduled.setCancelling(join.id, false);
+    assert.deepEqual(await later(), ['two 30']);
+});
+
+test('one day of a game over several, joined and cancelled, holds back no other day for another rule', async () => {
+    rule('game', 'Australia v India', { game: TEST.id }); sqlite.getDb().exec('UPDATE recording_rules SET enabled = 0'); rule('sport', 'Cricket');
+    espn(-60, { ...TEST, state: 'live' }); guide = [day('one', -10, 180)];
+    assert.deepEqual(await booked(), ['one -10']);
+    await engine.cancelScheduled(active()[0].id, { byViewer: true });
+    rules.remove(sqlite.getDb().prepare("SELECT id FROM recording_rules WHERE kind = 'sport'").get().id);
+    sqlite.getDb().exec('UPDATE recording_rules SET enabled = 1'); guide = [day('two', 24 * 60, 30 * 60)];
+    assert.deepEqual(await booked(), ['two 1440']);
+});
+
 test('no match is joined once it must be over, and a block is recorded until then', async () => {
     rule('team', 'Arsenal', { sport: 'Football' }); // football: 2 hours, half as much again
     const block = listing('one', -400, 960);
