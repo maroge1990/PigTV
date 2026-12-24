@@ -1,0 +1,243 @@
+From 0edcc2292c13e3d8ccf5ad770cc981b2ccd67d08 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 17:23:29 +0000
+Subject: [PATCH 19/19] Setup: the can't-reach-the-server page has no countdown
+ in words
+
+As every other error page (N11): the title, one line and Try again; the ring alone shows the wait, and the button says when a
+try is under way. The server address stays under the line.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../Sources/PigBase/ContentView+PigBase.swift |  8 ------
+ PigKit/Sources/PigKit/ContentView.swift       | 26 +++++++++----------
+ PigTVTests/BrandRulesTests.swift              |  1 -
+ PigTVTests/OfflineRetryTests.swift            |  5 ----
+ PigTVTests/ShellJourneyRulesTests.swift       | 14 ++++------
+ PigTVUITests/OfflineUITests.swift             | 15 +++--------
+ TESTING.md                                    |  2 +-
+ docs/ARCHITECTURE.md                          |  2 +-
+ 8 files changed, 23 insertions(+), 50 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/ContentView+PigBase.swift b/PigKit/Sources/PigBase/ContentView+PigBase.swift
+index 3473f8c..e265f4d 100644
+--- a/PigKit/Sources/PigBase/ContentView+PigBase.swift
++++ b/PigKit/Sources/PigBase/ContentView+PigBase.swift
+@@ -7,18 +7,10 @@ nonisolated package enum RetryCountdown {
+     /// The ring advances once a second (its clock, not a transition).
+     package static let tick: TimeInterval = 1
+ 
+-    /// Whole seconds until the next attempt (20 … 0).
+-    package static func remaining(from start: Date, now: Date) -> Int {
+-        let left = period - now.timeIntervalSince(start)
+-        return max(0, Int(left.rounded(.up)))
+-    }
+-
+     /// How much of the ring is still drawn: 1 at the attempt, 0 when the next one is due.
+     package static func fraction(from start: Date, now: Date) -> Double {
+         min(1, max(0, (period - now.timeIntervalSince(start)) / period))
+     }
+-
+-    package static func text(_ seconds: Int) -> String { "Trying again in \(seconds) second\(seconds == 1 ? "" : "s")" }
+ }
+ 
+ /// The pig mark inside the retry ring: the pink arc is the time left before the next attempt. The Offline screen draws it
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index 8cdafe3..0bb45aa 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -231,7 +231,7 @@ private extension View {
+ }
+ 
+ /// Offline (D-44 batch 6, R5-Offline-*): the pig inside a ring that empties over the 20 seconds to the next automatic
+-/// retry, the server's address, Try now (the rose primary) and Use a different server.
++/// retry (the ring alone shows the wait, N11), the server's address, Try again (the rose primary) and Use a different server.
+ /// The Downloads page opened from the Offline screen (iPad and iPhone).
+ struct OfflineDownloadsSession: Identifiable {
+     let id = UUID()
+@@ -258,19 +258,14 @@ struct UnreachableView: View {
+                 PigPageBackground()
+                 VStack(spacing: OfflineMetrics.spacing) {
+                     TimelineView(.periodic(from: .now, by: 1)) { context in
+-                        VStack(spacing: OfflineMetrics.spacing) {
+-                            RetryRing(fraction: model.authBusy ? 1 : RetryCountdown.fraction(from: started, now: context.date))
+-                            Text(notice.title).font(OfflineType.title).multilineTextAlignment(.center)
+-                                .accessibilityAddTraits(.isHeader)
+-                            Text(model.authBusy ? "Trying again…" : RetryCountdown.text(RetryCountdown.remaining(from: started, now: context.date)))
+-                                .font(OfflineType.countdown).pigFigures()
+-                                .foregroundStyle(Color.pigSecondary)
+-                                .accessibilityIdentifier("offline.countdown")
+-                        }
++                        RetryRing(fraction: model.authBusy ? 1 : RetryCountdown.fraction(from: started, now: context.date))
+                     }
++                    Text(notice.title).font(OfflineType.title).multilineTextAlignment(.center)
++                        .accessibilityAddTraits(.isHeader)
+                     Text(notice.message).font(OfflineType.message).multilineTextAlignment(.center).foregroundStyle(Color.pigSecondary)
+                         .frame(maxWidth: OfflineMetrics.messageWidth)
+                         .fixedSize(horizontal: false, vertical: true)
++                        .accessibilityIdentifier("offline.message")
+                     Text(model.serverText).font(OfflineType.address).fontDesign(.monospaced).foregroundStyle(Color.pigSecondary)
+                         .lineLimit(1)
+                         .padding(.horizontal, PigSpacing.m).padding(.vertical, PigSpacing.s)
+@@ -289,7 +284,8 @@ struct UnreachableView: View {
+ 
+     @ViewBuilder
+     private var actions: some View {
+-        let tryNow = Button(PageWords.tryAgain) { Task { await attempt() } }
++        // The ring is hidden from VoiceOver, so the button says a try is under way (as `PigErrorState`).
++        let tryNow = Button(model.authBusy ? PageWords.tryingAgain : PageWords.tryAgain) { Task { await attempt() } }
+             .pigPrimaryButton()
+             .disabled(model.authBusy)
+             .accessibilityIdentifier("offline.tryNow")
+@@ -330,7 +326,11 @@ struct UnreachableView: View {
+     }
+ 
+     private func attempt() async {
+-        if !model.authBusy { await model.restore() }
++        if !model.authBusy {
++            // The wait is a ring VoiceOver does not hear: each try is said, also the ones the page starts by itself.
++            AccessibilityNotification.Announcement(PageWords.tryingAgain).post()
++            await model.restore()
++        }
+         started = Date()
+     }
+ }
+@@ -338,12 +338,10 @@ struct UnreachableView: View {
+ nonisolated enum OfflineType {
+     #if os(tvOS)
+     static let title: Font = .system(size: PigType.hero, weight: .heavy)
+-    static let countdown: Font = .system(size: PigType.cardTitle, weight: .semibold)
+     static let message: Font = .system(size: PigType.body)
+     static let address: Font = .system(size: PigType.secondary)
+     #else
+     static let title: Font = .title.weight(.heavy)
+-    static let countdown: Font = .headline
+     static let message: Font = .subheadline
+     static let address: Font = .footnote
+     #endif
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index 6d0c26b..67ee02b 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -726,7 +726,6 @@ final class BrandRulesTests: XCTestCase {
+         ("SportGameCard.swift", "Text(scores[index])", 1), ("SportGameCard.swift", "Text(SportFrontText.cardClock(", 1),
+         ("SportSkeletonViews.swift", "Text(score).font(SportSkeletonType.score)", 1),
+         ("DetailComponents.swift", "Text(verbatim: number)", 1), ("OnNowList.swift", "Text(programme.timeRange)", 1),
+-        ("ContentView.swift", "RetryCountdown.text(", 2),
+         ("RecordPage.swift", "let valueText = Text(words)", 1), ("RecordPage.swift", "Text(when).font(Metrics.meta)", 1),
+         ("GuideChrome.swift", "Text(times)", 1), ("SportFollowSettingsView.swift", "Text(seconds.map(ScoreDelay.text)", 1),
+         ("ScheduledPage.swift", "Text(item.start.formatted(", 4), ("DetailScreens.swift", "Text(programme.durationText)", 1),
+diff --git a/PigTVTests/OfflineRetryTests.swift b/PigTVTests/OfflineRetryTests.swift
+index 0fc8561..f3b5c79 100644
+--- a/PigTVTests/OfflineRetryTests.swift
++++ b/PigTVTests/OfflineRetryTests.swift
+@@ -5,13 +5,8 @@ import XCTest
+ final class OfflineRetryTests: XCTestCase {
+     func testTheRingCountsDownTwentySecondsFromTheLastAttempt() {
+         let start = Date(timeIntervalSince1970: 1000)
+-        XCTAssertEqual(RetryCountdown.remaining(from: start, now: start), 20)
+-        XCTAssertEqual(RetryCountdown.remaining(from: start, now: start.addingTimeInterval(5.5)), 15, "whole seconds, rounded up")
+-        XCTAssertEqual(RetryCountdown.remaining(from: start, now: start.addingTimeInterval(25)), 0)
+         XCTAssertEqual(RetryCountdown.fraction(from: start, now: start), 1)
+         XCTAssertEqual(RetryCountdown.fraction(from: start, now: start.addingTimeInterval(5)), 0.75, accuracy: 0.0001)
+         XCTAssertEqual(RetryCountdown.fraction(from: start, now: start.addingTimeInterval(30)), 0)
+-        XCTAssertEqual(RetryCountdown.text(14), "Trying again in 14 seconds")
+-        XCTAssertEqual(RetryCountdown.text(1), "Trying again in 1 second")
+     }
+ }
+diff --git a/PigTVTests/ShellJourneyRulesTests.swift b/PigTVTests/ShellJourneyRulesTests.swift
+index 2694510..d4df84f 100644
+--- a/PigTVTests/ShellJourneyRulesTests.swift
++++ b/PigTVTests/ShellJourneyRulesTests.swift
+@@ -64,21 +64,17 @@ final class ShellJourneyRulesTests: XCTestCase {
+         XCTAssertFalse(screen.exists("signin.pair"))
+     }
+ 
+-    /// OfflineUITests.testTheRingCountsDownAndADifferentServerOpensSignInAtTheServer, without the focus.
+-    func testOfflineCountsDownAndADifferentServerOpensSignInAtTheServer() async throws {
++    /// OfflineUITests.testADifferentServerOpensSignInAtTheServer, without the focus.
++    func testOfflineSaysOneLineAndADifferentServerOpensSignInAtTheServer() async throws {
+         let app = AppModel()
+         app.injectHomeFixture()
+         app.serverText = "http://pigtv.local:3000"
+         let screen = try HostedScreen(UnreachableView(model: app, notice: .unreachable, offlineDownloads: .constant(nil))
+             .buttonStyle(PigSecondaryButtonStyle()))
+         self.screen = screen
+-        func seconds() -> Int? {
+-            screen.element("offline.countdown")?.label.split(separator: " ").compactMap { Int($0) }.first
+-        }
+-        let countdown = try await screen.find("offline.countdown")
+-        XCTAssertTrue(countdown.label.hasPrefix("Trying again in "), countdown.label)
+-        let first = try XCTUnwrap(seconds())
+-        try await screen.until("the countdown never moved") { (seconds() ?? first) < first }
++        let message = try await screen.find("offline.message")
++        XCTAssertEqual(message.label, OfflineNotice.unreachableMessage)
++        XCTAssertFalse(screen.exists("offline.countdown"), "N11: the ring alone shows the wait")
+         XCTAssertTrue(screen.exists("offline.tryNow"))
+         try await press(screen, "offline.otherServer")
+         try await screen.find(field: "signin.address", "Server address", "Sign in should open at the server")
+diff --git a/PigTVUITests/OfflineUITests.swift b/PigTVUITests/OfflineUITests.swift
+index 2552750..eacf2eb 100644
+--- a/PigTVUITests/OfflineUITests.swift
++++ b/PigTVUITests/OfflineUITests.swift
+@@ -1,26 +1,19 @@
+ import XCTest
+ 
+ #if os(tvOS)
+-/// D-44 batch 6 (R5-Offline-TV): offline, the pig sits in a ring counting down to the next retry, with Try now (focused)
++/// D-44 batch 6 (R5-Offline-TV): offline, the pig sits in a ring that empties until the next retry, with Try again (focused)
+ /// and Use a different server, which opens Sign in at the server (PIGTV_UI_TEST_SCREEN=unreachable).
+ final class OfflineUITests: XCTestCase {
+-    private func seconds(_ element: XCUIElement) -> Int? {
+-        element.label.split(separator: " ").compactMap { Int($0) }.first
+-    }
+-
+     @MainActor
+-    func testTheRingCountsDownAndADifferentServerOpensSignInAtTheServer() throws {
++    func testADifferentServerOpensSignInAtTheServer() throws {
+         continueAfterFailure = false
+         let app = XCUIApplication()
+         app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "unreachable"
+         app.launchEnvironment["PIGTV_UI_TEST_APPEARANCE"] = "dark"
+         app.launch()
+-        let countdown = app.staticTexts["offline.countdown"]
+-        XCTAssertTrue(countdown.waitForExistence(timeout: 10), app.debugDescription)
+-        XCTAssertTrue(countdown.label.hasPrefix("Trying again in "), countdown.label)
+-        let first = try XCTUnwrap(seconds(countdown))
+-        XCTAssertTrue(waitUntil(6) { (self.seconds(countdown) ?? first) < first }, "the countdown never moved: \(countdown.label)")
+         let tryNow = app.buttons["offline.tryNow"]
++        XCTAssertTrue(tryNow.waitForExistence(timeout: 10), app.debugDescription)
++        XCTAssertFalse(app.staticTexts["offline.countdown"].exists, "N11: the ring alone shows the wait")
+         XCTAssertTrue(waitUntil(5) { tryNow.hasFocus }, "Try now should take the focus")
+         let other = app.buttons["offline.otherServer"]
+         XCUIRemote.shared.press(.right)
+diff --git a/TESTING.md b/TESTING.md
+index e724a5c..b85d0d7 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -240,7 +240,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+ - `SettingsUITests`, `SignInUITests`, `OfflineUITests` (push tier; D-44 batch 6, Apple 129–133): the Settings menu beside
+   its page (the page follows the focus; Diagnostics on the TV), Sign out confirming in its row (Stay signed in focused,
+   Menu cancels, Sign out signs out), Settings › Sport's Score delay stepping; Sign in's server step and two tiles (Change,
+-  Username and password, Menu back); Offline's countdown, Try now focused, and Use a different server opening Sign in at
++  Username and password, Menu back); Offline's one line, Try again focused, and Use a different server opening Sign in at
+   the server. Unit: `SettingsMenuTests`, `SettingsSportTests` (Score delay's PUT and 409 on a `URLProtocol`, the logo
+   match), `SignInStepTests`, `OfflineRetryTests`.
+ - `SportPhoneFrontUITests` (Apple 139, iPhone only; the tvOS tiers skip it): the iPhone front page on
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index bc4627b..818d4a6 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -646,7 +646,7 @@ controls are not used for live play.
+   tiles: Pair with browser (recommended, the one rose primary, focused) and
+   Username and password (the fields, Sign in, Back/Menu). A saved server opens on the tiles (`SignInStep.opening`).
+ - **Offline** (`UnreachableView`): the pig inside a ring that empties over the 20 s to the next automatic retry
+-  (`RetryCountdown`, pure; restarted after each attempt), "Trying again in N seconds", the reason, the address, Try now
++  (`RetryCountdown`, pure; restarted after each attempt), the reason in one line, the address, Try again
+   (the rose primary) and Use a different server.
+ 
+ ### Settings › Sport (C-U, #200)
+-- 
+2.43.0
+

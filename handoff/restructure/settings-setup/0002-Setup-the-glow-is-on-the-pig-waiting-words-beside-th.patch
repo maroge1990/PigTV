@@ -1,0 +1,282 @@
+From 33c7988570bd773e7a3fc4a913252183f8e85d3a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:11 +0000
+Subject: [PATCH 05/19] Setup: the glow is on the pig, waiting words beside the
+ spinner, tiles one height
+
+Also "on another device", and words alone on the can't-reach-the-server page's buttons.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ PigKit/Sources/PigBase/TVActionStyle.swift | 20 +++++----
+ PigKit/Sources/PigKit/ContentView.swift    |  6 +--
+ PigKit/Sources/SettingsUI/SignInView.swift | 49 ++++++++++++++--------
+ PigTVTests/SetupLookTests.swift            | 16 +++++++
+ 4 files changed, 62 insertions(+), 29 deletions(-)
+ create mode 100644 PigTVTests/SetupLookTests.swift
+
+diff --git a/PigKit/Sources/PigBase/TVActionStyle.swift b/PigKit/Sources/PigBase/TVActionStyle.swift
+index 4494920..8b51990 100644
+--- a/PigKit/Sources/PigBase/TVActionStyle.swift
++++ b/PigKit/Sources/PigBase/TVActionStyle.swift
+@@ -72,7 +72,7 @@ package struct PigSecondaryButtonStyle: ButtonStyle {
+     /// Rule 33: the fill at rest, on every platform.
+     package static let restFill = Color.pigFillSecondary
+     /// 1.12.1 (FIXES.md item A, Mark 16 Dec): the touch words are the text colour, not the grey `pigSecondary`, which on
+-    /// the translucent fill over a banner's artwork or a pop-up was hard to read ("From start", now "Start again"). The TV's are white
++    /// the translucent fill over a banner's artwork or a pop-up was hard to read ("Start again"). The TV's are white
+     /// already (the shared focus surface's primary).
+     package static let touchWords = Color.pigText
+ 
+@@ -484,25 +484,27 @@ nonisolated package enum PigPageHeaderMetrics {
+ 
+ /// Sign-in brand block: a static halo (the splash's values) centred on the pig mark only, on top of the page's
+ /// corner-bloom canvas (OnboardingView sits on `PigPageBackground`). No card fill, and nothing behind the text fields:
+-/// radiance stays off forms. The pig is the stacked lockup's, `markInkWidth` wide, at the block's top leading padding.
++/// radiance stays off forms. The pig is the stacked lockup's, `pigInkWidth` wide, centred at the block's top (the glow was
++/// placed for the old lockup, on the left).
+ package struct PigIdentityBackdrop: View {
+-    package static let markInkWidth: CGFloat = 150
++    package let pigInkWidth: CGFloat
+     @Environment(\.colorScheme) private var scheme
+     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+     package var body: some View {
+-        ZStack(alignment: .topLeading) {
++        ZStack(alignment: .top) {
+             if !reduceTransparency {
+-                let r = BrandLayout.haloRadius / BrandLayout.pigInkWidth * Self.markInkWidth
++                let r = BrandLayout.haloRadius / BrandLayout.pigInkWidth * pigInkWidth
+                 RadialGradient(stops: BrandLayout.halo(dark: scheme == .dark).gradientStops,
+                                center: .center, startRadius: 0, endRadius: r)
+                     .frame(width: 2 * r, height: 2 * r)
+-                    .offset(x: DetailMetrics.heroPadding + Self.markInkWidth / 2 - r,
+-                            y: DetailMetrics.heroPadding + PigLockup.pigInkHeight(forWidth: Self.markInkWidth) / 2 - r)
++                    .offset(y: DetailMetrics.heroPadding + PigLockup.pigInkHeight(forWidth: pigInkWidth) / 2 - r)
+             }
+         }
+-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
++        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+         .allowsHitTesting(false).accessibilityHidden(true)
+     }
+ 
+-    package init() {}
++    package init(pigInkWidth: CGFloat) {
++        self.pigInkWidth = pigInkWidth
++    }
+ }
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index c7b4eea..9293a18 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -289,11 +289,11 @@ struct UnreachableView: View {
+ 
+     @ViewBuilder
+     private var actions: some View {
+-        let tryNow = Button(PageWords.tryAgain, systemImage: "arrow.clockwise") { Task { await attempt() } }
++        let tryNow = Button(PageWords.tryAgain) { Task { await attempt() } }
+             .pigPrimaryButton()
+             .disabled(model.authBusy)
+             .accessibilityIdentifier("offline.tryNow")
+-        let other = Button("Use a different server", systemImage: "server.rack") {
++        let other = Button("Use a different server") {
+             model.signInAtServer = true
+             showSignIn = true
+         }
+@@ -303,7 +303,7 @@ struct UnreachableView: View {
+         let credential = model.savedCredentialFingerprint()
+         let hasDownloads = RecordingDownloads.shared.manifestUnreadable
+             || (address.map { !RecordingDownloads.shared.list(server: $0, credential: credential).isEmpty } ?? false)
+-        let watch = Button("Watch downloads", systemImage: "arrow.down.circle") {
++        let watch = Button("Watch downloads") {
+             guard let address else { return }
+             // No token: the offline page asks the server nothing.
+             offlineDownloads = OfflineDownloadsSession(client: APIClient(address: address), credential: model.savedCredentialFingerprint())
+diff --git a/PigKit/Sources/SettingsUI/SignInView.swift b/PigKit/Sources/SettingsUI/SignInView.swift
+index ac7e861..59061ff 100644
+--- a/PigKit/Sources/SettingsUI/SignInView.swift
++++ b/PigKit/Sources/SettingsUI/SignInView.swift
+@@ -104,7 +104,7 @@ package struct OnboardingView: View {
+         VStack(spacing: SignInMetrics.brandSpacing) {
+             PigLockup(kind: .stacked, pigInkWidth: SignInMetrics.pigInk, trimmedToInk: true)
+                 .padding(DetailMetrics.heroPadding)
+-                .background { PigIdentityBackdrop() }
++                .background { PigIdentityBackdrop(pigInkWidth: SignInMetrics.pigInk) }
+                 .padding(-DetailMetrics.heroPadding)
+             Text(SignInMetrics.welcome).font(SignInType.welcome).multilineTextAlignment(.center)
+                 .accessibilityAddTraits(.isHeader)
+@@ -133,11 +133,11 @@ package struct OnboardingView: View {
+                 .font(SignInType.hint).foregroundStyle(Color.pigSecondary)
+             errorNote
+             HStack(spacing: PigSpacing.m) {
+-                Button("Continue", systemImage: "arrow.right", action: continueToMethod)
++                Button("Continue", action: continueToMethod)
+                     .pigPrimaryButton()
+                     .disabled(model.authBusy || model.serverText.trimmingCharacters(in: .whitespaces).isEmpty)
+                     .accessibilityIdentifier("signin.continue")
+-                if model.authBusy { ProgressView("Checking…") }
++                if model.authBusy { SignInWait("Checking…") }
+             }
+             StepHeading(number: 2, title: "How to sign in", active: false).padding(.top, PigSpacing.s)
+         }
+@@ -154,13 +154,13 @@ package struct OnboardingView: View {
+     private var serverChip: some View {
+         HStack(spacing: PigSpacing.m) {
+             if model.checkedServer == model.serverText {
+-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.pigSuccess)
++                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.pigSuccessText)
+                     .font(SignInType.chipIcon).accessibilityLabel("Reached")
+             } else {
+                 StepNumber(number: 1, active: false)
+             }
+             VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                Text("SERVER").font(SignInType.eyebrow).tracking(1).foregroundStyle(Color.pigSecondary)
++                Text("Server").font(SignInType.eyebrow).foregroundStyle(Color.pigSecondary)
+                 Text(SignInStep.shortAddress(model.serverText)).font(SignInType.chipValue).fontDesign(.monospaced).lineLimit(1)
+             }
+             Spacer(minLength: 12)
+@@ -209,7 +209,9 @@ package struct OnboardingView: View {
+             if SignInMetrics.stacksTiles {
+                 VStack(spacing: SignInMetrics.tileSpacing) { tiles }
+             } else {
++                // Both tiles as tall as the taller one.
+                 HStack(alignment: .top, spacing: SignInMetrics.tileSpacing) { tiles }
++                    .fixedSize(horizontal: false, vertical: true)
+                     #if os(tvOS)
+                     .focusSection()
+                     #endif
+@@ -218,10 +220,10 @@ package struct OnboardingView: View {
+             // #280: a saved sign-in that was refused is tried again from its note ("Try again"); otherwise it is offered
+             // (also under a note about another attempt, whose own "Try again" retries that attempt: review of 205, M2).
+             if model.canRestore && model.signInRetry != .saved {
+-                Button("Use saved sign-in", systemImage: "arrow.clockwise") { Task { await model.restore() } }
++                Button("Use saved sign-in") { Task { await model.restore() } }
+                     .disabled(model.authBusy)
+             }
+-            if model.authBusy { ProgressView("Connecting…") }
++            if model.authBusy { SignInWait("Connecting…") }
+         }
+         #if os(tvOS)
+         .defaultFocus($focus, .pair)
+@@ -245,17 +247,17 @@ package struct OnboardingView: View {
+                 .accessibilityIdentifier("signin.passwordField")
+             errorNote
+             HStack(spacing: PigSpacing.m) {
+-                Button("Sign in", systemImage: "person.crop.circle") { Task { await model.login() } }
++                Button("Sign in") { Task { await model.login() } }
+                     .pigPrimaryButton()
+                     .disabled(model.authBusy || model.serverText.isEmpty || model.username.isEmpty || model.password.isEmpty)
+                     .accessibilityIdentifier("signin.submit")
+                 #if os(iOS)
+                 // N5 (D-85): no Back button on the television; Menu goes back.
+-                Button("Back", systemImage: "chevron.left") { go(.method) }
++                Button("Back") { go(.method) }
+                     .disabled(model.authBusy)
+                     .accessibilityIdentifier("signin.back")
+                 #endif
+-                if model.authBusy { ProgressView("Connecting…") }
++                if model.authBusy { SignInWait("Connecting…") }
+             }
+             #if os(tvOS)
+             .focusSection()
+@@ -299,8 +301,8 @@ package struct OnboardingView: View {
+             Text("Open PigTV in your browser, sign in, then approve this code in Settings → Devices.")
+                 .font(SignInType.body)
+             Text("Expires \(pairing.expiry, style: .time)").font(SignInType.hint).foregroundStyle(Color.pigSecondary)
+-            ProgressView("Waiting for approval…")
+-            Button("Cancel pairing", systemImage: "xmark") { model.cancelPairing() }
++            SignInWait("Waiting for approval…")
++            Button("Cancel pairing") { model.cancelPairing() }
+                 .accessibilityIdentifier("signin.cancelPairing")
+         }
+         .padding(SignInMetrics.cardPadding)
+@@ -323,7 +325,7 @@ struct SignInErrorNote: View {
+     var body: some View {
+         HStack(alignment: .top, spacing: PigSpacing.m) {
+             Image(systemName: "exclamationmark.triangle").font(SignInType.body.weight(.semibold))
+-                .foregroundStyle(Color.pigWarning).accessibilityHidden(true)
++                .foregroundStyle(Color.pigWarningText).accessibilityHidden(true)
+             VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+                 Text(failure.title).font(SignInType.body.weight(.semibold))
+                     .accessibilityIdentifier("signin.error.title")
+@@ -331,7 +333,7 @@ struct SignInErrorNote: View {
+                     .fixedSize(horizontal: false, vertical: true)
+                     .accessibilityIdentifier("signin.error.check")
+                 if let retry {
+-                    Button(PageWords.tryAgain, systemImage: "arrow.clockwise", action: retry)
++                    Button(PageWords.tryAgain, action: retry)
+                         .pigSecondaryButton()
+                         .disabled(busy)
+                         .padding(.top, PigSpacing.xs)
+@@ -350,6 +352,19 @@ struct SignInErrorNote: View {
+     }
+ }
+ 
++/// A sign-in step's wait: the spinner beside its words, at the card's leading edge (the system's stacks them, centred).
++private struct SignInWait: View {
++    let words: String
++    init(_ words: String) { self.words = words }
++    var body: some View {
++        HStack(spacing: PigSpacing.s) {
++            ProgressView()
++            Text(words).font(SignInType.hint).foregroundStyle(Color.pigSecondary)
++        }
++        .accessibilityElement(children: .combine)
++    }
++}
++
+ /// "1 Server": the step's number in a disc, then its name.
+ private struct StepHeading: View {
+     let number: Int
+@@ -396,7 +411,7 @@ private struct SignInTile: View {
+             Text(detail).font(SignInType.body).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                 .opacity(0.85)
+         }
+-        .frame(maxWidth: .infinity, minHeight: SignInMetrics.tileHeight, alignment: .topLeading)
++        .frame(maxWidth: .infinity, minHeight: SignInMetrics.tileHeight, maxHeight: SignInMetrics.stacksTiles ? nil : .infinity, alignment: .topLeading)
+         .accessibilityElement(children: .combine)
+     }
+ }
+@@ -463,7 +478,7 @@ nonisolated enum SignInMetrics {
+     static let tileRadius = PigRadius.hero
+     static let stacksTiles = false
+     static let welcome = "Your channels. Your server."
+-    static let pairDetail = "The TV shows a code; approve it in PigTV on your phone or computer. No typing with the remote."
++    static let pairDetail = "The TV shows a code; approve it in PigTV on another device. No typing with the remote."
+     static let passwordDetail = "Type your PigTV account with the on-screen keyboard."
+     #else
+     static let width: CGFloat = 760
+@@ -484,7 +499,7 @@ nonisolated enum SignInMetrics {
+     static var stacksTiles: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+     static let welcome = "Your channels. Your server." // #243: one tagline on every platform
+     static var pairDetail: String {
+-        "The \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") shows a code; approve it in PigTV on your phone or computer."
++        "The \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") shows a code; approve it in PigTV on another device."
+     }
+     static let passwordDetail = "Type your PigTV account."
+     #endif
+diff --git a/PigTVTests/SetupLookTests.swift b/PigTVTests/SetupLookTests.swift
+new file mode 100644
+index 0000000..0ecd06b
+--- /dev/null
++++ b/PigTVTests/SetupLookTests.swift
+@@ -0,0 +1,16 @@
++import XCTest
++@testable import SettingsUI
++
++/// The look review's setup fixes (22 Dec 2026, app-review/FIXES-BY-SCREEN.md).
++final class SetupLookTests: XCTestCase {
++    func testSetupSaysAnotherDevice() {
++        XCTAssertTrue(SignInMetrics.pairDetail.contains("on another device"), SignInMetrics.pairDetail)
++        XCTAssertFalse(SignInMetrics.pairDetail.contains("phone"), SignInMetrics.pairDetail)
++    }
++
++    /// The glow follows the pig it is given.
++    func testTheGlowIsCentredOnThePig() throws {
++        let page = try SourceFiles.text("SignInView.swift")
++        XCTAssertTrue(page.contains("PigIdentityBackdrop(pigInkWidth: SignInMetrics.pigInk)"))
++    }
++}
+-- 
+2.43.0
+

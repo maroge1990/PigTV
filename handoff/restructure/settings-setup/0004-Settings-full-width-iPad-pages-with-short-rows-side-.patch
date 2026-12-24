@@ -1,0 +1,837 @@
+From a847998979b25f6cca1cea1e2ec1b52ce0f56a3b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:15 +0000
+Subject: [PATCH 15/19] Settings: full-width iPad pages with short rows side by
+ side
+
+Mark, 22 Dec: full width, short rows side by side, one column when upright.
+The Apple TV's menu is on the shared left edge, no title said twice, Diagnostics in plain words. A sport not followed can be read in light mode.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../Sources/PigShared/TopShelfSnapshot.swift  |  10 +-
+ PigKit/Sources/SettingsUI/SettingsView.swift  | 226 +++++++++++++-----
+ .../Sources/SportUI/SettingsPad+SportUI.swift |  14 ++
+ .../SportUI/SettingsSportHomeView.swift       |  22 +-
+ .../SportUI/SettingsView+SportUI.swift        |  90 ++++++-
+ .../SportUI/SportFollowSettingsView.swift     |  16 +-
+ PigTVTests/SettingsLookTests.swift            |  57 +++++
+ PigTVTests/SettingsSportLayoutTests.swift     |   6 +-
+ PigTVTests/TopShelfTests.swift                |   6 +-
+ 9 files changed, 363 insertions(+), 84 deletions(-)
+ create mode 100644 PigTVTests/SettingsLookTests.swift
+
+diff --git a/PigKit/Sources/PigShared/TopShelfSnapshot.swift b/PigKit/Sources/PigShared/TopShelfSnapshot.swift
+index 4da2349..a0b3658 100644
+--- a/PigKit/Sources/PigShared/TopShelfSnapshot.swift
++++ b/PigKit/Sources/PigShared/TopShelfSnapshot.swift
+@@ -553,8 +553,8 @@ nonisolated public enum TopShelfDiagnostics {
+     public static func lines(container: URL? = AppGroupStorage.containerURL,
+                       format: (Date) -> String = { $0.formatted(date: .abbreviated, time: .shortened) }) -> Lines {
+         guard let container, let url = TopShelfSnapshot.fileURL(in: container) else {
+-            return Lines(snapshot: "Not written: no App Group (entitlement or provisioning missing)",
+-                         extensionStatus: "Unknown: no App Group")
++            return Lines(snapshot: "Not working: this copy of PigTV can't reach it. Install PigTV again.",
++                         extensionStatus: "Can't tell: this copy of PigTV can't reach it")
+         }
+         let snapshot: String
+         if let data = try? Data(contentsOf: url) {
+@@ -564,10 +564,10 @@ nonisolated public enum TopShelfDiagnostics {
+             let when = (decoded?.savedAt ?? written).map(format) ?? "at an unknown time"
+             // Build 32: and how many card images it points at exist.
+             let cards = TopShelfCards.renderedCount(for: decoded, in: container)
+-            let items = count.map { "\($0) \($0 == 1 ? "item" : "items"), \(cards) \(cards == 1 ? "card" : "cards") rendered" }
+-            snapshot = "Written \(when), \(items ?? "unreadable") · App Group OK"
++            let items = count.map { "\($0) \($0 == 1 ? "item" : "items"), \(cards) \(cards == 1 ? "picture" : "pictures")" }
++            snapshot = "Updated \(when), \(items ?? "but it can't be read")"
+         } else {
+-            snapshot = "Not written yet · App Group OK"
++            snapshot = "Not updated yet"
+         }
+         let status = TopShelfExtensionStatus.read(container: container)
+             .map { "Last asked \(format($0.askedAt)): \($0.note)" }
+diff --git a/PigKit/Sources/SettingsUI/SettingsView.swift b/PigKit/Sources/SettingsUI/SettingsView.swift
+index 7044ed3..af654ff 100644
+--- a/PigKit/Sources/SettingsUI/SettingsView.swift
++++ b/PigKit/Sources/SettingsUI/SettingsView.swift
+@@ -80,7 +80,7 @@ nonisolated enum SettingsMenu {
+         guard !shown.isEmpty else { return [SettingsSummaryLine(label: "Categories", value: "None shown", muted: true)] }
+         let room = summaryLines
+         let listed = shown.count > room ? Array(shown.prefix(room - 1)) : shown
+-        return listed.map { SettingsSummaryLine(label: $0.name) }
++        return listed.map { SettingsSummaryLine(label: "", value: $0.name) }
+             + (shown.count > room ? [SettingsSummaryLine(label: "and \(shown.count - listed.count) more")] : [])
+     }
+ 
+@@ -178,6 +178,10 @@ package struct LibrarySettings: View {
+     @State private var phonePath: [SettingsPage] = []
+     /// 1.11.0 R9 (iPad): the page beside the menu and the deeper steps opened from it, drawn in its place.
+     @State private var padDetail = SettingsPadDetail()
++    #if os(iOS)
++    /// The window (the page and its safe area), for its margin.
++    @State private var padSize = CGSize.zero
++    #endif
+     #if os(tvOS)
+     @FocusState private var focusedPage: SettingsPage?
+     /// #279: the opened page and whether it is shown (the summary follows focus otherwise).
+@@ -324,6 +328,10 @@ package struct LibrarySettings: View {
+                 // second time, so the header jumped to the top of the screen; the iPad lays the columns out the same way.
+                 HStack(alignment: .top, spacing: SettingsMetrics.columnSpacing) {
+                     menu.frame(width: SettingsMetrics.menuWidth)
++                        #if os(tvOS)
++                        // The rows' focus room hangs outside the page's edge, so the rows themselves stand on it.
++                        .padding(.leading, -SettingsMetrics.menuPadding.leading)
++                        #endif
+                     #if os(tvOS)
+                     tvDetailView
+                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+@@ -367,6 +375,11 @@ package struct LibrarySettings: View {
+             .padTabRootTop("settings")
+             #if os(iOS)
+             .overlay(alignment: .topLeading) { if PadIdiom.isPad { SportPadPig() } }
++            .onGeometryChange(for: CGSize.self) { proxy in
++                let safe = proxy.safeAreaInsets
++                return CGSize(width: proxy.size.width + safe.leading + safe.trailing,
++                              height: proxy.size.height + safe.top + safe.bottom)
++            } action: { padSize = $0 }
+             #endif
+             // The app's page, not the system's blurred backdrop (build 28).
+             .pigTabRootBackdrop(isTab) // A19: pinned behind the tabs on the TV when a tab
+@@ -461,6 +474,9 @@ package struct LibrarySettings: View {
+                 }
+             }
+             .padding(SettingsMetrics.menuPadding)
++            #if os(iOS)
++            .padding(.leading, SettingsMetrics.menuLeading(margin: padMargin))
++            #endif
+         }
+         #if os(tvOS)
+         .focusSection()
+@@ -476,6 +492,11 @@ package struct LibrarySettings: View {
+         #endif
+     }
+ 
++    #if os(iOS)
++    /// The page's margin for this window (`PadMetrics`), as the corner pig's.
++    private var padMargin: Double { PadMetrics(width: Double(padSize.width), height: Double(padSize.height)).margin }
++    #endif
++
+     /// A press on a menu row: the page opens (on the television focus moves into it when it has anything to focus).
+     private func choose(_ item: SettingsPage) {
+         page = item
+@@ -516,8 +537,8 @@ package struct LibrarySettings: View {
+                                     value: (toggle.key == Labs.streamInfo ? streamInfo : Labs.isOn(toggle.key)) ? "On" : "Off")
+             }
+         case .diagnostics:
+-            return [SettingsSummaryLine(label: "Top Shelf snapshot", value: "Written or not"),
+-                    SettingsSummaryLine(label: "Top Shelf request", value: "Asked by tvOS or not")]
++            return [SettingsSummaryLine(label: "Home screen row", value: "When PigTV last updated it"),
++                    SettingsSummaryLine(label: "Apple TV", value: "When it last asked for it")]
+         case .about:
+             return [SettingsSummaryLine(label: "App", value: "\(Self.appVersion) (\(Self.appBuild))"),
+                     SettingsSummaryLine(label: "Server", value: model.serverInfo?.identity ?? "unknown")]
+@@ -569,11 +590,23 @@ package struct LibrarySettings: View {
+             SettingsAccountPage(model: model, showsTitle: !compact) { if !isTab { dismiss() } }
+         case .appearance:
+             SettingsPageBody(title: item.title, showsTitle: !compact) {
++                #if os(iOS)
++                if PadIdiom.isPad { Section { SettingsPadGrid { appearanceRows } } } else { Section { appearanceRows } }
++                #else
+                 Section { appearanceRows }
++                #endif
+             }
+         case .labs:
+             SettingsPageBody(title: item.title, showsTitle: !compact) {
++                #if os(iOS)
++                if PadIdiom.isPad {
++                    Section { SettingsPadGrid { ForEach(Labs.toggles) { LabsToggleRow(toggle: $0).padding(.vertical, PigSpacing.s).settingsPadCard() } } }
++                } else {
++                    Section { ForEach(Labs.toggles) { LabsToggleRow(toggle: $0) } }
++                }
++                #else
+                 Section { ForEach(Labs.toggles) { LabsToggleRow(toggle: $0).settingsFirstFocus($0.id == Labs.toggles.first?.id) } }
++                #endif
+             }
+         case .diagnostics:
+             SettingsPageBody(title: item.title, showsTitle: !compact) {
+@@ -584,11 +617,21 @@ package struct LibrarySettings: View {
+             }
+         case .about:
+             SettingsPageBody(title: item.title, showsTitle: !compact) {
+-                Section {
+-                    SettingsRow("App", value: "\(Self.appVersion) (\(Self.appBuild))")
+-                    SettingsRow("Server", value: model.serverInfo?.identity ?? "Unknown")
+-                    GuideSpeedReadoutRows() // #362
++                #if os(iOS)
++                if PadIdiom.isPad {
++                    Section {
++                        SettingsPadGrid {
++                            SettingsPadValueRow("App", value: "\(Self.appVersion) (\(Self.appBuild))").settingsPadCard()
++                            SettingsPadValueRow("Server", value: model.serverInfo?.identity ?? "Unknown").settingsPadCard()
++                        }
++                    }
++                    Section { GuideSpeedReadoutRows() }
++                } else {
++                    aboutRows
+                 }
++                #else
++                aboutRows
++                #endif
+                 if !isTab {
+                     Section { Button("Done") { dismiss() } }
+                 }
+@@ -596,6 +639,14 @@ package struct LibrarySettings: View {
+         }
+     }
+ 
++    private var aboutRows: some View {
++        Section {
++            SettingsRow("App", value: "\(Self.appVersion) (\(Self.appBuild))")
++            SettingsRow("Server", value: model.serverInfo?.identity ?? "Unknown")
++            GuideSpeedReadoutRows() // #362
++        }
++    }
++
+     private var appearanceRows: some View {
+         ForEach(["system", "light", "dark"], id: \.self) { value in
+             Button { appearance = value } label: {
+@@ -612,6 +663,8 @@ package struct LibrarySettings: View {
+                 #if os(tvOS)
+                 .font(.system(size: PigType.body))
+                 .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.m)
++                #else
++                .modifier(SettingsPadCardOnPad())
+                 #endif
+                 .contentShape(Rectangle())
+             }
+@@ -644,7 +697,7 @@ nonisolated struct SettingsSummaryLine: Equatable, Sendable {
+ 
+     /// What VoiceOver reads.
+     var spoken: String {
+-        [label, value, starred.isEmpty ? nil : starred.joined(separator: ", ")].compactMap { $0 }.joined(separator: ": ")
++        [label.isEmpty ? nil : label, value, starred.isEmpty ? nil : starred.joined(separator: ", ")].compactMap { $0 }.joined(separator: ": ")
+     }
+ }
+ 
+@@ -662,8 +715,11 @@ struct SettingsSummaryView: View {
+         VStack(alignment: .leading, spacing: 0) {
+             ForEach(Array(facts.prefix(SettingsMenu.summaryLines).enumerated()), id: \.offset) { _, fact in
+                 HStack(spacing: PigSpacing.l) {
+-                    Text(fact.label).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                        .frame(width: fact.value == nil && fact.starred.isEmpty ? nil : Self.labelWidth, alignment: .leading)
++                    // A line with no label (a TV Guide category) is a value alone, in the values' colour from the edge.
++                    if !fact.label.isEmpty {
++                        Text(fact.label).foregroundStyle(Color.pigSecondary).lineLimit(1)
++                            .frame(width: fact.value == nil && fact.starred.isEmpty ? nil : Self.labelWidth, alignment: .leading)
++                    }
+                     if let value = fact.value {
+                         Text(value).fontWeight(fact.muted ? .regular : .semibold)
+                             .foregroundStyle(fact.muted ? Color.pigSecondary : Color.pigText).lineLimit(1)
+@@ -819,37 +875,11 @@ struct SettingsAccountPage: View {
+ 
+     var body: some View {
+         SettingsPageBody(title: "Account", showsTitle: showsTitle) {
+-            Section {
+-                SettingsRow("Signed in as", value: model.user?.username ?? "")
+-                SettingsRow("Server", value: model.serverText, monospaced: true)
+-                Button { open(.changeServer) } label: {
+-                    HStack {
+-                        Text("Use a different server")
+-                        Spacer()
+-                        // R9: no icons on the iPad's buttons.
+-                        if !PadIdiom.isPad {
+-                            Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
+-                        }
+-                    }
+-                    #if os(tvOS)
+-                    .font(.system(size: PigType.body))
+-                    .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.l)
+-                    #endif
+-                    .contentShape(Rectangle())
+-                }
+-                #if os(tvOS)
+-                .buttonStyle(PigSurfaceButtonStyle(cornerRadius: PigRadius.card))
+-                #else
+-                .foregroundStyle(Color.pigText)
+-                .listRowBackground(Color.pigRaised)
+-                #endif
+-                .disabled(model.playbackBusy || confirm != nil)
+-                .settingsFirstFocus()
+-                .accessibilityIdentifier("settings.account.changeServer")
+-            }
+-            Section {
+-                if let confirm { confirmation(confirm) } else { signOutRow }
+-            }
++            #if os(iOS)
++            if PadIdiom.isPad { padAccount } else { accountRows }
++            #else
++            accountRows
++            #endif
+             Section {
+                 Text("App \(LibrarySettings.appVersion) (\(LibrarySettings.appBuild))"
+                      + (model.serverInfo.map { " · Server \($0.build ?? $0.version ?? "?")" } ?? ""))
+@@ -865,6 +895,81 @@ struct SettingsAccountPage: View {
+         #endif
+     }
+ 
++    #if os(iOS)
++    /// iPad: who and where on one card, the two actions on the other (side by side when wide). Sign out's question takes
++    /// the actions' place.
++    private var padAccount: some View {
++        Section {
++            SettingsPadGrid {
++                VStack(spacing: 0) {
++                    SettingsPadValueRow("Signed in as", value: model.user?.username ?? "")
++                    Divider().overlay(Color.pigBorder)
++                    SettingsPadValueRow("Server", value: model.serverText, monospaced: true)
++                }
++                .settingsPadCard()
++                Group {
++                    if let confirm {
++                        confirmation(confirm).padding(.vertical, PigSpacing.m)
++                    } else {
++                        VStack(spacing: 0) {
++                            padAction("Use a different server", id: "settings.account.changeServer") { open(.changeServer) }
++                            Divider().overlay(Color.pigBorder)
++                            padAction("Sign out", id: "settings.account.signOut") { open(.signOut) }
++                        }
++                    }
++                }
++                .settingsPadCard()
++            }
++        }
++    }
++
++    private func padAction(_ title: String, id: String, action: @escaping () -> Void) -> some View {
++        Button(action: action) {
++            Text(title).foregroundStyle(Color.pigText)
++                .frame(maxWidth: .infinity, minHeight: SettingsPadColumns.rowHeight, alignment: .leading)
++                .contentShape(Rectangle())
++        }
++        .buttonStyle(PigPressStyle())
++        .disabled(model.playbackBusy)
++        .accessibilityIdentifier(id)
++    }
++    #endif
++
++    @ViewBuilder
++    private var accountRows: some View {
++        Section {
++            SettingsRow("Signed in as", value: model.user?.username ?? "")
++            SettingsRow("Server", value: model.serverText, monospaced: true)
++            Button { open(.changeServer) } label: {
++                HStack {
++                    Text("Use a different server")
++                    Spacer()
++                    // R9: no icons on the iPad's buttons.
++                    if !PadIdiom.isPad {
++                        Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
++                    }
++                }
++                #if os(tvOS)
++                .font(.system(size: PigType.body))
++                .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.l)
++                #endif
++                .contentShape(Rectangle())
++            }
++            #if os(tvOS)
++            .buttonStyle(PigSurfaceButtonStyle(cornerRadius: PigRadius.card))
++            #else
++            .foregroundStyle(Color.pigText)
++            .listRowBackground(Color.pigRaised)
++            #endif
++            .disabled(model.playbackBusy || confirm != nil)
++            .settingsFirstFocus()
++            .accessibilityIdentifier("settings.account.changeServer")
++        }
++        Section {
++            if let confirm { confirmation(confirm) } else { signOutRow }
++        }
++    }
++
+     private func open(_ reason: SignOutReason) {
+         withAnimation(PigMotion.standard) { confirm = reason }
+     }
+@@ -933,7 +1038,7 @@ struct SettingsAccountPage: View {
+     /// The row asking: Stay signed in first (the safe choice takes the focus), then Sign out.
+     private func confirmation(_ reason: SignOutReason) -> some View {
+         VStack(alignment: .leading, spacing: SettingsMetrics.confirmSpacing) {
+-            Text("Sign out of PigTV?").font(SettingsType.confirmTitle).foregroundStyle(padPlain ? Color.pigText : Color.pigDanger)
++            Text("Sign out of PigTV?").font(SettingsType.confirmTitle).foregroundStyle(Color.pigText)
+                 .accessibilityAddTraits(.isHeader)
+             Text(reason == .changeServer
+                  ? "To use a different server, sign out first. You will need to pair or sign in again on this device."
+@@ -944,13 +1049,15 @@ struct SettingsAccountPage: View {
+                 #if os(iOS)
+                 if padPlain {
+                     // R9: one width, words only; Sign out in the text colour.
+-                    Button("Stay signed in") { close() }
+-                        .buttonStyle(SettingsPadButtonStyle(primary: true))
+-                        .accessibilityIdentifier("settings.account.stay")
+-                    Button("Sign out") { signOut(reason) }
+-                        .buttonStyle(SettingsPadButtonStyle())
+-                        .disabled(model.playbackBusy)
+-                        .accessibilityIdentifier("settings.account.confirmSignOut")
++                    SettingsPadPair {
++                        Button("Stay signed in") { close() }
++                            .buttonStyle(SettingsPadButtonStyle(primary: true))
++                            .accessibilityIdentifier("settings.account.stay")
++                        Button("Sign out") { signOut(reason) }
++                            .buttonStyle(SettingsPadButtonStyle())
++                            .disabled(model.playbackBusy)
++                            .accessibilityIdentifier("settings.account.confirmSignOut")
++                    }
+                 } else {
+                     confirmButtons(reason)
+                 }
+@@ -965,7 +1072,7 @@ struct SettingsAccountPage: View {
+         .padding(SettingsMetrics.confirmPadding)
+         .frame(maxWidth: .infinity, alignment: .leading)
+         #if os(tvOS)
+-        // S7 (D-85): a surface card; the red title says what it is, no outline.
++        // S7 (D-85): a surface card, no outline.
+         .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+         // Menu answers "Stay signed in".
+         .onExitCommand { close() }
+@@ -1020,15 +1127,15 @@ private struct LabsToggleRow: View {
+ }
+ 
+ #if os(tvOS)
+-/// Settings → Diagnostics: "Top Shelf: Written 25 Sep 2026 at 5:01 pm, 12
+-/// items · App Group OK" and what the extension did when tvOS last asked.
++/// Settings → Diagnostics: "Home screen row: Updated 25 Sep 2026 at 5:01 pm, 12
++/// items, 12 pictures" and what the extension did when tvOS last asked.
+ /// Read off the main actor each time the page appears.
+ private struct TopShelfDiagnosticsRows: View {
+     @State private var lines: TopShelfDiagnostics.Lines?
+     var body: some View {
+         Group {
+-            SettingsRow("Top Shelf", value: lines?.snapshot ?? "Checking…", wraps: true)
+-            SettingsRow("Top Shelf extension", value: lines?.extensionStatus ?? "Checking…", wraps: true)
++            SettingsRow("Home screen row", value: lines?.snapshot ?? "Checking…", wraps: true)
++            SettingsRow("Apple TV", value: lines?.extensionStatus ?? "Checking…", wraps: true)
+         }
+         .task {
+             lines = await Task.detached(priority: .utility) { TopShelfDiagnostics.lines() }.value
+@@ -1038,6 +1145,15 @@ private struct TopShelfDiagnosticsRows: View {
+ #endif
+ 
+ 
++#if os(iOS)
++/// An Appearance choice draws its own card in the iPad's grid; on the iPhone it is a Form row.
++private struct SettingsPadCardOnPad: ViewModifier {
++    func body(content: Content) -> some View {
++        if PadIdiom.isPad { content.settingsPadCard() } else { content }
++    }
++}
++#endif
++
+ /// Codex sign-off (round 47): the red label reads on the surface at rest; on the focus fill it would not (3.4-3.8:1), so a
+ /// focused row's label takes the text colour (the ring and fill still say it is focused).
+ private struct SignOutLabel: View {
+@@ -1057,7 +1173,7 @@ private struct SignOutLabel: View {
+     }
+ 
+     private var label: some View {
+-        Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
++        Text("Sign out")
+             .foregroundStyle(focused ? Color.pigText : Color.pigDanger)
+     }
+ }
+diff --git a/PigKit/Sources/SportUI/SettingsPad+SportUI.swift b/PigKit/Sources/SportUI/SettingsPad+SportUI.swift
+index 946764d..450b5f6 100644
+--- a/PigKit/Sources/SportUI/SettingsPad+SportUI.swift
++++ b/PigKit/Sources/SportUI/SettingsPad+SportUI.swift
+@@ -94,6 +94,20 @@ nonisolated package enum SettingsPadButtons {
+ 
+ /// R9: a text-only button of the iPad's Settings pages: the text colour on the neutral fill, `width` wide (nil: its words'
+ /// width, for a button alone in its row).
++/// Two buttons side by side, one above the other where they don't fit (a half-width card).
++package struct SettingsPadPair<Content: View>: View {
++    @ViewBuilder package let content: Content
++
++    package var body: some View {
++        ViewThatFits(in: .horizontal) {
++            HStack(spacing: PigSpacing.s) { content }
++            VStack(alignment: .leading, spacing: PigSpacing.s) { content }
++        }
++    }
++
++    package init(@ViewBuilder content: () -> Content) { self.content = content() }
++}
++
+ package struct SettingsPadButtonStyle: ButtonStyle {
+     package var width: CGFloat? = SettingsPadButtons.pair
+     package var primary = false
+diff --git a/PigKit/Sources/SportUI/SettingsSportHomeView.swift b/PigKit/Sources/SportUI/SettingsSportHomeView.swift
+index a8999f1..f1a8489 100644
+--- a/PigKit/Sources/SportUI/SettingsSportHomeView.swift
++++ b/PigKit/Sources/SportUI/SettingsSportHomeView.swift
+@@ -53,6 +53,7 @@ nonisolated enum SettingsSportHomeMetrics {
+     static let tileHeight: CGFloat = 164
+     static let tilePadding: CGFloat = 18
+     static let tileTitle: Font = .system(size: PigType.cardTitle, weight: .bold)
++    static let tileTitleScale: CGFloat = 1
+     static let tileLine: Font = .system(size: PigType.secondary)
+     static let small: Font = .system(size: PigType.caption)
+     static let rowTitle: Font = .system(size: PigType.body, weight: .bold)
+@@ -83,6 +84,8 @@ nonisolated enum SettingsSportHomeMetrics {
+     static let tileHeight: CGFloat = 140
+     static let tilePadding: CGFloat = 14
+     static let tileTitle: Font = .system(size: PigPadType.cardTitle, weight: .bold)
++    /// An upright iPad's narrower tiles cut a long sport name mid-word: it shrinks a little first.
++    static let tileTitleScale: CGFloat = 0.8
+     static let tileLine: Font = .system(size: PigPadType.label)
+     static let small: Font = .footnote
+     static let rowTitle: Font = .body.weight(.semibold)
+@@ -106,8 +109,9 @@ nonisolated enum SettingsSportHomeMetrics {
+     static let listRoom: CGFloat = 0
+     #endif
+ 
+-    /// #436: a sport tile not followed is drawn slightly muted (Board D2).
+-    static let tileMuted: Double = 0.6
++    /// #436: a sport tile not followed is drawn slightly muted (Board D2). Look review: 0.6 left its name at 4.2:1 in light
++    /// mode, under the 4.5:1 that text needs.
++    static let tileMuted: Double = 0.7
+     /// #438 (1.20.0, D1): while a followed tile is lifted, the tiles not followed dim further (they can't be passed).
+     static let tileDimmed: Double = 0.3
+ 
+@@ -458,9 +462,11 @@ package struct SettingsSportHomePage: View {
+             } header: { heading("My favourites", id: "settings.sport.heading.favourites") }
+         case .scores:
+             Section {
+-                spoilerRow(follows.spoilerFree)
+-                // R9 (iPad): Score delay is edited here, in place.
+-                if delay.shown { SportScoreDelayRow(delay: delay) }
++                SettingsPadGrid {
++                    spoilerRow(follows.spoilerFree).settingsPadCard()
++                    // R9 (iPad): Score delay is edited here, in place.
++                    if delay.shown { SportScoreDelayRow(delay: delay).settingsPadCard() }
++                }
+             } header: { heading("Scores", id: "settings.sport.heading.scores") }
+         }
+         #endif
+@@ -608,7 +614,7 @@ package struct SettingsSportHomePage: View {
+     private func tileFace(_ tile: SettingsSportHome.SportTile, dimmed: Bool) -> some View {
+         let look = M.tileFace(followed: tile.followed, dimmed: dimmed)
+         return VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-            Text(tile.sport).font(M.tileTitle).foregroundStyle(Color.pigText).lineLimit(2)
++            Text(tile.sport).font(M.tileTitle).foregroundStyle(Color.pigText).lineLimit(2).pigMinimumScale(M.tileTitleScale, size: PigType.cardTitle)
+                 .multilineTextAlignment(.leading)
+             if tile.followed, let names = tile.names, let count = tile.count {
+                 ViewThatFits(in: .horizontal) {
+@@ -1357,6 +1363,10 @@ struct SettingsCompetitionsPopUp: View {
+                 .accessibilityIdentifier("settings.competitions.title")
+             SettingsSwitchRow(title: "Following", on: model.entry(sport) != nil, enabled: model.canEdit,
+                               id: "settings.competitions.following") { stopFollowing() }
++                #if os(iOS)
++                // As the rows below it (it was 4 pt wider each side).
++                .padding(.horizontal, M.listInset)
++                #endif
+                 #if os(tvOS)
+                 .focused($focus, equals: .following)
+                 #endif
+diff --git a/PigKit/Sources/SportUI/SettingsView+SportUI.swift b/PigKit/Sources/SportUI/SettingsView+SportUI.swift
+index b2bb602..9143d7b 100644
+--- a/PigKit/Sources/SportUI/SettingsView+SportUI.swift
++++ b/PigKit/Sources/SportUI/SettingsView+SportUI.swift
+@@ -24,13 +24,17 @@ nonisolated package enum SettingsMetrics {
+     package static let menuWidth: CGFloat = 280
+     package static let columnSpacing: CGFloat = 12
+     package static let menuSpacing: CGFloat = 8
+-    package static let menuPadding = EdgeInsets(top: 8, leading: 20, bottom: 20, trailing: 4)
++    /// The top is the page's own (`SettingsPageBody`), so the list starts level with the content beside it. The leading edge
++    /// is `menuLeading`: the page's margin.
++    package static let menuPadding = EdgeInsets(top: 5, leading: 0, bottom: 20, trailing: 4)
++    /// The page's margin (`PadMetrics.margin`: 24 on a 13-inch iPad, where 20 left the list 4 pt off the page's edge).
++    package static func menuLeading(margin: Double) -> CGFloat { CGFloat(margin) }
+     package static let rowPadding = EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+     package static let icon: CGFloat = 20
+-    package static let pageWidth: CGFloat = 680
+-    /// #447 (1.20.1): Settings › Sport (its tiles and favourites grids) fills the detail column up to this (a 13-inch
+-    /// landscape's is about 1060); pages of text rows (toggles) keep `pageWidth`.
+-    package static let widePageWidth: CGFloat = 1040
++    /// Mark, 22 Dec 2026 ("Full width, short rows side by side"): every iPad page reaches TV Guide's right edge; short rows
++    /// go two across (`SettingsPadGrid`). They were three widths: 680, 1040 and the whole column.
++    package static let pageWidth: CGFloat = .infinity
++    package static let widePageWidth: CGFloat = pageWidth
+     package static let pagePadding: CGFloat = 20
+     package static let confirmSpacing: CGFloat = 12
+     package static let confirmPadding = EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)
+@@ -131,7 +135,7 @@ package struct SettingsPageBody<Content: View>: View {
+         #if os(tvOS)
+         ScrollView {
+             VStack(alignment: .leading, spacing: PigSpacing.l) {
+-                if showsTitle { Text(title).font(SettingsType.pageTitle).accessibilityAddTraits(.isHeader) }
++                // N12: no title drawn, as Settings › Sport and the summaries: the selected menu row already says it.
+                 content
+             }
+             .frame(maxWidth: maxWidth, alignment: .leading)
+@@ -170,7 +174,81 @@ package struct SettingsPageBody<Content: View>: View {
+     }
+ }
+ #if os(iOS)
++/// Mark, 22 Dec 2026: iPad Settings' short rows, two side by side where the page is wide enough, one column on an upright
++/// iPad. One clear Form row: each cell draws its own card (`settingsPadCard`).
++package struct SettingsPadGrid<Content: View>: View {
++    @ViewBuilder package let content: Content
++    @State private var width: CGFloat = 0
++
++    package var body: some View {
++        let columns = SettingsPadColumns.count(width: Double(width))
++        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: SettingsPadColumns.gap, alignment: .top), count: columns),
++                  alignment: .leading, spacing: CGFloat(PadMetrics.gap)) { content }
++            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
++            .listRowBackground(Color.clear)
++            .listRowInsets(EdgeInsets())
++            .listRowSeparator(.hidden)
++    }
++
++    package init(@ViewBuilder content: () -> Content) {
++        self.content = content()
++    }
++}
++
++nonisolated package enum SettingsPadColumns {
++    /// Between the 13-inch iPad's upright page (about 690) and the smallest iPad's on its side (about 800).
++    package static let wide: Double = 740
++    /// TV Guide's columns' gap and row height.
++    package static let gap: CGFloat = 12
++    package static let rowHeight: CGFloat = 52
++    package static func count(width: Double) -> Int { width >= wide ? 2 : 1 }
++}
++
++/// A label and its value in a `SettingsPadGrid` card.
++package struct SettingsPadValueRow: View {
++    let title: String
++    let value: String
++    var monospaced = false
++
++    package var body: some View {
++        // A long server address or large text: the value goes under its label, whole.
++        ViewThatFits(in: .horizontal) {
++            HStack(spacing: PigSpacing.m) {
++                label
++                Spacer(minLength: PigSpacing.s)
++                worth.lineLimit(1)
++            }
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                label
++                worth.fixedSize(horizontal: false, vertical: true)
++            }
++            .frame(maxWidth: .infinity, alignment: .leading)
++            .padding(.vertical, PigSpacing.s)
++        }
++        .frame(minHeight: SettingsPadColumns.rowHeight)
++        .accessibilityElement(children: .combine)
++    }
++
++    private var label: some View { Text(title).foregroundStyle(Color.pigText) }
++    private var worth: some View {
++        Text(value).fontDesign(monospaced ? .monospaced : nil).foregroundStyle(Color.pigSecondary)
++    }
++
++    package init(_ title: String, value: String, monospaced: Bool = false) {
++        self.title = title
++        self.value = value
++        self.monospaced = monospaced
++    }
++}
++
+ extension View {
++    /// A `SettingsPadGrid` cell's card: TV Guide's row (its height, fill and corners).
++    package func settingsPadCard() -> some View {
++        padding(.horizontal, PigSpacing.l)
++            .frame(maxWidth: .infinity, minHeight: SettingsPadColumns.rowHeight, alignment: .leading)
++            .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
++    }
++
+     /// A page pushed inside Settings: on the iPhone the page canvas, like the menu's pages; on the iPad, beside the menu,
+     /// clear over the one backdrop behind both columns (#317, Mark: the right-hand side has no background of its own).
+     package func settingsPushedPage() -> some View { modifier(SettingsPushedPage()) }
+diff --git a/PigKit/Sources/SportUI/SportFollowSettingsView.swift b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+index 7a6237c..386d2cf 100644
+--- a/PigKit/Sources/SportUI/SportFollowSettingsView.swift
++++ b/PigKit/Sources/SportUI/SportFollowSettingsView.swift
+@@ -455,7 +455,7 @@ package struct SportSettingsSection: View {
+     private var addSportRow: some View {
+         #if os(tvOS)
+         return Button { route = .addSport } label: {
+-            Label("Add a sport", systemImage: "plus").font(SettingsSportType.tileTitle)
++            Text("Add a sport").font(SettingsSportType.tileTitle)
+                 .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.s)
+         }
+         .buttonStyle(PigSurfaceButtonStyle(cornerRadius: PigRadius.card))
+@@ -502,6 +502,8 @@ struct SportScoreDelayRow: View {
+             Text("−10").font(SettingsSportType.stepper).pigFigures()
+                 #if os(tvOS)
+                 .padding(.horizontal, PigSpacing.m)
++                #else
++                .frame(minWidth: PigTouch.minTarget, minHeight: PigTouch.minTarget).contentShape(Rectangle())
+                 #endif
+         }
+         .disabled(seconds == nil || seconds == ScoreDelay.range.lowerBound || delay.saving)
+@@ -511,6 +513,8 @@ struct SportScoreDelayRow: View {
+             Text("+10").font(SettingsSportType.stepper).pigFigures()
+                 #if os(tvOS)
+                 .padding(.horizontal, PigSpacing.m)
++                #else
++                .frame(minWidth: PigTouch.minTarget, minHeight: PigTouch.minTarget).contentShape(Rectangle())
+                 #endif
+         }
+         .disabled(seconds == nil || seconds == ScoreDelay.range.upperBound || delay.saving)
+@@ -542,9 +546,9 @@ struct SportScoreDelayRow: View {
+             }
+             Spacer(minLength: 8)
+             HStack(spacing: 0) {
+-                less.frame(minWidth: 44, minHeight: 36)
++                less
+                 value
+-                more.frame(minWidth: 44, minHeight: 36)
++                more
+             }
+             .buttonStyle(.borderless)
+             .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.compact, style: .continuous))
+@@ -839,7 +843,7 @@ package struct SportFollowScreen: View {
+         #if os(tvOS)
+         let stop = Button(role: .destructive) {
+             Task { if await model.removeSport(sport, ask: questions.ask) { close() } }
+-        } label: { Label("Stop following \(sport)", systemImage: "xmark.circle") }
++        } label: { Text("Stop following \(sport)") }
+             .disabled(!model.canEdit)
+             .accessibilityIdentifier("settings.sport.stop")
+         DetailActions { stop }
+@@ -895,7 +899,7 @@ package struct SportFollowScreen: View {
+     private func addLeagueButton(_ league: SportCatalog.League) -> some View {
+         Button { Task { await model.addLeague(sport, league.league) } } label: {
+             #if os(tvOS)
+-            Label(league.label, systemImage: "plus")
++            Text(league.label)
+             #else
+             SettingsPlainLabel(title: league.label, systemImage: "plus")
+             #endif
+@@ -1027,7 +1031,7 @@ package struct SportFollowScreen: View {
+         let title = SportFollowLogic.followTitle(sport, people: people)
+         let full = entry.teams.count >= SportFollowLogic.maxNames
+         #if os(tvOS)
+-        Button { searching = true } label: { Label(title, systemImage: "magnifyingglass") }
++        Button { searching = true } label: { Text(title) }
+             .disabled(!model.canEdit || full)
+             .accessibilityIdentifier("settings.sport.follow")
+         #else
+diff --git a/PigTVTests/SettingsLookTests.swift b/PigTVTests/SettingsLookTests.swift
+new file mode 100644
+index 0000000..d996550
+--- /dev/null
++++ b/PigTVTests/SettingsLookTests.swift
+@@ -0,0 +1,57 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import SettingsUI
++@testable import SportUI
++
++/// The look review's Settings fixes (22 Dec 2026, app-review/FIXES-BY-SCREEN.md).
++final class SettingsLookTests: XCTestCase {
++    #if os(iOS)
++    /// Mark, 22 Dec 2026: short rows two side by side, one column on an upright iPad. The page is the window less the menu
++    /// (280), the columns' gap (12) and its own margins (20 each side).
++    func testShortRowsGoTwoAcrossOnlyOnItsSide() {
++        func columns(_ window: Double) -> Int { SettingsPadColumns.count(width: window - 280 - 12 - 40) }
++        XCTAssertEqual(columns(1_376), 2, "13-inch")
++        XCTAssertEqual(columns(1_180), 2, "11-inch")
++        XCTAssertEqual(columns(1_133), 2, "iPad mini")
++        XCTAssertEqual(columns(1_032), 1, "13-inch, upright")
++        XCTAssertEqual(columns(820), 1, "11-inch, upright")
++    }
++
++    /// Codex: large text or a long address puts the value under its label, whole; it was one line with an ellipsis.
++    @MainActor
++    func testALongValueGoesUnderItsLabelWhole() {
++        func height(_ value: String, _ size: DynamicTypeSize) -> CGFloat {
++            UIHostingController(rootView: SettingsPadValueRow("Signed in as", value: value).environment(\.dynamicTypeSize, size))
++                .sizeThatFits(in: CGSize(width: 340, height: 2_000)).height
++        }
++        XCTAssertEqual(height("mark", .large), SettingsPadColumns.rowHeight, accuracy: 0.5, "a short one stays on one line")
++        XCTAssertGreaterThan(height("a-long-name@a-long-server-name.example", .accessibility3), height("m", .accessibility3) + 40)
++    }
++
++    /// Codex: Sign out's two buttons stay inside the half-width card of an iPad mini on its side.
++    @MainActor
++    func testTheAccountQuestionsButtonsStackInAHalfWidthCard() {
++        func size(_ width: CGFloat) -> CGSize {
++            UIHostingController(rootView: SettingsPadPair {
++                Button("Stay signed in") {}.buttonStyle(SettingsPadButtonStyle(primary: true))
++                Button("Sign out") {}.buttonStyle(SettingsPadButtonStyle())
++            }).sizeThatFits(in: CGSize(width: width, height: 2_000))
++        }
++        XCTAssertLessThanOrEqual(size(330).width, 330)
++        XCTAssertGreaterThan(size(330).height, size(400).height + 40)
++    }
++
++    func testTheSideListStartsAtThePagesMarginAndTheContentsTop() {
++        XCTAssertEqual(SettingsMetrics.menuPadding.top, 5, "SettingsPageBody's top margin")
++        XCTAssertEqual(SettingsMetrics.menuLeading(margin: PadMetrics(width: 1_376, height: 1_032).margin), 24)
++        XCTAssertEqual(SettingsMetrics.menuLeading(margin: PadMetrics(width: 1_180, height: 820).margin), 20)
++    }
++    #endif
++
++    /// A category is a value (the text colour), not a label (grey), and VoiceOver reads its name alone.
++    func testTheTVGuideSummaryDrawsItsCategoriesAsValues() {
++        let line = SettingsSummaryLine(label: "", value: "Sports")
++        XCTAssertEqual(line.spoken, "Sports")
++    }
++}
+diff --git a/PigTVTests/SettingsSportLayoutTests.swift b/PigTVTests/SettingsSportLayoutTests.swift
+index 169c580..e5123f7 100644
+--- a/PigTVTests/SettingsSportLayoutTests.swift
++++ b/PigTVTests/SettingsSportLayoutTests.swift
+@@ -107,14 +107,14 @@ final class SettingsSportLayoutTests: XCTestCase {
+         #endif
+     }
+ 
+-    /// #447 (1.20.1): Settings › Sport fills the iPad's landscape detail column (up to 1040; pages of text rows keep 680),
++    /// #447 (1.20.1): Settings › Sport fills the iPad's landscape detail column (every page does since 22 Dec),
+     /// its tiles stay four to a row (wider), and My favourites goes from three to four across when four cards fit. Fails
+     /// before 1.20.1: every iPad Settings page was capped at 680 and the favourites were always three across
+     /// (`widePageWidth` and `favouriteColumns` did not exist).
+     func testTheSportPageFillsTheLandscapeWidthAndItsFavouritesGoFourAcross() {
+         #if os(iOS)
+-        XCTAssertEqual(SettingsMetrics.pageWidth, 680, "text-row pages keep 680")
+-        XCTAssertEqual(SettingsMetrics.widePageWidth, 1040, "Settings › Sport fills a 13-inch landscape's detail column")
++        XCTAssertEqual(SettingsMetrics.pageWidth, .infinity, "every page reaches TV Guide's right edge (Mark, 22 Dec)")
++        XCTAssertEqual(SettingsMetrics.widePageWidth, SettingsMetrics.pageWidth)
+         #else
+         XCTAssertEqual(SettingsMetrics.widePageWidth, SettingsMetrics.pageWidth, "the Apple TV's page is unchanged")
+         #endif
+diff --git a/PigTVTests/TopShelfTests.swift b/PigTVTests/TopShelfTests.swift
+index f5a8bfc..f4014af 100644
+--- a/PigTVTests/TopShelfTests.swift
++++ b/PigTVTests/TopShelfTests.swift
+@@ -162,19 +162,19 @@ final class TopShelfTests: XCTestCase {
+ 
+     func testDiagnosticsLines() throws {
+         let noGroup = TopShelfDiagnostics.lines(container: nil)
+-        XCTAssertTrue(noGroup.snapshot.contains("no App Group"), noGroup.snapshot)
++        XCTAssertTrue(noGroup.snapshot.hasPrefix("Not working"), noGroup.snapshot)
+         let container = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+         defer { try? FileManager.default.removeItem(at: container) }
+         try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+         let format: (Date) -> String = { "T\(Int($0.timeIntervalSince1970))" }
+         let empty = TopShelfDiagnostics.lines(container: container, format: format)
+-        XCTAssertEqual(empty.snapshot, "Not written yet · App Group OK")
++        XCTAssertEqual(empty.snapshot, "Not updated yet")
+         XCTAssertTrue(empty.extensionStatus.hasPrefix("Not asked yet"), empty.extensionStatus)
+         let entry = TopShelfSnapshot.Entry(id: "a", sourceId: 1, name: "A", number: nil, logo: nil, programmes: [])
+         XCTAssertTrue(TopShelfSnapshot(kind: "channels", channels: [entry, entry], savedAt: now).write(container: container))
+         XCTAssertTrue(TopShelfExtensionStatus(askedAt: now.addingTimeInterval(60), items: 2, note: "returned 2 items").write(container: container))
+         let written = TopShelfDiagnostics.lines(container: container, format: format)
+-        XCTAssertEqual(written.snapshot, "Written T1800000000, 2 items, 0 cards rendered · App Group OK")
++        XCTAssertEqual(written.snapshot, "Updated T1800000000, 2 items, 0 pictures")
+         XCTAssertEqual(written.extensionStatus, "Last asked T1800000060: returned 2 items")
+         XCTAssertEqual(TopShelfExtensionStatus.read(container: container)?.items, 2)
+     }
+-- 
+2.43.0
+

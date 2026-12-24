@@ -1,0 +1,81 @@
+From 8e717bc8b9e2c997ccd68f3bb68baaec21c14261 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 18:32:16 +0000
+Subject: [PATCH 17/19] test: words alone on buttons and one name for Start
+ again, across the app
+
+Removes the menu icons nothing draws any more.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTK9Zpo4r9ZWpZMidr
+---
+ .../SportUI/ProgrammeMenu+SportUI.swift       | 15 -----------
+ PigTVTests/SharedLookTests.swift              | 26 +++++++++++++++++++
+ 2 files changed, 26 insertions(+), 15 deletions(-)
+
+diff --git a/PigKit/Sources/SportUI/ProgrammeMenu+SportUI.swift b/PigKit/Sources/SportUI/ProgrammeMenu+SportUI.swift
+index 9e704b1..005207a 100644
+--- a/PigKit/Sources/SportUI/ProgrammeMenu+SportUI.swift
++++ b/PigKit/Sources/SportUI/ProgrammeMenu+SportUI.swift
+@@ -76,21 +76,6 @@ nonisolated package enum ProgrammeMenuItem: Equatable, Identifiable, Sendable {
+         default: false
+         }
+     }
+-
+-    package var systemImage: String {
+-        switch self {
+-        case .cancelling: "hourglass"
+-        case .recordThis: "record.circle"
+-        case .changeRecording: "record.circle.fill"
+-        case .recordEvery: "repeat.circle"
+-        case .moreOptions: "slider.horizontal.3"
+-        case .watchOn: "play.rectangle.on.rectangle"
+-        case .watchFromStart: "backward.end.fill"
+-        case .details: "info.circle"
+-        case .schedule: "list.bullet.rectangle"
+-        case .favourite(_, let isFavourite): isFavourite ? "heart.slash" : "heart"
+-        }
+-    }
+ }
+ 
+ /// What the menu is about.
+diff --git a/PigTVTests/SharedLookTests.swift b/PigTVTests/SharedLookTests.swift
+index 1f109a1..62064ad 100644
+--- a/PigTVTests/SharedLookTests.swift
++++ b/PigTVTests/SharedLookTests.swift
+@@ -48,6 +48,32 @@ final class SharedLookTests: XCTestCase {
+         XCTAssertGreaterThan(PigLogoContrast.ratio(try colour("SportLineArtStroke", dark: true), try colour("PigRaised", dark: true)), 10)
+     }
+ 
++    /// Mark, 13 Dec: buttons carry no icons. The shared pages and the setup pages draw words alone.
++    func testSharedButtonsAreWordsAlone() throws {
++        for file in ["PageStateViews.swift", "SportHomePage.swift", "SportGameCard.swift", "SportHoldMenu.swift", "ProgrammeMenu.swift",
++                     "OnNowList.swift", "RecordingView.swift", "SearchTab.swift"] {
++            let text = try SourceFiles.text(file)
++            for button in ["Button(", "Label("] {
++                let found = text.components(separatedBy: "\n").filter { $0.contains(button) && $0.contains("systemImage:") }
++                XCTAssertEqual(found, [], "\(file): a button with an icon")
++            }
++        }
++        for (file, words) in [("SignInView.swift", ["\"Continue\"", "\"Cancel pairing\"", "PageWords.tryAgain"]),
++                              ("ContentView.swift", ["PageWords.tryAgain", "\"Use a different server\"", "\"Watch downloads\""])] {
++            let text = try SourceFiles.text(file)
++            for word in words { XCTAssertFalse(text.contains("Button(\(word), systemImage:"), "\(file): \(word) has an icon") }
++        }
++    }
++
++    /// "Start again" is the one name for playing from the beginning.
++    func testPlayingFromTheBeginningHasOneName() throws {
++        XCTAssertEqual(RecordingActions.startAgain, "Start again")
++        for file in try SourceFiles.swiftFiles() {
++            let text = try SourceFiles.text(file)
++            for old in ["\"Start over\"", "\"From start\""] { XCTAssertFalse(text.contains(old), "\(file) says \(old)") }
++        }
++    }
++
+     /// N11: a title, one line, one button; the ring alone shows the wait.
+     func testAnErrorPageHasOneLine() throws {
+         for failure in [PageWords.sportFailed, PageWords.guideFailed, PageWords.recordingsFailed, PageWords.leagueFailed("NFL")] {
+-- 
+2.43.0
+
