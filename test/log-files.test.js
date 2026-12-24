@@ -133,6 +133,8 @@ test('a provider saved a moment ago is left out of the very next line', () => {
             console.log('savedword');
             await sources.update(s.id, { password: 'changedword' });
             console.log('changedword and savedword');
+            require(${at('services/providerAccounts.mts')}).noteM3uHeader(s.id, '#EXT-X-CREDENTIALS:[{"dns":"http://b.example","username":"listname","password":"listword"}]');
+            console.log('from the list: listname, listword');
             await require(${at('services/logFiles.mts')}).drain();
             process.exit(0);
         });`], { encoding: 'utf8', timeout: 30000 });
@@ -140,6 +142,7 @@ test('a provider saved a moment ago is left out of the very next line', () => {
     const text = all(path.join(root, 'data', 'logs'));
     assert.match(text, /started/);
     assert.match(text, /\*\*\* and \*\*\*/);
+    assert.match(text, /from the list: \*\*\*, \*\*\*/);
     assert.ok(!/savedword|changedword/.test(text), text);
 });
 
