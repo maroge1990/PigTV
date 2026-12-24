@@ -120,6 +120,60 @@ test('what is logged is kept, from worker threads too, and is there once the sto
     assert.match(all(dir), /from a worker for \*\*\*/);
 });
 
+test('a provider saved a moment ago is left out of the very next line', () => {
+    const root = folder();
+    fs.cpSync(SERVER, path.join(root, 'server'), { recursive: true });
+    fs.copyFileSync(path.join(SERVER, '../package.json'), path.join(root, 'package.json'));
+    fs.symlinkSync(path.join(SERVER, '../node_modules'), path.join(root, 'node_modules'), 'junction');
+    const at = (file) => JSON.stringify(path.join(root, 'server', file));
+    const r = spawnSync(process.execPath, ['-e', `require(${at('start/logFilter.mts')}); require(${at('start/keepLogs.mts')});
+        const { sources } = require(${at('db.mts')});
+        console.log('started'); // the providers have been read once
+        sources.create({ type: 'xtream', name: 'n', url: 'http://a.example', username: 'savedname', password: 'savedword' }).then(async (s) => {
+            console.log('savedword');
+            await sources.update(s.id, { password: 'changedword' });
+            console.log('changedword and savedword');
+            await require(${at('services/logFiles.mts')}).drain();
+            process.exit(0);
+        });`], { encoding: 'utf8', timeout: 30000 });
+    assert.equal(r.status, 0, r.stderr);
+    const text = all(path.join(root, 'data', 'logs'));
+    assert.match(text, /started/);
+    assert.match(text, /\*\*\* and \*\*\*/);
+    assert.ok(!/savedword|changedword/.test(text), text);
+});
+
+test('a start that upgrades the database opens it once and takes one copy of it', () => {
+    const root = folder();
+    fs.cpSync(SERVER, path.join(root, 'server'), { recursive: true });
+    fs.copyFileSync(path.join(SERVER, '../package.json'), path.join(root, 'package.json'));
+    fs.symlinkSync(path.join(SERVER, '../node_modules'), path.join(root, 'node_modules'), 'junction');
+    const at = (file) => JSON.stringify(path.join(root, 'server', file));
+    const start = () => spawnSync(process.execPath, ['-e', `require(${at('start/logFilter.mts')}); require(${at('start/keepLogs.mts')});
+        require(${at('db/sqlite.mts')}).getDb();
+        require(${at('services/logFiles.mts')}).drain().then(() => process.exit(0));`], { encoding: 'utf8', timeout: 30000 });
+    assert.equal(start().status, 0);
+    const Database = require('better-sqlite3'), db = new Database(path.join(root, 'data', 'content.db'));
+    db.prepare("UPDATE meta SET value = '1200' WHERE key = 'schema_build'").run(); // as an older build left it
+    db.close();
+    const r = start();
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.match(/Opening database/g).length, 1, r.stdout);
+    assert.equal(fs.readdirSync(path.join(root, 'data', 'backups')).filter(f => /pre-migration/.test(f)).length, 1);
+});
+
+test('a line that arrives after the stop starts no second writer', () => {
+    const dir = path.join(folder(), 'logs');
+    const cwd = folder();
+    const r = spawnSync(process.execPath, ['-e', `const logs = require(${JSON.stringify(path.join(SERVER, 'services/logFiles.mts'))});
+        logs.keepIn(${JSON.stringify(dir)});
+        logs.keep('before');
+        logs.drain().then(() => { new (require('node:worker_threads').BroadcastChannel)('pigtv-kept-log').postMessage('after'); setTimeout(() => process.exit(0), 1000); });`], { encoding: 'utf8', timeout: 30000, cwd });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(fs.readdirSync(cwd), []);
+    assert.doesNotMatch(all(dir), /after/);
+});
+
 test('logging does not wait for a writer that has stopped answering, and neither does the stop', posix, () => {
     const dir = path.join(folder(), 'logs');
     const r = run(dir, `console.log('one');
