@@ -18,7 +18,10 @@ const ON_VAR = 'PIGTV_KEPT_LOGS';
 const CHANNEL = 'pigtv-kept-log';
 
 let folder: string | null = null;
-let secrets: () => string[] = () => [];
+let secrets: () => string[] | null = () => [];
+// Read again once a minute, and at once when a provider is saved. A value once seen stays out: a line may still name it.
+const known: Set<string> = new Set();
+let readAt = 0;
 let child: ChildProcess | null = null;
 let failedAt = 0, dropped = 0;
 let listener: BroadcastChannel | null = null;
@@ -39,18 +42,29 @@ function writerProcess(): ChildProcess | null {
 }
 
 function send(text: string): void {
+    if (folder === null) return; // stopping: no new writer for a late line
     try {
         const stdin = writerProcess()?.stdin;
         if (!stdin || stdin.writableLength > QUEUE_MAX) { dropped++; return; }
-        let values: string[] = [];
-        try { values = secrets(); } catch { /* the patterns still apply */ }
+        if (Date.now() - readAt > 60000) {
+            try {
+                const values = secrets();
+                if (values) {
+                    for (const value of values) known.add(value);
+                    readAt = Date.now();
+                }
+            } catch { /* the patterns still apply; asked again at the next line */ }
+        }
         if (dropped) { stdin.write(`[Logs] ${dropped} lines were not kept: the log could not be written fast enough.\n`); dropped = 0; }
-        stdin.write(`${scrub(text, values)}\n`);
+        stdin.write(`${scrub(text, [...known])}\n`);
     } catch { dropped++; }
 }
 
+/** The providers were saved: their values are read again before the next line is kept. */
+export function rereadValues(): void { readAt = 0; }
+
 /** From now on, keep this process's lines in `dir`. `values` names what must never be in them. Main thread only. */
-export function keepIn(dir: string, values: () => string[] = () => []): void {
+export function keepIn(dir: string, values: () => string[] | null = () => []): void {
     folder = dir;
     secrets = values;
     process.env[ON_VAR] = '1';
@@ -72,6 +86,8 @@ export async function drain(ms = STOP_MS): Promise<void> {
     const mine = child;
     child = null;
     folder = null;
+    listener?.close();
+    listener = null;
     if (!mine) return;
     await new Promise<void>((resolve) => {
         const timer = setTimeout(() => { mine.kill('SIGKILL'); resolve(); }, ms);

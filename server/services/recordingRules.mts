@@ -689,7 +689,8 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 continue;
             }
             // An airing of a provider disabled since the lists were read neither pairs with a booking nor moves it.
-            candidates = candidates.filter(c => !notListed(c.sourceId));
+            // One already on air comes last: it never stands before one still to come in a clash.
+            candidates = candidates.filter(c => !notListed(c.sourceId)).sort((a, b) => Number(a.start <= now) - Number(b.start <= now));
             // Episodes first (their identity), then everything else by instance (pairInstances).
             const episodes: Episodes = rule.kind === 'series' ? resolveEpisodes(rule.id, candidates, now) : { resolved: new Map(), taken: new Set(), ownerOf: new Map(), namedBy: new Map() };
             // 1.16.0 (Codex 1096 fix check, high): a rule switched off or removed while this pass awaited its reads makes
@@ -702,6 +703,7 @@ function evaluate({ now, fresh = false, starting }: { now?: number | undefined; 
                 const live = db().prepare<[number], Pick<Rule, 'enabled' | 'created_by'>>('SELECT enabled, created_by FROM recording_rules WHERE id = ?').get(rule.id);
                 if (!live || live.enabled !== 1 || (live.created_by ?? null) !== (rule.created_by ?? null)) return false;
                 if (c && notListed(c.sourceId)) return false; // disabled since this pass read the channels
+                if (c?.refused?.()) return false; // a viewer cancelled it since this pass read it
                 const its = c && gameIdOfAiring(c);
                 if (its && (calledOff(its) || notOfGame(its, c.start, c.end))) return false; // #377: called off, or given another time, since this pass read the game
                 return !(c && rule.kind === 'team' && c.league && !teamLeagues(rule).includes(c.league));

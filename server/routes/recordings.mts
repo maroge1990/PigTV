@@ -280,7 +280,7 @@ router.post('/scheduled/:id/choose/checked', async (req, res) => {
     try {
         const asked = req.body && Array.isArray(req.body.beatenBy) && req.body.beatenBy.every(Number.isInteger) ? req.body.beatenBy : null;
         if (!asked) return res.status(400).json({ error: 'beatenBy must be a list of schedule ids' });
-        const chosen = recordingEngine.chooseScheduled(parseInt(req.params.id), { expectBeatenBy: asked });
+        const chosen = await recordingEngine.chooseChecked(parseInt(req.params.id), asked);
         if (!chosen) return res.status(410).json({ error: 'No upcoming schedule with that id', code: 'gone' });
         if (chosen.changed) return res.status(409).json({ error: 'That clash has changed. Look at it again, then choose.', code: 'clashChanged', beatenBy: chosen.beatenBy });
         res.json(chosen);
@@ -329,7 +329,7 @@ router.post('/scheduled/:id/move', async (req, res) => {
 // recordings and their files, and answers { deleted: true }.
 router.delete('/scheduled/:id', async (req, res) => {
     try {
-        const result = await recordingEngine.cancelScheduled(parseInt(req.params.id));
+        const result = await recordingEngine.cancelScheduled(parseInt(req.params.id), { byViewer: true });
         res.json(result);
     } catch (err) {
         res.status((err as RouteError).status === 404 ? 404 : 500).json({ error: (err as Error).message });
@@ -356,7 +356,7 @@ router.post('/scheduled/:id/cancel', async (req, res) => {
     const booking = conditional ? expectedBooking(expect) : null;
     if (conditional && !booking) return res.status(400).json({ error: 'expect must have sourceId, channelItemId and programStart' });
     try {
-        res.json(await recordingEngine.cancelScheduled(parseInt(req.params.id), { cancelOnly: true, notStarted: notStarted === true, expect: booking }));
+        res.json(await recordingEngine.cancelScheduled(parseInt(req.params.id), { byViewer: true, cancelOnly: true, notStarted: notStarted === true, expect: booking }));
     } catch (err) {
         if ((err as RouteError).status === 409) return res.status(409).json({ error: (err as Error).message, code: (err as RouteError).code, status: (err as RouteError).scheduleStatus });
         if ((err as RouteError).status === 404) return res.status(410).json({ error: (err as Error).message, code: 'gone' });

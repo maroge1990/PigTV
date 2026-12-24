@@ -143,20 +143,21 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
     const present = (c: AiringCandidate, o: OldSchedule): boolean => !used.has(o.id) && sameGroup(c, o) && titlesOf(c).has(fold(o.title)) && Math.abs(o.program_start - c.start) <= NEAR_MS && (!moved.has(o.id) || onTogether(c, o));
     // Its own channel goes by the stable id when the schedule has one: line numbers drift between refreshes.
     const onItsChannel = (c: AiringCandidate, o: OldSchedule): boolean => sameChannel(c, o);
-    for (const c of candidates) {
+    const later = candidates.filter(c => c.start > now); // one on air (ruleCandidates.onAir) comes after them, and only here: it is no booking's new time
+    for (const c of later) {
         const s = olds.find(o => present(c, o) && onItsChannel(c, o));
         if (s) { pairs.set(c, s); used.add(s.id); }
     }
-    for (const c of candidates) {
+    for (const c of later) {
         if (pairs.has(c)) continue;
         const s = olds.find(o => present(c, o));
-        if (s && candidates.filter(x => !pairs.has(x) && present(x, s)).length === 1) { pairs.set(c, s); used.add(s.id); }
+        if (s && later.filter(x => !pairs.has(x) && present(x, s)).length === 1) { pairs.set(c, s); used.add(s.id); }
     }
     // 2. Moved. D4 (0254): only a schedule that has not begun can be a moved one.
     const vanished = olds.filter(o => !used.has(o.id) && MOVABLE.includes(o.status)
         && o.program_start > now && o.program_start < now + horizonMs);
     const options: PairOption[] = [];
-    for (const c of candidates) {
+    for (const c of later) {
         if (pairs.has(c)) continue;
         const titles = titlesOf(c);
         for (const o of vanished) {
@@ -181,6 +182,10 @@ function pairInstances(candidates: AiringCandidate[], now: number, { horizonMs, 
         }
         pairs.set(x.c, x.o);
         used.add(x.o.id);
+    }
+    for (const c of candidates.filter(x => x.start <= now)) {
+        const s = olds.find(o => present(c, o));
+        if (s) { pairs.set(c, s); used.add(s.id); }
     }
     return { pairs, declined };
 }

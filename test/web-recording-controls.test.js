@@ -249,6 +249,18 @@ test('closed by its button the entry goes with it; floating it has none, and Bac
     assert.match(webSource('js/app.js'), /if \(this\.pages\.recordings\?\.steppedBack\?\.\(e\.state\)\) return;/);
 });
 
+test('Forward onto the entry of a closed player steps back off it; a start on one does too', () => {
+    const t = playerPage();
+    t.open();
+    t.web.history.back();
+    t.popped();
+    t.web.history.pushState({ page: 'recordings', player: true }); // as Forward lands on it
+    assert.equal(t.page.steppedBack(t.web.history.state), true);
+    assert.equal(t.popped(), true);
+    assert.equal(t.web.at(), 0);
+    assert.match(webSource('js/app.js'), /recordings\?\.dropStep\?\.\(\);[^\n]*\n\s*this\.navigateTo\(route\.page, 'replace'/);
+});
+
 test('one opened before the last one\'s entry has gone still has its own', () => {
     const t = playerPage();
     t.open();
