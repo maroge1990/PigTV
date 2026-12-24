@@ -1,0 +1,397 @@
+From 5b15db4478d90f61efda60d1a43842a421279005 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 23:50:39 +0000
+Subject: [PATCH 3/3] fix: a booking the guide moved stays bound to its open
+ page, and never to another programme (shared state)
+
+Refs maroge1990/PigTV#575
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ .../PigState/ProgrammeMenu+PigState.swift     |  52 +++++++
+ .../PigState/RecordPage+PigState.swift        |   4 +-
+ PigTVTests/RecordingMoveTests.swift           | 115 +++++++++++++++
+ PigTVTests/SportBindingByGameTests.swift      | 132 ++++++++++++++++++
+ 4 files changed, 302 insertions(+), 1 deletion(-)
+
+diff --git a/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift b/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
+index 568f68b..ace1b0a 100644
+--- a/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
++++ b/PigKit/Sources/PigState/ProgrammeMenu+PigState.swift
+@@ -23,6 +23,7 @@ extension BrowseModel {
+             $0.isActive && Int64($0.program_start) == start && Self.sameChannel($0, channel)
+                 && recordingStore.tombstones[PendingRemoval.key(.cancelSchedule, $0.id)] == nil
+                 && !(gameId != nil && $0.game != nil && $0.game != gameId)
++                && ((gameId != nil && $0.game == gameId) || !isAheadOfTheGuide($0, channel: channel, programme: programme))
+         }
+         if let gameId, let named = matches.first(where: { $0.game == gameId }) { return named }
+         if let identified = matches.first(where: { Self.identifiesChannel($0, channel) }) { return identified }
+@@ -33,6 +34,44 @@ extension BrowseModel {
+         return namesake ? nil : byName
+     }
+ 
++    /// A booking the server has moved with its programme, read before the guide that moved it (Codex round 1, high): this
++    /// slot still shows another programme, and the booking's own is still listed where it was. It is never this
++    /// programme's, or cancelling on this one's page would cancel the other.
++    private func isAheadOfTheGuide(_ schedule: ScheduledRecording, channel: GuideChannel, programme: GuideProgramme) -> Bool {
++        func plain(_ title: String) -> String { title.trimmingCharacters(in: .whitespaces).lowercased() }
++        let title = plain(schedule.title)
++        // Another episode under the same title (Codex round 2, high): only when this guide can be older than the booking's
++        // time, or a show that is on every hour could never be changed from the Guide.
++        if title == plain(programme.title) {
++            // A card opened before the guide was read again shows the episode that was here (Codex, round 2's check, high).
++            // By the channel's own identity: a playlist put in another order gives it another id.
++            let current = guide.first { $0.identityKey == channel.identityKey } ?? guide.first { $0.id == channel.id }
++            if let now = current?.programmes
++                .first(where: { Int64($0.startTime) == Int64(programme.startTime) }), !Self.sameEpisode(now, programme) { return true }
++            // The first list has nothing to compare with: read well after the guide, any of its bookings may have moved since.
++            // At a launch the two come together, and that guide is as new as the list.
++            guard fromCache || recordingStore.movedStarts[schedule.id].map({ $0 > guideLoadedAt ?? .distantPast }) == true
++                    || guideLoadedAt.map({ recordingStore.firstListed[schedule.id] ?? $0 > $0.addingTimeInterval(120) }) == true else { return false }
++        }
++        let listed = channel.programmes.isEmpty ? guide.first { $0.id == channel.id }?.programmes ?? [] : channel.programmes
++        return listed.contains {
++            plain($0.title) == title && Int64($0.startTime) != Int64(programme.startTime)
++                && abs($0.startTime - programme.startTime) <= Self.followsWithin
++        }
++    }
++
++    /// Two listings of one start and title are the same episode unless something both carry says otherwise (a Search row and a
++    /// Sport event have no description): what the guide names it with, else its description.
++    private static func sameEpisode(_ a: GuideProgramme, _ b: GuideProgramme) -> Bool {
++        let named = [(a.episode, b.episode), (a.subtitle, b.subtitle)].filter { $0 != nil && $1 != nil }
++        if !named.isEmpty { return named.allSatisfy { $0 == $1 } }
++        guard let first = a.description, let second = b.description else { return true }
++        return first == second
++    }
++
++    /// How far the server lets a booking made by hand follow its programme (D-97), ms.
++    private static let followsWithin: Double = 6 * 3_600_000
++
+     /// The schedule names its channel by the server's identity (stable id where both have one, else its item), not only
+     /// by the display name (`sameChannel`'s last resort).
+     nonisolated package static func identifiesChannel(_ schedule: ScheduledRecording, _ channel: GuideChannel) -> Bool {
+@@ -50,8 +89,21 @@ extension BrowseModel {
+ 
+     /// A record page's bound schedule is still the one its airings bind to now (Codex sign-off of #347, high): checked
+     /// again before Save changes or Cancel recording, so a binding made on a partial or since-changed guide is never acted on.
++    /// A booking made by hand can move with the guide while the page is open (Mark, 24 Dec 2026): it is then no longer at
++    /// its airing's start, and is still the one the page opened with by its id (`movedHere`).
+     package func stillBinds(_ schedule: ScheduledRecording, _ request: RecordRequest) -> Bool {
+         request.airings.contains { activeSchedule(channel: $0.channel, programme: $0.programme, gameId: request.gameId)?.id == schedule.id }
++            || movedHere(schedule, request)
++    }
++
++    /// The page's own booking, whose start alone has changed since it opened: the same id, on the channel it was bound to by
++    /// the server's identity (never by a name), for no other game, and not one whose cancellation is confirmed.
++    private func movedHere(_ schedule: ScheduledRecording, _ request: RecordRequest) -> Bool {
++        guard let opened = request.schedule, opened.id == schedule.id, opened.program_start != schedule.program_start,
++              schedules.contains(where: { $0.id == schedule.id && $0.isActive }),
++              recordingStore.tombstones[PendingRemoval.key(.cancelSchedule, schedule.id)] == nil,
++              !(request.gameId != nil && schedule.game != nil && schedule.game != request.gameId) else { return false }
++        return request.airings.contains { Self.identifiesChannel(opened, $0.channel) && Self.identifiesChannel(schedule, $0.channel) }
+     }
+ 
+     /// The active schedule a sport record request binds to (Change recording): never one whose cancellation is in
+diff --git a/PigKit/Sources/PigState/RecordPage+PigState.swift b/PigKit/Sources/PigState/RecordPage+PigState.swift
+index f3179a2..da6c503 100644
+--- a/PigKit/Sources/PigState/RecordPage+PigState.swift
++++ b/PigKit/Sources/PigState/RecordPage+PigState.swift
+@@ -26,11 +26,12 @@ extension BrowseModel {
+             .map { SportEvent(id: event.id, title: event.title, league: event.league, startTime: event.startTime,
+                               endTime: event.endTime, channels: $0, kind: event.kind, serverEventID: event.serverEventID) } ?? event
+         let channels = SportFrontText.recordChoices(offered, now: now)
+-        let airings = (channels.isEmpty ? offered.best.map { [$0] } ?? [] : channels).map { channel in
++        func airing(_ channel: SportEventChannel) -> RecordRequest.Airing {
+             RecordRequest.Airing(channel: recordingRow(offered, on: channel), programme: offered.programme(on: channel),
+                                  quality: channel.quality, measured: channel.measured, nameKey: channel.nameKey,
+                                  guideEnd: channel.guideEndTime)
+         }
++        let airings = (channels.isEmpty ? offered.best.map { [$0] } ?? [] : channels).map(airing)
+         guard !airings.isEmpty else { return nil }
+         let sides = recordSides(title: event.title, league: event.league, game: game, team: team)
+         // A schedule whose cancellation is in progress is never bound as Change recording (the page waits with
+@@ -44,6 +45,7 @@ extension BrowseModel {
+                                     teams: sides.teams, followedTeam: sides.followed, followedTeams: sides.followedTeams,
+                                     sport: sportFront.front?.sports.first { $0.league == event.league }?.sport, isGame: true,
+                                     schedule: bound.schedule)
++        request.listedAirings = offered.channels.map(airing)
+         request.preferredChannel = bound.channel
+         // 1.12.0 (Codex R2 #10, Q6 A): a new recording (nothing bound, no channel asked for) opens on the best feed airing
+         // the game now, else the first still to come, never a better feed starting later while the game is on.
+diff --git a/PigTVTests/RecordingMoveTests.swift b/PigTVTests/RecordingMoveTests.swift
+index 3c64c38..3cf8ff7 100644
+--- a/PigTVTests/RecordingMoveTests.swift
++++ b/PigTVTests/RecordingMoveTests.swift
+@@ -73,6 +73,121 @@ final class RecordingMoveTests: XCTestCase {
+         XCTAssertEqual((body["programEnd"] as? NSNumber)?.int64Value, start + 7_200_000)
+     }
+ 
++    /// Codex round 1 (high, 24 Dec 2026): the guide moved the booking after the pop-up opened, so its airings have the old
++    /// times. Choosing another channel sent those times, and the booking went back to the slot the game had left. Nothing is
++    /// sent now, whether or not the server can move it, also when the old and new times no longer overlap.
++    func testABookingTheGuideMovedSinceThePopUpOpenedIsLeftAlone() async throws {
++        for (moves, minutes) in [(true, 30), (false, 30), (true, 180)] as [(Bool, Int64)] {
++            let before = row(status: "scheduled")
++            let from = start + minutes * 60_000
++            let after = before.replacingOccurrences(of: "\(start)", with: "\(from)").replacingOccurrences(of: "\(start + 7_200_000)", with: "\(from + 7_200_000)")
++            let listed = Locked(before)
++            let (browse, request, http) = try await page(moves: moves) { request in
++                switch (request.method, request.path) {
++                case ("GET", "/api/recordings/scheduled"): return .json("[\(listed.value)]")
++                case ("GET", "/api/recordings"): return .json("[]")
++                default: return .json(#"{"error":"unexpected"}"#, status: 500)
++                }
++            }
++            defer { http.stop() }
++            listed.value = after
++            await browse.readSchedulesNow()
++            let kayo = try airing(request, "kayo2")
++            let made = await browse.record(RecordPlan.forAiring(request, try XCTUnwrap(request.airings.firstIndex { $0.id == kayo.id })),
++                                           airing: kayo, before: nil, after: nil)
++            XCTAssertFalse(made)
++            XCTAssertEqual(browse.actionError, PageWords.bookingMovedText, "\(moves) \(minutes)")
++            XCTAssertTrue(http.requests.allSatisfy { $0.method == "GET" }, "nothing is moved or made: \(moves) \(minutes)")
++        }
++    }
++
++    /// Codex round 2 (high): the page can also open on the old times with the booking already moved, so it is not bound to it.
++    /// The channel it is booked on is offered here, but at another time: nothing is sent.
++    func testAPageOpenedOnOldTimesNeverMovesTheBookingBack() async throws {
++        let from = start + 30 * 60_000
++        let moved = row(status: "scheduled").replacingOccurrences(of: "\(start)", with: "\(from)")
++            .replacingOccurrences(of: "\(start + 7_200_000)", with: "\(from + 7_200_000)")
++        let (browse, request, http) = try await page { request in
++            switch (request.method, request.path) {
++            case ("GET", "/api/recordings/scheduled"): return .json("[\(moved)]")
++            case ("GET", "/api/recordings"): return .json("[]")
++            default: return .json(#"{"error":"unexpected"}"#, status: 500)
++            }
++        }
++        defer { http.stop() }
++        XCTAssertTrue((request.airingSchedules ?? [:]).isEmpty, "opened with nothing bound")
++        let made = await browse.record(request, airing: try airing(request, "kayo2"), before: nil, after: nil)
++        XCTAssertFalse(made)
++        XCTAssertEqual(browse.actionError, PageWords.bookingMovedText)
++        XCTAssertTrue(http.requests.allSatisfy { $0.method == "GET" })
++    }
++
++    /// Codex, round 2's check (high): the same page, where the booking's own channel is not offered: its airing is over by the
++    /// old times. Its card still says where the game was, so nothing is sent; one still at that start moves as before.
++    func testAPageWhoseOwnChannelIsOverByOldTimesNeverMovesTheBooking() async throws {
++        let old = Double(start) - 3 * 3_600_000, moved = row(status: "scheduled")
++        let (browse, _, http) = try await page { request in
++            request.path == "/api/recordings/scheduled" ? .json("[\(moved)]") : .json("[]")
++        }
++        defer { http.stop() }
++        func opened(foxFrom: Double, to foxEnd: Double) throws -> RecordRequest {
++            let event = SportEvent(id: "e", title: "B v C", league: "AFL", startTime: old, endTime: Double(start) + 3_600_000, channels: [
++                SportEventChannel(sourceId: 1, rawID: "kayo2", stableId: "k2", name: "Kayo 2", startTime: old, endTime: Double(start) + 3_600_000),
++                SportEventChannel(sourceId: 1, rawID: "fox", stableId: "fx", name: "Fox Footy", startTime: foxFrom, endTime: foxEnd),
++            ])
++            return try XCTUnwrap(browse.recordRequest(event: event, card: "espn:afl:B"))
++        }
++        let request = try opened(foxFrom: old, to: old + 3_600_000)
++        XCTAssertEqual(request.airings.map(\.channel.rawID), ["kayo2"], "Fox Footy is over, by the page")
++        guard case .changed? = RecordPlan.move(request, to: request.airings[0], schedules: browse.schedules) else {
++            return XCTFail("the booking would go back to the old times")
++        }
++        let made = await browse.record(request, airing: request.airings[0], before: nil, after: nil)
++        XCTAssertFalse(made)
++        XCTAssertEqual(browse.actionError, PageWords.bookingMovedText)
++        XCTAssertTrue(http.requests.allSatisfy { $0.method == "GET" })
++
++        let current = try opened(foxFrom: Double(start), to: Double(start) + 7_200_000)
++        guard case .move? = RecordPlan.move(current, to: try airing(current, "kayo2"), schedules: browse.schedules) else {
++            return XCTFail("a booking where the page says it is moves")
++        }
++
++        // Codex's next check (high): the card may not have the booked channel at all. Nothing to go by, so it is kept.
++        let without = SportEvent(id: "e", title: "B v C", league: "AFL", startTime: old, endTime: Double(start) + 3_600_000, channels: [
++            SportEventChannel(sourceId: 1, rawID: "kayo2", stableId: "k2", name: "Kayo 2", startTime: old, endTime: Double(start) + 3_600_000)])
++        let unlisted = try XCTUnwrap(browse.recordRequest(event: without, card: "espn:afl:B"))
++        let kept = await browse.record(unlisted, airing: unlisted.airings[0], before: nil, after: nil)
++        XCTAssertFalse(kept)
++        XCTAssertEqual(browse.actionError, "Already set to record on Fox Footy. Cancel that recording first to record it here.")
++        XCTAssertTrue(http.requests.allSatisfy { $0.method == "GET" })
++
++        // Its cancel still inside its Undo (Codex, high): not sent early to book the page's times instead.
++        let presenter = AppPresenter()
++        presenter.sleep = { _ in try await Task.sleep(for: .seconds(3600)) }
++        browse.presenter = presenter
++        browse.cancelWithUndo(try XCTUnwrap(browse.schedules.first), presenter: presenter)
++        let early = await browse.record(unlisted, airing: unlisted.airings[0], before: nil, after: nil)
++        XCTAssertFalse(early)
++        XCTAssertEqual(browse.actionError, PageWords.cancellingEarlierText)
++        XCTAssertTrue(http.requests.allSatisfy { $0.method == "GET" })
++        presenter.undoPending()
++    }
++
++    /// Codex round 1 (medium): Change recording's date line follows its booking when the guide moves it.
++    func testChangeRecordingShowsTheTimeItsBookingHasNow() throws {
++        let opened = try JSONDecoder().decode(ScheduledRecording.self, from: Data(row(status: "scheduled").utf8))
++        let moved = try JSONDecoder().decode(ScheduledRecording.self, from: Data(
++            row(status: "scheduled").replacingOccurrences(of: #""program_start":\#(start)"#, with: #""program_start":\#(start + 900_000)"#).utf8))
++        let programme = GuideProgramme(title: "B v C", description: nil, startTime: Double(start), endTime: Double(start + 7_200_000))
++        let fox = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox Footy", logo: nil, category: nil, programmes: [programme])
++        let request = RecordRequest(title: "B v C", airings: [.init(channel: fox, programme: programme)], schedule: opened)
++        let shown = RecordPlan.when(request, airing: request.airings[0], now: Date())
++        XCTAssertEqual(RecordPlan.when(request, airing: request.airings[0], live: opened, now: Date()), shown)
++        let now = try XCTUnwrap(RecordPlan.when(request, airing: request.airings[0], live: moved, now: Date()))
++        XCTAssertNotEqual(now, shown)
++        XCTAssertTrue(now.contains(moved.start.formatted(date: .omitted, time: .shortened)), now)
++    }
++
+     func testTheChannelItIsSetOnChangesNothing() async throws {
+         let scheduled = row(status: "scheduled")
+         let (browse, request, http) = try await page { request in
+diff --git a/PigTVTests/SportBindingByGameTests.swift b/PigTVTests/SportBindingByGameTests.swift
+index 6702251..c629f32 100644
+--- a/PigTVTests/SportBindingByGameTests.swift
++++ b/PigTVTests/SportBindingByGameTests.swift
+@@ -1,4 +1,5 @@
+ import XCTest
++@testable import GuideCore
+ @testable import PigBase
+ @testable import PigState
+ @testable import SportCore
+@@ -31,4 +32,135 @@ final class SportBindingByGameTests: XCTestCase {
+         browse.schedules = [try row(1, game: "espn:afl:A"), try row(2, game: "espn:afl:B")]
+         XCTAssertEqual(browse.recordRequest(event: event, card: "espn:afl:B")?.schedule?.id, 2, "this game's, not the first")
+     }
++
++    /// Mark, 24 Dec 2026: a booking made by hand follows its programme when the guide moves it. With Change recording open
++    /// on it, Save changes and Cancel recording still reach it, by its id. Fails before: matched by its start, both were refused.
++    func testABookingThatMovedWithTheGuideIsStillThePagesOwn() throws {
++        let browse = BrowseModel(client: APIClient(address: try ServerAddress("http://127.0.0.1:9"), token: "fixture", accountID: 1),
++                                 accountID: 1)
++        let start = Int64((Date().timeIntervalSince1970 + 3600) * 1000), end = start + 7_200_000
++        func row(_ id: Int, at minutes: Int64, item: String? = "fox", status: String = "scheduled") throws -> ScheduledRecording {
++            let identity = item.map { #","source_id":1,"channel_item_id":"\#($0)""# } ?? ""
++            return try JSONDecoder().decode(ScheduledRecording.self, from: Data(
++                #"{"id":\#(id),"title":"News","channel_name":"Fox"\#(identity),"program_start":\#(start + minutes * 60_000),"program_end":\#(end + minutes * 60_000),"status":"\#(status)"}"#.utf8))
++        }
++        let fox = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [])
++        let news = GuideProgramme(title: "News", description: nil, startTime: Double(start), endTime: Double(end))
++        browse.guide = [fox]
++        browse.schedules = [try row(4, at: 0)]
++        let request = browse.recordRequest(channel: fox, programme: news)
++        XCTAssertEqual(request.schedule?.id, 4)
++        for minutes: Int64 in [15, -30] {
++            let moved = try row(4, at: minutes)
++            browse.schedules = [moved]
++            XCTAssertTrue(browse.stillBinds(moved, request), "moved by \(minutes) minutes")
++        }
++        let elsewhere = try row(4, at: 15, item: "kayo")
++        browse.schedules = [elsewhere]
++        XCTAssertFalse(browse.stillBinds(elsewhere, request), "another channel's now")
++        let other = try row(5, at: 15)
++        browse.schedules = [other]
++        XCTAssertFalse(browse.stillBinds(other, request), "another booking")
++        let ended = try row(4, at: 15, status: "cancelled")
++        browse.schedules = [ended]
++        XCTAssertFalse(browse.stillBinds(ended, request), "no longer active")
++        // A row an older server gave no identity is matched by its start only, as before.
++        browse.schedules = [try row(6, at: 0, item: nil)]
++        let named = browse.recordRequest(channel: fox, programme: news)
++        XCTAssertEqual(named.schedule?.id, 6)
++        let namedMoved = try row(6, at: 15, item: nil)
++        browse.schedules = [namedMoved]
++        XCTAssertFalse(browse.stillBinds(namedMoved, named))
++    }
++
++    /// Codex round 1 (high, 24 Dec 2026): the scheduled list is read before the guide that moved a booking: the slot it moved
++    /// to still shows another programme. That programme's page bound the booking, so its Cancel recording cancelled the
++    /// other programme's.
++    func testABookingAheadOfTheGuideIsNotTheOtherProgrammes() throws {
++        let browse = BrowseModel(client: APIClient(address: try ServerAddress("http://127.0.0.1:9"), token: "fixture", accountID: 1),
++                                 accountID: 1)
++        let start = ((Date().timeIntervalSince1970 + 3600) * 1000).rounded(), half = 1_800_000.0
++        let film = GuideProgramme(title: "Film", description: nil, startTime: start, endTime: start + half)
++        let news = GuideProgramme(title: "News", description: nil, startTime: start + half, endTime: start + 2 * half)
++        func booked(at time: Double) throws -> ScheduledRecording {
++            try JSONDecoder().decode(ScheduledRecording.self, from: Data(
++                #"{"id":4,"title":"Film","channel_name":"Fox","source_id":1,"channel_item_id":"fox","program_start":\#(Int64(time)),"program_end":\#(Int64(time + half)),"status":"scheduled"}"#.utf8))
++        }
++        let stale = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [film, news])
++        browse.guide = [stale]
++        let moved = try booked(at: start + half)
++        browse.schedules = [moved]
++        let request = browse.recordRequest(channel: stale, programme: news)
++        XCTAssertNil(request.schedule, "the film's booking is not the news's")
++        XCTAssertFalse(browse.stillBinds(moved, request))
++        let bare = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [])
++        XCTAssertNil(browse.activeSchedule(channel: bare, programme: news), "a channel without its programmes: the loaded guide's")
++        // The guide has caught up, or only renamed what is in the slot: the booking there is this one's, as before.
++        let later = GuideProgramme(title: "Film", description: nil, startTime: start + half, endTime: start + 2 * half)
++        let fresh = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [later])
++        browse.guide = [fresh]
++        XCTAssertEqual(browse.recordRequest(channel: fresh, programme: later).schedule?.id, 4)
++        let renamed = GuideProgramme(title: "Film: extended", description: nil, startTime: start + half, endTime: start + 2 * half)
++        let other = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [renamed])
++        browse.guide = [other]
++        XCTAssertEqual(browse.recordRequest(channel: other, programme: renamed).schedule?.id, 4)
++    }
++
++    /// Codex round 2 (high): the same, where the slot it moved to shows another episode of the same show. The title says
++    /// nothing then: it is not bound while the guide on show can be older than the move.
++    func testABookingMovedOntoAnotherEpisodeWaitsForANewerGuide() async throws {
++        let start = ((Date().timeIntervalSince1970 + 3600) * 1000).rounded(), half = 1_800_000.0
++        let at = Locked(start)
++        let http = try LocalHTTPServer { request in
++            guard request.path == "/api/recordings/scheduled" else { return .notFound }
++            return .json(#"[{"id":4,"title":"Show","channel_name":"Fox","source_id":1,"channel_item_id":"fox","program_start":\#(Int64(at.value)),"program_end":\#(Int64(at.value + half)),"status":"scheduled"}]"#)
++        }
++        defer { http.stop() }
++        let browse = BrowseModel(client: APIClient(address: try ServerAddress(http.baseURL), token: "fixture", accountID: 1), accountID: 1)
++        let first = GuideProgramme(title: "Show", description: nil, startTime: start, endTime: start + half, episode: "S1 E1")
++        let second = GuideProgramme(title: "Show", description: nil, startTime: start + half, endTime: start + 2 * half, episode: "S1 E2")
++        let fox = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [first, second])
++        browse.guide = [fox]
++        await browse.readSchedulesNow()
++        XCTAssertEqual(browse.recordRequest(channel: fox, programme: first).schedule?.id, 4, "a show on twice binds as before")
++        at.value = start + half
++        await browse.readSchedulesNow()
++        XCTAssertNil(browse.recordRequest(channel: fox, programme: second).schedule, "the first episode's booking, moved")
++        browse.recordingStore.movedStarts[4] = .distantPast // the guide has been read since
++        browse.guideStore.guideLoadedAt = Date()
++        XCTAssertEqual(browse.recordRequest(channel: fox, programme: second).schedule?.id, 4)
++
++        // Codex, round 2's check (high): the second episode's card stays open while the guide is read again.
++        let third = GuideProgramme(title: "Show", description: nil, startTime: start + 2 * half, endTime: start + 3 * half, episode: "S1 E2")
++        let moved = GuideProgramme(title: "Show", description: nil, startTime: start + half, endTime: start + 2 * half, episode: "S1 E1")
++        let fresh = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [moved, third])
++        browse.guide = [fresh]
++        XCTAssertNil(browse.recordRequest(channel: fox, programme: second).schedule, "the open card is the other episode's")
++        XCTAssertEqual(browse.recordRequest(channel: fresh, programme: moved).schedule?.id, 4)
++
++        // The playlist was put in another order meanwhile, so the channel has another id: found by its own identity.
++        let card = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [first, second], stableId: "fx")
++        browse.guide = [GuideChannel(rawID: "9", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [moved, third], stableId: "fx")]
++        XCTAssertNil(browse.recordRequest(channel: card, programme: second).schedule)
++        browse.guide = [fresh]
++
++        // Independent review (high): a Search row has no description, which says nothing against the guide's own.
++        func told(_ text: String?) -> GuideProgramme {
++            GuideProgramme(title: "Show", description: text, startTime: start + half, endTime: start + 2 * half)
++        }
++        let plain = GuideChannel(rawID: "fox", sourceId: 1, name: "Fox", logo: nil, category: nil, programmes: [told("The first.")])
++        browse.guide = [plain]
++        XCTAssertEqual(browse.activeSchedule(channel: plain, programme: told(nil))?.id, 4)
++        XCTAssertEqual(browse.activeSchedule(channel: plain, programme: told("The first."))?.id, 4)
++        XCTAssertNil(browse.activeSchedule(channel: plain, programme: told("The second.")))
++        browse.guide = [fresh]
++
++        // The same check: moved before the first list was read, long after the guide was.
++        browse.recordingStore.movedStarts = [:]
++        browse.recordingStore.firstListed = [4: Date()]
++        browse.guideStore.guideLoadedAt = Date().addingTimeInterval(-600)
++        XCTAssertNil(browse.recordRequest(channel: fresh, programme: moved).schedule)
++        browse.guideStore.guideLoadedAt = Date().addingTimeInterval(-5) // read together, at a launch
++        XCTAssertEqual(browse.recordRequest(channel: fresh, programme: moved).schedule?.id, 4)
++    }
+ }
+-- 
+2.43.0
+

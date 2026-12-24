@@ -1,0 +1,523 @@
+From 9076aaab1fc405943397221b5180b4bb9e88154d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 23:50:39 +0000
+Subject: [PATCH 2/3] feat: say which booking you may lose under Record this
+ one instead; a booking the guide moved is never cancelled or moved by old
+ times (Recordings)
+
+Refs maroge1990/PigTV#575
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ .../RecordPage+RecordingsCore.swift           | 36 +++++++---
+ .../RecordingsCore/RecordingsData.swift       | 65 +++++++++++++-----
+ .../RecordingsCore/ScheduledRules.swift       |  7 ++
+ PigKit/Sources/RecordingsUI/RecordPage.swift  |  2 +-
+ .../RecordingsUI/ScheduledSection.swift       | 18 ++++-
+ PigTVTests/RecordingClashWinnerTests.swift    | 21 +++++-
+ PigTVTests/RecordingUndoTests.swift           | 66 +++++++++++++++++++
+ PigTVTests/RecordingsJourneyRulesTests.swift  |  3 +
+ PigTVTests/ScheduledRulesTests.swift          | 15 +++++
+ 9 files changed, 205 insertions(+), 28 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift b/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift
+index 06391a8..bfc1450 100644
+--- a/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift
++++ b/PigKit/Sources/RecordingsCore/RecordPage+RecordingsCore.swift
+@@ -63,7 +63,12 @@ nonisolated package enum RecordPlan {
+ 
+     /// The header's one date line (#358: shown once, never under the rows): the chosen airing's day and times, or a game
+     /// the guide does not list yet's day and start.
+-    package static func when(_ request: RecordRequest, airing: RecordRequest.Airing?, now: Date) -> String? {
++    /// `live`: Change recording's booking as it is now; one that has moved since the page opened shows its new times.
++    package static func when(_ request: RecordRequest, airing: RecordRequest.Airing?, live: ScheduledRecording? = nil, now: Date) -> String? {
++        if let live, let opened = request.schedule, opened.id == live.id, opened.program_start != live.program_start {
++            let slot = GuideProgramme(title: live.title, description: nil, startTime: live.program_start, endTime: live.guideEnd)
++            return "\(DetailText.day(slot.start, now: now)) · \(slot.timeRange)"
++        }
+         if let airing {
+             return "\(DetailText.day(airing.programme.start, now: now)) · \(airing.programme.timeRange)"
+         }
+@@ -329,13 +334,19 @@ nonisolated package enum RecordPlan {
+     package enum Move: Equatable, Sendable {
+         case move(ScheduledRecording)
+         case recordingNow(ScheduledRecording)
++        /// The booking the page opened with has another start now (the guide moved it): the page's times are old, so
++        /// nothing is sent for them (Codex round 1, high: the booking went back to the slot the game had left).
++        case changed(ScheduledRecording)
++        /// Set to record on a channel the game's card doesn't have, so nothing says whether the page's times are still the
++        /// game's: it is kept, and the viewer can cancel it first (Codex, third check of round 2, high).
++        case unlisted(ScheduledRecording)
+     }
+ 
+     /// 1.15.0 (Codex R2 high): what a create-only press says when it finds the game already booked (`move` found it).
+     package static func keptText(_ found: Move) -> String {
+         let live: ScheduledRecording
+         switch found {
+-        case .move(let row), .recordingNow(let row): live = row
++        case .move(let row), .recordingNow(let row), .changed(let row), .unlisted(let row): live = row
+         }
+         guard let name = live.channel_name, !name.isEmpty else { return "Already set to record." }
+         return live.status == "recording" ? "Already recording on \(name)." : "Already set to record on \(name)."
+@@ -350,17 +361,26 @@ nonisolated package enum RecordPlan {
+         let chosen = airing.guideBounds
+         for live in schedules where live.isActive && live.game == gameId {
+             let start = live.program_start, end = live.guideEnd // ms, as the guide's times
+-            guard start < chosen.end, chosen.start < end else { continue } // another day: a recording of its own
++            let opened = bound.values.first { $0.id == live.id }
++            let left = opened.map { abs($0.program_start - start) >= 1000 && $0.program_start < chosen.end && chosen.start < $0.guideEnd } ?? false
++            guard left || (start < chosen.end && chosen.start < end) else { continue } // another day: a recording of its own
+             // Codex 1.6.2 round 2 (medium): the row as read at the press says where it is now (another device may have
+             // moved it since the page opened): on the chosen airing already, nothing is sent.
+             // Codex fix check: the feed by its identity (two qualities of a channel can share a name); by name only for a row
+             // the server gave no identity.
+-            let sameFeed = live.channel_stable_id.map { stable in
+-                live.source_id == airing.channel.sourceId && stable == airing.channel.stableId
+-            } ?? (live.channel_name == airing.channel.name)
+-            if sameFeed, abs(start - airing.programme.startTime) < 1000 { return nil }
++            func isOn(_ channel: GuideChannel) -> Bool {
++                live.channel_stable_id.map { live.source_id == channel.sourceId && $0 == channel.stableId } ?? (live.channel_name == channel.name)
++            }
++            if isOn(airing.channel), abs(start - airing.programme.startTime) < 1000 { return nil }
++            // The page can also open on old times with the booking already moved, so not bound to it (Codex round 2, high): its
++            // own channel is on the game's card, but not at the time it is booked for now. Also where the page doesn't offer
++            // it, as its airing is over by those old times (Codex, round 2's check, high).
++            let own = (request.listedAirings ?? request.airings).filter { isOn($0.channel) }
++            let elsewhere = !own.isEmpty && !own.contains { abs($0.programme.startTime - start) < 1000 }
++            if left || elsewhere { return .changed(live) }
+             if boundAiring[live.id] == airing.id, live.channel_name == nil { return nil } // no name to go by: the binding
+-            return live.status == "recording" ? .recordingNow(live) : .move(live)
++            if live.status == "recording" { return .recordingNow(live) }
++            return own.isEmpty && boundAiring[live.id] == nil ? .unlisted(live) : .move(live)
+         }
+         return nil
+     }
+diff --git a/PigKit/Sources/RecordingsCore/RecordingsData.swift b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+index 6dfa5e3..53ef4de 100644
+--- a/PigKit/Sources/RecordingsCore/RecordingsData.swift
++++ b/PigKit/Sources/RecordingsCore/RecordingsData.swift
+@@ -479,6 +479,17 @@ final package class RecordingsData {
+                 actionError = PageWords.cannotMoveRecordingText(live.channel_name)
+                 return false
+             }
++            if case .changed(let live)? = sameGame, live.id == held.id {
++                withdrawHeldCancel(held)
++                actionError = PageWords.bookingMovedText
++                return false
++            }
++            // Nothing says the page's times are the game's now (`.unlisted`): the cancel is the viewer's and stands, and no other
++            // booking is made for those times until it has gone and Record is pressed again (Codex, high).
++            if case .unlisted(let live)? = sameGame, live.id == held.id {
++                actionError = PageWords.cancellingEarlierText
++                return false
++            }
+             if moves, !keepsBooking, case .move(let live)? = sameGame, live.id == held.id {
+                 withdrawHeldCancel(held)
+                 return await moveSchedule(live, to: airing)
+@@ -509,13 +520,22 @@ final package class RecordingsData {
+             actionError = RecordPlan.keptText(found)
+             return false
+         }
+-        switch moves ? RecordPlan.move(request, to: airing, schedules: listed) : nil {
++        let found = RecordPlan.move(request, to: airing, schedules: listed)
++        if case .changed? = found {
++            actionError = PageWords.bookingMovedText
++            return false
++        }
++        if case .unlisted(let live)? = found, moves {
++            actionError = RecordPlan.keptText(.unlisted(live)) + " Cancel that recording first to record it here."
++            return false
++        }
++        switch moves ? found : nil {
+         case .recordingNow(let live)?:
+             actionError = PageWords.cannotMoveRecordingText(live.channel_name)
+             return false
+         case .move(let live)?:
+             return await moveSchedule(live, to: airing, ownsSlot: holdsSlot)
+-        case nil:
++        case .changed?, .unlisted?, nil:
+             break
+         }
+         return await schedule(channel: airing.channel, programme: airing.programme, guideEnd: airing.guideEnd,
+@@ -561,7 +581,14 @@ final package class RecordingsData {
+     private func publishSchedules(_ read: ScheduleRead) {
+         let stones = recordingStore.tombstones
+         let planned = read.list.filter { stones[RecordingsHome.key($0)] == nil }
+-        if planned != schedules { schedules = planned }
++        if !recordingStore.schedulesRead {
++            recordingStore.firstListed = Dictionary(planned.map { ($0.id, Date()) }, uniquingKeysWith: { a, _ in a })
++        }
++        if planned != schedules {
++            let starts = Dictionary(schedules.map { ($0.id, $0.program_start) }, uniquingKeysWith: { a, _ in a })
++            for row in planned where starts[row.id].map({ $0 != row.program_start }) == true { recordingStore.movedStarts[row.id] = Date() }
++            schedules = planned
++        }
+         noteScheduleRead(read.askedAt)
+         let unsure = recordingStore.uncertainRemovals.filter { $0.value >= read.askedAt || read.cancelling.contains($0.key) }
+         if unsure.count != recordingStore.uncertainRemovals.count { recordingStore.uncertainRemovals = unsure }
+@@ -579,7 +606,8 @@ final package class RecordingsData {
+     /// missed schedule with its files (409 `ended` instead). A server without the route (older, or rolled back while
+     /// this device stays signed in) answers 404 and changes nothing: nothing else is sent and the app says the server
+     /// needs updating. 410 is the route's "not found": done.
+-    private func sendCancel(_ id: Int) async throws -> ScheduledRecording {
++    /// `condition`: the cancel is only for a booking still as it was seen (`CancelCondition`).
++    private func sendCancel(_ id: Int, condition: CancelCondition? = nil) async throws -> ScheduledRecording {
+         #if DEBUG
+         if isFixture { // UI tests: counted (no server), answered as cancelled
+             recordingStore.fixtureCancels.append(id)
+@@ -588,7 +616,7 @@ final package class RecordingsData {
+         }
+         #endif
+         do {
+-            return try await client.request("recordings/scheduled/\(id)/cancel", method: "POST")
++            return try await client.request("recordings/scheduled/\(id)/cancel", method: "POST", body: condition)
+         } catch PigTVError.http(404) {
+             throw PigTVError.message(Self.cancelNeedsUpdate)
+         } catch PigTVError.http(410) {
+@@ -726,7 +754,7 @@ final package class RecordingsData {
+     /// asked too, just before the call. `stops` false: a recording being made by the time the Undo ends, or by
+     /// the time it is sent, is kept, and the page says so.
+     private func removeWithUndo(_ kind: PendingRemoval.Kind, id: Int, message: String, presenter: AppPresenter, onlyFailed: Bool = false,
+-                                stops: Bool = false, while stands: @escaping @MainActor () -> Bool = { true }) {
++                                stops: Bool = false, condition: CancelCondition? = nil, while stands: @escaping @MainActor () -> Bool = { true }) {
+         let key = PendingRemoval.key(kind, id)
+         // Codex check of 320: a second removal of something whose removal is already in progress is not made (it would
+         // commit the first one's Undo early).
+@@ -759,10 +787,11 @@ final package class RecordingsData {
+                 return
+             }
+             let op = self.removalScope.map {
+-                PendingRemoval(kind: kind, id: id, scope: $0, onlyFailed: onlyFailed ? true : nil, stops: stops)
++                PendingRemoval(kind: kind, id: id, scope: $0, onlyFailed: onlyFailed ? true : nil, stops: stops,
++                               condition: condition)
+             }
+             if let op, !self.isFixture { self.removalLog.add(op) }
+-            self.sendRemoval(kind, id: id, onlyFailed: onlyFailed, logged: self.isFixture ? nil : op, stops: stops)
++            self.sendRemoval(kind, id: id, onlyFailed: onlyFailed, logged: self.isFixture ? nil : op, stops: stops, condition: condition)
+         }
+     }
+ 
+@@ -1041,7 +1070,7 @@ final package class RecordingsData {
+     /// Sends one removal (a committed Undo, or one replayed from the log) and settles the log and the lists.
+     /// `stops`: whether a recording being made may be stopped by it (it was asked about).
+     private func sendRemoval(_ kind: PendingRemoval.Kind, id: Int, onlyFailed: Bool = false, logged op: PendingRemoval?,
+-                             stops: Bool, reported: (@MainActor (RemovalOutcome) -> Void)? = nil) {
++                             stops: Bool, condition: CancelCondition? = nil, reported: (@MainActor (RemovalOutcome) -> Void)? = nil) {
+         let key = PendingRemoval.key(kind, id)
+         // 1.12.0 (Codex R1 #3): a held cancel committed by `record`, which holds the slot for it (`slotHeldFor`).
+         let insideRecord = slotHeldFor == key
+@@ -1058,7 +1087,8 @@ final package class RecordingsData {
+             // Done meanwhile by another send of the same operation: nothing to do.
+             // (A delete of several counts it as done: another send of it is under way.)
+             if let op, !self.removalLog.contains(op) { self.answerRemovalWaiters(key, nil); reported?(.done); return }
+-            let outcome = await self.performRemoval(kind, id: id, onlyFailed: onlyFailed, stops: stops, takesSlot: !insideRecord)
++            let outcome = await self.performRemoval(kind, id: id, onlyFailed: onlyFailed, stops: stops, condition: condition,
++                                                    takesSlot: !insideRecord)
+             switch outcome {
+             case .done:
+                 if let op { self.removalLog.remove(op) }
+@@ -1095,6 +1125,8 @@ final package class RecordingsData {
+                 self.answerRemovalWaiters(key, outcome) // before the reads that settle a lost one (they can run long)
+                 reported?(outcome)
+                 if case .unknown = outcome { await self.startReconciling(key).value }
++                // Refused because it has started or moved (`CancelCondition`): shown as it is now.
++                if case .failed = outcome, condition != nil { await self.readSchedulesNow() }
+             }
+         }
+     }
+@@ -1119,7 +1151,7 @@ final package class RecordingsData {
+             recordingStore.pendingRemovals.insert(op.key)
+             // `.deleteSchedule` is only ever a failed or missed one's, also when an earlier version logged it unmarked.
+             sendRemoval(op.kind, id: op.id, onlyFailed: op.onlyFailed == true || op.kind == .deleteSchedule, logged: op,
+-                        stops: op.stops == true) { [weak self] outcome in
++                        stops: op.stops == true, condition: op.replayCondition) { [weak self] outcome in
+                 guard let self else { return }
+                 switch outcome {
+                 case .done: break
+@@ -1177,7 +1209,8 @@ final package class RecordingsData {
+     /// The server is asked just before a delete that nobody was asked to stop a recording with (`stops` false): one being
+     /// made is kept, whatever the page says. PigTV #572 closes the moment between the answer and the delete.
+     /// `takesSlot` false (1.12.0, Codex R1 #3): sent inside `record`'s operation, which holds the slot and releases it.
+-    private func performRemoval(_ kind: PendingRemoval.Kind, id: Int, onlyFailed: Bool = false, stops: Bool, takesSlot: Bool = true) async -> RemovalOutcome {
++    private func performRemoval(_ kind: PendingRemoval.Kind, id: Int, onlyFailed: Bool = false, stops: Bool, condition: CancelCondition? = nil,
++                                takesSlot: Bool = true) async -> RemovalOutcome {
+         struct Deleted: Decodable { let cancelled: Int? }
+         if takesSlot { mutationBusy = true }
+         actionError = nil
+@@ -1210,7 +1243,7 @@ final package class RecordingsData {
+                 // 1.18.0 (Codex R1, high): sent after its Undo (or replayed later), a cancel only: one that has failed or
+                 // been missed meanwhile answers 409 and is never deleted with its files (Needs attention's Delete is
+                 // `.deleteSchedule`).
+-                let updated: ScheduledRecording = try await sendCancel(id)
++                let updated: ScheduledRecording = try await sendCancel(id, condition: condition)
+                 guard !updated.canCancel else {
+                     throw PigTVError.message("The server still lists this recording as active. Refresh, then try again.")
+                 }
+@@ -1362,7 +1395,8 @@ final package class RecordingsData {
+ 
+     package func cancelWithUndo(_ item: ScheduledRecording, presenter: AppPresenter) {
+         let message = item.status == "recording" ? "Recording of \(item.title) stopped" : "Recording of \(item.title) cancelled"
+-        removeWithUndo(.cancelSchedule, id: item.id, message: message, presenter: presenter)
++        removeWithUndo(.cancelSchedule, id: item.id, message: message, presenter: presenter,
++                       stops: item.status == "recording", condition: CancelCondition(item))
+     }
+ 
+     /// 1.18.0 (Mock 21): the same cancel (or skip, or stop) with the booking pop-up's own toast words ("Arsenal v
+@@ -1371,7 +1405,8 @@ final package class RecordingsData {
+     package func cancelWithUndo(_ item: ScheduledRecording, message: String, presenter: AppPresenter) -> Bool {
+         let key = PendingRemoval.key(.cancelSchedule, item.id)
+         guard !recordingStore.pendingRemovals.contains(key), recordingStore.uncertainRemovals[key] == nil else { return false }
+-        removeWithUndo(.cancelSchedule, id: item.id, message: message, presenter: presenter)
++        removeWithUndo(.cancelSchedule, id: item.id, message: message, presenter: presenter,
++                       stops: item.status == "recording", condition: CancelCondition(item))
+         return true
+     }
+ 
+diff --git a/PigKit/Sources/RecordingsCore/ScheduledRules.swift b/PigKit/Sources/RecordingsCore/ScheduledRules.swift
+index 278866d..d801448 100644
+--- a/PigKit/Sources/RecordingsCore/ScheduledRules.swift
++++ b/PigKit/Sources/RecordingsCore/ScheduledRules.swift
+@@ -149,6 +149,13 @@ nonisolated package enum ScheduledRules {
+         return out
+     }
+ 
++    /// The open pop-up still says what is true of the booking: its times, its channel, and what choosing it can cost. One
++    /// that no longer does is shown again before anything is sent (Codex round 1).
++    package static func isAsShown(_ shown: ScheduledRecording, loss: String?, now: ScheduledRecording, in all: [ScheduledRecording]) -> Bool {
++        shown.program_start == now.program_start && shown.guideEnd == now.guideEnd && shown.channel_name == now.channel_name
++            && (!now.canChoose || loss == now.chooseLossText(in: all))
++    }
++
+     package static func actionTitle(_ action: Action, _ item: ScheduledRecording, rules: [RecordingRule]) -> String {
+         switch action {
+         case .skip:
+diff --git a/PigKit/Sources/RecordingsUI/RecordPage.swift b/PigKit/Sources/RecordingsUI/RecordPage.swift
+index 0ed2757..5b144c6 100644
+--- a/PigKit/Sources/RecordingsUI/RecordPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordPage.swift
+@@ -335,7 +335,7 @@ package struct RecordPage: View {
+     }
+ 
+     private func metaLine(now: Date) -> String? {
+-        RecordPlan.when(request, airing: airing, now: now).map { Self.metaLine($0, league: leagueLabel ?? request.league) }
++        RecordPlan.when(request, airing: airing, live: live, now: now).map { Self.metaLine($0, league: leagueLabel ?? request.league) }
+     }
+ 
+     /// Set to record: its state where What is (Recording now, Waiting to record, Ended).
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index 8e78a2a..606bb93 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -100,6 +100,8 @@ struct BookingRequest: Identifiable {
+     let titles: [ScheduledRules.Action: String]
+     let look: RecordedLook
+     let meta: String
++    /// What "Record this one instead" can cost, under its button (Mark, 24 Dec 2026); nil when it is not offered.
++    var loss: String?
+     /// Mark (SPEC Q4, 18 Dec): Stop on a recording in progress asks first: the card turns into the question.
+     var confirming = false
+ }
+@@ -290,7 +292,8 @@ struct RecordingsScheduledSection: View {
+         let header = look.header(title: item.title)
+         let meta = [RecordingsHome.when(item.start, now: Date()), item.isWaitingForChannel ? nil : item.channel_name,
+                     ScheduledRules.scheduledBy(item, rules: rules)].compactMap { $0 }.joined(separator: " · ")
+-        return BookingRequest(item: item, actions: actions, titles: titles, look: header, meta: meta)
++        return BookingRequest(item: item, actions: actions, titles: titles, look: header, meta: meta,
++                              loss: actions.contains(.chooseInstead) ? item.chooseLossText(in: model.schedules) : nil)
+     }
+ 
+     private func press(_ item: ScheduledRecording, look: BookingLook) {
+@@ -303,7 +306,8 @@ struct RecordingsScheduledSection: View {
+             request = nil
+             return
+         }
+-        guard ScheduledRules.actions(current, rules: store.rules) == asked.actions else {
++        guard ScheduledRules.actions(current, rules: store.rules) == asked.actions,
++              ScheduledRules.isAsShown(asked.item, loss: asked.loss, now: current, in: model.schedules) else {
+             request = makeRequest(for: current, look: bookingLook(current))
+             return
+         }
+@@ -406,7 +410,8 @@ struct BookingArt: View {
+     }
+ }
+ 
+-/// The booking's pop-up (Mock 21): its header, then its one action (focused), and a clash's "Record this one instead".
++/// The booking's pop-up (Mock 21): its header, then its one action (focused), and a clash's "Record this one instead"
++/// with what it can cost.
+ /// No confirmation and no explanation line; Back or a tap outside closes it.
+ struct BookingOptionsCard: View {
+     let request: BookingRequest
+@@ -473,8 +478,15 @@ struct BookingOptionsCard: View {
+                     }
+                     .buttonStyle(RecordedRowStyle())
+                     .focused($focused, equals: action)
++                    .accessibilityHint(action == .chooseInstead ? request.loss ?? "" : "")
+                     .accessibilityIdentifier("scheduled.option.\(action.rawValue)")
+                 }
++                if let loss = request.loss {
++                    Text(loss).font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary)
++                        .fixedSize(horizontal: false, vertical: true)
++                        .frame(maxWidth: .infinity, alignment: .leading)
++                        .accessibilityIdentifier("scheduled.option.loss")
++                }
+             }
+     }
+ }
+diff --git a/PigTVTests/RecordingClashWinnerTests.swift b/PigTVTests/RecordingClashWinnerTests.swift
+index 1621507..6a10102 100644
+--- a/PigTVTests/RecordingClashWinnerTests.swift
++++ b/PigTVTests/RecordingClashWinnerTests.swift
+@@ -23,7 +23,8 @@ final class RecordingClashWinnerTests: XCTestCase {
+         XCTAssertEqual(cricket.beatenText(in: [footy, cricket]), "Clashes with \u{201C}Footy\u{201D}, which was scheduled first.")
+         XCTAssertEqual(cricket.clashText(in: [footy, cricket]), cricket.beatenText(in: [footy, cricket]))
+         XCTAssertEqual(cricket.beatenText(in: [cricket]), "Clashes with \u{201C}another recording\u{201D}, which was scheduled first.")
+-        XCTAssertEqual(cricket.chooseMessage(in: [footy, cricket]), "Footy will wait instead. A recording already running is never stopped.")
++        XCTAssertEqual(cricket.chooseMessage(in: [footy, cricket]),
++                       "If you record this one instead, you may lose Footy (Fox Footy). Other recordings at the same time may start late or be missed. A recording already running is never stopped.")
+         // The server's own reason wins over the client's.
+         let told = try decode(#"{"id":9,"title":"Cricket","program_start":1,"program_end":2,"status":"waiting","beatenBy":[5],"error":"Clashes with “Footy”, which is recording."}"#)
+         XCTAssertEqual(told.beatenText(in: [footy]), "Clashes with “Footy”, which is recording.")
+@@ -35,6 +36,24 @@ final class RecordingClashWinnerTests: XCTestCase {
+         XCTAssertFalse(empty.isBeaten)
+     }
+ 
++    /// Mark, 24 Dec 2026 ("Yes, show the button here too"): the choice says what it can cost. Every booking that beats this one
++    /// is named, but not one recording now: that one is never stopped. Fails before: the app only said that it "will wait".
++    func testTheChoiceNamesEveryBookingItCanCost() throws {
++        let footy = try decode(Self.winner), cricket = try decode(Self.loser)
++        XCTAssertEqual(cricket.chooseLossText(in: [footy, cricket]), "If you record this one instead, you may lose Footy (Fox Footy).")
++        let running = try decode(#"{"id":5,"title":"Footy","channel_name":"Fox Footy","program_start":1,"program_end":2,"status":"recording"}"#)
++        XCTAssertNil(cricket.chooseLossText(in: [running, cricket]), "a running recording is never stopped")
++        XCTAssertEqual(cricket.chooseMessage(in: [running, cricket]),
++                       "Other recordings at the same time may start late or be missed. A recording already running is never stopped.")
++        let two = try decode(#"{"id":9,"title":"Cricket","program_start":1,"program_end":2,"status":"waiting","beatenBy":[5,6,7]}"#)
++        let film = try decode(#"{"id":6,"title":"Late Movie","program_start":1,"program_end":2,"status":"scheduled"}"#)
++        XCTAssertEqual(two.chooseLossText(in: [running, film, two]), "If you record this one instead, you may lose Late Movie.",
++                       "no channel name; 7 is no longer listed: it has finished")
++        let done = try decode(#"{"id":5,"title":"Footy","channel_name":"Fox Footy","program_start":1,"program_end":2,"status":"completed"}"#)
++        XCTAssertNil(cricket.chooseLossText(in: [done, cricket]), "a finished recording is not lost")
++        XCTAssertNil(footy.chooseLossText(in: [footy, cricket]), "nothing beats it (or an older server says nothing)")
++    }
++
+     func testTheWinnerSaysItRecordsAndAnOlderServerReadsAsBefore() throws {
+         let footy = try decode(Self.winner)
+         let cricket = try decode(Self.loser)
+diff --git a/PigTVTests/RecordingUndoTests.swift b/PigTVTests/RecordingUndoTests.swift
+index 41d4e91..2dd78a8 100644
+--- a/PigTVTests/RecordingUndoTests.swift
++++ b/PigTVTests/RecordingUndoTests.swift
+@@ -177,6 +177,72 @@ final class RecordingUndoTests: XCTestCase {
+         XCTAssertEqual(model.actionError, "That clash has changed. Look at it again, then choose.")
+     }
+ 
++    /// Codex round 2 (high, 24 Dec 2026): the guide can move a booking earlier while its cancel's Undo is open (or before a
++    /// logged one is replayed), and it is recording by then: the cancel sent only the id, and stopped it with no question. It
++    /// goes with what the viewer saw now, and a refusal puts the booking back as it is.
++    func testACancelIsOnlyForTheBookingAsItWasSeen() async throws {
++        let bodies = Locked<[String]>([]), refuses = Locked(true)
++        let seen = #"{"id":9,"title":"News","source_id":1,"channel_item_id":"fox","channel_stable_id":"fx","program_start":5000,"program_end":9000,"status":"scheduled"}"#
++        let now = seen.replacingOccurrences(of: "5000", with: "2000").replacingOccurrences(of: "scheduled\"}", with: "recording\"}")
++        let http = try LocalHTTPServer { request in
++            switch (request.method, request.path) {
++            case ("POST", "/api/recordings/scheduled/9/cancel"):
++                bodies.value.append(String(decoding: request.body, as: UTF8.self))
++                return refuses.value ? .json(#"{"error":"That recording has moved to another channel or time.","code":"moved","status":"recording"}"#, status: 409)
++                    : .json(#"{"id":9,"title":"News","program_start":1,"program_end":2,"status":"cancelled"}"#)
++            case ("GET", "/api/recordings/scheduled"): return .json("[\(now)]")
++            case ("GET", "/api/recordings"), ("GET", "/api/recordings/rules"): return .json("[]")
++            default: return .notFound
++            }
++        }
++        defer { http.stop() }
++        func decode(_ json: String) throws -> ScheduledRecording { try JSONDecoder().decode(ScheduledRecording.self, from: Data(json.utf8)) }
++        func body(_ text: String) throws -> [String: Any] {
++            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], text)
++        }
++        let model = try model(http), presenter = presenter(), booking = try decode(seen)
++        model.schedules = [booking]
++        model.cancelWithUndo(booking, presenter: presenter)
++        presenter.commitPendingUndo()
++        await waitUntil { model.schedules.first?.status == "recording" && model.actionError != nil }
++        XCTAssertEqual(model.actionError, "That recording has moved to another channel or time.")
++        XCTAssertEqual(model.schedules.first?.program_start, 2000, "back, as it is now")
++        XCTAssertFalse(model.recordingStore.pendingRemovals.contains(PendingRemoval.key(.cancelSchedule, 9)))
++        let sent = try body(try XCTUnwrap(bodies.value.first)), place = try XCTUnwrap(sent["expect"] as? [String: Any])
++        XCTAssertEqual(sent["notStarted"] as? Bool, true)
++        XCTAssertEqual(place["sourceId"] as? Int, 1)
++        XCTAssertEqual(place["channelItemId"] as? String, "fox")
++        XCTAssertEqual(place["stableId"] as? String, "fx")
++        XCTAssertEqual(place["programStart"] as? Double, 5000)
++
++        // Logged by a process that was killed before it was sent: replayed with the same conditions.
++        let scope = try XCTUnwrap(model.removalScope)
++        model.removalLog.add(PendingRemoval(kind: .cancelSchedule, id: 9, scope: scope, condition: CancelCondition(booking)))
++        let next = try self.model(http)
++        next.replayPendingRemovals()
++        await waitUntil { bodies.value.count == 2 }
++        XCTAssertEqual(try body(try XCTUnwrap(bodies.value.last)) as NSDictionary, sent as NSDictionary)
++        await waitUntil { next.actionError != nil }
++
++        // Codex, round 2's check (high): an earlier version's log has the id alone. It never stops a recording either.
++        let old = try JSONDecoder().decode(PendingRemoval.self, from: Data(#"{"kind":"cancelSchedule","id":9,"scope":"\#(scope)"}"#.utf8))
++        next.actionError = nil
++        next.removalLog.add(old)
++        next.replayPendingRemovals()
++        await waitUntil { bodies.value.count == 3 && next.actionError != nil }
++        XCTAssertEqual(try body(try XCTUnwrap(bodies.value.last)) as NSDictionary, ["notStarted": true] as NSDictionary)
++        XCTAssertNil(PendingRemoval(kind: .cancelSchedule, id: 9, scope: scope, stops: true).replayCondition, "a stop was asked about")
++
++        // One that was recording when it was cancelled was asked about: no conditions.
++        refuses.value = false
++        let live = try decode(now)
++        next.schedules = [live]
++        XCTAssertNil(CancelCondition(live))
++        _ = await next.cancelCommitted(live)
++        XCTAssertEqual(bodies.value.count, 4)
++        XCTAssertEqual(bodies.value.last, "")
++    }
++
+     func testACommittedCancelWaitsForAChangeInFlightThenSendsIt() async throws {
+         let log = Locked<[String]>([])
+         let http = try server(log)
+diff --git a/PigTVTests/RecordingsJourneyRulesTests.swift b/PigTVTests/RecordingsJourneyRulesTests.swift
+index b115a52..aba9fc7 100644
+--- a/PigTVTests/RecordingsJourneyRulesTests.swift
++++ b/PigTVTests/RecordingsJourneyRulesTests.swift
+@@ -268,6 +268,9 @@ final class RecordingsJourneyRulesTests: XCTestCase {
+         XCTAssertTrue(label(screen, "scheduled.row.92").contains("this one records; Late Movie waits"), label(screen, "scheduled.row.92"))
+         XCTAssertTrue(loser.press())
+         try await screen.find("scheduled.option.cancel", "the pop-up's own action")
++        try await screen.until("what the choice can cost is said beside it") {
++            screen.says("If you record this one instead, you may lose Evening Match (Fox Footy 504).")
++        }
+         try await press(screen, "scheduled.option.chooseInstead")
+         try await screen.until("the choice is confirmed first") { screen.says("Record Late Movie instead?") }
+         XCTAssertNotNil(screen.button("Record this one"))
+diff --git a/PigTVTests/ScheduledRulesTests.swift b/PigTVTests/ScheduledRulesTests.swift
+index b845429..cfe421a 100644
+--- a/PigTVTests/ScheduledRulesTests.swift
++++ b/PigTVTests/ScheduledRulesTests.swift
+@@ -397,4 +397,19 @@ final class ScheduledRulesTests: XCTestCase {
+         XCTAssertEqual(ScheduledRules.outcome(.skip, later, confirming: false), .withUndo("The Movie skipped"))
+         XCTAssertEqual(ScheduledRules.outcome(.chooseInstead, later, confirming: false), .chooseInstead)
+     }
++
++    /// Codex round 1 (24 Dec 2026): a booking keeps its id when the guide moves it, and a pop-up opened before acted on it
++    /// while still showing the old time (or an old warning). It is shown again first.
++    func testAPopUpWhoseBookingHasChangedIsNotAsShown() {
++        let winner = booking(1, "Match", at: base, conflicts: [2])
++        let loser = booking(2, "Late Movie", at: base, conflicts: [1], beatenBy: [1])
++        let all = [winner, loser], loss = loser.chooseLossText(in: all)
++        XCTAssertNotNil(loss)
++        XCTAssertTrue(ScheduledRules.isAsShown(loser, loss: loss, now: loser, in: all))
++        let moved = booking(2, "Late Movie", at: base + 900_000, conflicts: [1], beatenBy: [1])
++        XCTAssertFalse(ScheduledRules.isAsShown(loser, loss: loss, now: moved, in: [winner, moved]), "its time")
++        let started = booking(1, "Match", at: base, status: "recording", conflicts: [2])
++        XCTAssertFalse(ScheduledRules.isAsShown(loser, loss: loss, now: loser, in: [started, loser]), "its winner records now")
++        XCTAssertTrue(ScheduledRules.isAsShown(winner, loss: nil, now: winner, in: all))
++    }
+ }
+-- 
+2.43.0
+

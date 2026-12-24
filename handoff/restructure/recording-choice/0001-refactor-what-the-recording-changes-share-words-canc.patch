@@ -1,0 +1,180 @@
+From 32eb26629c4610bc309dd79c4512337f6518c2b9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 23:50:38 +0000
+Subject: [PATCH 1/3] refactor: what the recording changes share (words, cancel
+ conditions, what a list and a card had)
+
+Refs maroge1990/PigTV#575
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnU5VK6t7KEZinC64Me
+---
+ PigKit/Sources/PigBase/APIClient.swift        |  5 ++-
+ PigKit/Sources/PigBase/DVRModels.swift        | 17 +++++++-
+ PigKit/Sources/PigBase/PageState.swift        |  2 +
+ .../Sources/PigBase/RecordPage+PigBase.swift  |  3 ++
+ .../SportCore/BrowseStores+SportCore.swift    |  5 +++
+ .../SportCore/RecordingsHome+SportCore.swift  | 43 ++++++++++++++++++-
+ 6 files changed, 69 insertions(+), 6 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/APIClient.swift b/PigKit/Sources/PigBase/APIClient.swift
+index f9c4606..8b4b4d7 100644
+--- a/PigKit/Sources/PigBase/APIClient.swift
++++ b/PigKit/Sources/PigBase/APIClient.swift
+@@ -260,9 +260,10 @@ final package class APIClient {
+                 throw PigTVError.serverMessage(String(text.prefix(300)), status: response.statusCode)
+             }
+             // 1.18.0 (C-M "Cancel only", Codex R1 high): a cancel of one that has failed or been missed meanwhile is
+-            // refused (nothing deleted), in the server's words.
++            // refused (nothing deleted), in the server's words. So is one that has started or moved since it was seen, when
++            // the cancel asked for that (`CancelCondition`).
+             if method == "POST", path.hasPrefix("recordings/scheduled/"), path.hasSuffix("/cancel"), response.statusCode == 409,
+-               serverError?.code == "ended",
++               ["ended", "started", "moved"].contains(serverError?.code),
+                let text = serverError?.error?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                 throw PigTVError.serverMessage(String(text.prefix(300)), status: 409)
+             }
+diff --git a/PigKit/Sources/PigBase/DVRModels.swift b/PigKit/Sources/PigBase/DVRModels.swift
+index 1a53884..5ad0e4f 100644
+--- a/PigKit/Sources/PigBase/DVRModels.swift
++++ b/PigKit/Sources/PigBase/DVRModels.swift
+@@ -225,9 +225,22 @@ nonisolated package struct ScheduledRecording: Decodable, Identifiable, Equatabl
+         (beatenBy ?? []).map { id in all.first { $0.id == id }?.title ?? "another recording" }
+     }
+ 
+-    /// The "Record this one instead" confirmation's message.
++    /// What "Record this one instead" can cost (Mark, 24 Dec 2026: the button says so; the web's words): each booking that
++    /// beats this one and is still to record. Not one recording now (never stopped), nor one the list no longer has: the
++    /// server can still name a winner that has finished (Codex round 1, high). Nil when there is none.
++    package func chooseLossText(in all: [ScheduledRecording]) -> String? {
++        let atRisk = (beatenBy ?? []).compactMap { id -> String? in
++            guard let winner = all.first(where: { $0.id == id }), ["scheduled", "waiting"].contains(winner.status) else { return nil }
++            return winner.channel_name.map { "\(winner.title) (\($0))" } ?? winner.title
++        }
++        guard !atRisk.isEmpty else { return nil }
++        return "If you record this one instead, you may lose \(atRisk.joined(separator: ", "))."
++    }
++
++    /// The "Record this one instead" confirmation's message. The server names only what this one waits for now, so what else
++    /// the choice could make wait is said without a name (Codex round 1, high).
+     package func chooseMessage(in all: [ScheduledRecording]) -> String {
+-        "\(winnerTitles(in: all).joined(separator: ", ")) will wait instead. A recording already running is never stopped."
++        [chooseLossText(in: all), "Other recordings at the same time may start late or be missed.", "A recording already running is never stopped."].compactMap { $0 }.joined(separator: " ")
+     }
+     /// The schedule's padding in minutes (the server's row; the record page's Change recording starts from them).
+     package var pre_buffer_min: Lenient<Double>? = nil
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index 4b8c1df..aba37b4 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -320,6 +320,8 @@ nonisolated package enum PageWords {
+     package static let slotTakenText = "Another game’s recording is set for this channel and time, so this one wasn’t recorded. Refresh, then try again."
+     /// Codex sign-off of #347: a record page's recording can no longer be told apart from another channel's (the guide
+     /// changed, or is still loading): nothing is changed or cancelled.
++    /// The guide moved the booking while its page was open: the page's times are no longer the programme's.
++    package static let bookingMovedText = "This recording is set for a different time now. Open this again to see it, or cancel it in Recordings first."
+     package static let bindingChangedText = "This recording can’t be matched to its channel now. Try again once the guide has loaded."
+     package static let cancellingLabel = "Cancelling the earlier recording"
+     package static let cancellingEarlierText = "The earlier recording is still being cancelled. Try again once it has gone."
+diff --git a/PigKit/Sources/PigBase/RecordPage+PigBase.swift b/PigKit/Sources/PigBase/RecordPage+PigBase.swift
+index bee1189..ee07472 100644
+--- a/PigKit/Sources/PigBase/RecordPage+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordPage+PigBase.swift
+@@ -82,6 +82,9 @@ nonisolated package struct RecordRequest: Identifiable, Sendable {
+     /// The league's catalogue sport ("Football"), for a `team` rule.
+     package var sport: String? = nil
+     package var isGame = false
++    /// Every airing the game's card had, also those over by its times and so not offered (`airings`): where a booking of the
++    /// game was listed when the page opened (`RecordPlan.move`). Nil: `airings` are all there are.
++    package var listedAirings: [Airing]? = nil
+     /// Change recording: the active schedule this is.
+     package var schedule: ScheduledRecording? = nil
+     /// C-R #353: the card's `recordingCancelling` (its game's schedules being cancelled, with their guide slots); nil when
+diff --git a/PigKit/Sources/SportCore/BrowseStores+SportCore.swift b/PigKit/Sources/SportCore/BrowseStores+SportCore.swift
+index 541ca54..fd6034a 100644
+--- a/PigKit/Sources/SportCore/BrowseStores+SportCore.swift
++++ b/PigKit/Sources/SportCore/BrowseStores+SportCore.swift
+@@ -40,6 +40,11 @@ final package class RecordingsStore: ChangeSuppressing {
+     /// When the scheduled list on show was asked for (Codex review of #347: a card's `recordingCancelling` older than it
+     /// is reconciled against it).
+     @ObservationIgnored package var schedulesAskedAt: Date?
++    /// Bookings whose start a scheduled-list read found changed, with when it was read: the guide on show may be older than
++    /// the one that moved them (`activeSchedule`).
++    @ObservationIgnored package var movedStarts: [Int: Date] = [:]
++    /// The bookings of the first list read since sign-in, with when it was read: one moved before then left no start to compare.
++    @ObservationIgnored package var firstListed: [Int: Date] = [:]
+     /// #450 (Codex R2, medium): a scheduled-list read has been accepted since sign-in. Observed, unlike `schedulesAskedAt`,
+     /// and set once (never again on later reads, so a quiet refresh still publishes nothing): a view deciding from the list
+     /// held here (the team rule's Next ring) is told of the first read even when its list equals the one stored (empty),
+diff --git a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+index 2d6f782..cc2068e 100644
+--- a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
++++ b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+@@ -206,6 +206,34 @@ nonisolated package enum RecordingTeams {
+     }
+ }
+ 
++/// What a cancel sent after its Undo (or at the next launch) asks of the server (C-M, the cancel's optional body; an older
++/// server ignores it): the booking has not started, and is still on the channel and at the time the viewer saw. The guide can
++/// move a booking earlier meanwhile, and it would be recording by then: it is kept (409), never stopped without a question.
++nonisolated package struct CancelCondition: Codable, Equatable, Sendable {
++    package struct Place: Codable, Equatable, Sendable {
++        package let sourceId: Int
++        package let channelItemId: String
++        package var stableId: String?
++        package let programStart: Double
++    }
++    package let notStarted: Bool
++    /// Nil for a row an older server gave no channel identity.
++    package var expect: Place?
++
++    /// For one logged by an earlier version, which kept no more than the id.
++    package static let notStartedYet = CancelCondition()
++    private init() { notStarted = true }
++
++    /// Nil once it records: stopping it was asked about.
++    package init?(_ item: ScheduledRecording) {
++        guard item.status != "recording" else { return nil }
++        notStarted = true
++        if let source = item.source_id, let channel = item.channel_item_id, !channel.isEmpty {
++            expect = Place(sourceId: source, channelItemId: channel, stableId: item.channel_stable_id, programStart: item.program_start)
++        }
++    }
++}
++
+ /// A removal committed after its Undo (Apple 124): what to send, for which server and account (`CacheScope.digest`).
+ nonisolated package struct PendingRemoval: Codable, Equatable, Sendable {
+     package enum Kind: String, Codable, Sendable { case recording, cancelSchedule, deleteSchedule, rule }
+@@ -215,8 +243,17 @@ nonisolated package struct PendingRemoval: Codable, Equatable, Sendable {
+     /// Only while the server still lists it as failed or missed, asked again just before it is sent (nil: an operation
+     /// logged by an earlier version, or one that needs no such check).
+     package var onlyFailed: Bool?
+-    /// A recording's delete that was asked about while it was being made, so it may stop it. nil: not (or an older version's).
++    /// A delete or cancel that was asked about while it was being recorded, so it may stop it. nil: not (or an older version's).
+     package var stops: Bool? = nil
++    /// A cancel of a booking that had not started: only while that is still so, and it is still where the viewer saw it
++    /// (nil: a stop that was asked about, `stops`, another kind, or an earlier version's).
++    package var condition: CancelCondition? = nil
++
++    /// What it is sent with when it is replayed: an earlier version's cancel says neither what was seen nor that it may stop a
++    /// recording, so it never stops one (Codex, round 2's check, high): the booking is back, and stopping it is asked again.
++    package var replayCondition: CancelCondition? {
++        kind == .cancelSchedule && condition == nil && stops != true ? .notStartedYet : condition
++    }
+ 
+     /// The key the lists hide it by (`RecordingsHome.key`).
+     package var key: String { Self.key(kind, id) }
+@@ -230,7 +267,9 @@ nonisolated package struct PendingRemoval: Codable, Equatable, Sendable {
+         }
+     }
+ 
+-    package init(kind: Kind, id: Int, scope: String, onlyFailed: Bool? = nil, stops: Bool = false) {
++    package init(kind: Kind, id: Int, scope: String, onlyFailed: Bool? = nil, stops: Bool = false,
++                 condition: CancelCondition? = nil) {
++        self.condition = condition
+         self.stops = stops ? true : nil
+         self.kind = kind
+         self.id = id
+-- 
+2.43.0
+
