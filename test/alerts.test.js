@@ -429,7 +429,16 @@ test('a removed phone is remembered without its address, and not past a month or
     assert.equal(rows().length, 0);
     assert.equal((await join(anna, 2)).status, 200);
     alertDevices.forgetUser(rows()[0].user_id, { account: true });
-    assert.equal(rows().length, 0);
+    assert.deepEqual(rows().map(r => r.user_id), ['']); // the number stays, the account does not
+});
+
+test('a write still on its way cannot take the phone back after the next account is deleted', async () => {
+    const put = (user, n, at) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(1), platform: 'iPhone', seq: at });
+    const late = Date.now(); // mark's, held up; its sign-out never arrives
+    assert.equal((await put(anna, 2, late + 1)).status, 200);
+    alertDevices.forgetUser(anna.id, { account: true });
+    assert.equal((await put(mark, 1, late)).status, 409);
+    assert.equal(alertDevices.list(mark.id).length, 0);
 });
 
 test('switching a kind off keeps no quiet hours the account never set', async () => {
