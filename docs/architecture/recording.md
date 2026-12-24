@@ -377,6 +377,30 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   the budget. Accounting, eviction and the sweep use async fs (appdata), so none of it holds the event loop; a folder
   replaced by a new generation is moved aside and removed after the swap.
 
+## Advert breaks
+
+`recordingPost.mts` runs one detection at a time over finished recordings (setting `adDetectionEnabled`, or somebody asked).
+`adDetect.mts` asks two detectors in turn, each at the lowest priority (`nice`) and in a process group of its own:
+
+1. **Our own look** (`adBreaksChild.mts` runs one ffmpeg over the file, `adBreaks.mts` decides; its header has the method). It reads
+   key frames only, so 4K takes minutes, where Comskip decodes every frame and ran out of time.
+2. **Comskip**, when the first found none, had nothing to go by (too short to learn the channel's marks, a mark that never goes) or
+   failed. Our "none" stands if Comskip then fails. Markers carry who found them (`source`: `pigtv` or `comskip`); a new run replaces all of them.
+
+- **A capture outranks it:** a run is stopped within a second of one starting (killed, not waited for), goes back to `pending` with no try
+  spent, and starts from the beginning when nothing records.
+- **Failures:** three tries, 15 minutes and then 2 hours apart (`ad_detect_tries`, a table of its own so that no client row changes); the
+  status stays `failed` in between. A Comskip that ran out of time on a file our look could not judge is not tried
+  again (a file that seems missing is: the share may be back); a share that does not answer costs no try. A try is counted before it runs, so a run that brings the server down ends too.
+- **Going back to an older server** (before D-99) leaves the `pigtv` markers: it removes only its own when it looks again, so a recording looked
+  at anew there may have both.
+- **What it cannot tell:** a studio without the logo whose sound goes altogether every 40 s or less, or once within 65 s of an advert, looks like
+  adverts; it takes that much programme with it. Breaks with fewer than 3 full silences are missed.
+  Four or more old clips of 1 to 11 minutes with sides as narrow as shrunk adverts have (5 to 16 of 384 columns), full silences in them and full
+  screens between them, look like shrunk adverts too.
+  Two shrunk breaks with more than 30 s between them that is dark or an old clip are both left unmarked.
+- **Limits:** the thresholds were set on six recordings (24 Dec 2026), nearly all sport. Ordinary television is barely tried.
+
 ## Ownership and cleanup
 
 Durable facts from the 22–26 Oct repair batches (0227–0280):
