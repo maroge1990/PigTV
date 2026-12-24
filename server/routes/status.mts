@@ -229,7 +229,7 @@ function recordingsFolderHealth() {
 async function syncStatus() {
     const sources = await db.sources.getAll();
     const rows = getDb().prepare<[], { source_id: number; type: string; status: string; last_sync: number | null; error: string | null }>('SELECT source_id, type, status, last_sync, error FROM sync_status').all();
-    const reach = lazyRequire('../services/syncService.mts').default.guideAhead(); // #11: each live guide's last programme end
+    const reach = lazyRequire('../services/syncService.mts').default.guideAhead(); // #11: how far each live guide reaches
     return sources.map(source => ({
         sourceId: source.id,
         name: source.name,
