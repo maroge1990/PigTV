@@ -1,0 +1,1369 @@
+From 7aca92ce06c6f66f01d0504a48d98d6c26838e6e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:55:36 +0000
+Subject: [PATCH 4/8] Guide: the iPhone's cards upright and the iPad's grid
+ sideways
+
+Upright, a card per channel with what is on now and next; a tap watches, a hold opens the
+programme's sheet, the logo the channel's. Sideways, one band (the category and the
+iPad's four day buttons) over a grid that drags freely and stops where it is let go, two
+hours across. The iPhone's hold menu goes: its actions are in the sheets, as on the iPad.
+iPad and Apple TV draw what they drew.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/GuideCore/GuideGridMath.swift  |  24 +--
+ .../Sources/GuideCore/GuidePhoneRules.swift   |  77 +++++++
+ PigKit/Sources/GuideUI/GuideGridCells.swift   |  74 +++----
+ PigKit/Sources/GuideUI/GuideGridView.swift    |  38 ++--
+ PigKit/Sources/GuideUI/GuidePhoneViews.swift  |  82 +++++++
+ PigKit/Sources/GuideUI/GuideView.swift        | 199 +++++++++++------
+ PigKit/Sources/GuideUI/OnNowList.swift        | 201 ++++++++----------
+ PigKit/Sources/PigBase/AppPresenter.swift     |  10 -
+ .../PigBase/PagePlaceholders+PigBase.swift    |  27 ++-
+ PigTVTests/GuidePadTests.swift                |   5 +-
+ PigTVTests/GuidePhoneTests.swift              | 151 +++++++++++++
+ PigTVTests/GuideTVCardPresentationTests.swift |  14 +-
+ PigTVTests/OnNowMenuChoiceTests.swift         |  26 ---
+ 13 files changed, 623 insertions(+), 305 deletions(-)
+ create mode 100644 PigKit/Sources/GuideCore/GuidePhoneRules.swift
+ create mode 100644 PigKit/Sources/GuideUI/GuidePhoneViews.swift
+ create mode 100644 PigTVTests/GuidePhoneTests.swift
+ delete mode 100644 PigTVTests/OnNowMenuChoiceTests.swift
+
+diff --git a/PigKit/Sources/GuideCore/GuideGridMath.swift b/PigKit/Sources/GuideCore/GuideGridMath.swift
+index d904b890..f889af60 100644
+--- a/PigKit/Sources/GuideCore/GuideGridMath.swift
++++ b/PigKit/Sources/GuideCore/GuideGridMath.swift
+@@ -33,30 +33,30 @@ extension GuideGridMetrics {
+ 
+ nonisolated package struct GuideGridMetrics: Equatable, Sendable {
+     // Same numbers as GuideView (R16): one 8 pt gap everywhere. Round 53: the television's rows are on an 84 pitch (two
+-    // lines: the title, then the times and tags); touch keeps 80.
++    // lines: the title, then the times and tags).
+     // 1.9.0 (SPEC-1.9.0, iPad): channel cells 96 wide and rows 56 high, 6 apart, under a 28 pt time header
+-    // (GuidePadLayout). The iPhone keeps its own numbers.
++    // (GuidePadLayout). The iPhone sideways: 84, 46 and 6 (GuidePhoneLayout).
+     #if os(tvOS)
+     package var channelWidth: CGFloat = 176
+     package var rowHeight: CGFloat = 84
+     #else
+-    package var channelWidth: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.channelColumn) : 176
+-    package var rowHeight: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.rowPitch) : 80
++    package var channelWidth: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.channelColumn) : CGFloat(GuidePhoneLayout.channelColumn)
++    package var rowHeight: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.rowPitch) : CGFloat(GuidePhoneLayout.rowPitch)
+     #endif
+     /// #372: a divider channel's section heading, about half a row (GuideGridRowGeometry).
+     #if os(tvOS)
+     package var headingHeight: CGFloat = 42 // round 53: half the 84 pitch
+     package var gap: CGFloat = 8
+     #else
+-    package var headingHeight: CGFloat = PadIdiom.isPad ? 32 : 40
+-    package var gap: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.gap) : 8
++    package var headingHeight: CGFloat = PadIdiom.isPad ? 32 : CGFloat(GuidePhoneLayout.headingHeight)
++    package var gap: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.gap) : CGFloat(GuidePhoneLayout.gap)
+     #endif
+     // Time header above the rows (a separate view that follows the
+     // horizontal offset; the rows scroll beneath it, never under it).
+     #if os(tvOS)
+     package var headerHeight: CGFloat = 56
+     #else
+-    package var headerHeight: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.headerHeight) : 34
++    package var headerHeight: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.headerHeight) : CGFloat(GuidePhoneLayout.headerHeight)
+     #endif
+     // Visible width of the timeline (the collection view width minus the
+     // channel column); `visibleDuration` of programme time fits in it.
+@@ -87,11 +87,11 @@ nonisolated package struct GuideGridMetrics: Equatable, Sendable {
+     }
+     #else
+     package init(
+-        channelWidth: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.channelColumn) : 176,
+-        rowHeight: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.rowPitch) : 80,
+-        headingHeight: CGFloat = PadIdiom.isPad ? 32 : 40,
+-        gap: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.gap) : 8,
+-        headerHeight: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.headerHeight) : 34,
++        channelWidth: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.channelColumn) : CGFloat(GuidePhoneLayout.channelColumn),
++        rowHeight: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.rowPitch) : CGFloat(GuidePhoneLayout.rowPitch),
++        headingHeight: CGFloat = PadIdiom.isPad ? 32 : CGFloat(GuidePhoneLayout.headingHeight),
++        gap: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.gap) : CGFloat(GuidePhoneLayout.gap),
++        headerHeight: CGFloat = PadIdiom.isPad ? CGFloat(GuidePadLayout.headerHeight) : CGFloat(GuidePhoneLayout.headerHeight),
+         timelineWidth: CGFloat = 1696,
+         visibleDuration: TimeInterval = GuideNavigation.visibleDuration
+     ) {
+diff --git a/PigKit/Sources/GuideCore/GuidePhoneRules.swift b/PigKit/Sources/GuideCore/GuidePhoneRules.swift
+new file mode 100644
+index 00000000..9c7c5bd2
+--- /dev/null
++++ b/PigKit/Sources/GuideCore/GuidePhoneRules.swift
+@@ -0,0 +1,77 @@
++import Foundation
++
++// The iPhone's TV Guide (iPhone design spec, sections 3 and 4; Mark, 22 Dec 2026): upright, a card for each channel with
++// what is on now and next; sideways, the iPad's grid and day buttons at the phone's sizes. The day buttons' rules are the
++// iPad's (`GuidePadDays`), a tap's and a hold's too (`GuideTapRule`).
++
++/// The sideways page: one band, then the grid from the leading safe edge to the screen's trailing edge.
++nonisolated package struct GuidePhoneLayout: Equatable, Sendable {
++    package static let bandHeight: Double = 40
++    package static let bandTop: Double = 14
++    package static let bandGap: Double = 10
++    /// The time header, then the rows.
++    package static let headerHeight: Double = 28
++    package static let gridTop: Double = 58
++    package static let margin: Double = 16
++    package static let logoWidth: Double = 84
++    package static let cellHeight: Double = 46
++    package static let gap: Double = 6
++    package static var rowPitch: Double { cellHeight + gap }
++    package static var channelColumn: Double { logoWidth + gap }
++    package static let headingHeight: Double = 28
++    package static let titleSize: Double = 15
++    package static let lineSize: Double = 13
++    package static let buttonSize: Double = 15
++    /// What shows between the logo column and the trailing safe edge.
++    package static let span: TimeInterval = 2 * 3600
++
++    /// The safe area's edges, or the page's margin on a phone without them.
++    package let leading: Double
++    package let trailing: Double
++    package let categoryWidth: Double
++    package let daysWidth: Double
++    package let gridWidth: Double
++    package let gridHeight: Double
++    /// The whole timeline's: it runs on past the two hours to the screen's edge, where it fades.
++    package let visibleDuration: TimeInterval
++
++    /// `width` and `height` are the whole screen's; `leading` and `trailing` its safe area's.
++    package static func make(width: Double, height: Double, leading: Double, trailing: Double) -> GuidePhoneLayout {
++        let left = max(margin, leading), right = max(margin, trailing)
++        let band = max(0, width - left - right)
++        let category = min(210, (band * 0.32).rounded())
++        let timeline = max(1, width - left - channelColumn)
++        return GuidePhoneLayout(leading: left, trailing: right, categoryWidth: category,
++                                daysWidth: max(0, band - category - bandGap),
++                                gridWidth: max(0, width - left), gridHeight: max(0, height - gridTop),
++                                visibleDuration: span * timeline / max(1, timeline - right))
++    }
++
++    /// Whole rows on screen under the time header.
++    package var rowsShown: Int { Int(((gridHeight - Self.headerHeight + Self.gap) / Self.rowPitch).rounded(.down)) }
++}
++
++/// The upright list's card for one channel.
++nonisolated package enum GuidePhoneRowMetrics {
++    package static let margin: CGFloat = 16
++    package static let height: CGFloat = 88
++    package static let gap: CGFloat = 8
++    package static let padding: CGFloat = 12
++    package static let logo = CGSize(width: 66, height: 46)
++    package static let name: CGFloat = 13
++    package static let title: CGFloat = 17
++    package static let progress: CGFloat = 4
++    /// The Category button over the list.
++    package static let category: CGFloat = 44
++    /// Its chevron, this much smaller than its words.
++    package static let chevronLess: CGFloat = 3
++}
++
++/// The chosen category's words on the iPhone's button and list.
++nonisolated package enum GuidePhoneWords {
++    package static let all = "All channels"
++    package static let category = "Category"
++    package static let editCategories = "Edit categories\u{2026}"
++
++    package static func category(id: String, title: String) -> String { id == "all" ? all : title }
++}
+diff --git a/PigKit/Sources/GuideUI/GuideGridCells.swift b/PigKit/Sources/GuideUI/GuideGridCells.swift
+index 5ad7747b..cc74e77c 100644
+--- a/PigKit/Sources/GuideUI/GuideGridCells.swift
++++ b/PigKit/Sources/GuideUI/GuideGridCells.swift
+@@ -81,12 +81,12 @@ struct GuideGridProgrammeView: View {
+             .offset(x: shift)
+             .padding(.horizontal, PigSpacing.s)
+             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+-            // Above the cell fill and under the words: the on-air programme's elapsed part, darker (round 53; the iPad too,
+-            // in place of its red "Live" on every row), up to the now line's piece in this cell.
++            // Above the cell fill and under the words: the on-air programme's elapsed part, darker (round 53; touch too, in
++            // place of a red "Live" on every row), up to the now line's piece in this cell.
+             .background(alignment: .trailing) {
+                 if let inset = info.nowInset {
+                     ZStack(alignment: .trailing) {
+-                        if shadesElapsed, info.progress != nil, !focused {
++                        if info.progress != nil, !focused {
+                             Rectangle().fill(GuideGridProgrammeInfo.elapsedFill(scheme)).padding(.trailing, inset)
+                         }
+                         Rectangle().fill(Color.pigAccent).frame(width: 2).padding(.trailing, inset).offset(x: 1)
+@@ -107,13 +107,6 @@ struct GuideGridProgrammeView: View {
+             #endif
+     }
+ 
+-    private var shadesElapsed: Bool {
+-        #if os(tvOS)
+-        true
+-        #else
+-        PadIdiom.isPad
+-        #endif
+-    }
+     private var titleColour: Color { info.finished && !focused ? .pigSecondary : .pigText }
+ 
+     @ViewBuilder private var content: some View {
+@@ -146,36 +139,8 @@ struct GuideGridProgrammeView: View {
+                 .fixedSize()
+         }
+         #else
+-        if PadIdiom.isPad, let programme = info.programme {
+-            padContent(programme)
+-        } else if let programme = info.programme {
+-            VStack(alignment: .leading, spacing: GuideGridMetrics.cellLineSpacing) {
+-                HStack(spacing: PigSpacing.s) {
+-                    if let caption = info.caption { Text(caption).lineLimit(1).layoutPriority(1) }
+-                    Text(programme.start, style: .time)
+-                    if let mark = info.recordingMark {
+-                        // D-85 (rules 14, 41): rose, a ring until it records, filled only while it captures.
+-                        PigRecordingMark(state: mark)
+-                    } else if info.scheduleStatus == "waiting" {
+-                        Text(PigScheduleMark.waitingWords).lineLimit(1)
+-                    }
+-                    // #56: Live / New and the episode, after the time (the title keeps its lines).
+-                    let tags = ProgrammeTags(programme, onAir: info.progress != nil)
+-                    ForEach(tags.badges, id: \.self) { ProgrammeTagBadge(badge: $0, onAir: tags.onAir) }
+-                    if let episode = tags.episodeLine(title: programme.title) {
+-                        Text(episode).lineLimit(1).truncationMode(.tail)
+-                    }
+-                }
+-                .font(GuideTypography.small).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                Text(programme.title).font(GuideTypography.body).lineLimit(GuideGridMetrics.titleLines(caption: info.caption != nil))
+-                    .truncationMode(.tail)
+-                    .foregroundStyle(titleColour)
+-                if let progress = info.progress {
+-                    ProgressView(value: progress)
+-                        .tint(.pigAccent).scaleEffect(x: 1, y: 0.4).frame(height: 4)
+-                        .accessibilityHidden(true)
+-                }
+-            }
++        if let programme = info.programme {
++            if PadIdiom.isPad { padContent(programme) } else { phoneContent(programme) }
+         } else {
+             Text("No programme information")
+                 .font(GuideTypography.body).foregroundStyle(.primary).lineLimit(1)
+@@ -291,6 +256,24 @@ extension GuideGridProgrammeView {
+             if let mark = info.recordingMark { PigRecordingMark(state: mark).padding(.top, PigSpacing.xs) }
+         }
+     }
++
++    /// The iPhone's (its design spec, section 4): the title, then when it starts; the rose recording mark top-right.
++    func phoneContent(_ programme: GuideProgramme) -> some View {
++        VStack(alignment: .leading, spacing: 0) {
++            Text(programme.title).font(.system(size: GuidePhoneLayout.titleSize, weight: .bold)).foregroundStyle(titleColour)
++                .lineLimit(1).truncationMode(.tail)
++                .padding(.trailing, info.recordingMark == nil ? 0 : PigSpacing.l)
++            HStack(spacing: PigSpacing.xs) {
++                Text(GuideDayStrip.time(programme.start, calendar: .current)).pigFigures()
++                if info.scheduleStatus == "waiting" { Text("·"); Text(PigScheduleMark.waitingWords) }
++            }
++            .font(.system(size: GuidePhoneLayout.lineSize)).foregroundStyle(Color.pigSecondary).lineLimit(1)
++        }
++        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
++        .overlay(alignment: .topTrailing) {
++            if let mark = info.recordingMark { PigRecordingMark(state: mark).padding(.top, PigSpacing.xs) }
++        }
++    }
+ }
+ #endif
+ 
+@@ -560,7 +543,7 @@ final class GuideGridTimeHeader: UIView {
+     }
+ 
+     /// 1.9.0 (SPEC-1.9.0, iPad; S13, the Apple TV too): the current time as a rose pill over its place in the header, the
+-    /// now line running down from it. Nothing on the iPhone.
++    /// now line running down from it. The iPhone's reads as its half hours do, "2:40 pm" (its design spec, section 4).
+     private var nowPill: UILabel?
+     private static let pillFormatter: DateFormatter = {
+         let formatter = DateFormatter()
+@@ -569,8 +552,10 @@ final class GuideGridTimeHeader: UIView {
+     }()
+ 
+     func showNow(_ now: Date, origin: Date, metrics: GuideGridMetrics) {
+-        #if !os(tvOS)
+-        guard PadIdiom.isPad else { return }
++        #if os(tvOS)
++        let phone = false
++        #else
++        let phone = !PadIdiom.isPad
+         #endif
+         let pill = nowPill ?? {
+             let label = UILabel()
+@@ -580,6 +565,7 @@ final class GuideGridTimeHeader: UIView {
+             label.font = Self.roundedMonospacedDigits(ofSize: CGFloat(GuidePadLayout.lineSize))
+             #endif
+             label.textColor = .white
++            if phone { label.textColor = .pigOnAccent }
+             label.textAlignment = .center
+             label.backgroundColor = UIColor(named: "AccentColor") ?? .systemPink
+             label.layer.masksToBounds = true
+@@ -587,7 +573,7 @@ final class GuideGridTimeHeader: UIView {
+             nowPill = label
+             return label
+         }()
+-        pill.text = Self.pillFormatter.string(from: now)
++        pill.text = (phone ? Self.formatter : Self.pillFormatter).string(from: now)
+         let size = pill.sizeThatFits(CGSize(width: 200, height: metrics.headerHeight))
+         let height = min(metrics.headerHeight - 4, size.height + 6)
+         let width = size.width + 16
+diff --git a/PigKit/Sources/GuideUI/GuideGridView.swift b/PigKit/Sources/GuideUI/GuideGridView.swift
+index 08c63bc8..a1b080cb 100644
+--- a/PigKit/Sources/GuideUI/GuideGridView.swift
++++ b/PigKit/Sources/GuideUI/GuideGridView.swift
+@@ -28,12 +28,12 @@ import UIKit
+ //
+ // Build 29, iPad (touch): the horizontal offset is not locked. A pan moves
+ // the grid freely under the finger (a normal UIScrollView pan with
+-// deceleration and a directional lock), and the gesture's end snaps to the
++// deceleration and, on the iPad, a directional lock), and there the gesture's end snaps to the
+ // nearest half hour (`GuideGridMath.snappedOffsetX`); the viewport is
+ // committed when scrolling stops. The channel column stays pinned and the
+ // time header follows, exactly as on the TV. Taps: a live programme plays,
+-// others open details, the tile or placeholder plays; touch and hold opens
+-// the same menu as the TV's long press. Focus claims are TV-only.
++// others open their card, the tile its channel's; touch and hold opens the
++// programme's card. Focus claims are TV-only.
+ 
+ struct GuideGridActions {
+     var select: (GuideChannel, GuideProgramme) -> Void
+@@ -51,10 +51,10 @@ struct GuideGridActions {
+     /// D-44 (Apple 107): a long press (Select held on the TV, touch and hold on the iPad) on a programme (nil: the
+     /// channel tile), with its visible frame in window coordinates: GuideView opens the menu card beside it.
+     var menu: (GuideChannel, GuideProgramme?, CGRect) -> Void = { _, _, _ in }
+-    /// 1.9.0 (iPad, G2): a tap on a channel cell opens the channel card; nil (the TV, the iPhone) plays the channel.
++    /// 1.9.0 (iPad, G2): a tap on a channel cell opens the channel card; nil (the TV) plays the channel.
+     var openChannel: ((GuideChannel) -> Void)? = nil
+-    /// 1.11.1 (item 11, iPad): the half hour at the left edge changed while the grid is still scrolling, so the day chips
+-    /// can follow it. nil (the TV, the iPhone): the grid reports only when scrolling stops, and does no work per scroll.
++    /// 1.11.1 (item 11, touch): the half hour at the left edge changed while the grid is still scrolling, so the day chips
++    /// can follow it. nil (the TV): the grid reports only when scrolling stops, and does no work per scroll.
+     var edgeMoved: ((Date) -> Void)? = nil
+     /// maroge1990/PigTV#393: the time the grid shows at its left edge once a move is made (`GuideGridMath.shownStart`):
+     /// the committed viewport, or short of it while the loaded data does not reach it. The day chips follow this, not the
+@@ -85,8 +85,10 @@ struct GuideGridView: UIViewControllerRepresentable {
+     var focusRestoreToken = 0
+     /// D-44 (Apple 107): the menu card is open: no cell takes focus, so focus stays in the card.
+     var menuOpen = false
+-    /// 1.9.0 (iPad): what the timeline shows across (two hours in landscape, ninety minutes in portrait); nil keeps two hours.
++    /// Touch: what the timeline shows across (`GuidePadLayout`, `GuidePhoneLayout`); nil keeps two hours.
+     var visibleDuration: TimeInterval? = nil
++    /// Room under the last row (the iPhone's grid runs behind the home indicator).
++    var footRoom: CGFloat = 0
+     let actions: GuideGridActions
+ 
+     func makeUIViewController(context: Context) -> GuideGridViewController {
+@@ -181,7 +183,8 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+         collectionView.register(GuideGridHeadingCell.self, forCellWithReuseIdentifier: GuideGridHeadingCell.reuseID)
+         if touchScrolling {
+             collectionView.locksX = false
+-            collectionView.isDirectionalLockEnabled = true
++            // The iPhone's drags freely in every direction (its design spec, section 4).
++            collectionView.isDirectionalLockEnabled = PadIdiom.isPad
+             collectionView.showsVerticalScrollIndicator = true
+         }
+         view.addSubview(timeHeader)
+@@ -264,7 +267,16 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+         loadViewIfNeeded()
+         var needsLayout = false
+         let originChanged = layout.origin != view.origin
++        // The iPhone's grid rests where it was let go, up to a quarter of an hour from the committed viewport: a new day of
++        // data leaves it there.
++        var rested: Date?
+         if originChanged {
++            #if os(iOS)
++            if !PadIdiom.isPad, !store.rows.isEmpty, pendingJump == nil {
++                let edge = GuideGridMath.viewport(forOffsetX: collectionView.contentOffset.x, origin: layout.origin, metrics: layout.metrics)
++                if abs(edge.timeIntervalSince(viewport)) <= GuideNavigation.step / 2 + 1 { rested = edge }
++            }
++            #endif
+             layout.origin = view.origin
+             needsLayout = true
+         }
+@@ -287,6 +299,7 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+             lastWidth = 0
+             self.view.setNeedsLayout()
+         }
++        if collectionView.contentInset.bottom != view.footRoom { collectionView.contentInset.bottom = view.footRoom }
+         if view.clock != clock {
+             clockChanged(to: view.clock)
+             needsLayout = true
+@@ -301,7 +314,7 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+             // A new day of data: keep showing the same time.
+             collectionView.layoutIfNeeded()
+             rebuildTimeHeader()
+-            setOffset(for: viewport, animated: false)
++            setOffset(for: rested ?? viewport, animated: false)
+         } else if durationChanged {
+             // Wider content only: the time header's own width follows, but
+             // scroll position and focus are left exactly where they were.
+@@ -730,8 +743,8 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+     /// horizontally (GuideGridCollectionView ignores the focus engine's own
+     /// horizontal scrolling); vertical scrolling stays the system's.
+     /// 1.11.1 (item 11): a chip jump or category reset (the user's tap) over a scroll that may still be decelerating: the live
+-    /// edge is ignored and the interrupted scroll's end does not commit, until a finger takes over. Only where the iPad asked
+-    /// for live edges: the iPhone and the TV never set it. Rotation, resize and day-origin changes (also `setOffset`) do not.
++    /// edge is ignored and the interrupted scroll's end does not commit, until a finger takes over. Only where touch asked
++    /// for live edges: the TV never does. Rotation, resize and day-origin changes (also `setOffset`) do not.
+     private func beginUserJump() {
+         #if !os(tvOS)
+         guard GuidePadDays.suppressesLiveEdge(userJump: true, edgeEnabled: actions?.edgeMoved != nil) else { return }
+@@ -848,10 +861,11 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+     // tvOS: focus-driven vertical scrolling. tvOS asks for the final offset
+     // of every scroll the focus engine starts. The focused row is kept wholly
+     // inside the grid; the horizontal part is the grid's own (locked).
+-    // Touch: a pan ends on the nearest half hour; vertical is left alone.
++    // Touch: a pan ends on the nearest half hour (on the iPhone where it was let go); vertical is left alone.
+     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+         if touchScrolling {
++            guard PadIdiom.isPad else { return }
+             targetContentOffset.pointee.x = GuideGridMath.snappedOffsetX(targetContentOffset.pointee.x, origin: layout.origin,
+                                                                         duration: layout.loadedDuration, metrics: layout.metrics)
+             return
+diff --git a/PigKit/Sources/GuideUI/GuidePhoneViews.swift b/PigKit/Sources/GuideUI/GuidePhoneViews.swift
+new file mode 100644
+index 00000000..f305921d
+--- /dev/null
++++ b/PigKit/Sources/GuideUI/GuidePhoneViews.swift
+@@ -0,0 +1,82 @@
++import SwiftUI
++import GuideCore
++import PigBase
++import SportCore
++
++#if os(iOS)
++/// The Category button of the iPhone's Guide: the chosen category, over the list upright and at the band's start sideways.
++struct GuidePhoneCategoryButton: View {
++    let title: String
++    let size: CGFloat
++    let height: CGFloat
++    let open: () -> Void
++
++    var body: some View {
++        Button(action: open) {
++            HStack(spacing: PigSpacing.s) {
++                Text(title).font(.system(size: size, weight: .bold)).lineLimit(1)
++                Spacer(minLength: PigSpacing.s)
++                Image(systemName: "chevron.down").font(.system(size: size - GuidePhoneRowMetrics.chevronLess, weight: .semibold))
++                    .foregroundStyle(Color.pigSecondary).accessibilityHidden(true)
++            }
++            .foregroundStyle(Color.pigText)
++            .padding(.horizontal, PigSpacing.l)
++            .frame(maxWidth: .infinity)
++            .frame(height: height)
++            .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
++            .contentShape(Rectangle())
++        }
++        .pigPressable()
++        .accessibilityLabel(title)
++        .accessibilityHint(GuidePhoneWords.category)
++        .accessibilityIdentifier("guide.category")
++    }
++}
++
++/// The sideways iPhone's band (spec, section 4): the Category button, then the iPad's four day buttons. The lit one follows
++/// what the grid shows.
++struct GuidePhoneBand: View {
++    let layout: GuidePhoneLayout
++    let category: String
++    let chips: [GuideDayChip]
++    let lit: GuideDayChip?
++    let openCategories: () -> Void
++    let choose: (GuideDayChip) -> Void
++
++    var body: some View {
++        HStack(spacing: GuidePhoneLayout.bandGap) {
++            GuidePhoneCategoryButton(title: category, size: GuidePhoneLayout.buttonSize, height: GuidePhoneLayout.bandHeight,
++                                     open: openCategories)
++                .frame(width: layout.categoryWidth)
++            HStack(spacing: 0) {
++                ForEach(chips) { chip in day(chip) }
++            }
++            .padding(Self.inset)
++            .frame(width: layout.daysWidth, height: GuidePhoneLayout.bandHeight)
++            .background(Color.pigFillSecondary, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
++        }
++    }
++
++    private static let inset: CGFloat = 4
++
++    private func day(_ chip: GuideDayChip) -> some View {
++        let isLit = chip.id == lit?.id
++        return Button { choose(chip) } label: {
++            Text(chip.title).font(.system(size: GuidePhoneLayout.buttonSize, weight: isLit ? .bold : .semibold))
++                .foregroundStyle(isLit ? Color.pigText : Color.pigSecondary)
++                .lineLimit(1).minimumScaleFactor(0.8)
++                .padding(.horizontal, PigSpacing.xs)
++                .frame(maxWidth: .infinity, maxHeight: .infinity)
++                .background(isLit ? Color.pigSelection : .clear,
++                            in: RoundedRectangle(cornerRadius: PigRadius.card - Self.inset, style: .continuous))
++                // To the band's own edges: a full touch target.
++                .contentShape(Rectangle().inset(by: -Self.inset))
++        }
++        .buttonStyle(.plain)
++        .accessibilityLabel(chip.title)
++        .accessibilityValue(chip.detail)
++        .accessibilityAddTraits(isLit ? .isSelected : [])
++        .accessibilityIdentifier("guide.day.\(chip.title)")
++    }
++}
++#endif
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index 7c2bda5b..e19642e7 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -224,7 +224,7 @@ package struct GuideView: View {
+                 if PadIdiom.isPad {
+                     padPage(pageState)
+                 } else {
+-                    standardPage(pageState, compact: geometry.size.width < 700)
++                    phonePage(pageState, insets: geometry.safeAreaInsets)
+                 }
+                 #endif
+             }
+@@ -497,28 +497,11 @@ package struct GuideView: View {
+             ScrollView { guideEmpty.pigStateFillsPage() }
+         } else {
+             GuideClockReader(clock: clock) { now in
+-            // #372: the On now list is a channel list: divider channels (the grid's section headings) are not in it.
+-            OnNowList(rows: GuideHeading.playable(rows), model: model, clock: now, play: { play($0) }, info: { openChannel($0) },
+-                      menu: { channel in menuSubject(channel, OnNowRow.make(programmes: channel.programmes, now: Date()).current) },
+-                      choose: { channel, programme, item in
+-                          let target = GuideMenuTarget(channel: channel, programme: programme,
+-                                                       subject: menuSubject(channel, programme), anchor: .zero)
+-                          // #219 (Apple 123): the system menu has closed by now, so a failure is said in an alert.
+-                          Task {
+-                              switch await runMenu(item, target) {
+-                              case .closes(let then): then() // the system menu has gone: the next step at once
+-                              case .stays(let failure):
+-                                  guard let failure else { return }
+-                                  try? await Task.sleep(for: .milliseconds(350)) // the menu's closing animation
+-                                  onNowError = failure
+-                              }
+-                          }
+-                      })
+-            }
+-            .alert("That didn\u{2019}t work", isPresented: Binding(get: { onNowError != nil }, set: { if !$0 { onNowError = nil } })) {
+-                Button("OK", role: .cancel) {}
+-            } message: {
+-                Text(onNowError ?? "")
++            // #372: a channel list: divider channels (the grid's section headings) are not in it.
++            // A hold acts on the programme the card showed, never one worked out again later (Codex, batch 4).
++            OnNowList(rows: GuideHeading.playable(rows), model: model, clock: now, play: { play($0) },
++                      details: { channel, programme in if let programme { open(channel, programme) } else { openChannel(channel) } },
++                      openChannel: { openChannel($0) })
+             }
+         }
+         #endif
+@@ -531,10 +514,10 @@ package struct GuideView: View {
+     // A2.1: the UIKit grid in place of the SwiftUI time header and rows. It
+     // draws its own pinned time header. Now sits in the guide header next to
+     // Earlier/Later (build 22), where Up from the grid's top row lands.
+-    /// `pad`: the iPad's page (1.9.0): its time across, the channel cell opening the channel card, and touch and hold
+-    /// opening the programme card (G1, G2); no padding (the page places the grid).
++    /// `across`: a touch page's (the iPad's since 1.9.0): the time across, the channel cell opening the channel card, and
++    /// touch and hold opening the programme card (G1, G2); no padding (the page places the grid). nil: the TV's.
+     @ViewBuilder
+-    private func gridView(_ state: PageState, pad: GuidePadLayout? = nil) -> some View {
++    private func gridView(_ state: PageState, across: TimeInterval? = nil, footRoom: CGFloat = 0) -> some View {
+         ZStack(alignment: .topLeading) {
+             // Not in the first frame: the shell (header, chips) is built and
+             // shown first, then the grid, so the first visit is several short
+@@ -547,7 +530,7 @@ package struct GuideView: View {
+                     scheduled: model.scheduleStatuses, recording: model.recordingChannels,
+                     request: gridRequest, resetToken: scrollToTop, focusRestoreToken: gridFocusRestore,
+                     menuOpen: menu != nil || categoryListOpen,
+-                    visibleDuration: pad?.visibleDuration,
++                    visibleDuration: across, footRoom: footRoom,
+                     actions: GuideGridActions(
+                         select: { channel, programme in
+                             // G1: on now is watched, anything else opens its card (its page before 1.9.0).
+@@ -566,16 +549,16 @@ package struct GuideView: View {
+                         leaveUp: { headerNowFocused = true },
+                         enterFromAbove: { claimGridFocus() },
+                         menu: { channel, programme, anchor in
+-                            if pad != nil {
++                            if across != nil {
+                                 // G1: touch and hold opens the programme's card (the channel cell's: the channel card).
+                                 if let programme { open(channel, programme) } else { openChannel(channel) }
+                             } else {
+                                 openMenu(channel, programme, anchor: anchor)
+                             }
+                         },
+-                        openChannel: pad == nil ? nil : { openChannel($0) },
+-                        // 1.11.1 (item 11): the iPad's day chips follow the grid while it scrolls (the TV passes nil).
+-                        edgeMoved: pad != nil ? { padEdgeMoved($0) } : nil,
++                        openChannel: across == nil ? nil : { openChannel($0) },
++                        // 1.11.1 (item 11): touch's day chips follow the grid while it scrolls (the TV passes nil).
++                        edgeMoved: across != nil ? { padEdgeMoved($0) } : nil,
+                         // #393: the chips follow what the grid shows, not the time it was asked for.
+                         shownChanged: { gridShows($0) }))
+                 }
+@@ -592,15 +575,15 @@ package struct GuideView: View {
+                 EmptyView()
+             }
+         }
+-        .padding(.horizontal, Self.sideInset(pad: pad != nil))
++        .padding(.horizontal, Self.sideInset(touchPage: across != nil))
+     }
+ 
+     /// The Apple TV's safe area is already the page's 80 pt margin (every other page starts there); this added 24 to it.
+-    private static func sideInset(pad: Bool) -> CGFloat {
++    private static func sideInset(touchPage: Bool) -> CGFloat {
+         #if os(tvOS)
+         0
+         #else
+-        pad ? 0 : PigSpacing.l
++        touchPage ? 0 : PigSpacing.l
+         #endif
+     }
+ 
+@@ -716,6 +699,108 @@ package struct GuideView: View {
+     #endif
+ 
+     #if os(iOS)
++    // MARK: The iPhone's page (its design spec, sections 3 and 4)
++
++    /// Upright a card for each channel; sideways the grid. The category list comes up over either.
++    private func phonePage(_ state: PageState, insets: EdgeInsets) -> some View {
++        Group {
++            if slim { phoneSideways(state, insets: insets) } else { phoneUpright(state) }
++        }
++        .pigPopUp(isPresented: $categoryListOpen, afterClose: padCategoryListClosed) {
++            PigSheetChoices(title: GuidePhoneWords.category, choices: phoneCategories, identifier: "guide.filter",
++                            more: model.guideCategoriesEnabled ? .init(GuidePhoneWords.editCategories) {
++                                editCategoriesPending = true
++                                categoryListOpen = false
++                            } : nil) { choice in
++                filter = choice.id
++                categoryListOpen = false
++            }
++            .pigPopUpPresentation(width: .narrow)
++        }
++        // Turned upright and back, the grid opens at now again (the list is always now).
++        .onChange(of: slim) { _, sideways in
++            if !sideways {
++                gridRequest = nil
++                setViewport(GuideNavigation.rounded(Date()))
++            }
++        }
++    }
++
++    private var phoneCategories: [PigSheetChoices.Choice] {
++        GuideChips.make(categories: app.categories).map {
++            PigSheetChoices.Choice(id: $0.id, title: GuidePhoneWords.category(id: $0.id, title: $0.title),
++                                   chosen: GuideChips.isSelected($0, filter: filter, in: app.categories))
++        }
++    }
++
++    private var phoneCategoryTitle: String { phoneCategories.first { $0.chosen }?.title ?? GuidePhoneWords.all }
++
++    private func phoneUpright(_ state: PageState) -> some View {
++        VStack(alignment: .leading, spacing: PigSpacing.s) {
++            GuideClockReader(clock: clock) { PigPageHeader(title: "TV Guide", subtitle: PigHeaderDate.text($0)) }
++            if state.failure == nil || state.failure == PageWords.favouritesFailed {
++                if state.failure == nil { staleNotice(state) }
++                GuidePhoneCategoryButton(title: phoneCategoryTitle, size: GuidePhoneRowMetrics.title,
++                                         height: GuidePhoneRowMetrics.category) { categoryListOpen = true }
++                    .padding(.horizontal, GuidePhoneRowMetrics.margin)
++            }
++            if let failure = state.failure { errorPage(failure) } else { onNowList(state) }
++        }
++        .pigTabRootTop("guide")
++    }
++
++    private func phoneSideways(_ state: PageState, insets: EdgeInsets) -> some View {
++        GeometryReader { proxy in
++            let layout = GuidePhoneLayout.make(width: proxy.size.width, height: proxy.size.height,
++                                               leading: insets.leading, trailing: insets.trailing)
++            ZStack(alignment: .topLeading) {
++                if state.failure == nil || state.failure == PageWords.favouritesFailed {
++                    phoneBand(layout).offset(x: layout.leading, y: GuidePhoneLayout.bandTop)
++                }
++                Group {
++                    if let failure = state.failure {
++                        errorPage(failure)
++                    } else {
++                        gridView(state, across: layout.visibleDuration, footRoom: insets.bottom)
++                            .overlay(alignment: .trailing) {
++                                LinearGradient(colors: [Color.pigCanvas.opacity(0), Color.pigCanvas], startPoint: .leading, endPoint: .trailing)
++                                    .frame(width: layout.trailing)
++                                    .allowsHitTesting(false).accessibilityHidden(true)
++                            }
++                    }
++                }
++                .frame(width: layout.gridWidth, height: layout.gridHeight, alignment: .topLeading)
++                .offset(x: layout.leading, y: GuidePhoneLayout.gridTop)
++            }
++            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
++            .overlay(alignment: .bottom) { staleNotice(state).padding(.bottom, max(insets.bottom, PigSpacing.s)) }
++        }
++        .ignoresSafeArea()
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("guide.sideways")
++    }
++
++    private func phoneBand(_ layout: GuidePhoneLayout) -> some View {
++        _ = stripSlot // read here so a new slot redraws the band, as the iPad's
++        return GuideClockReader(clock: clock) { now in
++            let chips = GuidePadDays.chips(now: now)
++            GuidePhoneBand(layout: layout, category: phoneCategoryTitle, chips: chips,
++                           lit: GuidePadDays.lit(chips, visibleStart: GuidePadDays.visibleStart(edge: moment.stripEdge, committed: moment.shown), now: now),
++                           openCategories: { categoryListOpen = true },
++                           choose: { chip in goTo(GuidePadDays.target(chip, now: Date()), focusGrid: false) })
++        }
++    }
++
++    /// #280 (R1): retried by the app's next freshness pass (its countdown), or now.
++    private func errorPage(_ failure: PageFailure) -> some View {
++        ScrollView {
++            PigErrorState(failure: failure, retry: {
++                if failure == PageWords.favouritesFailed { await model.loadFavourites() } else { await model.retryGuide() }
++            }, identifier: "guide.error", schedule: guideStore.schedule)
++                .pigStateFillsPage()
++        }
++    }
++
+     // MARK: The iPad's page (1.9.0, SPEC-1.9.0)
+ 
+     /// A3 and G1–G4: no header row and no details panel. The pig on the tab line; the one-line band at y 80 (the Category
+@@ -733,18 +818,12 @@ package struct GuideView: View {
+                 }
+                 Group {
+                     if let failure = state.failure {
+-                        // #280 (R1): retried by the app's next freshness pass (its countdown), or now.
+-                        ScrollView {
+-                            PigErrorState(failure: failure, retry: {
+-                                if failure == PageWords.favouritesFailed { await model.loadFavourites() } else { await model.retryGuide() }
+-                            }, identifier: "guide.error", schedule: guideStore.schedule)
+-                                .pigStateFillsPage()
+-                        }
++                        errorPage(failure)
+                     } else if usesOnNowList {
+                         // An iPad window as narrow as a phone (Slide Over, a split): the iPhone's On now list.
+                         onNowList(state)
+                     } else {
+-                        gridView(state, pad: layout)
++                        gridView(state, across: layout.visibleDuration)
+                     }
+                 }
+                 .frame(width: CGFloat(layout.metrics.contentWidth), height: CGFloat(layout.gridHeight), alignment: .topLeading)
+@@ -996,10 +1075,6 @@ package struct GuideView: View {
+     /// C-AB: a stored filter naming a category the account no longer shows (hidden here or on another device, or gone)
+     /// falls back to All once the categories are known.
+     private func fallBackIfHidden() {
+-        #if !os(tvOS)
+-        // 1.9.0 (G3): the iPad's list shows the account's shown categories, so its stored filter falls back as the TV's.
+-        guard PadIdiom.isPad else { return }
+-        #endif
+         // Only on a list the server confirmed: a hide it refuses must not leave the Guide on All.
+         let next = GuideCategoryList.filter(filter, shown: app.categories, loaded: app.categoriesLoaded && app.categoriesSettled)
+         if next != filter { filter = next }
+@@ -1106,11 +1181,9 @@ package struct GuideView: View {
+         let slot = GuideDayStrip.slot(of: moment.shown)
+         if slot != stripSlot { stripSlot = slot } // M3: the strip's chosen chip and heading follow the grid
+         #else
+-        // 1.9.0 (G4): the iPad's lit day chip follows the grid the same way.
+-        if PadIdiom.isPad {
+-            let slot = GuideDayStrip.slot(of: GuidePadDays.visibleStart(edge: moment.stripEdge, committed: moment.shown))
+-            if slot != stripSlot { stripSlot = slot }
+-        }
++        // 1.9.0 (G4): touch's lit day chip follows the grid the same way.
++        let slot = GuideDayStrip.slot(of: GuidePadDays.visibleStart(edge: moment.stripEdge, committed: moment.shown))
++        if slot != stripSlot { stripSlot = slot }
+         #endif
+         let day = Calendar.current.startOfDay(for: moment.shown)
+         if day != shownDay {
+@@ -1132,27 +1205,17 @@ package struct GuideView: View {
+     }
+     // MARK: Pages (D-44, #49)
+ 
+-    /// Pushes a programme's page. 1.9.0 (iPad, G1): opens its card instead (a pop-up, not a page). 1.12.0 (item 8): the
+-    /// Apple TV's too (Q1 B; Menu closes it and focus is back on the programme).
++    /// Opens a programme's card, a pop-up (on the TV Menu closes it and focus is back on the programme).
+     private func open(_ channel: GuideChannel, _ programme: GuideProgramme) {
+-        if AppPresentation.programmesOpenCards {
+-            // A Watch from the card plays in the grid's order (channel up and down), as a Watch from the grid does.
+-            app.zapList = model.playableChannels(rows)
+-            app.presenter.present(.programmeCard(channel, programme, origin: "guide"))
+-            return
+-        }
+-        path.append(.programme(channel: channel.id, start: programme.startTime))
++        // A Watch from the card plays in the grid's order (channel up and down), as a Watch from the grid does.
++        app.zapList = model.playableChannels(rows)
++        app.presenter.present(.programmeCard(channel, programme, origin: "guide"))
+     }
+ 
+-    /// Pushes a channel's page (D-44, Apple 109: the schedule and "Channel and favourites" in one). 1.9.0 (iPad, G2):
+-    /// opens its card instead. 1.12.0 (item 8, T3): the Apple TV's too (Q1 B).
++    /// Opens a channel's card: what is on it from now on, Watch live and Favourite.
+     private func openChannel(_ channel: GuideChannel) {
+-        if AppPresentation.programmesOpenCards {
+-            app.zapList = model.playableChannels(rows)
+-            app.presenter.present(.channelCard(channel, origin: "guide"))
+-            return
+-        }
+-        path.append(.channel(channel.id))
++        app.zapList = model.playableChannels(rows)
++        app.presenter.present(.channelCard(channel, origin: "guide"))
+     }
+ 
+     /// A page's Watch: back to the grid, then the player (it closes onto the grid).
+diff --git a/PigKit/Sources/GuideUI/OnNowList.swift b/PigKit/Sources/GuideUI/OnNowList.swift
+index b2e208e2..747b311f 100644
+--- a/PigKit/Sources/GuideUI/OnNowList.swift
++++ b/PigKit/Sources/GuideUI/OnNowList.swift
+@@ -1,148 +1,127 @@
+ import SwiftUI
++import GuideCore
+ import PigBase
+ import PigState
+-import PlayerUI
++import RecordingsCore
+ import RecordingsUI
+ import SportCore
+ import SportUI
+ 
+ #if os(iOS)
++/// The upright iPhone's Guide (iPhone design spec, section 3; `3-guide/A1`): a card for each channel, its logo, what is on
++/// now with how far through it is, and what is next. A tap watches it, a hold opens the programme's details (Record is
++/// there), and the logo opens the channel's whole day.
+ struct OnNowList: View {
+     let rows: [GuideChannel]
+     let model: BrowseModel
+     let clock: Date
+     let play: (GuideChannel) -> Void
+-    let info: (GuideChannel) -> Void
+-    /// D-44 (Apple 107): the long-press menu, as the system context menu with a preview (R5-Menu-iPhone).
+-    var menu: (GuideChannel) -> ProgrammeMenuSubject = { ProgrammeMenuSubject(channelName: $0.name, programme: nil) }
+-    /// The programme is the one the menu showed (Codex, batch 4 medium): never recomputed when an item is chosen.
+-    var choose: (GuideChannel, GuideProgramme?, ProgrammeMenuItem) -> Void = { _, _, _ in }
++    /// The channel, and the programme its card showed at the hold (nil: it has none).
++    let details: (GuideChannel, GuideProgramme?) -> Void
++    let openChannel: (GuideChannel) -> Void
+ 
+     var body: some View {
+-        List(rows) { channel in
+-            OnNowRowView(channel: channel, model: model, clock: clock, play: { play(channel) }, info: { info(channel) })
+-                .contextMenu {
+-                    let subject = menu(channel)
+-                    let items = ProgrammeMenu.items(subject, now: Date())
+-                    let record = items.filter(\.isRecordSection)
+-                    if !record.isEmpty {
+-                        Section("Record") {
+-                            ForEach(record) { item in menuButton(channel, subject.programme, item) }
+-                        }
+-                    }
+-                    Section {
+-                        ForEach(items.filter { !$0.isRecordSection }) { item in menuButton(channel, subject.programme, item) }
+-                    }
+-                } preview: {
+-                    OnNowMenuPreview(subject: menu(channel), clock: clock)
++        ScrollView {
++            LazyVStack(spacing: GuidePhoneRowMetrics.gap) {
++                ForEach(rows) { channel in
++                    OnNowRowView(channel: channel, row: OnNowRow.make(programmes: channel.programmes, now: clock), model: model,
++                                 play: { play(channel) }, details: { details(channel, $0) }, openChannel: { openChannel(channel) })
+                 }
+-                .listRowBackground(Color.clear)
+-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 12))
+-        }
+-        .listStyle(.plain)
+-        .scrollContentBackground(.hidden)
+-        .accessibilityIdentifier("guide.onNow")
+-    }
+-
+-    /// A chosen item acts on the programme its menu was built with.
+-    func select(_ channel: GuideChannel, _ programme: GuideProgramme?, _ item: ProgrammeMenuItem) {
+-        choose(channel, programme, item)
+-    }
+-
+-    private func menuButton(_ channel: GuideChannel, _ programme: GuideProgramme?, _ item: ProgrammeMenuItem) -> some View {
+-        Button { select(channel, programme, item) } label: {
+-            Text(item.title)
+-            if let detail = item.detail { Text(detail) }
+-        }
+-        // Cancelling… is shown, disabled (ProgrammeMenuItem.isAvailable, as ProgrammeMenuCard).
+-        .disabled(!item.isAvailable)
+-        .accessibilityLabel(item.accessibilityTitle)
+-        .accessibilityIdentifier("menu.\(item.id)")
+-    }
+-}
+-
+-/// The lifted card above the iPhone's menu: when, which channel, the title and its times.
+-private struct OnNowMenuPreview: View {
+-    let subject: ProgrammeMenuSubject
+-    let clock: Date
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            Text(eyebrow).font(.caption.weight(.bold)).tracking(1).foregroundStyle(Color.pigAccentText)
+-            Text(subject.title).font(.title3.weight(.heavy)).lineLimit(3)
+-            if let programme = subject.programme {
+-                Text(programme.timeRange).font(.subheadline).foregroundStyle(Color.pigSecondary).pigFigures()
+             }
++            .padding(.horizontal, GuidePhoneRowMetrics.margin)
++            .padding(.bottom, PigSpacing.l)
+         }
+-        .padding(PigSpacing.xl)
+-        .frame(width: 320, alignment: .leading)
+-        .background(Color.pigSurface)
+-    }
+-
+-    private var eyebrow: String {
+-        guard let programme = subject.programme else { return subject.channelName.uppercased() }
+-        let when = programme.isLive(at: clock) ? "On now" : "Starts \(Countdown.text(to: programme.start, now: clock))"
+-        return "\(when) · \(subject.channelName)".uppercased()
++        .accessibilityIdentifier("guide.onNow")
+     }
+ }
+ 
+ private struct OnNowRowView: View {
++    private typealias M = GuidePhoneRowMetrics
++
+     let channel: GuideChannel
+-    /// Not observed (audit R05): a row draws nothing that publishes.
++    let row: OnNowRow
+     let model: BrowseModel
+-    let clock: Date
+     let play: () -> Void
+-    let info: () -> Void
+-
+-    init(channel: GuideChannel, model: BrowseModel, clock: Date, play: @escaping () -> Void, info: @escaping () -> Void) {
+-        self.channel = channel
+-        self.model = model
+-        self.clock = clock
+-        self.play = play
+-        self.info = info
+-    }
++    let details: (GuideProgramme?) -> Void
++    let openChannel: () -> Void
+ 
+     var body: some View {
+-        let row = OnNowRow.make(programmes: channel.programmes, now: clock)
+-        let number = model.number(for: channel).map { String($0) }
+-        HStack(spacing: PigSpacing.m) {
++        let favourite = model.isFavourite(channel)
++        let shape = RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous)
++        HStack(spacing: 0) {
++            Button(action: openChannel) {
++                ChannelLogoTile(logo: model.logo(for: channel), client: model.client, name: channel.name,
++                                size: M.logo)
++                    .padding(.horizontal, M.padding)
++                    .frame(maxHeight: .infinity)
++                    .contentShape(Rectangle())
++            }
++            .pigPressable()
++            .accessibilityLabel("Schedule for \(channel.name)")
++            .accessibilityIdentifier("guide.onNow.channel.\(channel.id)")
+             Button(action: play) {
+-                HStack(spacing: PigSpacing.m) {
+-                    ChannelTile(name: channel.name, logo: model.logo(for: channel), client: model.client)
+-                        .frame(width: 76, height: 48)
+-                    VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                        HStack(spacing: PigSpacing.s) {
+-                            Text(channel.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+-                            if let number { ChannelNumberText(number: number, font: .caption2) }
+-                            if let quality = model.guideQuality(of: channel) { GuideQualityBadge(quality: quality) }
+-                            if model.isFlaky(channel) { GuideStatusMarkView(mark: .unreliable, side: GuideStatusMarkMetrics.side) }
+-                        }
+-                        Text(row.current?.title ?? "No programme information")
+-                            .font(.subheadline.weight(.semibold)).lineLimit(1)
+-                        if row.current != nil {
+-                            ProgressView(value: row.progress).tint(Color.pigAccent)
+-                                .accessibilityHidden(true)
+-                        }
+-                        if let next = row.next {
+-                            Text("\(next.start.formatted(date: .omitted, time: .shortened)) \(next.title)")
+-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+-                        }
+-                    }
+-                    Spacer(minLength: 0)
+-                }
+-                .contentShape(Rectangle())
++                words(favourite: favourite)
++                    .padding(.trailing, M.padding)
++                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
++                    .contentShape(Rectangle())
+             }
+             .pigPressable()
+             .accessibilityElement(children: .ignore)
+-            .accessibilityLabel([number, channel.name].compactMap { $0 }.joined(separator: " "))
+-            .accessibilityValue([row.current.map { "Now: \($0.title)" }, row.next.map { "Next: \($0.title)" }]
+-                .compactMap { $0 }.joined(separator: ", "))
++            .accessibilityAddTraits(.isButton)
++            .accessibilityLabel([model.number(for: channel).map { String($0) }, channel.name].compactMap { $0 }.joined(separator: " "))
++            .accessibilityValue(spoken(favourite: favourite))
+             .accessibilityHint("Plays the channel")
+-            Button(action: info) {
+-                Image(systemName: "info.circle").font(.title3)
++            .accessibilityAction(.default, play)
++            .accessibilityIdentifier("guide.onNow.row.\(channel.id)")
++        }
++        .frame(height: M.height)
++        .background(favourite ? Color.pigAccent.opacity(0.1) : .clear, in: shape)
++        .background(Color.pigSurface, in: shape)
++        .pigOnHold("Details") { details(row.current) }
++    }
++
++    private func words(favourite: Bool) -> some View {
++        VStack(alignment: .leading, spacing: PigSpacing.xs) {
++            HStack(spacing: PigSpacing.xs) {
++                Text(channel.name).lineLimit(1).foregroundStyle(Color.pigSecondary)
++                if favourite { Text("★").foregroundStyle(Color.pigAccentText) }
++                if let quality = model.guideQuality(of: channel) { GuideQualityBadge(quality: quality) }
++                if model.isFlaky(channel) { GuideStatusMarkView(mark: .unreliable) }
++                Spacer(minLength: 0)
++                if let mark { PigRecordingMark(state: mark) }
++            }
++            .font(.system(size: M.name))
++            Text(row.current?.title ?? "No programme information")
++                .font(.system(size: M.title, weight: .bold)).foregroundStyle(Color.pigText).lineLimit(1)
++            if row.current != nil {
++                Capsule().fill(Color.pigText.opacity(0.14))
++                    .overlay(alignment: .leading) {
++                        GeometryReader { Capsule().fill(Color.pigAccent).frame(width: $0.size.width * row.progress) }
++                    }
++                    .frame(height: M.progress)
++            }
++            if let next = row.next {
++                HStack(spacing: PigSpacing.s) {
++                    Text(time(next)).pigFigures().fixedSize()
++                    Text(next.title).lineLimit(1)
++                }
++                .font(.system(size: M.name)).foregroundStyle(Color.pigSecondary)
+             }
+-            .buttonStyle(.borderless)
+-            .accessibilityLabel("Schedule for \(channel.name)")
+         }
+     }
++
++    /// The programme on now is set to record, or recording.
++    private var schedule: String? {
++        row.current.flatMap { model.scheduleStatuses[ScheduledRecording.key(channel: channel.name, start: $0.startTime)] }
++    }
++
++    private var mark: PigRecordingState? { PigScheduleMark.state(status: schedule) }
++
++    private func time(_ programme: GuideProgramme) -> String { GuideDayStrip.time(programme.start, calendar: .current) }
++
++    private func spoken(favourite: Bool) -> String {
++        [favourite ? "Favourite" : nil, row.current.map { "Now: \($0.title)" }, PigScheduleMark.words(status: schedule),
++         row.next.map { "Next: \($0.title), \(time($0))" }].compactMap { $0 }.joined(separator: ", ")
++    }
+ }
+ #endif
+diff --git a/PigKit/Sources/PigBase/AppPresenter.swift b/PigKit/Sources/PigBase/AppPresenter.swift
+index b7499424..04cb1dfa 100644
+--- a/PigKit/Sources/PigBase/AppPresenter.swift
++++ b/PigKit/Sources/PigBase/AppPresenter.swift
+@@ -81,16 +81,6 @@ package enum AppPresentation: Identifiable {
+         #endif
+     }
+ 
+-    /// 1.12.0 (item 8): a programme opens its card (a pop-up) rather than its page: on the Apple TV and the iPad. The
+-    /// iPhone keeps the pages.
+-    package static var programmesOpenCards: Bool {
+-        #if os(tvOS)
+-        true
+-        #else
+-        PadIdiom.isPad
+-        #endif
+-    }
+-
+     /// Shown full screen on every platform (a player), not as a page.
+     package var isPlayer: Bool {
+         switch self {
+diff --git a/PigKit/Sources/PigBase/PagePlaceholders+PigBase.swift b/PigKit/Sources/PigBase/PagePlaceholders+PigBase.swift
+index eafeb1cf..3f3fcef8 100644
+--- a/PigKit/Sources/PigBase/PagePlaceholders+PigBase.swift
++++ b/PigKit/Sources/PigBase/PagePlaceholders+PigBase.swift
+@@ -2,30 +2,27 @@ import SwiftUI
+ #if os(iOS)
+ /// The iPhone's On now list (`OnNowList`): rows of a logo tile, the channel's line, the title and the progress bar.
+ package struct OnNowPlaceholder: View {
+-    /// The list's row insets (OnNowList: 6 above and below each row, 16 leading, 12 trailing).
+-    private static let rowGap: CGFloat = 12
+-    private static let leading: CGFloat = 16
+-    private static let trailing: CGFloat = 12
+-    private static let top: CGFloat = 6
+-
++    /// The list's cards (OnNowList: 88 high, 8 apart, 16 from the edges).
+     package var body: some View {
+         PigLoadingPage(identifier: "guide.loading") {
+-            VStack(alignment: .leading, spacing: Self.rowGap) {
+-                ForEach(0..<9, id: \.self) { row in
++            VStack(spacing: PigSpacing.s) {
++                ForEach(0..<8, id: \.self) { row in
+                     HStack(spacing: PigSpacing.m) {
+-                        PigPlaceholderBlock(width: 76, height: 48, radius: PigRadius.compact)
+-                        VStack(alignment: .leading, spacing: PigSpacing.xs) {
++                        PigPlaceholderBlock(width: 66, height: 46, radius: PigRadius.card)
++                        VStack(alignment: .leading, spacing: PigSpacing.s) {
+                             PigPlaceholderBar(width: 90)
+-                            PigPlaceholderBar(width: row % 2 == 0 ? 200 : 160, height: 14)
+-                            PigPlaceholderBar(width: 220, height: 4)
++                            PigPlaceholderBar(width: row % 2 == 0 ? 190 : 150, height: 14)
++                            PigPlaceholderBar(width: 210, height: 4)
+                         }
+                         Spacer(minLength: 0)
+-                        PigPlaceholderDisc(size: 22)
+                     }
++                    .padding(.horizontal, PigSpacing.m)
++                    .frame(height: 88)
++                    .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+                 }
+             }
+-            .padding(.leading, Self.leading).padding(.trailing, Self.trailing).padding(.top, Self.top)
+-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
++            .padding(.horizontal, PigSpacing.l)
++            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+         }
+     }
+ 
+diff --git a/PigTVTests/GuidePadTests.swift b/PigTVTests/GuidePadTests.swift
+index 00d4e40a..b4736200 100644
+--- a/PigTVTests/GuidePadTests.swift
++++ b/PigTVTests/GuidePadTests.swift
+@@ -235,8 +235,9 @@ final class GuidePadTests: XCTestCase {
+         XCTAssertEqual(pad.headerHeight, 28, "the time header from y 160 to the grid at 188")
+         PadIdiom.isPad = false
+         let phone = GuideGridMetrics()
+-        XCTAssertEqual(phone.channelWidth, 176, "the iPhone keeps its grid")
+-        XCTAssertEqual(phone.rowHeight, 80)
++        XCTAssertEqual(phone.channelWidth, 90, "the iPhone's own: 84 pt cells and a 6 pt gap")
++        XCTAssertEqual(phone.rowHeight, 52, "46 pt rows and a 6 pt gap")
++        XCTAssertEqual(phone.headerHeight, 28)
+     }
+ 
+     /// #449 (1.20.1): a category's lift in Settings › TV Guide is the whole row (from its ≡ at the leading edge, the row's
+diff --git a/PigTVTests/GuidePhoneTests.swift b/PigTVTests/GuidePhoneTests.swift
+new file mode 100644
+index 00000000..1db823ed
+--- /dev/null
++++ b/PigTVTests/GuidePhoneTests.swift
+@@ -0,0 +1,151 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import GuideUI
++@testable import PigBase
++@testable import PigKit
++@testable import PigState
++
++/// The iPhone's TV Guide (iPhone design spec, sections 3 and 4): its sizes.
++final class GuidePhoneTests: XCTestCase {
++    func testTheSidewaysBandAndGridFitBetweenTheSafeEdges() {
++        let layout = GuidePhoneLayout.make(width: 844, height: 390, leading: 59, trailing: 59)
++        XCTAssertEqual(layout.leading, 59)
++        XCTAssertEqual(layout.categoryWidth, 210)
++        XCTAssertEqual(layout.categoryWidth + GuidePhoneLayout.bandGap + layout.daysWidth, 726, accuracy: 0.001)
++        XCTAssertEqual(layout.gridWidth, 785, "to the screen's edge")
++        XCTAssertGreaterThanOrEqual(layout.rowsShown, 5, "and most of a sixth")
++    }
++
++    func testTwoHoursShowBeforeTheTrailingEdge() {
++        let layout = GuidePhoneLayout.make(width: 844, height: 390, leading: 59, trailing: 59)
++        let timeline = layout.gridWidth - GuidePhoneLayout.channelColumn
++        XCTAssertEqual(layout.visibleDuration * (timeline - 59) / timeline, 7200, accuracy: 0.01)
++    }
++
++    func testAPhoneWithoutSafeEdgesKeepsAMargin() {
++        let layout = GuidePhoneLayout.make(width: 667, height: 375, leading: 0, trailing: 0)
++        XCTAssertEqual(layout.leading, 16)
++        XCTAssertEqual(layout.trailing, 16)
++        XCTAssertGreaterThan(layout.daysWidth / 4, 88, "a day's name fits its button")
++    }
++
++    func testAllReadsAllChannels() {
++        XCTAssertEqual(GuidePhoneWords.category(id: "all", title: "All"), "All channels")
++        XCTAssertEqual(GuidePhoneWords.category(id: "news", title: "News"), "News")
++    }
++}
++
++#if os(iOS)
++/// The page as an iPhone draws it, upright and sideways. Holds, drags and turns stay in PigTVUITests.
++@MainActor
++final class GuidePhoneHostedTests: XCTestCase {
++    private var wasPad = false
++    private var savedFilter: Any?
++    private var screen: HostedScreen?
++    private var app: AppModel?
++
++    override func setUp() async throws {
++        wasPad = PadIdiom.isPad
++        PadIdiom.isPad = false
++        savedFilter = UserDefaults.standard.object(forKey: "pigtv.guide.filter")
++        UserDefaults.standard.set("all", forKey: "pigtv.guide.filter")
++    }
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++        app = nil
++        PadIdiom.isPad = wasPad
++        UserDefaults.standard.set(savedFilter, forKey: "pigtv.guide.filter")
++    }
++
++    private func open(sideways: Bool = false) async throws -> (HostedScreen, BrowseModel) {
++        let app = AppModel()
++        app.injectGuideFixture()
++        self.app = app
++        let browse = try XCTUnwrap(app.browse)
++        let shown = try HostedScreen(GuideView(app: app, model: browse)
++            .appPresentations(app.presenter, app: app, browse: browse)
++            .environment(\.horizontalSizeClass, .compact)
++            .environment(\.verticalSizeClass, sideways ? .compact : .regular)
++            .pigPopUpHost(PigPopUpHost()),
++                                     size: sideways ? CGSize(width: 844, height: 390) : CGSize(width: 390, height: 844))
++        screen = shown
++        if sideways {
++            try await shown.find("guide.day.Now", "the band")
++            try await shown.until("the grid's rows") { !shown.elements.filter { $0.label == browse.guide[0].name }.isEmpty }
++        } else {
++            try await shown.until("the channels") { !shown.identifiers(startingWith: "guide.onNow.row.").isEmpty }
++        }
++        return (shown, browse)
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    func testUprightEachChannelIsACardWithNoDayButtons() async throws {
++        let (screen, browse) = try await open()
++        let logo = try await screen.find("guide.onNow.channel.\(browse.guide[0].id)")
++        let row = try await screen.find("guide.onNow.row.\(browse.guide[0].id)")
++        XCTAssertEqual(logo.frame.minX, 16, accuracy: 1)
++        XCTAssertEqual(row.frame.maxX, 374, accuracy: 1)
++        XCTAssertEqual(row.frame.height, 88, accuracy: 1)
++        XCTAssertGreaterThanOrEqual(logo.frame.width, 44)
++        XCTAssertTrue(row.value.contains("Now: "), row.value)
++        XCTAssertTrue(screen.identifiers(startingWith: "guide.day.").isEmpty, "later days are for sideways")
++        XCTAssertFalse(screen.exists("guide.grid"))
++        let category = try await screen.find("guide.category")
++        XCTAssertEqual(category.label, "All channels")
++        XCTAssertGreaterThanOrEqual(category.frame.height, 44)
++    }
++
++    func testTheCategoriesComeUpFromTheBottomAndChangeTheList() async throws {
++        let (screen, _) = try await open()
++        try await press(screen, "guide.category")
++        try await screen.find("guide.filter.all", "the categories")
++        XCTAssertTrue(screen.exists("pop.sheet"))
++        try await press(screen, "guide.filter.favourites")
++        try await screen.until("the button names the choice") { screen.element("guide.category")?.label == "Favourites" }
++    }
++
++    func testTheLogoOpensTheChannelsDay() async throws {
++        let (screen, browse) = try await open()
++        try await press(screen, "guide.onNow.channel.\(browse.guide[0].id)")
++        try await screen.find("card.channel.row", "its programmes")
++        XCTAssertTrue(screen.exists("pop.sheet"))
++        let watch = try await screen.find("card.watch")
++        XCTAssertEqual(watch.frame.height, 50, accuracy: 1)
++        XCTAssertGreaterThan(watch.frame.minY, 700, "at the foot")
++        XCTAssertTrue(screen.exists("details.favourite"))
++    }
++
++    func testAProgrammesSheetOffersWatchAndRecordOnAirAndRecordAloneLater() async throws {
++        let (screen, browse) = try await open()
++        let channel = browse.guide[0]
++        let live = try XCTUnwrap(channel.programmes.first { $0.isLive(at: Date()) })
++        app?.presenter.present(.programmeCard(channel, live, origin: "test"))
++        let watch = try await screen.find("card.watch")
++        XCTAssertEqual(watch.frame.width, 358, accuracy: 1)
++        let record = try await screen.find("card.record")
++        XCTAssertGreaterThan(record.frame.minY, watch.frame.minY)
++        // Next replaces it with a programme still to come.
++        try await press(screen, "card.programme.next")
++        try await screen.until("the next programme's sheet") { !screen.exists("card.watch") && screen.exists("card.record") }
++    }
++
++    func testSidewaysTheGridFillsTheScreenUnderOneBand() async throws {
++        let (screen, browse) = try await open(sideways: true)
++        let days = screen.identifiers(startingWith: "guide.day.")
++        XCTAssertEqual(days.count, 4, "\(days)")
++        XCTAssertFalse(screen.exists("page.header.title"), "no header sideways")
++        let now = try await screen.find("guide.day.Now")
++        XCTAssertLessThan(now.frame.maxY, 60)
++        let tile = try XCTUnwrap(screen.elements.first { $0.label.hasSuffix(browse.guide[0].name) && $0.frame.width < 100 }, screen.summary)
++        XCTAssertEqual(tile.frame.width, 84, accuracy: 1)
++        XCTAssertEqual(tile.frame.height, 46, accuracy: 1)
++    }
++}
++#endif
+diff --git a/PigTVTests/GuideTVCardPresentationTests.swift b/PigTVTests/GuideTVCardPresentationTests.swift
+index a9719f79..cd44051d 100644
+--- a/PigTVTests/GuideTVCardPresentationTests.swift
++++ b/PigTVTests/GuideTVCardPresentationTests.swift
+@@ -3,21 +3,25 @@ import XCTest
+ 
+ /// 1.12.0 (item 8, Q1 B): on the Apple TV a programme opens its card, a pop-up in the presentation layer's pop-up slot
+ /// (`pigPopUp`), where before it pushed a page on the Guide's (or Search's) stack; and Channel on the card replaces it
+-/// (the presenter closes it first), never stacked. `programmesOpenCards` did not exist before.
++/// (the presenter closes it first), never stacked. The iPad's are the same, and the iPhone's come up from the bottom.
+ @MainActor
+ final class GuideTVCardPresentationTests: XCTestCase {
+     private let channel = GuideChannel(rawID: "abc", sourceId: 1, name: "ABC TV", logo: nil, category: nil, programmes: [])
+     private let programme = GuideProgramme(title: "Hard Quiz", description: nil, startTime: 1_000_000, endTime: 2_800_000)
+ 
+-    func testAProgrammeOpensItsCardOnTheTVAndTheIPad() {
++    func testAProgrammesCardIsAPopUpOnEveryDevice() {
+         let card = AppPresentation.programmeCard(channel, programme, origin: "guide")
+         #if os(tvOS)
+-        XCTAssertTrue(AppPresentation.programmesOpenCards, "the TV opens the card, not the page")
+         XCTAssertTrue(card.presentsAsPopUp, "in the pop-up slot, not a page cover")
+         XCTAssertFalse(card.coversScreen)
+         #else
+-        XCTAssertEqual(AppPresentation.programmesOpenCards, PadIdiom.isPad, "the iPhone keeps the pages")
+-        XCTAssertEqual(card.presentsAsPopUp, PadIdiom.isPad)
++        let was = PadIdiom.isPad
++        defer { PadIdiom.isPad = was }
++        for pad in [true, false] {
++            PadIdiom.isPad = pad
++            XCTAssertTrue(card.presentsAsPopUp, "iPad \(pad)")
++            XCTAssertTrue(AppPresentation.channelCard(channel, origin: "guide").hostedPopUp, "iPad \(pad)")
++        }
+         #endif
+     }
+ 
+diff --git a/PigTVTests/OnNowMenuChoiceTests.swift b/PigTVTests/OnNowMenuChoiceTests.swift
+deleted file mode 100644
+index 3d26b6d3..00000000
+--- a/PigTVTests/OnNowMenuChoiceTests.swift
++++ /dev/null
+@@ -1,26 +0,0 @@
+-#if os(iOS)
+-import XCTest
+-@testable import GuideUI
+-@testable import PigBase
+-@testable import PigState
+-@testable import SportUI
+-
+-/// Codex batch 4 (medium): the iPhone's On now menu showed one programme, but choosing an item recomputed "what is on
+-/// now" with the clock at that moment, so a menu left open across a programme boundary acted on the next programme
+-/// (Cancel recording could cancel the wrong schedule). A choice now carries the programme the menu was built with.
+-@MainActor
+-final class OnNowMenuChoiceTests: XCTestCase {
+-    func testAChoiceActsOnTheProgrammeTheMenuShowedAfterItHasEnded() throws {
+-        let now = Date().timeIntervalSince1970 * 1000
+-        let shown = GuideProgramme(title: "Ending news", description: nil, startTime: now - 3_600_000, endTime: now - 1_000)
+-        let next = GuideProgramme(title: "Next show", description: nil, startTime: now - 1_000, endTime: now + 3_600_000)
+-        let channel = GuideChannel(rawID: "a", sourceId: 1, name: "ABC", logo: nil, category: nil, programmes: [shown, next])
+-        let model = BrowseModel(client: APIClient(address: try ServerAddress("http://127.0.0.1:9"), token: "fixture", accountID: 1), accountID: 1)
+-        var chosen: GuideProgramme?
+-        let list = OnNowList(rows: [channel], model: model, clock: Date(), play: { _ in }, info: { _ in },
+-                             choose: { _, programme, _ in chosen = programme })
+-        list.select(channel, shown, .details)
+-        XCTAssertEqual(chosen?.title, "Ending news", "the menu's programme, not the one on now when the item is chosen")
+-    }
+-}
+-#endif

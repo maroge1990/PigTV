@@ -1,0 +1,176 @@
+From cfbde624ce2e67e6b1b6e1d5872b24425232be65 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 09:00:08 +0000
+Subject: [PATCH 5/6] Search: what Codex found on the iPhone's page (round 1)
+
+A result is drawn and acted on as the guide and the recordings have it now, the search runs again when they change, an
+Unfollow finishes though Search has closed, and the screenshot test's search finds something.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/SearchUI/SearchPhone.swift     | 24 +++++++++--
+ .../Sources/SearchUI/SearchTouchModel.swift   | 13 ++++++
+ PigTVTests/SearchPhoneTests.swift             | 41 +++++++++++++++++++
+ PigTVUITests/GuideScreensUITests.swift        |  6 +++
+ 4 files changed, 80 insertions(+), 4 deletions(-)
+
+diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
+index ebe5e12c..f12ad233 100644
+--- a/PigKit/Sources/SearchUI/SearchPhone.swift
++++ b/PigKit/Sources/SearchUI/SearchPhone.swift
+@@ -171,9 +171,22 @@ package struct SearchPhonePage: View {
+         .accessibilityAddTraits(.isModal)
+         .accessibilityAction(.escape, close)
+         .accessibilityIdentifier("search.phone")
+-        .onAppear { typing = true }
++        .onAppear {
++            typing = true
++            search.questions.closed = false
++        }
++        // An Unfollow still checking for a "Record every game" finishes without its question, and the recording stays.
++        .onDisappear { search.questions.closed = true }
+         .searchTouch(search)
+         .onChange(of: search.query) { expanded = [] }
++        // The same search again when what it found may have changed: the rows stay until the new ones are here.
++        .onChange(of: browse.guideProgrammesVersion) { runner.refresh(search.query) }
++        .onChange(of: browse.recordings.map { "\($0.id) \($0.status)" }) { runner.refresh(search.query) }
++        #if DEBUG
++        .task {
++            if let prefill = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_SEARCH"], search.query.isEmpty { search.query = prefill }
++        }
++        #endif
+         .pigPopUp(item: $team) { found in
+             SearchPhoneTeamSheet(search: search, team: found.team).pigPopUpPresentation(width: .narrow)
+         }
+@@ -318,7 +331,8 @@ package struct SearchPhonePage: View {
+     }
+ 
+     @ViewBuilder
+-    private func row(_ item: SearchTabItem, now: Date) -> some View {
++    private func row(_ found: SearchTabItem, now: Date) -> some View {
++        let item = search.current(found)
+         let look = SearchPhoneLook(item, search: search, now: now)
+         let button = Button { tap(item) } label: { SearchPhoneRow(look: look, client: browse.client) }
+             .buttonStyle(PigPressStyle())
+@@ -349,7 +363,8 @@ package struct SearchPhonePage: View {
+         if event.end > now { PigHoldButton("Record") { search.perform(item, .record) } }
+     }
+ 
+-    private func tap(_ item: SearchTabItem) {
++    private func tap(_ found: SearchTabItem) {
++        let item = search.current(found)
+         let now = Date()
+         typing = false
+         switch SearchPhoneRules.tap(item, action: search.rowAction(item, now: now), now: now) {
+@@ -359,7 +374,8 @@ package struct SearchPhonePage: View {
+         }
+     }
+ 
+-    private func open(_ item: SearchTabItem) {
++    private func open(_ found: SearchTabItem) {
++        let item = search.current(found)
+         typing = false
+         if case .team(let found) = item {
+             if search.canToggle(item) { team = SearchPhoneTeam(team: found) }
+diff --git a/PigKit/Sources/SearchUI/SearchTouchModel.swift b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+index 34a7ca49..de6ac45e 100644
+--- a/PigKit/Sources/SearchUI/SearchTouchModel.swift
++++ b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+@@ -35,6 +35,19 @@ final class SearchTouchModel {
+     var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+     private var actions: SearchActions { .app(app, browse: browse) }
+ 
++    /// The result as the guide and the recordings have it now: a search's answer keeps the times and states it came with.
++    func current(_ item: SearchTabItem) -> SearchTabItem {
++        switch item {
++        case .programme(let hit):
++            guard let channel = browse.guideChannel(id: hit.channel.id) else { return item }
++            return .programme(GuideSearchHit(channel: channel, programme: GuideAiring.current(hit.programme, in: channel.programmes)))
++        case .recording(let recording):
++            return browse.recordings.first { $0.id == recording.id }.map { .recording($0) } ?? item
++        case .team, .game, .channel:
++            return item
++        }
++    }
++
+     func remember() {
+         let text = runner.searched ?? trimmed
+         guard text.count >= LibrarySearchRunner.minimumLength else { return }
+diff --git a/PigTVTests/SearchPhoneTests.swift b/PigTVTests/SearchPhoneTests.swift
+index 64773fab..36989037 100644
+--- a/PigTVTests/SearchPhoneTests.swift
++++ b/PigTVTests/SearchPhoneTests.swift
+@@ -7,6 +7,7 @@ import XCTest
+ @testable import SearchCore
+ @testable import SearchUI
+ @testable import SportCore
++@testable import SportUI
+ 
+ /// The iPhone's Search: grouped by kind, no buttons on the rows (iPhone design spec, section 7).
+ final class SearchPhoneTests: XCTestCase {
+@@ -149,5 +150,45 @@ final class SearchPhoneHostedTests: XCTestCase {
+         XCTAssertTrue(done.press())
+         XCTAssertTrue(closed)
+     }
++
++    /// Fails before the review's fix: a result kept the times and the state the search answered with.
++    func testAResultIsActedOnAsTheGuideAndRecordingsHaveItNow() throws {
++        let app = AppModel()
++        app.injectGuideFixture()
++        let browse = try XCTUnwrap(app.browse)
++        let search = SearchTouchModel(app: app, browse: browse)
++        let channel = browse.guide[0]
++        let live = try XCTUnwrap(channel.programmes.first { $0.isLive(at: Date()) })
++        let early = GuideProgramme(title: live.title, description: nil, startTime: live.startTime - 600_000, endTime: live.endTime - 600_000)
++        guard case .programme(let hit) = search.current(.programme(GuideSearchHit(channel: channel, programme: early))) else {
++            return XCTFail("a programme")
++        }
++        XCTAssertEqual(hit.programme, live)
++        func recording(_ status: String) throws -> Recording {
++            try JSONDecoder().decode(Recording.self, from: Data(#"{"id":7,"title":"R","status":"\#(status)"}"#.utf8))
++        }
++        browse.recordings = [try recording("completed")]
++        guard case .recording(let made) = search.current(.recording(try recording("recording"))) else { return XCTFail("a recording") }
++        XCTAssertEqual(made.status, "completed")
++    }
++
++    /// Fails before the review's fix: the question waited for an answer no screen could give, and the team stayed followed.
++    func testAQuestionAfterSearchClosedAnswersItselfAndKeepsTheRecording() async throws {
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true)
++        let search = SearchTouchModel(app: app, browse: try XCTUnwrap(app.browse))
++        let shown = try HostedScreen(SearchPhonePage(search) {}.pigPopUpHost(PigPopUpHost()),
++                                     size: CGSize(width: 390, height: 844))
++        screen = shown
++        try await shown.find("search.done", "the Search page")
++        XCTAssertFalse(search.questions.closed)
++        shown.close()
++        screen = nil
++        for _ in 0..<40 where !search.questions.closed { try await Task.sleep(for: .milliseconds(50)) }
++        XCTAssertTrue(search.questions.closed, "the page has gone")
++        let keeps = await search.questions.ask(SportFollowLogic.keepRecordingQuestion("Carlton"))
++        XCTAssertTrue(keeps)
++        XCTAssertNil(search.questions.current)
++    }
+ }
+ #endif
+diff --git a/PigTVUITests/GuideScreensUITests.swift b/PigTVUITests/GuideScreensUITests.swift
+index 0e8bbced..95a481f0 100644
+--- a/PigTVUITests/GuideScreensUITests.swift
++++ b/PigTVUITests/GuideScreensUITests.swift
+@@ -126,6 +126,12 @@ final class GuideScreensUITests: XCTestCase {
+         for screen in ["programme", "programme-later", "channel", "search"] {
+             let app = launch(screen, search: screen == "search" ? "news" : nil)
+             Thread.sleep(forTimeInterval: 2)
++            #if os(iOS)
++            if screen == "search", UIDevice.current.userInterfaceIdiom == .phone {
++                XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'search.row.'")).firstMatch
++                    .waitForExistence(timeout: 10), "the search has results")
++            }
++            #endif
+             shoot(app, screen)
+             app.terminate()
+         }

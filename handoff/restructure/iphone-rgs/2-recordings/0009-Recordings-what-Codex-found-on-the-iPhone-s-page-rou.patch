@@ -1,0 +1,158 @@
+From 3298272bf347a95cce5147fcf0bacc19170c1901 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 08:53:54 +0000
+Subject: [PATCH 09/10] Recordings: what Codex found on the iPhone's page
+ (round 1)
+
+Another order keeps the missed cards, each in its place, and Downloads stay in reach with nothing on the server. The Record
+smoke test follows the new sheet. (What it found about Delete is the commit "a delete never stops a recording that nobody
+was asked about".)
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ .../Sources/RecordingsUI/RecordedPage.swift   |  4 ++
+ PigTVTests/RecordingsPhoneTests.swift         | 39 ++++++++++++++++++
+ PigTVUITests/TouchLayoutUITests.swift         | 41 +++++++++++--------
+ 3 files changed, 67 insertions(+), 17 deletions(-)
+
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+index 729e61f1..1b79af7c 100644
+--- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+@@ -520,6 +520,10 @@ struct RecordedPage<Other: View>: View {
+                 .refreshable { await model.loadRecordings(); await model.reloadRules() }
+                 #endif
+             } else {
++                #if os(iOS)
++                // With nothing on the server a download is still on this iPhone (the iPad's link is in its header).
++                if phone && showsDownloads { downloadsLink }
++                #endif
+                 ScrollView(.vertical) { other() }
+             }
+         }
+diff --git a/PigTVTests/RecordingsPhoneTests.swift b/PigTVTests/RecordingsPhoneTests.swift
+index 7f60cac7..f71e78df 100644
+--- a/PigTVTests/RecordingsPhoneTests.swift
++++ b/PigTVTests/RecordingsPhoneTests.swift
+@@ -12,6 +12,29 @@ import XCTest
+ 
+ /// The iPhone's Recordings: the iPad's in one column (iPhone design spec, section 2).
+ final class RecordingsPhoneTests: XCTestCase {
++    private func tile(_ id: Int, started: Double, status: String = "completed") throws -> RecordedRules.Tile {
++        let row: [String: Any] = ["id": id, "title": "R\(id)", "status": status, "started_at": started]
++        let item = try JSONDecoder().decode(Recording.self, from: JSONSerialization.data(withJSONObject: row))
++        return .init(id: "r:\(id)", kind: .single, parts: [item])
++    }
++
++    /// Codex (high): a menu opened on a finished recording that has started again since asks before it deletes.
++    func testDeleteAsksAboutTheRecordingAsItIsNow() throws {
++        let shown = try tile(1, started: 100), live = try tile(1, started: 100, status: "recording")
++        let now = RecordedRules.current(shown, in: live.parts)
++        XCTAssertTrue(now.isRecording)
++        XCTAssertEqual(now.id, shown.id)
++        XCTAssertTrue(RecordedRules.deleteAsks(now, shown: shown, confirming: false))
++        XCTAssertTrue(RecordedRules.deleteAsks(now, shown: shown, confirming: true), "what was answered was not about a recording in progress")
++        XCTAssertFalse(RecordedRules.deleteAsks(live, shown: live, confirming: true), "answered")
++        XCTAssertFalse(RecordedRules.deleteAsks(shown, shown: shown, confirming: false), "a finished one goes at once, with Undo")
++        let one = RecordedRules.Tile(id: "e:1", kind: .event, parts: live.parts + (try tile(2, started: 90)).parts)
++        let both = RecordedRules.Tile(id: "e:1", kind: .event, parts: live.parts + (try tile(2, started: 90, status: "recording")).parts)
++        XCTAssertTrue(RecordedRules.deleteAsks(both, shown: one, confirming: true), "a second part records now: asked again")
++        XCTAssertFalse(RecordedRules.deleteAsks(one, shown: both, confirming: true), "one of them has finished")
++        XCTAssertEqual(RecordedRules.current(shown, in: []).parts.map(\.id), [1], "gone from the list: as it was")
++    }
++
+     func testOneFullWidthCardAcrossAndTheOthersUnchanged() {
+         var layout = RecordedLayout(width: 390, height: 700)
+         layout.phone = true
+@@ -126,6 +149,22 @@ final class RecordingsPhoneHostedTests: XCTestCase {
+         XCTAssertTrue(browse.recordingsNavigation.recordedFilter.isActive)
+     }
+ 
++    /// Codex (medium): nothing left on the server, a download still on this iPhone: its page stays in reach.
++    func testDownloadsStayInReachWithNothingOnTheServer() async throws {
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        browse.recordings = []
++        var opened = 0
++        let shown = try HostedScreen(RecordedPage(model: browse, presenter: app.presenter, shelf: [], hasContent: false,
++                                                  openDetails: { _ in }, play: { _ in }, showsDownloads: true,
++                                                  openDownloads: { opened += 1 }, phone: true) { Text("Nothing recorded") }
++            .pigPopUpHost(PigPopUpHost()), size: phone)
++        screen = shown
++        try await press(shown, "recordings.downloads")
++        try await shown.until("Downloads opens") { opened == 1 }
++    }
++
+     func testAMissedRecordingIsAnAmberCardWhoseDeleteCanBeUndone() async throws {
+         let (screen, _) = try await open(problems: true)
+         let card = try await screen.find("recorded.card.l:a:schedule-801")
+diff --git a/PigTVUITests/TouchLayoutUITests.swift b/PigTVUITests/TouchLayoutUITests.swift
+index 69729a2a..7384e862 100644
+--- a/PigTVUITests/TouchLayoutUITests.swift
++++ b/PigTVUITests/TouchLayoutUITests.swift
+@@ -41,37 +41,44 @@ final class TouchLayoutUITests: XCTestCase {
+         XCTAssertFalse(app.buttons["player.guide"].exists, "the player still has a TV Guide button")
+     }
+ 
+-    /// Apple 118 (Mark's check of 5a), remade for #358 (Mark's iPhone design): on an upright iPhone the record page is a
+-    /// half-height sheet: the primary full width, the second action a line under it; the Extra time row says its value
+-    /// on one line inside the sheet.
++    /// Apple 118, remade for the iPhone's new design: Record comes up from the bottom, its one action full width under the
++    /// rows; set to record, Save comes only once Extra time has changed, and a tap outside leaves the recording as it was.
+     @MainActor
+     func testPhoneRecordSheetStacksItsActionsAndSaysItsExtraTime() throws {
+         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone layout only") }
+         XCUIDevice.shared.orientation = .portrait
+-        for screen in ["record-change", "record"] {
++        for (screen, action, words) in [("record-change", "record.cancelRecording", "2 min early, 15 min late"),
++                                        ("record", "record.schedule", "Usual")] {
+             let app = XCUIApplication()
+             app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = screen
+             app.launch()
+-            let primary = app.buttons["record.schedule"]
+-            XCTAssertTrue(primary.waitForExistence(timeout: 15), "\(screen): no record page")
++            let button = app.buttons[action], extra = app.buttons["record.row.extra"], save = app.buttons["record.schedule"]
++            XCTAssertTrue(button.waitForExistence(timeout: 15), "\(screen): no record page")
+             let width = app.windows.firstMatch.frame.width
+-            XCTAssertGreaterThan(primary.frame.width, width * 0.7, "\(screen): the primary is \(primary.frame.width) wide of \(width)")
+-            let second = app.buttons[screen == "record-change" ? "record.cancelRecording" : "record.close"]
+-            XCTAssertTrue(second.exists, "\(screen): no second action")
+-            XCTAssertGreaterThan(second.frame.minY, primary.frame.maxY - 1, "\(screen): the actions are not stacked")
+-            XCTAssertLessThan(second.frame.height, primary.frame.height * 1.5, "\(screen): the second action wraps")
+-            let extra = app.buttons["record.row.extra"]
++            XCTAssertGreaterThan(button.frame.width, width * 0.7, "\(screen): the action is \(button.frame.width) wide of \(width)")
+             XCTAssertTrue(extra.exists, "\(screen): no Extra time row")
+             XCTAssertLessThanOrEqual(extra.frame.maxX, width + 1, "\(screen): Extra time runs off the sheet: \(extra.frame)")
+-            if screen == "record-change" {
+-                XCTAssertTrue(extra.label.hasSuffix("2 min early, 15 min late"), extra.label)
+-            } else {
+-                XCTAssertTrue(extra.label.hasSuffix("Usual"), extra.label)
+-            }
++            XCTAssertGreaterThan(button.frame.minY, extra.frame.maxY - 1, "\(screen): the action is under the rows")
++            XCTAssertTrue(extra.label.hasSuffix(words), extra.label)
++            XCTAssertFalse(app.buttons["record.close"].exists, "\(screen): a tap outside closes it")
+             let shot = XCTAttachment(screenshot: app.screenshot())
+             shot.name = "iphone-\(screen)"
+             shot.lifetime = .keepAlways
+             add(shot)
++            if screen == "record-change" {
++                XCTAssertFalse(save.exists, "nothing to save yet")
++                for (step, saves) in [("record.after.more", true), ("record.after.less", false)] {
++                    extra.tap()
++                    XCTAssertTrue(app.buttons[step].waitForExistence(timeout: 5), "no Extra time page")
++                    app.buttons[step].tap()
++                    app.buttons["record.back"].tap()
++                    XCTAssertTrue(extra.waitForExistence(timeout: 5), "back to the rows")
++                    XCTAssertEqual(save.waitForExistence(timeout: 2), saves, "Save after \(step)")
++                }
++                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
++                XCTAssertTrue(button.waitForNonExistence(timeout: 5), "a tap outside closes it")
++                XCTAssertFalse(app.descendants(matching: .any)["undo.toast"].exists, "and changes nothing")
++            }
+             app.terminate()
+         }
+     }

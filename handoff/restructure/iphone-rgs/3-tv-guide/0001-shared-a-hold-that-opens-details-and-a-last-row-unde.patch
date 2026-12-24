@@ -1,0 +1,114 @@
+From 5ecdca77f55e41b1e82d978dfb1c3806e65f45c0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:51:33 +0000
+Subject: [PATCH 1/8] shared: a hold that opens details, and a last row under a
+ list of choices
+
+For the iPhone's TV Guide: holding a channel opens the programme's details, and the
+category list ends with Edit categories.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigBase/PigSheetRows.swift | 53 +++++++++++++++++++----
+ 1 file changed, 44 insertions(+), 9 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/PigSheetRows.swift b/PigKit/Sources/PigBase/PigSheetRows.swift
+index d6d2acbd..05fd867e 100644
+--- a/PigKit/Sources/PigBase/PigSheetRows.swift
++++ b/PigKit/Sources/PigBase/PigSheetRows.swift
+@@ -69,6 +69,30 @@ extension EnvironmentValues {
+ }
+ 
+ #if os(iOS)
++extension View {
++    /// A hold on the iPhone, for what opens more than a menu (a programme's details). `named` is VoiceOver's action.
++    package func pigOnHold(_ named: String = "Show menu", perform: @escaping () -> Void) -> some View {
++        modifier(PigHold(named: named, action: perform))
++    }
++}
++
++private struct PigHold: ViewModifier {
++    let named: String
++    let action: () -> Void
++    @State private var held = 0
++
++    func body(content: Content) -> some View {
++        content
++            // Before the card's own press, so letting go of a hold is never also a press.
++            .highPriorityGesture(LongPressGesture(minimumDuration: PigSheetRowMetrics.hold).onEnded { _ in
++                held += 1
++                action()
++            })
++            .accessibilityAction(named: named, action)
++            .sensoryFeedback(.impact, trigger: held)
++    }
++}
++
+ private struct PigHoldSheet<Items: View>: ViewModifier {
+     let title: String
+     let offers: () -> Bool
+@@ -77,10 +101,7 @@ private struct PigHoldSheet<Items: View>: ViewModifier {
+ 
+     func body(content: Content) -> some View {
+         content
+-            // Before the card's own press, so letting go of a hold is never also a press.
+-            .highPriorityGesture(LongPressGesture(minimumDuration: PigSheetRowMetrics.hold).onEnded { _ in open() })
+-            .accessibilityAction(named: "Show menu", open)
+-            .sensoryFeedback(.impact, trigger: shown) { _, now in now }
++            .pigOnHold { if offers() { shown = true } }
+             .pigPopUp(isPresented: $shown) {
+                 VStack(alignment: .leading, spacing: PigSheetRowMetrics.gap) {
+                     PigSheetTitle(title)
+@@ -93,10 +114,6 @@ private struct PigHoldSheet<Items: View>: ViewModifier {
+                 .pigPopUpPresentation(width: .narrow)
+             }
+     }
+-
+-    private func open() {
+-        if offers() { shown = true }
+-    }
+ }
+ 
+ /// The actions under a hold menu's title. One action a menu: the sheet closes, then it runs (what it opens waits for the
+@@ -134,12 +151,25 @@ package struct PigSheetChoices: View {
+     let title: String
+     let choices: [Choice]
+     let identifier: String
++    /// A last row that is not a choice (Edit categories…).
++    let more: More?
+     let choose: (Choice) -> Void
+ 
+-    package init(title: String, choices: [Choice], identifier: String, choose: @escaping (Choice) -> Void) {
++    package struct More {
++        let title: String
++        let action: () -> Void
++
++        package init(_ title: String, action: @escaping () -> Void) {
++            self.title = title
++            self.action = action
++        }
++    }
++
++    package init(title: String, choices: [Choice], identifier: String, more: More? = nil, choose: @escaping (Choice) -> Void) {
+         self.title = title
+         self.choices = choices
+         self.identifier = identifier
++        self.more = more
+         self.choose = choose
+     }
+ 
+@@ -160,6 +190,11 @@ package struct PigSheetChoices: View {
+                 .accessibilityAddTraits(choice.chosen ? .isSelected : [])
+                 .accessibilityIdentifier("\(identifier).\(choice.id)")
+             }
++            if let more {
++                Button(more.title, action: more.action)
++                    .buttonStyle(PigSheetRowStyle())
++                    .accessibilityIdentifier("\(identifier).more")
++            }
+         }
+         .padding(PigSheetMetrics.padding)
+         .accessibilityElement(children: .contain)

@@ -1,0 +1,234 @@
+From 2d0d93ef7fa44ce1107c40ac10f2fa67442755a3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 08:59:28 +0000
+Subject: [PATCH 6/8] TV Guide: what Codex found on the iPhone's guide (round
+ 1)
+
+A programme's sheet follows its new time, and Record asks for it; upright never lists another day as on now; the
+sideways day button follows a rest inside the same half hour.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ .../Sources/GuideCore/GuidePhoneRules.swift   | 23 +++++++++++
+ PigKit/Sources/GuideUI/GuideGridView.swift    |  3 ++
+ PigKit/Sources/GuideUI/GuidePhoneCards.swift  |  9 +++--
+ PigKit/Sources/GuideUI/GuideView.swift        | 16 ++++++--
+ PigTVTests/GuideDayStripTests.swift           | 38 +++++++++++++++++++
+ PigTVTests/GuidePhoneTests.swift              | 21 ++++++++++
+ 6 files changed, 104 insertions(+), 6 deletions(-)
+
+diff --git a/PigKit/Sources/GuideCore/GuidePhoneRules.swift b/PigKit/Sources/GuideCore/GuidePhoneRules.swift
+index 9c7c5bd2..d1aaae9f 100644
+--- a/PigKit/Sources/GuideCore/GuidePhoneRules.swift
++++ b/PigKit/Sources/GuideCore/GuidePhoneRules.swift
+@@ -1,4 +1,5 @@
+ import Foundation
++import PigBase
+ 
+ // The iPhone's TV Guide (iPhone design spec, sections 3 and 4; Mark, 22 Dec 2026): upright, a card for each channel with
+ // what is on now and next; sideways, the iPad's grid and day buttons at the phone's sizes. The day buttons' rules are the
+@@ -75,3 +76,25 @@ nonisolated package enum GuidePhoneWords {
+ 
+     package static func category(id: String, title: String) -> String { id == "all" ? all : title }
+ }
++
++/// The programme an open sheet is about, as the loaded guide has it now. Pure.
++nonisolated package enum GuideAiring {
++    /// The same title in the same slot, or moved to overlap it (the nearest start); else the one the sheet opened with, so it
++    /// never turns into another programme.
++    package static func current(_ opened: GuideProgramme, in programmes: [GuideProgramme]) -> GuideProgramme {
++        programmes.filter { $0.title == opened.title && $0.startTime < opened.endTime && opened.startTime < $0.endTime }
++            .min { abs($0.startTime - opened.startTime) < abs($1.startTime - opened.startTime) } ?? opened
++    }
++}
++
++/// What the iPhone's upright Guide lists: always what is on now. Pure.
++nonisolated package enum GuidePhoneList: Equatable, Sendable {
++    case channels, loading, failed
++
++    /// `window`: where the loaded guide begins. Later than now it is another day's, left from the sideways grid: today's is
++    /// on its way, or did not come (`stale`).
++    package static func shows(window: Date, now: Date, stale: Bool) -> GuidePhoneList {
++        guard window > now else { return .channels }
++        return stale ? .failed : .loading
++    }
++}
+diff --git a/PigKit/Sources/GuideUI/GuideGridView.swift b/PigKit/Sources/GuideUI/GuideGridView.swift
+index a1b080cb..7a92a09d 100644
+--- a/PigKit/Sources/GuideUI/GuideGridView.swift
++++ b/PigKit/Sources/GuideUI/GuideGridView.swift
+@@ -847,6 +847,9 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+         let x = collectionView.contentOffset.x
+         collectionView.setX(x)
+         let committed = GuideGridMath.snapped(GuideGridMath.viewport(forOffsetX: x, origin: layout.origin, metrics: layout.metrics))
++        // The iPhone's grid rests where it was let go: short of the next half hour the viewport is the same, but the time at
++        // the edge may be another day's. (The iPad rests on the half hour, so it has nothing new to tell.)
++        if committed == viewport { reportShown() }
+         #if !os(tvOS)
+         // 1.11.1 (item 11): a scroll that ends where it began must still put the strip back on the committed viewport.
+         if edgeReported {
+diff --git a/PigKit/Sources/GuideUI/GuidePhoneCards.swift b/PigKit/Sources/GuideUI/GuidePhoneCards.swift
+index 405fcf60..dbf49ea0 100644
+--- a/PigKit/Sources/GuideUI/GuidePhoneCards.swift
++++ b/PigKit/Sources/GuideUI/GuidePhoneCards.swift
+@@ -24,6 +24,8 @@ struct GuidePhoneProgrammeSheet: View {
+ 
+     /// The loaded guide's copy of the channel (it extends and refreshes), else the one the sheet opened with.
+     private var programmes: [GuideProgramme] { model.guideChannel(id: channel.id)?.programmes ?? channel.programmes }
++    /// The programme as that guide has it now: a new time shows, and is what Record asks for.
++    private var airing: GuideProgramme { GuideAiring.current(programme, in: programmes) }
+ 
+     var body: some View {
+         PigPopUpSheet(close: { presenter.dismiss() }) {
+@@ -36,6 +38,7 @@ struct GuidePhoneProgrammeSheet: View {
+     }
+ 
+     private func card(now: Date) -> some View {
++        let programme = airing
+         let live = programme.isLive(at: now)
+         let mark = model.activeSchedule(channel: channel, programme: programme)?.markState
+         let content = GuidePanelContent.make(channel: channel.name, number: model.number(for: channel), programme: programme, mark: mark)
+@@ -70,7 +73,7 @@ struct GuidePhoneProgrammeSheet: View {
+             if let error = model.actionError {
+                 Text(error).font(.system(size: SportSheetHeadingMetrics.detail)).foregroundStyle(Color.pigSecondary)
+             }
+-            actions(now: now, live: live).padding(.top, PigSpacing.xs)
++            actions(programme, now: now, live: live).padding(.top, PigSpacing.xs)
+         }
+     }
+ 
+@@ -86,7 +89,7 @@ struct GuidePhoneProgrammeSheet: View {
+         .buttonStyle(PigSheetRowStyle())
+     }
+ 
+-    private func actions(now: Date, live: Bool) -> some View {
++    private func actions(_ programme: GuideProgramme, now: Date, live: Bool) -> some View {
+         VStack(spacing: PigSheetRowMetrics.gap) {
+             if live {
+                 Button(ProgrammeActions.watchLive) { watch(channel) }
+@@ -118,7 +121,7 @@ struct GuidePhoneProgrammeSheet: View {
+ 
+     /// The Record sheet replaces this one (the presenter closes it first).
+     private func record() {
+-        presenter.present(.record(model.recordRequest(channel: channel, programme: programme)))
++        presenter.present(.record(model.recordRequest(channel: channel, programme: airing)))
+     }
+ }
+ 
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index 0656699b..50fbfa0c 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -615,15 +615,25 @@ package struct GuideView: View {
+     private var phoneCategoryTitle: String { phoneCategories.first { $0.chosen }?.title ?? GuidePhoneWords.all }
+ 
+     private func phoneUpright(_ state: PageState) -> some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
++        // Turned upright from another day: its programmes are never listed as on now while today's load.
++        let list = GuidePhoneList.shows(window: model.window, now: Date(), stale: state.isStale)
++        return VStack(alignment: .leading, spacing: PigSpacing.s) {
+             GuideClockReader(clock: clock) { PigPageHeader(title: "TV Guide", subtitle: PigHeaderDate.text($0)) }
+             if state.failure == nil || state.failure == PageWords.favouritesFailed {
+-                if state.failure == nil { staleNotice(state) }
++                if state.failure == nil, list != .failed { staleNotice(state) }
+                 GuidePhoneCategoryButton(title: phoneCategoryTitle, size: GuidePhoneRowMetrics.title,
+                                          height: GuidePhoneRowMetrics.category) { categoryListOpen = true }
+                     .padding(.horizontal, GuidePhoneRowMetrics.margin)
+             }
+-            if let failure = state.failure { errorPage(failure) } else { onNowList(state) }
++            if let failure = state.failure {
++                errorPage(failure)
++            } else {
++                switch list {
++                case .channels: onNowList(state)
++                case .loading: OnNowPlaceholder()
++                case .failed: errorPage(PageWords.guideFailed)
++                }
++            }
+         }
+         .pigTabRootTop("guide")
+     }
+diff --git a/PigTVTests/GuideDayStripTests.swift b/PigTVTests/GuideDayStripTests.swift
+index 766b8b25..f71526a0 100644
+--- a/PigTVTests/GuideDayStripTests.swift
++++ b/PigTVTests/GuideDayStripTests.swift
+@@ -255,6 +255,44 @@ final class GuideDayStripTests: XCTestCase {
+         XCTAssertEqual(shown.last, origin.addingTimeInterval(4 * hour), "the move that got there")
+     }
+ 
++    #if os(iOS)
++    /// Fails before the iPhone review's fix: the iPhone's grid rests where it is let go, and a rest inside the same half
++    /// hour told nothing, so the day button of the last whole half hour stayed lit.
++    @MainActor
++    func testARestInsideTheSameHalfHourIsToldWhereItIs() throws {
++        let wasPad = PadIdiom.isPad
++        PadIdiom.isPad = false
++        defer { PadIdiom.isPad = wasPad }
++        let controller = GuideGridViewController()
++        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
++        window.rootViewController = controller
++        window.makeKeyAndVisible()
++        defer { window.isHidden = true }
++        controller.loadViewIfNeeded()
++        controller.view.layoutIfNeeded()
++        let model = BrowseModel(client: try APIClient(address: ServerAddress("http://tv.local:3000"), token: "t"))
++        let clock = Date()
++        let origin = GuideNavigation.rounded(clock).addingTimeInterval(-GuideNavigation.leadIn)
++        var shown: [Date] = []
++        let target = origin.addingTimeInterval(4 * 3600)
++        controller.update(from: GuideGridView(
++            rows: [], rowsVersion: 1, model: model, origin: origin, loadedDuration: 24 * 3600, clock: clock, scheduled: [:],
++            recording: [], request: GuideGridRequest(viewport: target, focus: false), resetToken: 0,
++            actions: GuideGridActions(select: { _, _ in }, play: { _ in }, focusChanged: { _, _ in }, viewportChanged: { _ in },
++                                      shownChanged: { shown.append($0) })))
++        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
++        XCTAssertEqual(shown.last, target)
++        let grid = try XCTUnwrap(controller.collectionView)
++        let metrics = try XCTUnwrap((grid.collectionViewLayout as? GuideGridLayout)?.metrics)
++        let halfHour = GuideGridMath.offsetX(forViewport: target, origin: origin, metrics: metrics)
++            - GuideGridMath.offsetX(forViewport: target.addingTimeInterval(-1800), origin: origin, metrics: metrics)
++        grid.setX(grid.contentOffset.x - halfHour / 3) // ten minutes back: still this half hour's viewport
++        controller.scrollViewDidEndDecelerating(grid)
++        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
++        XCTAssertEqual(try XCTUnwrap(shown.last).timeIntervalSince(target), -600, accuracy: 30)
++    }
++    #endif
++
+     /// The wiring: the TV's chosen chip, the lit chip on the iPad and the iPhone sideways read what the grid reports.
+     func testTheStripsReadWhatTheGridShows() throws {
+         let view = try SourceFiles.text("GuideView.swift")
+diff --git a/PigTVTests/GuidePhoneTests.swift b/PigTVTests/GuidePhoneTests.swift
+index 1db823ed..6bb887f1 100644
+--- a/PigTVTests/GuidePhoneTests.swift
++++ b/PigTVTests/GuidePhoneTests.swift
+@@ -30,6 +30,27 @@ final class GuidePhoneTests: XCTestCase {
+         XCTAssertGreaterThan(layout.daysWidth / 4, 88, "a day's name fits its button")
+     }
+ 
++    /// Fails before the review's fix: the sheet kept the time it opened with, and Record asked for it.
++    func testTheSheetFollowsAProgrammesNewTimeButNeverAnotherProgramme() {
++        func show(_ title: String, _ from: Double, _ to: Double) -> GuideProgramme {
++            GuideProgramme(title: title, description: nil, startTime: from * 60_000, endTime: to * 60_000)
++        }
++        let opened = show("News", 60, 90)
++        XCTAssertEqual(GuideAiring.current(opened, in: [show("Golf", 0, 70), show("News", 70, 100)]).startTime, 70 * 60_000)
++        XCTAssertEqual(GuideAiring.current(opened, in: [show("News", 60, 120)]).endTime, 120 * 60_000)
++        XCTAssertEqual(GuideAiring.current(opened, in: [show("Golf", 60, 90), show("News", 90, 120)]), opened, "a repeat is not it")
++        XCTAssertEqual(GuideAiring.current(opened, in: []), opened)
++    }
++
++    /// Fails before the review's fix: turned upright from tomorrow, tomorrow's programmes were listed as on now.
++    func testUprightNeverListsAnotherDayAsOnNow() {
++        let now = Date()
++        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(-7200), now: now, stale: false), .channels)
++        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(-7200), now: now, stale: true), .channels, "with its notice")
++        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(86_400), now: now, stale: false), .loading)
++        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(86_400), now: now, stale: true), .failed)
++    }
++
+     func testAllReadsAllChannels() {
+         XCTAssertEqual(GuidePhoneWords.category(id: "all", title: "All"), "All channels")
+         XCTAssertEqual(GuidePhoneWords.category(id: "news", title: "News"), "News")

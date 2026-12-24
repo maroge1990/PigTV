@@ -1,0 +1,1337 @@
+From de3ffcc296b35b5ce1a58946de45a612b36a47e1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:03:23 +0000
+Subject: [PATCH 3/6] Search: the iPhone's page over the tabs, grouped by kind
+
+The magnifier opens it over the tabs and under the pop-ups and players, so closing what a result opened comes back to the
+results. The app-level Search cover goes.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Package.swift                          |   2 +-
+ PigKit/Sources/GuideUI/GuideView.swift        |   7 -
+ PigKit/Sources/PigBase/AppPresenter.swift     |  18 +-
+ ...Base.swift => PigHeaderSearchButton.swift} |   9 +-
+ .../Sources/PigKit/AppPresenter+PigKit.swift  |   8 +-
+ PigKit/Sources/PigKit/AppSearchHost.swift     |  96 ---
+ PigKit/Sources/PigKit/LibraryView.swift       |  34 +-
+ PigKit/Sources/PigKit/PigTVApp.swift          |  17 +-
+ PigKit/Sources/SearchUI/SearchPhone.swift     | 561 ++++++++++++++++++
+ PigKit/Sources/SearchUI/SearchTab.swift       |   2 +-
+ PigTVTests/AppPresenterTests.swift            |   8 +-
+ PigTVTests/LibrarySearchTests.swift           |  40 +-
+ PigTVTests/PigPopUpHostTests.swift            |   1 -
+ PigTVTests/PigPopUpStructureTests.swift       |   4 +-
+ PigTVTests/PlaybackLifecycleTests.swift       |   2 +-
+ PigTVTests/SearchPhoneTests.swift             | 153 +++++
+ docs/ARCHITECTURE.md                          |  24 +-
+ docs/areas/search-settings.md                 |   4 +-
+ 18 files changed, 782 insertions(+), 208 deletions(-)
+ rename PigKit/Sources/PigBase/{AppSearchHost+PigBase.swift => PigHeaderSearchButton.swift} (57%)
+ delete mode 100644 PigKit/Sources/PigKit/AppSearchHost.swift
+ create mode 100644 PigKit/Sources/SearchUI/SearchPhone.swift
+ create mode 100644 PigTVTests/SearchPhoneTests.swift
+
+diff --git a/PigKit/Package.swift b/PigKit/Package.swift
+index 76d7345f..060d2056 100644
+--- a/PigKit/Package.swift
++++ b/PigKit/Package.swift
+@@ -29,7 +29,7 @@ let areas: [(name: String, uses: [String])] = [
+     ("SportUI", ["PigBase", "SportCore", "RecordingsCore", "PlayerCore", "GuideCore", "PigState", "PlayerUI"]),
+     ("RecordingsUI", ["PigBase", "SportCore", "RecordingsCore", "PlayerCore", "GuideCore", "PigState", "PlayerUI", "SportUI"]),
+     ("GuideUI", ["PigShared", "PigBase", "SportCore", "RecordingsCore", "PlayerCore", "GuideCore", "SearchCore", "PigState", "PlayerUI", "SportUI", "RecordingsUI"]),
+-    ("SearchUI", ["PigBase", "SportCore", "PlayerCore", "GuideCore", "SearchCore", "PigState", "SportUI", "RecordingsUI", "GuideUI"]),
++    ("SearchUI", ["PigBase", "SportCore", "PlayerCore", "GuideCore", "SearchCore", "PigState", "PlayerUI", "SportUI", "RecordingsUI", "GuideUI"]),
+     ("SettingsUI", ["PigShared", "PigBase", "SportCore", "PlayerCore", "GuideCore", "PigState", "PlayerUI", "SportUI", "GuideUI"]),
+     ("PigKit", ["PigShared", "PigBase", "SportCore", "RecordingsCore", "PlayerCore", "PigState", "PlayerUI", "SportUI", "RecordingsUI", "GuideUI", "SearchUI", "SettingsUI"]),
+ ]
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index 58f237e3..b3f2f10d 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -259,13 +259,6 @@ package struct GuideView: View {
+                 // The guide always opens at the current half-hour; restoring a
+                 // later browsing position stranded the grid hours ahead.
+                 moveViewport(to: GuideNavigation.rounded(Date()))
+-                #if os(iOS)
+-                // D-66: unless Jump to on the app-level Search page sent the viewer here for another time (touch only).
+-                if let jump = app.presenter.guideJump {
+-                    app.presenter.guideJump = nil
+-                    goTo(jump)
+-                }
+-                #endif
+                 // Shared with Home (build 28): whichever appears first loads.
+                 await model.loadInitialGuide()
+                 // Build 31: not on every appearance, only when stale.
+diff --git a/PigKit/Sources/PigBase/AppPresenter.swift b/PigKit/Sources/PigBase/AppPresenter.swift
+index 04cb1dfa..4222c28c 100644
+--- a/PigKit/Sources/PigBase/AppPresenter.swift
++++ b/PigKit/Sources/PigBase/AppPresenter.swift
+@@ -21,8 +21,6 @@ package enum AppPresentation: Identifiable {
+     /// Item 11 (1.21.0): what the Sport hub's Catch up card asks of a recording still being recorded, as the Recordings
+     /// page does: Watch from start or Watch from live.
+     case watchLiveAsk(Recording)
+-    /// D-66 (#57): Search, from a page header's magnifier on any tab (`from`: that tab's name).
+-    case search(from: String)
+     /// 1.9.0 (iPad, SPEC-1.9.0 G1): a programme's card, the one programme details pop-up on the iPad (the Guide, Search and
+     /// the channel card open it). `origin`: what a Watch from it says it played from.
+     case programmeCard(GuideChannel, GuideProgramme, origin: String)
+@@ -38,7 +36,6 @@ package enum AppPresentation: Identifiable {
+         case .playRecording(let recording, _, _): "play:\(recording.id)"
+         case .watchAsk(let recording, _): "ask:\(recording.id)"
+         case .watchLiveAsk(let recording): "askLive:\(recording.id)"
+-        case .search: "search"
+         case .programmeCard(let channel, let programme, _): "programmeCard:\(channel.id)|\(programme.startTime)"
+         case .channelCard(let channel, _): "channelCard:\(channel.id)"
+         }
+@@ -89,12 +86,10 @@ package enum AppPresentation: Identifiable {
+         }
+     }
+ 
+-    /// Covers the whole screen on touch rather than being a page sheet: a player, and Search (D-66: its page is too wide
+-    /// for a narrow iPad sheet). On the TV every page covers the screen.
++    /// Covers the whole screen on touch rather than being a page sheet: a player. On the TV every page covers the screen.
+     package var coversScreen: Bool {
+         if isPlayer { return true }
+         #if os(iOS)
+-        if case .search = self { return true }
+         if isPadCard { return true }
+         #endif
+         return false
+@@ -142,11 +137,6 @@ final package class AppPresenter {
+         return item
+     }
+     @ObservationIgnored private var afterClose: [() -> Void] = []
+-    #if os(iOS)
+-    /// D-66: Jump to's Show guide on the app-level Search page: the time the Guide shows when it next appears (it takes it
+-    /// then, and clears it). Touch only since 1.12.0 (Codex R1 #9: the Apple TV has no Jump to, item 11).
+-    package var guideJump: Date?
+-    #endif
+ 
+     /// #54 (Codex review of 394): the session is ending: nothing new is presented until `endSession` has run.
+     @ObservationIgnored package var refusing = false
+@@ -230,8 +220,7 @@ final package class AppPresenter {
+     }
+ 
+     /// #54 (Codex review of 394): the session that owned what is open has ended (Sign out, or a confirmed refusal). Its
+-    /// page, the one queued after it and (touch) Search's guide jump are dropped, and so are the actions waiting for the page to
+-    /// close (`dismiss(then:)`: a Watch from a channel's page or Search, a game from Search: plays on the ended session),
++    /// page and the one queued after it are dropped, and so are the actions waiting for the page to close (`dismiss(then:)`: a Watch from a channel's page or Search, a game from Search: plays on the ended session),
+     /// never run. The host resolves a page against whatever session exists when it draws, so one left here would reopen
+     /// in the next session (another server or account). The host's late onDismiss for the page that was open then finds
+     /// nothing to run.
+@@ -241,9 +230,6 @@ final package class AppPresenter {
+         queued = nil
+         closing = false
+         afterClose = []
+-        #if os(iOS)
+-        guideJump = nil
+-        #endif
+     }
+ 
+     // MARK: Undo toast
+diff --git a/PigKit/Sources/PigBase/AppSearchHost+PigBase.swift b/PigKit/Sources/PigBase/PigHeaderSearchButton.swift
+similarity index 57%
+rename from PigKit/Sources/PigBase/AppSearchHost+PigBase.swift
+rename to PigKit/Sources/PigBase/PigHeaderSearchButton.swift
+index 68d41f4e..77a47f1f 100644
+--- a/PigKit/Sources/PigBase/AppSearchHost+PigBase.swift
++++ b/PigKit/Sources/PigBase/PigHeaderSearchButton.swift
+@@ -1,10 +1,7 @@
+ import SwiftUI
+ 
+-// D-66 (#57): Search from any tab. Every page header (PigPageHeader) carries a magnifier that opens the same Search page
+-// (GuideSearchPage) through the app's presentation layer, above every tab. The page has its own
+-// stack, so a result's programme or channel page is pushed on it and Back returns to the results. The TV Guide keeps its own Search (its tools
+-// and header), pushed on its own stack. Touch only (Codex R1 #9; the Apple TV has none since 1.12.0 item 11): the day and
+-// hour panel sits beside Search, and its button closes the page and moves the Guide there (the presenter's pending time).
++// D-66 (#57): Search from every page. The iPhone's page header (PigPageHeader) carries a magnifier that opens Search over
++// the tabs (`LibraryView`); on the iPad and the Apple TV Search is a tab.
+ 
+ private struct PigOpenSearchKey: EnvironmentKey {
+     static let defaultValue: (@MainActor () -> Void)? = nil
+@@ -12,7 +9,7 @@ private struct PigOpenSearchKey: EnvironmentKey {
+ 
+ extension EnvironmentValues {
+     /// What the page header's magnifier does: opens Search. Set at the tab container (LibraryView) once signed in; nil
+-    /// hides the magnifier (before sign-in, and on the TV Guide, whose Search is in its own tools).
++    /// hides the magnifier (before sign-in).
+     package var pigOpenSearch: (@MainActor () -> Void)? {
+         get { self[PigOpenSearchKey.self] }
+         set { self[PigOpenSearchKey.self] = newValue }
+diff --git a/PigKit/Sources/PigKit/AppPresenter+PigKit.swift b/PigKit/Sources/PigKit/AppPresenter+PigKit.swift
+index c551079d..df53fb6e 100644
+--- a/PigKit/Sources/PigKit/AppPresenter+PigKit.swift
++++ b/PigKit/Sources/PigKit/AppPresenter+PigKit.swift
+@@ -38,8 +38,6 @@ extension View {
+                                  startAgain: { SportGamePress.playLiveChoice(recording, fromLive: true, app: app) },
+                                  close: { presenter.dismiss() })
+                         .pigPopUpPresentation()
+-                case .search(let from):
+-                    AppSearchHost(app: app, browse: browse, from: from)
+                 case .recordingPlayer, .playRecording, .programmeCard, .channelCard:
+                     EmptyView()
+                 }
+@@ -51,11 +49,7 @@ extension View {
+             Color.clear.fullScreenCover(item: Binding(get: { presenter.presented.flatMap { $0.coversScreen && !$0.presentsAsPopUp ? $0 : nil } },
+                                                       set: { presenter.hostSet($0) }),
+                                         onDismiss: { presenter.didDismiss() }) { item in
+-                if let browse, case .search(let from) = item {
+-                    // iOS only (`coversScreen`): Search as a full page, as the Guide's.
+-                    AppSearchHost(app: app, browse: browse, from: from)
+-                        .pigPopUpOverPage()
+-                } else if let browse, case .recordingPlayer(let recording, let noLive, let fromLive) = item {
++                if let browse, case .recordingPlayer(let recording, let noLive, let fromLive) = item {
+                     RecordingPlayerScreen(recording: recording, client: browse.client, fromStart: !fromLive, fromLive: fromLive,
+                                           noLive: noLive) {
+                         Task { await browse.loadRecordings() }
+diff --git a/PigKit/Sources/PigKit/AppSearchHost.swift b/PigKit/Sources/PigKit/AppSearchHost.swift
+deleted file mode 100644
+index ab451857..00000000
+--- a/PigKit/Sources/PigKit/AppSearchHost.swift
++++ /dev/null
+@@ -1,96 +0,0 @@
+-import SwiftUI
+-import GuideUI
+-import PigBase
+-import PigState
+-import RecordingsUI
+-import SportUI
+-
+-/// The app-level Search page (`AppPresentation.search`), with its own stack for the pages a result opens.
+-struct AppSearchHost: View {
+-    let app: AppModel
+-    let browse: BrowseModel
+-    /// The tab it was opened from ("‹ Sport" on the TV).
+-    let from: String
+-    @State private var path: [GuideRoute] = []
+-    @State private var found = SearchFound()
+-    #if os(iOS)
+-    @Environment(\.horizontalSizeClass) private var sizeClass
+-
+-    /// Jump to moves the grid; the upright iPhone's Guide is the On now list, with no time to move (as the Guide's own).
+-    /// Codex R1 #9: touch keeps Jump to (1.12.0 item 11 removed it from the Apple TV only).
+-    private var canJump: Bool { sizeClass != .compact }
+-    #endif
+-
+-    var body: some View {
+-        NavigationStack(path: $path) {
+-            #if os(iOS)
+-            GuideSearchPage(model: browse, date: GuideNavigation.rounded(Date()), canJump: canJump, startWithJump: false,
+-                            openChannel: open, openProgramme: open,
+-                            showGuide: { date in
+-                                let presenter = app.presenter
+-                                presenter.dismiss {
+-                                    presenter.guideJump = date
+-                                    app.requestedTab = "guide"
+-                                }
+-                            },
+-                            pushedFrom: from, actions: .app(app, browse: browse))
+-                .navigationDestination(for: GuideRoute.self) { destination($0) }
+-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { app.presenter.dismiss() } } }
+-            #else
+-            GuideSearchPage(model: browse,
+-                            openChannel: open, openProgramme: open,
+-                            pushedFrom: from, actions: .app(app, browse: browse))
+-                .navigationDestination(for: GuideRoute.self) { destination($0) }
+-            #endif
+-        }
+-        .presentationBackground { PigPageBackground() }
+-    }
+-
+-    private func open(_ channel: GuideChannel) {
+-        found.keep(channel)
+-        path.append(.channel(channel.id))
+-    }
+-
+-    private func open(_ channel: GuideChannel, _ programme: GuideProgramme) {
+-        found.keep(channel, programme)
+-        path.append(.programme(channel: channel.id, start: programme.startTime))
+-    }
+-
+-    /// A page's Watch: the search closes, then the player opens (it cannot present over the page).
+-    private func watch(_ channel: GuideChannel) {
+-        app.playAfterClosingPages { app.beginPlayback(browse.asChannel(channel), origin: "Search") }
+-    }
+-
+-    @ViewBuilder
+-    private func destination(_ route: GuideRoute) -> some View {
+-        switch route {
+-        case .programme(let id, let start):
+-            if case let (channel, programme)? = found.programme(id: id, start: start, in: browse) {
+-                ProgrammeDetails(model: browse, presenter: app.presenter, channel: channel, programme: programme,
+-                                 watch: { watch(channel) }, openSchedule: { open(channel) },
+-                                 openProgramme: { open(channel, $0) }, pushedFrom: "Search")
+-            } else {
+-                missingPage
+-            }
+-        case .channel(let id):
+-            if let channel = found.channel(id: id, in: browse) {
+-                ChannelPageView(model: browse, presenter: app.presenter, channel: channel, watch: { watch(channel) },
+-                                openProgramme: { open(channel, $0) }, pushedFrom: "Search")
+-            } else {
+-                missingPage
+-            }
+-        case .search:
+-            EmptyView()
+-        #if os(iOS)
+-        case .jump:
+-            EmptyView()
+-        #endif
+-        }
+-    }
+-
+-    private var missingPage: some View {
+-        DetailPage(pushedFrom: "Search") {
+-            Text("This is no longer in the guide.").font(DetailType.meta).foregroundStyle(Color.pigSecondary)
+-        }
+-    }
+-}
+diff --git a/PigKit/Sources/PigKit/LibraryView.swift b/PigKit/Sources/PigKit/LibraryView.swift
+index 4320528b..b4ce2652 100644
+--- a/PigKit/Sources/PigKit/LibraryView.swift
++++ b/PigKit/Sources/PigKit/LibraryView.swift
+@@ -57,9 +57,11 @@ struct LibraryView: View {
+             let app = model
+             return { app.requestedTab = "search" }
+         }
+-        let presenter = model.presenter
+-        let from = Self.title(of: selection)
+-        return { presenter.present(.search(from: from)) }
++        #if os(iOS)
++        return { showSearch(true) }
++        #else
++        return nil
++        #endif
+     }
+ 
+     /// 1.12.0 (fix 4): a selection of the Recordings tab (again while on it, or coming back from another tab) takes its page
+@@ -73,6 +75,14 @@ struct LibraryView: View {
+     @State private var tabBarState = PigTabBarState()
+     #endif
+     #if os(iOS)
++    /// The iPhone's Search page is over the tabs (the iPad's is a tab).
++    @State private var searching = false
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
++
++    private func showSearch(_ shown: Bool) {
++        withAnimation(PigMotion.animation(moves: false, reduceMotion: reduceMotion)) { searching = shown }
++    }
++
+     /// 1.11.1 (items 13-14): the iPad's one pop-up host (PigPopUpHost), over every tab.
+     @State private var popUps = PigPopUpHost.forLaunch()
+     #endif
+@@ -120,8 +130,6 @@ struct LibraryView: View {
+                 }
+                 // #216 (D-44): no Home ("TV") tab; Favourites on now is the TV Guide's Favourites filter.
+                 GuideView(app: model, model: browse)
+-                    // D-66: the Guide's Search is in its own tools and header (on its own tools row).
+-                    .environment(\.pigOpenSearch, nil)
+                     .pigPopUpCoveredPage()
+                     .tabItem { Label("TV Guide", systemImage: "calendar") }
+                     .tag("guide")
+@@ -165,6 +173,16 @@ struct LibraryView: View {
+         .overlay { PigCornerMark(title: Self.title(of: selection), state: tabBarState) }
+         .pigTabBarProbe(tabBarState)
+         #endif
++        #if os(iOS)
++        // Under the pop-ups and the players, so closing what a result opened comes back to the results.
++        .overlay {
++            if searching, let browse = model.browse {
++                SearchPhonePage(app: model, browse: browse) { showSearch(false) }
++                    .id(ObjectIdentifier(browse))
++                    .transition(.opacity)
++            }
++        }
++        #endif
+         // #49 groundwork: the app-level presentation layer's page, above every tab.
+         .appPresentations(model.presenter, app: model, browse: model.browse)
+         #if os(iOS)
+@@ -190,6 +208,9 @@ struct LibraryView: View {
+         // D-39: the opening tab is written when the session's browse model and its sport availability are known, and again
+         // only if that availability changes before the viewer has chosen a tab: a chosen tab is never overridden.
+         .onChange(of: openingKey, initial: true) {
++            #if os(iOS)
++            searching = false
++            #endif
+             guard !chosen, let browse = model.browse else { return }
+             tab = initialTab ?? Self.openingTab(sportEnabled: browse.sportEnabled)
+         }
+@@ -198,6 +219,9 @@ struct LibraryView: View {
+             model.requestedTab = nil
+             // Before sign-in there is only Settings; the opening tab follows sign-in anyway.
+             guard let browse = model.browse else { return }
++            #if os(iOS)
++            searching = false
++            #endif
+             chosen = true
+             tab = Self.tab(for: requested, sportEnabled: browse.sportEnabled)
+             Self.tabSelected(tab ?? "", recordings: browse.recordingsNavigation)
+diff --git a/PigKit/Sources/PigKit/PigTVApp.swift b/PigKit/Sources/PigKit/PigTVApp.swift
+index 377a482a..01df0964 100644
+--- a/PigKit/Sources/PigKit/PigTVApp.swift
++++ b/PigKit/Sources/PigKit/PigTVApp.swift
+@@ -13,6 +13,7 @@ import PigState
+ import PlayerUI
+ import RecordingsCore
+ import RecordingsUI
++import SearchUI
+ import SettingsUI
+ import SportCore
+ import SportUI
+@@ -543,13 +544,25 @@ private struct DesignTestScreen: View {
+     private func content(_ browse: BrowseModel) -> some View {
+         if screen == "search" {
+             // Before the others: with PIGTV_UI_TEST_GUIDE_STATE the guide may have no channels (#280).
+-            GuideSearchPage(model: browse,
+-                            openChannel: { _ in }, openProgramme: { _, _ in })
++            searchPage(browse)
+         } else {
+             screenContent(browse)
+         }
+     }
+ 
++    @ViewBuilder
++    private func searchPage(_ browse: BrowseModel) -> some View {
++        #if os(iOS)
++        if PadIdiom.isPad {
++            GuideSearchPage(model: browse, openChannel: { _ in }, openProgramme: { _, _ in })
++        } else {
++            SearchPhonePage(app: app, browse: browse) {}
++        }
++        #else
++        GuideSearchPage(model: browse, openChannel: { _ in }, openProgramme: { _, _ in })
++        #endif
++    }
++
+     /// Choose a channel for `event`: the page. 1.12.0 (item 12, Q7 B): the Apple TV's pop-up card is gone from the watch
+     /// path (Select plays the best feed); the iPad draws `SportChannelCard` in its own card host.
+     @ViewBuilder
+diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
+new file mode 100644
+index 00000000..ebe5e12c
+--- /dev/null
++++ b/PigKit/Sources/SearchUI/SearchPhone.swift
+@@ -0,0 +1,561 @@
++import SwiftUI
++import GuideCore
++import GuideUI
++import PigBase
++import PigState
++import PlayerUI
++import RecordingsUI
++import SearchCore
++import SportCore
++import SportUI
++
++// The iPhone's Search (iPhone design spec, section 7; Mark, 22 Dec 2026): opened from a page's round Search button, the
++// field and Done over the results grouped by kind. No filter and no hint. A row has no buttons: a tap plays or opens it, a
++// hold offers the rest. The search, and what a row does, are the iPad's (`SearchTouchModel`).
++
++#if os(iOS)
++nonisolated enum SearchPhoneMetrics {
++    static let margin: CGFloat = 16
++    static let field: CGFloat = 44
++    static let fieldWords: CGFloat = 17
++    static let done: CGFloat = 16
++    static let heading: CGFloat = 19
++    static let count: CGFloat = 15
++    static let sectionGap: CGFloat = 22
++    static let row: CGFloat = 66
++    static let gap: CGFloat = 8
++    static let corner: CGFloat = 14
++    static let padding: CGFloat = 14
++    static let artWidth: CGFloat = 34
++    static let badge: CGFloat = 30
++    /// Two sides, one over the other.
++    static let sideBadge: CGFloat = 23
++    static let badgeGap: CGFloat = 3
++    static let tile = CGSize(width: 34, height: 26)
++    static let title: CGFloat = 16
++    static let line: CGFloat = 13.5
++    static let mark: CGFloat = 11
++}
++#endif
++
++/// The page's groups and words. Pure; tested (SearchPhoneTests).
++nonisolated enum SearchPhoneRules {
++    static let order: [LibrarySearchSection] = [.games, .teams, .recordings, .programmes, .channels]
++
++    struct Group: Identifiable {
++        let section: LibrarySearchSection
++        let title: String
++        let count: Int
++        /// The first few, or every one once expanded.
++        let items: [SearchTabItem]
++        let offersAll: Bool
++        var id: String { section.rawValue }
++    }
++
++    static func groups(_ results: LibrarySearchResults, expanded: Set<LibrarySearchSection> = []) -> [Group] {
++        let items = SearchTabList.items(results)
++        return order.compactMap { section in
++            let all = items.filter { $0.section == section }
++            guard !all.isEmpty else { return nil }
++            let open = expanded.contains(section)
++            return Group(section: section, title: title(section), count: all.count,
++                         items: Array(all.prefix(LibrarySearchLayout.visible(all.count, expanded: open))),
++                         offersAll: LibrarySearchLayout.offersShowAll(all.count, expanded: open))
++        }
++    }
++
++    static func title(_ section: LibrarySearchSection) -> String {
++        switch section {
++        case .games: "Games"
++        case .teams: "Teams"
++        case .recordings: "Recordings"
++        case .programmes: "Programmes"
++        case .channels: "Channels"
++        }
++    }
++
++    /// "Today 7:30 pm", "Sun 2:30 am" within the week, else "Sat 13 Mar".
++    static func when(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
++        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
++        guard (0..<7).contains(days) else { return day(date, calendar: calendar) }
++        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: calendar.timeZone))
++        var weekday = Date.FormatStyle.dateTime.weekday(.abbreviated)
++        weekday.timeZone = calendar.timeZone
++        return "\(days == 0 ? "Today" : date.formatted(weekday)) \(time)"
++    }
++
++    /// "Sat 13 Mar".
++    static func day(_ date: Date, calendar: Calendar = .current) -> String {
++        var weekday = Date.FormatStyle.dateTime.weekday(.abbreviated), rest = Date.FormatStyle.dateTime.day().month(.abbreviated)
++        weekday.timeZone = calendar.timeZone
++        rest.timeZone = calendar.timeZone
++        return "\(date.formatted(weekday)) \(date.formatted(rest))"
++    }
++
++    static func recordingLine(_ recording: Recording, calendar: Calendar = .current) -> String {
++        if recording.status == "recording" { return "Recording now" }
++        return ["Recorded", recording.started.map { day($0, calendar: calendar) }].compactMap { $0 }.joined(separator: " · ")
++    }
++
++    static func programmeLine(_ hit: GuideSearchHit, now: Date, calendar: Calendar = .current) -> String {
++        let start = hit.programme.isLive(at: now) ? "On now" : when(hit.programme.start, now: now, calendar: calendar)
++        return "\(start) · \(hit.channel.name)"
++    }
++
++    enum Tap: Equatable, Sendable {
++        case perform(SearchTabAction)
++        /// Its sheet: a programme's, a channel's, or a team's Follow.
++        case open
++        case nothing
++    }
++
++    /// A game plays or opens Record, a recording plays, a channel plays; a programme as in the Guide; a team never
++    /// follows or unfollows on a tap alone.
++    static func tap(_ item: SearchTabItem, action: SearchTabAction?, now: Date) -> Tap {
++        switch item {
++        case .team: action == nil ? .nothing : .open
++        case .programme(let hit): GuideTapRule.tap(hit.programme, now: now) == .watch ? .perform(.watch) : .open
++        case .game, .recording, .channel: action.map { .perform($0) } ?? .nothing
++        }
++    }
++}
++
++#if os(iOS)
++package struct SearchPhonePage: View {
++    @State private var search: SearchTouchModel
++    @StateObject private var runner: LibrarySearchRunner
++    @State private var expanded: Set<LibrarySearchSection> = []
++    @State private var team: SearchPhoneTeam?
++    @FocusState private var typing: Bool
++    private let close: () -> Void
++
++    private typealias M = SearchPhoneMetrics
++    private var browse: BrowseModel { search.browse }
++
++    package init(app: AppModel, browse: BrowseModel, close: @escaping () -> Void) {
++        self.init(SearchTouchModel(app: app, browse: browse), close: close)
++    }
++
++    init(_ search: SearchTouchModel, close: @escaping () -> Void) {
++        _search = State(initialValue: search)
++        _runner = StateObject(wrappedValue: search.runner)
++        self.close = close
++    }
++
++    package var body: some View {
++        VStack(spacing: 0) {
++            HStack(spacing: PigSpacing.m) {
++                field
++                Button("Done") {
++                    typing = false
++                    close()
++                }
++                .font(.system(size: M.done, weight: .semibold))
++                .foregroundStyle(Color.pigAccentText)
++                .frame(minHeight: M.field)
++                .contentShape(Rectangle())
++                .buttonStyle(PigPressStyle())
++                .accessibilityIdentifier("search.done")
++            }
++            .padding(.horizontal, M.margin)
++            .padding(.vertical, PigSpacing.s)
++            page
++        }
++        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
++        .background {
++            // The colour takes the touches the page behind must not.
++            Color.pigCanvas.ignoresSafeArea()
++            PigPageBackground()
++        }
++        .accessibilityElement(children: .contain)
++        .accessibilityAddTraits(.isModal)
++        .accessibilityAction(.escape, close)
++        .accessibilityIdentifier("search.phone")
++        .onAppear { typing = true }
++        .searchTouch(search)
++        .onChange(of: search.query) { expanded = [] }
++        .pigPopUp(item: $team) { found in
++            SearchPhoneTeamSheet(search: search, team: found.team).pigPopUpPresentation(width: .narrow)
++        }
++    }
++
++    private var field: some View {
++        HStack(spacing: PigSpacing.s) {
++            Image(systemName: "magnifyingglass").foregroundStyle(Color.pigSecondary).accessibilityHidden(true)
++            TextField("Search", text: $search.query)
++                .font(.system(size: M.fieldWords))
++                .textFieldStyle(.plain)
++                .autocorrectionDisabled()
++                .textInputAutocapitalization(.never)
++                .submitLabel(.search)
++                .focused($typing)
++                .onSubmit { search.remember() }
++                .accessibilityIdentifier("search.field")
++            if !search.query.isEmpty {
++                Button { search.query = "" } label: {
++                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.pigSecondary)
++                        .frame(width: M.field, height: M.field)
++                        .contentShape(Rectangle())
++                }
++                .buttonStyle(.plain)
++                .accessibilityLabel("Clear")
++                .accessibilityIdentifier("search.clear")
++            }
++        }
++        .padding(.leading, PigSpacing.l)
++        .frame(maxWidth: .infinity, minHeight: M.field, maxHeight: M.field, alignment: .leading)
++        .background(Color.pigSurface, in: Capsule())
++    }
++
++    @ViewBuilder
++    private var page: some View {
++        let results = runner.results(for: search.query)
++        let state = PageState.search(query: search.query, searched: results?.query, found: results.map { !$0.isEmpty } ?? false,
++                                     guide: runner.usesGuide ? browse.guideState : .content)
++        if search.trimmed.count < LibrarySearchRunner.minimumLength {
++            scroll("search.recent") { recentSearches }
++        } else if state == .loading {
++            SearchResultsPlaceholder().padding(.horizontal, M.margin)
++        } else if let failure = state.failure {
++            PigErrorState(failure: failure, retry: { await browse.retryGuide() }, identifier: "search.error",
++                          schedule: browse.guideStore.schedule)
++        } else if state == .empty {
++            PigEmptyState(title: PageWords.searchNothingTitle(runner.searched ?? search.trimmed), text: "",
++                          action: PigStateAction(label: PageWords.clearSearch, prominent: false) {
++                              search.query = ""
++                              typing = true
++                          },
++                          identifier: "search.empty")
++        } else if let results {
++            scroll("search.list") { list(results) }
++        }
++    }
++
++    private func scroll(_ identifier: String, @ViewBuilder content: () -> some View) -> some View {
++        ScrollView {
++            content()
++                .frame(maxWidth: .infinity, alignment: .leading)
++                .padding(.horizontal, M.margin)
++                .padding(.vertical, PigSpacing.s)
++        }
++        .scrollDismissesKeyboard(.immediately)
++        .accessibilityIdentifier(identifier)
++    }
++
++    // MARK: Before typing
++
++    @ViewBuilder
++    private var recentSearches: some View {
++        if !search.recent.isEmpty {
++            VStack(alignment: .leading, spacing: M.gap) {
++                HStack {
++                    heading("Recent searches")
++                    Spacer(minLength: PigSpacing.m)
++                    Button("Clear") {
++                        RecentSearches().clear()
++                        search.recent = []
++                    }
++                    .font(.system(size: M.count, weight: .semibold))
++                    .foregroundStyle(Color.pigAccentText)
++                    .frame(minWidth: M.field, minHeight: M.field, alignment: .trailing)
++                    .contentShape(Rectangle())
++                    .buttonStyle(PigPressStyle())
++                    .accessibilityIdentifier("search.recent.clear")
++                }
++                ForEach(search.recent, id: \.self) { text in
++                    Button(text) { search.query = text }
++                        .buttonStyle(PigSheetRowStyle())
++                        .accessibilityLabel("Search again for \(text)")
++                }
++            }
++        }
++    }
++
++    // MARK: Results
++
++    private func heading(_ title: String, count: Int? = nil) -> some View {
++        HStack(alignment: .firstTextBaseline, spacing: PigSpacing.s) {
++            Text(title).font(.system(size: M.heading, weight: .bold))
++            if let count {
++                Text("\(count)").font(.system(size: M.count)).foregroundStyle(Color.pigSecondary).pigFigures()
++            }
++        }
++        .lineLimit(1)
++        .accessibilityElement(children: .combine)
++        .accessibilityAddTraits(.isHeader)
++    }
++
++    private func list(_ results: LibrarySearchResults) -> some View {
++        let now = Date()
++        return LazyVStack(alignment: .leading, spacing: M.sectionGap) {
++            if results.serverFailed || !search.followNotes.lines.isEmpty {
++                VStack(alignment: .leading, spacing: PigSpacing.xs) {
++                    ForEach(search.followNotes.lines, id: \.self) { line in
++                        Text(line).accessibilityIdentifier("search.followFailure")
++                    }
++                    if results.serverFailed { Text(PageWords.searchGuideOnly).accessibilityIdentifier("search.guideOnly") }
++                }
++                .font(.system(size: M.line)).foregroundStyle(Color.pigSecondary)
++            }
++            ForEach(SearchPhoneRules.groups(results, expanded: expanded)) { group in
++                VStack(alignment: .leading, spacing: M.gap) {
++                    heading(group.title, count: group.count)
++                        .accessibilityIdentifier("search.group.\(group.id)")
++                    ForEach(group.items) { row($0, now: now) }
++                    if group.offersAll {
++                        Button("Show all \(group.count)") { expanded.insert(group.section) }
++                            .font(.system(size: M.count, weight: .semibold))
++                            .foregroundStyle(Color.pigAccentText)
++                            .frame(maxWidth: .infinity, minHeight: M.field)
++                            .contentShape(Rectangle())
++                            .buttonStyle(PigPressStyle())
++                            .accessibilityLabel("Show all \(group.count) \(group.title.lowercased())")
++                            .accessibilityIdentifier("search.showAll.\(group.id)")
++                    }
++                }
++            }
++        }
++    }
++
++    @ViewBuilder
++    private func row(_ item: SearchTabItem, now: Date) -> some View {
++        let look = SearchPhoneLook(item, search: search, now: now)
++        let button = Button { tap(item) } label: { SearchPhoneRow(look: look, client: browse.client) }
++            .buttonStyle(PigPressStyle())
++            .accessibilityLabel(look.spoken)
++            .accessibilityIdentifier("search.row.\(item.id)")
++        switch item {
++        case .game(let event):
++            button.pigHoldMenu(look.title, offers: { offers(event) }) { gameMenu(item, event) }
++        case .programme, .channel:
++            button.pigOnHold("Show details") { open(item) }
++        case .team:
++            button.pigOnHold { open(item) }
++        case .recording:
++            button
++        }
++    }
++
++    private func offers(_ event: SportEvent) -> Bool {
++        let offered = event.end > Date()
++        if offered { typing = false }
++        return offered
++    }
++
++    @ViewBuilder
++    private func gameMenu(_ item: SearchTabItem, _ event: SportEvent) -> some View {
++        let now = Date()
++        if SearchTabList.isLive(event, now: now) { PigHoldButton("Watch") { search.perform(item, .watch) } }
++        if event.end > now { PigHoldButton("Record") { search.perform(item, .record) } }
++    }
++
++    private func tap(_ item: SearchTabItem) {
++        let now = Date()
++        typing = false
++        switch SearchPhoneRules.tap(item, action: search.rowAction(item, now: now), now: now) {
++        case .perform(let action): search.perform(item, action)
++        case .open: open(item)
++        case .nothing: break
++        }
++    }
++
++    private func open(_ item: SearchTabItem) {
++        typing = false
++        if case .team(let found) = item {
++            if search.canToggle(item) { team = SearchPhoneTeam(team: found) }
++        } else {
++            search.open(item)
++        }
++    }
++}
++
++// MARK: A team
++
++private struct SearchPhoneTeam: Identifiable {
++    let team: LibrarySearchTeam
++    var id: String { SearchTabItem.team(team).ownID }
++}
++
++private struct SearchPhoneTeamSheet: View {
++    let search: SearchTouchModel
++    let team: LibrarySearchTeam
++    @Environment(\.pigPopUpDismiss) private var dismiss
++
++    var body: some View {
++        let followed = search.isFollowed(.team(team))
++        VStack(alignment: .leading, spacing: PigSheetRowMetrics.gap) {
++            PigSheetTitle(team.name)
++            Button(followed ? "Unfollow" : "Follow") {
++                dismiss?()
++                search.toggleFollow(team)
++            }
++            .buttonStyle(PigSheetRowStyle())
++            .accessibilityIdentifier("search.team.follow")
++        }
++        .padding(PigSheetMetrics.padding)
++        .frame(maxWidth: .infinity, alignment: .leading)
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("search.team")
++    }
++}
++
++// MARK: The row
++
++/// What a result's row shows.
++struct SearchPhoneLook {
++    struct Side {
++        let name: String
++        let logo: String?
++        var monogram: String? = nil
++    }
++
++    enum Art {
++        /// One badge, or a game's two.
++        case badges([Side])
++        case competition(String)
++        case tile(logo: String?, name: String)
++        case none
++    }
++
++    enum Trailing {
++        case live(String)
++        case words(String)
++    }
++
++    var art: Art = .none
++    let title: String
++    var followed = false
++    var line = ""
++    var league = ""
++    var mark: PigRecordingState?
++    var trailing: Trailing?
++
++    var spoken: String {
++        let end: String? = switch trailing {
++        case .live(let words): words == "Live" ? "Live" : "Live, \(words)"
++        case .words(let words): words
++        case nil: nil
++        }
++        return [title, followed ? "Following" : nil, line, end, mark?.words].compactMap { $0 }.filter { !$0.isEmpty }
++            .joined(separator: ", ")
++    }
++
++    @MainActor init(_ item: SearchTabItem, search: SearchTouchModel, now: Date) {
++        let browse = search.browse
++        title = item.name
++        switch item {
++        case .game(let event):
++            let row = SportSearchGameRow.row(event, browse: browse, now: now)
++            switch row.art {
++            case .badges(let sides): art = .badges(sides.map { Side(name: $0.name, logo: $0.logo, monogram: $0.monogram) })
++            case .logo(let logo): art = .competition(logo)
++            case .none: break
++            }
++            followed = row.followed
++            line = row.competition
++            league = row.league
++            mark = row.mark
++            if row.live {
++                var clock = "Live"
++                if let game = row.game, let front = browse.sportFront.front {
++                    let hidden = SportSpoilers.hidden(preference: browse.f1Page.hidesSpoilers, answer: front.spoilerFree, page: false)
++                    clock = SportHomeRules.liveStatus(game, in: front, hidden: hidden, now: now)
++                }
++                trailing = .live(clock)
++            } else {
++                trailing = .words(SearchPhoneRules.when(event.start, now: now))
++            }
++        case .team(let team):
++            art = .badges([Side(name: team.name, logo: team.cachedLogo)])
++            followed = search.isFollowed(item)
++            line = ["Team", team.league].filter { !$0.isEmpty }.joined(separator: " · ")
++            league = team.league
++        case .recording(let recording):
++            if let sides = recording.teams?.sides, sides.count == 2 {
++                art = .badges(sides.map { Side(name: $0.name, logo: $0.cachedLogo) })
++            } else {
++                art = .tile(logo: recording.channel_logo, name: recording.channel_name ?? recording.title)
++            }
++            league = recording.league ?? ""
++            line = SearchPhoneRules.recordingLine(recording)
++            if recording.status == "recording" {
++                mark = .recording
++            } else if let seconds = recording.duration_sec, seconds > 0 {
++                trailing = .words(DetailText.duration(seconds))
++            }
++        case .programme(let hit):
++            art = .tile(logo: browse.logo(for: hit.channel), name: hit.channel.name)
++            line = SearchPhoneRules.programmeLine(hit, now: now)
++            mark = PigScheduleMark.state(status: browse.activeSchedule(channel: hit.channel, programme: hit.programme)?.status)
++        case .channel(let channel):
++            art = .tile(logo: browse.logo(for: channel), name: channel.name)
++            let programmes = browse.guideChannel(id: channel.id)?.programmes ?? channel.programmes
++            line = OnNowRow.make(programmes: programmes, now: now).current.map(\.title) ?? ""
++        }
++    }
++}
++
++private struct SearchPhoneRow: View {
++    let look: SearchPhoneLook
++    let client: APIClient?
++
++    private typealias M = SearchPhoneMetrics
++
++    var body: some View {
++        HStack(spacing: PigSpacing.m) {
++            art.frame(width: M.artWidth)
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                HStack(spacing: PigSpacing.xs) {
++                    Text(look.title).font(.system(size: M.title, weight: .semibold)).lineLimit(1)
++                    if look.followed {
++                        Image(systemName: "star.fill").font(.system(size: M.title * 0.6)).foregroundStyle(Color.pigAccentText)
++                    }
++                }
++                if !look.line.isEmpty {
++                    Text(look.line).font(.system(size: M.line)).foregroundStyle(Color.pigSecondary).pigFigures().lineLimit(1)
++                }
++            }
++            .frame(maxWidth: .infinity, alignment: .leading)
++            HStack(spacing: PigSpacing.xs) {
++                if let mark = look.mark { PigRecordingMark(state: mark, size: M.mark) }
++                switch look.trailing {
++                case .live(let words):
++                    Circle().fill(Color.pigDanger).frame(width: 6, height: 6)
++                    Text(words).foregroundStyle(Color.pigLiveText)
++                case .words(let words):
++                    Text(words)
++                case nil:
++                    EmptyView()
++                }
++            }
++            .font(.system(size: M.line, weight: .semibold))
++            .pigFigures()
++            .lineLimit(1)
++            .fixedSize()
++        }
++        .padding(.horizontal, M.padding)
++        .frame(maxWidth: .infinity, minHeight: M.row, maxHeight: M.row)
++        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: M.corner, style: .continuous))
++        .contentShape(Rectangle())
++    }
++
++    @ViewBuilder
++    private var art: some View {
++        switch look.art {
++        case .badges(let sides):
++            VStack(spacing: SearchPhoneMetrics.badgeGap) {
++                ForEach(sides.indices, id: \.self) { index in
++                    SportBadge(name: sides[index].name, logo: sides[index].logo, league: look.league, client: client,
++                               size: sides.count == 1 ? M.badge : M.sideBadge, monogram: sides[index].monogram, ground: .surface)
++                }
++            }
++        case .competition(let logo):
++            SportCompetitionLogo(logo: logo, client: client, height: M.badge, maxWidth: M.artWidth)
++        case .tile(let logo, let name):
++            ChannelLogoTile(logo: logo, client: client, name: name, size: M.tile)
++        case .none:
++            Color.clear.frame(height: 1)
++        }
++    }
++}
++#endif
+diff --git a/PigKit/Sources/SearchUI/SearchTab.swift b/PigKit/Sources/SearchUI/SearchTab.swift
+index 11b20ec1..eb01d9cd 100644
+--- a/PigKit/Sources/SearchUI/SearchTab.swift
++++ b/PigKit/Sources/SearchUI/SearchTab.swift
+@@ -14,7 +14,7 @@ import SportUI
+ // Games · Recordings · Channels, each with its count), then one ranked list of 84-high rows: name, a grey detail line,
+ // and the action Select does (Follow / Following, Watch, Record, Play). Long press: the row's other choices. Before
+ // typing: this device's recent searches. The search is the same as the header's (GuideSearchPage's runner: the server's
+-// index, or the loaded guide on an older server); a result's page is pushed on the tab's own stack, as AppSearchHost does.
++// index, or the loaded guide on an older server); a result's page is pushed on the tab's own stack.
+ 
+ // MARK: Pure (tested: SearchTabListTests)
+ 
+diff --git a/PigTVTests/AppPresenterTests.swift b/PigTVTests/AppPresenterTests.swift
+index 230499c4..2b3cedd5 100644
+--- a/PigTVTests/AppPresenterTests.swift
++++ b/PigTVTests/AppPresenterTests.swift
+@@ -268,13 +268,7 @@ final class AppPresenterTests: XCTestCase {
+         XCTAssertFalse(page.contains("{ close() } else { error"))
+     }
+ 
+-    // #57: Search from a header's magnifier covers the screen on touch (a page, not a sheet).
+-    func testSearchCoversTheScreenOnTouch() throws {
+-        #if os(iOS)
+-        XCTAssertTrue(AppPresentation.search(from: "Sport").coversScreen)
+-        #else
+-        XCTAssertFalse(AppPresentation.search(from: "Sport").coversScreen)
+-        #endif
++    func testAPlayerCoversTheScreenAndAPageDoesNot() throws {
+         XCTAssertTrue(AppPresentation.playRecording(try recording(1)).coversScreen)
+         XCTAssertFalse(AppPresentation.recording(try recording(1)).coversScreen)
+     }
+diff --git a/PigTVTests/LibrarySearchTests.swift b/PigTVTests/LibrarySearchTests.swift
+index cd16e648..091169e3 100644
+--- a/PigTVTests/LibrarySearchTests.swift
++++ b/PigTVTests/LibrarySearchTests.swift
+@@ -393,49 +393,13 @@ final class LibrarySearchTests: XCTestCase {
+         XCTAssertEqual(recent.all, [])
+     }
+ 
+-    // MARK: Opening Search from any tab (D-66)
+-
+-    func testSearchOpensAsAPageAboveEveryTab() throws {
+-        let presenter = AppPresenter()
+-        presenter.present(.search(from: LibraryView.title(of: "sport")))
+-        guard case .search(let from)? = presenter.presented else { return XCTFail("Search is not open") }
+-        XCTAssertEqual(from, "Sport", "the page names the tab it came from")
+-        XCTAssertEqual(presenter.presented?.id, "search")
+-        XCTAssertEqual(presenter.presented?.isPlayer, false, "a page, not a player")
++    func testEveryTabHasItsName() {
++        XCTAssertEqual(LibraryView.title(of: "sport"), "Sport")
+         XCTAssertEqual(LibraryView.title(of: "guide"), "TV Guide")
+         XCTAssertEqual(LibraryView.title(of: "recordings"), "Recordings")
+         XCTAssertEqual(LibraryView.title(of: "settings"), "Settings")
+     }
+ 
+-    func testPlayingARecordingFromSearchClosesTheSearchFirst() throws {
+-        let recording = try JSONDecoder().decode(Recording.self, from: Data(#"{"id":9,"title":"Swans","status":"completed"}"#.utf8))
+-        let presenter = AppPresenter()
+-        presenter.present(.search(from: "Sport"))
+-        presenter.present(.playRecording(recording))
+-        XCTAssertNil(presenter.presented, "the search page closes first")
+-        presenter.didDismiss()
+-        XCTAssertEqual(presenter.presented?.id, "play:9")
+-        XCTAssertEqual(presenter.presented?.isPlayer, true, "the recording player is full screen")
+-    }
+-
+-    #if os(iOS)
+-    // Codex R1 #9: touch keeps Jump to; its Show guide on the app-level Search page leaves the time for the Guide.
+-    func testShowGuideLeavesTheTimeForTheGuide() {
+-        let presenter = AppPresenter()
+-        let time = Date(timeIntervalSince1970: 1_800_000_000)
+-        presenter.present(.search(from: "Sport"))
+-        presenter.dismiss { presenter.guideJump = time }
+-        XCTAssertNil(presenter.guideJump, "not until the page has gone")
+-        presenter.didDismiss()
+-        XCTAssertEqual(presenter.guideJump, time)
+-    }
+-
+-    // #57: every Jump to time chip fits whole ("12 pm" was "12…" six a row).
+-    func testJumpToHasFourHoursARow() {
+-        XCTAssertEqual(GuideJump.hourColumns, 4)
+-    }
+-    #endif
+-
+     // MARK: The endpoint
+ 
+     func testTheRequestAsksForTwentyRows() throws {
+diff --git a/PigTVTests/PigPopUpHostTests.swift b/PigTVTests/PigPopUpHostTests.swift
+index fc0af72e..818d6a20 100644
+--- a/PigTVTests/PigPopUpHostTests.swift
++++ b/PigTVTests/PigPopUpHostTests.swift
+@@ -577,7 +577,6 @@ final class PigPopUpHostTests: XCTestCase {
+         XCTAssertTrue(AppPresentation.watchAsk(recording, position: 30).isPadPopUp)
+         XCTAssertFalse(AppPresentation.recording(recording).isPadPopUp, "a page")
+         XCTAssertFalse(AppPresentation.playRecording(recording).isPadPopUp, "a player")
+-        XCTAssertFalse(AppPresentation.search(from: "Sport").isPadPopUp, "a page")
+         let savedIdiom = PadIdiom.isPad
+         defer { PadIdiom.isPad = savedIdiom }
+         let ask = AppPresentation.watchAsk(recording, position: 30), live = AppPresentation.watchLiveAsk(recording)
+diff --git a/PigTVTests/PigPopUpStructureTests.swift b/PigTVTests/PigPopUpStructureTests.swift
+index 346402d1..d64ae486 100644
+--- a/PigTVTests/PigPopUpStructureTests.swift
++++ b/PigTVTests/PigPopUpStructureTests.swift
+@@ -32,8 +32,7 @@ final class PigPopUpStructureTests: XCTestCase {
+         "PigPopUpHost.swift": [.cover: (2, "pigPopUp's cover where there is no host: the Apple TV, and a page over the tabs without one")],
+         "DetailComponents.swift": [.background: (1, "DetailPage: a full page in a sheet (none when hosted: the sport event card)"),
+                                    .sheet: (3, "detailCover: the iPhone's pages, and pages on the iPad (Settings), not pop-ups")],
+-        "AppSearchHost.swift": [.background: (1, "the iPhone's Search page, full screen (the iPad has the Search tab)")],
+-        "AppPresenter.swift": [.cover: (1, "the recording players, and the iPhone's Search page")],
++        "AppPresenter.swift": [.cover: (1, "the recording players")],
+         "ContentView.swift": [.cover: (2, "the offline downloads page and the player")],
+         "PigTVApp.swift": [.cover: (2, "the player, over the UI tests' fixture screens")],
+         "RecordingDownloadsView.swift": [.cover: (1, "the recording player")],
+@@ -143,7 +142,6 @@ final class PigPopUpStructureTests: XCTestCase {
+     static let televisionBackgrounds: [String: (count: Int, reason: String)] = [
+         "PigPopUp.swift": (1, "pigPopUpBackground: the one pop-up backdrop (S16)"),
+         "DetailComponents.swift": (1, "DetailPage: a full page's own page background, a page, not a pop-up"),
+-        "AppSearchHost.swift": (1, "the Search page's own page background, a page, not a pop-up"),
+     ]
+ 
+     /// The tvOS code of `text`, without `//` comments.
+diff --git a/PigTVTests/PlaybackLifecycleTests.swift b/PigTVTests/PlaybackLifecycleTests.swift
+index e4399bef..a0db5bf9 100644
+--- a/PigTVTests/PlaybackLifecycleTests.swift
++++ b/PigTVTests/PlaybackLifecycleTests.swift
+@@ -397,7 +397,7 @@ final class PlaybackLifecycleTests: XCTestCase {
+     func testADeferredWatchIsTimedFromThePressNotThePageClosing() async throws {
+         let app = AppModel()
+         app.configureClientForTesting(try client(SyntheticServer { _, _, _ in .init(status: 200, json: "{}") }))
+-        app.presenter.present(.search(from: "tv"))
++        app.presenter.present(.channelSchedule(GuideChannel(rawID: "b", sourceId: 1, name: "B", logo: nil, category: nil, programmes: [])))
+         let pressed = ZapClock.now()
+         app.playAfterClosingPages { app.beginPlayback(Channel(rawID: "a", sourceId: 1, name: "A", logo: nil, category: nil, now: nil, next: nil)) }
+         XCTAssertNil(app.playback, "the play waits for the page")
+diff --git a/PigTVTests/SearchPhoneTests.swift b/PigTVTests/SearchPhoneTests.swift
+new file mode 100644
+index 00000000..64773fab
+--- /dev/null
++++ b/PigTVTests/SearchPhoneTests.swift
+@@ -0,0 +1,153 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import PigBase
++@testable import PigKit
++@testable import PigState
++@testable import SearchCore
++@testable import SearchUI
++@testable import SportCore
++
++/// The iPhone's Search: grouped by kind, no buttons on the rows (iPhone design spec, section 7).
++final class SearchPhoneTests: XCTestCase {
++    private var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }
++    /// Friday 15 January 2027, 08:00 UTC.
++    private let now = Date(timeIntervalSince1970: 1_800_000_000)
++
++    private func channel(_ name: String) -> GuideChannel {
++        GuideChannel(rawID: name, sourceId: 1, name: name, logo: nil, category: nil, programmes: [])
++    }
++
++    private func hit(_ title: String, from hours: Double) -> GuideSearchHit {
++        let start = now.timeIntervalSince1970 + hours * 3600
++        return GuideSearchHit(channel: channel("Fox"), programme: GuideProgramme(title: title, description: nil, startTime: start * 1000,
++                                                                                endTime: (start + 3600) * 1000))
++    }
++
++    private func recording(_ json: String) throws -> Recording { try JSONDecoder().decode(Recording.self, from: Data(json.utf8)) }
++
++    func testTheGroupsComeInTheAgreedOrderWithTheirCounts() throws {
++        let results = try LibrarySearchResults(query: "a", source: .server, teams: [LibrarySearchTeam(id: "1", name: "A", league: "EPL")],
++                                               programmes: [hit("P", from: 1)], channels: (1...6).map { channel("C\($0)") },
++                                               recordings: [recording(#"{"id":1,"title":"R","status":"completed"}"#)])
++        let groups = SearchPhoneRules.groups(results)
++        XCTAssertEqual(groups.map(\.title), ["Teams", "Recordings", "Programmes", "Channels"], "a kind with nothing has no heading")
++        XCTAssertEqual(SearchPhoneRules.order.first, .games)
++        XCTAssertEqual(groups.map(\.count), [1, 1, 1, 6])
++        XCTAssertEqual(groups.last?.items.count, 4)
++        XCTAssertEqual(groups.last?.offersAll, true)
++        let open = SearchPhoneRules.groups(results, expanded: [.channels]).last
++        XCTAssertEqual(open?.items.count, 6)
++        XCTAssertEqual(open?.offersAll, false)
++    }
++
++    func testATapPlaysOrOpensAndNeverFollows() throws {
++        let team = SearchTabItem.team(LibrarySearchTeam(id: "1", name: "A", league: "EPL"))
++        XCTAssertEqual(SearchPhoneRules.tap(team, action: .follow, now: now), .open)
++        XCTAssertEqual(SearchPhoneRules.tap(team, action: .following, now: now), .open)
++        XCTAssertEqual(SearchPhoneRules.tap(team, action: nil, now: now), .nothing)
++        XCTAssertEqual(SearchPhoneRules.tap(.programme(hit("Now", from: -0.5)), action: .watch, now: now), .perform(.watch))
++        XCTAssertEqual(SearchPhoneRules.tap(.programme(hit("Later", from: 2)), action: .record, now: now), .open,
++                       "a later programme opens its sheet, as in the Guide")
++        XCTAssertEqual(SearchPhoneRules.tap(.channel(channel("C")), action: .watch, now: now), .perform(.watch))
++        let made = try SearchTabItem.recording(recording(#"{"id":1,"title":"R","status":"completed"}"#))
++        XCTAssertEqual(SearchPhoneRules.tap(made, action: .play, now: now), .perform(.play))
++        XCTAssertEqual(SearchPhoneRules.tap(made, action: nil, now: now), .nothing, "not ready to watch yet")
++    }
++
++    func testTheWordsOnTheRows() throws {
++        func words(_ hours: Double) -> String { SearchPhoneRules.when(now.addingTimeInterval(hours * 3600), now: now, calendar: utc) }
++        XCTAssertTrue(words(2).hasPrefix("Today "), words(2))
++        XCTAssertTrue(words(48).hasPrefix("Sun "), words(48))
++        XCTAssertFalse(words(24 * 8).contains(":"), "past a week, the day alone: \(words(24 * 8))")
++        XCTAssertTrue(words(24 * 8).contains("23"), words(24 * 8))
++        XCTAssertFalse(words(-48).contains(":"), "a day gone by has no time: \(words(-48))")
++        XCTAssertEqual(SearchPhoneRules.programmeLine(hit("Now", from: -0.5), now: now, calendar: utc), "On now · Fox")
++        XCTAssertEqual(SearchPhoneRules.recordingLine(try recording(#"{"id":1,"title":"R","status":"recording"}"#)), "Recording now")
++        XCTAssertTrue(SearchPhoneRules.recordingLine(
++            try recording(#"{"id":1,"title":"R","status":"completed","started_at":1800000000000}"#), calendar: utc).hasPrefix("Recorded · Fri"))
++    }
++}
++
++#if os(iOS)
++@MainActor
++final class SearchPhoneHostedTests: XCTestCase {
++    private var wasPad = false
++    private var screen: HostedScreen?
++    private var recent: [String]?
++
++    override func setUp() async throws {
++        wasPad = PadIdiom.isPad
++        PadIdiom.isPad = false
++        recent = UserDefaults.standard.stringArray(forKey: RecentSearches.key)
++        RecentSearches().clear()
++        setenv("PIGTV_UI_TEST_LIBRARY_SEARCH", "1", 1)
++    }
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++        PadIdiom.isPad = wasPad
++        UserDefaults.standard.set(recent, forKey: RecentSearches.key)
++        unsetenv("PIGTV_UI_TEST_LIBRARY_SEARCH")
++    }
++
++    private func open(_ query: String = "", close: @escaping () -> Void = {}) async throws -> (HostedScreen, AppModel) {
++        let app = AppModel()
++        app.injectHomeFixture(sportFront: true)
++        let browse = try XCTUnwrap(app.browse)
++        let search = SearchTouchModel(app: app, browse: browse)
++        let shown = try HostedScreen(SearchPhonePage(search, close: close)
++            .appPresentations(app.presenter, app: app, browse: browse)
++            .pigPopUpHost(PigPopUpHost()), size: CGSize(width: 390, height: 844))
++        screen = shown
++        try await shown.find("search.done", "the Search page")
++        if !query.isEmpty { search.query = query }
++        return (shown, app)
++    }
++
++    func testResultsAreGroupedFullWidthRows() async throws {
++        let (screen, _) = try await open("carlton")
++        let teams = try await screen.find("search.group.teams").frame
++        let programmes = try await screen.find("search.group.programmes").frame
++        XCTAssertLessThan(teams.maxY, programmes.minY)
++        let rows = screen.elements.filter { $0.identifier.hasPrefix("search.row.") && $0.isButton }
++        XCTAssertGreaterThan(rows.count, 2, screen.summary)
++        for row in rows {
++            XCTAssertEqual(row.frame.minX, 16, accuracy: 1, row.identifier)
++            XCTAssertEqual(row.frame.width, 358, accuracy: 1, row.identifier)
++            XCTAssertEqual(row.frame.height, 66, accuracy: 1, row.identifier)
++        }
++        XCTAssertTrue(screen.identifiers(startingWith: "search.pill.").isEmpty, "no filter")
++        XCTAssertTrue(screen.identifiers(startingWith: "search.action.").isEmpty, "no buttons on the rows")
++    }
++
++    func testALaterProgrammeOpensItsSheetOverTheResults() async throws {
++        let (screen, app) = try await open("carlton special")
++        try await screen.until("the programme") { !screen.identifiers(startingWith: "search.row.programmes").isEmpty }
++        let row = try XCTUnwrap(screen.elements.first { $0.identifier.hasPrefix("search.row.programmes") && $0.isButton })
++        XCTAssertTrue(row.press())
++        try await screen.find("pop.sheet", "the programme's sheet")
++        app.presenter.dismiss()
++        try await screen.until("back to the results") { app.presenter.idle && !screen.exists("pop.sheet") }
++        XCTAssertFalse(screen.identifiers(startingWith: "search.row.programmes").isEmpty, "the results are still there")
++    }
++
++    func testRecentSearchesShowBeforeTypingAndNoHint() async throws {
++        RecentSearches().add("swans")
++        var closed = false
++        let (screen, _) = try await open { closed = true }
++        let again = try XCTUnwrap(screen.button("Search again for swans"), screen.summary)
++        XCTAssertFalse(screen.says("Type two letters"))
++        XCTAssertFalse(screen.says("Search programmes"))
++        XCTAssertTrue(again.press())
++        try await screen.until("the search runs") {
++            // The list's own name is the scroll view's, which a test inside the app may not see: what it holds instead.
++            screen.exists("search.empty.action") || !screen.identifiers(startingWith: "search.row.").isEmpty
++        }
++        let done = try await screen.find("search.done")
++        XCTAssertTrue(done.press())
++        XCTAssertTrue(closed)
++    }
++}
++#endif
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 9bbc4042..3596c701 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -189,10 +189,8 @@ controls are not used for live play.
+   `ScheduleMarks` filter it), the server call waits for the 10 s or the app going to the background, then for any change
+   in flight, and runs as `BackgroundWork`; Undo or a refused call puts the item back. The record page's Cancel recording
+   uses the same path.
+-  **Pages, not covers (#49, Apple 108–110, `GuidePages.swift`):** GuideView's `NavigationStack(path:)` pushes
+-  `GuideRoute`s (stable ids: the channel's id and the programme's start, resolved against the loaded guide when drawn;
+-  a route that has left the guide says so). Back pops, and the UIKit grid keeps its focus underneath, so nothing has to
+-  claim it back. **Programme details** (`ProgrammeDetails`, `pushedFrom:` on `DetailPage`, R5-Programme-*): a hero card
++  **Programme and channel pages (#49, Apple 108–110):** every device opens cards or sheets instead; only the design
++  fixtures, and `AppPresentation.channelSchedule`, still draw these. **Programme details** (`ProgrammeDetails`, `pushedFrom:` on `DetailPage`, R5-Programme-*): a hero card
+   (`PigHeroCard`: logo, channel · number, the recording state as a word in its colour (`StatusPill`), ON NOW / STARTS
+   IN / the day, the title, date · times · length, progress while on, the description), then the actions that apply —
+   Watch live (the rose primary while on), Watch from start, Record (the primary otherwise; the record page through
+@@ -208,17 +206,13 @@ controls are not used for live play.
+   with UP NEXT beside it (below it on iOS), then the days (`ScheduleDays.upcoming`: everything after the programme on
+   now), each row opening its programme's page. The menu's Channel schedule, a programme page's and the iPhone row's ⓘ
+   push it.
+-  **Search and Jump to** (`GuideSearchPage`, Apple 110, #57's Apple half, R5-Search-*) are one pushed page, side by side
+-  (stacked on the iPhone, which has no Jump to upright); Jump to is touch only since 1.12.0 (item 11: the Apple TV has
+-  no Jump to and its Guide no Search entry; `GuideRoute.jump` and `GuideJump` are `#if os(iOS)`). Search looks through
+-  the loaded guide (`GuideSearch`, pure:
+-  channels by name, each listing once; programmes not ended that start in the next 24 hours, soonest first; two letters
+-  at least), debounced 300 ms and run off the main actor, results keyed by the channel's id and the programme's start;
+-  a channel opens its page, a programme its page (on the Apple TV their cards). Jump to: the day and hour panel
+-  (`GuideJump`), then Show guide pops to the grid and moves it there. The rows are no longer filtered by channel name,
+-  and the server's search is not used. With every Guide page pushed, GuideView has no covers, and `claimGridFocus`
+-  moves SwiftUI focus into the grid once, with no timed retries; after Show guide that happens when the pop has put
+-  focus back on the tool that opened the page. Tests: `GuidePagesTests`, `GuideJourneyRulesTests`, `GuideNoJumpTests`.
++  **Search on the iPhone** (`SearchPhone.swift`, 22 Dec 2026 design) opens over the tabs from a page's round Search button
++  (`LibraryView`), under the pop-ups and the players, so closing what a result opened comes back to the results. Groups in
++  the order Games, Teams, Recordings, Programmes, Channels, four rows each and then Show all; rows have no buttons (a tap
++  plays or opens, a hold offers the rest: `SearchPhoneRules.tap`). The query, the search and each row's action are the
++  iPad's (`SearchTouchModel`). An older server is searched through the loaded guide (`GuideSearch`, pure: channels by
++  name, each listing once; programmes that start in the next 24 hours, soonest first; two letters at least), debounced
++  300 ms and off the main actor. Tests: `SearchPhoneTests`, `GuidePagesTests`, `GuideNoJumpTests`.
+   **Programme and channel cards on the Apple TV (1.12.0 item 8, T2/T3, Q1 B; `GuideTVCards.swift`,
+   `GuideTVCardRules.swift`)** replace the programme and channel pages there, as pop-ups in the Record card's family
+   (1120 wide) presented through `AppPresenter`'s pop-up slot. `GuideTVProgrammeCard`: art 384 × 216, channel · series,
+diff --git a/docs/areas/search-settings.md b/docs/areas/search-settings.md
+index 07139617..ac7b1a28 100644
+--- a/docs/areas/search-settings.md
++++ b/docs/areas/search-settings.md
+@@ -2,7 +2,7 @@
+ 
+ | Looking for | File |
+ |---|---|
+-| Search tab | Apple TV `SearchTab`, iPad `SearchTabPad`; results and order `LibrarySearch`, `LibrarySearchModels`; from the Guide `AppSearchHost` |
++| Search | Apple TV `SearchTab`, iPad `SearchTabPad`, iPhone `SearchPhone` (over the tabs, opened in `LibraryView`); what both touch pages share `SearchTouchModel`; results and order `LibrarySearch`, `LibrarySearchModels` |
+ | Settings | `SettingsView` (menu and pages), iPad `SettingsPad` |
+ | Settings › Sport | `SettingsSportHomeView`, `SportFollowSettingsView`; see [Sport](sport.md) |
+ | Sign in and pairing | `SignInView`; keeping the sign-in: `KeychainStore`, `AppModel` |
+@@ -13,7 +13,7 @@
+ [contract](../../../PigTV/docs/CLIENT-CONTRACT.md) §1 flags, C-Y search, C-U follows, C-K reminders, C-F Labs.
+ 
+ **Unit tests:**
+-- Search: `LibrarySearchTests`, `SearchTabListTests`, `SearchPadLayoutTests`
++- Search: `LibrarySearchTests`, `SearchTabListTests`, `SearchPadLayoutTests`, `SearchPhoneTests`
+ - Settings: `SettingsMenuTests`, `SettingsPadTests`, `SettingsRecordingLoadTests`, `SettingsSport*Tests`
+ - Sign in: `SignIn*Tests`, `SessionTeardownTests`, `MinimumServerTests`, `ClientIdentityTests`
+ 

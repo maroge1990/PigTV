@@ -1,0 +1,132 @@
+From 56ae373ef4091f9e71837928691a3c26206d90f8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:48:30 +0000
+Subject: [PATCH 08/10] Sport: the iPhone's hold menu records this game only
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Record every <team> game lives in Settings › Sport, as on the Apple TV and the iPad since 1.12.0.
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/SportUI/SportGameCard.swift | 25 +++++-----------------
+ PigTVTests/RecordPageTests.swift           | 21 ++++--------------
+ PigTVTests/SportCardRulesTests.swift       |  2 +-
+ 3 files changed, 10 insertions(+), 38 deletions(-)
+
+diff --git a/PigKit/Sources/SportUI/SportGameCard.swift b/PigKit/Sources/SportUI/SportGameCard.swift
+index 436e5bfd..00011842 100644
+--- a/PigKit/Sources/SportUI/SportGameCard.swift
++++ b/PigKit/Sources/SportUI/SportGameCard.swift
+@@ -44,30 +44,15 @@ final package class SportRecordFlow: ObservableObject {
+         // 1.12.0 (Codex R1 #2): not for this device's own cancel held by its open Undo (`quickRecordWaits`): the quick
+         // Record (`run`, through `BrowseModel.record`) commits it first, as the record pop-up's does.
+         if let request, browse.quickRecordWaits(request) { return [] }
+-        return Self.menuItems(request, now: now, teamRule: Self.holdMenuOffersTeamRule)
++        return Self.menuItems(request, now: now)
+     }
+ 
+-    /// 1.12.0 (Codex R1 #10; SPEC-1.12.0 item 12, Q5 = A): "Record every <team> game" lives only in Settings › Sport on
+-    /// the Apple TV and the iPad, so their hold menu has no team rule; the iPhone keeps its own until its parity build.
+-    /// The programme's own actions (Record this game, Change recording, More options…) stay.
+-    nonisolated package static func offersTeamRule(tv: Bool, phone: Bool) -> Bool { !tv && phone }
+-
+-    /// This device's answer (`offersTeamRule`).
+-    package static var holdMenuOffersTeamRule: Bool {
+-        #if os(tvOS)
+-        offersTeamRule(tv: true, phone: false)
+-        #else
+-        offersTeamRule(tv: false, phone: UIDevice.current.userInterfaceIdiom == .phone)
+-        #endif
+-    }
+-
+-    /// Pure; tested (RecordPageTests, SportCardRulesTests). `teamRule`: the hold menu offers "Record every <team> game"
+-    /// (`holdMenuOffersTeamRule`: the iPhone only, Codex R1 #10).
+-    nonisolated package static func menuItems(_ request: RecordRequest?, now: Date, teamRule: Bool) -> [ProgrammeMenuItem] {
++    /// Pure; tested (RecordPageTests, SportCardRulesTests). The programme's own actions; "Record every <team>
++    /// game" lives only in Settings › Sport (1.12.0, SPEC-1.12.0 item 12, Q5 = A; the iPhone too since its sheets).
++    nonisolated package static func menuItems(_ request: RecordRequest?, now: Date) -> [ProgrammeMenuItem] {
+         guard let request, let first = request.airings.first else { return [] }
+         let subject = ProgrammeMenuSubject(channelName: first.channel.name, programme: first.programme,
+-                                           recordingStatus: request.schedule?.statusWord,
+-                                           everyGameTeam: teamRule ? request.everyGameTeam : nil, isGame: true)
++                                           recordingStatus: request.schedule?.statusWord, isGame: true)
+         return ProgrammeMenu.items(subject, now: now).filter(\.isRecordSection)
+     }
+ 
+diff --git a/PigTVTests/RecordPageTests.swift b/PigTVTests/RecordPageTests.swift
+index 97b1f0b3..3fb14957 100644
+--- a/PigTVTests/RecordPageTests.swift
++++ b/PigTVTests/RecordPageTests.swift
+@@ -314,27 +314,22 @@ extension RecordPageTests {
+         for team in ["Liverpool", "Man City"] {
+             let request = try XCTUnwrap(browse.recordRequest(event: event, game: game, team: team, now: at))
+             XCTAssertEqual(request.everyGameTeam, team)
+-            // The iPhone's hold menu (Codex R1 #10: the Apple TV's and the iPad's have no team rule).
+-            let items = SportRecordFlow.menuItems(request, now: at, teamRule: true)
+-            XCTAssertTrue(items.contains { $0.title == "Record every \(team) game" }, items.map(\.title).joined(separator: ", "))
+             XCTAssertEqual(RecordPlan.whats(request), [.this, .everyTeam(team), .everyLeague("EPL")])
+         }
+         let unnamed = try XCTUnwrap(browse.recordRequest(event: event, game: game, now: at))
+         XCTAssertNil(unnamed.followedTeam)
+         XCTAssertEqual(unnamed.followedTeams, ["Liverpool", "Man City"])
+         XCTAssertNil(unnamed.everyGameTeam, "no guess between two followed sides")
+-        XCTAssertFalse(SportRecordFlow.menuItems(unnamed, now: at, teamRule: true).contains { $0.id == "recordEvery" })
+         XCTAssertEqual(RecordPlan.whats(unnamed),
+                        [.this, .everyTeam("Liverpool"), .everyTeam("Man City"), .everyLeague("EPL")])
+     }
+ }
+ 
+ extension RecordPageTests {
+-    /// 1.12.0 (Codex R1 #10; SPEC-1.12.0 item 12, Q5 = A): "Record every <team> game" lives only in Settings › Sport on the
+-    /// Apple TV and the iPad, so their hold menu offers the programme's own actions and no team rule, even for a followed
+-    /// team's game; the iPhone keeps its own until its parity build. Before, the hold menu still offered and made it.
++    /// 1.12.0 (Codex R1 #10; SPEC-1.12.0 item 12, Q5 = A): "Record every <team> game" lives only in Settings › Sport, so a
++    /// hold menu offers the programme's own actions and no team rule, even for a followed team's game, on every device.
+     @MainActor
+-    func testTheHoldMenuOffersNoTeamRuleOnTheTVAndTheIPad() throws {
++    func testTheHoldMenuOffersNoTeamRule() throws {
+         let browse = BrowseModel(client: APIClient(address: try ServerAddress("http://127.0.0.1:9"), token: "fixture", accountID: 1),
+                                  accountID: 1)
+         let front = try SportFrontLayoutTests.front()
+@@ -344,15 +339,8 @@ extension RecordPageTests {
+         let event = try XCTUnwrap(SportFrontText.event(game))
+         let request = try XCTUnwrap(browse.recordRequest(event: event, game: game, team: "Liverpool", now: at))
+         XCTAssertEqual(request.everyGameTeam, "Liverpool", "a followed team's game")
+-        XCTAssertEqual(SportRecordFlow.menuItems(request, now: at, teamRule: false).map(\.id), ["recordThis", "moreOptions"],
++        XCTAssertEqual(SportRecordFlow.menuItems(request, now: at).map(\.id), ["recordThis", "moreOptions"],
+                        "Record this game and More options…, no team rule")
+-        XCTAssertTrue(SportRecordFlow.menuItems(request, now: at, teamRule: true).contains { $0.id == "recordEvery" }, "the iPhone's")
+-        XCTAssertFalse(SportRecordFlow.offersTeamRule(tv: true, phone: false), "the Apple TV")
+-        XCTAssertFalse(SportRecordFlow.offersTeamRule(tv: false, phone: false), "the iPad")
+-        XCTAssertTrue(SportRecordFlow.offersTeamRule(tv: false, phone: true), "the iPhone, until its parity build")
+-        #if os(tvOS)
+-        XCTAssertFalse(SportRecordFlow.holdMenuOffersTeamRule)
+-        #endif
+     }
+ 
+     /// Codex batch 7a round 2 (high): a driver follow's carousel card and hero (Oscar Piastri on an F1 session, a game with
+@@ -370,7 +358,6 @@ extension RecordPageTests {
+         let request = try XCTUnwrap(browse.recordRequest(event: event, game: game, team: "Oscar Piastri", now: at))
+         XCTAssertNil(request.followedTeam)
+         XCTAssertNil(request.everyGameTeam)
+-        XCTAssertFalse(SportRecordFlow.menuItems(request, now: at, teamRule: true).contains { $0.id == "recordEvery" })
+         XCTAssertFalse(RecordPlan.whats(request).contains {
+             if case .everyTeam = $0 { return true } else { return false }
+         })
+diff --git a/PigTVTests/SportCardRulesTests.swift b/PigTVTests/SportCardRulesTests.swift
+index 769f1937..ad6e8d86 100644
+--- a/PigTVTests/SportCardRulesTests.swift
++++ b/PigTVTests/SportCardRulesTests.swift
+@@ -221,7 +221,7 @@ final class SportCardRulesTests: XCTestCase {
+         browse.sportFront.setFixture(try front())
+         let request = try XCTUnwrap(browse.recordRequest(event: fixtureEvent, game: unlisted, now: now))
+         XCTAssertEqual(request.gameId, Self.chiefs, "the record page and the menu's Record this game send the card's id")
+-        XCTAssertFalse(SportRecordFlow.menuItems(request, now: now, teamRule: false).isEmpty, "the hold menu's RECORD section")
++        XCTAssertFalse(SportRecordFlow.menuItems(request, now: now).isEmpty, "the hold menu's RECORD section")
+         let finished = try XCTUnwrap(try front().game(Self.packersFinished))
+         XCTAssertNil(SportCardRules.menuEvent(game: finished, event: fixtureEvent))
+         XCTAssertEqual(SportCardRules.hold(game: finished, event: fixtureEvent, now: now), .init())

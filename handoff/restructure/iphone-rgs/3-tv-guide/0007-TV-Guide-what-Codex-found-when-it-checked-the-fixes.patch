@@ -1,0 +1,255 @@
+From 20afb29ffa7dec8cf7d11f3310e9ded1e44eb45d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:18:07 +0000
+Subject: [PATCH 7/8] TV Guide: what Codex found when it checked the fixes
+
+A programme the guide has moved or dropped can no longer be recorded at its old time, another episode never takes its
+place, upright waits for today's rows as well as today's guide, and the iPad's day buttons are told what they were before.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ .../Sources/GuideCore/GuidePhoneRules.swift   | 33 ++++++++++++++-----
+ PigKit/Sources/GuideUI/GuideGridView.swift    |  4 +--
+ PigKit/Sources/GuideUI/GuidePhoneCards.swift  | 21 +++++++-----
+ PigKit/Sources/GuideUI/GuideView.swift        |  7 +++-
+ PigTVTests/GuidePhoneTests.swift              | 28 +++++++++++-----
+ 5 files changed, 64 insertions(+), 29 deletions(-)
+
+diff --git a/PigKit/Sources/GuideCore/GuidePhoneRules.swift b/PigKit/Sources/GuideCore/GuidePhoneRules.swift
+index d1aaae9f..9e6bf474 100644
+--- a/PigKit/Sources/GuideCore/GuidePhoneRules.swift
++++ b/PigKit/Sources/GuideCore/GuidePhoneRules.swift
+@@ -73,17 +73,31 @@ nonisolated package enum GuidePhoneWords {
+     package static let all = "All channels"
+     package static let category = "Category"
+     package static let editCategories = "Edit categories\u{2026}"
++    /// The programme sheet's status once the guide has moved or dropped it.
++    package static let gone = "No longer in the guide"
+ 
+     package static func category(id: String, title: String) -> String { id == "all" ? all : title }
+ }
+ 
+ /// The programme an open sheet is about, as the loaded guide has it now. Pure.
+ nonisolated package enum GuideAiring {
+-    /// The same title in the same slot, or moved to overlap it (the nearest start); else the one the sheet opened with, so it
+-    /// never turns into another programme.
+-    package static func current(_ opened: GuideProgramme, in programmes: [GuideProgramme]) -> GuideProgramme {
+-        programmes.filter { $0.title == opened.title && $0.startTime < opened.endTime && opened.startTime < $0.endTime }
+-            .min { abs($0.startTime - opened.startTime) < abs($1.startTime - opened.startTime) } ?? opened
++    /// The same programme in the same slot, or moved to overlap it (the nearest start). nil: something else has its slot, or
++    /// the loaded guide covers it without it. Where the guide has not loaded, the one the sheet opened with.
++    package static func current(_ opened: GuideProgramme, in programmes: [GuideProgramme]) -> GuideProgramme? {
++        let found = programmes.filter { same($0, opened) && $0.startTime < opened.endTime && opened.startTime < $0.endTime }
++            .min { abs($0.startTime - opened.startTime) < abs($1.startTime - opened.startTime) }
++        if let found { return found }
++        let replaced = programmes.contains { !same($0, opened) && $0.startTime < opened.endTime && opened.startTime < $0.endTime }
++        let covered = programmes.contains { $0.startTime <= opened.startTime } && programmes.contains { $0.endTime >= opened.endTime }
++        return replaced || covered ? nil : opened
++    }
++
++    /// Another episode of the series is another programme: by its number, else by its title, when the guide has both.
++    private static func same(_ one: GuideProgramme, _ other: GuideProgramme) -> Bool {
++        guard one.title == other.title else { return false }
++        if let a = one.episode, let b = other.episode { return a == b }
++        if let a = one.subtitle, let b = other.subtitle { return a == b }
++        return true
+     }
+ }
+ 
+@@ -91,10 +105,11 @@ nonisolated package enum GuideAiring {
+ nonisolated package enum GuidePhoneList: Equatable, Sendable {
+     case channels, loading, failed
+ 
+-    /// `window`: where the loaded guide begins. Later than now it is another day's, left from the sideways grid: today's is
+-    /// on its way, or did not come (`stale`).
+-    package static func shows(window: Date, now: Date, stale: Bool) -> GuidePhoneList {
+-        guard window > now else { return .channels }
++    /// `window`: where the loaded guide begins; `rows`: where the guide the listed rows came from did (a large one is
++    /// filtered after it loads). Later than now it is another day's, left from the sideways grid: today's is on its way, or
++    /// did not come (`stale`).
++    package static func shows(window: Date, rows: Date, now: Date, stale: Bool) -> GuidePhoneList {
++        guard max(window, rows) > now else { return .channels }
+         return stale ? .failed : .loading
+     }
+ }
+diff --git a/PigKit/Sources/GuideUI/GuideGridView.swift b/PigKit/Sources/GuideUI/GuideGridView.swift
+index 7a92a09d..c8b36761 100644
+--- a/PigKit/Sources/GuideUI/GuideGridView.swift
++++ b/PigKit/Sources/GuideUI/GuideGridView.swift
+@@ -848,8 +848,8 @@ final class GuideGridViewController: UIViewController, UICollectionViewDataSourc
+         collectionView.setX(x)
+         let committed = GuideGridMath.snapped(GuideGridMath.viewport(forOffsetX: x, origin: layout.origin, metrics: layout.metrics))
+         // The iPhone's grid rests where it was let go: short of the next half hour the viewport is the same, but the time at
+-        // the edge may be another day's. (The iPad rests on the half hour, so it has nothing new to tell.)
+-        if committed == viewport { reportShown() }
++        // the edge may be another day's. (The iPad rests on the half hour, and keeps what it last told.)
++        if committed == viewport, !PadIdiom.isPad { reportShown() }
+         #if !os(tvOS)
+         // 1.11.1 (item 11): a scroll that ends where it began must still put the strip back on the committed viewport.
+         if edgeReported {
+diff --git a/PigKit/Sources/GuideUI/GuidePhoneCards.swift b/PigKit/Sources/GuideUI/GuidePhoneCards.swift
+index dbf49ea0..540a9561 100644
+--- a/PigKit/Sources/GuideUI/GuidePhoneCards.swift
++++ b/PigKit/Sources/GuideUI/GuidePhoneCards.swift
+@@ -24,8 +24,8 @@ struct GuidePhoneProgrammeSheet: View {
+ 
+     /// The loaded guide's copy of the channel (it extends and refreshes), else the one the sheet opened with.
+     private var programmes: [GuideProgramme] { model.guideChannel(id: channel.id)?.programmes ?? channel.programmes }
+-    /// The programme as that guide has it now: a new time shows, and is what Record asks for.
+-    private var airing: GuideProgramme { GuideAiring.current(programme, in: programmes) }
++    /// The programme as that guide has it now: a new time shows, and is what Record asks for. nil: it has gone.
++    private var airing: GuideProgramme? { GuideAiring.current(programme, in: programmes) }
+ 
+     var body: some View {
+         PigPopUpSheet(close: { presenter.dismiss() }) {
+@@ -38,8 +38,9 @@ struct GuidePhoneProgrammeSheet: View {
+     }
+ 
+     private func card(now: Date) -> some View {
+-        let programme = airing
+-        let live = programme.isLive(at: now)
++        let found = airing
++        let programme = found ?? self.programme
++        let live = found != nil && programme.isLive(at: now)
+         let mark = model.activeSchedule(channel: channel, programme: programme)?.markState
+         let content = GuidePanelContent.make(channel: channel.name, number: model.number(for: channel), programme: programme, mark: mark)
+         return VStack(alignment: .leading, spacing: PigSheetRowMetrics.gap) {
+@@ -52,7 +53,7 @@ struct GuidePhoneProgrammeSheet: View {
+                     PigLiveLabel(text: ProgrammeTags.Badge.live.rawValue,
+                                  font: .system(size: SportSheetHeadingMetrics.detail, weight: .semibold))
+                 }
+-                Text(GuideProgrammeCardText.status(programme, now: now)).pigFigures().foregroundStyle(Color.pigSecondary)
++                Text(found == nil ? GuidePhoneWords.gone : GuideProgrammeCardText.status(programme, now: now)).pigFigures().foregroundStyle(Color.pigSecondary)
+                 Spacer(minLength: 0)
+                 if let mark { PigRecordingMark(state: mark) }
+             }
+@@ -73,7 +74,7 @@ struct GuidePhoneProgrammeSheet: View {
+             if let error = model.actionError {
+                 Text(error).font(.system(size: SportSheetHeadingMetrics.detail)).foregroundStyle(Color.pigSecondary)
+             }
+-            actions(programme, now: now, live: live).padding(.top, PigSpacing.xs)
++            actions(programme, now: now, live: live, gone: found == nil).padding(.top, PigSpacing.xs)
+         }
+     }
+ 
+@@ -89,14 +90,15 @@ struct GuidePhoneProgrammeSheet: View {
+         .buttonStyle(PigSheetRowStyle())
+     }
+ 
+-    private func actions(_ programme: GuideProgramme, now: Date, live: Bool) -> some View {
++    private func actions(_ programme: GuideProgramme, now: Date, live: Bool, gone: Bool) -> some View {
+         VStack(spacing: PigSheetRowMetrics.gap) {
+             if live {
+                 Button(ProgrammeActions.watchLive) { watch(channel) }
+                     .buttonStyle(PigSheetActionStyle())
+                     .accessibilityIdentifier("card.watch")
+             }
+-            switch model.programmeRecordAction(channel: channel, programme: programme, now: now) {
++            // Gone, a recording in its slot may be its replacement's: Recordings has it.
++            switch gone ? .nothing : model.programmeRecordAction(channel: channel, programme: programme, now: now) {
+             case .change:
+                 Button(ProgrammeActions.recordOptions, action: record)
+                     .buttonStyle(PigSheetActionStyle(main: !live))
+@@ -121,7 +123,8 @@ struct GuidePhoneProgrammeSheet: View {
+ 
+     /// The Record sheet replaces this one (the presenter closes it first).
+     private func record() {
+-        presenter.present(.record(model.recordRequest(channel: channel, programme: airing)))
++        guard let programme = airing else { return } // gone since the button was drawn
++        presenter.present(.record(model.recordRequest(channel: channel, programme: programme)))
+     }
+ }
+ 
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index 50fbfa0c..58f237e3 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -109,6 +109,8 @@ package struct GuideView: View {
+     // build 27. Its focus is `moment.focus` (#360).
+     @State private var gridRequest: GuideGridRequest?
+     @State private var rowsVersion = 0
++    /// Where the guide `rows` were filtered from begins: a large one is filtered a moment after it loads.
++    @State private var rowsWindow = Date.distantPast
+     @State private var gridReady = false
+     @State private var lastRowsInput: GuideRowsInput?
+     // Bumped when the player or a details cover closes (the UIKit grid
+@@ -616,7 +618,7 @@ package struct GuideView: View {
+ 
+     private func phoneUpright(_ state: PageState) -> some View {
+         // Turned upright from another day: its programmes are never listed as on now while today's load.
+-        let list = GuidePhoneList.shows(window: model.window, now: Date(), stale: state.isStale)
++        let list = GuidePhoneList.shows(window: model.window, rows: rowsWindow, now: Date(), stale: state.isStale)
+         return VStack(alignment: .leading, spacing: PigSpacing.s) {
+             GuideClockReader(clock: clock) { PigPageHeader(title: "TV Guide", subtitle: PigHeaderDate.text($0)) }
+             if state.failure == nil || state.failure == PageWords.favouritesFailed {
+@@ -832,6 +834,7 @@ package struct GuideView: View {
+         // Favourites match on the stable identity, and a cross-listed channel
+         // is shown once in the Favourites filter (server 0097 semantics).
+         let guide = model.guide
++        let window = model.window
+         let categories = filterCategories
+         // D-44 (Apple 110): Search is its own page now; the rows are no longer filtered by channel name.
+         let search = ""
+@@ -845,6 +848,7 @@ package struct GuideView: View {
+         if rows.isEmpty || guide.count < GuideRowsInput.offMainThreshold {
+             rows = GuideRowFilter.rows(from: guide, categories: categories, search: search,
+                                        onlyFavourites: onlyFavourites, favouriteKeys: keys, hidden: hidden)
++            rowsWindow = window
+             rowsVersion += 1
+             return
+         }
+@@ -856,6 +860,7 @@ package struct GuideView: View {
+             guard !Task.isCancelled, lastRowsInput == input else { return }
+             rowsRefresh = nil
+             rows = filtered
++            rowsWindow = window
+             rowsVersion += 1
+         }
+     }
+diff --git a/PigTVTests/GuidePhoneTests.swift b/PigTVTests/GuidePhoneTests.swift
+index 6bb887f1..aa203c52 100644
+--- a/PigTVTests/GuidePhoneTests.swift
++++ b/PigTVTests/GuidePhoneTests.swift
+@@ -36,19 +36,31 @@ final class GuidePhoneTests: XCTestCase {
+             GuideProgramme(title: title, description: nil, startTime: from * 60_000, endTime: to * 60_000)
+         }
+         let opened = show("News", 60, 90)
+-        XCTAssertEqual(GuideAiring.current(opened, in: [show("Golf", 0, 70), show("News", 70, 100)]).startTime, 70 * 60_000)
+-        XCTAssertEqual(GuideAiring.current(opened, in: [show("News", 60, 120)]).endTime, 120 * 60_000)
+-        XCTAssertEqual(GuideAiring.current(opened, in: [show("Golf", 60, 90), show("News", 90, 120)]), opened, "a repeat is not it")
+-        XCTAssertEqual(GuideAiring.current(opened, in: []), opened)
++        XCTAssertEqual(GuideAiring.current(opened, in: [show("Golf", 0, 70), show("News", 70, 100)])?.startTime, 70 * 60_000)
++        XCTAssertEqual(GuideAiring.current(opened, in: [show("News", 60, 120)])?.endTime, 120 * 60_000)
++        XCTAssertNil(GuideAiring.current(opened, in: [show("Golf", 60, 90), show("News", 90, 120)]), "gone, and a repeat is not it")
++        XCTAssertEqual(GuideAiring.current(opened, in: []), opened, "not loaded: nothing says it has gone")
++        XCTAssertEqual(GuideAiring.current(opened, in: [show("Golf", 0, 60)]), opened, "loaded only up to it")
++        XCTAssertNil(GuideAiring.current(opened, in: [show("Golf", 75, 120)]), "something else is on in its slot")
++        var first = opened, second = show("News", 75, 105)
++        first.episode = "S2 E5"
++        second.episode = "S2 E6"
++        XCTAssertNil(GuideAiring.current(first, in: [show("Golf", 0, 75), second]), "another episode is another programme")
++        second = first
++        first.subtitle = "The Harbor"
++        second.subtitle = "The Harbour"
++        XCTAssertEqual(GuideAiring.current(first, in: [second]), second, "a spelling put right is the same episode")
+     }
+ 
+     /// Fails before the review's fix: turned upright from tomorrow, tomorrow's programmes were listed as on now.
+     func testUprightNeverListsAnotherDayAsOnNow() {
+         let now = Date()
+-        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(-7200), now: now, stale: false), .channels)
+-        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(-7200), now: now, stale: true), .channels, "with its notice")
+-        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(86_400), now: now, stale: false), .loading)
+-        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(86_400), now: now, stale: true), .failed)
++        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(-7200), rows: .distantPast, now: now, stale: false), .channels)
++        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(-7200), rows: .distantPast, now: now, stale: true), .channels, "with its notice")
++        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(86_400), rows: .distantPast, now: now, stale: false), .loading)
++        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(86_400), rows: .distantPast, now: now, stale: true), .failed)
++        XCTAssertEqual(GuidePhoneList.shows(window: now.addingTimeInterval(-7200), rows: now.addingTimeInterval(86_400), now: now, stale: false),
++                       .loading, "today has loaded, but the rows are still tomorrow's")
+     }
+ 
+     func testAllReadsAllChannels() {

@@ -1,0 +1,52 @@
+From 1dc56fde14d022184d548a5b4062b576947de218 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:46:51 +0000
+Subject: [PATCH 04/10] shared: the action at the foot of the iPhone's sheet
+
+iPhone design spec, section 6. Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/PigBase/PigSheetRows.swift | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/PigKit/Sources/PigBase/PigSheetRows.swift b/PigKit/Sources/PigBase/PigSheetRows.swift
+index 84dde051..d6d2acbd 100644
+--- a/PigKit/Sources/PigBase/PigSheetRows.swift
++++ b/PigKit/Sources/PigBase/PigSheetRows.swift
+@@ -6,6 +6,8 @@ import SwiftUI
+ nonisolated package enum PigSheetRowMetrics {
+     package static let height: CGFloat = 52
+     package static let gap: CGFloat = 8
++    /// The main action at a sheet's foot (spec, section 6).
++    package static let action: CGFloat = 50
+     package static let corner: CGFloat = 14
+     package static let words: CGFloat = 17
+     package static let title: CGFloat = 22
+@@ -195,4 +197,25 @@ package struct PigSheetRowStyle: ButtonStyle {
+             .opacity(PigPress.opacity(pressed: configuration.isPressed))
+     }
+ }
++
++/// A sheet's action at its foot, the full width: the main one rose; a second (Cancel recording) on the raised surface.
++package struct PigSheetActionStyle: ButtonStyle {
++    package var main = true
++    @Environment(\.isEnabled) private var enabled
++
++    package init(main: Bool = true) { self.main = main }
++
++    package func makeBody(configuration: Configuration) -> some View {
++        let shape = RoundedRectangle(cornerRadius: PigSheetRowMetrics.corner, style: .continuous)
++        configuration.label
++            .font(.system(size: PigSheetRowMetrics.words, weight: .bold))
++            .foregroundStyle(main ? Color.pigOnAccent : Color.pigText)
++            .lineLimit(1)
++            .padding(.horizontal, PigSpacing.l)
++            .frame(maxWidth: .infinity, minHeight: PigSheetRowMetrics.action)
++            .background(main ? Color.pigAccent : Color.pigRaised, in: shape)
++            .contentShape(shape)
++            .opacity(enabled ? PigPress.opacity(pressed: configuration.isPressed) : 0.45)
++    }
++}
+ #endif

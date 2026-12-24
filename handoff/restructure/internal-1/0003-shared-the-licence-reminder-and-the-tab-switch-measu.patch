@@ -1,0 +1,140 @@
+From eac476cc777c6064513e542e2019fac32bf5b13b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 16:48:37 +0000
+Subject: [PATCH 3/3] shared: the licence reminder and the tab switch
+ measurement are @Observable
+
+Only what was @Published is observed; the rest is @ObservationIgnored, so each view is redrawn by the same change as
+before. Their two views hold the model as a plain let.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ .../PigBase/ProviderReminderModel.swift       | 13 +++++-----
+ PigKit/Sources/PigBase/TabBarStyle.swift      | 24 +++++++++----------
+ PigKit/Sources/PigKit/ContentView.swift       |  2 +-
+ PigTVTests/SourceShapeTests.swift             |  2 --
+ 4 files changed, 20 insertions(+), 21 deletions(-)
+
+diff --git a/PigKit/Sources/PigBase/ProviderReminderModel.swift b/PigKit/Sources/PigBase/ProviderReminderModel.swift
+index f27b390..243218f 100644
+--- a/PigKit/Sources/PigBase/ProviderReminderModel.swift
++++ b/PigKit/Sources/PigBase/ProviderReminderModel.swift
+@@ -1,20 +1,21 @@
+ import Foundation
+-import Combine
++import Observation
+ 
+ /// C-K: fetches `GET providers/reminders` on launch and on returning to the
+ /// foreground and offers a short, non-blocking banner (ContentView overlay,
+ /// never a cover, never focusable on tvOS). Shown at most once per local day
+ /// on this device, never during playback, gone after 15 s or on its button.
+-@MainActor
+-final package class ProviderReminderModel: ObservableObject {
+-    @Published private(set) package var message: String?
++@MainActor @Observable
++final package class ProviderReminderModel {
++    /// The one thing the banner is drawn from.
++    private(set) package var message: String?
+ 
+     private let defaults: UserDefaults
+     private let clock: () -> Date
+     private let timeZone: TimeZone
+     private let autoDismiss: Duration
+-    private var dismissTask: Task<Void, Never>?
+-    private var checking = false
++    @ObservationIgnored private var dismissTask: Task<Void, Never>?
++    @ObservationIgnored private var checking = false
+ 
+     package init(defaults: UserDefaults = .standard, clock: @escaping () -> Date = Date.init,
+          timeZone: TimeZone = .current, autoDismiss: Duration = .seconds(15)) {
+diff --git a/PigKit/Sources/PigBase/TabBarStyle.swift b/PigKit/Sources/PigBase/TabBarStyle.swift
+index 7dd2beb..7c7309a 100644
+--- a/PigKit/Sources/PigBase/TabBarStyle.swift
++++ b/PigKit/Sources/PigBase/TabBarStyle.swift
+@@ -71,27 +71,27 @@ package enum TabBarStyle {
+ #if DEBUG
+ import QuartzCore
+ import SwiftUI
+-import Combine
++import Observation
+ 
+ /// Build 31, measurement only (PIGTV_UI_TEST_TABPROBE=1): after a tab
+ /// switch, watches display-link frames for 1.5 s and reports the longest
+ /// main-thread stall and the total time lost to stalls (frame gaps beyond
+ /// one refresh), which is what "stuck on the tab you moved from" feels like.
+ /// Read by TabSwitchUITests through an accessibility element.
+-@MainActor
+-final package class TabSwitchProbe: NSObject, ObservableObject {
++@MainActor @Observable
++final package class TabSwitchProbe: NSObject {
+     package static let enabled = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_TABPROBE"] == "1"
+     /// Shared, and observed only by its label, so the probe's own updates
+     /// never re-render the tabs it measures.
+     package static let shared = TabSwitchProbe()
+-    @Published private(set) package var report = "idle"
+-    private var link: CADisplayLink?
+-    private var last: CFTimeInterval = 0
+-    private var began: CFTimeInterval = 0
+-    private var switchedAt: CFTimeInterval = 0
+-    private var longest: CFTimeInterval = 0
+-    private var lost: CFTimeInterval = 0
+-    private var count = 0
++    private(set) package var report = "idle"
++    @ObservationIgnored private var link: CADisplayLink?
++    @ObservationIgnored private var last: CFTimeInterval = 0
++    @ObservationIgnored private var began: CFTimeInterval = 0
++    @ObservationIgnored private var switchedAt: CFTimeInterval = 0
++    @ObservationIgnored private var longest: CFTimeInterval = 0
++    @ObservationIgnored private var lost: CFTimeInterval = 0
++    @ObservationIgnored private var count = 0
+ 
+     package func tabChanged() {
+         count += 1
+@@ -124,7 +124,7 @@ final package class TabSwitchProbe: NSObject, ObservableObject {
+ 
+ /// The probe's result as an (almost invisible) accessibility element.
+ package struct TabSwitchProbeLabel: View {
+-    @ObservedObject private var probe = TabSwitchProbe.shared
++    private let probe = TabSwitchProbe.shared
+     package var body: some View {
+         Text(probe.report).font(.caption2).opacity(0.02)
+             .accessibilityIdentifier("debug.tabSwitch")
+diff --git a/PigKit/Sources/PigKit/ContentView.swift b/PigKit/Sources/PigKit/ContentView.swift
+index e266ac4..056b970 100644
+--- a/PigKit/Sources/PigKit/ContentView.swift
++++ b/PigKit/Sources/PigKit/ContentView.swift
+@@ -178,7 +178,7 @@ struct ContentView: View {
+ /// overlay, not a cover, so it never joins the focus chain of a presentation;
+ /// on tvOS it cannot take focus at all (it goes away by itself after 15 s).
+ struct ProviderReminderBanner: View {
+-    @ObservedObject var reminders: ProviderReminderModel
++    let reminders: ProviderReminderModel
+ 
+     var body: some View {
+         if let message = reminders.message {
+diff --git a/PigTVTests/SourceShapeTests.swift b/PigTVTests/SourceShapeTests.swift
+index 3cface2..eac921f 100644
+--- a/PigTVTests/SourceShapeTests.swift
++++ b/PigTVTests/SourceShapeTests.swift
+@@ -50,7 +50,6 @@ final class SourceShapeTests: XCTestCase {
+         "PiPHandle",
+         "PlaybackModel",
+         "PlayerThumbnailStore",
+-        "ProviderReminderModel",
+         "RecordingPlayerModel",
+         "RecordingsNavigation",
+         "ScoreDelaySetting",
+@@ -64,7 +63,6 @@ final class SourceShapeTests: XCTestCase {
+         "SportQuestionPresenter",
+         "SportRecordFlow",
+         "SportUpcomingLoader",
+-        "TabSwitchProbe",
+     ]
+ 
+     /// The classes a source makes an `ObservableObject`, in the class or an extension; `//` comments do not count.
+-- 
+2.43.0
+

@@ -1,0 +1,1641 @@
+From 7c4bb6732ac2d939bbd6ffb3f808a3dc964a5ce2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:41:56 +0000
+Subject: [PATCH 02/10] Recordings: the iPhone's page is the iPad's, in one
+ column
+
+The switch Recorded / Scheduled N / Recurring N, Continue watching (the two newest, See all N), then the library with
+Downloads and the filter; a missed or failed recording is an amber card in its place. Marking watched, Select several and
+Resume or Start again come with it. The filter, a group's parts and every pop-up are sheets. The Apple TV and the iPad
+are unchanged. Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ .../Sources/RecordingsUI/AttentionCards.swift |  10 +-
+ .../Sources/RecordingsUI/RecordedPage.swift   | 230 ++++++++++++---
+ .../Sources/RecordingsUI/RecordedPhone.swift  | 203 +++++++++++++
+ .../Sources/RecordingsUI/RecordingsView.swift | 189 ++----------
+ .../RecordingsUI/ScheduledSection.swift       | 269 ++++++++++++------
+ .../SportUI/RecordedPage+SportUI.swift        |   3 +-
+ .../RecordingsHomeResetSourceTests.swift      |   2 +-
+ PigTVTests/RecordingsPhoneTests.swift         | 161 +++++++++++
+ PigTVTests/RecordingsStandardsTests.swift     |   2 +-
+ PigTVTests/TouchJourneyRulesTests.swift       |  14 +-
+ PigTVUITests/PhoneUprightUITests.swift        |   2 +-
+ docs/ARCHITECTURE.md                          |  16 +-
+ docs/areas/recordings.md                      |   4 +-
+ 13 files changed, 792 insertions(+), 313 deletions(-)
+ create mode 100644 PigKit/Sources/RecordingsUI/RecordedPhone.swift
+ create mode 100644 PigTVTests/RecordingsPhoneTests.swift
+
+diff --git a/PigKit/Sources/RecordingsUI/AttentionCards.swift b/PigKit/Sources/RecordingsUI/AttentionCards.swift
+index 4feaec20..734cce1a 100644
+--- a/PigKit/Sources/RecordingsUI/AttentionCards.swift
++++ b/PigKit/Sources/RecordingsUI/AttentionCards.swift
+@@ -5,9 +5,9 @@ import RecordingsCore
+ import SportCore
+ import SportUI
+ 
+-// #416 (Mark, 22 Dec 2026: option C; app-review/attention/AttentionBoard.png): on the Apple TV and the iPad a missed or
+-// failed recording is an amber card in Recorded's library, where the recording would have been. A press opens its pop-up
+-// with one action, Delete, at once with Undo. The iPhone keeps its Needs attention list (`ScheduledPage`).
++// #416 (Mark, 22 Dec 2026: option C; app-review/attention/AttentionBoard.png): a missed or failed recording is an amber
++// card in Recorded's library, where the recording would have been. A press opens its pop-up with one action, Delete, at
++// once with Undo.
+ 
+ nonisolated extension AttentionItem {
+     var title: String {
+@@ -123,9 +123,7 @@ struct AttentionOptionsCard: View {
+                 .focused($focused)
+                 .accessibilityIdentifier("attention.delete")
+         }
+-        .padding(RecordedHeaderMetrics.cardPadding)
+-        .frame(width: RecordedHeaderMetrics.cardWidth)
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .recordedPopUp()
+         #if os(tvOS)
+         .focusSection()
+         .onExitCommand(perform: cover == nil ? close : nil)
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPage.swift b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+index 58ffe761..1391e0fc 100644
+--- a/PigKit/Sources/RecordingsUI/RecordedPage.swift
++++ b/PigKit/Sources/RecordingsUI/RecordedPage.swift
+@@ -14,7 +14,7 @@ import SportUI
+ // recording, event (a game's or weekend's parts) or series (a programme's episodes on one channel). A press plays by its
+ // context (`RecordedRules.press`); a hold opens the centred menu (Mock 17); a group opens its panel at the right (Mocks
+ // 13, 15); the filter is a right panel too (Mock 16). Select several (Mock 18) deletes at once with one Undo. What each
+-// part says and does is `RecordedRules`; the iPhone keeps its own page.
++// part says and does is `RecordedRules`. The iPhone's (`phone`) is this page in one column: RecordedPhone.swift.
+ // 1.18.0 (BRIEF-1.18.0, Mocks 20-22): Scheduled N and Recurring N show their sections in the page's place
+ // (`RecordingsScheduledSection`, `RecordingsRecurringSection`); the filter and Downloads are Recorded's alone.
+ 
+@@ -29,6 +29,8 @@ nonisolated struct RecordedLayout: Equatable, Sendable {
+     /// the hub's size. A narrower iPad window (Split View, Slide Over) falls back as the hub does: fewer cards across, each
+     /// at least its family's `minimumWidth`, so team names stay readable (Continue watching too).
+     var fillsScreen = true
++    /// The iPhone's one column of full-width cards (`SportHomeLayout.phone`).
++    var phone = false
+ 
+     #if os(tvOS)
+     /// Nothing of its own: the page sits inside the 80 pt safe area, as every other page (it started at 160).
+@@ -36,7 +38,7 @@ nonisolated struct RecordedLayout: Equatable, Sendable {
+     static let top: CGFloat = 0
+     #else
+     /// #460: by the window, as the hub's (a 13-inch in portrait keeps its 24).
+-    var margin: CGFloat { CGFloat(window.margin) }
++    var margin: CGFloat { CGFloat(phone ? SportPhoneHomeMetrics.margin : window.margin) }
+     private var window: PadMetrics { PadMetrics(width: Double(width), height: Double(height) + PadMetrics.contentTop) }
+     /// 1.20.0 (#441): nothing of its own. The page sits inside the top safe area, so `PadMetrics.contentTop` (100, from
+     /// the screen's top) added here came below the status bar and tab bar inset too and started the strip near y 216; the
+@@ -45,6 +47,9 @@ nonisolated struct RecordedLayout: Equatable, Sendable {
+     #endif
+     /// #460: the hub's gap between cards (was 40 on the Apple TV), so three hub cards fit across.
+     static let gap = CGFloat(SportHomeLayout.gap)
++    /// Between two rows of the library, and between its sections.
++    var rowGap: CGFloat { phone ? CGFloat(SportPhoneHomeMetrics.gap) : Self.gap }
++    var sectionGap: CGFloat { phone ? CGFloat(SportPhoneHomeMetrics.sectionGap) : PigSpacing.section }
+     /// #460: how much of Continue watching's fourth card shows at the right edge (a share of a card).
+     static let continuePeek: CGFloat = 0.3
+ 
+@@ -71,7 +76,8 @@ nonisolated struct RecordedLayout: Equatable, Sendable {
+     }
+     /// The Sport hub's layout for this room: its card is the Recordings card.
+     var hub: SportHomeLayout {
+-        SportHomeLayout.make(width: Double(content), height: Double(height), portrait: portrait, device: device,
++        if phone { return SportHomeLayout.phone(width: Double(content)) }
++        return SportHomeLayout.make(width: Double(content), height: Double(height), portrait: portrait, device: device,
+                              fillsScreen: fillsScreen)
+     }
+     var cardWidth: CGFloat { CGFloat(hub.cardWidth) }
+@@ -172,6 +178,8 @@ struct RecordedPage<Other: View>: View {
+     let play: (RecordingPlay) -> Void
+     var showsDownloads = false
+     var openDownloads: () -> Void = {}
++    /// The iPhone's one column.
++    let phone: Bool
+     @ViewBuilder let other: () -> Other
+ 
+     @ObservedObject private var navigation: RecordingsNavigation
+@@ -195,11 +203,16 @@ struct RecordedPage<Other: View>: View {
+     @State private var afterToast: FocusAfterToast.Saved?
+     #if os(tvOS)
+     @FocusState private var focus: String?
++    #else
++    /// The iPhone: the panel its sheet shows (kept while the sheet goes down), and all of Continue watching.
++    @State private var sheetPanel: RecordedPanel?
++    @State private var showsAllContinuing = false
+     #endif
+ 
+     init(model: BrowseModel, presenter: AppPresenter, shelf: [Recording], attention: [AttentionItem] = [], hasContent: Bool,
+          openDetails: @escaping (Recording) -> Void, play: @escaping (RecordingPlay) -> Void,
+          showsDownloads: Bool = false, openDownloads: @escaping () -> Void = {},
++         phone: Bool = false,
+          @ViewBuilder other: @escaping () -> Other) {
+         self.model = model
+         self.presenter = presenter
+@@ -210,6 +223,7 @@ struct RecordedPage<Other: View>: View {
+         self.play = play
+         self.showsDownloads = showsDownloads
+         self.openDownloads = openDownloads
++        self.phone = phone
+         self.other = other
+         _navigation = ObservedObject(wrappedValue: model.recordingsNavigation)
+         _sport = ObservedObject(wrappedValue: model.sportFront)
+@@ -327,16 +341,16 @@ struct RecordedPage<Other: View>: View {
+             #else
+             let fills = true
+             #endif
+-            let layout = RecordedLayout(width: proxy.size.width, height: proxy.size.height, fillsScreen: fills)
++            let layout = RecordedLayout(width: proxy.size.width, height: proxy.size.height, fillsScreen: fills, phone: phone)
+             ZStack(alignment: .trailing) {
+                 page(layout: layout, tiles: tiles, library: library, entries: entries, continuing: continuing, filter: filter, facts: facts)
+-                    .opacity(panel == nil ? 1 : 0.45)
++                    .opacity(sidePanel == nil ? 1 : 0.45)
+                     #if os(tvOS)
+-                    .disabled(panel != nil)
++                    .disabled(sidePanel != nil)
+                     #else
+-                    .allowsHitTesting(panel == nil)
++                    .allowsHitTesting(sidePanel == nil)
+                     #endif
+-                if let panel {
++                if let panel = sidePanel {
+                     #if os(iOS)
+                     Color.clear.contentShape(Rectangle()).onTapGesture { closePanel() }.accessibilityHidden(true)
+                     #endif
+@@ -364,7 +378,21 @@ struct RecordedPage<Other: View>: View {
+         }
+         #endif
+         .onChange(of: hasContent) { _, has in if !has { selecting = false; selection = .init(); panel = nil } }
+-        return popUps(content)
++        #if os(iOS)
++        let shown = popUps(content)
++            .onChange(of: panel) { _, now in if let now { sheetPanel = now } }
++            .pigPopUp(isPresented: Binding(get: { Self.panelsAreSheets && panel != nil }, set: { if !$0 { panel = nil } }),
++                      afterClose: runAfter) {
++                if let open = panel ?? sheetPanel {
++                    PigPopUpSheet(fit: .ownScroll, close: { panel = nil }) {
++                        panelView(open, tiles: tiles, library: library, filter: filter, facts: facts)
++                    }
++                }
++            }
++        #else
++        let shown = popUps(content)
++        #endif
++        return shown
+             .onDisappear { watchPress = nil }
+             // Codex R1 (medium): a closed panel's part, or any newer press, drops a position lookup still on its way.
+             .onChange(of: panel) { watchPress = nil }
+@@ -411,6 +439,9 @@ struct RecordedPage<Other: View>: View {
+                 problem = nil
+                 choice = nil
+                 hold = nil
++                #if os(iOS)
++                if Self.panelsAreSheets { panel = nil }
++                #endif
+             }
+     }
+ 
+@@ -437,6 +468,17 @@ struct RecordedPage<Other: View>: View {
+         #endif
+     }
+ 
++    /// A group's parts and the filter come up from the bottom on the iPhone; elsewhere they are a panel at the right.
++    private static var panelsAreSheets: Bool {
++        #if os(iOS)
++        PigPopUpShape.device == .sheet
++        #else
++        false
++        #endif
++    }
++
++    private var sidePanel: RecordedPanel? { Self.panelsAreSheets ? nil : panel }
++
+     private func runAfter() {
+         guard let action = after.take() else { return }
+         action()
+@@ -448,24 +490,24 @@ struct RecordedPage<Other: View>: View {
+                       entries: [LibraryEntry], continuing: [Recording], filter: RecordedRules.Filter,
+                       facts: @escaping (Recording) -> RecordedRules.Facts) -> some View {
+         VStack(alignment: .leading, spacing: PigSpacing.m) {
+-            header(library: library, filter: filter)
++            topOfPage(library: library, filter: filter)
+             if model.actionError != nil || model.actionMessage != nil {
+                 Text(model.actionError ?? model.actionMessage ?? "").font(.system(size: RecordedText.meta))
+                     .foregroundStyle(Color.pigSecondary).lineLimit(2)
+             }
+             if section == .scheduled {
+                 // 1.18.0 (Mock 20): the bookings by date; a press opens the booking's options (Mock 21).
+-                RecordingsScheduledSection(model: model, presenter: presenter, sport: sport, bookings: bookings)
++                RecordingsScheduledSection(model: model, presenter: presenter, sport: sport, bookings: bookings, phone: phone)
+             } else if section == .recurring {
+                 // 1.18.0 (Mock 22): the rules by group; a press opens "Stop recording …".
+-                RecordingsRecurringSection(model: model, presenter: presenter, sport: sport)
++                RecordingsRecurringSection(model: model, presenter: presenter, sport: sport, phone: phone)
+             } else if hasContent {
+                 ScrollView(.vertical) {
+-                    VStack(alignment: .leading, spacing: PigSpacing.section) {
++                    VStack(alignment: .leading, spacing: layout.sectionGap) {
+                         if !continuing.isEmpty {
+-                            continueRow(continuing, tiles: tiles, layout: layout, facts: facts)
++                            continueSection(continuing, tiles: tiles, layout: layout, facts: facts)
+                         }
+-                        libraryGrid(library, entries: entries, filter: filter, layout: layout, facts: facts)
++                        librarySection(library, entries: entries, filter: filter, layout: layout, facts: facts)
+                     }
+                     .padding(.bottom, PigSpacing.l)
+                     .padding(.vertical, PigSpacing.s)
+@@ -485,6 +527,103 @@ struct RecordedPage<Other: View>: View {
+         #endif
+     }
+ 
++    @ViewBuilder
++    private func topOfPage(library: [RecordedRules.Tile], filter: RecordedRules.Filter) -> some View {
++        #if os(iOS)
++        if phone && !selecting {
++            RecordedSectionSwitch(section: section, scheduled: bookings.count, recurring: recurringCount, choose: choose)
++        } else {
++            header(library: library, filter: filter)
++        }
++        #else
++        header(library: library, filter: filter)
++        #endif
++    }
++
++    @ViewBuilder
++    private func continueSection(_ items: [Recording], tiles: [RecordedRules.Tile], layout: RecordedLayout,
++                                 facts: @escaping (Recording) -> RecordedRules.Facts) -> some View {
++        #if os(iOS)
++        if phone {
++            continueColumn(items, tiles: tiles, layout: layout, facts: facts)
++        } else {
++            continueRow(items, tiles: tiles, layout: layout, facts: facts)
++        }
++        #else
++        continueRow(items, tiles: tiles, layout: layout, facts: facts)
++        #endif
++    }
++
++    @ViewBuilder
++    private func librarySection(_ library: [RecordedRules.Tile], entries: [LibraryEntry], filter: RecordedRules.Filter, layout: RecordedLayout,
++                                facts: @escaping (Recording) -> RecordedRules.Facts) -> some View {
++        #if os(iOS)
++        if phone {
++            libraryColumn(entries, filter: filter, layout: layout, facts: facts)
++        } else {
++            libraryGrid(library, entries: entries, filter: filter, layout: layout, facts: facts)
++        }
++        #else
++        libraryGrid(library, entries: entries, filter: filter, layout: layout, facts: facts)
++        #endif
++    }
++
++    #if os(iOS)
++    // MARK: The iPhone's one column
++
++    private func continueColumn(_ items: [Recording], tiles: [RecordedRules.Tile], layout: RecordedLayout,
++                                facts: @escaping (Recording) -> RecordedRules.Facts) -> some View {
++        let shown = showsAllContinuing ? items : Array(items.prefix(RecordedPhoneMetrics.continueShown))
++        return VStack(alignment: .leading, spacing: layout.rowGap) {
++            RecordedPhoneHeading(title: "Continue watching", count: items.count)
++            ForEach(shown) { item in
++                let tile = RecordedRules.Tile(id: RecordedRules.tileID(.single, key: String(item.id)), kind: .single, parts: [item])
++                cardButton(tile, id: "c:" + tile.id, look: look(item, facts: facts(item)), metrics: layout.metrics, facts: facts,
++                           selectTile: RecordedRules.tile(containing: item.id, in: tiles))
++            }
++            if items.count > RecordedPhoneMetrics.continueShown {
++                Button(showsAllContinuing ? "Show fewer" : "See all \(items.count)") { showsAllContinuing.toggle() }
++                    .buttonStyle(RecordedPhoneButtonStyle())
++                    .accessibilityIdentifier("recorded.continue.all")
++            }
++        }
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("recorded.continue")
++    }
++
++    private func libraryColumn(_ entries: [LibraryEntry], filter: RecordedRules.Filter, layout: RecordedLayout,
++                               facts: @escaping (Recording) -> RecordedRules.Facts) -> some View {
++        VStack(alignment: .leading, spacing: layout.rowGap) {
++            HStack(spacing: PigSpacing.m) {
++                RecordedPhoneHeading(title: "Library")
++                Spacer(minLength: 0)
++                if !selecting {
++                    if showsDownloads { downloadsLink }
++                    filterButton(filter)
++                }
++            }
++            if entries.isEmpty {
++                nothingMatches
++            } else {
++                LazyVStack(alignment: .leading, spacing: layout.rowGap) {
++                    ForEach(entries) { entry in
++                        switch entry {
++                        case .tile(let tile):
++                            let lead = facts(tile.lead)
++                            cardButton(tile, id: "l:" + tile.id, look: tile.isGroup ? groupLook(tile, facts: lead) : look(tile.lead, facts: lead),
++                                       metrics: layout.metrics, facts: facts)
++                        case .attention(let item):
++                            attentionButton(item, id: "l:" + entry.id, metrics: layout.metrics, facts: facts)
++                        }
++                    }
++                }
++            }
++        }
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("recorded.library")
++    }
++    #endif
++
+     // MARK: Header (item 1)
+ 
+     @ViewBuilder
+@@ -523,12 +662,7 @@ struct RecordedPage<Other: View>: View {
+             Spacer(minLength: 0)
+             #if os(iOS)
+             if showsDownloads && !selecting && section == .recorded {
+-                Button(action: openDownloads) {
+-                    Text("Downloads ›").font(.system(size: CGFloat(PadMetrics.linkSize), weight: .semibold))
+-                        .foregroundStyle(Color.pigAccentText)
+-                }
+-                .buttonStyle(.plain)
+-                .accessibilityIdentifier("recordings.downloads")
++                downloadsLink
+             }
+             #endif
+             if selecting {
+@@ -548,8 +682,7 @@ struct RecordedPage<Other: View>: View {
+                         .joined(separator: RecordedRules.messageLineBreak))
+                 }
+             } else if hasContent && section == .recorded {
+-                RecordedPill(title: RecordedRules.filterPill(filter), selected: filter.isActive) { panel = .filter(nil) }
+-                    .accessibilityIdentifier("recorded.filter")
++                filterButton(filter)
+             }
+         }
+         #if os(tvOS)
+@@ -557,6 +690,30 @@ struct RecordedPage<Other: View>: View {
+         #endif
+     }
+ 
++    private func filterButton(_ filter: RecordedRules.Filter) -> some View {
++        RecordedPill(title: RecordedRules.filterPill(filter), selected: filter.isActive) { panel = .filter(nil) }
++            .accessibilityIdentifier("recorded.filter")
++    }
++
++    #if os(iOS)
++    private var downloadsLink: some View {
++        Button(action: openDownloads) {
++            Text("Downloads ›").font(.system(size: phone ? RecordedPhoneMetrics.switchWords : CGFloat(PadMetrics.linkSize), weight: .semibold))
++                .foregroundStyle(Color.pigAccentText)
++                .frame(minHeight: phone ? RecordedPhoneMetrics.button : nil)
++                .contentShape(Rectangle())
++        }
++        .buttonStyle(.plain)
++        .accessibilityIdentifier("recordings.downloads")
++    }
++    #endif
++
++    private var nothingMatches: some View {
++        Text("Nothing matches").font(.system(size: RecordedText.title)).foregroundStyle(Color.pigSecondary)
++            .padding(.vertical, PigSpacing.l)
++            .accessibilityIdentifier("recorded.library.empty")
++    }
++
+     // MARK: Continue watching (item 2)
+ 
+     private func continueRow(_ items: [Recording], tiles: [RecordedRules.Tile], layout: RecordedLayout,
+@@ -596,9 +753,7 @@ struct RecordedPage<Other: View>: View {
+                     .accessibilityIdentifier("recorded.counts")
+             }
+             if entries.isEmpty {
+-                Text("Nothing matches").font(.system(size: RecordedText.title)).foregroundStyle(Color.pigSecondary)
+-                    .padding(.vertical, PigSpacing.l)
+-                    .accessibilityIdentifier("recorded.library.empty")
++                nothingMatches
+             } else {
+                 let metrics = layout.metrics
+                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(layout.cardWidth), spacing: RecordedLayout.gap, alignment: .top),
+@@ -888,7 +1043,12 @@ struct RecordedPage<Other: View>: View {
+                 let look = groupLook(tile, facts: facts(tile.lead))
+                 RecordedGroupPanel(tile: tile, look: look, meta: groupMeta(tile, look: look),
+                                    names: RecordedRules.partNames(tile), progress: progress, client: model.client,
+-                                   press: { index in pressPart(tile, index: index, look: look) },
++                                   press: { index in
++                                       guard Self.panelsAreSheets else { return pressPart(tile, index: index, look: look) }
++                                       // The sheet goes first: what the part opens never stacks on it.
++                                       after.choose { pressPart(tile, index: index, look: look) }
++                                       self.panel = nil
++                                   },
+                                    close: { self.panel = nil })
+             }
+         case .filter(let row):
+@@ -1093,9 +1253,7 @@ struct RecordedChoiceCard: View {
+                 }
+             }
+         }
+-        .padding(RecordedHeaderMetrics.cardPadding)
+-        .frame(width: RecordedHeaderMetrics.cardWidth)
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .recordedPopUp()
+         #if os(tvOS)
+         .focusSection()
+         .onExitCommand(perform: cover == nil ? close : nil)
+@@ -1144,9 +1302,7 @@ struct RecordedHoldCard: View {
+                 rows
+             }
+         }
+-        .padding(RecordedHeaderMetrics.cardPadding)
+-        .frame(width: RecordedHeaderMetrics.cardWidth)
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .recordedPopUp()
+         #if os(tvOS)
+         .focusSection()
+         .onExitCommand(perform: cover == nil ? close : nil)
+@@ -1209,9 +1365,7 @@ struct RecordedGroupPanel: View {
+             }
+             .scrollIndicators(.hidden)
+         }
+-        .padding(PigSpacing.l)
+-        .frame(maxHeight: .infinity, alignment: .topLeading)
+-        .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .recordedPanel()
+         #if os(tvOS)
+         .focusSection()
+         .defaultFocus($focus, 0)
+@@ -1299,9 +1453,7 @@ struct RecordedFilterPanel: View {
+             }
+             .scrollIndicators(.hidden)
+         }
+-        .padding(PigSpacing.l)
+-        .frame(maxHeight: .infinity, alignment: .topLeading)
+-        .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .recordedPanel()
+         #if os(tvOS)
+         .focusSection()
+         .onExitCommand(perform: close)
+diff --git a/PigKit/Sources/RecordingsUI/RecordedPhone.swift b/PigKit/Sources/RecordingsUI/RecordedPhone.swift
+new file mode 100644
+index 00000000..af9d95c3
+--- /dev/null
++++ b/PigKit/Sources/RecordingsUI/RecordedPhone.swift
+@@ -0,0 +1,203 @@
++import SwiftUI
++import PigBase
++import PigState
++import PlayerCore
++import PlayerUI
++import RecordingsCore
++import SportCore
++import SportUI
++
++// The iPhone's Recordings (iPhone design spec, section 2; Mark, 22 Dec 2026): the iPad's page in one column. The switch
++// Recorded / Scheduled N / Recurring N on top, Continue watching (the two newest, then See all N), then the library with
++// Downloads and the filter. It is `RecordedPage` itself (the same rules, presses, hold menu and pop-ups); here are the
++// parts only the iPhone draws.
++
++extension View {
++    /// A Recordings pop-up's own card: its padding, width and surface; the iPhone's sheet has those already.
++    func recordedPopUp() -> some View {
++        let padding = RecordedHeaderMetrics.cardPadding
++        return pigPopUpPadding(EdgeInsets(top: padding, leading: padding, bottom: padding, trailing: padding))
++            .pigPopUpWidth(RecordedHeaderMetrics.cardWidth)
++            .pigPopUpSurface()
++    }
++
++    /// A panel at the right (a group's parts, the filter); in the iPhone's sheet it is as tall as its rows.
++    func recordedPanel() -> some View { modifier(RecordedPanelFrame()) }
++}
++
++private struct RecordedPanelFrame: ViewModifier {
++    @Environment(\.pigPopUpInSheet) private var inSheet
++
++    func body(content: Content) -> some View {
++        let side = PigSpacing.l
++        content
++            .pigPopUpPadding(EdgeInsets(top: side, leading: side, bottom: side, trailing: side))
++            .frame(maxHeight: inSheet ? nil : .infinity, alignment: .topLeading)
++            .pigPopUpSurface(.pigRaised)
++    }
++}
++
++#if os(iOS)
++nonisolated enum RecordedPhoneMetrics {
++    static let margin = CGFloat(SportPhoneHomeMetrics.margin)
++    static let gap = CGFloat(SportPhoneHomeMetrics.gap)
++    static let sectionGap = CGFloat(SportPhoneHomeMetrics.sectionGap)
++    static let heading: CGFloat = 19
++    static let count: CGFloat = 15
++    static let switchHeight: CGFloat = 44
++    static let switchWords: CGFloat = 15
++    static let button: CGFloat = 44
++    static let buttonWords: CGFloat = 16
++    static let rowTitle: CGFloat = 16
++    static let rowDetail: CGFloat = 13
++    static let rowTrailing: CGFloat = 78
++    static let rowPadding = EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
++    /// Continue watching's cards before See all.
++    static let continueShown = 2
++}
++
++/// The switch over the page: three equal parts, the chosen one filled, each count after its name.
++struct RecordedSectionSwitch: View {
++    let section: RecordedRules.Section
++    let scheduled: Int
++    let recurring: Int
++    let choose: (RecordedRules.Section) -> Void
++
++    var body: some View {
++        HStack(spacing: 0) {
++            ForEach(RecordedRules.Section.allCases) { item in
++                let chosen = item == section
++                Button { choose(item) } label: {
++                    words(item)
++                        .font(.system(size: RecordedPhoneMetrics.switchWords, weight: .semibold)).pigFigures()
++                        .foregroundStyle(Color.pigText)
++                        .lineLimit(1).pigMinimumScale(0.85, size: RecordedPhoneMetrics.switchWords)
++                        .frame(maxWidth: .infinity, maxHeight: .infinity)
++                        .background(chosen ? Color.pigSelection : .clear,
++                                    in: RoundedRectangle(cornerRadius: PigRadius.compact, style: .continuous))
++                        .padding(PigSpacing.xs)
++                        .contentShape(Rectangle())
++                }
++                .buttonStyle(.plain)
++                .accessibilityLabel(RecordedRules.sectionTitle(item, scheduled: scheduled, recurring: recurring))
++                .accessibilityAddTraits(chosen ? .isSelected : [])
++                .accessibilityIdentifier("recordings.section.\(item.rawValue)")
++            }
++        }
++        .frame(height: RecordedPhoneMetrics.switchHeight)
++        .background(Color.pigFillSecondary, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
++        .accessibilityElement(children: .contain)
++        .accessibilityIdentifier("recordings.sections")
++    }
++
++    private func words(_ item: RecordedRules.Section) -> Text {
++        switch item {
++        case .recorded: Text("Recorded")
++        case .scheduled: Text("Scheduled \(Text("\(scheduled)").foregroundStyle(Color.pigSecondary))")
++        case .recurring: Text("Recurring \(Text("\(recurring)").foregroundStyle(Color.pigSecondary))")
++        }
++    }
++}
++
++/// A section's heading and its count.
++struct RecordedPhoneHeading: View {
++    let title: String
++    var count: Int? = nil
++
++    var body: some View {
++        HStack(alignment: .firstTextBaseline, spacing: PigSpacing.s) {
++            Text(title).font(.system(size: RecordedPhoneMetrics.heading, weight: .bold))
++            if let count {
++                Text("\(count)").font(.system(size: RecordedPhoneMetrics.count)).foregroundStyle(Color.pigSecondary).pigFigures()
++            }
++        }
++        .lineLimit(1)
++        .accessibilityElement(children: .combine)
++        .accessibilityAddTraits(.isHeader)
++    }
++}
++
++/// See all N: the full width under the cards.
++struct RecordedPhoneButtonStyle: ButtonStyle {
++    func makeBody(configuration: Configuration) -> some View {
++        let shape = RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous)
++        configuration.label
++            .font(.system(size: RecordedPhoneMetrics.buttonWords, weight: .semibold)).pigFigures().lineLimit(1)
++            .foregroundStyle(Color.pigText)
++            .frame(maxWidth: .infinity, minHeight: RecordedPhoneMetrics.button)
++            .background(Color.pigFillSecondary, in: shape)
++            .contentShape(shape)
++            .opacity(PigPress.opacity(pressed: configuration.isPressed))
++    }
++}
++
++// MARK: Rows of Scheduled and Recurring
++
++/// A booking or a rule on the iPhone: its art, what it is and its lines, then the time (or nothing) at the right.
++struct RecordedPhoneRow<Art: View>: View {
++    struct Line: Identifiable {
++        let id: String
++        let words: String
++        var warning = false
++    }
++
++    let title: String
++    let followed: Bool
++    let lines: [Line]
++    var trailing: String? = nil
++    var trailingNote: String? = nil
++    var mark: PigRecordingState? = nil
++    let artWidth: CGFloat
++    @ViewBuilder let art: () -> Art
++
++    private typealias M = RecordedPhoneMetrics
++
++    var body: some View {
++        HStack(alignment: .center, spacing: PigSpacing.m) {
++            art().frame(width: artWidth, height: ScheduledSectionMetrics.artHeight).accessibilityHidden(true)
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                HStack(spacing: PigSpacing.xs) {
++                    Text(title).font(.system(size: M.rowTitle, weight: .bold)).lineLimit(1)
++                    SportFollowStar(followed: followed)
++                }
++                ForEach(lines) { line in
++                    Text(line.words).font(.system(size: M.rowDetail, weight: line.warning ? .semibold : .regular)).pigFigures()
++                        .foregroundStyle(line.warning ? Color.pigWarningText : Color.pigSecondary)
++                        .lineLimit(line.warning ? 3 : 1).fixedSize(horizontal: false, vertical: true)
++                        .accessibilityIdentifier(line.id)
++                }
++            }
++            .frame(maxWidth: .infinity, alignment: .leading)
++            if let trailing {
++                VStack(alignment: .trailing, spacing: PigSpacing.xxs) {
++                    HStack(spacing: PigSpacing.xs) {
++                        if let mark { PigRecordingMark(state: mark, size: 12).accessibilityHidden(true) }
++                        Text(trailing).font(.system(size: M.rowTitle, weight: .semibold)).pigFigures().lineLimit(1)
++                    }
++                    if let trailingNote {
++                        Text(trailingNote).font(.system(size: M.rowDetail, weight: .semibold)).foregroundStyle(Color.pigWarningText)
++                    }
++                }
++                .frame(width: M.rowTrailing, alignment: .trailing)
++            }
++        }
++        .padding(M.rowPadding)
++        .frame(maxWidth: .infinity, minHeight: ScheduledSectionMetrics.rowHeight, alignment: .leading)
++        .contentShape(Rectangle())
++    }
++}
++
++/// The page while its first answer comes: the shapes of the cards to come.
++struct RecordedPhonePlaceholder: View {
++    var body: some View {
++        PigLoadingPage(identifier: "recordings.loading") {
++            VStack(alignment: .leading, spacing: RecordedPhoneMetrics.gap) {
++                PigPlaceholderBar(width: 170).frame(height: CGFloat(SportPhoneHomeMetrics.heading), alignment: .bottomLeading)
++                ForEach(0..<4, id: \.self) { _ in
++                    PigPlaceholderBlock(height: CGFloat(SportLiveGridRules.phone.tileHeight))
++                }
++            }
++        }
++    }
++}
++#endif
+diff --git a/PigKit/Sources/RecordingsUI/RecordingsView.swift b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+index c6fa3ac4..a282906d 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingsView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+@@ -8,12 +8,8 @@ import RecordingsCore
+ import SportCore
+ import SportUI
+ 
+-/// Where the Recordings tab's stack goes: Scheduled, or a recording (by id, so a refreshed list keeps the page).
++/// Where the Recordings tab's stack goes: a recording (by id, so a refreshed list keeps the page), or the downloads.
+ enum RecordingsRoute: Hashable {
+-    case scheduled
+-    /// The iPhone's pages under Scheduled's tiles.
+-    case rules
+-    case attention
+     case recording(Int)
+     /// iPad and iPhone: the recordings downloaded to this device.
+     case downloads
+@@ -62,14 +58,12 @@ package struct RecordingsView: View {
+     private let actions: ActionState
+     /// 1.12.0 (fix 4): the tab bar's request to show the home page.
+     @ObservedObject private var navigation: RecordingsNavigation
+-    @State private var path: [RecordingsRoute] = RecordingsView.initialPath
++    @State private var path: [RecordingsRoute] = []
+     @State private var playing: RecordingPlay?
+     /// 1.5.0 (R4): the Watch card on a recording partly watched.
+     @State private var asking: WatchAsk?
+     /// The Watch press waiting on the server's position; a newer press, or leaving the page, drops it.
+     @State private var watchPress: UUID?
+-    /// The iPhone's card stack: the recording shown.
+-    @State private var page: Int?
+     #if os(iOS)
+     @Environment(\.horizontalSizeClass) private var sizeClass
+     /// 1.11.0 (iPad, A2): the centred card up (cards never stack: a second replaces the first), and what runs once it
+@@ -87,32 +81,14 @@ package struct RecordingsView: View {
+         _navigation = ObservedObject(wrappedValue: model.recordingsNavigation)
+     }
+ 
+-    /// The offline fixture can open on Scheduled (PIGTV_UI_TEST_RECORDINGS_SECTION=scheduled, DEBUG only): the iPhone's
+-    /// page; 1.18.0: the Apple TV and iPad choose the section in the strip instead (`RecordingsNavigation.section`).
+-    private static var initialPath: [RecordingsRoute] {
+-        #if DEBUG
+-        #if os(iOS)
+-        if ProcessInfo.processInfo.environment["PIGTV_UI_TEST_RECORDINGS_SECTION"] == "scheduled", !PadIdiom.isPad { return [.scheduled] }
+-        #endif
+-        #endif
+-        return []
+-    }
+-
+     private var shelf: [Recording] { RecordingsHome.shelf(model.recordings, hidden: store.pendingRemovals) }
+-    private var featured: Recording? { RecordingsHome.featured(shelf) { model.progress(for: $0) } }
+-    private var cards: [Recording] { RecordingsHome.cards(shelf, featured: featured) }
+-    private var comingUpEmpty: String { PendingGames.emptyWords(rulesFailed: store.rulesError != nil) }
+-    private var comingUp: [ScheduledRecording] {
+-        RecordingsHome.comingUp(model.schedules, hidden: store.pendingRemovals,
+-                                pending: PendingGames.rows(store.rules, schedules: model.schedules, hidden: store.pendingRemovals, now: Date()))
+-    }
+     /// The game recordings' teams come from the Sport data already loaded (C-R cards).
+     private var games: [SportsGame] { model.sportFront.front?.games ?? [] }
+     /// A18: the teams the Sport data has logos for, for a recording whose game has left the front page's answer.
+     private var knownTeams: [RecordTeam] { RecordingTeams.known(games: games, follows: model.sportFront.front?.follows ?? []) }
+ 
+     #if os(iOS)
+-    /// The iPhone's stack, by device: every iPhone, whatever its width, and an iPad's narrow window.
++    /// The one column, by device: every iPhone, whatever its width, and an iPad's narrow window.
+     private var compact: Bool { !PadIdiom.isPad || sizeClass == .compact }
+     #else
+     private var compact: Bool { false }
+@@ -122,8 +98,8 @@ package struct RecordingsView: View {
+         NavigationStack(path: $path) {
+             Group {
+                 #if os(iOS)
+-                // 1.11.0 (iPad parity R1-R4): the iPad's own page in both orientations; a compact window keeps the stack.
+-                if compact { stack } else { recordedPad }
++                // One column on the iPhone and in an iPad's narrow window; the iPad's own page in both orientations.
++                if compact { recordedPhone } else { recordedPad }
+                 #else
+                 recorded
+                 #endif
+@@ -134,8 +110,6 @@ package struct RecordingsView: View {
+             .pigTabRootBackdrop() // A19: the canvas is pinned behind the tabs on the TV
+             .navigationDestination(for: RecordingsRoute.self) { route in
+                 switch route {
+-                case .scheduled: ScheduledPage(model: model, presenter: presenter, openGuide: openGuide)
+-                case .rules, .attention: ScheduledSubpage(model: model, presenter: presenter, route: route)
+                 case .recording(let id):
+                     if let item = model.recordings.first(where: { $0.id == id }) { RecordingView(model: model, presenter: presenter, original: item) }
+                 case .downloads:
+@@ -174,30 +148,16 @@ package struct RecordingsView: View {
+             .recordingPlayerCover($playing, model: model)
+             .watchAskPopUp($asking) { recording, resumeAt in playing = RecordingPlay.chosen(recording, resumeAt: resumeAt) }
+             .onDisappear { watchPress = nil }
+-            // 1.12.0 (fix 4): selecting the tab (coming back, or again while on it) shows the home page: no pushed page, the
+-            // iPhone's first card, no Watch card open.
++            // 1.12.0 (fix 4): selecting the tab (coming back, or again while on it) shows the home page: no pushed page, no
++            // Watch card open.
+             .onChange(of: navigation.homeRequests) {
+                 path = []
+-                page = nil
+                 asking = nil
+                 navigation.section = .recorded
+             }
+         }
+     }
+ 
+-    /// iPad and iPhone: Downloads in the header once anything is downloaded (or downloading) on this device.
+-    @ViewBuilder
+-    private var downloadsButton: some View {
+-        #if os(iOS)
+-        // Also when the downloads list could not be read (Codex round 8 of #374): its page says why.
+-        if let scope = RecordingDownloads.scope(model.client),
+-           RecordingDownloads.shared.manifestUnreadable || !RecordingDownloads.shared.list(scope: scope).isEmpty {
+-            Button { path.append(.downloads) } label: { Text("Downloads") }
+-                .accessibilityIdentifier("recordings.downloads")
+-        }
+-        #endif
+-    }
+-
+     /// Apple 121: View recording is a page on the tab's stack.
+     private func open(_ item: Recording) { path.append(.recording(item.id)) }
+ 
+@@ -222,23 +182,9 @@ package struct RecordingsView: View {
+     /// #280: what the page shows (the model's answer, not worked out here): the list is empty when nothing is recorded.
+     private var state: PageState { model.recordingsState(isEmpty: shelf.isEmpty && attention.isEmpty) }
+ 
+-    /// #416: the missed and failed recordings Recorded shows (Apple TV and iPad; the iPhone lists them under Scheduled).
++    /// #416: the missed and failed recordings Recorded shows in their place in the library.
+     private var attention: [AttentionItem] {
+-        compact ? [] : ScheduledRows.attention(recordings: model.recordings, schedules: model.schedules, hidden: store.pendingRemovals)
+-    }
+-
+-    @ViewBuilder
+-    private var status: some View {
+-        if state.isStale {
+-            PigStaleNotice(since: state.staleSince, retry: { await model.loadRecordings() }, identifier: "recordings.stale")
+-                .padding(.horizontal, compact ? RecordingsMetrics.phoneEdge : RecordingsMetrics.pagePadding)
+-        }
+-        if let message = model.actionMessage {
+-            Text(message).font(.callout).foregroundStyle(.secondary).padding(.horizontal, RecordingsMetrics.pagePadding)
+-        }
+-        if let error = model.actionError {
+-            Text(error).foregroundStyle(.secondary).padding(.horizontal, RecordingsMetrics.pagePadding)
+-        }
++        ScheduledRows.attention(recordings: model.recordings, schedules: model.schedules, hidden: store.pendingRemovals)
+     }
+ 
+     // MARK: Recorded (1.17.0, Apple TV and iPad)
+@@ -255,7 +201,11 @@ package struct RecordingsView: View {
+     private var recordedOther: some View {
+         switch state {
+         case .loading:
++            #if os(iOS)
++            if compact { RecordedPhonePlaceholder() } else { RecordingsPlaceholder() }
++            #else
+             RecordingsPlaceholder()
++            #endif
+         case .failed(let failure):
+             PigErrorState(failure: failure, retry: { await model.loadRecordings() }, identifier: "recordings.error",
+                           schedule: store.schedule)
+@@ -281,7 +231,8 @@ package struct RecordingsView: View {
+     private func recordedPage(openDetails: @escaping (Recording) -> Void) -> some View {
+         RecordedPage(model: model, presenter: presenter, shelf: shelf, attention: attention, hasContent: hasContent,
+                      openDetails: openDetails, play: { playing = $0 },
+-                     showsDownloads: recordedShowsDownloads, openDownloads: { path.append(.downloads) }) {
++                     showsDownloads: recordedShowsDownloads, openDownloads: { path.append(.downloads) },
++                     phone: compact) {
+             recordedOther
+         }
+         .safeAreaInset(edge: .bottom) { recordedNotice } // the recordings and the bookings are one answer
+@@ -304,9 +255,21 @@ package struct RecordingsView: View {
+     #if os(iOS)
+     /// The iPad: a recording's details are its card.
+     private var recordedPad: some View {
+-        recordedPage(openDetails: { padCard = .recording($0.id) })
+-        // 1.20.0 (#441): the strip starts at y 100 in window points, measured from the screen's top like the other tabs.
+-        .padTabRootTop("recordings")
++        withDetailsCard(recordedPage(openDetails: { padCard = .recording($0.id) }))
++            // 1.20.0 (#441): the strip starts at y 100 in window points, measured from the screen's top like the other tabs.
++            .padTabRootTop("recordings")
++    }
++
++    /// The iPhone (and an iPad's narrow window): the page's header, then the same page in one column.
++    private var recordedPhone: some View {
++        VStack(alignment: .leading, spacing: PigSpacing.m) {
++            PigPageHeader(title: RecordedRules.pageTitle)
++            withDetailsCard(recordedPage(openDetails: { padCard = .recording($0.id) }))
++        }
++    }
++
++    private func withDetailsCard(_ page: some View) -> some View {
++        page
+         .pigPopUp(item: $padCard, afterClose: {
+             guard let after = padAfter else { return }
+             padAfter = nil
+@@ -379,73 +342,6 @@ package struct RecordingsView: View {
+         .ignoresSafeArea()
+     }
+     #endif
+-
+-    // MARK: iPhone
+-
+-    private var all: [Recording] { featured.map { [$0] + cards } ?? cards }
+-
+-    @ViewBuilder
+-    private var stack: some View {
+-        #if os(iOS)
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            PigPageHeader(title: "Recordings") {
+-                downloadsButton
+-                if all.count > 1 {
+-                    Text("\((all.firstIndex { $0.id == page } ?? 0) + 1) of \(all.count)")
+-                        .font(.subheadline).pigFigures().foregroundStyle(.secondary)
+-                        .accessibilityIdentifier("recordings.stack.position")
+-                }
+-            }
+-            status
+-            switch state {
+-            case .loading:
+-                // #229, #280: while the first answer loads, the recording card's shape where it will be, so nothing jumps;
+-                // then the recordings, E1 or the error, faded in.
+-                RecordingsPhonePlaceholder().padding(.horizontal, RecordingsMetrics.phoneEdge).transition(.opacity)
+-                Spacer()
+-            case .failed(let failure):
+-                ScrollView {
+-                    PigErrorState(failure: failure, retry: { await model.loadRecordings() }, identifier: "recordings.error",
+-                                  schedule: store.schedule)
+-                        .pigStateFillsPage()
+-                }
+-                .transition(.opacity)
+-            case .empty, .emptyStale:
+-                ScrollView {
+-                    RecordingsEmpty(openGuide: openGuide, phone: true).pigStateFillsPage()
+-                }
+-                .transition(.opacity)
+-            case .content, .stale:
+-                TabView(selection: Binding(get: { page ?? all.first?.id }, set: { page = $0 })) {
+-                    ForEach(all) { item in
+-                        RecordingStackCard(item: item, progress: model.progress(for: item),
+-                                           teams: RecordingTeams.match(item, games: games, known: knownTeams), client: model.client,
+-                                           canWatchFromStart: item.canWatchFromStart,
+-                                           play: { playing = RecordingPlay(recording: item, fromStart: $0) },
+-                                           details: { open(item) })
+-                            .padding(.horizontal, RecordingsMetrics.phoneEdge).padding(.bottom, PigSpacing.section)
+-                            .tag(Optional(item.id))
+-                    }
+-                }
+-                .tabViewStyle(.page(indexDisplayMode: .always))
+-                .indexViewStyle(.page(backgroundDisplayMode: .never))
+-                .accessibilityIdentifier("recordings.stack")
+-                .transition(.opacity)
+-            }
+-        }
+-        .pigAnimation(value: all.isEmpty)
+-        .pigAnimation(value: store.loaded)
+-        .safeAreaInset(edge: .bottom) {
+-            switch state {
+-            case .loading:
+-                ComingUpPlaceholder(card: true).padding(.horizontal, RecordingsMetrics.phoneEdge).padding(.bottom, PigSpacing.s)
+-            case .failed: EmptyView()
+-            default: ComingUpCard(items: comingUp, now: Date(), empty: comingUpEmpty) { path.append(.scheduled) }
+-            }
+-        }
+-        .refreshable { await model.loadRecordings(); await model.reloadRules() }
+-        #endif
+-    }
+ }
+ 
+ /// 1.11.0 (iPad): the centred card the Recordings page shows.
+@@ -506,31 +402,6 @@ struct RecordingArt: View {
+     }
+ }
+ 
+-/// D-85 (rules 13, 41): a recording being made: the rose filled mark and "Recording" (sentence case) in the accent text
+-/// colour, on the canvas plate. Red means live only.
+-private struct RecNowBadge: View {
+-    var body: some View {
+-        HStack(spacing: PigSpacing.xs) {
+-            PigRecordingMark(state: .recording).accessibilityHidden(true)
+-            Text(RecordingsHome.recordingWord)
+-        }
+-        .font(CardBadgeFont.font)
+-        .foregroundStyle(Color.pigAccentText)
+-        .accessibilityElement(children: .combine)
+-        .accessibilityIdentifier("recordings.recordingNow")
+-        .padding(.horizontal, PigSpacing.s).padding(.vertical, PigSpacing.xs)
+-        .background(Color.pigCanvas, in: RoundedRectangle(cornerRadius: PigRadius.inner))
+-    }
+-}
+-
+-private enum CardBadgeFont {
+-    #if os(tvOS)
+-    static let font: Font = .system(size: PigType.caption, weight: .heavy)
+-    #else
+-    static let font: Font = .caption2.weight(.heavy)
+-    #endif
+-}
+-
+ /// The accessibility label shared by a recording's card and featured block.
+ nonisolated enum RecordingLabel {
+     static func text(_ item: Recording, progress: RecordingProgress) -> String {
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledSection.swift b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+index 606bb93c..1a3fe589 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledSection.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledSection.swift
+@@ -122,6 +122,8 @@ struct RecordingsScheduledSection: View {
+     @ObservedObject var sport: SportFrontModel
+     /// The bookings, as the strip counts them (RecordedPage).
+     let bookings: [ScheduledRecording]
++    /// The iPhone's rows: two lines and the time, no columns.
++    var phone = false
+     @State private var request: BookingRequest?
+     @State private var after = PigPopUpDeferredChoice<@MainActor () -> Void>()
+     /// "Record this one instead" (#12): still asks, as today.
+@@ -183,9 +185,11 @@ struct RecordingsScheduledSection: View {
+     private func list(_ days: [ScheduledRules.Day]) -> some View {
+         ScrollView(.vertical) {
+             VStack(alignment: .leading, spacing: PigSpacing.l) {
+-                ScheduledColumnHeads(titles: ["Start", "", "Programme", "Channel", "Scheduled by"],
+-                                     widths: [ScheduledSectionMetrics.startWidth, ScheduledSectionMetrics.artWidth, nil,
+-                                              ScheduledSectionMetrics.channelWidth, ScheduledSectionMetrics.byWidth])
++                if !phone {
++                    ScheduledColumnHeads(titles: ["Start", "", "Programme", "Channel", "Scheduled by"],
++                                         widths: [ScheduledSectionMetrics.startWidth, ScheduledSectionMetrics.artWidth, nil,
++                                                  ScheduledSectionMetrics.channelWidth, ScheduledSectionMetrics.byWidth])
++                }
+                 ForEach(days) { day in
+                     VStack(alignment: .leading, spacing: PigSpacing.s) {
+                         Text(day.title).font(.system(size: RecordedText.heading, weight: .bold))
+@@ -223,47 +227,17 @@ struct RecordingsScheduledSection: View {
+         let channel = item.isWaitingForChannel ? nil : item.channel_name
+         let id = "s:\(item.id)"
+         return Button { press(item, look: look) } label: {
+-            HStack(alignment: .center, spacing: ScheduledSectionMetrics.columnGap) {
+-                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                    HStack(spacing: PigSpacing.xs) {
+-                        // "Will record" is the rose ring, recording the filled mark (red stays live-only).
+-                        if let mark = PigScheduleMark.state(status: item.status) {
+-                            PigRecordingMark(state: mark).accessibilityHidden(true)
+-                        }
+-                        Text(start).fontWeight(.semibold).pigFigures().lineLimit(1)
+-                    }
+-                    if clash {
+-                        Text("Clash").fontWeight(.semibold).foregroundStyle(Color.pigWarningText).lineLimit(1)
+-                    }
+-                }
+-                .font(.system(size: RecordedText.row))
+-                .frame(width: ScheduledSectionMetrics.startWidth, alignment: .leading)
+-                BookingArt(look: look, client: model.client)
+-                    .frame(width: ScheduledSectionMetrics.artWidth, height: ScheduledSectionMetrics.artHeight)
+-                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                    HStack(spacing: PigSpacing.xs) {
+-                        Text(item.title).font(.system(size: RecordedText.row, weight: .bold)).lineLimit(1)
+-                        SportFollowStar(followed: look.followed)
+-                    }
+-                    if let competition = look.competition {
+-                        Text(competition).font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                    }
+-                    if let status {
+-                        Text(status).font(.system(size: RecordedText.meta, weight: clash ? .semibold : .regular))
+-                            .foregroundStyle(clash ? Color.pigWarningText : Color.pigSecondary)
+-                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+-                            .accessibilityIdentifier(item.isBeaten ? "recordings.beaten.\(item.id)" : "scheduled.status.\(item.id)")
+-                    }
++            Group {
++                #if os(iOS)
++                if phone {
++                    phoneLabel(item, look: look, status: status, by: by, channel: channel, clash: clash)
++                } else {
++                    label(item, look: look, status: status, by: by, channel: channel, clash: clash)
+                 }
+-                .frame(maxWidth: .infinity, alignment: .leading)
+-                Text(channel ?? "").font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary).lineLimit(2)
+-                    .frame(width: ScheduledSectionMetrics.channelWidth, alignment: .leading)
+-                Text(by).font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary).lineLimit(2)
+-                    .frame(width: ScheduledSectionMetrics.byWidth, alignment: .leading)
+-                    .accessibilityIdentifier("scheduled.by.\(item.id)")
++                #else
++                label(item, look: look, status: status, by: by, channel: channel, clash: clash)
++                #endif
+             }
+-            .padding(ScheduledSectionMetrics.rowPadding)
+-            .frame(maxWidth: .infinity, minHeight: ScheduledSectionMetrics.rowHeight, alignment: .leading)
+             // S7 (D-85): a clash is the warning tint and its words; a followed team's game the selection tint (S4).
+             .background(clash ? Color.pigWarning.opacity(RecordingsMetrics.clashTint) : look.followed ? Color.pigSelection : .clear,
+                         in: RoundedRectangle(cornerRadius: PigRadius.compact, style: .continuous))
+@@ -281,6 +255,72 @@ struct RecordingsScheduledSection: View {
+         .accessibilityIdentifier("scheduled.row.\(item.id)")
+     }
+ 
++    /// The row in columns (Apple TV, iPad).
++    private func label(_ item: ScheduledRecording, look: BookingLook, status: String?, by: String, channel: String?,
++                       clash: Bool) -> some View {
++        HStack(alignment: .center, spacing: ScheduledSectionMetrics.columnGap) {
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                HStack(spacing: PigSpacing.xs) {
++                    // "Will record" is the rose ring, recording the filled mark (red stays live-only).
++                    if let mark = PigScheduleMark.state(status: item.status) {
++                        PigRecordingMark(state: mark).accessibilityHidden(true)
++                    }
++                    Text(ScheduledRules.startTime(item.start)).fontWeight(.semibold).pigFigures().lineLimit(1)
++                }
++                if clash {
++                    Text("Clash").fontWeight(.semibold).foregroundStyle(Color.pigWarningText).lineLimit(1)
++                }
++            }
++            .font(.system(size: RecordedText.row))
++            .frame(width: ScheduledSectionMetrics.startWidth, alignment: .leading)
++            BookingArt(look: look, client: model.client)
++                .frame(width: ScheduledSectionMetrics.artWidth, height: ScheduledSectionMetrics.artHeight)
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                HStack(spacing: PigSpacing.xs) {
++                    Text(item.title).font(.system(size: RecordedText.row, weight: .bold)).lineLimit(1)
++                    SportFollowStar(followed: look.followed)
++                }
++                if let competition = look.competition {
++                    Text(competition).font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary).lineLimit(1)
++                }
++                if let status {
++                    Text(status).font(.system(size: RecordedText.meta, weight: clash ? .semibold : .regular))
++                        .foregroundStyle(clash ? Color.pigWarningText : Color.pigSecondary)
++                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
++                        .accessibilityIdentifier(item.isBeaten ? "recordings.beaten.\(item.id)" : "scheduled.status.\(item.id)")
++                }
++            }
++            .frame(maxWidth: .infinity, alignment: .leading)
++            Text(channel ?? "").font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary).lineLimit(2)
++                .frame(width: ScheduledSectionMetrics.channelWidth, alignment: .leading)
++            Text(by).font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary).lineLimit(2)
++                .frame(width: ScheduledSectionMetrics.byWidth, alignment: .leading)
++                .accessibilityIdentifier("scheduled.by.\(item.id)")
++        }
++        .padding(ScheduledSectionMetrics.rowPadding)
++        .frame(maxWidth: .infinity, minHeight: ScheduledSectionMetrics.rowHeight, alignment: .leading)
++    }
++
++    #if os(iOS)
++    /// The iPhone's: what records, its competition and channel, who scheduled it; the time at the right.
++    private func phoneLabel(_ item: ScheduledRecording, look: BookingLook, status: String?, by: String, channel: String?,
++                            clash: Bool) -> some View {
++        let place = [look.competition, channel].compactMap { $0 }.joined(separator: " · ")
++        var lines: [RecordedPhoneRow<BookingArt>.Line] = []
++        if !place.isEmpty { lines.append(.init(id: "scheduled.place.\(item.id)", words: place)) }
++        if !by.isEmpty { lines.append(.init(id: "scheduled.by.\(item.id)", words: by)) }
++        if let status {
++            lines.append(.init(id: item.isBeaten ? "recordings.beaten.\(item.id)" : "scheduled.status.\(item.id)", words: status,
++                               warning: clash))
++        }
++        return RecordedPhoneRow(title: item.title, followed: look.followed, lines: lines,
++                                trailing: ScheduledRules.startTime(item.start), trailingNote: clash ? "Clash" : nil,
++                                mark: PigScheduleMark.state(status: item.status), artWidth: ScheduledSectionMetrics.artWidth) {
++            BookingArt(look: look, client: model.client)
++        }
++    }
++    #endif
++
+     // MARK: The pop-up (Mock 21)
+ 
+     private func makeRequest(for item: ScheduledRecording, look: BookingLook) -> BookingRequest? {
+@@ -430,9 +470,7 @@ struct BookingOptionsCard: View {
+                 options
+             }
+         }
+-        .padding(RecordedHeaderMetrics.cardPadding)
+-        .frame(width: RecordedHeaderMetrics.cardWidth)
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .recordedPopUp()
+         #if os(tvOS)
+         .focusSection()
+         .onExitCommand(perform: cover == nil ? close : nil)
+@@ -513,9 +551,7 @@ private struct ChooseInsteadCard: View {
+                 .focused($focused)
+                 .accessibilityIdentifier("scheduled.choose.confirm")
+         }
+-        .padding(RecordedHeaderMetrics.cardPadding)
+-        .frame(width: RecordedHeaderMetrics.cardWidth)
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .recordedPopUp()
+         #if os(tvOS)
+         .focusSection()
+         .onExitCommand(perform: cover == nil ? close : nil)
+@@ -533,6 +569,7 @@ struct RecordingsRecurringSection: View {
+     let model: BrowseModel
+     let presenter: AppPresenter
+     @ObservedObject var sport: SportFrontModel
++    var phone = false
+     @State private var request: RuleRequest?
+     @State private var after = PigPopUpDeferredChoice<@MainActor () -> Void>()
+     @State private var removing: String?
+@@ -587,9 +624,11 @@ struct RecordingsRecurringSection: View {
+                         Text(entry.group.title).font(.system(size: RecordedText.heading, weight: .bold))
+                             .accessibilityAddTraits(.isHeader)
+                             .accessibilityIdentifier("recurring.group.\(entry.group.rawValue)")
+-                        ScheduledColumnHeads(titles: ["Recording rule", "Coverage", "Next recording"],
+-                                             widths: [nil, ScheduledSectionMetrics.coverageWidth, ScheduledSectionMetrics.nextWidth],
+-                                             leading: ScheduledSectionMetrics.badge + ScheduledSectionMetrics.columnGap)
++                        if !phone {
++                            ScheduledColumnHeads(titles: ["Recording rule", "Coverage", "Next recording"],
++                                                 widths: [nil, ScheduledSectionMetrics.coverageWidth, ScheduledSectionMetrics.nextWidth],
++                                                 leading: ScheduledSectionMetrics.badge + ScheduledSectionMetrics.columnGap)
++                        }
+                         ForEach(entry.rules) { rule in row(rule) }
+                     }
+                 }
+@@ -632,40 +671,8 @@ struct RecordingsRecurringSection: View {
+         let team = teamLook(rule)
+         let id = "r:\(rule.id)"
+         return Button { press(rule, coverage: coverage, next: nextWords, team: team) } label: {
+-            HStack(alignment: .center, spacing: ScheduledSectionMetrics.columnGap) {
+-                Group {
+-                    if rule.kind == "team" || rule.kind == "sport" {
+-                        SportBadge(name: rule.match, logo: team.logo, league: "", client: model.client,
+-                                   size: ScheduledSectionMetrics.badge, monogram: RecordingsTV.monogram(rule.match))
+-                    } else {
+-                        Color.clear
+-                    }
+-                }
+-                .frame(width: ScheduledSectionMetrics.badge, height: ScheduledSectionMetrics.badge)
+-                .accessibilityHidden(true)
+-                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                    HStack(spacing: PigSpacing.xs) {
+-                        Text(rule.match).font(.system(size: RecordedText.row, weight: .bold)).lineLimit(1)
+-                        SportFollowStar(followed: team.followed)
+-                    }
+-                    if let detail {
+-                        Text(detail).font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary).lineLimit(1)
+-                    }
+-                }
+-                .frame(maxWidth: .infinity, alignment: .leading)
+-                Text(coverage).font(.system(size: RecordedText.meta)).lineLimit(2)
+-                    .frame(width: ScheduledSectionMetrics.coverageWidth, alignment: .leading)
+-                    .accessibilityIdentifier("recurring.coverage.\(rule.id)")
+-                HStack(spacing: PigSpacing.xs) {
+-                    if let nextMark { PigRecordingMark(state: nextMark).accessibilityHidden(true) }
+-                    Text(nextWords).font(.system(size: RecordedText.meta)).foregroundStyle(hasNext ? Color.pigText : Color.pigSecondary)
+-                        .pigFigures().lineLimit(1)
+-                }
+-                .frame(width: ScheduledSectionMetrics.nextWidth, alignment: .leading)
+-                .accessibilityIdentifier("recurring.next.\(rule.id)")
+-            }
+-            .padding(ScheduledSectionMetrics.rowPadding)
+-            .frame(maxWidth: .infinity, minHeight: ScheduledSectionMetrics.rowHeight, alignment: .leading)
++            RuleRowLabel(rule: rule, team: team, detail: detail, coverage: coverage, nextWords: nextWords, nextMark: nextMark, hasNext: hasNext,
++                         client: model.client, phone: phone)
+             .background(team.followed ? Color.pigSelection : .clear,
+                         in: RoundedRectangle(cornerRadius: PigRadius.compact, style: .continuous))
+             .contentShape(Rectangle())
+@@ -741,6 +748,94 @@ struct RecordingsRecurringSection: View {
+     }
+ }
+ 
++/// A rule's row: in columns; on the iPhone its coverage and its next recording under its name.
++private struct RuleRowLabel: View {
++    let rule: RecordingRule
++    let team: (logo: String?, followed: Bool)
++    let detail: String?
++    let coverage: String
++    let nextWords: String
++    let nextMark: PigRecordingState?
++    let hasNext: Bool
++    let client: APIClient
++    let phone: Bool
++
++    var body: some View {
++        #if os(iOS)
++        if phone { onPhone } else { columns }
++        #else
++        columns
++        #endif
++    }
++
++    @ViewBuilder
++    private var badge: some View {
++        if rule.kind == "team" || rule.kind == "sport" {
++            SportBadge(name: rule.match, logo: team.logo, league: "", client: client,
++                       size: ScheduledSectionMetrics.badge, monogram: RecordingsTV.monogram(rule.match))
++        } else {
++            Color.clear
++        }
++    }
++
++    #if os(iOS)
++    private var onPhone: some View {
++        HStack(alignment: .center, spacing: PigSpacing.m) {
++            badge
++                .frame(width: ScheduledSectionMetrics.badge, height: ScheduledSectionMetrics.badge)
++                .accessibilityHidden(true)
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                HStack(spacing: PigSpacing.xs) {
++                    Text(rule.match).font(.system(size: RecordedPhoneMetrics.rowTitle, weight: .bold)).lineLimit(1)
++                    SportFollowStar(followed: team.followed)
++                }
++                Text([detail, coverage].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(Color.pigSecondary).lineLimit(2)
++                    .accessibilityIdentifier("recurring.coverage.\(rule.id)")
++                HStack(spacing: PigSpacing.xs) {
++                    if let nextMark { PigRecordingMark(state: nextMark, size: 12).accessibilityHidden(true) }
++                    Text(nextWords).foregroundStyle(hasNext ? Color.pigText : Color.pigSecondary).pigFigures().lineLimit(1)
++                }
++                .accessibilityIdentifier("recurring.next.\(rule.id)")
++            }
++            .font(.system(size: RecordedPhoneMetrics.rowDetail))
++            .frame(maxWidth: .infinity, alignment: .leading)
++        }
++        .padding(RecordedPhoneMetrics.rowPadding)
++        .frame(maxWidth: .infinity, minHeight: ScheduledSectionMetrics.rowHeight, alignment: .leading)
++    }
++    #endif
++
++    private var columns: some View {
++        HStack(alignment: .center, spacing: ScheduledSectionMetrics.columnGap) {
++            badge
++                .frame(width: ScheduledSectionMetrics.badge, height: ScheduledSectionMetrics.badge)
++                .accessibilityHidden(true)
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                HStack(spacing: PigSpacing.xs) {
++                    Text(rule.match).font(.system(size: RecordedText.row, weight: .bold)).lineLimit(1)
++                    SportFollowStar(followed: team.followed)
++                }
++                if let detail {
++                    Text(detail).font(.system(size: RecordedText.meta)).foregroundStyle(Color.pigSecondary).lineLimit(1)
++                }
++            }
++            .frame(maxWidth: .infinity, alignment: .leading)
++            Text(coverage).font(.system(size: RecordedText.meta)).lineLimit(2)
++                .frame(width: ScheduledSectionMetrics.coverageWidth, alignment: .leading)
++                .accessibilityIdentifier("recurring.coverage.\(rule.id)")
++            HStack(spacing: PigSpacing.xs) {
++                if let nextMark { PigRecordingMark(state: nextMark).accessibilityHidden(true) }
++                Text(nextWords).font(.system(size: RecordedText.meta)).foregroundStyle(hasNext ? Color.pigText : Color.pigSecondary)
++                    .pigFigures().lineLimit(1)
++            }
++            .frame(width: ScheduledSectionMetrics.nextWidth, alignment: .leading)
++            .accessibilityIdentifier("recurring.next.\(rule.id)")
++        }
++        .padding(ScheduledSectionMetrics.rowPadding)
++        .frame(maxWidth: .infinity, minHeight: ScheduledSectionMetrics.rowHeight, alignment: .leading)
++    }
++}
++
+ /// The rule's pop-up (Mock 22): its header, then its one action, "Stop recording Arsenal games" (focused). No Keep button
+ /// (Back or a tap outside closes it) and no confirmation.
+ struct RuleOptionsCard: View {
+@@ -761,9 +856,7 @@ struct RuleOptionsCard: View {
+             .focused($focused)
+             .accessibilityIdentifier("recurring.option.stop")
+         }
+-        .padding(RecordedHeaderMetrics.cardPadding)
+-        .frame(width: RecordedHeaderMetrics.cardWidth)
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
++        .recordedPopUp()
+         #if os(tvOS)
+         .focusSection()
+         .onExitCommand(perform: cover == nil ? close : nil)
+diff --git a/PigKit/Sources/SportUI/RecordedPage+SportUI.swift b/PigKit/Sources/SportUI/RecordedPage+SportUI.swift
+index 036b7b56..d0026881 100644
+--- a/PigKit/Sources/SportUI/RecordedPage+SportUI.swift
++++ b/PigKit/Sources/SportUI/RecordedPage+SportUI.swift
+@@ -36,6 +36,7 @@ package enum RecordedHeaderMetrics {
+ /// A pop-up's row (Mocks 14, 17): words at the left, a value at the right, a full-width target.
+ package struct RecordedRowStyle: ButtonStyle {
+     @Environment(\.isFocused) private var focused
++    @Environment(\.pigPopUpInSheet) private var inSheet
+ 
+     package func makeBody(configuration: Configuration) -> some View {
+         let shape = RoundedRectangle(cornerRadius: PigRadius.inner, style: .continuous)
+@@ -51,7 +52,7 @@ package struct RecordedRowStyle: ButtonStyle {
+         configuration.label
+             .font(.system(size: RecordedText.row, weight: .semibold))
+             .padding(.horizontal, PigSpacing.m).padding(.vertical, PigSpacing.s)
+-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
++            .frame(maxWidth: .infinity, minHeight: inSheet ? PigSheetRowMetrics.height : 44, alignment: .leading)
+             .background(Color.pigFillSecondary, in: shape)
+             .contentShape(shape)
+             .opacity(PigPress.opacity(pressed: configuration.isPressed))
+diff --git a/PigTVTests/RecordingsHomeResetSourceTests.swift b/PigTVTests/RecordingsHomeResetSourceTests.swift
+index 6a50c23e..7e1bfd1f 100644
+--- a/PigTVTests/RecordingsHomeResetSourceTests.swift
++++ b/PigTVTests/RecordingsHomeResetSourceTests.swift
+@@ -14,7 +14,7 @@ final class RecordingsHomeResetSourceTests: XCTestCase {
+         XCTAssertTrue(view.contains("onChange(of: navigation.homeRequests"), "RecordingsView observes the request counter")
+         let block = try XCTUnwrap(view.range(of: "onChange(of: navigation.homeRequests")).upperBound
+         let body = String(view[block...].prefix(500))
+-        for reset in ["path = []", "page = nil", "asking = nil"] {
++        for reset in ["path = []", "asking = nil", "navigation.section = .recorded"] {
+             XCTAssertTrue(body.contains(reset), "the home request must set \(reset)")
+         }
+     }
+diff --git a/PigTVTests/RecordingsPhoneTests.swift b/PigTVTests/RecordingsPhoneTests.swift
+new file mode 100644
+index 00000000..b2817f1a
+--- /dev/null
++++ b/PigTVTests/RecordingsPhoneTests.swift
+@@ -0,0 +1,161 @@
++import SwiftUI
++import XCTest
++@testable import GuideCore
++@testable import GuideUI
++@testable import PigBase
++@testable import PigKit
++@testable import PigShared
++@testable import PigState
++@testable import RecordingsCore
++@testable import RecordingsUI
++@testable import SportCore
++
++/// The iPhone's Recordings: the iPad's in one column (iPhone design spec, section 2).
++final class RecordingsPhoneTests: XCTestCase {
++    func testOneFullWidthCardAcrossAndTheOthersUnchanged() {
++        var layout = RecordedLayout(width: 390, height: 700)
++        layout.phone = true
++        #if os(iOS)
++        XCTAssertEqual(layout.margin, 16)
++        XCTAssertEqual(layout.cardWidth, 358)
++        #endif
++        XCTAssertEqual(layout.columns, 1)
++        XCTAssertEqual(layout.cardHeight, 124)
++        XCTAssertEqual(layout.rowGap, 8)
++        let wide = RecordedLayout(width: 1366, height: 900)
++        XCTAssertEqual(wide.columns, 3)
++        XCTAssertEqual(wide.rowGap, RecordedLayout.gap)
++        XCTAssertEqual(wide.sectionGap, PigSpacing.section)
++    }
++}
++
++#if os(iOS)
++/// The page as an iPhone draws it. Holds and pulls stay in PigTVUITests.
++@MainActor
++final class RecordingsPhoneHostedTests: XCTestCase {
++    private var wasPad = false
++    private var screen: HostedScreen?
++    private let phone = CGSize(width: 390, height: 844)
++
++    override func setUp() async throws {
++        wasPad = PadIdiom.isPad
++        PadIdiom.isPad = false
++    }
++
++    override func tearDown() async throws {
++        screen?.close()
++        screen = nil
++        PadIdiom.isPad = wasPad
++    }
++
++    private func open(_ section: RecordedRules.Section = .recorded, partWatched: Int = 0, state: String? = nil,
++                      problems: Bool = false) async throws -> (HostedScreen, BrowseModel) {
++        let app = AppModel()
++        app.injectHomeFixture()
++        let browse = try XCTUnwrap(app.browse)
++        GuideFixtures.addSchedules(to: browse)
++        let now = Date().timeIntervalSince1970 * 1000
++        let more: [[String: Any]] = (0..<partWatched).map { index in
++            ["id": 700 + index, "title": "Film \(index)", "status": "completed", "started_at": now - Double(index + 1) * 60_000,
++             "duration_sec": 6000, "position_sec": 1500, "watched": false, "channel_name": "SBS"]
++        }
++        browse.recordings += try JSONDecoder().decode([Recording].self, from: JSONSerialization.data(withJSONObject: more))
++        if let state { browse.setRecordingsFixtureState(state) }
++        if problems {
++            let row: [String: Any] = ["id": 801, "title": "The Headland", "channel_name": "ABC TV", "program_start": now - 1000,
++                                      "program_end": now, "status": "missed"]
++            browse.schedules.append(try JSONDecoder().decode(ScheduledRecording.self, from: JSONSerialization.data(withJSONObject: row)))
++        }
++        browse.recordingsNavigation.section = section
++        let shown = try HostedScreen(RecordingsView(model: browse, presenter: app.presenter)
++            .overlay(alignment: .bottom) { UndoToast(presenter: app.presenter) }
++            .pigPopUpHost(PigPopUpHost()), size: phone)
++        screen = shown
++        try await shown.find("recordings.section.recorded", "the Recordings page")
++        return (shown, browse)
++    }
++
++    private func press(_ screen: HostedScreen, _ identifier: String, file: StaticString = #filePath, line: UInt = #line) async throws {
++        let element = try await screen.find(identifier, file: file, line: line)
++        XCTAssertTrue(element.press(), "\(identifier) does nothing", file: file, line: line)
++    }
++
++    private func cards(_ screen: HostedScreen, _ prefix: String) -> [HostedScreen.Element] {
++        screen.elements.filter { $0.identifier.hasPrefix("recorded.card.\(prefix):") && $0.isButton }
++    }
++
++    func testTheSwitchThenContinueWatchingThenTheLibraryInOneColumn() async throws {
++        let (screen, _) = try await open(partWatched: 3)
++        let parts = try await [screen.find("recordings.section.recorded"), screen.find("recordings.section.scheduled"),
++                               screen.find("recordings.section.recurring")].map(\.frame)
++        XCTAssertEqual(parts[0].width, parts[2].width, accuracy: 1, "three equal parts")
++        XCTAssertEqual(parts[2].maxX, 374, accuracy: 1)
++        let continuing = try await screen.find("recorded.continue").frame, library = try await screen.find("recorded.library").frame
++        XCTAssertLessThan(parts[0].maxY, continuing.minY)
++        XCTAssertLessThan(continuing.maxY, library.minY)
++        XCTAssertEqual(cards(screen, "c").count, 2, "the two newest")
++        for card in cards(screen, "c") + cards(screen, "l") {
++            XCTAssertEqual(card.frame.minX, 16, accuracy: 1, card.identifier)
++            XCTAssertEqual(card.frame.width, 358, accuracy: 1, card.identifier)
++            XCTAssertEqual(card.frame.height, 124, accuracy: 1, card.identifier)
++        }
++        for gone in ["recordings.stack", "recordings.comingUp.card", "recorded.counts"] { XCTAssertFalse(screen.exists(gone), gone) }
++        try await press(screen, "recorded.continue.all")
++        try await screen.until("See all shows the rest in place") { self.cards(screen, "c").count > 2 }
++    }
++
++    func testAPartlyWatchedCardAsksFromTheBottom() async throws {
++        let (screen, _) = try await open(partWatched: 1)
++        try await press(screen, "recorded.card.c:r:700")
++        let resume = try await screen.find("recorded.choice.resume")
++        XCTAssertEqual(try await screen.find("pop.sheet").frame.width, 390, accuracy: 1)
++        XCTAssertEqual(resume.frame.width, 358, accuracy: 1)
++        XCTAssertGreaterThanOrEqual(resume.frame.height, 50)
++        XCTAssertTrue(screen.exists("recorded.choice.startAgain"))
++    }
++
++    func testTheFilterComesUpFromTheBottomAndItsChoiceApplies() async throws {
++        let (screen, browse) = try await open()
++        try await press(screen, "recorded.filter")
++        try await screen.find("recorded.filter.panel")
++        XCTAssertTrue(screen.exists("pop.sheet"))
++        try await press(screen, "recorded.filter.row.watch")
++        try await press(screen, "recorded.filter.option.Unwatched")
++        try await screen.find("recorded.filter.row.watch", "back on the rows")
++        XCTAssertTrue(browse.recordingsNavigation.recordedFilter.isActive)
++    }
++
++    func testAMissedRecordingIsAnAmberCardWhoseDeleteCanBeUndone() async throws {
++        let (screen, _) = try await open(problems: true)
++        let card = try await screen.find("recorded.card.l:a:schedule-801")
++        XCTAssertTrue(card.label.contains("Missed"), card.label)
++        XCTAssertEqual(card.frame.width, 358, accuracy: 1)
++        XCTAssertTrue(card.press())
++        try await press(screen, "attention.delete")
++        try await screen.find("undo.toast")
++        try await screen.until("it goes at once") { !screen.exists("recorded.card.l:a:schedule-801") }
++        try await press(screen, "undo.toast.undo")
++        try await screen.find("recorded.card.l:a:schedule-801", "Undo brings it back")
++    }
++
++    func testScheduledAndRecurringFitTheScreen() async throws {
++        for (section, prefix) in [(RecordedRules.Section.scheduled, "scheduled.row."), (.recurring, "recurring.row.")] {
++            let (screen, _) = try await open(section)
++            try await screen.until("\(section.rawValue)'s rows") { !screen.identifiers(startingWith: prefix).isEmpty }
++            for row in screen.elements where row.identifier.hasPrefix(prefix) && row.isButton {
++                XCTAssertGreaterThanOrEqual(row.frame.minX, 15, row.identifier)
++                XCTAssertLessThanOrEqual(row.frame.maxX, 375, row.identifier)
++            }
++            screen.close()
++        }
++        screen = nil
++    }
++
++    func testNothingRecordedIsWordsAndOneButton() async throws {
++        let (screen, _) = try await open(state: "empty")
++        try await screen.find("recordings.empty.action")
++        XCTAssertFalse(screen.says(PageWords.noRecordingsText), "no hint line")
++        XCTAssertFalse(screen.exists("recorded.filter"))
++    }
++}
++#endif
+diff --git a/PigTVTests/RecordingsStandardsTests.swift b/PigTVTests/RecordingsStandardsTests.swift
+index f0771188..06eceabf 100644
+--- a/PigTVTests/RecordingsStandardsTests.swift
++++ b/PigTVTests/RecordingsStandardsTests.swift
+@@ -16,7 +16,7 @@ final class RecordingsStandardsTests: XCTestCase {
+ 
+     func testARecordingBeingMadeIsTheRoseMarkAndSentenceCase() throws {
+         XCTAssertEqual(RecordingsHome.recordingWord, "Recording")
+-        let text = try source("RecordingsView.swift")
++        let text = try source("RecordedPage.swift")
+         XCTAssertFalse(text.contains("REC · NOW"))
+         XCTAssertFalse(text.contains("COMING UP"), "N2: sentence case")
+         XCTAssertTrue(text.contains("PigRecordingMark(state: .recording)"))
+diff --git a/PigTVTests/TouchJourneyRulesTests.swift b/PigTVTests/TouchJourneyRulesTests.swift
+index 51000b7a..ddc74b64 100644
+--- a/PigTVTests/TouchJourneyRulesTests.swift
++++ b/PigTVTests/TouchJourneyRulesTests.swift
+@@ -180,15 +180,15 @@ final class TouchJourneyRulesTests: XCTestCase {
+         try await screen.find("scheduled.row.90", "Undo brings it back")
+     }
+ 
+-    /// TouchColumnsUITests.testTheRecordingCardAndComingUpShareOneWidth, testTheIPhoneRecordingCardOffersDownload.
+-    func testTheIPhonesRecordingCardAndComingUpShareTheHeadersEdges() async throws {
++    /// TouchColumnsUITests.testTheRecordingCardAndComingUpShareOneWidth, as the one column it is now.
++    func testTheIPhonesRecordingsShareTheHeadersEdges() async throws {
+         try only(.phone)
+         let (screen, _, _) = try await open("recordings")
+-        let card = try await screen.find("recordings.stack.card").frame, coming = try await screen.find("recordings.comingUp.card").frame
+-        XCTAssertEqual(card.minX, coming.minX, accuracy: 1)
+-        XCTAssertEqual(card.maxX, coming.maxX, accuracy: 1)
+-        XCTAssertEqual(card.minX, 16, accuracy: 1, "the header's edge")
+-        try await screen.find("recording.download", "Download on the card")
++        let first = try await screen.find("recordings.section.recorded").frame, last = try await screen.find("recordings.section.recurring").frame
++        let card = try XCTUnwrap(screen.elements.first { $0.identifier.hasPrefix("recorded.card.l:") }, screen.summary).frame
++        XCTAssertEqual(first.minX, 16, accuracy: 1, "the header's edge")
++        XCTAssertEqual(card.minX, first.minX, accuracy: 1)
++        XCTAssertEqual(card.maxX, last.maxX, accuracy: 1)
+     }
+ 
+     // MARK: Guide
+diff --git a/PigTVUITests/PhoneUprightUITests.swift b/PigTVUITests/PhoneUprightUITests.swift
+index 71fa4a85..c24320ae 100644
+--- a/PigTVUITests/PhoneUprightUITests.swift
++++ b/PigTVUITests/PhoneUprightUITests.swift
+@@ -10,7 +10,7 @@ final class PhoneUprightUITests: XCTestCase {
+ 
+     @MainActor func testSportAndRecordingsStayUprightWhenThePhoneIsTurned() throws {
+         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("an iPhone only: an iPad turns everywhere") }
+-        for (screen, element) in [("home", "sport.front"), ("tab-recordings", "recordings.stack.card")] {
++        for (screen, element) in [("home", "sport.front"), ("tab-recordings", "recordings.section.recorded")] {
+             XCUIDevice.shared.orientation = .portrait
+             let app = XCUIApplication()
+             app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = screen
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index f97d8131..47f63f08 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -162,15 +162,15 @@ controls are not used for live play.
+   (`ScheduleTickets`); after a write the lists are read by a load that began after it (`loadRecordings(startedAfter:)`).
+   **Recordings (D-44 batch 5, Apple 119–122, R5-Recordings/Scheduled/View/Undo).** `RecordingsView` draws
+   the Recorded page on the Apple TV and iPad (Continue watching above the library, with the Recorded / Scheduled /
+-  Recurring pills; Mock 12, 1.17.0), and on the iPhone (and an iPad in a narrow split view) a paged card stack with
+-  Coming up as a fixed card at the bottom that opens Scheduled (the board's card wins over D-44's "pull-up sheet"
+-  wording). Selecting the tab returns it to this home page, its path, filter and cards reset
++  Recurring pills; Mock 12, 1.17.0). The iPhone (and an iPad in a narrow split view) draws the same page in one column
++  (`RecordedPage(phone:)`, its own parts in `RecordedPhone.swift`): the switch, the two newest part-watched cards and See
++  all, then the library, with a missed or failed recording as an amber card in its place by date (`RecordedPhoneEntry`).
++  A group's parts and the filter are sheets there. Selecting the tab returns it to this home page, its path, filter and cards reset
+   (`BrowseModel.recordingsNavigation`, bumped by `LibraryView.tabSelected`, 1.12.0). A game recording ("A v B") draws its two teams
+-  (`RecordingTeams`: the server's `teams` on the recording first (1.3.1), then the loaded C-R cards' competitors, only cached `/api/logo/` logos, else monogram discs). Failed
+-  recordings are on Scheduled only. **Scheduled** (`ScheduledPage.swift`): Coming up (every active schedule with its
+-  day, the rule's chip, Cancel/Stop, the clash reason and Record this one instead, which still confirms), the recording
+-  rules (`RecordingsStore.rules`, `reloadRules`; on/off and Remove) and Needs attention (missed/failed with Delete); on
+-  the iPhone the rules and Needs attention are tiles that push their own pages. **View recording** (`RecordingView`):
++  (`RecordingTeams`: the server's `teams` on the recording first (1.3.1), then the loaded C-R cards' competitors, only cached `/api/logo/` logos, else monogram discs). The
++  Apple TV and the iPad do not show failed recordings yet. **Scheduled** and **Recurring** (`ScheduledSection.swift`):
++  the bookings under their days and the rules in two groups (`RecordingsStore.rules`, `reloadRules`); a press opens the
++  one action, and a clash's Record this one instead still confirms. **View recording** (`RecordingView`):
+   full-width art, a state pill, the info bar (eyebrow, title, where it was left, the actions, the facts) pushed on the
+   same stack (and hosted by `AppPresenter.recording`). **Recording actions (1.5.0, `RecordingActions.swift`,
+   `PigPopUp.swift`):** a group's buttons are one width (`PigOneWidthRow`), words only; the verb is Watch everywhere
+diff --git a/docs/areas/recordings.md b/docs/areas/recordings.md
+index db63d3ba..02428014 100644
+--- a/docs/areas/recordings.md
++++ b/docs/areas/recordings.md
+@@ -4,7 +4,7 @@ The Recordings tab, the Record pop-up, rules, and downloads to an iPad or iPhone
+ 
+ | Looking for | File |
+ |---|---|
+-| The page | `RecordingsView`; Apple TV `RecordingsTV`, iPad `RecordingsPad`; `RecordedPage`, `ScheduledPage`, `ScheduledSection` |
++| The page | `RecordingsView`; Apple TV `RecordingsTV`, iPad `RecordingsPad`; `RecordedPage` (its iPhone parts `RecordedPhone`), `ScheduledSection`, `ScheduledRows` |
+ | Its data; what is shown first | `RecordingsData`, `RecordingsHome`; `RecordedRules`, `ScheduledRules` |
+ | The Record pop-up | `RecordPage`; rules `RecordPopUpRules` |
+ | Play, watched, delete, cancel, undo | `RecordingActions`, `RecordingsHome` (removals not yet confirmed) |
+@@ -20,7 +20,7 @@ The Recordings tab, the Record pop-up, rules, and downloads to an iPad or iPhone
+ - Record: `RecordPage*Tests`, `RecordPopUpRulesTests`, `RecordSheetTests`, `RecordPress*Tests`, `RecordAfter*Tests`, `QuickRecordPressReadTests`
+ - Schedules, clashes, rules: `Schedule*Tests`, `ScheduledRulesTests`, `RecordingClash*Tests`, `RecordingRuleActionTests`, `RecordingMoveTests`
+ - Cancel, delete, undo: `RecordingCancelCommittedTests`, `RecordedDeleteTests`, `RecordingUndoTests`, `Reconcile*Tests`, `Cancelling*Tests`, `RefusedAiring*Tests`
+-- The page: `RecordingsHome*Tests`, `RecordingsTVTests`, `RecordingsPadTests`, `RecordingsRowsTests`, `RecordedRulesTests`, `WatchedToggle*Tests`
++- The page: `RecordingsHome*Tests`, `RecordingsTVTests`, `RecordingsPadTests`, `RecordingsRowsTests`, `RecordedRulesTests`, `RecordingsPhoneTests`, `WatchedToggle*Tests`
+ - Downloads: `RecordingDownloadsTests`, `RemoveDownloadUndoTests`
+ 
+ **Screen tests:** `RecordingsUITests`, `RecordPageUITests`, `IPadRecordingsUITests`.

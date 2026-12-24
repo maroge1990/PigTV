@@ -1,0 +1,357 @@
+From e1a9baa47f25f18b86366dba2ec1eb5ce72efa2d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:03:23 +0000
+Subject: [PATCH 4/6] Search: Jump to and the pages Search pushed go
+
+Only the iPhone's old Search still had them.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/GuideUI/GuidePages.swift       |  44 -------
+ PigKit/Sources/GuideUI/GuideSheets.swift      | 118 ------------------
+ ...ePages+RecordingsUI.swift => AlsoOn.swift} |   0
+ .../SearchCore/GuideSheets+SearchCore.swift   |   9 +-
+ PigTVTests/GuideNoJumpTests.swift             |  32 ++---
+ PigTVTests/GuidePagesTests.swift              |  15 ---
+ docs/areas/guide.md                           |   2 +-
+ 7 files changed, 12 insertions(+), 208 deletions(-)
+ delete mode 100644 PigKit/Sources/GuideUI/GuidePages.swift
+ rename PigKit/Sources/RecordingsUI/{GuidePages+RecordingsUI.swift => AlsoOn.swift} (100%)
+
+diff --git a/PigKit/Sources/GuideUI/GuidePages.swift b/PigKit/Sources/GuideUI/GuidePages.swift
+deleted file mode 100644
+index d14dd3c9..00000000
+--- a/PigKit/Sources/GuideUI/GuidePages.swift
++++ /dev/null
+@@ -1,44 +0,0 @@
+-import SwiftUI
+-import PigBase
+-import PigState
+-
+-// D-44 (#49, Apple 108–110): the TV Guide's pages are pushed on its NavigationStack (Back pops, and the grid keeps its
+-// focus underneath): programme details, the channel page and Search. Routes carry stable ids (the channel's
+-// id and the programme's start), never offsets, and are resolved against the loaded guide when drawn.
+-
+-package enum GuideRoute: Hashable {
+-    case programme(channel: String, start: Double)
+-    case channel(String)
+-    /// Search (1.12.0, item 11: the Apple TV's page has no jump mode).
+-    case search
+-    #if os(iOS)
+-    /// Codex R1 #9: the same page opened from Jump to… on touch, so focus starts on the day (the iPhone keeps Jump to).
+-    case jump
+-    #endif
+-}
+-
+-/// #57: the channels and programmes Search opened, kept so a route resolves when the loaded guide does not have them
+-/// (the server's index looks further ahead than the loaded hours). The loaded guide's copy always wins: it is current.
+-package struct SearchFound {
+-    private var channels: [String: GuideChannel] = [:]
+-    private var programmes: [String: GuideProgramme] = [:]
+-
+-    mutating package func keep(_ channel: GuideChannel, _ programme: GuideProgramme? = nil) {
+-        channels[channel.id] = channel
+-        if let programme { programmes["\(channel.id)|\(programme.startTime)"] = programme }
+-    }
+-
+-    package func channel(id: String, in model: BrowseModel) -> GuideChannel? {
+-        model.guideChannel(id: id) ?? channels[id]
+-    }
+-
+-    package func programme(id: String, start: Double, in model: BrowseModel) -> (GuideChannel, GuideProgramme)? {
+-        guard let channel = channel(id: id, in: model) else { return nil }
+-        if let programme = channel.programmes.first(where: { $0.startTime == start }) ?? programmes["\(id)|\(start)"] {
+-            return (channel, programme)
+-        }
+-        return nil
+-    }
+-
+-    package init() {}
+-}
+diff --git a/PigKit/Sources/GuideUI/GuideSheets.swift b/PigKit/Sources/GuideUI/GuideSheets.swift
+index c1f9d0d0..58c7da30 100644
+--- a/PigKit/Sources/GuideUI/GuideSheets.swift
++++ b/PigKit/Sources/GuideUI/GuideSheets.swift
+@@ -9,34 +9,6 @@ import SearchCore
+ import SportCore
+ import SportUI
+ 
+-#if os(iOS)
+-/// Jump to's days and hours (touch only since 1.12.0: the Apple TV has none, item 11). Pure; tested.
+-nonisolated enum GuideJump {
+-    /// The time chips a row in Jump to (#57: four, so every label fits whole, "12 pm" included).
+-    static let hourColumns = 4
+-
+-    /// "Today", "Tomorrow", then "Wed 5"…, seven days from today.
+-    static func days(now: Date, calendar: Calendar = .current) -> [(date: Date, title: String)] {
+-        let today = calendar.startOfDay(for: now)
+-        return (0..<7).compactMap { offset in
+-            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { return nil }
+-            let title = offset == 0 ? "Today" : offset == 1 ? "Tomorrow" : day.formatted(.dateTime.weekday(.abbreviated).day())
+-            return (day, title)
+-        }
+-    }
+-
+-    /// `date` on `day`, keeping its hour (on the hour).
+-    static func moving(_ date: Date, toDay day: Date, calendar: Calendar = .current) -> Date {
+-        calendar.date(bySettingHour: calendar.component(.hour, from: date), minute: 0, second: 0, of: day) ?? day
+-    }
+-
+-    /// `date` at `hour`:00, keeping its day.
+-    static func moving(_ date: Date, toHour hour: Int, calendar: Calendar = .current) -> Date {
+-        calendar.date(bySettingHour: hour, minute: 0, second: 0, of: date) ?? date
+-    }
+-}
+-#endif
+-
+ /// What Search's rows do (#57, D-66). The Guide's page and the app-level page (every tab's magnifier) each supply their
+ /// own: the Guide plays from its grid, the app-level page closes itself first.
+ package struct SearchActions {
+@@ -90,13 +62,6 @@ package struct GuideSearchPage: View {
+     /// still loading, failed, or loaded), and searches again when a load finishes.
+     package let model: BrowseModel
+     private let guideStore: GuideStore
+-    #if os(iOS)
+-    /// The grid can be moved (not the iPhone's upright On now list).
+-    package let canJump: Bool
+-    /// Jump to… opened the page: focus starts on the selected day, not the search field.
+-    package let startWithJump: Bool
+-    package let showGuide: (Date) -> Void
+-    #endif
+     package let openChannel: (GuideChannel) -> Void
+     package let openProgramme: (GuideChannel, GuideProgramme) -> Void
+     package var pushedFrom: String? = nil
+@@ -116,33 +81,9 @@ package struct GuideSearchPage: View {
+     /// What the account follows (Settings › Sport's model), read when the page opens: Follow is offered in a followed
+     /// league only. nil without the server's `sportFollows`.
+     @State private var follows: SportFollows?
+-    #if os(iOS)
+-    @State private var date: Date
+-    private enum Focus: Hashable { case field, day(Int) }
+-    @Environment(\.horizontalSizeClass) private var sizeClass
+-    #else
+     private enum Focus: Hashable { case field }
+-    #endif
+     @FocusState private var focus: Focus?
+ 
+-    #if os(iOS)
+-    /// Touch: Jump to beside Search when `canJump` (no jump when the defaults are left).
+-    package init(model: BrowseModel, date: Date = Date(), canJump: Bool = false, startWithJump: Bool = false,
+-         openChannel: @escaping (GuideChannel) -> Void, openProgramme: @escaping (GuideChannel, GuideProgramme) -> Void,
+-         showGuide: @escaping (Date) -> Void = { _ in }, pushedFrom: String? = nil, actions: SearchActions = .none) {
+-        self.model = model
+-        self.guideStore = model.guideStore
+-        _date = State(initialValue: date)
+-        self.canJump = canJump
+-        self.startWithJump = startWithJump
+-        self.showGuide = showGuide
+-        self.openChannel = openChannel
+-        self.openProgramme = openProgramme
+-        self.pushedFrom = pushedFrom
+-        self.actions = actions
+-        _runner = StateObject(wrappedValue: Self.runner(for: model))
+-    }
+-    #else
+     package init(model: BrowseModel,
+          openChannel: @escaping (GuideChannel) -> Void, openProgramme: @escaping (GuideChannel, GuideProgramme) -> Void,
+          pushedFrom: String? = nil, actions: SearchActions = .none) {
+@@ -154,7 +95,6 @@ package struct GuideSearchPage: View {
+         self.actions = actions
+         _runner = StateObject(wrappedValue: Self.runner(for: model))
+     }
+-    #endif
+ 
+     /// The server's search, except in the offline fixtures (no server); the loaded guide's when it answers 404.
+     package static func runner(for model: BrowseModel) -> LibrarySearchRunner {
+@@ -185,27 +125,9 @@ package struct GuideSearchPage: View {
+ 
+     package var body: some View {
+         DetailPage(pushedFrom: pushedFrom) {
+-            #if os(iOS)
+-            // Codex R1 #9: touch keeps Jump to beside (the iPad's regular width) or under (the iPhone) Search.
+-            if sizeClass == .regular {
+-                HStack(alignment: .top, spacing: PigSpacing.section) {
+-                    searchColumn.frame(maxWidth: .infinity, alignment: .leading)
+-                    if canJump { jumpPanel.frame(width: 340) }
+-                }
+-            } else {
+-                searchColumn
+-                if canJump { jumpPanel }
+-            }
+-            #else
+-            // 1.12.0 (item 11): the Apple TV's Search page alone (no day and hour panel beside it).
+             searchColumn.frame(maxWidth: .infinity, alignment: .leading)
+-            #endif
+         }
+-        #if os(iOS)
+-        .defaultFocus($focus, startWithJump && canJump ? .day(selectedDay) : .field)
+-        #else
+         .defaultFocus($focus, .field)
+-        #endif
+         .onAppear {
+             recent = RecentSearches().all
+             // Back from a result's page: a search that leaving interrupted runs again.
+@@ -475,46 +397,6 @@ package struct GuideSearchPage: View {
+         .accessibilityIdentifier("search.recording.\(recording.id)")
+     }
+ 
+-    #if os(iOS)
+-    // MARK: Jump to (touch only since 1.12.0, Codex R1 #9)
+-
+-    private var selectedDay: Int {
+-        GuideJump.days(now: Date()).firstIndex { Calendar.current.isDate($0.date, inSameDayAs: date) } ?? 0
+-    }
+-
+-    private var jumpPanel: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.m) {
+-            Text("Jump to").font(DetailType.pageTitle).accessibilityAddTraits(.isHeader)
+-            sectionTitle("Day")
+-            FlowChips(spacing: PigSpacing.s) {
+-                ForEach(Array(GuideJump.days(now: Date()).enumerated()), id: \.offset) { index, day in
+-                    Button(day.title) { date = GuideJump.moving(date, toDay: day.date) }
+-                        .buttonStyle(GuideFilterStyle(selected: Calendar.current.isDate(day.date, inSameDayAs: date)))
+-                        .focused($focus, equals: .day(index))
+-                }
+-            }
+-            sectionTitle("Time")
+-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: PigSpacing.s), count: hourColumns), spacing: PigSpacing.s) {
+-                ForEach(0..<24, id: \.self) { hour in
+-                    Button { date = GuideJump.moving(date, toHour: hour) } label: {
+-                        Text(GuideJump.moving(Date(), toHour: hour).formatted(.dateTime.hour()))
+-                            .pigFigures().lineLimit(1).pigMinimumScale(0.7, size: PigType.body).frame(maxWidth: .infinity)
+-                    }
+-                    .buttonStyle(GuideFilterStyle(selected: Calendar.current.component(.hour, from: date) == hour))
+-                }
+-            }
+-            Text(date.formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute()))
+-                .font(DetailType.meta).foregroundStyle(Color.pigSecondary).pigFigures()
+-            Button("Show guide", systemImage: "calendar") { showGuide(date) }
+-                .pigPrimaryButton()
+-        }
+-        .padding(DetailMetrics.heroPadding / 1.6)
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
+-    }
+-
+-    /// Four hours a row on every device.
+-    private var hourColumns: Int { GuideJump.hourColumns }
+-    #endif
+ }
+ 
+ /// Chips that wrap onto more lines when the row is full.
+diff --git a/PigKit/Sources/RecordingsUI/GuidePages+RecordingsUI.swift b/PigKit/Sources/RecordingsUI/AlsoOn.swift
+similarity index 100%
+rename from PigKit/Sources/RecordingsUI/GuidePages+RecordingsUI.swift
+rename to PigKit/Sources/RecordingsUI/AlsoOn.swift
+diff --git a/PigKit/Sources/SearchCore/GuideSheets+SearchCore.swift b/PigKit/Sources/SearchCore/GuideSheets+SearchCore.swift
+index ba2ff737..8790a729 100644
+--- a/PigKit/Sources/SearchCore/GuideSheets+SearchCore.swift
++++ b/PigKit/Sources/SearchCore/GuideSheets+SearchCore.swift
+@@ -2,12 +2,9 @@ import SwiftUI
+ import GuideCore
+ import PigBase
+ 
+-// D-44 (Apple 110, #57's Apple half, R5-Search-*), D-66: Search, pushed on the TV Guide's NavigationStack, or opened by any tab's magnifier (the app-level page, `AppSearchHost`). Search asks the
+-// server's index (`LibrarySearchRunner`: teams, games, programmes, channels, recordings), grouped in that order, four rows
+-// a group then "Show all"; an older server (404) is searched through the loaded guide as before (channels by name,
+-// programmes in the next 24 hours by title), off the main actor. Before typing: this device's recent searches.
+-// 1.12.0 (Codex R1 #9): item 11's removal is the Apple TV's only; touch keeps the day and hour panel beside Search (a day,
+-// an hour, then its button moves the grid there), as before 1.12.0.
++// #57: Search asks the server's index (`LibrarySearchRunner`: teams, games, programmes, channels, recordings); an older
++// server (404) is searched through the loaded guide (channels by name, programmes in the next 24 hours by title), off the
++// main actor.
+ 
+ /// The search over the loaded guide. Pure; tested (GuidePagesTests).
+ nonisolated package enum GuideSearch {
+diff --git a/PigTVTests/GuideNoJumpTests.swift b/PigTVTests/GuideNoJumpTests.swift
+index 7c83a9f8..ac758492 100644
+--- a/PigTVTests/GuideNoJumpTests.swift
++++ b/PigTVTests/GuideNoJumpTests.swift
+@@ -2,11 +2,11 @@ import XCTest
+ 
+ /// 1.12.0 (item 11, T4; Mark 05:58Z): "just remove the jump to button, keep the remainder of tv-guide exactly as it is".
+ /// The Jump to… button and the page's jump mode are gone from the Apple TV (the iPad dropped Jump to in 1.9.0 G4), and
+-/// from the iPhone's Guide too: sideways it has the iPad's day buttons (iPhone design, 22 Dec 2026). The Search page stays.
++/// from the iPhone too: its Guide has the iPad's day buttons sideways, its Search only searches (iPhone design, 22 Dec 2026).
+ /// Source scans of what the tvOS build compiles (`SourceScope.appleTV`; the Guide's views are SwiftUI).
+ final class GuideNoJumpTests: XCTestCase {
+-    private let files = ["GuideView.swift", "GuideDayStrip.swift", "GuideSheets.swift", "GuidePages.swift",
+-                         "AppSearchHost.swift", "AppPresenter.swift", "PigTVApp.swift", "GuideChrome.swift", "LibraryView.swift"]
++    private let files = ["GuideView.swift", "GuideDayStrip.swift", "GuideSheets.swift",
++                         "AppPresenter.swift", "PigTVApp.swift", "GuideChrome.swift", "LibraryView.swift"]
+ 
+     func testNoJumpToRemainsOnTheTV() throws {
+         for file in files {
+@@ -19,28 +19,12 @@ final class GuideNoJumpTests: XCTestCase {
+         }
+     }
+ 
+-    func testTheTVGuideRouteHasNoJumpCase() throws {
+-        let pages = SourceScope.appleTV(try SourceFiles.text("GuidePages.swift"))
+-        XCTAssertFalse(pages.contains("search(jump") || pages.contains("case jump"), "the TV's GuideRoute has no jump mode")
+-        XCTAssertTrue(pages.contains("case search"), "the Search page stays a page")
+-        let view = SourceScope.appleTV(try SourceFiles.text("GuideView.swift"))
+-        XCTAssertFalse(view.contains("jump: true") || view.contains("jump: false") || view.contains(".jump"))
+-    }
+-
+-    /// The iPhone's Guide moves through the days with the day buttons; the app-level Search keeps its own day and hour
+-    /// panel and its route to the Guide.
+-    func testTheGuideHasDayButtonsAndSearchKeepsItsJump() throws {
+-        let view = try SourceFiles.text("GuideView.swift")
+-        XCTAssertFalse(view.contains("Jump to…"), "no Jump to… on any Guide")
+-        XCTAssertTrue(view.contains("app.presenter.guideJump"), "the app-level Search's Show guide reaches the Guide")
+-        let sheets = try SourceFiles.text("GuideSheets.swift")
+-        for word in ["nonisolated enum GuideJump", "private var jumpPanel", "Button(\"Show guide\"", "startWithJump && canJump"] {
+-            XCTAssertTrue(sheets.contains(word), "GuideSheets lost \(word)")
++    /// Every device moves through the days with its day buttons, and Search only searches.
++    func testNoDeviceHasJumpTo() throws {
++        for file in ["GuideView.swift", "GuideSheets.swift", "SearchPhone.swift", "SearchTabPad.swift"] {
++            let text = try SourceFiles.text(file)
++            XCTAssertFalse(text.contains("Jump to…"), file)
+         }
+-        let host = try SourceFiles.text("AppSearchHost.swift")
+-        XCTAssertTrue(host.contains("presenter.guideJump = date") && host.contains("canJump: canJump"))
+-        let pages = try SourceFiles.text("GuidePages.swift")
+-        XCTAssertTrue(pages.contains("case jump"))
+     }
+ 
+     /// 1.12.0 (item 11, Mark 15 Dec 10:50Z, decision card): the Jump to chip goes entirely and is NOT replaced by a
+diff --git a/PigTVTests/GuidePagesTests.swift b/PigTVTests/GuidePagesTests.swift
+index d39eba1c..95bf8e36 100644
+--- a/PigTVTests/GuidePagesTests.swift
++++ b/PigTVTests/GuidePagesTests.swift
+@@ -63,19 +63,4 @@ final class GuidePagesTests: XCTestCase {
+         XCTAssertEqual(GuideSearch.run("india", in: [fox], now: now).programmes.map(\.programme.title), ["Australia v India · 1st Test"],
+                        "the programme on now is included")
+     }
+-
+-    #if os(iOS)
+-    // Codex R1 #9: touch keeps Jump to (the Apple TV has none since 1.12.0, item 11).
+-    func testJumpToKeepsTheHourAcrossDaysAndTheDayAcrossHours() {
+-        let days = GuideJump.days(now: now, calendar: utc)
+-        XCTAssertEqual(days.count, 7)
+-        XCTAssertEqual(days.prefix(2).map(\.title), ["Today", "Tomorrow"])
+-        let eight = GuideJump.moving(now, toHour: 20, calendar: utc)
+-        XCTAssertEqual(utc.component(.hour, from: eight), 20)
+-        XCTAssertTrue(utc.isDate(eight, inSameDayAs: now))
+-        let tomorrowAtEight = GuideJump.moving(eight, toDay: days[1].date, calendar: utc)
+-        XCTAssertEqual(utc.component(.hour, from: tomorrowAtEight), 20)
+-        XCTAssertTrue(utc.isDate(tomorrowAtEight, inSameDayAs: days[1].date))
+-    }
+-    #endif
+ }
+diff --git a/docs/areas/guide.md b/docs/areas/guide.md
+index 75e3d485..1747a99d 100644
+--- a/docs/areas/guide.md
++++ b/docs/areas/guide.md
+@@ -10,7 +10,7 @@ The TV Guide: a UIKit grid on Apple TV and iPad, on iPhone a list of what is on
+ | Categories and headings | `GuideCategories`, `GuideHeadings` |
+ | Cards for a programme or channel | Apple TV `GuideTVCards`, `GuideTVCardRules`; iPad `GuidePadCards`, `GuidePadViews`, `GuidePadRules` |
+ | iPhone | upright `OnNowList`; sideways the grid under `GuidePhoneBand` (`GuidePhoneViews`); cards `GuidePhoneCards`; sizes and words `GuidePhoneRules` |
+-| Search's page and routes, Apple TV's long press | `GuidePages`, `GuideSheets`, `ProgrammeMenu`, `GuideWatchOnCard` |
++| Apple TV's long press; the search runner (`GuideSheets`) | `GuideSheets`, `ProgrammeMenu`, `GuideWatchOnCard` |
+ | Speed readout | `GuidePerfProbe`, `GuidePerf`, `GuideSpeedReadout` |
+ | Fixture data | `GuideFixtures`, `GuideFixturesProduction` |
+ 

@@ -1,0 +1,1304 @@
+From ed8db66a13cb67b0c44cfa664a3a97fd2b195fa7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:43:50 +0000
+Subject: [PATCH 03/10] Recordings: the iPhone's old Scheduled pages go
+
+Scheduled, its rules list, Needs attention and their placeholders and words were only the iPhone's old page. The rules'
+on/off switches go with them: Recurring's row stops the recording, with Undo, as on the Apple TV and the iPad.
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ .../PigBase/PagePlaceholders+PigBase.swift    |  56 --
+ PigKit/Sources/PigBase/PageState.swift        |   3 -
+ .../PigBase/RecordingsView+PigBase.swift      |  22 +-
+ .../RecordingsCore/ScheduledRules.swift       |   4 +-
+ .../Sources/RecordingsUI/RecordingsView.swift | 146 +----
+ .../Sources/RecordingsUI/ScheduledPage.swift  | 607 ------------------
+ .../Sources/RecordingsUI/ScheduledRows.swift  |  29 -
+ PigKit/Sources/SportCore/RecordedRules.swift  |   4 -
+ .../SportCore/RecordingsHome+SportCore.swift  |  21 -
+ PigTVTests/BrandRulesTests.swift              |   2 +-
+ PigTVTests/PageStatesTests.swift              |   3 +-
+ PigTVTests/PigSwitchTests.swift               |  12 +-
+ PigTVTests/PlaceholderWidthTests.swift        |  16 +-
+ PigTVTests/RecordedRulesTests.swift           |   4 +-
+ PigTVTests/RecordingsHomeTests.swift          |  32 +-
+ PigTVTests/RecordingsPhoneTests.swift         |   1 -
+ PigTVTests/RecordingsStandardsTests.swift     |   6 +-
+ PigTVTests/ScheduledRulesTests.swift          |   2 +-
+ docs/ARCHITECTURE.md                          |   2 +-
+ 19 files changed, 26 insertions(+), 946 deletions(-)
+ delete mode 100644 PigKit/Sources/RecordingsUI/ScheduledPage.swift
+
+diff --git a/PigKit/Sources/PigBase/PagePlaceholders+PigBase.swift b/PigKit/Sources/PigBase/PagePlaceholders+PigBase.swift
+index e9d7a0da..eafeb1cf 100644
+--- a/PigKit/Sources/PigBase/PagePlaceholders+PigBase.swift
++++ b/PigKit/Sources/PigBase/PagePlaceholders+PigBase.swift
+@@ -64,62 +64,6 @@ package struct SearchResultsPlaceholder: View {
+     package init() {}
+ }
+ 
+-/// The Coming up strip (Apple TV, iPad) and card (iPhone) while the schedules load: a surface of their size, no
+-/// "Nothing scheduled" before the answer.
+-package struct ComingUpPlaceholder: View {
+-    package var card = false
+-    package var body: some View {
+-        PigLoadingPage(identifier: "recordings.comingUp.loading") {
+-            PigPlaceholderBlock(height: card ? RecordingsMetrics.comingUpCardHeight : RecordingsMetrics.comingUpStripHeight,
+-                                radius: card ? PigRadius.hero : PigRadius.card) {
+-                HStack(spacing: PigSpacing.m) {
+-                    PigPlaceholderBar(width: card ? 140 : 120)
+-                    if !card {
+-                        PigPlaceholderBar(width: 260)
+-                        PigPlaceholderBar(width: 260)
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    package init(card: Bool = false) {
+-        self.card = card
+-    }
+-}
+-#if os(iOS)
+-/// The iPhone's recording card (`RecordingStackCard`): the art, the kicker and title, Play and More.
+-package struct RecordingsPhonePlaceholder: View {
+-    package var body: some View {
+-        PigLoadingPage(identifier: "recordings.loading") {
+-            VStack(alignment: .leading, spacing: 0) {
+-                // The art gives way when the screen is short (an iPhone on its side), as the real card's does inside its
+-                // page view: the page's header stays on screen (review of 207).
+-                PigPlaceholderBlock(radius: 0).frame(minHeight: 0, maxHeight: RecordingsMetrics.phoneCardHeight * 0.58)
+-                    .layoutPriority(1)
+-                VStack(alignment: .leading, spacing: PigSpacing.m) {
+-                    PigPlaceholderBar(width: 140)
+-                    PigPlaceholderBar(width: 220, height: PigPlaceholderMetrics.title)
+-                    HStack(spacing: PigSpacing.m) {
+-                        Capsule().fill(Color.pigBorder).frame(height: 50)
+-                        PigPlaceholderDisc(size: 50)
+-                    }
+-                    .padding(.top, PigSpacing.s)
+-                }
+-                .padding(PigSpacing.l)
+-                Spacer(minLength: 0)
+-            }
+-            .frame(maxHeight: RecordingsMetrics.phoneCardHeight)
+-            .background(Color.pigSurface)
+-            .clipShape(RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
+-        }
+-        .layoutPriority(1) // its full height before the page's spacer below it, where the screen has room
+-    }
+-
+-    package init() {}
+-}
+-#endif
+-
+ /// Scheduled's Coming up (and the rules column): rows of the day and time, the title and its line, and the row's button.
+ package struct ScheduledRowsPlaceholder: View {
+     package var rows = 4
+diff --git a/PigKit/Sources/PigBase/PageState.swift b/PigKit/Sources/PigBase/PageState.swift
+index 4f32c315..e048b4cc 100644
+--- a/PigKit/Sources/PigBase/PageState.swift
++++ b/PigKit/Sources/PigBase/PageState.swift
+@@ -287,9 +287,6 @@ nonisolated package enum PageWords {
+     package static let scheduledFailed = PageFailure(reason: .couldNotLoad, title: "Your scheduled recordings didn’t load",
+                                              message: "PigTV couldn’t get them from your server.")
+     package static let noRecordingsTitle = "No recordings yet"
+-    package static let noRecordingsText = "Record a programme from the TV Guide, or a game from Sport. It shows here as soon as it starts."
+-    package static let nothingScheduledTitle = "Nothing scheduled"
+-    package static let nothingScheduledText = "Choose a programme in the TV Guide, or a game in Sport, and record it. It shows here until it starts."
+     /// Scheduled's rules column when they did not load (the schedules themselves may have).
+     package static let rulesFailed = "Your recording rules didn’t load. Anything they set to record will still record."
+ 
+diff --git a/PigKit/Sources/PigBase/RecordingsView+PigBase.swift b/PigKit/Sources/PigBase/RecordingsView+PigBase.swift
+index b65e5e6f..406bca56 100644
+--- a/PigKit/Sources/PigBase/RecordingsView+PigBase.swift
++++ b/PigKit/Sources/PigBase/RecordingsView+PigBase.swift
+@@ -1,10 +1,8 @@
+ import Combine
+ import SwiftUI
+ 
+-// D-44 batch 5 (Apple 119, R5-Recordings-*): the Recordings tab. No library: the featured recording across the top
+-// (Continue, else the newest), the rest as large cards, and Coming up as a slim strip at the bottom whose "All ›" opens
+-// Scheduled. The iPhone draws the same recordings as a swipeable card stack, with Coming up as a fixed card at the
+-// bottom that opens Scheduled. What it lists is `RecordingsHome` (pure, tested).
++// The Recordings tab's shared sizes. What the page lists is `RecordingsHome`, `RecordedRules` and `ScheduledRules` (pure,
++// tested); its views are in RecordingsUI.
+ 
+ /// Sizes for the Recordings tab.
+ package enum RecordingsMetrics {
+@@ -18,8 +16,6 @@ package enum RecordingsMetrics {
+     package static let cardWidth: CGFloat = 330
+     package static let cardBadge: CGFloat = 70
+     package static let spacing: CGFloat = PigSpacing.l
+-    package static let title: Font = .system(size: PigType.body, weight: .semibold)
+-    package static let detail: Font = .system(size: PigType.caption)
+     #else
+     package static let pagePadding: CGFloat = 20
+     package static let gap: CGFloat = 18
+@@ -28,20 +24,6 @@ package enum RecordingsMetrics {
+     package static let cardWidth: CGFloat = 250
+     package static let cardBadge: CGFloat = 46
+     package static let spacing: CGFloat = PigSpacing.l
+-    package static let title: Font = .subheadline.weight(.semibold)
+-    package static let detail: Font = .caption
+     #endif
+     package static let artRatio: CGFloat = 16 / 9
+-    /// #229 (Mark, 4 Nov 2026): the iPhone's recording card, empty card and Coming up card share one edge, the page
+-    /// header's (PigPageHeaderMetrics.edge). Before Apple 149 they sat 28, 20 and 12 pt in: three widths.
+-    package static let phoneEdge: CGFloat = 16
+-    /// The iPhone recording card's height while the first answer loads (a placeholder of the card's size, no jump).
+-    package static let phoneCardHeight: CGFloat = 420
+-    /// #280: the Coming up strip's and the iPhone's Coming up card's heights, for their placeholders while loading.
+-    #if os(tvOS)
+-    package static let comingUpStripHeight: CGFloat = 78
+-    #else
+-    package static let comingUpStripHeight: CGFloat = 52
+-    #endif
+-    package static let comingUpCardHeight: CGFloat = 84
+ }
+diff --git a/PigKit/Sources/RecordingsCore/ScheduledRules.swift b/PigKit/Sources/RecordingsCore/ScheduledRules.swift
+index d8014488..7d75c052 100644
+--- a/PigKit/Sources/RecordingsCore/ScheduledRules.swift
++++ b/PigKit/Sources/RecordingsCore/ScheduledRules.swift
+@@ -2,13 +2,13 @@ import Foundation
+ import PigBase
+ import SportCore
+ 
+-// 1.18.0 (BRIEF-1.18.0, Mocks 20-22): Recordings › Scheduled and Recurring on the Apple TV and the iPad, as pure rules
++// 1.18.0 (BRIEF-1.18.0, Mocks 20-22): Recordings › Scheduled and Recurring as pure rules
+ // (ScheduledRulesTests). Scheduled: the bookings under date headings (Today, Tomorrow, "Saturday 6 March"), each with its
+ // start, what it is, its channel and what scheduled it ("Series · New episodes", "One-off", "Team · Arsenal"); a press
+ // opens its one action (Skip this game, Cancel recording, Stop recording; a clash's "Record this one instead" beside it).
+ // Recurring: the rules in two groups (Sports teams, TV series), each with its coverage and next recording; a press opens
+ // "Stop recording Arsenal games" / "Stop recording this series". Every action acts at once with the 10 s Undo. The views
+-// are ScheduledSection.swift; the iPhone keeps ScheduledPage.
++// are ScheduledSection.swift, on every device.
+ 
+ nonisolated package enum ScheduledRules {
+     /// Item 4: the empty sections, words only.
+diff --git a/PigKit/Sources/RecordingsUI/RecordingsView.swift b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+index a282906d..4c5b60cb 100644
+--- a/PigKit/Sources/RecordingsUI/RecordingsView.swift
++++ b/PigKit/Sources/RecordingsUI/RecordingsView.swift
+@@ -351,13 +351,12 @@ enum RecordingsPadCard: Hashable, Identifiable {
+     var id: Self { self }
+ }
+ 
+-/// Nothing recorded yet (E1, #280): the pig, the words and Open the TV Guide, the page's one action.
++/// Nothing recorded yet (E1, #280): the pig, the words and Open the TV Guide, the page's one action. No hint line
++/// (1.17.0, item 9).
+ struct RecordingsEmpty: View {
+     let openGuide: () -> Void
+-    /// 1.17.0 (item 9): the iPhone keeps the hint line; the Apple TV and the iPad drop it.
+-    var phone = false
+     var body: some View {
+-        PigEmptyState(title: PageWords.noRecordingsTitle, text: RecordedRules.emptyText(phone: phone),
++        PigEmptyState(title: PageWords.noRecordingsTitle, text: "",
+                       action: PigStateAction(label: PageWords.openGuide, run: openGuide), identifier: "recordings.empty",
+                       showsMark: Self.showsMark,
+                       verticalPadding: PigSpacing.empty)
+@@ -414,142 +413,3 @@ nonisolated enum RecordingLabel {
+         return parts.joined(separator: ", ")
+     }
+ }
+-
+-// MARK: Featured
+-
+-// MARK: Cards
+-
+-// MARK: Coming up
+-
+-#if os(iOS)
+-/// The iPhone's Coming up: a fixed card at the bottom; a tap opens Scheduled.
+-private struct ComingUpCard: View {
+-    let items: [ScheduledRecording]
+-    let now: Date
+-    var empty = "Nothing scheduled"
+-    let open: () -> Void
+-
+-    private var clashes: Int { items.filter(RecordingsHome.clashes).count }
+-
+-    var body: some View {
+-        Button(action: open) {
+-            VStack(alignment: .leading, spacing: PigSpacing.s) {
+-                HStack(alignment: .firstTextBaseline) {
+-                    Text(items.isEmpty ? "Coming up" : "Coming up · \(items.count)").font(.headline.weight(.heavy))
+-                    Spacer()
+-                    if clashes > 0 {
+-                        Text(clashes == 1 ? "1 clash" : "\(clashes) clashes").font(.footnote.weight(.bold))
+-                            .foregroundStyle(Color.pigWarningText)
+-                    }
+-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+-                }
+-                if let next = items.first {
+-                    HStack(spacing: PigSpacing.m) {
+-                        Text(RecordingsHome.when(next.start, now: now)).font(.subheadline).pigFigures()
+-                            .foregroundStyle(.secondary)
+-                        Text(next.title).font(.subheadline.weight(.bold)).lineLimit(1)
+-                    }
+-                    if next.isWaitingForChannel {
+-                        Text(PendingGames.words).font(.footnote).foregroundStyle(.secondary)
+-                    }
+-                } else {
+-                    Text(empty).font(.subheadline).foregroundStyle(.secondary)
+-                }
+-            }
+-            .foregroundStyle(Color.pigText)
+-            .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.m)
+-            .frame(maxWidth: .infinity, alignment: .leading)
+-            .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
+-            .shadow(color: Color.pigShadow.opacity(0.3), radius: 14, y: -6)
+-        }
+-        .pigPressable()
+-        .padding(.horizontal, RecordingsMetrics.phoneEdge).padding(.bottom, PigSpacing.s)
+-        .accessibilityLabel(items.first.map {
+-            "Coming up, \(PendingGames.counts(items)). Next: \($0.title), \(RecordingsHome.when($0.start, now: now))"
+-                + ($0.isWaitingForChannel ? ", \(PendingGames.words)" : "")
+-        } ?? "Coming up, \(empty.lowercased())")
+-        .accessibilityHint("Opens Scheduled")
+-        .accessibilityIdentifier("recordings.comingUp.card")
+-    }
+-}
+-
+-/// One card of the iPhone's stack: the art with Continue, the resume bar, the kicker and title, and Play/Resume and
+-/// a More menu.
+-private struct RecordingStackCard: View {
+-    let item: Recording
+-    let progress: RecordingProgress
+-    let teams: [RecordTeam]?
+-    let client: APIClient
+-    let canWatchFromStart: Bool
+-    let play: (_ fromStart: Bool) -> Void
+-    let details: () -> Void
+-
+-    private var kicker: String {
+-        var parts: [String] = []
+-        if let started = item.started { parts.append(started.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))) }
+-        if let channel = item.channel_name { parts.append(channel) }
+-        return parts.joined(separator: " · ")
+-    }
+-
+-    var body: some View {
+-        VStack(spacing: 0) {
+-            Button(action: details) {
+-                RecordingArt(item: item, teams: teams, client: client, badge: 110)
+-                    .overlay(alignment: .topLeading) {
+-                        if item.status == "recording" {
+-                            RecNowBadge().padding(PigSpacing.l)
+-                        } else if let fraction = progress.fraction, let duration = item.duration_sec {
+-                            Text("Continue · \(DetailText.duration(duration * (1 - fraction))) left")
+-                                .font(.caption.weight(.bold)).foregroundStyle(Color.pigAccentText)
+-                                .padding(.horizontal, PigSpacing.m).padding(.vertical, PigSpacing.xs)
+-                                .background(Color.pigAccent.opacity(0.18), in: Capsule())
+-                                .padding(PigSpacing.l)
+-                        }
+-                    }
+-            }
+-            .pigPressable()
+-            .accessibilityLabel(RecordingLabel.text(item, progress: progress))
+-            .accessibilityHint("Opens the recording")
+-            PigProgressBar(fraction: progress.fraction ?? 0, height: 4).opacity(progress.fraction == nil ? 0 : 1)
+-            VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                Text(kicker).font(.caption2.weight(.bold)).foregroundStyle(.secondary).lineLimit(1)
+-                Text(item.title).font(.title3.weight(.heavy)).lineLimit(2)
+-                HStack(spacing: PigSpacing.s) {
+-                    if item.playLabel != nil {
+-                        Button { play(false) } label: {
+-                            Text(progress.fraction == nil ? "Play" : "Resume").frame(maxWidth: .infinity)
+-                        }
+-                        .pigPrimaryButton()
+-                    } else if canWatchFromStart {
+-                        Button { play(true) } label: {
+-                            Text("Watch from start").frame(maxWidth: .infinity)
+-                        }
+-                        .pigPrimaryButton()
+-                    } else if item.isPreparingForPlayback {
+-                        Text("Preparing for playback…")
+-                            .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+-                    }
+-                    // Mark, 9 Dec 2026: Download on the Recordings screen, not only in the recording's details.
+-                    RecordingDownloadButton(recording: item, client: client, iconOnly: true)
+-                        .frame(minWidth: 30, minHeight: 30)
+-                        .pigSecondaryButton()
+-                    Button(action: details) {
+-                        Image(systemName: "ellipsis").frame(width: 30, height: 30)
+-                    }
+-                    .pigSecondaryButton()
+-                    .accessibilityLabel("Details of \(item.title)")
+-                }
+-                .padding(.top, PigSpacing.s)
+-            }
+-            .padding(.horizontal, PigSpacing.l).padding(.vertical, PigSpacing.l)
+-            .frame(maxWidth: .infinity, alignment: .leading)
+-            .background(Color.pigSurface)
+-        }
+-        .background(Color.pigRaised)
+-        .clipShape(RoundedRectangle(cornerRadius: PigRadius.hero, style: .continuous))
+-        .shadow(color: Color.pigShadow.opacity(0.4), radius: 20, y: 12)
+-        .accessibilityElement(children: .contain)
+-        .accessibilityIdentifier("recordings.stack.card")
+-    }
+-}
+-#endif
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledPage.swift b/PigKit/Sources/RecordingsUI/ScheduledPage.swift
+deleted file mode 100644
+index 99815d5a..00000000
+--- a/PigKit/Sources/RecordingsUI/ScheduledPage.swift
++++ /dev/null
+@@ -1,607 +0,0 @@
+-import SwiftUI
+-import PigBase
+-import PigState
+-import PlayerCore
+-import RecordingsCore
+-import SportCore
+-import SportUI
+-
+-// D-44 batch 5 (Apple 120, R5-Scheduled-*): Scheduled, pushed from the Recordings tab's Coming up. Two columns on the
+-// Apple TV and the iPad: Coming up (each schedule with its day and time, the rule that made it, Cancel, and a clash's
+-// "Record this one instead", #12), then the recording rules (on/off and Remove) and what needs attention (missed and
+-// failed, each with Delete). The iPhone shows Coming up, then two tiles that open the rules and Needs attention.
+-
+-private enum ScheduledMetrics {
+-    /// S7 (D-85): a clash's warning tint (in place of the amber outline).
+-    static let clashTint: Double = 0.14
+-    #if os(tvOS)
+-    static let pagePadding: CGFloat = 40
+-    static let columnGap: CGFloat = 40
+-    static let sideWidth: CGFloat = 640
+-    static let dayWidth: CGFloat = 150
+-    static let heading: Font = .system(size: PigType.display, weight: .heavy)
+-    static let section: Font = .system(size: PigType.body, weight: .bold)
+-    static let day: Font = .system(size: PigType.secondary, weight: .bold)
+-    static let time: Font = .system(size: PigType.caption)
+-    static let title: Font = .system(size: PigType.body, weight: .bold)
+-    static let detail: Font = .system(size: PigType.caption)
+-    static let chip: Font = .system(size: PigType.caption, weight: .bold)
+-    static let rowPadding = EdgeInsets(top: 16, leading: 22, bottom: 16, trailing: 22)
+-    #else
+-    static let pagePadding: CGFloat = 20
+-    static let columnGap: CGFloat = 24
+-    static let sideWidth: CGFloat = 420
+-    static let dayWidth: CGFloat = 82
+-    static var heading: Font { PigPageHeaderMetrics.title } // #226: the tabs' title style
+-    static let section: Font = .caption.weight(.bold)
+-    static let day: Font = .subheadline.weight(.bold)
+-    static let time: Font = .footnote
+-    static let title: Font = .callout.weight(.bold)
+-    static let detail: Font = .footnote
+-    static let chip: Font = .caption2.weight(.bold)
+-    static let rowPadding = EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+-    #endif
+-}
+-
+-struct ScheduledPage: View {
+-    let model: BrowseModel
+-    /// The app's presentation layer: its Undo toast (Apple 122).
+-    let presenter: AppPresenter
+-    /// #280: the empty Coming up's one action, Open the TV Guide.
+-    var openGuide: () -> Void = {}
+-    private let store: RecordingsStore
+-    private let actions: ActionState
+-    /// 1.11.0 (iPad R7): drawn inside the centred Scheduled card: its title in the card, no page scroll or bar of its own
+-    /// (the card hugs it and scrolls inside past its cap).
+-    var card = false
+-    /// Codex r1 (high): in the card, an action that starts the 10 s Undo closes the card first, so its toast (drawn at the
+-    /// app's root, under a full-screen cover) is on screen before the removal commits.
+-    var closeForUndo: () -> Void = {}
+-    /// R7: the card's width; under 860 pt (the 11-inch upright) its columns stack, so Coming up's names have room.
+-    @State private var cardWidth: CGFloat = 0
+-    /// #12 (D-42): the losing schedule whose "Record this one instead" is being confirmed.
+-    @State private var choosing: ScheduledRecording?
+-    /// B2: the recording in progress whose Stop is being confirmed.
+-    @State private var stopping: ScheduledRecording?
+-    #if os(iOS)
+-    @Environment(\.horizontalSizeClass) private var sizeClass
+-    #endif
+-
+-    init(model: BrowseModel, presenter: AppPresenter, openGuide: @escaping () -> Void = {}, card: Bool = false,
+-         closeForUndo: @escaping () -> Void = {}) {
+-        self.model = model
+-        self.presenter = presenter
+-        self.openGuide = openGuide
+-        self.card = card
+-        self.closeForUndo = closeForUndo
+-        self.store = model.recordingStore
+-        self.actions = model.actions
+-    }
+-
+-    /// #280: what Coming up shows, from the schedules' answer (never "Nothing scheduled" before it has come).
+-    private var state: PageState {
+-        model.recordingsState(isEmpty: upcoming.isEmpty, failure: PageWords.scheduledFailed)
+-    }
+-
+-    private var hidden: Set<String> { store.pendingRemovals }
+-    private var upcoming: [ScheduledRecording] {
+-        ScheduledRows.upcoming(model.schedules, hidden: hidden,
+-                               pending: PendingGames.rows(store.rules, schedules: model.schedules, hidden: hidden, now: Date()))
+-    }
+-    private var attention: [AttentionItem] {
+-        ScheduledRows.attention(recordings: model.recordings, schedules: model.schedules, hidden: hidden)
+-    }
+-    private var rules: [RecordingRule] { ScheduledRows.rules(store.rules, hidden: hidden) }
+-
+-    private var compact: Bool {
+-        #if os(iOS)
+-        sizeClass == .compact
+-        #else
+-        false
+-        #endif
+-    }
+-
+-    var body: some View {
+-        if card {
+-            content
+-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
+-                .accessibilityElement(children: .contain)
+-                .accessibilityIdentifier("scheduled.card")
+-                .task { await model.reloadRules() }
+-                .modifier(ScheduledChoice(model: model, choosing: $choosing))
+-                .stopRecordingQuestion($stopping, stop: stop)
+-        } else {
+-            page
+-        }
+-    }
+-
+-    private func stop(_ item: ScheduledRecording) {
+-        Task { await model.cancelCommitted(item) }
+-    }
+-
+-    private var page: some View {
+-        ScrollView {
+-            content
+-            .padding(.horizontal, ScheduledMetrics.pagePadding)
+-            .padding(.bottom, PigSpacing.l)
+-        }
+-        #if os(iOS)
+-        .refreshable { await model.loadRecordings(); await model.reloadRules() }
+-        .navigationTitle("Scheduled")
+-        .navigationBarTitleDisplayMode(.large)
+-        #endif
+-        .pigPageBackdrop()
+-        .accessibilityIdentifier("scheduled.page")
+-        .task { await model.reloadRules() }
+-        .modifier(ScheduledChoice(model: model, choosing: $choosing))
+-        .stopRecordingQuestion($stopping, stop: stop)
+-    }
+-
+-    private var content: some View {
+-            VStack(alignment: .leading, spacing: PigSpacing.l) {
+-                #if os(tvOS)
+-                Text("Scheduled").font(ScheduledMetrics.heading).accessibilityAddTraits(.isHeader)
+-                #else
+-                if card {
+-                    Text("Scheduled").font(.system(size: PigPadType.heading, weight: .bold)).accessibilityAddTraits(.isHeader)
+-                }
+-                #endif
+-                status
+-                if case .failed(let failure) = state {
+-                    // #280: the schedules' answer never came: the page is the error (its lists all come from it).
+-                    PigErrorState(failure: failure, retry: { await model.loadRecordings() }, identifier: "scheduled.error.page",
+-                                  schedule: store.schedule)
+-                        .pigStateFillsPage()
+-                } else if compact {
+-                    VStack(alignment: .leading, spacing: PigSpacing.s) {
+-                        comingUp
+-                        if state == .loading {
+-                            PigLoadingPage(identifier: "scheduled.tiles.loading") {
+-                                HStack(spacing: PigSpacing.s) {
+-                                    PigPlaceholderBlock(height: 58)
+-                                    PigPlaceholderBlock(height: 58)
+-                                }
+-                            }
+-                        } else {
+-                            HStack(spacing: PigSpacing.s) {
+-                                ScheduledTile(title: "Recording rules", detail: "\(ScheduledRows.rulesSummary(rules)) ›",
+-                                              warning: false, route: .rules)
+-                                ScheduledTile(title: "Needs attention", detail: "\(ScheduledRows.attentionSummary(attention)) ›",
+-                                              warning: !attention.isEmpty, route: .attention)
+-                            }
+-                        }
+-                    }
+-                } else if card && cardWidth > 0 && cardWidth < 860 {
+-                    VStack(alignment: .leading, spacing: PigSpacing.xl) {
+-                        comingUp
+-                        rulesSection
+-                        attentionSection
+-                    }
+-                } else {
+-                    HStack(alignment: .top, spacing: ScheduledMetrics.columnGap) {
+-                        comingUp.frame(maxWidth: .infinity, alignment: .leading).tvFocusSection()
+-                        VStack(alignment: .leading, spacing: PigSpacing.xl) {
+-                            rulesSection
+-                            attentionSection
+-                        }
+-                        .frame(width: ScheduledMetrics.sideWidth, alignment: .leading)
+-                        .tvFocusSection()
+-                    }
+-                }
+-            }
+-    }
+-
+-    @ViewBuilder
+-    private var status: some View {
+-        if state.isStale {
+-            PigStaleNotice(since: state.staleSince, retry: { await model.loadRecordings() }, identifier: "scheduled.stale")
+-        }
+-        if let error = actions.actionError {
+-            // Codex r2: red only for live and Recording on the iPad; the TV and iPhone keep their style.
+-            Text(error).font(ScheduledMetrics.detail).foregroundStyle(PadIdiom.isPad ? Color.pigText : Color.pigDanger)
+-                .accessibilityIdentifier("scheduled.error")
+-        } else if let message = actions.actionMessage {
+-            Text(message).font(ScheduledMetrics.detail).foregroundStyle(.secondary)
+-        }
+-    }
+-
+-    // MARK: Coming up
+-
+-    private var comingUp: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            ScheduledSectionTitle(text: upcoming.isEmpty ? "Coming up" : "Coming up · \(upcoming.count)")
+-            switch state {
+-            case .loading:
+-                ScheduledRowsPlaceholder(rows: 4, compact: compact)
+-            case .empty, .emptyStale:
+-                // #280 (E1): the one action is Open the TV Guide; it takes the TV's focus only when nothing else is there.
+-                PigEmptyState(title: PageWords.nothingScheduledTitle, text: PageWords.nothingScheduledText,
+-                              action: PigStateAction(label: PageWords.openGuide, run: openGuide), identifier: "scheduled.empty")
+-            default:
+-                EmptyView()
+-            }
+-            ForEach(upcoming) { item in
+-                ScheduleRow(item: item, all: model.schedules, rule: ScheduledRows.ruleChip(item, rules: rules),
+-                            compact: compact, busy: actions.mutationBusy,
+-                            cancel: {
+-                                if item.status == "recording" { stopping = item; return }
+-                                // 1.4.2 (item 9): a game waiting for its channel is its rule: Cancel removes it, with Undo.
+-                                if let rule = PendingGames.rule(of: item, in: rules) {
+-                                    model.removeRuleWithUndo(rule, presenter: presenter)
+-                                } else {
+-                                    model.cancelWithUndo(item, presenter: presenter)
+-                                }
+-                                closeForUndo()
+-                            }, choose: { choosing = item })
+-            }
+-        }
+-    }
+-
+-    // MARK: Rules
+-
+-    private var rulesSection: some View {
+-        ScheduledRulesList(model: model, rules: rules, remove: {
+-            model.removeRuleWithUndo($0, presenter: presenter)
+-            closeForUndo()
+-        })
+-    }
+-
+-    // MARK: Needs attention
+-
+-    private var attentionSection: some View {
+-        ScheduledAttentionList(items: attention, busy: actions.mutationBusy, loading: state == .loading,
+-                               delete: {
+-                                   ScheduledRows.delete($0, model: model, presenter: presenter)
+-                                   closeForUndo()
+-                               })
+-    }
+-}
+-
+-/// "Record this one instead" (#12) still asks first: it makes another recording wait. So does stopping a recording in
+-/// progress (B2). Every other action on the page acts at once with the 10 s Undo (Apple 122).
+-private struct ScheduledChoice: ViewModifier {
+-    let model: BrowseModel
+-    @Binding var choosing: ScheduledRecording?
+-
+-    func body(content: Content) -> some View {
+-        content
+-            .confirmationDialog(Text(choosing.map { "Record \($0.title) instead?" } ?? ""), isPresented: Binding(
+-                get: { choosing != nil }, set: { if !$0 { choosing = nil } }
+-            ), titleVisibility: .visible, presenting: choosing) { item in
+-                Button("Record this one") { Task { await model.choose(item) } }
+-                Button("Cancel", role: .cancel) {}
+-            } message: { item in
+-                Text(item.chooseMessage(in: model.schedules))
+-            }
+-    }
+-}
+-
+-// MARK: Rows
+-
+-/// One schedule: its day and time, title with the rule's chip, channel and state, Cancel (Stop while it records), and a
+-/// clash's reason and "Record this one instead".
+-private struct ScheduleRow: View {
+-    let item: ScheduledRecording
+-    let all: [ScheduledRecording]
+-    let rule: String?
+-    let compact: Bool
+-    let busy: Bool
+-    let cancel: () -> Void
+-    let choose: () -> Void
+-
+-    private var when: String { RecordingsHome.when(item.start, now: Date()) }
+-    private var state: String { item.status == "recording" ? "Recording now" : item.statusLabel }
+-    private var clash: Bool { RecordingsHome.clashes(item) }
+-
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            HStack(alignment: .center, spacing: PigSpacing.m) {
+-                if !compact {
+-                    VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                        Text(RecordingsHome.day(item.start, now: Date())).font(ScheduledMetrics.day)
+-                        Text(item.start.formatted(date: .omitted, time: .shortened)).font(ScheduledMetrics.time)
+-                            .foregroundStyle(.secondary)
+-                    }
+-                    .pigFigures()
+-                    .frame(width: ScheduledMetrics.dayWidth, alignment: .leading)
+-                }
+-                VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                    if compact {
+-                        Text(when).font(ScheduledMetrics.chip).pigFigures().foregroundStyle(.secondary)
+-                    }
+-                    HStack(spacing: PigSpacing.s) {
+-                        Text(PadIdiom.isPad ? RecordingsPad.title(item.title) : item.title).font(ScheduledMetrics.title).lineLimit(1)
+-                        if let rule, !compact { RuleChip(text: rule) }
+-                    }
+-                    Text((item.isWaitingForChannel ? [state] : [item.channel_name ?? "Channel unavailable", compact ? rule : state])
+-                        .compactMap { $0 }.joined(separator: " · "))
+-                        .font(ScheduledMetrics.detail).foregroundStyle(.secondary).lineLimit(1)
+-                }
+-                .frame(maxWidth: .infinity, alignment: .leading)
+-                Button(action: cancel) {
+-                    if compact { Image(systemName: "xmark") } else { Text(item.status == "recording" ? "Stop" : "Cancel") }
+-                }
+-                .disabled(busy || !(item.canCancel || item.isWaitingForChannel))
+-                .accessibilityLabel(item.status == "recording" ? "Stop recording \(item.title)" : "Cancel \(item.title)")
+-                .accessibilityIdentifier("scheduled.cancel.\(item.id)")
+-            }
+-            .accessibilityElement(children: .contain)
+-            if let beaten = item.beatenText(in: all) {
+-                // Server 0410 (#12, D-42): it lost its clash and waits; choosing it makes the winner wait instead. The
+-                // button sits at the row's trailing edge, under Cancel, so Down from Cancel reaches it on the TV.
+-                if compact {
+-                    clashLine(beaten, id: "recordings.beaten.\(item.id)")
+-                    if item.canChoose { chooseButton.frame(maxWidth: .infinity) }
+-                } else {
+-                    HStack(spacing: PigSpacing.m) {
+-                        clashLine(beaten, id: "recordings.beaten.\(item.id)").frame(maxWidth: .infinity, alignment: .leading)
+-                        if item.canChoose { chooseButton }
+-                    }
+-                }
+-            } else if let text = item.clashText(in: all) {
+-                clashLine(text, id: "recordings.clash.\(item.id)")
+-            }
+-        }
+-        .padding(ScheduledMetrics.rowPadding)
+-        .frame(maxWidth: .infinity, alignment: .leading)
+-        // S7 (D-85): a clash is the warning tint over the row and its clash words, never an outline. The tint is the
+-        // nearer background, above the opaque surface (Codex review of 465, finding 9: it was under it, unseen).
+-        .background(clash ? Color.pigWarning.opacity(ScheduledMetrics.clashTint) : .clear,
+-                    in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-    }
+-
+-    private var chooseButton: some View {
+-        Button("Record this one instead", action: choose)
+-            .pigPrimaryButton()
+-            .disabled(busy)
+-            .accessibilityIdentifier("recordings.choose.\(item.id)")
+-    }
+-
+-    private func clashLine(_ text: String, id: String) -> some View {
+-        Label(text, systemImage: "exclamationmark.triangle")
+-            .font(ScheduledMetrics.detail.weight(.semibold)).foregroundStyle(Color.pigWarningText)
+-            .fixedSize(horizontal: false, vertical: true)
+-            .padding(.leading, compact ? 0 : ScheduledMetrics.dayWidth + PigSpacing.m)
+-            .accessibilityElement(children: .ignore)
+-            .accessibilityLabel(text)
+-            .accessibilityIdentifier(id)
+-    }
+-}
+-
+-/// "Series", "Every Collingwood game".
+-private struct RuleChip: View {
+-    let text: String
+-    var body: some View {
+-        Text(text).font(ScheduledMetrics.chip).foregroundStyle(.secondary).lineLimit(1)
+-            .padding(.horizontal, PigSpacing.s).padding(.vertical, PigSpacing.xxs)
+-            .background(Color.pigRaised, in: RoundedRectangle(cornerRadius: PigRadius.inner))
+-    }
+-}
+-
+-/// The recording rules: name, what it has scheduled (and who set it), an on/off switch and Remove.
+-struct ScheduledRulesList: View {
+-    let model: BrowseModel
+-    let rules: [RecordingRule]
+-    let remove: (RecordingRule) -> Void
+-    private let actions: ActionState
+-    private let store: RecordingsStore
+-
+-    init(model: BrowseModel, rules: [RecordingRule], remove: @escaping (RecordingRule) -> Void) {
+-        self.model = model
+-        self.rules = rules
+-        self.remove = remove
+-        self.actions = model.actions
+-        self.store = model.recordingStore
+-    }
+-
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            ScheduledSectionTitle(text: rules.isEmpty ? "Recording rules" : "Recording rules · \(rules.count)")
+-            if let error = store.rulesError {
+-                // #280: plain words and the one retry wording.
+-                Text(error).font(ScheduledMetrics.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+-                    .accessibilityIdentifier("rules.error")
+-                Button(PageWords.tryAgain) { Task { await model.reloadRules() } }
+-                    .pigSecondaryButton()
+-                    .accessibilityIdentifier("rules.retry")
+-            } else if !store.rulesLoaded {
+-                ScheduledRowsPlaceholder(rows: 2, compact: true)
+-            }
+-            if rules.isEmpty && store.rulesError == nil && store.rulesLoaded {
+-                Text("No rules yet. Choose Record every episode on a programme, or Record every game on a Sport card.")
+-                    .font(ScheduledMetrics.detail).foregroundStyle(.secondary)
+-            }
+-            ForEach(rules) { rule in
+-                HStack(spacing: PigSpacing.m) {
+-                    // #405: the rule's name and its switch are one control (the app's switch, not the system's green
+-                    // Toggle): on the TV the row part takes the focus and Select flips it; on touch a tap does.
+-                    ruleSwitch(rule)
+-                    Button("Remove") { remove(rule) }
+-                        .accessibilityLabel("Remove the rule \(rule.summary)")
+-                        .accessibilityIdentifier("rules.remove.\(rule.id)")
+-                }
+-                // A3 (build 48): one change at a time.
+-                .disabled(actions.mutationBusy)
+-                .padding(ScheduledMetrics.rowPadding)
+-                .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-            }
+-        }
+-        .tvFocusSection()
+-    }
+-
+-    /// A rule's name, what it has scheduled (and who set it), and its switch: one control that flips the rule.
+-    @ViewBuilder
+-    private func ruleSwitch(_ rule: RecordingRule) -> some View {
+-        let detail = [rule.detail, rule.setBy].compactMap { $0 }.joined(separator: " · ")
+-        let text = VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-            // 1.11.0 (iPad): a long rule name wraps to a second line.
+-            Text(PadIdiom.isPad ? RecordingsPad.title(rule.summary) : rule.summary).font(ScheduledMetrics.title)
+-                .lineLimit(PadIdiom.isPad ? 2 : 1)
+-                .fixedSize(horizontal: false, vertical: PadIdiom.isPad)
+-            Text(detail)
+-                .font(ScheduledMetrics.detail).foregroundStyle(.secondary).lineLimit(1)
+-        }
+-        let flip: () -> Void = { Task { await model.setRule(rule, enabled: !rule.isOn) } }
+-        #if os(tvOS)
+-        Button(action: flip) {
+-            HStack(spacing: PigSpacing.m) {
+-                text.frame(maxWidth: .infinity, alignment: .leading)
+-                PigSwitch(on: rule.isOn)
+-            }
+-            .padding(.horizontal, PigSpacing.s).padding(.vertical, PigSpacing.xs)
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(PigSurfaceButtonStyle(drawSurface: false, cornerRadius: PigRadius.compact, lift: .row))
+-        .pigSwitchAccessibility([rule.summary, detail].filter { !$0.isEmpty }.joined(separator: ", "), on: rule.isOn)
+-        .accessibilityIdentifier("rules.toggle.\(rule.id)")
+-        #else
+-        PigTouchSwitchRow(on: rule.isOn, action: flip) { text }
+-            .pigSwitchAccessibility([rule.summary, detail].filter { !$0.isEmpty }.joined(separator: ", "), on: rule.isOn)
+-            .accessibilityIdentifier("rules.toggle.\(rule.id)")
+-        #endif
+-    }
+-}
+-
+-/// Needs attention: missed (amber) and failed (red) schedules and recordings, each with Delete.
+-struct ScheduledAttentionList: View {
+-    let items: [AttentionItem]
+-    let busy: Bool
+-    /// #280: the answer has not come: its shape, never "Nothing needs attention."
+-    var loading = false
+-    let delete: (AttentionItem) -> Void
+-
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            ScheduledSectionTitle(text: items.isEmpty ? "Needs attention" : "Needs attention · \(items.count)")
+-            if loading {
+-                ScheduledRowsPlaceholder(rows: 1, compact: true)
+-            } else if items.isEmpty {
+-                Text("Nothing needs attention.").font(ScheduledMetrics.detail).foregroundStyle(.secondary)
+-            }
+-            ForEach(items) { item in
+-                let (kind, title, detail) = Self.text(item)
+-                HStack(spacing: PigSpacing.m) {
+-                    // 1.11.0 (iPad): red is for live and Recording only; Failed is in the text colour.
+-                    let tint = kind == "Missed" ? Color.pigWarningText : PadIdiom.isPad ? Color.pigText : Color.pigDanger
+-                    Text(kind).font(ScheduledMetrics.chip)
+-                        .foregroundStyle(tint)
+-                        .padding(.horizontal, PigSpacing.s).padding(.vertical, PigSpacing.xs)
+-                        .background((kind == "Missed" ? Color.pigWarning : PadIdiom.isPad ? Color.pigRaised : Color.pigDanger)
+-                                        .opacity(kind == "Missed" || !PadIdiom.isPad ? 0.16 : 1),
+-                                    in: RoundedRectangle(cornerRadius: PigRadius.inner))
+-                    VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                        Text(title).font(ScheduledMetrics.title).lineLimit(1)
+-                        Text(detail).font(ScheduledMetrics.detail).foregroundStyle(.secondary).lineLimit(2)
+-                    }
+-                    .frame(maxWidth: .infinity, alignment: .leading)
+-                    Button { delete(item) } label: { Text("Delete").foregroundStyle(PadIdiom.isPad ? Color.pigText : Color.pigDanger) }
+-                        .disabled(busy)
+-                        .accessibilityLabel("Delete \(title)")
+-                        .accessibilityIdentifier("scheduled.delete.\(item.id)")
+-                }
+-                .padding(ScheduledMetrics.rowPadding)
+-                .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-            }
+-        }
+-        .tvFocusSection()
+-    }
+-
+-    /// The badge, title and line: "ABC TV · Sun 2 Nov · <the server's reason>".
+-    static func text(_ item: AttentionItem) -> (String, String, String) {
+-        switch item {
+-        case .schedule(let value):
+-            let parts = [value.channel_name ?? "Channel unavailable",
+-                         value.start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)), value.error]
+-            return (value.status == "missed" ? "Missed" : "Failed", value.title, parts.compactMap { $0 }.joined(separator: " · "))
+-        case .recording(let value):
+-            let parts = [value.channel_name ?? "Channel unavailable",
+-                         value.started?.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)), value.native_error]
+-            return ("Failed", value.title, parts.compactMap { $0 }.joined(separator: " · "))
+-        }
+-    }
+-}
+-
+-private struct ScheduledSectionTitle: View {
+-    let text: String
+-    var body: some View {
+-        #if os(tvOS)
+-        Text(text).font(ScheduledMetrics.section).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+-        #else
+-        // 1.11.0 (iPad): sentence case, as every iPad label.
+-        if PadIdiom.isPad {
+-            Text(text).font(.system(size: PigPadType.label, weight: .bold)).foregroundStyle(Color.pigText)
+-                .accessibilityAddTraits(.isHeader)
+-        } else {
+-            Text(text.uppercased()).font(ScheduledMetrics.section).tracking(1.2).foregroundStyle(.secondary)
+-                .accessibilityAddTraits(.isHeader)
+-        }
+-        #endif
+-    }
+-}
+-
+-/// The iPhone's tiles under Coming up: the rules and Needs attention, each its own page.
+-private struct ScheduledTile: View {
+-    let title: String
+-    let detail: String
+-    let warning: Bool
+-    let route: RecordingsRoute
+-
+-    var body: some View {
+-        NavigationLink(value: route) {
+-            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
+-                Text(title).font(.subheadline.weight(.bold)).foregroundStyle(Color.pigText)
+-                Text(detail).font(.caption).foregroundStyle(warning ? Color.pigWarningText : Color.pigSecondary)
+-            }
+-            .padding(PigSpacing.s)
+-            .frame(maxWidth: .infinity, alignment: .leading)
+-            .background(warning ? Color.pigWarning.opacity(ScheduledMetrics.clashTint) : .clear,
+-                        in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-            .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-        }
+-        .pigPressable()
+-        .accessibilityIdentifier("scheduled.tile.\(title)")
+-    }
+-}
+-
+-/// The iPhone's rules page and Needs attention page (Scheduled's tiles).
+-struct ScheduledSubpage: View {
+-    let model: BrowseModel
+-    let presenter: AppPresenter
+-    let route: RecordingsRoute
+-    private let store: RecordingsStore
+-    private let actions: ActionState
+-
+-    init(model: BrowseModel, presenter: AppPresenter, route: RecordingsRoute) {
+-        self.model = model
+-        self.presenter = presenter
+-        self.route = route
+-        self.store = model.recordingStore
+-        self.actions = model.actions
+-    }
+-
+-    var body: some View {
+-        ScrollView {
+-            VStack(alignment: .leading, spacing: PigSpacing.m) {
+-                if let error = actions.actionError {
+-                    Text(error).font(ScheduledMetrics.detail).foregroundStyle(PadIdiom.isPad ? Color.pigText : Color.pigDanger)
+-                }
+-                if route == .rules {
+-                    ScheduledRulesList(model: model, rules: ScheduledRows.rules(store.rules, hidden: store.pendingRemovals),
+-                                       remove: { model.removeRuleWithUndo($0, presenter: presenter) })
+-                } else {
+-                    ScheduledAttentionList(items: ScheduledRows.attention(recordings: model.recordings, schedules: model.schedules,
+-                                                                          hidden: store.pendingRemovals),
+-                                           busy: actions.mutationBusy, loading: !store.loaded,
+-                                           delete: { ScheduledRows.delete($0, model: model, presenter: presenter) })
+-                }
+-            }
+-            .padding(.horizontal, ScheduledMetrics.pagePadding).padding(.bottom, PigSpacing.l)
+-        }
+-        #if os(iOS)
+-        .navigationTitle(route == .rules ? "Recording rules" : "Needs attention")
+-        .navigationBarTitleDisplayMode(.inline)
+-        #endif
+-        .pigPageBackdrop()
+-    }
+-}
+diff --git a/PigKit/Sources/RecordingsUI/ScheduledRows.swift b/PigKit/Sources/RecordingsUI/ScheduledRows.swift
+index 0649f102..45ce34b2 100644
+--- a/PigKit/Sources/RecordingsUI/ScheduledRows.swift
++++ b/PigKit/Sources/RecordingsUI/ScheduledRows.swift
+@@ -37,35 +37,6 @@ nonisolated enum ScheduledRows {
+             }
+         }
+     }
+-
+-    /// The chip naming the rule a schedule came from: "Series", "Every Collingwood game"; "From a rule" when the rule is
+-    /// not loaded; nil for a one-off.
+-    static func ruleChip(_ item: ScheduledRecording, rules: [RecordingRule]) -> String? {
+-        guard let id = item.rule_id else { return nil }
+-        guard let rule = rules.first(where: { $0.id == id }) else { return "From a rule" }
+-        switch rule.kind {
+-        case "series": return "Series"
+-        case "game": return nil // 1.4.2: one game ("Arsenal v AFC Bournemouth"), never "Every … game"
+-        default: return "Every \(rule.match) game"
+-        }
+-    }
+-
+-    /// "4 on · 1 off", the iPhone's rules tile.
+-    static func rulesSummary(_ rules: [RecordingRule]) -> String {
+-        let on = rules.filter(\.isOn).count, off = rules.count - on
+-        if rules.isEmpty { return "None yet" }
+-        return off == 0 ? "\(on) on" : "\(on) on · \(off) off"
+-    }
+-
+-    /// "1 missed · 1 failed", the iPhone's Needs attention tile.
+-    static func attentionSummary(_ items: [AttentionItem]) -> String {
+-        let missed = items.filter { if case .schedule(let s) = $0 { s.status == "missed" } else { false } }.count
+-        let failed = items.count - missed
+-        var parts: [String] = []
+-        if missed > 0 { parts.append("\(missed) missed") }
+-        if failed > 0 { parts.append("\(failed) failed") }
+-        return parts.isEmpty ? "Nothing" : parts.joined(separator: " · ")
+-    }
+ }
+ 
+ extension ScheduledRows {
+diff --git a/PigKit/Sources/SportCore/RecordedRules.swift b/PigKit/Sources/SportCore/RecordedRules.swift
+index 5b235dce..9b19cb93 100644
+--- a/PigKit/Sources/SportCore/RecordedRules.swift
++++ b/PigKit/Sources/SportCore/RecordedRules.swift
+@@ -50,10 +50,6 @@ nonisolated package enum RecordedRules {
+     /// 1.17.0 (Q4): the iPad card's and hold menu's button once a recording is downloaded; it acts at once, with Undo.
+     package static let removeDownload = "Remove download"
+ 
+-    /// The empty library (item 9): the Apple TV and the iPad keep "No recordings yet" and Open the TV Guide, without
+-    /// the hint line; the iPhone keeps its page as it is.
+-    package static func emptyText(phone: Bool) -> String { phone ? PageWords.noRecordingsText : "" }
+-
+     /// The pink word on a tile or part not started (Q1: a word, not a dot).
+     package static let unwatchedWord = "Unwatched"
+ 
+diff --git a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+index cc2068e8..8e8571d7 100644
+--- a/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
++++ b/PigKit/Sources/SportCore/RecordingsHome+SportCore.swift
+@@ -21,27 +21,6 @@ nonisolated package enum RecordingsHome {
+             }
+     }
+ 
+-    /// The featured recording: the newest partly watched one (Continue), else the newest finished one not yet watched,
+-    /// else the first of the shelf.
+-    package static func featured(_ shelf: [Recording], progress: (Recording) -> RecordingProgress) -> Recording? {
+-        if let resume = RecordingsRows.continueWatching(shelf, progress: progress).first { return resume }
+-        if let fresh = shelf.first(where: { $0.status == "completed" && !progress($0).watched }) { return fresh }
+-        return shelf.first
+-    }
+-
+-    /// The cards under the featured one, in the shelf's order.
+-    package static func cards(_ shelf: [Recording], featured: Recording?) -> [Recording] {
+-        shelf.filter { $0.id != featured?.id }
+-    }
+-
+-    /// Coming up: the schedules still to start (scheduled or waiting), and (1.4.2) the games waiting for their channel
+-    /// (`PendingGames.rows`), soonest first, without the ones waiting on their Undo. One recording now is already a card.
+-    package static func comingUp(_ schedules: [ScheduledRecording], hidden: Set<String> = [],
+-                         pending: [ScheduledRecording] = []) -> [ScheduledRecording] {
+-        (schedules.filter { ["scheduled", "waiting"].contains($0.status) && !hidden.contains(key($0)) } + pending)
+-            .sorted { ($0.program_start, $0.id) < ($1.program_start, $1.id) }
+-    }
+-
+     /// It clashes (#12): it loses its clash, or another schedule needs its connection.
+     package static func clashes(_ item: ScheduledRecording) -> Bool {
+         item.isBeaten || !(item.conflictsWith ?? []).isEmpty
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index 89d0c371..f27f7607 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -715,7 +715,7 @@ final class BrandRulesTests: XCTestCase {
+         ("DetailComponents.swift", "Text(verbatim: number)", 1), ("OnNowList.swift", "Text(programme.timeRange)", 1),
+         ("RecordPage.swift", "let valueText = Text(words)", 1), ("RecordPage.swift", "Text(when).font(Metrics.meta)", 1),
+         ("GuideChrome.swift", "Text(times)", 1), ("SportFollowSettingsView.swift", "Text(seconds.map(ScoreDelay.text)", 1),
+-        ("ScheduledPage.swift", "Text(item.start.formatted(", 4), ("DetailScreens.swift", "Text(programme.durationText)", 1),
++        ("DetailScreens.swift", "Text(programme.durationText)", 1),
+         ("SignInView.swift", "Text(\"\\(number)\")", 1),
+     ]
+ 
+diff --git a/PigTVTests/PageStatesTests.swift b/PigTVTests/PageStatesTests.swift
+index cded5d82..336aa3f3 100644
+--- a/PigTVTests/PageStatesTests.swift
++++ b/PigTVTests/PageStatesTests.swift
+@@ -547,8 +547,7 @@ final class PageStatesTests: XCTestCase {
+                   PageWords.noMatchingTitle, PageWords.noMatchingText, PageWords.showAllChannels,
+                   PageWords.searchNothingTitle("curling"), PageWords.searchNothingText, PageWords.clearSearch,
+                   PageWords.searchNothingAnywhereText, PageWords.searchGuideOnly,
+-                  PageWords.noRecordingsTitle, PageWords.noRecordingsText, PageWords.nothingScheduledTitle,
+-                  PageWords.nothingScheduledText, PageWords.rulesFailed, PageWords.noSportsTitle, PageWords.noSportsText,
++                  PageWords.noRecordingsTitle, PageWords.rulesFailed, PageWords.noSportsTitle, PageWords.noSportsText,
+                   PageWords.addSport, PageWords.openGuide] + PageWords.actionTexts
+         for text in texts {
+             XCTAssertNil(text.range(of: #"\b[1-9][0-9]{2}\b"#, options: .regularExpression), "a status code: \(text)")
+diff --git a/PigTVTests/PigSwitchTests.swift b/PigTVTests/PigSwitchTests.swift
+index e6ed628e..bada39d4 100644
+--- a/PigTVTests/PigSwitchTests.swift
++++ b/PigTVTests/PigSwitchTests.swift
+@@ -105,23 +105,15 @@ final class PigSwitchTests: XCTestCase {
+         ("GuidePadViews.swift", "struct GuideCategoriesTouchPage", nil),
+         // Settings › Labs.
+         ("SettingsView.swift", "private struct LabsToggleRow", nil),
+-        // Recordings › Recording rules.
+-        ("ScheduledPage.swift", "struct ScheduledRulesList", nil),
+     ]
+ 
+-    /// Labs shows the switch, not "On"/"Off" words; the recording rules' switch is the rule's row (name and switch one
+-    /// control, Remove beside it), read as a switch with its value.
+-    func testLabsAndRecordingRulesShowTheSwitch() throws {
++    /// Labs shows the switch, not "On"/"Off" words, read as a switch with its value.
++    func testLabsAndTheIPadsCategoriesShowTheSwitch() throws {
+         let labs = try Self.part("SettingsView.swift", from: "private struct LabsToggleRow", to: nil)
+         XCTAssertFalse(labs.contains("Text(isOn ? \"On\" : \"Off\")"), "Labs: no On/Off words")
+         XCTAssertTrue(labs.contains("PigSwitch(on: isOn)"), "Labs on the TV")
+         XCTAssertTrue(labs.contains("PigTouchSwitchRow(on: isOn"), "Labs on touch")
+         XCTAssertEqual(labs.components(separatedBy: ".pigSwitchAccessibility(").count - 1, 2, "read as a switch on both")
+-        let rules = try Self.part("ScheduledPage.swift", from: "struct ScheduledRulesList", to: nil)
+-        XCTAssertTrue(rules.contains("PigSwitch(on: rule.isOn)"), "rules on the TV")
+-        XCTAssertTrue(rules.contains("PigTouchSwitchRow(on: rule.isOn"), "rules on touch")
+-        XCTAssertFalse(rules.contains(".labelsHidden()"), "no hidden system Toggle")
+-        XCTAssertTrue(rules.contains(".accessibilityIdentifier(\"rules.toggle.\\(rule.id)\")"), "the identifier stays")
+         let pad = try Self.part("GuidePadViews.swift", from: "struct GuideCategoriesTouchPage", to: nil)
+         XCTAssertTrue(pad.contains("PigTouchSwitchRow(on: !category.hidden"), "the iPad's categories")
+         XCTAssertTrue(pad.contains(".accessibilityIdentifier(\"settings.categories.row.\\(category.id)\")"), "the identifier stays")
+diff --git a/PigTVTests/PlaceholderWidthTests.swift b/PigTVTests/PlaceholderWidthTests.swift
+index ac9202b8..0870926c 100644
+--- a/PigTVTests/PlaceholderWidthTests.swift
++++ b/PigTVTests/PlaceholderWidthTests.swift
+@@ -28,7 +28,6 @@ final class PlaceholderWidthTests: XCTestCase {
+             Case(name: "guide grid", view: AnyView(GuideGridPlaceholder())),
+             Case(name: "search", view: AnyView(SearchResultsPlaceholder())),
+             Case(name: "recordings", view: AnyView(RecordingsPlaceholder())),
+-            Case(name: "coming up strip", view: AnyView(ComingUpPlaceholder())),
+             Case(name: "scheduled rows", view: AnyView(ScheduledRowsPlaceholder())),
+             Case(name: "settings sport", view: AnyView(SettingsSportPlaceholder())),
+         ]
+@@ -41,8 +40,7 @@ final class PlaceholderWidthTests: XCTestCase {
+             Case(name: "on now", view: AnyView(OnNowPlaceholder())),
+             Case(name: "guide grid", view: AnyView(GuideGridPlaceholder())),
+             Case(name: "search", view: AnyView(SearchResultsPlaceholder())),
+-            Case(name: "phone recordings", view: AnyView(RecordingsPhonePlaceholder())),
+-            Case(name: "coming up card", view: AnyView(ComingUpPlaceholder(card: true))),
++            Case(name: "phone recordings", view: AnyView(RecordedPhonePlaceholder())),
+             Case(name: "scheduled rows compact", view: AnyView(ScheduledRowsPlaceholder(compact: true))),
+             Case(name: "settings sport", view: AnyView(SettingsSportPlaceholder())),
+         ]
+@@ -71,16 +69,4 @@ final class PlaceholderWidthTests: XCTestCase {
+         assertFits(phoneCases, widths: [320, 375, 393, 430, 852])
+         #endif
+     }
+-
+-    #if os(iOS)
+-    /// An iPhone on its side leaves the Recordings card about 250 pt under the page's header: the 420 pt placeholder card
+-    /// pushed the header off the top of the screen. It gives way, as the real card does inside its page view.
+-    func testTheIPhoneRecordingsCardFitsALandscapeHeight() {
+-        let host = UIHostingController(rootView: RecordingsPhonePlaceholder())
+-        for height: CGFloat in [250, 300] {
+-            let taken = host.sizeThatFits(in: CGSize(width: 800, height: height)).height
+-            XCTAssertLessThanOrEqual(taken, height + 0.5, "at \(Int(height)) pt tall it takes \(Int(taken.rounded())) pt")
+-        }
+-    }
+-    #endif
+ }
+diff --git a/PigTVTests/RecordedRulesTests.swift b/PigTVTests/RecordedRulesTests.swift
+index 90494084..b613a22b 100644
+--- a/PigTVTests/RecordedRulesTests.swift
++++ b/PigTVTests/RecordedRulesTests.swift
+@@ -336,9 +336,7 @@ final class RecordedRulesTests: XCTestCase {
+         XCTAssertEqual(RecordedRules.filterPill(filter), "Shows · Unwatched · Filter")
+     }
+ 
+-    func testTheEmptyLibraryDropsTheHintLineOnTheTVAndIPad() {
+-        XCTAssertEqual(RecordedRules.emptyText(phone: false), "")
+-        XCTAssertEqual(RecordedRules.emptyText(phone: true), PageWords.noRecordingsText)
++    func testRemoveDownloadSaysWhatItDoes() {
+         XCTAssertEqual(RecordedRules.removeDownload, "Remove download")
+     }
+ 
+diff --git a/PigTVTests/RecordingsHomeTests.swift b/PigTVTests/RecordingsHomeTests.swift
+index 7cabbe78..a461af72 100644
+--- a/PigTVTests/RecordingsHomeTests.swift
++++ b/PigTVTests/RecordingsHomeTests.swift
+@@ -16,17 +16,13 @@ final class RecordingsHomeTests: XCTestCase {
+         try JSONDecoder().decode(ScheduledRecording.self, from: Data(json.utf8))
+     }
+ 
+-    func testFeaturedIsTheNewestPartlyWatchedThenTheNewestUnwatched() throws {
++    func testTheShelfIsRecordingNowThenNewestWithoutTheFailedOnes() throws {
+         let live = try recording(#"{"id":5,"title":"Live","started_at":5000,"status":"recording"}"#)
+         let new = try recording(#"{"id":4,"title":"New","started_at":4000,"status":"completed","duration_sec":1800}"#)
+         let partly = try recording(#"{"id":3,"title":"Partly","started_at":3000,"status":"completed","duration_sec":1800}"#)
+         let failed = try recording(#"{"id":2,"title":"Failed","started_at":6000,"status":"failed"}"#)
+         let shelf = RecordingsHome.shelf([partly, failed, new, live])
+         XCTAssertEqual(shelf.map(\.id), [5, 4, 3], "recording now first, then newest; never a failed one")
+-        let progress: (Recording) -> RecordingProgress = { $0.id == 3 ? RecordingProgress(fraction: 0.5, watched: false) : .none }
+-        XCTAssertEqual(RecordingsHome.featured(shelf, progress: progress)?.id, 3, "Continue wins")
+-        XCTAssertEqual(RecordingsHome.featured(shelf, progress: { _ in .none })?.id, 4, "else the newest finished")
+-        XCTAssertEqual(RecordingsHome.cards(shelf, featured: partly).map(\.id), [5, 4])
+         XCTAssertEqual(RecordingsHome.shelf([new, live], hidden: ["recording:4"]).map(\.id), [5], "one waiting on its Undo is gone")
+     }
+ 
+@@ -56,10 +52,8 @@ final class RecordingsHomeTests: XCTestCase {
+         XCTAssertFalse(row.isActive)
+         XCTAssertNil(row.markState, "no ring: nothing is set to record yet")
+         XCTAssertEqual(PendingGames.rule(of: row, in: rules), arsenal, "Cancel removes the rule")
+-        XCTAssertNil(ScheduledRows.ruleChip(row, rules: rules), "a one-game rule is not \"Every … game\"")
+ 
+-        // Coming up (the tab and the Scheduled page): the games among the schedules, by time.
+-        XCTAssertEqual(RecordingsHome.comingUp([later], pending: pending).map(\.id), [-3, 1, -4])
++        // Scheduled: the games among the schedules, by time.
+         XCTAssertEqual(ScheduledRows.upcoming([later], pending: pending).map(\.id), [-3, 1, -4])
+         XCTAssertEqual(PendingGames.rows(rules, schedules: [], hidden: ["rule:3"], now: now).map(\.id), [-4], "waiting on its Undo")
+ 
+@@ -84,16 +78,15 @@ final class RecordingsHomeTests: XCTestCase {
+         XCTAssertEqual(PendingGames.emptyWords(rulesFailed: true), "Games waiting for a channel couldn't be checked")
+     }
+ 
+-    func testComingUpIsWhatIsStillToStartSoonestFirstWithItsClashes() throws {
++    func testScheduledIsEveryActiveBookingSoonestFirstWithItsClashes() throws {
+         let later = try schedule(#"{"id":1,"title":"Later","program_start":9000,"program_end":9500,"status":"scheduled"}"#)
+         let sooner = try schedule(#"{"id":2,"title":"Sooner","program_start":1000,"program_end":1500,"status":"waiting","conflictsWith":[1]}"#)
+         let now = try schedule(#"{"id":3,"title":"Now","program_start":500,"program_end":1500,"status":"recording"}"#)
+         let done = try schedule(#"{"id":4,"title":"Done","program_start":100,"program_end":200,"status":"failed"}"#)
+-        let items = RecordingsHome.comingUp([later, now, done, sooner])
+-        XCTAssertEqual(items.map(\.id), [2, 1])
++        XCTAssertEqual(ScheduledRows.upcoming([later, now, done, sooner]).map(\.id), [3, 2, 1])
+         XCTAssertTrue(RecordingsHome.clashes(sooner))
+         XCTAssertFalse(RecordingsHome.clashes(later))
+-        XCTAssertEqual(RecordingsHome.comingUp([later, sooner], hidden: ["schedule:2"]).map(\.id), [1])
++        XCTAssertEqual(ScheduledRows.upcoming([later, sooner], hidden: ["schedule:2"]).map(\.id), [1])
+     }
+ 
+     func testWhenSaysTodayTomorrowAWeekdayOrADate() throws {
+@@ -235,26 +228,17 @@ final class RecordingsHomeTests: XCTestCase {
+         }
+     }
+ 
+-    /// Apple 120: Scheduled lists every active schedule soonest first, names the rule a schedule came from, and sums up
+-    /// the rules and what needs attention for the iPhone's tiles.
+-    func testScheduledListsUpcomingRuleChipsAndAttention() throws {
++    /// Apple 120: Scheduled lists every active schedule soonest first; attention is the missed bookings, then the
++    /// failed recordings.
++    func testScheduledListsUpcomingAndAttention() throws {
+         let series = try schedule(#"{"id":1,"title":"Four Corners","program_start":9000,"program_end":9500,"status":"scheduled","rule_id":7}"#)
+         let game = try schedule(#"{"id":2,"title":"Pies v Blues","program_start":500,"program_end":1500,"status":"recording","rule_id":8}"#)
+         let lost = try schedule(#"{"id":3,"title":"Lost","program_start":9000,"program_end":9500,"status":"scheduled","rule_id":99}"#)
+         let missed = try schedule(#"{"id":4,"title":"Gruen","program_start":100,"program_end":200,"status":"missed"}"#)
+         let failed = try recording(#"{"id":5,"title":"Packers v Bears","started_at":100,"status":"failed"}"#)
+         XCTAssertEqual(ScheduledRows.upcoming([series, missed, lost, game]).map(\.id), [2, 1, 3])
+-        let rules = try JSONDecoder().decode([RecordingRule].self, from: Data(#"""
+-        [{"id":7,"kind":"series","match":"Four Corners","enabled":true},{"id":8,"kind":"team","match":"Collingwood","enabled":false}]
+-        """#.utf8))
+-        XCTAssertEqual(ScheduledRows.ruleChip(series, rules: rules), "Series")
+-        XCTAssertEqual(ScheduledRows.ruleChip(game, rules: rules), "Every Collingwood game")
+-        XCTAssertEqual(ScheduledRows.ruleChip(lost, rules: rules), "From a rule")
+-        XCTAssertNil(ScheduledRows.ruleChip(missed, rules: rules))
+-        XCTAssertEqual(ScheduledRows.rulesSummary(rules), "1 on · 1 off")
+         let attention = ScheduledRows.attention(recordings: [failed], schedules: [series, missed])
+         XCTAssertEqual(attention.map(\.id), ["schedule-4", "recording-5"])
+-        XCTAssertEqual(ScheduledRows.attentionSummary(attention), "1 missed · 1 failed")
+         XCTAssertEqual(ScheduledRows.attention(recordings: [failed], schedules: [missed], hidden: ["recording:5"]).map(\.id), ["schedule-4"])
+     }
+ 
+diff --git a/PigTVTests/RecordingsPhoneTests.swift b/PigTVTests/RecordingsPhoneTests.swift
+index b2817f1a..e598a446 100644
+--- a/PigTVTests/RecordingsPhoneTests.swift
++++ b/PigTVTests/RecordingsPhoneTests.swift
+@@ -154,7 +154,6 @@ final class RecordingsPhoneHostedTests: XCTestCase {
+     func testNothingRecordedIsWordsAndOneButton() async throws {
+         let (screen, _) = try await open(state: "empty")
+         try await screen.find("recordings.empty.action")
+-        XCTAssertFalse(screen.says(PageWords.noRecordingsText), "no hint line")
+         XCTAssertFalse(screen.exists("recorded.filter"))
+     }
+ }
+diff --git a/PigTVTests/RecordingsStandardsTests.swift b/PigTVTests/RecordingsStandardsTests.swift
+index 06eceabf..4c012bca 100644
+--- a/PigTVTests/RecordingsStandardsTests.swift
++++ b/PigTVTests/RecordingsStandardsTests.swift
+@@ -24,16 +24,16 @@ final class RecordingsStandardsTests: XCTestCase {
+ 
+     // Codex review of 465 (finding 9): the clash tint is above the opaque surface (the nearer background).
+     func testTheClashTintIsAboveTheSurface() throws {
+-        let text = try source("ScheduledPage.swift")
++        let text = try source("ScheduledSection.swift")
+         // A background listed after another is drawn behind it: a tint after the surface is hidden.
+         let under = #"\.background\(Color\.pigSurface[^\n]*\n(\s*//[^\n]*\n)*\s*\.background\((clash|warning) \?"#
+         XCTAssertNil(text.range(of: under, options: .regularExpression), "a clash tint drawn under the surface")
+-        XCTAssertNotNil(text.range(of: "clash ? Color.pigWarning.opacity(ScheduledMetrics.clashTint)"))
++        XCTAssertNotNil(text.range(of: "clash ? Color.pigWarning.opacity(RecordingsMetrics.clashTint)"))
+     }
+ 
+     func testClashesAndNoticesAreATintNotAnOutline() throws {
+         XCTAssertEqual(PigStateMetrics.noticeTint, 0.14)
+-        for name in ["RecordingsView.swift", "ScheduledPage.swift", "PageStateViews.swift", "SignInView.swift", "SettingsView.swift"] {
++        for name in ["RecordingsView.swift", "ScheduledSection.swift", "PageStateViews.swift", "SignInView.swift", "SettingsView.swift"] {
+             // 504: read outside the assertion, so a skip (no sources on Xcode Cloud) skips instead of failing inside it.
+             let text = try source(name)
+             XCTAssertFalse(text.contains("strokeBorder(Color.pigWarning"), "\(name): S7, no warning outline")
+diff --git a/PigTVTests/ScheduledRulesTests.swift b/PigTVTests/ScheduledRulesTests.swift
+index cfe421ae..63dd70e5 100644
+--- a/PigTVTests/ScheduledRulesTests.swift
++++ b/PigTVTests/ScheduledRulesTests.swift
+@@ -373,7 +373,7 @@ final class ScheduledRulesTests: XCTestCase {
+     /// Audit B2 (Mark, 21 Dec, "Ask first everywhere"): each other screen that can stop or delete a recording in progress
+     /// asks with the shared questions (StopQuestions.swift). Reads the sources, so it skips where they are absent.
+     func testEveryScreenThatStopsOrDeletesARecordingInProgressAsksFirst() throws {
+-        for file in ["ScheduledPage.swift", "RecordPage.swift", "SportScheduleViews.swift"] {
++        for file in ["RecordPage.swift", "SportScheduleViews.swift"] {
+             let text = try SourceFiles.text(file)
+             XCTAssertTrue(text.contains(".stopRecordingQuestion($stopping)") || text.contains(".stopRecordingQuestion($stopping,"), file)
+             XCTAssertTrue(text.contains("status == \"recording\" { stopping = "), "\(file): Stop acts without asking")
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 47f63f08..72150921 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -881,7 +881,7 @@ with `BrandLayout.swift`). `AppIcon.icon/icon.json` is hand-maintained in Icon C
+ | `RecordingPlayback.swift`, `RecordingPlayer.swift` | Recording preparation/playback and skip/resume (tvOS custom recording player; iOS AVKit). Startup Task is retained/cancelled, checked after suspension points, and awaited before audio teardown. Generation checks reject stale callbacks after retry. **C-L (build 44):** `RecordingPlayerModel(fromStart:)` asks `recordings/{id}/watch` (polls its 202), plays the live master from the beginning with no resume question and the display mode from the answer (never awaited from the asset); when the live playlist fails or goes away it asks again and carries on in the finished file at the same position (≤ 3 times, then Retry). `handleLiveStreamEnded()` is the test seam. |
+ | `GuideGrid*.swift` (A2.1) | UIKit guide grid, the only grid (tvOS since build 27; iPad since build 29, unlocked for touch). Keep navigation rules in `GuideGridMath` (unit-tested); horizontal offset changes only through `GuideGridCollectionView.setX` / the grid's animator. |
+ | `GuideData.swift`, `GuideView.swift`, `ChannelArtwork.swift` | Guide/cache/artwork; avoid cross-row scroll feedback (previous rendering instability) and full guide reloads while navigating forward — the loaded window now **extends** in the background (`extendGuideForward`, build 33) instead. Preserve lightweight logo fetching. A1.1: guide paging is cursor-based (`limit=500`+`cursor`); pages merge into `guide` via a persistent id set, not a per-page rebuild. `refreshGuideIfStale` and the cached-guide launch path fetch `GET /api/library/guide/version` and skip the full reload when it matches the version saved with the guide (captured before that load started) and the loaded window still covers the next 12 hours (`GuideNavigation.guideStillCovers`, a pure function). |
+-| `DVRModels.swift`, `RecordingsView.swift`, `ScheduledPage.swift`, `RecordingView.swift`, `RecordingsHome.swift` | Recording states/actions and guide schedule identity; preserve milliseconds versus seconds. Build 45: `RecordingRule`/`RuleBody`, `RuleChoices.sport` (league + both sides of "A v B", pure), the rules (since Apple 120 inline on Scheduled), and `image` artwork filling recording art (channel logo as fallback). "Watch from start" (44) is on the recording's page and the programme page while it records; "Record series" on the programme page and "Record every game" on a Sport event (45). Build 68 (server 0324, #12): a scheduled row shows `conflictsWith` as "Clashes with … : one will wait or be missed" (`ScheduledRecording.clashText`), Record's message says the clash at once (the player's Record too, `BrowseModel.scheduleClash`, build 69, #148), and a wait for the recording slot reads "Waiting — another recording has the slot". |
++| `DVRModels.swift`, `RecordingsView.swift`, `ScheduledSection.swift`, `RecordingView.swift`, `RecordingsHome.swift` | Recording states/actions and guide schedule identity; preserve milliseconds versus seconds. Build 45: `RecordingRule`/`RuleBody`, `RuleChoices.sport` (league + both sides of "A v B", pure), the rules (since Apple 120 inline on Scheduled), and `image` artwork filling recording art (channel logo as fallback). "Watch from start" (44) is on the recording's page and the programme page while it records; "Record series" on the programme page and "Record every game" on a Sport event (45). Build 68 (server 0324, #12): a scheduled row shows `conflictsWith` as "Clashes with … : one will wait or be missed" (`ScheduledRecording.clashText`), Record's message says the clash at once (the player's Record too, `BrowseModel.scheduleClash`, build 69, #148), and a wait for the recording slot reads "Waiting — another recording has the slot". |
+ | `PigTVTests/ContractChecks.swift`, `Tools/test-contracts.sh` | Synthetic contract fixtures and local runner. Targeted simulator lifecycle tests live in `PigTVTests/PlaybackLifecycleTests.swift`; the standalone runner covers API/model fixtures. `PIGTV_SYNTHETIC_TESTS=1` is listed in the scheme but not applied (the Run action's environment overrides it); the test plans set nothing. |
+ 
+ C2 recovery uses actual playing evidence, allows one automatic attempt per user-initiated playback attempt, and coalesces failure callbacks. A second failure or failed resolve requires Retry; a 409 still requires explicit takeover. Mark confirmed return-to-guide behaviour on 21 September: background cleanup ends playback; foreground return must not automatically resume or reconnect the last channel. Automatic recovery applies only while the player remains active. A stream idle ≥60 seconds can be reclaimed on demand; the idle sweep is five minutes. Confirm AVPlayer paused-fetch behaviour on a real device.

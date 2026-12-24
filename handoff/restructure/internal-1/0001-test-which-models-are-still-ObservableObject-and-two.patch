@@ -1,0 +1,154 @@
+From 83ab15fc18fe7de8538e3279abaf4837ff1c7619 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 16:48:36 +0000
+Subject: [PATCH 1/3] test: which models are still ObservableObject, and two
+ shared ones drawn on a real screen
+
+The list only gets shorter: a new ObservableObject fails, and so does a name left in it after its model has moved.
+The two screen tests pass before and after the move.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigTVTests/SharedModelRedrawTests.swift | 53 +++++++++++++++++++++++++
+ PigTVTests/SourceShapeTests.swift       | 50 ++++++++++++++++++++++++
+ docs/areas/shared.md                    |  2 +-
+ 3 files changed, 104 insertions(+), 1 deletion(-)
+ create mode 100644 PigTVTests/SharedModelRedrawTests.swift
+
+diff --git a/PigTVTests/SharedModelRedrawTests.swift b/PigTVTests/SharedModelRedrawTests.swift
+new file mode 100644
+index 0000000..dce5ad3
+--- /dev/null
++++ b/PigTVTests/SharedModelRedrawTests.swift
+@@ -0,0 +1,53 @@
++import SwiftUI
++import XCTest
++@testable import PigBase
++@testable import PigKit
++
++/// maroge1990/PigTV#469: the shared models a view is drawn from, on a real screen: when the model changes, so does the
++/// screen. Written before the models moved from `ObservableObject` to `@Observable` and passing on both: the
++/// screen still follows the model.
++@MainActor
++final class SharedModelRedrawTests: XCTestCase {
++    private var defaults: UserDefaults!
++    private let suite = "pigtv.tests.sharedModelRedraw"
++
++    override func setUp() async throws {
++        try await super.setUp()
++        defaults = UserDefaults(suiteName: suite)!
++        defaults.removePersistentDomain(forName: suite)
++    }
++
++    override func tearDown() async throws {
++        defaults.removePersistentDomain(forName: suite)
++        try await super.tearDown()
++    }
++
++    /// C-K: the licence reminder comes when the server's answer does and goes when it is dismissed.
++    func testTheLicenceReminderComesAndGoes() async throws {
++        let now = Date()
++        let expires = Int64((now.timeIntervalSince1970 + 3 * 86_400) * 1000)
++        let server = try FakePigTVServer(reminders: #"[{"id":2,"name":"Trex","expiresAt":\#(expires),"daysLeft":3}]"#)
++        let reminders = ProviderReminderModel(defaults: defaults, clock: { now }, autoDismiss: .seconds(600))
++        let screen = try HostedScreen(VStack { Text("The page"); ProviderReminderBanner(reminders: reminders) })
++        defer { screen.close() }
++        try await screen.until("the page is drawn") { screen.says("The page") }
++        XCTAssertFalse(screen.says("Trex"), screen.summary)
++
++        await reminders.check(client: try server.client(), playing: { false })
++        XCTAssertNotNil(reminders.message)
++        try await screen.until("the reminder is on screen") { screen.says("Trex") }
++
++        reminders.dismiss()
++        try await screen.until("the reminder has gone") { !screen.says("Trex") }
++        XCTAssertTrue(screen.says("The page"), screen.summary)
++    }
++
++    /// The tab switch measurement's label (`TabSwitchUITests` reads it): it draws the result once the probe has one.
++    func testTheTabSwitchLabelFollowsTheProbe() async throws {
++        let screen = try HostedScreen(TabSwitchProbeLabel())
++        defer { screen.close() }
++        try await screen.find("debug.tabSwitch")
++        TabSwitchProbe.shared.tabChanged()
++        try await screen.until("the label has the result") { screen.says(" longest ") && screen.says(" lost ") }
++    }
++}
+diff --git a/PigTVTests/SourceShapeTests.swift b/PigTVTests/SourceShapeTests.swift
+index e028c81..54436e9 100644
+--- a/PigTVTests/SourceShapeTests.swift
++++ b/PigTVTests/SourceShapeTests.swift
+@@ -35,4 +35,54 @@ final class SourceShapeTests: XCTestCase {
+             XCTAssertTrue(Self.opensWithImports(text), "\(file) has a stray line above its imports: \(Self.firstCodeLine(text) ?? "")")
+         }
+     }
++
++    /// maroge1990/PigTV#469: the models still on `ObservableObject`. They move to `@Observable` an area at a time, and each
++    /// move takes its name out. A new model is `@Observable`: never add a name here.
++    nonisolated static let stillObservableObjects: Set<String> = [
++        "BrowseModel",
++        "CricketPageModel",
++        "F1PageModel",
++        "GuideCategoriesModel",
++        "GuideClock",
++        "GuideMoment",
++        "LeaguePageModel",
++        "LibrarySearchRunner",
++        "NFLPageModel",
++        "PiPHandle",
++        "PlaybackModel",
++        "PlayerThumbnailStore",
++        "ProviderReminderModel",
++        "RecordingPlayerModel",
++        "RecordingsNavigation",
++        "ScoreDelaySetting",
++        "SportEventsPageModel",
++        "SportFollowSettingsModel",
++        "SportFrontModel",
++        "SportModel",
++        "SportNameSearchModel",
++        "SportPresenter",
++        "SportQuestionPresenter",
++        "SportRecordFlow",
++        "SportUpcomingLoader",
++        "TabSwitchProbe",
++    ]
++
++    /// The classes a source makes an `ObservableObject`, in the class or an extension; `//` comments do not count.
++    nonisolated static func observableObjects(in text: String) -> [String] {
++        let code = text.components(separatedBy: .newlines)
++            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
++        return code.matches(of: #/\b(?:class|extension)\s+(\w+)[^{]*:[^{]*\bObservableObject\b[^{]*\{/#).map { String($0.1) }
++    }
++
++    func testObservableObjectsAreFoundOnMadeUpFiles() {
++        XCTAssertEqual(Self.observableObjects(in: "final package class A: ObservableObject {\n}\n@MainActor private final class B: NSObject,\n    ObservableObject {"), ["A", "B"])
++        XCTAssertEqual(Self.observableObjects(in: "// class C: ObservableObject {\n@Observable final class D: NSObject {\n}\nstruct E {}"), [])
++        XCTAssertEqual(Self.observableObjects(in: "final class F {}\nextension F: ObservableObject {}"), ["F"])
++    }
++
++    func testNoNewModelIsAnObservableObject() throws {
++        let found = try Set(SourceFiles.swiftFiles().flatMap { try Self.observableObjects(in: SourceFiles.text($0)) })
++        XCTAssertEqual(found.subtracting(Self.stillObservableObjects).sorted(), [], "make it @Observable")
++        XCTAssertEqual(Self.stillObservableObjects.subtracting(found).sorted(), [], "moved: take the name out of the list")
++    }
+ }
+diff --git a/docs/areas/shared.md b/docs/areas/shared.md
+index b7ce6fe..1cd6e92 100644
+--- a/docs/areas/shared.md
++++ b/docs/areas/shared.md
+@@ -18,7 +18,7 @@ Used by every area, so a change here is tested everywhere. First ask whether it
+ Using the server contract · server [design guide](../../../PigTV/docs/DESIGN.md) for looks and words.
+ 
+ **Unit tests:**
+-- State: `AppModelObservationTests`, `ObservationTests`, `StoreObservationTests`, `BrowseModelCrossingTests`, `SharedFetchesTests`, `CacheTests`
++- State: `AppModelObservationTests`, `ObservationTests`, `StoreObservationTests`, `BrowseModelCrossingTests`, `SharedModelRedrawTests`, `SharedFetchesTests`, `CacheTests`
+ - Presenting: `AppPresenterTests`, `LinkGateTests`, `PigPopUp*Tests`, `TabPushTests`
+ - Looks: `BrandRulesTests` (large: `grep -n 'func test'` first), `Pig*Tests`, `PageState*Tests`, `AssetSymbolsTests`, `SplashTimelineTests`
+ - Top Shelf: `TopShelf*Tests`; server shapes: `ContractChecks` (`sh Tools/test-contracts.sh`), `GoldenChecks`
+-- 
+2.43.0
+

@@ -1,0 +1,1310 @@
+From 1aa2a582e2257c770e918461a7e608782f7c2e2b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:58:30 +0000
+Subject: [PATCH 5/8] Guide: what only the iPhone's old Guide drew goes
+
+The slim bar, the filter chips, the header tools, Jump to and the pages pushed from the Guide were the iPhone's alone since
+the iPad and the Apple TV got their own bands. The long-press menu and Watch on stay on the Apple TV only.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/GuideUI/GuideChrome.swift   |  71 ---
+ PigKit/Sources/GuideUI/GuideView.swift     | 578 +++------------------
+ PigTVTests/BrandRulesTests.swift           |   5 +-
+ PigTVTests/GuideDayStripTests.swift        |   3 +-
+ PigTVTests/GuideNoJumpTests.swift          |  20 +-
+ PigTVTests/GuideQuietTests.swift           |   7 +-
+ PigTVTests/PigPopUpStructureTests.swift    |   4 +-
+ PigTVUITests/GuideScreensUITests.swift     |   2 +-
+ PigTVUITests/PhoneGuideFilterUITests.swift |  64 +--
+ PigTVUITests/TouchLayoutUITests.swift      |  29 --
+ TESTING.md                                 |   4 +-
+ docs/ARCHITECTURE.md                       |   8 +-
+ docs/areas/guide.md                        |   8 +-
+ 13 files changed, 128 insertions(+), 675 deletions(-)
+
+diff --git a/PigKit/Sources/GuideUI/GuideChrome.swift b/PigKit/Sources/GuideUI/GuideChrome.swift
+index f8d02b9d..528c8931 100644
+--- a/PigKit/Sources/GuideUI/GuideChrome.swift
++++ b/PigKit/Sources/GuideUI/GuideChrome.swift
+@@ -3,7 +3,6 @@ import PigBase
+ import PigState
+ import SportCore
+ 
+-/// The chips the data has. Pure; tested (GuideChromeTests).
+ /// D-44: an iPhone (compact width) lists what is on now when upright and
+ /// becomes the grid when turned sideways (compact height), every model alike;
+ /// the iPad and the Apple TV always show the grid.
+@@ -12,73 +11,3 @@ nonisolated enum GuideLayout {
+         compactWidth && !compactHeight
+     }
+ }
+-
+-/// The slim strip above the grid: title (with the rose recording mark and a word when it records), times, channel, status and a
+-/// short description on one line, then Details.
+-struct GuideFocusStrip<Trailing: View>: View {
+-    let text: GuideStripText
+-    @ViewBuilder var trailing: Trailing
+-
+-    var body: some View {
+-        HStack(spacing: Self.spacing) {
+-            VStack(alignment: .leading, spacing: PigSpacing.xs) {
+-                HStack(spacing: PigSpacing.s) {
+-                    if let mark = text.mark {
+-                        PigRecordingMark(state: mark, size: Self.dot).accessibilityHidden(true)
+-                    }
+-                    Text(text.title).font(Self.titleFont).lineLimit(1).truncationMode(.tail)
+-                }
+-                if text.times != nil || !text.detail.isEmpty {
+-                    detailLine.font(Self.detailFont).foregroundStyle(Color.pigSecondary).lineLimit(1).truncationMode(.tail)
+-                }
+-            }
+-            .frame(maxWidth: .infinity, alignment: .leading)
+-            .accessibilityElement(children: .ignore)
+-            .accessibilityLabel(text.title)
+-            .accessibilityValue([text.times, text.detail].compactMap { $0 }.joined(separator: ", "))
+-            .accessibilityIdentifier("guide.strip")
+-            trailing
+-        }
+-        .padding(.horizontal, Self.padding)
+-        .frame(height: Self.height)
+-        .frame(maxWidth: .infinity)
+-        .background(Color.pigSurface, in: RoundedRectangle(cornerRadius: PigRadius.card, style: .continuous))
+-    }
+-
+-    private var detailLine: Text {
+-        guard let times = text.times else { return Text(text.detail) }
+-        return Text(times).pigFigures() + Text(" · \(text.detail)")
+-    }
+-
+-    #if os(tvOS)
+-    static var height: CGFloat { 110 }
+-    static var padding: CGFloat { 28 }
+-    static var spacing: CGFloat { PigSpacing.l }
+-    static var dot: CGFloat { 12 }
+-    static var titleFont: Font { .system(size: PigType.sectionTitle, weight: .heavy) }
+-    static var detailFont: Font { .system(size: PigType.secondary) }
+-    #else
+-    static var height: CGFloat { 64 }
+-    static var padding: CGFloat { 16 }
+-    static var spacing: CGFloat { PigSpacing.m }
+-    static var dot: CGFloat { 9 }
+-    static var titleFont: Font { .headline.weight(.heavy) }
+-    static var detailFont: Font { .caption }
+-    #endif
+-}
+-
+-/// A tool beside the chips (Now, Earlier, Later, Search): the chip look without a selection.
+-struct GuideToolLabel: View {
+-    let title: String
+-    let systemImage: String
+-    var trailingIcon = false
+-    var body: some View {
+-        HStack(spacing: PigSpacing.s) {
+-            if !trailingIcon { Image(systemName: systemImage).accessibilityHidden(true) }
+-            Text(title).fixedSize()
+-            if trailingIcon { Image(systemName: systemImage).accessibilityHidden(true) }
+-        }
+-        .accessibilityElement(children: .ignore)
+-        .accessibilityLabel(title)
+-    }
+-}
+diff --git a/PigKit/Sources/GuideUI/GuideView.swift b/PigKit/Sources/GuideUI/GuideView.swift
+index e19642e7..0656699b 100644
+--- a/PigKit/Sources/GuideUI/GuideView.swift
++++ b/PigKit/Sources/GuideUI/GuideView.swift
+@@ -28,18 +28,17 @@ private struct GuideFocus: Hashable {
+ 
+ /// maroge1990/PigTV#360 (G1): what changes on every press in the grid, held where GuideView.body does not observe it.
+ /// GuideView keeps this in `@State` (a reference: SwiftUI does not subscribe to it there), so a focus move or a sideways
+-/// scroll re-evaluates nothing of the page. Only the focus strip observes `focus` (`GuideFocusedStrip`), and the header
+-/// draws the viewport's day from GuideView's own `shownDay`, which changes only when the day does.
++/// scroll re-evaluates nothing of the page. Only the Apple TV's panel observes `focus` (`GuideFocusedPanel`).
+ @MainActor private final class GuideMoment: ObservableObject {
+     /// The UIKit grid's focus (it reports it; nothing here assigns it).
+     @Published var focus: GuideFocus?
+-    /// The committed half-hour the grid shows (not published: read when it is needed, the header's day apart).
++    /// The committed half-hour the grid shows (not published: read when it is needed).
+     var viewport = GuideNavigation.rounded(Date())
+     /// maroge1990/PigTV#393: the time the grid shows at its left edge, as the grid reports it (`shownChanged`): the
+     /// committed viewport once the grid is there, short of it while a move waits for data that is slow or failed. The day
+-    /// chips and the header's day read this, never `viewport`, which loads and Earlier/Later keep reading.
++    /// chips read this, never `viewport`, which loading keeps reading.
+     var shown = GuideNavigation.rounded(Date())
+-    /// 1.11.1 (item 11): the iPad strip's live left edge while the grid scrolls (not the committed viewport: that is written
++    /// 1.11.1 (item 11): the live left edge of touch's day buttons while the grid scrolls (not the committed viewport: that is written
+     /// only by the commit path). Cleared by the commit.
+     var stripEdge: Date?
+ }
+@@ -58,32 +57,6 @@ private struct GuideClockReader<Content: View>: View {
+     var body: some View { content(clock.now) }
+ }
+ 
+-private struct FilterStripMetrics: Equatable {
+-    var offset: CGFloat = 0
+-    var viewportWidth: CGFloat = 0
+-    var contentWidth: CGFloat = 0
+-
+-    private var maximumOffset: CGFloat { max(0, contentWidth - viewportWidth) }
+-    private var overflows: Bool { maximumOffset > 1 }
+-    var fadesLeading: Bool { overflows && offset > 1 }
+-    var fadesTrailing: Bool { overflows && offset < maximumOffset - 1 }
+-}
+-
+-/// The category strip's scroll position, for its edge fades.
+-private struct FilterStripTracking: ViewModifier {
+-    @Binding var metrics: FilterStripMetrics
+-
+-    func body(content: Content) -> some View {
+-        content.onScrollGeometryChange(for: FilterStripMetrics.self, of: { geometry in
+-            FilterStripMetrics(offset: max(0, geometry.contentOffset.x + geometry.contentInsets.leading),
+-                               viewportWidth: geometry.containerSize.width,
+-                               contentWidth: geometry.contentSize.width + geometry.contentInsets.leading + geometry.contentInsets.trailing)
+-        }) { _, metrics in
+-            self.metrics = metrics
+-        }
+-    }
+-}
+-
+ /// Build 31: the inputs of GuideView's filtered rows.
+ private struct GuideRowsInput: Equatable {
+     /// Guides this large are filtered off the main actor.
+@@ -118,27 +91,8 @@ package struct GuideView: View {
+     @AppStorage("pigtv.guide.filter") private var filter = "all"
+     /// #360 (G1): the focus and the viewport, not observed here (`GuideMoment`).
+     @State private var moment = GuideMoment()
+-    /// The viewport's day, the one part of it the page draws (the header's date): changes only when the day does.
+-    @State private var shownDay = Calendar.current.startOfDay(for: Date())
+     /// #360 (G5): the 30 s clock, not observed here (`GuideClock`).
+     @State private var clock = GuideClock()
+-    #if os(iOS)
+-    /// Jump to's Show guide (touch only since 1.12.0, Codex R1 #9): the time to show once the Guide is back on screen (the
+-    /// page has popped).
+-    @State private var pendingJump: Date?
+-    /// The tool that opened the Search page, where a pop puts focus back.
+-    private enum PageTool: Hashable { case search, jump }
+-    #else
+-    /// The tool that opened the Search page, where a pop puts focus back.
+-    private enum PageTool: Hashable { case search }
+-    #endif
+-    @FocusState private var pageToolFocus: PageTool?
+-    /// D-44 (#49, Apple 108): the pages pushed on the Guide's NavigationStack (programme details, …).
+-    @State private var path: [GuideRoute] = []
+-    /// #57: what Search opened from the server's answer, for a route the loaded guide cannot resolve (a programme beyond
+-    /// the loaded hours, a channel not paged in yet).
+-    @State private var searchFound = SearchFound()
+-    @State private var filterStripMetrics = FilterStripMetrics()
+     private var viewport: Date { moment.viewport }
+     // Filtered rows are cached: filtering hundreds of channels inside `body`
+     // on every focus change or clock tick is what made scrolling stutter.
+@@ -176,14 +130,14 @@ package struct GuideView: View {
+     /// 6 pm), so the strip's chosen chip and heading follow the viewport. The viewport itself is not observed (#360 G1);
+     /// this changes only when the chosen chip can.
+     @State private var stripSlot = GuideDayStrip.slot(of: Date())
+-    /// D-44 (Apple 107): the long-press menu card, open beside a programme.
++    #if os(tvOS)
++    /// D-44 (Apple 107): the long-press menu card, open beside a programme (touch and hold opens its card instead).
+     @State private var menu: GuideMenuTarget?
+     /// #257: the live event whose channels "Watch on…" lists.
+     @State private var watchOn: SportEvent?
+     /// 1.12.0 (Codex R1 #11 follow-up): the Watch on choice, checked at the press, played once its card has gone.
+     @State private var watchOnChosen: (event: SportEvent, channel: SportEventChannel)?
+-    /// #219: what failed in the iPhone's On now menu (the system menu has closed, so it cannot show it).
+-    @State private var onNowError: String?
++    #endif
+     @Environment(\.horizontalSizeClass) private var sizeClass
+     @Environment(\.verticalSizeClass) private var verticalSizeClass
+     package init(app: AppModel, model: BrowseModel) {
+@@ -194,8 +148,7 @@ package struct GuideView: View {
+         self.marks = model.marks
+     }
+ 
+-    /// iPhone in landscape (compact height): one slim bar replaces the header,
+-    /// the filters and the details row, and the tab bar hides.
++    /// The iPhone sideways: the grid under its one band, no header and no tab bar.
+     private var slim: Bool {
+         #if os(iOS)
+         verticalSizeClass == .compact
+@@ -212,13 +165,10 @@ package struct GuideView: View {
+ 
+     package var body: some View {
+         let _ = GuidePerf.bodyEvaluated() // #362: counted, never changed
+-        NavigationStack(path: $path) {
++        NavigationStack {
+             GeometryReader { geometry in
+                 #if os(tvOS)
+-                // Never compact on the TV. The reader's first pass has zero
+-                // size, which read as compact and built the phone menu only to
+-                // throw it away (part of the first visit's stall).
+-                standardPage(pageState, compact: false)
++                standardPage(pageState)
+                 #else
+                 // 1.9.0 (SPEC-1.9.0): the iPad's own page (the band, the time header and the grid at fixed places).
+                 if PadIdiom.isPad {
+@@ -228,6 +178,7 @@ package struct GuideView: View {
+                 }
+                 #endif
+             }
++            #if os(tvOS)
+             .overlay {
+                 if let menu {
+                     // Review of 377: the card reads the clock, so the tick after its programme ends takes the RECORD items
+@@ -241,11 +192,13 @@ package struct GuideView: View {
+                     }
+                 }
+             }
++            #endif
+             #if DEBUG
+             .onReceive(NotificationCenter.default.publisher(for: Self.clockTickForTesting)) { note in
+                 if let date = note.object as? Date { clock.now = date }
+             }
+             #endif
++            #if os(tvOS)
+             // #257: the channels carrying the live event, best first; choosing one plays it there (checked again at the
+             // press). 1.12.0 Codex R1 #11 (S17): each reads as the shared Quality rows, quality over the channel's name.
+             // Follow-up: a pop-up card of the ✓-list rows (two text views each), not a system dialog of joined strings;
+@@ -269,9 +222,8 @@ package struct GuideView: View {
+                 watchOnChosen = nil
+                 watchOn = nil
+             }
+-            #if os(iOS)
+-            // Landscape iPhone: the grid gets the height (every control is in
+-            // the slim bar); rotate to portrait to reach the other tabs.
++            #else
++            // The iPhone sideways: the grid gets the height; upright again to reach the other tabs.
+             .toolbar(slim ? .hidden : .automatic, for: .tabBar)
+             // No empty navigation bar above the header, as on every other tab (it put the Guide's header lower).
+             .toolbar(.hidden, for: .navigationBar)
+@@ -364,20 +316,11 @@ package struct GuideView: View {
+                 if idle, usesGridView, !app.hasPlayback { gridFocusRestore += 1; claimGridFocus() }
+             }
+             #endif
+-            #if os(iOS)
+-            // Jump to's Show guide (touch): once the page has popped and the Guide is back on screen, the grid moves there.
+-            .onAppear {
+-                guard let date = pendingJump else { return }
+-                pendingJump = nil
+-                goTo(date)
+-            }
+-            #endif
+-            .navigationDestination(for: GuideRoute.self) { route in destination(route) }
+             #if os(tvOS)
+             .onPlayPauseCommand { backToNow() }
+             #endif
+             // #179; 1.12.0 (Codex R2 #8): Edit categories… waiting for the list card to close is dropped too.
+-            .closesForOutsidePlay { path = []; closeMenuForOutsidePlay(); editCategoriesPending = false }
++            .closesForOutsidePlay { editCategoriesPending = false }
+         }
+         // #342: without sport the splash lands here, once there are rows to show (or the page has settled on its empty or
+         // error state), not on channels the saved chip filters to none while more pages load.
+@@ -385,70 +328,43 @@ package struct GuideView: View {
+             filter == "favourites" && model.favourites.isEmpty && !library.favouritesAnswered))
+     }
+ 
+-    /// The page on the Apple TV and the iPhone (and the iPad before 1.9.0).
+-    @ViewBuilder
+-    private func standardPage(_ state: PageState, compact: Bool) -> some View {
+-        VStack(alignment: .leading, spacing: slim ? PigSpacing.xs : PigSpacing.s) {
++    #if os(tvOS)
++    /// The Apple TV's page. No header row (build 2, D2); the band starts at y 140 under the tab bar.
++    private func standardPage(_ state: PageState) -> some View {
++        VStack(alignment: .leading, spacing: PigSpacing.s) {
+             Group {
+-                if slim {
+-                    slimBar
+-                } else {
+-                    // Build 2 (D2): no header row on the Apple TV; the category line starts at y 140.
+-                    #if !os(tvOS)
+-                    header(compact: compact)
+-                    #endif
+-                    // #280: the guide failed: the header, then the error (no strip or chips over nothing).
+-                    if state.failure == nil {
+-                        staleNotice(state)
+-                        #if os(tvOS)
+-                        // C8: the band's two halves: the Category button over the day strip, and the focused
+-                        // programme's panel (the category line under the tab bar is gone, C4).
+-                        tvBand
+-                        #else
+-                        // D-44 (Apple 106): the slim focus strip, then the chips and the tools, above the grid.
+-                        if !compact { focusStrip.padding(.horizontal, PigSpacing.l) }
+-                        filters(compact: compact)
+-                        #endif
+-                    } else if state.failure == PageWords.favouritesFailed {
+-                        // #355: only the favourites failed: the chips stay, so another chip shows the channels.
+-                        #if os(tvOS)
+-                        tvBand
+-                        #else
+-                        filters(compact: compact)
+-                        #endif
+-                    }
++                // #280: the guide failed: the error alone (no strip or chips over nothing).
++                if state.failure == nil {
++                    staleNotice(state)
++                    // C8: the band's two halves: the Category button over the day strip, and the focused programme's panel
++                    // (the category line under the tab bar is gone, C4).
++                    tvBand
++                } else if state.failure == PageWords.favouritesFailed {
++                    // #355: only the favourites failed: the band stays, so another category shows the channels.
++                    tvBand
+                 }
+             }
+             // The menu card and the category list card hold focus while they are open.
+-            .disabled(menu != nil || categoryListOpen)
+-            if slim { staleNotice(state) }
+-            if let failure = state.failure {
+-                // #280 (R1): retried by the app's next freshness pass (its countdown), or now.
+-                ScrollView {
+-                    PigErrorState(failure: failure, retry: {
+-                        if failure == PageWords.favouritesFailed { await model.loadFavourites() } else { await model.retryGuide() }
+-                    }, identifier: "guide.error",
+-                                  schedule: guideStore.schedule)
+-                        .pigStateFillsPage()
+-                }
+-            } else if usesOnNowList {
+-                // Build 29: the UIKit grid on iPad too (free touch
+-                // scrolling there); iPhone keeps the On now list.
+-                onNowList(state)
+-            } else {
+-                gridView(state)
+-            }
++            .disabled(menuShown || categoryListOpen)
++            if let failure = state.failure { errorPage(failure) } else { gridView(state) }
+         }
+-        #if os(tvOS)
+         // C4: the category list card at the content's top-left (x 80, y 140), the page behind under its scrim. A
+         // cover, so focus and Menu stay in it (Codex round 1 on 1.2.0: the tab bar and the page's own actions
+         // were reachable around an overlay). 1.12.0 (item 3): the pop-up's cover (`pigPopUp`), so it fades and grows.
+         .pigPopUp(isPresented: $categoryListOpen, onDismiss: categoryListClosed) { categoryListCard }
+-        #endif
+-        // D2: on the Apple TV the content starts at y 140 under the tab bar. Elsewhere no top inset under the
+-        // header: it sits at the same corner on every tab (PigPageHeader).
+         .pigTabRootTop("guide")
+-        .padding(.top, slim ? PigSpacing.xs : 0).padding(.bottom, slim ? PigSpacing.xs : PigSpacing.s)
++        .padding(.bottom, PigSpacing.s)
++    }
++    #endif
++
++    /// #280 (R1): retried by the app's next freshness pass (its countdown), or now.
++    private func errorPage(_ failure: PageFailure) -> some View {
++        ScrollView {
++            PigErrorState(failure: failure, retry: {
++                if failure == PageWords.favouritesFailed { await model.loadFavourites() } else { await model.retryGuide() }
++            }, identifier: "guide.error", schedule: guideStore.schedule)
++                .pigStateFillsPage()
++        }
+     }
+ 
+     /// #280: what the page shows: the model's state, or E1 when the chosen chip leaves no channels.
+@@ -529,7 +445,7 @@ package struct GuideView: View {
+                     loadedDuration: model.guideLoadedUntil.timeIntervalSince(model.window), clock: now,
+                     scheduled: model.scheduleStatuses, recording: model.recordingChannels,
+                     request: gridRequest, resetToken: scrollToTop, focusRestoreToken: gridFocusRestore,
+-                    menuOpen: menu != nil || categoryListOpen,
++                    menuOpen: menuShown || categoryListOpen,
+                     visibleDuration: across, footRoom: footRoom,
+                     actions: GuideGridActions(
+                         select: { channel, programme in
+@@ -553,7 +469,9 @@ package struct GuideView: View {
+                                 // G1: touch and hold opens the programme's card (the channel cell's: the channel card).
+                                 if let programme { open(channel, programme) } else { openChannel(channel) }
+                             } else {
++                                #if os(tvOS)
+                                 openMenu(channel, programme, anchor: anchor)
++                                #endif
+                             }
+                         },
+                         openChannel: across == nil ? nil : { openChannel($0) },
+@@ -575,46 +493,7 @@ package struct GuideView: View {
+                 EmptyView()
+             }
+         }
+-        .padding(.horizontal, Self.sideInset(touchPage: across != nil))
+-    }
+-
+-    /// The Apple TV's safe area is already the page's 80 pt margin (every other page starts there); this added 24 to it.
+-    private static func sideInset(touchPage: Bool) -> CGFloat {
+-        #if os(tvOS)
+-        0
+-        #else
+-        touchPage ? 0 : PigSpacing.l
+-        #endif
+-    }
+-
+-    /// The focus strip, which alone observes the focus (#360, G1).
+-    private var focusStrip: some View {
+-        GuideFocusedStrip(moment: moment, guideStore: guideStore, marks: marks, model: model, clock: clock,
+-                          details: { open($0, $1) }, more: { openMenu($0, $1, anchor: $2) })
+-    }
+-
+-    #if !os(tvOS)
+-    private func header(compact: Bool) -> some View {
+-        // 18 Oct (test team): an iPhone in portrait fitted the regular header, so "Search" kept its text and
+-        // wrapped onto a second line. Compact widths always take the icon-only header.
+-        Group {
+-            if compact {
+-                phoneHeader
+-            } else {
+-                ViewThatFits(in: .horizontal) {
+-                    regularHeader
+-                    phoneHeader
+-                }
+-            }
+-        }
+-    }
+-
+-    private var regularHeader: some View {
+-        // D-44 (Apple 106): the tools moved beside the chips (`tools`).
+-        PigPageHeader(title: "TV Guide",
+-                      subtitle: PigHeaderDate.text(shownDay))
+     }
+-    #endif
+ 
+     #if os(tvOS)
+     /// C8: the band under the tab bar, two equal halves 140 high: the Category button (C4) over the day strip's one-line
+@@ -791,16 +670,6 @@ package struct GuideView: View {
+         }
+     }
+ 
+-    /// #280 (R1): retried by the app's next freshness pass (its countdown), or now.
+-    private func errorPage(_ failure: PageFailure) -> some View {
+-        ScrollView {
+-            PigErrorState(failure: failure, retry: {
+-                if failure == PageWords.favouritesFailed { await model.loadFavourites() } else { await model.retryGuide() }
+-            }, identifier: "guide.error", schedule: guideStore.schedule)
+-                .pigStateFillsPage()
+-        }
+-    }
+-
+     // MARK: The iPad's page (1.9.0, SPEC-1.9.0)
+ 
+     /// A3 and G1–G4: no header row and no details panel. The pig on the tab line; the one-line band at y 80 (the Category
+@@ -899,149 +768,6 @@ package struct GuideView: View {
+     }
+     #endif
+ 
+-    /// Now, Earlier, Later and Search at the end of the chip row (R5-Guide-TV). Up from the grid's top row
+-    /// lands on Now (`leaveUp`).
+-    @ViewBuilder
+-    private var tools: some View {
+-        Button { goTo(Date()) } label: { GuideToolLabel(title: "Now", systemImage: "location.fill") }
+-            .focused($headerNowFocused)
+-        Button { shift(-GuideNavigation.step) } label: { GuideToolLabel(title: "Earlier", systemImage: "chevron.left") }
+-        Button { shift(GuideNavigation.step) } label: { GuideToolLabel(title: "Later", systemImage: "chevron.right", trailingIcon: true) }
+-        Button { path.append(.search) } label: { GuideToolLabel(title: "Search", systemImage: "magnifyingglass") }
+-            .focused($pageToolFocus, equals: .search)
+-        #if os(iOS)
+-        // Codex R1 #9: touch keeps Jump to… (1.12.0 item 11 removed it from the Apple TV only).
+-        Button { path.append(.jump) } label: { GuideToolLabel(title: "Jump to…", systemImage: "calendar") }
+-            .focused($pageToolFocus, equals: .jump)
+-        #endif
+-    }
+-
+-    /// Landscape phone: title, date, the category menu and icon-only controls
+-    /// in a single row.
+-    private var slimBar: some View {
+-        HStack(spacing: PigSpacing.s) {
+-            Text("TV Guide").font(.headline)
+-            Text(shownDay, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated))
+-                .font(.caption).foregroundStyle(.secondary)
+-            Spacer()
+-            filterMenu
+-            Group {
+-                if usesGridView {
+-                    Button("Now", systemImage: "location.fill") { goTo(Date()) }
+-                }
+-                if !usesOnNowList {
+-                    Button("Earlier", systemImage: "chevron.left") { shift(-GuideNavigation.step) }
+-                    Button("Later", systemImage: "chevron.right") { shift(GuideNavigation.step) }
+-                }
+-                Button("Search", systemImage: "magnifyingglass") { path.append(.search) }
+-                #if os(iOS)
+-                // Codex R1 #9: the landscape iPhone keeps Jump to… (the Apple TV has none, 1.12.0 item 11).
+-                if !usesOnNowList {
+-                    Button("Jump to…", systemImage: "calendar") { path.append(.jump) }
+-                }
+-                #endif
+-            }
+-            .labelStyle(.iconOnly)
+-            .buttonStyle(.bordered)
+-            .buttonBorderShape(.circle)
+-            // #280: 44 pt to touch (brand 1.8 §16); `.small` drew them about 28 pt
+-            .controlSize(.large)
+-        }
+-        .padding(.horizontal, PigSpacing.l)
+-    }
+-
+-    #if !os(tvOS)
+-    // Phone layout: icon-only controls so nothing wraps.
+-    private var phoneHeader: some View {
+-        VStack(alignment: .leading, spacing: PigSpacing.s) {
+-            // The shared header (16 Oct); the controls go icon-only so nothing wraps.
+-            PigPageHeader(title: "TV Guide",
+-                          subtitle: PigHeaderDate.text(shownDay)) {
+-                // The On now list (A4.4) has no time axis to move.
+-                if !usesOnNowList {
+-                    Button("Earlier", systemImage: "chevron.left") { shift(-GuideNavigation.step) }
+-                    Button("Later", systemImage: "chevron.right") { shift(GuideNavigation.step) }
+-                }
+-                Button("Search", systemImage: "magnifyingglass") { path.append(.search) }
+-                #if os(iOS)
+-                if !usesOnNowList {
+-                    Button("Jump to…", systemImage: "calendar") { path.append(.jump) }
+-                }
+-                #endif
+-            }
+-            .labelStyle(.iconOnly)
+-            .buttonStyle(.bordered)
+-            .buttonBorderShape(.capsule)
+-        }
+-    }
+-    #endif
+-
+-    // Filter chips: a strip clipped to the guide's own width with soft edges on
+-    // large screens; a compact menu on phones where a strip would be endless.
+-    @ViewBuilder
+-    private func filters(compact: Bool) -> some View {
+-        if compact {
+-            filterMenu.padding(.horizontal, PigSpacing.l)
+-        } else {
+-            HStack(spacing: PigSpacing.s) {
+-            ScrollView(.horizontal) {
+-                HStack(spacing: PigSpacing.s) {
+-                    ForEach(GuideChips.make(categories: app.categories)) { chip in
+-                        filterButton(chip)
+-                    }
+-                }.padding(.horizontal, PigSpacing.s).padding(.vertical, PigSpacing.s)
+-            }
+-            .scrollIndicators(.hidden)
+-            .clipped()
+-            .coordinateSpace(name: "categoryStrip")
+-            .modifier(FilterStripTracking(metrics: $filterStripMetrics))
+-            if usesGridView {
+-                HStack(spacing: PigSpacing.s) { tools }
+-                    .buttonStyle(GuideFilterStyle())
+-                    #if os(tvOS)
+-                    .focusSection()
+-                    #endif
+-            }
+-            }
+-            .padding(.horizontal, PigSpacing.s)
+-            .padding(.trailing, PigSpacing.s)
+-        }
+-    }
+-
+-    private var filterMenu: some View {
+-        Menu {
+-            Picker("Category", selection: $filter) {
+-                ForEach(GuideChips.make(categories: app.categories)) { chip in Text(chip.title).tag(chip.id) }
+-            }
+-        } label: {
+-            Label(filterTitle, systemImage: "line.3.horizontal.decrease.circle")
+-                .font(.subheadline).lineLimit(1)
+-        }
+-    }
+-
+-    private var filterTitle: String {
+-        switch filter {
+-        case "all": return "All channels"
+-        case "favourites": return "Favourites"
+-        default: return GuideChips.make(categories: app.categories).first { GuideChips.isSelected($0, filter: filter, in: app.categories) }?.title ?? "All channels"
+-        }
+-    }
+-
+-    private func filterButton(_ chip: GuideChip) -> some View {
+-        let selected = GuideChips.isSelected(chip, filter: filter, in: app.categories)
+-        let title = chip.title
+-        return Button { filter = chip.id } label: {
+-            // No selection checkmark: the pink tint already marks the current
+-            // category, and a chip that changed width on every tap relaid the
+-            // whole strip (and its edge fades) under rapid switching (R18).
+-            Text(title).font(GuideTypography.body).fixedSize(horizontal: true, vertical: false)
+-        }
+-        .buttonStyle(GuideFilterStyle(selected: selected))
+-        .modifier(CategoryContentFade(width: filterStripMetrics.viewportWidth,
+-            leading: filterStripMetrics.fadesLeading, trailing: filterStripMetrics.fadesTrailing))
+-        .accessibilityAddTraits(selected ? .isSelected : [])
+-    }
+-
+     // Start a channel and hand the player the current row order for channel up/down (#372: without the section headings).
+     private func play(_ channel: GuideChannel) {
+         app.zapList = model.playableChannels(rows)
+@@ -1160,11 +886,11 @@ package struct GuideView: View {
+         moment.stripEdge = date
+         stripSlot = slot
+     }
+-    /// #360 (G1): the viewport changes without re-evaluating the page; only a new day redraws the header's date.
++    /// #360 (G1): the viewport changes without re-evaluating the page; only a new slot redraws the day buttons.
+     private func moveViewport(to date: Date) {
+         moment.viewport = date
+         moment.stripEdge = nil // 1.11.1 (item 11): what the grid shows takes the strip back
+-        // #393: the strip and the header's day wait for the grid to say what it shows (`gridShows`); a time asked for is
++        // #393: the day buttons wait for the grid to say what it shows (`gridShows`); a time asked for is
+         // not yet one shown. Without the grid (the On now list) nothing reports, so the viewport stands in.
+         if !usesGridView { moment.shown = date }
+         followShown()
+@@ -1175,23 +901,17 @@ package struct GuideView: View {
+         moment.shown = date
+         followShown()
+     }
+-    /// #393: the chosen chip's slot and the header's day, from what the grid shows (the iPad's live edge mid-scroll).
++    /// #393: the chosen chip's slot, from what the grid shows (touch's live edge mid-scroll).
+     private func followShown() {
+         #if os(tvOS)
+         let slot = GuideDayStrip.slot(of: moment.shown)
+-        if slot != stripSlot { stripSlot = slot } // M3: the strip's chosen chip and heading follow the grid
+         #else
+-        // 1.9.0 (G4): touch's lit day chip follows the grid the same way.
+         let slot = GuideDayStrip.slot(of: GuidePadDays.visibleStart(edge: moment.stripEdge, committed: moment.shown))
+-        if slot != stripSlot { stripSlot = slot }
+         #endif
+-        let day = Calendar.current.startOfDay(for: moment.shown)
+-        if day != shownDay {
+-            shownDay = day
+-            GuidePerf.dayChanged() // #362: the one body evaluation a move may cause (the header's date)
+-        }
++        guard slot != stripSlot else { return }
++        stripSlot = slot
++        GuidePerf.dayChanged() // #362: the one body evaluation a move may cause (the day buttons)
+     }
+-    private func shift(_ seconds: Double) { goTo(viewport.addingTimeInterval(seconds), focusGrid: false) }
+     /// Moves SwiftUI focus into the UIKit grid; the grid then focuses the
+     /// cell it chose (its pending focus). UIKit's own focus requests are
+     /// refused while a SwiftUI control holds focus. #49 (Apple 110): once,
+@@ -1203,7 +923,7 @@ package struct GuideView: View {
+         gridHasFocus = true
+         #endif
+     }
+-    // MARK: Pages (D-44, #49)
++    // MARK: Cards
+ 
+     /// Opens a programme's card, a pop-up (on the TV Menu closes it and focus is back on the programme).
+     private func open(_ channel: GuideChannel, _ programme: GuideProgramme) {
+@@ -1218,76 +938,6 @@ package struct GuideView: View {
+         app.presenter.present(.channelCard(channel, origin: "guide"))
+     }
+ 
+-    /// A page's Watch: back to the grid, then the player (it closes onto the grid).
+-    private func watchFromPage(_ channel: GuideChannel) {
+-        path = []
+-        play(channel)
+-    }
+-
+-    @ViewBuilder
+-    private func destination(_ route: GuideRoute) -> some View {
+-        switch route {
+-        case .programme(let id, let start):
+-            if case let (channel, programme)? = searchFound.programme(id: id, start: start, in: model) {
+-                ProgrammeDetails(model: model, presenter: app.presenter, channel: channel, programme: programme,
+-                                 watch: { watchFromPage(channel) }, openSchedule: { openChannel(channel) },
+-                                 openProgramme: { open(channel, $0) }, pushedFrom: "TV Guide")
+-            } else {
+-                missingPage
+-            }
+-        case .channel(let id):
+-            if let channel = searchFound.channel(id: id, in: model) {
+-                ChannelPageView(model: model, presenter: app.presenter, channel: channel, watch: { watchFromPage(channel) },
+-                            openProgramme: { open(channel, $0) }, pushedFrom: "TV Guide")
+-            } else {
+-                missingPage
+-            }
+-        #if os(iOS)
+-        // Codex R1 #9: touch's Search page keeps Jump to beside it (`.jump`: opened from Jump to…, focus on the day).
+-        case .search:
+-            searchPage(jump: false)
+-        case .jump:
+-            searchPage(jump: true)
+-        #else
+-        case .search:
+-            GuideSearchPage(model: model,
+-                            openChannel: { channel in searchFound.keep(channel); openChannel(channel) },
+-                            openProgramme: { channel, programme in searchFound.keep(channel, programme); open(channel, programme) },
+-                            pushedFrom: "TV Guide",
+-                            actions: searchActions)
+-        #endif
+-        }
+-    }
+-
+-    #if os(iOS)
+-    private func searchPage(jump: Bool) -> some View {
+-        // #393: Jump to opens on the day the grid shows, not on a time it was asked for and has not reached.
+-        GuideSearchPage(model: model, date: moment.shown, canJump: usesGridView, startWithJump: jump,
+-                        openChannel: { channel in searchFound.keep(channel); openChannel(channel) },
+-                        openProgramme: { channel, programme in searchFound.keep(channel, programme); open(channel, programme) },
+-                        showGuide: { date in pendingJump = date; path = [] }, pushedFrom: "TV Guide",
+-                        actions: searchActions)
+-    }
+-    #endif
+-
+-    /// #57: Search's actions from the Guide: a Watch goes back to the grid first (the player closes onto it).
+-    private var searchActions: SearchActions {
+-        var actions = SearchActions.app(app, browse: model)
+-        actions.watchChannel = { watchFromPage($0) }
+-        actions.watchGame = { event in
+-            path = []
+-            app.playSportEvent(event, origin: "TV Guide")
+-        }
+-        return actions
+-    }
+-
+-    /// A route whose channel or programme has left the loaded guide (a refresh moved on past it).
+-    private var missingPage: some View {
+-        DetailPage(pushedFrom: "TV Guide") {
+-            Text("This is no longer in the guide.").font(DetailType.meta).foregroundStyle(Color.pigSecondary)
+-        }
+-    }
+-
+     // MARK: The long-press menu (D-44, Apple 107)
+ 
+     #if DEBUG
+@@ -1309,7 +959,7 @@ package struct GuideView: View {
+     }
+ 
+     /// What the viewer is told when a RECORD item is refused while its programme is still on: the words its own failure
+-    /// would use (shown in the card's error line, or the On now menu's alert), or the cancellation's when one is under way.
++    /// would use (shown in the card's error line), or the cancellation's when one is under way.
+     package static func refusal(_ item: ProgrammeMenuItem, _ subject: ProgrammeMenuSubject) -> String? {
+         if subject.cancelling { return PageWords.cancellingEarlierText }
+         switch item {
+@@ -1319,13 +969,25 @@ package struct GuideView: View {
+         }
+     }
+ 
++    #if os(tvOS)
+     /// The items the menu card is drawn with at `now` (kept for the tests in DEBUG).
+     private static func noteMenuItems(_ subject: ProgrammeMenuSubject, now: Date) {
+         #if DEBUG
+         menuItemsForTesting = ProgrammeMenu.items(subject, now: now)
+         #endif
+     }
++    #endif
+ 
++    /// The menu card is open (the Apple TV's).
++    private var menuShown: Bool {
++        #if os(tvOS)
++        menu != nil
++        #else
++        false
++        #endif
++    }
++
++    #if os(tvOS)
+     private func menuSubject(_ channel: GuideChannel, _ programme: GuideProgramme?) -> ProgrammeMenuSubject {
+         ProgrammeMenuSubject(channelName: channel.name, programme: programme,
+                              // 1.12.0 (Codex R1 #2): a schedule whose cancel this device holds by its open Undo offers
+@@ -1357,20 +1019,8 @@ package struct GuideView: View {
+     private func closeMenu() {
+         guard menu != nil else { return }
+         withAnimation(PigMotion.standard) { menu = nil }
+-        if usesGridView {
+-            gridFocusRestore += 1
+-            #if os(tvOS)
+-            gridHasFocus = true
+-            #endif
+-        }
+-    }
+-
+-    /// 1.12.0 (Codex V1, R2 #11): an outside play closes the menu. On the TV the menu hears it itself, plays the shared
+-    /// close and then lets go (`ProgrammeMenuOverlay`); the iPad lets it go at once, as before.
+-    private func closeMenuForOutsidePlay() {
+-        #if !os(tvOS)
+-        menu = nil
+-        #endif
++        gridFocusRestore += 1
++        gridHasFocus = true
+     }
+ 
+     /// What a menu item does on the Guide: the card stays (with the error to show, if any), or it closes and then the
+@@ -1383,7 +1033,6 @@ package struct GuideView: View {
+         // Review of 377 and the sign-offs of 380/381: a RECORD item is checked against the menu as it would be built now
+         // (the TV card's subject is the one it opened with). After its programme's end it does nothing (the card is
+         // redrawn at once without it); refused while still on, the card is redrawn with the current items and says why
+-        // (the On now menu's alert says it).
+         let now = max(clock.now, Date())
+         let current = menuSubject(channel, target.programme)
+         guard Self.stillOffered(item, current, now: now) else {
+@@ -1435,69 +1084,10 @@ package struct GuideView: View {
+             return .stays(error: nil) // disabled: an earlier recording of this is being cancelled
+         }
+     }
++    #endif
+ 
+ }
+ 
+-/// #360 (G1): the slim focus strip on its own view. It observes the focus (and the guide store and schedule marks it reads),
+-/// so a focus move redraws this strip alone: a title, a line of detail and a button, not GuideView's page.
+-private struct GuideFocusedStrip: View {
+-    @ObservedObject var moment: GuideMoment
+-    let guideStore: GuideStore
+-    let marks: ScheduleMarks
+-    let model: BrowseModel
+-    /// What the strip says about the tile (on now) and a programme's day moves with the clock.
+-    @ObservedObject var clock: GuideClock
+-    let details: (GuideChannel, GuideProgramme) -> Void
+-    let more: (GuideChannel, GuideProgramme, CGRect) -> Void
+-    /// iPad: where the strip's More button is (the card opens beside it).
+-    @State private var moreFrame: CGRect = .zero
+-
+-    private var focusedChannel: GuideChannel? {
+-        guard let key = moment.focus else { return nil }
+-        return model.guideChannel(id: key.channel)
+-    }
+-    private var focusedProgramme: GuideProgramme? {
+-        guard let start = moment.focus?.start else { return nil }
+-        return focusedChannel?.programmes.first { $0.startTime == start }
+-    }
+-
+-    /// What the strip says: the focused programme (or tile) from the loaded guide and the schedule marks.
+-    private var text: GuideStripText {
+-        let channel = focusedChannel
+-        let programme = focusedProgramme
+-        // M4: this airing's own schedule status, as the grid's cells read it.
+-        let status = channel.flatMap { c in programme.flatMap { marks.statusByKey[ScheduledRecording.key(channel: c.name, start: $0.startTime)] } }
+-        return GuideStripText.make(channel: channel?.name, number: channel.flatMap { model.number(for: $0) },
+-                                   programme: programme,
+-                                   current: programme == nil ? channel.flatMap { OnNowRow.make(programmes: $0.programmes, now: clock.now).current } : nil,
+-                                   status: status, now: clock.now)
+-    }
+-
+-    var body: some View {
+-        GuideFocusStrip(text: text) {
+-            if model.guideHasMore && model.guideError == nil {
+-                ProgressView()
+-                Text("\(model.guide.count) of \(model.guideTotal) channels")
+-                    .font(GuideTypography.small).foregroundStyle(Color.pigSecondary).pigFigures()
+-            }
+-            if let programme = focusedProgramme, let channel = focusedChannel {
+-                Button("Details") { details(channel, programme) }
+-                .pigSecondaryButton()
+-                .accessibilityIdentifier("guide.strip.details")
+-                #if os(iOS)
+-                // D-44 (Apple 107): touch has no long press on the strip; its … opens the same menu.
+-                Button { more(channel, programme, moreFrame) } label: {
+-                    // Rule 27 (D-85): a 44 pt target (it was 28).
+-                    Image(systemName: "ellipsis").pigTouchTarget()
+-                }
+-                .accessibilityLabel("More for this programme")
+-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { moreFrame = $0 }
+-                #endif
+-            }
+-        }
+-    }
+-}
+-
+ #if os(tvOS)
+ /// Round 53, F2 A: the focused programme's panel, observing the focus alone (as GuideFocusedStrip, #360 G1). Display
+ /// only: no button, never a focus stop.
+@@ -1525,33 +1115,3 @@ private struct GuideFocusedPanel: View {
+     }
+ }
+ #endif
+-
+-// Fade the rendered chips, not the scrolling/focus container. No coloured
+-// paint is laid over the page, and clipped chips remain focusable/scrollable.
+-private struct CategoryContentFade: ViewModifier {
+-    let width: CGFloat
+-    let leading: Bool
+-    let trailing: Bool
+-    @State private var origin: CGFloat = 0
+-
+-    func body(content: Content) -> some View {
+-        content
+-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("categoryStrip")).minX } action: { origin = $0 }
+-            .mask(alignment: .leading) {
+-                if width > 0 {
+-                    let edge = min(0.5, 36 / width)
+-                    LinearGradient(stops: [
+-                        .init(color: leading ? .clear : Color.pigMediaCanvas, location: 0),
+-                        .init(color: Color.pigMediaCanvas, location: edge),
+-                        .init(color: Color.pigMediaCanvas, location: 1 - edge),
+-                        .init(color: trailing ? .clear : Color.pigMediaCanvas, location: 1)
+-                    ], startPoint: .leading, endPoint: .trailing)
+-                    .frame(width: width)
+-                    // The focus ring extends 4 pt outside the chip. Fade only
+-                    // horizontally; keep its top/bottom inside the mask.
+-                    .padding(.vertical, -PigFocus.clearance)
+-                    .offset(x: -origin)
+-                } else { Color.pigMediaCanvas.padding(.vertical, -PigFocus.clearance) }
+-            }
+-    }
+-}
+diff --git a/PigTVTests/BrandRulesTests.swift b/PigTVTests/BrandRulesTests.swift
+index 5fd23a1d..8f8061fb 100644
+--- a/PigTVTests/BrandRulesTests.swift
++++ b/PigTVTests/BrandRulesTests.swift
+@@ -169,7 +169,6 @@ final class BrandRulesTests: XCTestCase {
+ 
+     /// Files allowed the system bordered style, each with its reason.
+     private static let borderedAllowlist: [String: String] = [
+-        "GuideView.swift": "the guide's icon-only toolbar (Now, Earlier, Later, Search): navigation controls, not actions",
+         "SettingsView.swift": "Sign out's destructive confirmation, tinted danger",
+     ]
+ 
+@@ -712,9 +711,9 @@ final class BrandRulesTests: XCTestCase {
+         ("RecordingTouchChrome.swift", "Text(RecordingTimeline.clock(", 2),
+         ("RecordingTouchChrome.swift", "Text(\"−\" + RecordingTimeline.clock(", 2),
+         ("SportSkeletonViews.swift", "Text(score).font(SportSkeletonType.score)", 1),
+-        ("DetailComponents.swift", "Text(verbatim: number)", 1), ("OnNowList.swift", "Text(programme.timeRange)", 1),
++        ("DetailComponents.swift", "Text(verbatim: number)", 1), ("OnNowList.swift", "Text(time(next))", 1),
+         ("RecordPage.swift", "let valueText = Text(words)", 1), ("RecordPage.swift", "Text(when).font(Metrics.meta)", 1),
+-        ("GuideChrome.swift", "Text(times)", 1), ("SportFollowSettingsView.swift", "Text(seconds.map(ScoreDelay.text)", 1),
++        ("SportFollowSettingsView.swift", "Text(seconds.map(ScoreDelay.text)", 1),
+         ("DetailScreens.swift", "Text(programme.durationText)", 1),
+         ("SignInView.swift", "Text(\"\\(number)\")", 1),
+     ]
+diff --git a/PigTVTests/GuideDayStripTests.swift b/PigTVTests/GuideDayStripTests.swift
+index 0dfab600..766b8b25 100644
+--- a/PigTVTests/GuideDayStripTests.swift
++++ b/PigTVTests/GuideDayStripTests.swift
+@@ -255,7 +255,7 @@ final class GuideDayStripTests: XCTestCase {
+         XCTAssertEqual(shown.last, origin.addingTimeInterval(4 * hour), "the move that got there")
+     }
+ 
+-    /// The wiring: the TV's chosen chip, the iPad's lit chip and Jump to's day read what the grid reports.
++    /// The wiring: the TV's chosen chip, the lit chip on the iPad and the iPhone sideways read what the grid reports.
+     func testTheStripsReadWhatTheGridShows() throws {
+         let view = try SourceFiles.text("GuideView.swift")
+         XCTAssertTrue(view.contains("GuideDayStrip.chosen(chips, viewport: max(moment.shown, now))"), "the TV's chosen chip")
+@@ -263,7 +263,6 @@ final class GuideDayStripTests: XCTestCase {
+         XCTAssertTrue(view.contains("visibleStart(edge: moment.stripEdge, committed: moment.shown)"), "the iPad's lit chip")
+         XCTAssertFalse(view.contains("committed: viewport)"))
+         XCTAssertTrue(view.contains("shownChanged: { gridShows($0) }"), "the grid's report reaches the strip")
+-        XCTAssertTrue(view.contains("GuideSearchPage(model: model, date: moment.shown"), "Jump to opens on the day shown")
+     }
+ 
+     func testPlayPauseReturnsToNow() throws {
+diff --git a/PigTVTests/GuideNoJumpTests.swift b/PigTVTests/GuideNoJumpTests.swift
+index dd66f335..7c83a9f8 100644
+--- a/PigTVTests/GuideNoJumpTests.swift
++++ b/PigTVTests/GuideNoJumpTests.swift
+@@ -1,9 +1,8 @@
+ import XCTest
+ 
+ /// 1.12.0 (item 11, T4; Mark 05:58Z): "just remove the jump to button, keep the remainder of tv-guide exactly as it is".
+-/// The Jump to… button and the page's jump mode are gone from the Apple TV (the iPad dropped Jump to in 1.9.0 G4). Now,
+-/// Earlier, Later and Search stay, and the Guide's Search page stays a page. Codex R1 #9: the removal reached the iPhone
+-/// (the landscape Guide's Jump to… and the app-level Search's day and hour panel); touch keeps them, under `#if os(iOS)`.
++/// The Jump to… button and the page's jump mode are gone from the Apple TV (the iPad dropped Jump to in 1.9.0 G4), and
++/// from the iPhone's Guide too: sideways it has the iPad's day buttons (iPhone design, 22 Dec 2026). The Search page stays.
+ /// Source scans of what the tvOS build compiles (`SourceScope.appleTV`; the Guide's views are SwiftUI).
+ final class GuideNoJumpTests: XCTestCase {
+     private let files = ["GuideView.swift", "GuideDayStrip.swift", "GuideSheets.swift", "GuidePages.swift",
+@@ -26,18 +25,13 @@ final class GuideNoJumpTests: XCTestCase {
+         XCTAssertTrue(pages.contains("case search"), "the Search page stays a page")
+         let view = SourceScope.appleTV(try SourceFiles.text("GuideView.swift"))
+         XCTAssertFalse(view.contains("jump: true") || view.contains("jump: false") || view.contains(".jump"))
+-        for tool in ["\"Now\"", "\"Earlier\"", "\"Later\"", "\"Search\""] {
+-            XCTAssertTrue(view.contains(tool), "\(tool) stays")
+-        }
+     }
+ 
+-    /// Codex R1 #9: the iPhone keeps Jump to as it was before 1.12.0: the landscape Guide's Jump to… (not on the upright
+-    /// On now list), the Search page's day and hour panel with Show guide, and the app-level Search's route to the Guide.
+-    func testTouchKeepsJumpTo() throws {
++    /// The iPhone's Guide moves through the days with the day buttons; the app-level Search keeps its own day and hour
++    /// panel and its route to the Guide.
++    func testTheGuideHasDayButtonsAndSearchKeepsItsJump() throws {
+         let view = try SourceFiles.text("GuideView.swift")
+-        XCTAssertTrue(view.contains("Button(\"Jump to…\", systemImage: \"calendar\") { path.append(.jump) }"),
+-                      "the landscape iPhone's Jump to…")
+-        XCTAssertTrue(view.contains("showGuide: { date in pendingJump = date; path = [] }"), "Show guide moves the Guide")
++        XCTAssertFalse(view.contains("Jump to…"), "no Jump to… on any Guide")
+         XCTAssertTrue(view.contains("app.presenter.guideJump"), "the app-level Search's Show guide reaches the Guide")
+         let sheets = try SourceFiles.text("GuideSheets.swift")
+         for word in ["nonisolated enum GuideJump", "private var jumpPanel", "Button(\"Show guide\"", "startWithJump && canJump"] {
+@@ -58,7 +52,7 @@ final class GuideNoJumpTests: XCTestCase {
+         XCTAssertFalse(strip.contains("\"guide.search\""))
+         XCTAssertFalse(strip.contains("jump") || strip.contains("Jump"))
+         let view = try SourceFiles.text("GuideView.swift")
+-        XCTAssertFalse(view.contains("search: { path.append(.search) })"), "the strip opens no Search page")
++        XCTAssertFalse(view.contains("GuideSearchPage("), "the Guide opens no Search page of its own")
+     }
+ 
+     func testTheJumpFixtureScreenIsGone() throws {
+diff --git a/PigTVTests/GuideQuietTests.swift b/PigTVTests/GuideQuietTests.swift
+index 3f88b665..771e7915 100644
+--- a/PigTVTests/GuideQuietTests.swift
++++ b/PigTVTests/GuideQuietTests.swift
+@@ -84,12 +84,11 @@ final class GuideQuietTests: XCTestCase {
+ 
+     // MARK: G5
+ 
++    #if os(tvOS)
+     /// Review of 377: the long-press menu card drew its items from a time taken when GuideView.body last ran, and since
+     /// 377 the 30 s tick no longer runs it, so a card left open past its programme's end kept offering to record a
+     /// programme that had finished. The card now reads the clock: the tick after the end takes the RECORD items away.
+     func testAMenuLeftOpenPastItsProgrammesEndDropsTheRecordItemsAtTheTick() async throws {
+-        // 1.9.0 (G1): on the iPad a hold opens the programme card, not this menu.
+-        try XCTSkipIf(PadIdiom.isPad, "the iPad has no long-press menu on the Guide")
+         let (_, grid) = try await hostGuide()
+         GuideView.menuItemsForTesting = nil
+         let programme = try XCTUnwrap(grid.openMenuForTesting(section: 0), "row 0 has a programme on now or later")
+@@ -110,7 +109,9 @@ final class GuideQuietTests: XCTestCase {
+         XCTAssertTrue(GuideView.stillOffered(.schedule, subject, now: programme.end.addingTimeInterval(1)))
+     }
+ 
+-    /// Codex sign-off of 380: the iPhone's On now menu shows "Change recording" with the status it had when it opened; the
++    #endif
++
++    /// Codex sign-off of 380: a menu shows "Change recording" with the status it had when it opened; the
+     /// Guide rebuilds the subject when it is chosen, and a schedule refresh may have moved "Recording scheduled" to
+     /// "Recording now" meanwhile. The programme is still on air, so the choice must run: only its end can take it away.
+     func testAChangeRecordingChosenAfterTheStatusChangedStillRuns() {
+diff --git a/PigTVTests/PigPopUpStructureTests.swift b/PigTVTests/PigPopUpStructureTests.swift
+index 1e095436..346402d1 100644
+--- a/PigTVTests/PigPopUpStructureTests.swift
++++ b/PigTVTests/PigPopUpStructureTests.swift
+@@ -235,7 +235,7 @@ final class PigPopUpStructureTests: XCTestCase {
+         let guide = Self.televisionCode(try SourceFiles.text("GuideView.swift")).joined(separator: "\n")
+         XCTAssertTrue(Self.outsidePlayClosure(guide, after: ".pigPopUp(item: $watchOn")?.contains("watchOnChosen = nil") == true,
+                       "the Watch on feed is dropped")
+-        XCTAssertTrue(Self.outsidePlayClosure(guide, after: ".navigationDestination(for: GuideRoute.self)")?
++        XCTAssertTrue(Self.outsidePlayClosure(guide, after: ".onPlayPauseCommand { backToNow() }")?
+                         .contains("editCategoriesPending = false") == true,
+                       "Edit categories… is dropped")
+         let presenter = Self.televisionCode(try SourceFiles.text("AppPresenter.swift")).joined(separator: "\n")
+@@ -332,7 +332,7 @@ final class PigPopUpStructureTests: XCTestCase {
+         let run = try XCTUnwrap(Self.declaration("private func runMenu(", in: guide), "the Guide's menu items")
+         XCTAssertFalse(run.contains("closeMenu()"), "an item never lets the menu go itself")
+         XCTAssertTrue(run.contains("return .closes"), "an item that worked asks the menu to close")
+-        let outside = Self.outsidePlayClosure(guide, after: ".navigationDestination(for: GuideRoute.self)")
++        let outside = Self.outsidePlayClosure(guide, after: ".onPlayPauseCommand { backToNow() }")
+         XCTAssertFalse(outside?.contains("menu = nil") ?? true, "an outside play leaves the menu to its own close on the TV")
+     }
+ 
+diff --git a/PigTVUITests/GuideScreensUITests.swift b/PigTVUITests/GuideScreensUITests.swift
+index 5a370468..0e8bbced 100644
+--- a/PigTVUITests/GuideScreensUITests.swift
++++ b/PigTVUITests/GuideScreensUITests.swift
+@@ -63,7 +63,7 @@ final class GuideScreensUITests: XCTestCase {
+         if grid.exists {
+             grid.cells.element(boundBy: 3).press(forDuration: 1.2)
+         } else {
+-            app.cells.element(boundBy: 1).press(forDuration: 1.2)
++            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'guide.onNow.row.'")).element(boundBy: 1).press(forDuration: 1.2)
+         }
+         shoot(app, "menu")
+         if UIDevice.current.userInterfaceIdiom == .phone {
+diff --git a/PigTVUITests/PhoneGuideFilterUITests.swift b/PigTVUITests/PhoneGuideFilterUITests.swift
+index db5830e6..cccb7ae8 100644
+--- a/PigTVUITests/PhoneGuideFilterUITests.swift
++++ b/PigTVUITests/PhoneGuideFilterUITests.swift
+@@ -12,58 +12,58 @@ final class PhoneGuideFilterUITests: XCTestCase {
+         let app = XCUIApplication()
+         app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "guide"
+         app.launch()
+-        let list = app.collectionViews["guide.onNow"]
++        let list = app.scrollViews["guide.onNow"]
+         XCTAssertTrue(list.waitForExistence(timeout: 15), "On now list not shown")
+         // 1.16.0 (the new cloud tier): the category is kept, so on a simulator that ran this test before, the Guide opened
+         // on News and HBO was not there. Start from All channels.
+         choose("All channels", in: app)
+-        XCTAssertTrue(list.staticTexts["HBO"].waitForExistence(timeout: 5), "fixture rows not shown")
++        XCTAssertTrue(logo("HBO", in: app).waitForExistence(timeout: 5), "fixture rows not shown")
+ 
+         choose("News", in: app)
+ 
+-        XCTAssertTrue(list.staticTexts["BBC News"].waitForExistence(timeout: 5), "News row missing")
+-        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: list.staticTexts["HBO"])
++        XCTAssertTrue(logo("BBC News", in: app).waitForExistence(timeout: 5), "News row missing")
++        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: logo("HBO", in: app))
+         wait(for: [gone], timeout: 5)
+     }
+ 
+-    /// The category menu's button shows the chosen category; its menu lists the categories as buttons.
++    @MainActor
++    private func logo(_ channel: String, in app: XCUIApplication) -> XCUIElement { app.buttons["Schedule for \(channel)"].firstMatch }
++
++    /// The Category button shows the chosen category; its list comes up from the bottom.
+     @MainActor
+     private func choose(_ name: String, in app: XCUIApplication) {
+-        let menu = app.buttons.containing(.image, identifier: "line.3.horizontal.decrease.circle").firstMatch
+-        XCTAssertTrue(menu.waitForExistence(timeout: 5), "no category menu")
+-        for _ in 0..<3 where menu.label != name {
+-            menu.tap()
+-            let item = app.buttons[name].firstMatch
+-            if item.waitForExistence(timeout: 3) { item.tap() }
+-            _ = waitUntil(3) { menu.label == name }
+-        }
+-        XCTAssertEqual(menu.label, name, "the category did not change")
++        let category = app.buttons["guide.category"].firstMatch
++        XCTAssertTrue(category.waitForExistence(timeout: 5), "no category button")
++        if category.label == name { return }
++        category.tap()
++        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'guide.filter.' AND label == %@", name)).firstMatch
++        XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(name) in the list")
++        row.tap()
++        XCTAssertTrue(waitUntil(5) { category.exists && category.label == name }, "the category did not change")
+     }
+ 
+-    /// #219 (Codex batch 4 round 2): a failed action from the On now context menu said nothing: the menu closed and the
+-    /// error was dropped. The fixture has no server, so Record this programme fails, and says so after the menu closes.
++    /// The gestures a hosted test can't make: a hold opens the programme's sheet (and never also plays), a pull down on the
++    /// sheet closes it, and the list still scrolls from a card.
+     @MainActor
+-    func testAFailedOnNowMenuActionSaysWhy() throws {
++    func testAHoldOpensTheProgrammeAPullClosesItAndTheListScrolls() throws {
+         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone layout only") }
+         XCUIDevice.shared.orientation = .portrait
+         let app = XCUIApplication()
+         app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "guide"
++        app.launchEnvironment["PIGTV_UI_TEST_GUIDE_FILTER"] = "all"
+         app.launch()
+-        let list = app.collectionViews["guide.onNow"]
+-        XCTAssertTrue(list.waitForExistence(timeout: 15), "On now list not shown")
+-        let row = list.cells.element(boundBy: 1)
+-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+-        row.press(forDuration: 1.2)
+-        let record = app.buttons["Record this programme"].firstMatch
+-        XCTAssertTrue(record.waitForExistence(timeout: 5), "the menu offers Record this programme")
+-        record.tap()
+-        let alert = app.alerts.firstMatch
+-        XCTAssertTrue(alert.waitForExistence(timeout: 15), "the failure was not shown")
+-        // 1.16.0: tf/648 and tf/651 failed here. Record checks the recordings first, and the fixture (no server) fails that
+-        // check, so the alert says nothing was recorded (PageState's scheduleCheckFailed), not "schedule".
+-        let why = NSPredicate(format: "label CONTAINS[c] 'nothing was recorded' OR label CONTAINS[c] 'schedule'")
+-        XCTAssertTrue(alert.staticTexts.containing(why).firstMatch.exists, alert.debugDescription)
+-        alert.buttons["OK"].tap()
++        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'guide.onNow.row.'")).element(boundBy: 1)
++        XCTAssertTrue(row.waitForExistence(timeout: 15), "no channels")
++        row.press(forDuration: 1.0)
++        let record = app.buttons["card.record"].firstMatch
++        XCTAssertTrue(record.waitForExistence(timeout: 5), "no programme sheet")
++        let status = app.descendants(matching: .any)["card.programme.status"].firstMatch
++        let from = status.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
++        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 320)))
++        XCTAssertTrue(waitUntil(5) { !record.exists }, "a pull down did not close it")
++        let before = row.frame.minY
++        app.swipeUp()
++        XCTAssertTrue(waitUntil(5) { !row.exists || row.frame.minY < before - 50 }, "the list did not scroll")
+     }
+ }
+ #endif
+diff --git a/PigTVUITests/TouchLayoutUITests.swift b/PigTVUITests/TouchLayoutUITests.swift
+index d794c6b8..7784a28f 100644
+--- a/PigTVUITests/TouchLayoutUITests.swift
++++ b/PigTVUITests/TouchLayoutUITests.swift
+@@ -206,34 +206,5 @@ final class TouchLayoutUITests: XCTestCase {
+         shot.lifetime = .keepAlways
+         add(shot)
+     }
+-
+-    /// #257 (Mark, 8 Nov): a live event carried by several channels: the long-press menu offers "Watch on… (N channels)",
+-    /// and the channel is chosen before the player opens.
+-    @MainActor
+-    func testPhoneGuideMenuOffersWatchOnForALiveEventOnSeveralChannels() throws {
+-        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone layout only") }
+-        XCUIDevice.shared.orientation = .portrait
+-        let app = XCUIApplication()
+-        app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "guide"
+-        app.launchEnvironment["PIGTV_UI_TEST_WATCH_ON"] = "1"
+-        // 1.4.2: on All, whatever filter an earlier suite left stored (it failed on 1.4.0 and 1.4.1 after a suite chose
+-        // News: the first row was then BBC News, not one of the event's three channels).
+-        app.launchEnvironment["PIGTV_UI_TEST_GUIDE_FILTER"] = "all"
+-        app.launch()
+-        let list = app.collectionViews["guide.onNow"]
+-        XCTAssertTrue(list.waitForExistence(timeout: 15), "On now list not shown")
+-        sleep(1)
+-        list.cells.element(boundBy: 0).press(forDuration: 1.2)
+-        let watchOn = app.buttons["Watch on… (3 channels)"].firstMatch
+-        XCTAssertTrue(watchOn.waitForExistence(timeout: 5), "no Watch on…: \(app.buttons.allElementsBoundByIndex.map(\.label))")
+-        watchOn.tap()
+-        let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'watchOn.'"))
+-        XCTAssertTrue(choices.firstMatch.waitForExistence(timeout: 5), "no channel list")
+-        XCTAssertEqual(Set(choices.allElementsBoundByIndex.map(\.identifier)).count, 3, "one choice per channel")
+-        let shot = XCTAttachment(screenshot: app.screenshot())
+-        shot.name = "iphone-watch-on"
+-        shot.lifetime = .keepAlways
+-        add(shot)
+-    }
+ }
+ #endif
+diff --git a/TESTING.md b/TESTING.md
+index 44cdce5f..637ee261 100644
+--- a/TESTING.md
++++ b/TESTING.md
+@@ -141,7 +141,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+   card opening View recording on the tab's stack; Remove acting at once with the Undo toast (focus on Undo, Select puts
+   it back). `RecordingsHomeTests` (unit) covers what the tab, Scheduled and View recording list and say, and the team
+   match (the server's `teams` first, 1.3.1); `RecordingUndoTests` the held server call (hidden at once, nothing sent on Undo, waits for a change in flight,
+-  a refused call comes back with its error). `PhoneGuideFilterUITests.testAFailedOnNowMenuActionSaysWhy` (iOS, #219).
++  a refused call comes back with its error). 
+ - `GuideHeadingsUITests` (push tier, #372): on the headings fixture (`PIGTV_UI_TEST_GUIDE_SHAPE=headings`: a heading first, one
+   beside the channel with no programmes, two in a row, one last) Up and Down pass over every heading and Left/Right stay in the
+   row. `GuideHeadingRuleTests` (unit) covers the rule (near-misses, other scripts), the row geometry and the store;
+@@ -193,7 +193,7 @@ To check a change against the cloud runner: build for testing, copy `Build/Produ
+   not in it) and `mainBusyMs` (the main run loop's busy time, frame commits included), `presses` (sent), `focusMoves` (focus events that
+   landed), `landedPresses` (presses whose move landed, at most one each, each counted from just before its press),
+   `layoutPrepareRuns`/`layoutQueries`/`layoutMs` (the grid layout's `prepare()` and `layoutAttributesForElements(in:)` calls
+-  and the main-thread ms in both), `dayChanges` (the header's day changed: one body evaluation each), `focusRow` (the focused row's index; the held
++  and the main-thread ms in both), `dayChanges` (the lit day button changed: one body evaluation each), `focusRow` (the focused row's index; the held
+   scroll adds `rowsMoved`, its change), `rowsStart`/`rowsEnd`,
+   `firstScreenMs` (the Guide's first appearance since launch → the frame after its first rows were configured, timed the same
+   way; none if it leaves the screen or has no rows within 30 s), `firstPageBytes` (the first guide page put on screen, its body as
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 72150921..9bbc4042 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -40,7 +40,7 @@ controls are not used for live play.
+ 
+ - **Screens:** `ContentView` → launch/onboarding/unreachable → `LibraryView` tab container (**Sport** (build 30, only with `sportsEvents`; the tab the app opens on), Guide (opens first without sport), Recordings, Settings; tabs are tagged `sport`/`guide`/`recordings`/`settings` (`LibraryView.tabOrder`), `LibraryView.initialTab` lets the fixtures pick one; a requested tab the bar lacks lands on the opening tab (`LibraryView.tab(for:)`), so `pigtv://home` from older Top Shelf snapshots opens Sport, or the Guide; #214: the Sport tab's pushed sport pages are the session's `SportNavigation` (`BrowseModel.sportNavigation`), and any selection of Sport through the tab bar's binding (coming back from another tab) shows its front page (`LibraryView.tabSelected`); tvOS 27 does not report Select on the already-selected tab, so that returns nothing; #49 groundwork (Apple 105): `AppPresenter` (`AppModel.presenter`, @Observable) is one app-level presentation layer: an `AppPresentation` at a time, hosted by LibraryView (`appPresentations`, a `detailCover`), presenting while one is open closes it first, `dismiss(then:)` acts once it has gone; it also holds the Undo toast (`UndoToast` over ContentView: an action commits after 10 s or when the app goes to the background, Undo cancels it; since Apple 122 an action can also say what Undo puts back, `offerUndo(undone:)`). Player is presented full screen via `PlayerHost` → `PlayerScreen` → `CustomPlayerView` (tvOS) or `NativePlayer` (iOS).
+ 
+-- **iPhone/iPad (A4.4, build 22):** on iOS with a **compact horizontal size class** (iPhone), `GuideView` shows the **On now list** (`OnNowList.swift`) instead of the one-hour grid: a plain `List` of the filtered rows (logo, number, name, flaky dot, programme on now with a progress bar, next start time and title); tapping a row plays it (with the row order as the zap list), the trailing ⓘ opens `ChannelScheduleView`. Filters and Search stay; Earlier/Later/Jump to… are hidden there (no time axis). Per-row data is the pure `OnNowRow.make` (tests `OnNowRowTests`), computed per visible row. iPad (regular width) keeps the grid. (Superseded by build 31's `TouchPlayerChrome`:) the iOS player's top controls (`iOSControls` in `ContentView.swift`) were one row — close on the left; **Last channel** (`returnToPreviousChannel`, only when one is remembered and differs), channel down/up, Go to number, Channels sheet on the right — with the number and name in a capsule below, so a long name never squeezes the buttons.
++- **iPhone (22 Dec 2026 design):** `GuideView.phonePage`. Upright, `OnNowList.swift`: one card per channel with what is on now and the next programme, under a Category button; a tap plays (the row order is the zap list), a hold opens the programme's sheet, the logo the channel's day. Per-row data is the pure `OnNowRow.make`. Sideways, the shared grid under one band (`GuidePhoneBand`: Category and the iPad's day buttons), dragging freely with no snap; the tab bar is hidden. The programme and channel cards are sheets from the bottom (`GuidePhoneCards.swift`), presented by the app presenter as on the iPad. Sizes and words: `GuidePhoneRules` (`GuidePhoneTests`). (Superseded by build 31's `TouchPlayerChrome`:) the iOS player's top controls (`iOSControls` in `ContentView.swift`) were one row — close on the left; **Last channel** (`returnToPreviousChannel`, only when one is remembered and differs), channel down/up, Go to number, Channels sheet on the right — with the number and name in a capsule below, so a long name never squeezes the buttons.
+ 
+ - **Tab bar (build 27, tvOS, `TabBarStyle.swift`).** Mark: the selected tab, once focus moved into the page, was pink text on the system's light grey pill. tvOS draws the focused pill and the selected-unfocused pill from the same `UITabBarAppearance.selectionIndicatorTintColor` (checked by screenshot: setting it solid pink hid the pink selected text; faint made the focused pill faint), and moving focus along the bar selects the tab, so the two never coexist. `TabBarStyle.apply()` (from `PigTVApp.init`) sets `UITabBar.appearance()` and watches `UIFocusSystem.didUpdateNotification`: focus in the bar → solid pink pill, white text and icon (`item.focused`); focus in the page → selected tab pink text over a faint pink pill (22 % dark / 12 % light), others system colours; in light mode the bar is near-white (`backgroundColor` 85 % white) instead of mid grey. The guide fixture honours `PIGTV_UI_TEST_APPEARANCE=light|dark` (`simctl ui appearance` is unsupported on the tvOS runtime), which is how both modes were checked.
+ 
+@@ -79,7 +79,7 @@ controls are not used for live play.
+   options" and Details on the TV; on the iPad it reads the programme last touched, `didHighlightItemAt`), then one row of
+   **chips** (`GuideChips`: All, Favourites, Sport — every category an admin marked sport, a lone one not listed twice —
+   then the data's categories) and the **tools** Now · Earlier · Later · Search · Jump to… at its end, where Up from the
+-  grid's top row lands (Now). The iPhone keeps the On now list upright and the slim bar sideways. The Apple TV's band is
++  grid's top row lands (Now). The iPhone has no strip: see iPhone above. The Apple TV's band is
+   the Category button over the day strip (C8, `GuideDayStrip`); since 1.12.0 (item 11, Mark) it has no Jump to chip and
+   no way into Search (`GuideNoJumpTests`); Jump to… is touch only. Tests:
+   `GuideChromeTests`, `GuideJourneyRulesTests`; screenshots `GuideScreensUITests` (visual tier).
+@@ -95,8 +95,8 @@ controls are not used for live play.
+   Apple 115) Record this game / Record every <team> game; More options… (the record page through
+   `AppPresenter.record`) — then Watch from start
+   (C-L, `AppPresenter.recordingPlayer`, full screen), Programme details, Channel schedule, Add/Remove favourites. The
+-  caller supplies what each does (`ProgrammeMenuActions`). The iPhone's On now rows use the system context menu with a
+-  preview, built from the same items; the iPad strip's … opens the card. On the Apple TV (1.12.0) the menu sits on the
++  caller supplies what each does (`ProgrammeMenuActions`). Touch has no such menu: a hold opens the programme's card.
++  On the Apple TV (1.12.0) the menu sits on the
+   pop-up backdrop (`pigPopUpOverlayBackground`) and fades and grows like the pop-ups (TV pop-ups, below); every close
+   plays first, then the item acts.
+   **The record page (Apple 114, `RecordPage.swift`, R5-Record-*)** replaces `RecordSheet` and every Sport recording
+diff --git a/docs/areas/guide.md b/docs/areas/guide.md
+index 7fdcb979..75e3d485 100644
+--- a/docs/areas/guide.md
++++ b/docs/areas/guide.md
+@@ -1,6 +1,6 @@
+ # Guide
+ 
+-The TV Guide: a UIKit grid on Apple TV and iPad, an "On now" list on iPhone, with categories and programme cards.
++The TV Guide: a UIKit grid on Apple TV and iPad, on iPhone a list of what is on now upright and the grid sideways, with categories and programme cards.
+ 
+ | Looking for | File |
+ |---|---|
+@@ -9,8 +9,8 @@ The TV Guide: a UIKit grid on Apple TV and iPad, an "On now" list on iPhone, wit
+ | Loading, paging, keeping it fresh | `GuideData`; what screens observe: `BrowseStores` (`GuideStore`) |
+ | Categories and headings | `GuideCategories`, `GuideHeadings` |
+ | Cards for a programme or channel | Apple TV `GuideTVCards`, `GuideTVCardRules`; iPad `GuidePadCards`, `GuidePadViews`, `GuidePadRules` |
+-| iPhone list | `OnNowList` |
+-| Pages pushed from the Guide, sheets, the long press | `GuidePages`, `GuideSheets`, `ProgrammeMenu`, `GuideWatchOnCard` |
++| iPhone | upright `OnNowList`; sideways the grid under `GuidePhoneBand` (`GuidePhoneViews`); cards `GuidePhoneCards`; sizes and words `GuidePhoneRules` |
++| Search's page and routes, Apple TV's long press | `GuidePages`, `GuideSheets`, `ProgrammeMenu`, `GuideWatchOnCard` |
+ | Speed readout | `GuidePerfProbe`, `GuidePerf`, `GuideSpeedReadout` |
+ | Fixture data | `GuideFixtures`, `GuideFixturesProduction` |
+ 
+@@ -21,7 +21,7 @@ The TV Guide: a UIKit grid on Apple TV and iPad, an "On now" list on iPhone, wit
+ - Grid: `GuideGridMathTests`, `GuideGridStoreTests`, `GuideGridCorrectionTests`, `GuideNoJumpTests`
+ - Loading: `GuideFirstPageTests`, `GuideRefreshSwapTests`, `GuideExtendOffMainTests`, `GuideLoadReviewTests`, `GuideRetryPagingTests`, `CacheTests`
+ - Categories and headings: `GuideCategoriesTests`, `GuideHeading*Tests`, `ChannelGroupingTests`
+-- Cards and pages: `GuideTVCard*Tests`, `GuideTVChannelCardTests`, `GuidePadTests`, `GuidePagesTests`, `ProgrammeMenu*Tests`, `OnNow*Tests`
++- Cards and pages: `GuideTVCard*Tests`, `GuideTVChannelCardTests`, `GuidePadTests`, `GuidePagesTests`, `ProgrammeMenu*Tests`, `OnNow*Tests`, `GuidePhoneTests`
+ - Favourites: `FavouritesChipStateTests`, `FavouritesRetryTests`
+ 
+ **Screen tests:** `GuideGridNavigationUITests`, `GuideCategoriesUITests`, `GuideHeadingsUITests`, `GuidePagesUITests`,

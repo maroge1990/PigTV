@@ -1,0 +1,94 @@
+From 44f11293c85de0fc0f360d3b70ea9e47024fe270 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 21:09:25 +0000
+Subject: [PATCH 8/8] test: a hold on the iPhone's sideways guide opens the
+ programme's sheet
+
+It waited for the old menu's row. The cloud plan no longer skips a test that is gone.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigTVTests/TestPlanTests.swift        |  3 +--
+ PigTVUITests/TouchLayoutUITests.swift | 27 +++++++++------------------
+ XcodeCloud.xctestplan                 |  3 +--
+ 3 files changed, 11 insertions(+), 22 deletions(-)
+
+diff --git a/PigTVTests/TestPlanTests.swift b/PigTVTests/TestPlanTests.swift
+index 057a0737..81bfd68a 100644
+--- a/PigTVTests/TestPlanTests.swift
++++ b/PigTVTests/TestPlanTests.swift
+@@ -47,8 +47,7 @@ final class TestPlanTests: XCTestCase {
+                                 "SourceFilesTests/testTheRealCheckoutIsFoundWhereItExists()"]
+         let timingProbes: Set = ["GuidePerfUITests", "OutsidePlayUITests/testAPlayLinkClosesAnOpenGuidePageAndThePlayerAppears()",
+                                  "PlayerSlowStartUITests/testTheTuningCardKeepsItsIdentityWhenThePlayerIsInstalled()",
+-                                 "TabSwitchUITests/testSwitchingTabsOnAThousandChannelsIsQuick()",
+-                                 "TouchLayoutUITests/testPhoneGuideMenuOffersWatchOnForALiveEventOnSeveralChannels()"]
++                                 "TabSwitchUITests/testSwitchingTabsOnAThousandChannelsIsQuick()"]
+         // Codex review of 1.18.1 (medium, #411): only the cloud plan lets the source scans skip (SourceFiles.mayBeAbsent).
+         let cloud = try text("XcodeCloud.xctestplan"), full = try text("PigTV.xctestplan")
+         XCTAssertTrue(cloud.contains("\"key\": \"\(SourceFiles.absentKey)\"") && cloud.contains("\"value\": \"1\""),
+diff --git a/PigTVUITests/TouchLayoutUITests.swift b/PigTVUITests/TouchLayoutUITests.swift
+index 7784a28f..c125e16a 100644
+--- a/PigTVUITests/TouchLayoutUITests.swift
++++ b/PigTVUITests/TouchLayoutUITests.swift
+@@ -106,34 +106,25 @@ final class TouchLayoutUITests: XCTestCase {
+         XCTAssertFalse(app.descendants(matching: .any)["undo.toast"].exists, "it was kept")
+     }
+ 
+-    /// #255: in iPhone landscape a programme's or channel's menu ran off the bottom of the screen (its last rows could not
+-    /// be reached). It is capped at the screen and its rows scroll.
++    /// #255: sideways on an iPhone a programme's sheet stays on the screen, down to its last action. A hold on the grid opens it.
+     @MainActor
+-    func testPhoneLandscapeGuideMenuReachesItsLastRow() throws {
++    func testPhoneLandscapeGuideSheetReachesItsLastAction() throws {
+         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone layout only") }
+         let app = XCUIApplication()
+         app.launchEnvironment["PIGTV_UI_TEST_SCREEN"] = "guide"
+         app.launch()
+         XCUIDevice.shared.orientation = .landscapeLeft
+         defer { XCUIDevice.shared.orientation = .portrait }
+-        XCTAssertTrue(app.collectionViews.firstMatch.cells.firstMatch.waitForExistence(timeout: 15), "no guide")
++        XCTAssertTrue(app.collectionViews["guide.grid"].cells.firstMatch.waitForExistence(timeout: 15), "no guide")
+         sleep(1)
+-        // A programme in the grid (its menu has the Record section, the longest).
+         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55)).press(forDuration: 1.2)
+-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menu.'"))
+-        XCTAssertTrue(app.buttons["menu.recordThis"].waitForExistence(timeout: 5), "no programme menu")
++        let sheet = app.descendants(matching: .any)["guide.card.programme"].firstMatch, record = app.buttons["card.record"].firstMatch
++        XCTAssertTrue(sheet.waitForExistence(timeout: 5) && record.exists, "no programme sheet")
+         let screen = app.windows.firstMatch.frame
+-        func lastRowIsOnScreen(_ which: String) throws {
+-            let last = try XCTUnwrap(rows.allElementsBoundByIndex.max { $0.frame.maxY < $1.frame.maxY })
+-            let scroll = app.scrollViews["menu.scroll"]
+-            if scroll.exists { scroll.swipeUp(); sleep(1) }
+-            XCTAssertLessThanOrEqual(last.frame.maxY, screen.maxY, "\(which): \(last.identifier) runs off the screen: \(last.frame)")
+-        }
+-        try lastRowIsOnScreen("the programme's menu")
+-        let shot = XCTAttachment(screenshot: app.screenshot())
+-        shot.name = "iphone-landscape-menu"
+-        shot.lifetime = .keepAlways
+-        add(shot)
++        for _ in 0..<3 where !(record.isHittable && record.frame.maxY <= screen.maxY) { sheet.swipeUp(); sleep(1) }
++        XCTAssertTrue(record.isHittable, "Record can't be reached: \(record.frame)")
++        XCTAssertLessThanOrEqual(record.frame.maxY, screen.maxY, "Record runs off the screen: \(record.frame)")
++        attach(app, "iphone-landscape-sheet")
+     }
+ 
+     /// #317 (Mark, 14 Nov 2026): Settings › Sport's sports and a sport's leagues always show their reorder handles and are
+diff --git a/XcodeCloud.xctestplan b/XcodeCloud.xctestplan
+index 458f7d55..69f81aee 100644
+--- a/XcodeCloud.xctestplan
++++ b/XcodeCloud.xctestplan
+@@ -42,8 +42,7 @@
+         "GuidePerfUITests",
+         "OutsidePlayUITests\/testAPlayLinkClosesAnOpenGuidePageAndThePlayerAppears()",
+         "PlayerSlowStartUITests\/testTheTuningCardKeepsItsIdentityWhenThePlayerIsInstalled()",
+-        "TabSwitchUITests\/testSwitchingTabsOnAThousandChannelsIsQuick()",
+-        "TouchLayoutUITests\/testPhoneGuideMenuOffersWatchOnForALiveEventOnSeveralChannels()"
++        "TabSwitchUITests\/testSwitchingTabsOnAThousandChannelsIsQuick()"
+       ],
+       "target": {
+         "containerPath": "container:PigTV.xcodeproj",

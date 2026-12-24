@@ -1,0 +1,94 @@
+From af6a4078e4cb866c79f1600b3c6d73d3c8344860 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 04:46:51 +0000
+Subject: [PATCH 05/10] Sport: the top of the iPhone's sheets, on the game's
+ own colours
+
+Also the upright check's Sport element, which went with the old home.
+iPhone design spec, section 6. Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ .../Sources/SportUI/SportSheetHeading.swift   | 72 +++++++++++++++++++
+ 1 file changed, 72 insertions(+)
+ create mode 100644 PigKit/Sources/SportUI/SportSheetHeading.swift
+
+diff --git a/PigKit/Sources/SportUI/SportSheetHeading.swift b/PigKit/Sources/SportUI/SportSheetHeading.swift
+new file mode 100644
+index 00000000..f0c3b69b
+--- /dev/null
++++ b/PigKit/Sources/SportUI/SportSheetHeading.swift
+@@ -0,0 +1,72 @@
++#if os(iOS)
++import SwiftUI
++import PigBase
++import PigState
++import SportCore
++
++/// The top of an iPhone pop-up about a game, a recording or a programme (spec, section 6; `7-popups/B1`): its name, when it
++/// is, and its badges at the right, on its own colours, which run to the sheet's edges and under its grab bar. The colours are
++/// the home card's (`SportHomeCardSurface`): the two teams', else the competition's; a programme has none.
++package struct SportSheetHeading<Badges: View>: View {
++    package let title: String
++    package let detail: String
++    package var followed = false
++    package var league: String? = nil
++    package var fill: SportCardTint.Fill = .league
++    @ViewBuilder package let badges: () -> Badges
++    @Environment(\.colorScheme) private var scheme
++
++    package var body: some View {
++        HStack(spacing: PigSpacing.m) {
++            VStack(alignment: .leading, spacing: PigSpacing.xxs) {
++                HStack(spacing: PigSpacing.xs) {
++                    Text(title).font(.system(size: SportSheetHeadingMetrics.title, weight: .heavy)).lineLimit(2)
++                        .fixedSize(horizontal: false, vertical: true)
++                        .accessibilityAddTraits(.isHeader)
++                    SportFollowStar(followed: followed)
++                }
++                if !detail.isEmpty {
++                    Text(detail).font(.system(size: SportSheetHeadingMetrics.detail)).foregroundStyle(Color.pigSecondary)
++                        .pigFigures().lineLimit(2)
++                        .accessibilityIdentifier("sheet.detail")
++                }
++            }
++            Spacer(minLength: 0)
++            HStack(spacing: PigSpacing.s) { badges() }.accessibilityHidden(true)
++        }
++        .foregroundStyle(Color.pigText)
++        .padding(.bottom, SportSheetHeadingMetrics.foot)
++        .background { if tinted { tint } }
++        // Two team colours are dark in light mode too, as on the home cards.
++        .environment(\.colorScheme, fill == .league ? scheme : .dark)
++    }
++
++    private var tinted: Bool { fill != .league || league != nil || followed }
++
++    private var tint: some View {
++        let edge = PigSheetMetrics.padding
++        // Past the edges by its own corners, then cut: square at the foot, the sheet's own corners at the top.
++        return SportHomeCardSurface(league: league, followed: followed, fill: fill)
++            .padding(-PigRadius.card)
++            .clipped()
++            .padding(EdgeInsets(top: -edge.top, leading: -edge.leading, bottom: 0, trailing: -edge.trailing))
++    }
++
++    package init(title: String, detail: String, followed: Bool = false, league: String? = nil,
++                 fill: SportCardTint.Fill = .league, @ViewBuilder badges: @escaping () -> Badges) {
++        self.title = title
++        self.detail = detail
++        self.followed = followed
++        self.league = league
++        self.fill = fill
++        self.badges = badges
++    }
++}
++
++nonisolated package enum SportSheetHeadingMetrics {
++    package static let title: CGFloat = 20
++    package static let detail: CGFloat = 14
++    package static let badge: CGFloat = 38
++    package static let foot: CGFloat = 14
++}
++#endif

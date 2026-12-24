@@ -1,0 +1,51 @@
+From d148fd9065a16c3fbeaeb95ab14b552da49f2ce3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 16:48:36 +0000
+Subject: [PATCH 2/3] shared: BrowseModel is no longer an ObservableObject
+
+It published nothing and no view observed it: its state is in the stores, which are @Observable already. Nothing on
+screen changes.
+
+Refs maroge1990/PigTV#469
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnTpmYCJLvrmHtSpA3m
+---
+ PigKit/Sources/PigState/BrowseModel.swift | 3 +--
+ PigTVTests/SourceShapeTests.swift         | 1 -
+ 2 files changed, 1 insertion(+), 3 deletions(-)
+
+diff --git a/PigKit/Sources/PigState/BrowseModel.swift b/PigKit/Sources/PigState/BrowseModel.swift
+index 02a58f0..86d486f 100644
+--- a/PigKit/Sources/PigState/BrowseModel.swift
++++ b/PigKit/Sources/PigState/BrowseModel.swift
+@@ -1,5 +1,4 @@
+ import Foundation
+-import Combine
+ import GuideCore
+ import PigBase
+ import PigShared
+@@ -8,7 +7,7 @@ import RecordingsCore
+ import SportCore
+ 
+ @MainActor
+-final package class BrowseModel: ObservableObject {
++final package class BrowseModel {
+     // Audit R05: the published state lives in small stores (BrowseStores.swift)
+     // so a screen observes only what it draws. This model publishes nothing
+     // itself; its old properties forward to the stores.
+diff --git a/PigTVTests/SourceShapeTests.swift b/PigTVTests/SourceShapeTests.swift
+index 54436e9..3cface2 100644
+--- a/PigTVTests/SourceShapeTests.swift
++++ b/PigTVTests/SourceShapeTests.swift
+@@ -39,7 +39,6 @@ final class SourceShapeTests: XCTestCase {
+     /// maroge1990/PigTV#469: the models still on `ObservableObject`. They move to `@Observable` an area at a time, and each
+     /// move takes its name out. A new model is `@Observable`: never add a name here.
+     nonisolated static let stillObservableObjects: Set<String> = [
+-        "BrowseModel",
+         "CricketPageModel",
+         "F1PageModel",
+         "GuideCategoriesModel",
+-- 
+2.43.0
+

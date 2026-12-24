@@ -1,0 +1,151 @@
+From e4edc48c96f848764da20b15c25e714307a872fc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 12:18:07 +0000
+Subject: [PATCH 6/6] Search: what Codex found when it checked the fixes
+
+A programme gone from its slot opens its channel instead of tuning it, a finished recording stays playable, and a check
+behind the results that fails leaves them.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigKit/Sources/SearchCore/LibrarySearch.swift | 10 +++++--
+ PigKit/Sources/SearchUI/SearchPhone.swift     |  7 +++--
+ .../Sources/SearchUI/SearchTouchModel.swift   | 11 ++++++-
+ PigTVTests/SearchPhoneTests.swift             | 30 +++++++++++++++++++
+ 4 files changed, 52 insertions(+), 6 deletions(-)
+
+diff --git a/PigKit/Sources/SearchCore/LibrarySearch.swift b/PigKit/Sources/SearchCore/LibrarySearch.swift
+index e2a779de..36396c20 100644
+--- a/PigKit/Sources/SearchCore/LibrarySearch.swift
++++ b/PigKit/Sources/SearchCore/LibrarySearch.swift
+@@ -189,7 +189,12 @@ final package class LibrarySearchRunner: ObservableObject {
+     }
+ 
+     /// The query changed: searches it once it has stayed for the debounce, cancelling whatever was running.
+-    package func update(_ query: String) {
++    package func update(_ query: String) { start(query, keeping: false) }
++
++    /// Searches again behind the results shown, which stay if the server cannot answer.
++    package func recheck(_ query: String) { start(query, keeping: results(for: query)?.serverFailed == false) }
++
++    private func start(_ query: String, keeping: Bool) {
+         task?.cancel()
+         generation += 1
+         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+@@ -209,9 +214,10 @@ final package class LibrarySearchRunner: ObservableObject {
+             let found = await self.search(text)
+             // A newer query (or a cleared one) owns the page now: this answer is dropped.
+             guard let found, !Task.isCancelled, self.generation == mine else { return }
++            self.busy = false
++            if keeping, found.serverFailed { return }
+             self.results = found
+             self.searched = text
+-            self.busy = false
+         }
+     }
+ 
+diff --git a/PigKit/Sources/SearchUI/SearchPhone.swift b/PigKit/Sources/SearchUI/SearchPhone.swift
+index f12ad233..9250eba9 100644
+--- a/PigKit/Sources/SearchUI/SearchPhone.swift
++++ b/PigKit/Sources/SearchUI/SearchPhone.swift
+@@ -180,8 +180,8 @@ package struct SearchPhonePage: View {
+         .searchTouch(search)
+         .onChange(of: search.query) { expanded = [] }
+         // The same search again when what it found may have changed: the rows stay until the new ones are here.
+-        .onChange(of: browse.guideProgrammesVersion) { runner.refresh(search.query) }
+-        .onChange(of: browse.recordings.map { "\($0.id) \($0.status)" }) { runner.refresh(search.query) }
++        .onChange(of: browse.guideProgrammesVersion) { runner.recheck(search.query) }
++        .onChange(of: browse.recordings.map { "\($0.id) \($0.status)" }) { runner.recheck(search.query) }
+         #if DEBUG
+         .task {
+             if let prefill = ProcessInfo.processInfo.environment["PIGTV_UI_TEST_SEARCH"], search.query.isEmpty { search.query = prefill }
+@@ -364,6 +364,7 @@ package struct SearchPhonePage: View {
+     }
+ 
+     private func tap(_ found: SearchTabItem) {
++        if search.moved(found) != nil { return open(found) }
+         let item = search.current(found)
+         let now = Date()
+         typing = false
+@@ -375,7 +376,7 @@ package struct SearchPhonePage: View {
+     }
+ 
+     private func open(_ found: SearchTabItem) {
+-        let item = search.current(found)
++        let item = search.moved(found).map { .channel($0) } ?? search.current(found)
+         typing = false
+         if case .team(let found) = item {
+             if search.canToggle(item) { team = SearchPhoneTeam(team: found) }
+diff --git a/PigKit/Sources/SearchUI/SearchTouchModel.swift b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+index de6ac45e..da029368 100644
+--- a/PigKit/Sources/SearchUI/SearchTouchModel.swift
++++ b/PigKit/Sources/SearchUI/SearchTouchModel.swift
+@@ -40,14 +40,23 @@ final class SearchTouchModel {
+         switch item {
+         case .programme(let hit):
+             guard let channel = browse.guideChannel(id: hit.channel.id) else { return item }
+-            return .programme(GuideSearchHit(channel: channel, programme: GuideAiring.current(hit.programme, in: channel.programmes)))
++            return .programme(GuideSearchHit(channel: channel, programme: GuideAiring.current(hit.programme, in: channel.programmes) ?? hit.programme))
+         case .recording(let recording):
++            // The search may be the newer of the two: what it says has finished stays so.
++            guard SearchPadList.play(recording) != .play else { return item }
+             return browse.recordings.first { $0.id == recording.id }.map { .recording($0) } ?? item
+         case .team, .game, .channel:
+             return item
+         }
+     }
+ 
++    /// A programme the loaded guide no longer has where the search put it: something else may be on. Its channel's list tells.
++    func moved(_ item: SearchTabItem) -> GuideChannel? {
++        guard case .programme(let hit) = item, let channel = browse.guideChannel(id: hit.channel.id),
++              GuideAiring.current(hit.programme, in: channel.programmes) == nil else { return nil }
++        return channel
++    }
++
+     func remember() {
+         let text = runner.searched ?? trimmed
+         guard text.count >= LibrarySearchRunner.minimumLength else { return }
+diff --git a/PigTVTests/SearchPhoneTests.swift b/PigTVTests/SearchPhoneTests.swift
+index 36989037..7f935a6b 100644
+--- a/PigTVTests/SearchPhoneTests.swift
++++ b/PigTVTests/SearchPhoneTests.swift
+@@ -170,6 +170,36 @@ final class SearchPhoneHostedTests: XCTestCase {
+         browse.recordings = [try recording("completed")]
+         guard case .recording(let made) = search.current(.recording(try recording("recording"))) else { return XCTFail("a recording") }
+         XCTAssertEqual(made.status, "completed")
++        // Fails before the last review's fix: an older list took back what the search knew had finished.
++        browse.recordings = [try recording("recording")]
++        guard case .recording(let kept) = search.current(.recording(try recording("completed"))) else { return XCTFail("a recording") }
++        XCTAssertEqual(kept.status, "completed")
++        // And a programme gone from its slot still tuned the channel, whatever was on it.
++        let gone = GuideProgramme(title: "Not in the guide", description: nil, startTime: live.startTime, endTime: live.endTime)
++        XCTAssertEqual(search.moved(.programme(GuideSearchHit(channel: channel, programme: gone)))?.id, channel.id)
++        XCTAssertNil(search.moved(.programme(GuideSearchHit(channel: channel, programme: live))))
++        XCTAssertNil(search.moved(.programme(GuideSearchHit(channel: channel, programme: early))), "moved a little: the same one")
++    }
++
++    /// Fails before the last review's fix: a check behind the results that failed left only the guide's.
++    func testAFailedCheckBehindTheResultsKeepsThem() async throws {
++        final class Server { var down = false }
++        let server = Server()
++        let runner = LibrarySearchRunner(fetch: { text in
++            if server.down { throw URLError(.notConnectedToInternet) }
++            return LibrarySearchResponse(q: text)
++        }, fallback: { text, failed in LibrarySearchResults(query: text, source: .guide, serverFailed: failed) }, debounce: .zero)
++        func settled() async throws { for _ in 0..<100 where runner.busy { try await Task.sleep(for: .milliseconds(20)) } }
++        runner.update("news")
++        try await settled()
++        XCTAssertEqual(runner.results(for: "news")?.serverFailed, false)
++        server.down = true
++        runner.recheck("news")
++        try await settled()
++        XCTAssertEqual(runner.results(for: "news")?.serverFailed, false, "kept")
++        runner.update("newsroom")
++        try await settled()
++        XCTAssertEqual(runner.results(for: "newsroom")?.serverFailed, true, "a new search still says so")
+     }
+ 
+     /// Fails before the review's fix: the question waited for an answer no screen could give, and the team stayed followed.
