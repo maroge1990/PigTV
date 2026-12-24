@@ -516,8 +516,9 @@ const scheduled = {
         return Boolean(getDb().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.id = ? AND ${JOINED}`).get(id));
     },
 
-    /** A viewer asked for it themselves: no join any more. -> whether it was to end before its listing (`cut`). */
-    unjoin(id: number): boolean {
+    /** A viewer asked for it themselves: no join any more, and it goes on for the minutes after the end they asked for (`post`). -> whether it was to end before its listing (`cut`). */
+    unjoin(id: number, post = 0): boolean {
+        if (this.isJoin(id)) getDb().prepare('UPDATE scheduled_recordings SET post_buffer_min = MAX(COALESCE(post_buffer_min, 0), ?) WHERE id = ?').run(post, id);
         return getDb().prepare<[number], { cut: number }>('DELETE FROM schedule_joined WHERE schedule_id = ? RETURNING cut').get(id)?.cut === 1;
     },
 
