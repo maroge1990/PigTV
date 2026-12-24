@@ -262,20 +262,18 @@ export async function loadEpgFile(sourceId: number, url: string, feed: any, acti
             return false;
         }
 
-        // #42: a guide much smaller, or reaching much less far ahead, than the one on screen is held.
+        // #42: a guide much smaller, or reaching much less far ahead on most channels, than the one on screen is held.
         if (!acceptSmaller) {
             const prev = db.prepare('SELECT COUNT(*) AS n FROM epg_programs WHERE source_id = ? AND gen = ?').get(sourceId, activeGen) as { n: number };
-            const now = Date.now();
-            const prevAhead = (guideReach.reach(sourceId, activeGen) ?? 0) - now;
             const shrunk = prev.n >= SHRINK.minGuide && totalProgrammes < prev.n * SHRINK.guide;
-            const shorter = prevAhead > SHRINK.guideHorizonMs && (until - now) < prevAhead * SHRINK.guide;
-            if (shrunk || shorter) {
+            const cut = shrunk ? null : guideReach.cutShort(guideReach.lastEnds(sourceId, activeGen), lastEnds, Date.now());
+            if (shrunk || cut) {
                 await purgeEpgRows(sourceId, '=', newGen);
                 const hours = (ms: number) => Math.max(0, Math.round(ms / 3600e3));
                 throw heldError(shrunk
                     ? `Held: the guide had ${totalProgrammes.toLocaleString('en-AU')} programmes against `
                       + `${prev.n.toLocaleString('en-AU')} last time; the last good guide is kept`
-                    : `Held: the guide reached ${hours(until - now)} h ahead against ${hours(prevAhead)} h; the last good guide is kept`);
+                    : `Held: the guide reached ${hours(cut!.to)} h ahead against ${hours(cut!.from)} h; the last good guide is kept`);
             }
         }
 

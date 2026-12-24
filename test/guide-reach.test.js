@@ -7,7 +7,7 @@ const { serverSandbox, removeSandbox } = require('./helpers/sandbox');
 const sandbox = serverSandbox('guide-reach');
 const load = p => require(path.join(sandbox, 'server', p));
 const { getDb } = load('db/sqlite.mts');
-const { reachOf, reach, remember } = load('services/guideReach.mts');
+const { reachOf, reach, remember, cutShort } = load('services/guideReach.mts');
 after(() => { try { getDb().close(); } catch { /* closed */ } removeSandbox(sandbox); });
 
 const ends = (...groups) => groups.flatMap(([n, end]) => Array(n).fill(end));
@@ -18,6 +18,21 @@ test('up to one channel in twenty listing further ahead does not count', () => {
     assert.equal(reachOf(ends([4, 9000], [16131, 48])), 48, "production's guide, 24 Dec");
     assert.equal(reachOf(ends([1, 9000], [39, 48])), 48);
     assert.equal(reachOf(ends([5, 72], [35, 48])), 72, 'more than that is how far the guide reaches');
+});
+
+const H = 3600e3;
+/** A guide: `channels` of `n` ids each from `first`, ending `hours` from now (0). */
+const guideOf = (...groups) => new Map(groups.flatMap(([first, n, hours]) => Array.from({ length: n }, (_, i) => [`c${first + i}`, hours * H])));
+
+test('cut short: most channels lose over half of what they had ahead', () => {
+    const before = guideOf([0, 96, 32], [96, 4, 96]);
+    assert.deepEqual(cutShort(before, guideOf([0, 100, 12]), 0), { from: 32 * H, to: 12 * H }, 'also when most had less than 36 h');
+    assert.equal(cutShort(before, guideOf([0, 96, 32], [96, 4, 12]), 0), null, 'a few are');
+    assert.equal(cutShort(before, guideOf([0, 96, 32]), 0), null, 'the far ones are gone');
+    assert.equal(cutShort(guideOf([0, 5, 120], [5, 95, 48]), guideOf([0, 5, 120], [5, 96, 48]), 0), null, 'a channel is added');
+    assert.equal(cutShort(before, guideOf([500, 100, 12]), 0), null, 'other channels altogether: nothing to compare');
+    assert.equal(cutShort(guideOf([0, 100, 11]), guideOf([0, 100, 1]), 0), null, 'the old guide has run out itself');
+    assert.equal(cutShort(new Map(), guideOf([0, 100, 1]), 0), null);
 });
 
 test('kept for its own generation only; worked out from the rows when it is not', () => {

@@ -11,7 +11,7 @@ export const logMemory = () => {
 // #42 (0348): a provider answering with a much smaller list (maintenance, an "account expired" placeholder, a
 // region-limited list) is held, not applied: the last good playlist or guide stays until a sync brings the usual
 // size back, or the admin accepts the smaller one (POST /api/sources/:id/sync { acceptSmaller: true }).
-export const SHRINK = Object.freeze({ playlist: 0.7, guide: 0.5, minPlaylist: 50, minGuide: 1000, guideHorizonMs: 36 * 3600e3 });
+export const SHRINK = Object.freeze({ playlist: 0.7, guide: 0.5, minPlaylist: 50, minGuide: 1000 });
 const linesKey = (sourceId: number) => `playlist_lines:${sourceId}`;
 
 export function heldError(message: string) {

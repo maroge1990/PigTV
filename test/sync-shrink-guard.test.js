@@ -131,6 +131,20 @@ test('#629: channels listing months ahead do not count: once they are gone an or
     assert.equal(programmes(), 4040);
 });
 
+test('#629: a guide taken away leaves nothing a later, shorter one is held against', async () => {
+    XML = guide(100);
+    await sync.syncSource(source.id, { acceptSmaller: true });
+    sync.guideReach();
+    const { epgUrl } = await db.sources.getById(source.id);
+    await load('services/guideWrite.mts').dropGuide(source.id);
+    assert.equal(sync.guideReach().get(source.id), undefined);
+    XML = guide(20);
+    await db.sources.update(source.id, { epgUrl });
+    await sync.syncSource(source.id);
+    assert.equal(status('epg').status, 'success', status('epg').error);
+    assert.ok(sync.guideReach().get(source.id) - Date.now() < 10 * 3600e3);
+});
+
 test('a source synced for the first time has no baseline: nothing is held', async () => {
     const fresh = await db.sources.create({ type: 'm3u', name: 'New', url: `http://127.0.0.1:${provider.address().port}/new.m3u` });
     M3U = playlist(5);
