@@ -33,6 +33,11 @@ stop the container and move `data/auth-secret` aside first (or set a new `JWT_SE
 Larger sizes of a few older logos can stay missing on the older build; the usual size still works, and 3.16.1 or later
 brings them back.
 
+Rolling back below server 4.20.0: a booking that followed a moved game (D-97) stays at its new time, and the older server cannot
+take it back if the game returns to its first time. Stop the container, then put those still to come back at their first time:
+`docker run --rm -v /mnt/disk1/appdata/pigtv/data:/app/data --entrypoint node <the 4.20.x image> server/tools/unmoveBookings.mts`
+(it prints each one). A game that is still at its new time must then be booked again by hand.
+
 Rolling back below server 3.8.0 drops game rules made from a team schedule for games not yet in the catalogue (Record on a
 banner game weeks ahead), and the older server refuses to make them again. Before rolling back, list them:
 `docker exec PigTV node -e "const d=new (require('better-sqlite3'))('/app/data/content.db',{readonly:true});console.table(d.prepare(\"SELECT id,game_id,match,datetime(game_start/1000,'unixepoch') AS start FROM recording_rules WHERE kind='game' AND game_start IS NOT NULL\").all())"`.
@@ -117,9 +122,14 @@ the container as healthy/unhealthy.
 The container's own log goes with every update (the container is made anew), so PigTV also keeps what it logs in
 `data/logs/` (on Unraid `/mnt/user/appdata/pigtv/data/logs/`): one file a day, `pigtv-YYYY-MM-DD.log`, days and times in
 UTC, for 30 days. The folder stays under 200 MB: a day keeps 50 MB at most and says when it is full, and the oldest days
-go first. The files are readable by their owner only. Addresses, logins in addresses and anything that looks like a
-password or token are removed before a line is written (best effort, as for crash records below), so treat them as
-admin-only. A weekly appdata backup can keep them: they are small and capped. They are not in the database backups.
+go first. The files are readable by their owner only, and a folder or file that is a link is not written to.
+
+The kept copy holds less than the container's log: the first line of each message, an error as its name, code and place,
+no objects' contents and no raw ffmpeg output. Addresses, hosts, logins, tokens and the providers' own names and passwords
+are removed before a line is written (best effort, so treat the files as admin-only). A separate process does the writing:
+a disk that stops answering loses lines, never a recording or a play. A start refused because the database is too old is
+only in the container's own log. A weekly appdata backup can keep the files: they are small and capped. They are not in
+the database backups.
 
 ## Crashes and restarts
 

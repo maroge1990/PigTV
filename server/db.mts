@@ -5,6 +5,7 @@ import * as sqlite from './db/sqlite.mts';
 import RETIRED_SETTINGS from './retiredSettings.mts';
 import FIXED_SETTINGS, { ENCODERS } from './fixedSettings.mts';
 import * as providerFields from './services/providerFields.mts';
+import { rereadValues } from './services/logFiles.mts';
 import type { Db } from './db/types.mts';
 import type { Statement } from 'better-sqlite3';
 
@@ -214,6 +215,7 @@ function writeSources<T>(fn: (db: Db) => T): T {
     return write(fn);
   } finally {
     dropSourceList();
+    rereadValues(); // the kept log: nothing of a new or changed provider is written to it
   }
 }
 

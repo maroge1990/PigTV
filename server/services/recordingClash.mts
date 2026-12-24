@@ -1,6 +1,6 @@
 /**
  * #12, D-28, D-42: which scheduled recordings clash and which of them keeps the connection. Split out of
- * recordingEngine.mts (audit, Dec 2026): pure over the rows it is given, reading only each provider's pool and limit
+ * recordingEngine.mts (audit, Dec 2026): pure over the rows it is given, reading only which of them are joins, each provider's pool and limit
  * (streamCoordinator), which providers have a channel (its links) and whether recordings share an ingest. recordingEngine.mts uses it for its list, its holds and its starts.
  */
 import * as coordinator from './streamCoordinator.mts';
@@ -12,6 +12,7 @@ import * as accounts from './providerAccounts.mts';
 import { sources } from '../db.mts';
 import { recordingWindow } from './recordingWindow.mts';
 import type { Settings } from '../db.mts';
+import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 
 /** The settings a clash is worked out from; missing ones have the defaults the readers give them. */
@@ -76,9 +77,10 @@ function outranks(a: ScheduledRow, b: ScheduledRow): -1 | 0 | 1 {
  * list takes it where it is. `on`: schedules taken as on that pool (chooseProvider, trying one). Recordings of one channel on two pools
  * are two connections; one not started yet shares an open one of its channel only while that is there.
  */
-function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = false, on = null }: { hard?: boolean; on?: Map<number, Pool> | null } = {}): { conflicts: Map<number, number[]>; beatenBy: Map<number, number[]> } {
+function clashOutcome(given: ScheduledRow[], settings: ClashSettings, { hard = false, on = null }: { hard?: boolean; on?: Map<number, Pool> | null } = {}): { conflicts: Map<number, number[]>; beatenBy: Map<number, number[]> } {
     const sharing = ingest.enabled(settings);
     const cap = recordingSlots(settings);
+    const joins = scheduledDb.joins(), rows = given.filter(r => !joins.has(r.id)); // a join is recorded only while nothing else is (recordingMakeWay.mts)
     // Worked out only when asked: most rows never meet another.
     const placed = new Map(hard ? [] : coordinator.recordingPools());
     for (const [id, pool] of on || []) placed.set(id, pool);

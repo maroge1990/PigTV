@@ -1164,14 +1164,14 @@ reviews.
 - **Consequence:** an installed Apple app still reads the `warming` flag and has the call, so the flag stays true, `warmingEnabled` stays
   false and `POST /api/playback/warm` answers 204, as it did while off. `warmNextChannel` is a retired setting. The unshared connection of
   D-92 is still there.
-||||||| merged common ancestors
 
-### D-97. A recording booked by hand follows its programme when the guide moves it (24 Dec 2026; Mark)
+### D-97. A game's recording booked by hand follows the game when it is moved (24 Dec 2026; Mark)
 
 - **Context:** only its end followed the guide. A programme moved to another time was missed, and what replaced it was recorded. A rule's
   bookings already followed.
-- **Choice:** Mark: it follows, earlier or later. Claude's rules: the same title on the same channel within 6 hours, at a time the guide did not
-  list before; when that is not clear, it stays.
+- **Choice:** Mark: games only (24 Dec, after the reviews; first any programme), up to 6 hours earlier or later. A guide alone proves no move
+  (each review found one that would lose a recording), so a game is followed when its official start moved too. Any other booking keeps its
+  start; following other shows is a future feature (Mark).
 - **Consequence:** a moved booking can clash with another, which the clash rules settle as for any booking (D-42, D-93). It keeps a choice made for it in a clash.
 
 ### D-98. Poor sound rather than a lost booking (24 Dec 2026; Mark)
@@ -1190,3 +1190,10 @@ reviews.
   mark, so a doubtful break is left unmarked. A capture stops a detection, which begins again later.
 - **Consequence:** 32 of the 34 found, the other two (4 and 7 minute recordings) left to Comskip. The limits were set on those same
   recordings; new ones, ordinary television above all, still have to be checked by eye.
+
+### D-100. App alerts have no quiet hours unless switched on (24 Dec 2026; Mark)
+
+- **Context:** D-95 started quiet hours on, 10 pm to 7 am, without Mark's word.
+- **Choice:** off at first; every alert goes when it is due, and the phone's own Focus silences it. The setting stays, with
+  those hours ready, for whoever switches it on.
+- **Consequence:** replaces D-95's "start on".

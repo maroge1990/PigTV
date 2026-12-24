@@ -21,6 +21,7 @@ import { sources, settings, getUserAgent } from '../db.mts';
 import type { Source } from '../db.mts';
 import type { Db, Flag } from '../db/types.mts';
 import { redact } from '../redact.mts';
+import { rereadValues } from './logFiles.mts';
 
 const { getDb } = sqlite;
 
@@ -140,6 +141,7 @@ export function noteM3uHeader(sourceId: number, line: unknown): boolean {
     if (!login) return false;
     getDb().prepare(`INSERT INTO provider_accounts (source_id, m3u_login) VALUES (?, ?)
                      ON CONFLICT(source_id) DO UPDATE SET m3u_login = excluded.m3u_login`).run(sourceId, JSON.stringify(login));
+    rereadValues();
     return true;
 }
 

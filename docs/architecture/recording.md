@@ -34,6 +34,12 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   keeps its winner (`clash_winner`) until that is cancelled, deleted or missed, so it never records the part after it,
   and once that winner has recorded or failed it holds nobody back itself (`waitsNow`, #575);
   a choice made while another start is under way makes that start re-check (`choiceEpoch`, `startStillWanted()`).
+  **A join (24 Dec 2026):** a rule's booking of a broadcast already on air (`ruleCandidates.onAir`), marked in `schedule_joined`. PigTV must
+  record what it would have without it, so there is one at a time, and only while nothing else is recorded or due before its end
+  (`inJoinsWay`): it is not made, or taken back, otherwise, and stopped, spare connection or not, 45 s before another recording is due
+  (`recordingMakeWay.mts`). Nothing waits for that stop but a recording whose connection it still holds (`overLimit`). The clash rules and the count of
+  connections left for a recording never see it. It is the booking of every rule that follows its game (`shareJoins`). It holds back no showing still to come
+  (`findActiveByGame`, the rules' pairing). A viewer's choice, or asking for it themselves, makes it a booking like any other.
   **Where it starts (D-93):** `placeFor()` takes, of a shared connection open for its channel and the free providers, the first that costs no
   other booking (`costsOf()`; one waiting for a winner it lost to counts only in choosing between providers, never to wait or ask), then the first that costs only later ones; at each of the two a copy with wrong sound (#549) comes last (D-98); else it asks a viewer where that costs no earlier one; else it waits with
   `clashReason()` and no `clash_winner`, so it starts once such a provider is free; the list gives it `beatenBy` (`sparing`, from the engine's last look), so it can be chosen instead. A recording going on after a break picks the same way but
@@ -242,11 +248,13 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   - A capture under way is never stopped or shortened. When it is not of its game after all, the game is booked beside it
     (`releaseHits`). Known limit: begun before ESPN corrected the time, it can keep the game waiting when there is one slot.
 
-- **A booking made by hand follows its programme** (D-97, `recordingGuideStart.mts`): after a guide update, one that has not begun and whose
-  title is no longer at its time goes to the airing of that title on its channel, within 6 h, that the guide did not list before
-  (`schedule_airing` keeps what it listed). It keeps its paddings and at least its length. It stays when two fit about as well, when the
-  guide has a hole at the old time, when another booking has the new airing, or when it was never seen at a time of the guide's. The episode, else the
-  description, decides between several. Limit: one already recording is not moved, and a guide that is wrong for one update moves it until the next.
+- **A game's booking made by hand follows the game** (D-97, `recordingGuideStart.mts`). No other does: a guide alone proves no move, as it
+  can be wrong, rename a programme or list a repeat. After a guide update, with its programme gone from its time and before it has begun, one for a game
+  (linked, or named by its title as for its end) whose official start was inside its time goes, up to 6 h, to the airing of its title that has that
+  start now, unless that listing is over 3 h longer than the booking (its end could not be followed that far) or the game begins past the booking's own length in it. Anything else keeps its start; a later end is followed as before. It goes back at once when the guide has the programme at
+  the time it was made for again. `schedule_airing` keeps what this needs, written with the move. A request for a time it was moved
+  from (sent twice, or from a guide read before) gets this booking, not a second one; with another episode there now it is refused, unless its
+  description is that episode's.
 
 - **One game, one active schedule** (#329; C-M). `scheduleFromProgram`, which the route and every rule use, checks for an
   active schedule of the same `gameId` (household-wide) and inserts in one synchronous SQLite transaction; a hit is

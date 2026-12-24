@@ -21,7 +21,7 @@ import { stripUrls } from '../redact.mts'; // #315: logged and stored error text
 // What this module asks of modules not converted yet.
 /** The connection coordinator (streamCoordinator.js), as the recordings use it. */
 export interface Coordinator {
-    poolOf(providerId: number): string; canRecordFreely(providerId: number, settings: Settings): boolean;
+    poolOf(providerId: number): string; canRecordFreely(providerId: number, settings: Settings): boolean; overLimit(providerId: number, settings: Settings): boolean;
     takeLease(providerId: number, purpose: string, opts: { schedule?: ScheduledRow }): Lease | null;
     requestForRecording(schedule: ScheduledRow, settings: Settings, providerId?: number): Promise<Verdict>;
     clearPrompt(scheduleId: number, onlyFor?: ScheduledRow): void; announceUpcoming(schedule: ScheduledRow, settings: Settings, providerId: number): void;
@@ -421,14 +421,10 @@ function inOrder(route: Route, cost: (c: Candidate) => Cost, soundFirst = true):
     return [free, later].flatMap(tests => [...tests.map((ok): Test => (c) => good(c) && ok(c)), ...tests]);
 }
 
-interface Place { join?: number; free?: number; ask?: number; beatenBy?: ScheduledRow }
-/**
- * D-93: where a due recording goes. `join`: a shared connection already open for its channel (somebody watches it); `free`: a free
- * connection; `ask`: a provider whose viewer is asked. One that costs no other booking comes first, then one that costs only bookings
- * made later, among those that cost the same one with wrong sound last (inOrder). When every way costs one made first, that one is `beatenBy`: it would find its only provider taken when it is due.
- */
-function placeFor(route: Route, schedule: ScheduledRow, settings: Settings): Place {
-    const cost = costOn(schedule, settings);
+interface Way { join?: number; free?: number; ask?: number }
+interface Place extends Way { beatenBy?: ScheduledRow }
+/** The first way a due recording can go, by what each candidate costs. */
+function wayFor(route: Route, schedule: ScheduledRow, settings: Settings, cost: (c: Candidate) => Cost): Way {
     const joinable = (c: Candidate): boolean => ingest.enabled(settings) && !!liveIngestFor(c);
     for (const ok of inOrder(route, cost)) {
         const join = route.candidates.findIndex(c => joinable(c) && ok(c));
@@ -437,9 +433,38 @@ function placeFor(route: Route, schedule: ScheduledRow, settings: Settings): Pla
         if (free >= 0) return { free };
     }
     const ask = askableCandidate(route, schedule, settings, c => !cost(c).earlier);
-    if (ask >= 0) return { ask };
-    const first = route.candidates.find(c => (isFree(c, settings) || askable(c, schedule, settings)) && cost(c).earlier);
-    return first ? { beatenBy: cost(first).earlier! } : {};
+    return ask >= 0 ? { ask } : {};
+}
+/**
+ * D-93: where a due recording goes. `join`: a shared connection already open for its channel (somebody watches it); `free`: a free
+ * connection; `ask`: a provider whose viewer is asked. One that costs no other booking comes first, then one that costs only bookings
+ * made later, among those that cost the same one with wrong sound last (inOrder). When every way costs one made first, that one is `beatenBy`: it would
+ * find its only provider taken when it is due. It is the one lost on the way this recording takes once someone chooses it, when none comes before it.
+ */
+function placeFor(route: Route, schedule: ScheduledRow, settings: Settings): Place {
+    const cost = costOn(schedule, settings), way = wayFor(route, schedule, settings, cost);
+    const index = (w: Way): number => w.join ?? w.free ?? w.ask ?? -1;
+    if (index(way) >= 0) return way;
+    const chosen = route.candidates[index(wayFor(route, schedule, settings, c => ({ ...cost(c), earlier: null })))];
+    const earlier = chosen && cost(chosen).earlier;
+    return earlier ? { beatenBy: earlier } : {};
+}
+/** #137: the candidate whose shared connection a running recording has open under this key, or -1. */
+const promisedOn = (route: Route, settings: Settings, joinKey: string | null): number =>
+    (joinKey && ingest.enabled(settings) ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1);
+/** What a start is weighed with: the running recording's shared connection it could join, and whether no other slot is left. */
+export interface Weighed { joinKey: string | null; full: boolean }
+/** Where a due recording that may not simply join `joinKey` goes; with no slot left (`full`) that is its only way. */
+function placeOf(route: Route, schedule: ScheduledRow, settings: Settings, { joinKey, full }: Weighed): Place {
+    const promised = full ? promisedOn(route, settings, joinKey) : -1;
+    if (promised < 0) return placeFor(route, schedule, settings);
+    const { earlier } = costOn(schedule, settings)(route.candidates[promised]!);
+    return earlier ? { beatenBy: earlier } : { join: promised };
+}
+/** The booking a due one waits to spare, as things are now (chooseProvider's `beatenBy`); nobody is asked and nothing is taken. */
+async function sparedBy(schedule: ScheduledRow, settings: Settings, weighedNow: () => Weighed): Promise<ScheduledRow | null> {
+    const route = await routeFor(schedule), weighed = weighedNow();
+    return weighed.full && !weighed.joinKey ? null : placeOf(route, schedule, settings, weighed).beatenBy ?? null; // no slot: it waits for that
 }
 
 /** The first candidate whose provider has a connection no recording holds: the only kind a viewer can be asked to give up. -1: none. */
@@ -518,6 +543,7 @@ async function connectionFor(schedule: ScheduledRow, candidate: Candidate, setti
     if (joinId !== null) return { lease: null, joinId };
     const { lease } = await leaseOn(schedule, candidate.providerId, settings);
     if (!lease) coordinator.clearPrompt(schedule.id); // a recording that goes on never asks
+    else if (coordinator.overLimit(candidate.providerId, settings)) { coordinator.releaseLease(lease); return null; } // a join, told to end, still has it
     return lease && { lease, joinId };
 }
 
@@ -546,13 +572,9 @@ async function chooseProvider(schedule: ScheduledRow, settings: Settings, joinKe
     const joinTo = (index: number): Choice => ({ route, index, joinId: ingest.openId(ingestKeyOf(route.candidates[index]!)!),
         verdict: { allowed: true, reason: 'It joins a shared connection already open', lease: null } });
     // #137: a recording that may only join a running recording's ingest gets that candidate, not the first live one.
-    const promised = joinKey && ingest.enabled(settings) ? route.candidates.findIndex(c => liveIngestFor(c) && ingestKeyOf(c) === joinKey) : -1;
+    const promised = promisedOn(route, settings, joinKey);
     if (promised >= 0 && !outlasts) return joinTo(promised);
-    let place: Place;
-    if (promised >= 0 && full) {
-        const { earlier } = costOn(schedule, settings)(route.candidates[promised]!);
-        place = earlier ? { beatenBy: earlier } : { join: promised };
-    } else place = placeFor(route, schedule, settings);
+    const place = placeOf(route, schedule, settings, { joinKey, full });
     if (place.join !== undefined) return joinTo(place.join);
     if (place.beatenBy) {
         coordinator.pausePrompt(schedule.id); // a viewer already asked would stop for nothing
@@ -611,5 +633,5 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 export {
     forgetGone,
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, isFree, onFailed, failedAt, streamKey, noteRead, readsAnyway, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    CHANNEL_GONE, GONE_MS, lookForChannels, noChannel, waitsForChannel, openRow, ruledOut, chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
+    CHANNEL_GONE, GONE_MS, lookForChannels, noChannel, waitsForChannel, openRow, ruledOut, chooseProvider, sparedBy, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

@@ -74,7 +74,7 @@ router.post('/pair/approve', async (req, res) => {
         if (!code) return res.status(400).json({ error: 'code is required' });
         const device = deviceAuth.approvePairing(code, req.user!, { name, platform });
         await alerts.paired();
-        console.log(`[Devices] Paired "${device.name}" (${device.platform}) for ${req.user!.username}`);
+        console.log(`[Devices] Paired a device (${device.platform}) for account #${req.user!.id}`);
         res.json({ success: true, device });
     } catch (err) {
         res.status((err as { status?: number }).status || 500).json({ error: (err as Error).message });

@@ -252,6 +252,90 @@ test('one that waits only to spare a booking made first says so in the list, and
     assert.deepEqual([c.on, c.verdict.allowed], [A.id, true]);
 });
 
+test('the booking named is the one lost on the provider it would really take, worked out again at the choice', async () => {
+    const d = sqlite.getDb();
+    connections(C.id, 3); // room for all there, but it is held back
+    // 21 is on Second alone: another booking needs each of the other two
+    d.prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id) VALUES (?, ?, '21', 'live', 'Channel 21', 'Sport', 0, 21, 's21')`).run(`${B.id}:21`, B.id);
+    const onMain = book(1, { startIn: 60000 }), onSecond = book(21, { startIn: 60000 }), now = book(12, { startIn: -1000 });
+    d.prepare('UPDATE scheduled_recordings SET source_id = ? WHERE id = ?').run(B.id, onSecond.id);
+    const { candidates } = await route.routeFor(scheduled.getById(now.id));
+    routing.quarantine(C.id, candidates.find(c => c.providerId === C.id).channelKey);
+    const forget = () => d.prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run();
+    try {
+        await engine.tick();
+        assert.deepEqual((await listed()).get(now.id).beatenBy, [onMain.id]);
+        // since then its copy on Main was found to have wrong sound: it would take Second
+        route.noteWrongSound(candidates.find(c => c.providerId === A.id));
+        assert.deepEqual(await engine.chooseChecked(now.id, [onMain.id]), { changed: true, beatenBy: [onSecond.id] });
+        assert.deepEqual((await listed()).get(now.id).beatenBy, [onSecond.id]);
+        await engine.tick();
+        assert.deepEqual((await listed()).get(now.id).beatenBy, [onSecond.id], 'and at the next look');
+        assert.equal((await engine.chooseChecked(now.id, [onSecond.id])).status, 'scheduled');
+        const c = await choose(now);
+        coordinator.releaseLease(c.verdict.lease);
+        assert.equal(c.on, B.id, 'the one it takes');
+    } finally { forget(); }
+});
+
+test('a connection that came free since the last look counts at the choice too', async () => {
+    connections(C.id, 2);
+    const d = sqlite.getDb(), settings = await db.settings.get();
+    await db.settings.update({ sharedIngestEnabled: true });
+    d.prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id) VALUES (?, ?, '21', 'live', 'Channel 21', 'Sport', 0, 21, 's21')`).run(`${B.id}:21`, B.id);
+    const onMain = book(1, { startIn: 60000 }), onSecond = book(21, { startIn: 60000 }), now = book(12, { startIn: -1000 });
+    d.prepare('UPDATE scheduled_recordings SET source_id = ? WHERE id = ?').run(B.id, onSecond.id);
+    const { candidates } = await route.routeFor(scheduled.getById(now.id)), way = (p) => candidates.find(c => c.providerId === p.id);
+    // Its channel records on Second for another half a minute, over a shared connection, with wrong sound; Third's two record something else.
+    const sharing = book(12, { startIn: -HOUR, lasts: HOUR + 30000, status: 'recording', on: B }), [busy, other] = [2, 1].map(n => book(n, { startIn: -HOUR, lasts: HOUR + 30000, status: 'recording', on: C }));
+    watching(B);
+    engine._active.set(sharing.id, { schedule: scheduled.getById(sharing.id), providerId: B.id, ingestKey: route.ingestKeyOf(way(B)) });
+    for (const s of [busy, other]) engine._active.set(s.id, { schedule: scheduled.getById(s.id), providerId: C.id });
+    route.noteWrongSound(way(B));
+    routing.quarantine(C.id, way(C).channelKey);
+    try {
+        await engine.tick();
+        assert.deepEqual((await listed()).get(now.id).beatenBy, [onSecond.id], 'no slot is left: it could only join');
+        engine._active.delete(busy.id);
+        scheduled.setStatus(busy.id, 'completed');
+        running = running.filter(r => r.id !== busy.id);
+        assert.deepEqual(await engine.chooseChecked(now.id, [onSecond.id]), { changed: true, beatenBy: [onMain.id] });
+        assert.equal(scheduled.getById(now.id).chosen_at, null);
+    } finally {
+        for (const s of [sharing, busy, other]) { engine._active.delete(s.id); scheduled.setStatus(s.id, 'completed'); }
+        d.prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run();
+        await db.settings.update({ sharedIngestEnabled: settings.sharedIngestEnabled });
+    }
+});
+
+test('nothing is chosen while what it would cost cannot be worked out', async () => {
+    const first = book(1, { startIn: 60000 }), now = book(11, { startIn: -1000 });
+    const { candidates } = await route.routeFor(scheduled.getById(now.id));
+    routing.quarantine(B.id, candidates.find(c => c.providerId === B.id).channelKey);
+    await engine.tick();
+    assert.deepEqual((await listed()).get(now.id).beatenBy, [first.id]);
+    await db.sources.update(A.id, { type: 'm3u' }); // its address comes from the playlist
+    const d = sqlite.getDb(), gone = d.prepare("SELECT * FROM playlist_items WHERE type = 'live' AND stable_id = 's11'").all();
+    d.prepare("DELETE FROM playlist_items WHERE type = 'live' AND stable_id = 's11'").run(); // a sync took its channel away
+    try {
+        assert.deepEqual(await engine.chooseChecked(now.id, [first.id]), { changed: true, beatenBy: [first.id] });
+        assert.equal(scheduled.getById(now.id).chosen_at, null);
+    } finally {
+        for (const row of gone) d.prepare(`INSERT INTO playlist_items (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row));
+        await db.sources.update(A.id, { type: 'xtream' });
+    }
+});
+
+test('one that need not wait any more is not chosen over a booking it would not cost', async () => {
+    const first = book(1, { startIn: 60000 }), now = book(11, { startIn: -1000 });
+    const { candidates } = await route.routeFor(scheduled.getById(now.id));
+    routing.quarantine(B.id, candidates.find(c => c.providerId === B.id).channelKey);
+    await engine.tick();
+    routing.reset(); // Second is back
+    assert.deepEqual(await engine.chooseChecked(now.id, [first.id]), { changed: true, beatenBy: [] });
+    assert.equal(scheduled.getById(now.id).chosen_at, null);
+});
+
 test('a booking that is lost whatever this one does holds nobody back', async () => {
     book(12, { startIn: -1000, status: 'recording', on: A }); // the main provider is taken
     book(1, { startIn: 60000 });

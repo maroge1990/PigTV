@@ -549,7 +549,7 @@ test('#207: between two channels\' staggered starts, the rule records the channe
     const r = rule();
     events = [{ id: `${TITLE}@staggered`, kind: 'event', title: TITLE, aliases: [], league: 'Cricket', start: NOW - 30 * 60000, end: NOW + 3.5 * H,
         channels: [
-            { sourceId: source.id, id: 'pos_1', name: 'Fox Footy', start: NOW - 30 * 60000, end: NOW + 1.5 * H }, // with clearly less of it left (recording-rule-on-air.test.js: about as much)
+            { sourceId: source.id, id: 'pos_1', name: 'Fox Footy', start: NOW - 30 * 60000, end: NOW + 2.5 * H },
             { sourceId: source.id, id: 'pos_2', name: 'Seven', start: NOW + 30 * 60000, end: NOW + 3.5 * H }
         ] }];
     assert.equal((await rules.evaluate({ now: NOW })).length, 1, 'the later channel is recorded');

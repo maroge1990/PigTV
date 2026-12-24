@@ -225,8 +225,11 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
 - `recordings/scheduled` rows: `program_end` can **move later** after scheduling (0214, R4: it follows the guide after a
   sync, never earlier than first scheduled, at most +3 h); a client re-reads it rather than caching it. The additive
   `program_end_original` is the end it was made with (null until it moves).
-  A schedule booked by hand can also move as a whole after a sync, `program_start` too, earlier or later (D-97; a rule's: C-M): match it
-  by its id, and to a programme by the times it has now.
+  A game's schedule booked by hand can also move as a whole after a sync, `program_start` too, earlier or later (D-97; a rule's: C-M): match it
+  by its id, and to a programme by the times it has now. Scheduled (or moved) again at a time it was moved from, it is answered as it is
+  now, with its new `program_start`, and nothing is made. When another episode is on at that time now and the ask's `description` is not that
+  one's, nothing is made or moved: **409**, from `POST /api/recordings/schedule` with `code: "programme_moved"` and the booking's `scheduleId`.
+  The way out, which `error` says: cancel that booking, make this one, then make that one again at its new time.
 - Additive and safe: `/api/version` and `/api/info` fields; `waiting` rows; `finite`/`durationSec`/`videoRange`/`fps` in
   resolve `info`; unknown `/api/*` answers `404 {"error":"No such API endpoint"}`.
 
@@ -631,8 +634,10 @@ A rule makes ordinary schedules; one-off recordings are unchanged. Any signed-in
   on <channel>."), nothing changed.
 - C-M since 0439 (#207): a keyword `sport` rule records the best channel whose own airing (C-I channel `start`/`end`)
   is still to start, on that airing's times (as `team` rules since 0417), not the event's merged bounds.
-  Since the release after 4.17.2 (additive) a `sport`, `team` or `game` rule also records an airing already on air, before its game begins and until it ends: the
+  Since the release after 4.17.2 (additive) a `sport`, `team` or `game` rule also records an airing already on air, before its game begins and until it ends, but only where it would book nothing else (no airing still to come, no booking there before): the
   schedule's `program_start` is then in the past as it is made, and it starts at once, as one a viewer makes on a programme on air.
+  Only while nothing else is recorded or due before its end, one at a time: taken back (`cancelled`) if something is booked in its time before it starts, stopped shortly before another
+  schedule is due (`completed`, `error` "Stopped early: “<title>” was due to record."); asked for while it is being stopped, `POST /recordings/schedule` answers 409 `cancelling`. A showing listed later is still booked beside it.
 - **Since 0444 (#49): "Change recording".** `PUT /api/recordings/scheduled/:id` `{preBufferMin?, postBufferMin?}` (any
   signed-in user or paired device, as `DELETE`; whole minutes, 0-60 and 0-180 as a rule's, else 400; a field left out
   is unchanged) → 200 the row as `GET /recordings/scheduled` lists it (with its new `stopsAt`). Not started (`scheduled`,
@@ -1984,7 +1989,7 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 - `GET /api/alerts` → `{ available, kinds: [{ id, group, on }], quietHours: { on, from, to }, devices: [{ installId, name,
   platform, on }], reminders: [gameId] }`. `available` false: this server has no push key, so hide the page. `kinds` are the ones this account can
   have, in order; a client shows those it has words for, and a new kind starts on. `quietHours` are `HH:MM` by the server's
-  clock, 22:00 to 07:00 at first.
+  clock; off at first (22:00 to 07:00 once switched on).
 - `PUT /api/alerts` `{ kinds?: { <id>: bool }, quietHours?: { on?, from?, to? } }`: only what is named changes; the answer is as GET.
 - `PUT /api/alerts/devices/:installId` `{ token, platform: "iPhone" | "iPad", name?, on? }`: at every launch once the person has
   allowed alerts, and when Apple gives another address. `installId` is a UUID the app makes once and keeps to itself; `token` is
@@ -2016,7 +2021,15 @@ off) and quiet hours; each device has its own on and off. The Apple TV and the w
 
 - The payload: `aps.alert` `{ title, body }`, `thread-id` = the group, `category` (the app's buttons), `interruption-level`
   (`time-sensitive` only for Remind me and a clash within the hour), and `pigtv`: `{ kind, scheduleId, recordingId? }` or `{ kind, gameId, badges? }` for one (the server's own: `{ kind }`), `{ kind, count }`
-  for several, `{ kind: "test" }`.
+  for several, `{ kind: "test" }`. Every one also has `to`: the `installId` it was sent to. The app acts on an alert only
+  while it still holds that id (it makes a new one at sign-out); one without `to` only opens a page. Several recordings ready
+  at once have the category `RECORDINGS_READY`, which has no buttons.
+- `PUT` (required) and `DELETE` of a device take `seq`, a number higher than the app's last write (a time in milliseconds). A `PUT`
+  older than a write already seen for that id or address, or than the id's removal, answers 409 `stale` with `seq`, the
+  highest seen: the app carries on from above it and sends once more (its clock may have been put back). The app makes a
+  new `installId` whenever alerts go off or the account changes. A `seq` more than ten years ahead of the
+  server's clock is refused with 400 and nothing is kept (a DELETE with one still removes the registration); the app ignores such a number in a refusal. A server without these (a step back) sends no `to`, and
+  its alerts' buttons only open a page.
 - **Never a score or a result.** A game is its two sides, or "your game" when they are not known. With Hide scores on, a finals game is
   only its stage, in this server's own words ("your semi-final"), never the feed's; a game whose stage
   is not known is "your game", unless its competition has no finals. Any other

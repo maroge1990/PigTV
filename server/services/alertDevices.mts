@@ -5,45 +5,92 @@
  * that address changes and at each launch. One address has one row, and one app has one account: whoever signed in on it
  * last. A new password, a revoked device and a deleted account remove their rows in the same write (deviceAuth.mts);
  * the sender checks the account once more before each alert. An address is never logged or sent to a client.
+ *
+ * Each write carries the app's `seq`, higher than its last: one that arrives late (a registration overtaken by a
+ * sign-out, or by the next account on the phone) is refused, so it cannot take the address back.
  */
+import { createHash } from 'node:crypto';
 import * as sqlite from '../db/sqlite.mts';
 import type { Db } from '../db/types.mts';
 
 export interface PushDevice {
     install_id: string; user_id: string; epoch: number; device_id: string | null; token: string;
-    name: string | null; platform: string; enabled: number; created_at: number; updated_at: number;
+    name: string | null; platform: string; enabled: number; created_at: number; updated_at: number; seq: number;
 }
-export interface Registration { installId: string; userId: number | string; epoch: number; deviceId: string | null; token: string; name: string | null; platform: string; on: boolean }
+export interface Registration { installId: string; userId: number | string; epoch: number; deviceId: string | null; token: string; name: string | null; platform: string; on: boolean; seq?: number | undefined }
 export interface QuietHours { on: boolean; from: string; to: string }
 export interface Prefs { /** the kinds switched off: a kind added later starts on */ off: string[]; quietHours: QuietHours }
 
 /** An account's oldest registrations go past this many: an app deleted and installed again leaves one behind until Apple says so. */
 const MAX_DEVICES = 20;
-const QUIET: QuietHours = { on: true, from: '22:00', to: '07:00' };
+/** How long a removed `installId` is remembered, to refuse a registration of it still on its way. */
+const RETIRED_MS = 30 * 24 * 60 * 60 * 1000;
+const QUIET: QuietHours = { on: false, from: '22:00', to: '07:00' };
+
+/** Further ahead of this server's clock than any app's clock would put its count: such a number would hold the phone for good. */
+const FAR_AHEAD_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 
 const getDb = (): Db => sqlite.getDb();
+const tooFarAhead = (seq: number, now = Date.now()): boolean => seq > now + FAR_AHEAD_MS;
+/** What is kept of an address once its row has gone: enough to know it again, not to send to it. */
+const digest = (token: string): string => createHash('sha256').update(token).digest('hex');
 
-/** False: another account's app has this `installId`, at another address. Only the same phone, which sends both, changes hands. */
-function register(r: Registration, now = Date.now()): boolean {
+/** A write that is behind, and the highest number seen: an app whose own count has fallen behind goes on from there. */
+export interface Behind { after: number }
+
+/**
+ * `newId`: another account's app has this `installId`, at another address (only the same phone, which sends both,
+ * changes hands). `Behind`: a later write has been here, or the id was removed after this one was made.
+ */
+function register(r: Registration, now = Date.now()): 'ok' | 'newId' | Behind {
     const db = getDb(), user = String(r.userId);
     return db.transaction(() => {
         const held = db.prepare<[string], PushDevice>('SELECT * FROM push_devices WHERE install_id = ?').get(r.installId);
-        if (held && held.user_id !== user && held.token !== r.token) return false;
+        if (held && held.user_id !== user && held.token !== r.token) return 'newId';
+        if (r.seq !== undefined) {
+            // one stored before such numbers were refused counts for nothing
+            const kept = (seq = 0): number => (tooFarAhead(seq, now) ? 0 : seq);
+            const gone = db.prepare<[string, string], { seq: number }>('SELECT seq FROM push_retired WHERE install_id = ? AND user_id = ?').get(r.installId, user);
+            const row = db.prepare<[string, string], { seq: number }>('SELECT COALESCE(MAX(seq), 0) AS seq FROM push_devices WHERE install_id = ? OR token = ?').get(r.installId, r.token)!.seq;
+            // the address's highest number outlives its rows: the next account may have come and gone
+            const seen = db.prepare<[string], { seq: number }>('SELECT seq FROM push_seen WHERE digest = ?').get(digest(r.token));
+            const goneAt = gone && !tooFarAhead(gone.seq, now) ? gone.seq : undefined;
+            if ((goneAt !== undefined && goneAt >= r.seq) || kept(row) > r.seq || kept(seen?.seq) > r.seq) return { after: Math.max(kept(goneAt), kept(row), kept(seen?.seq)) };
+            db.prepare(`INSERT INTO push_seen (digest, user_id, seq, at) VALUES (?, ?, ?, ?)
+                ON CONFLICT (digest) DO UPDATE SET user_id = excluded.user_id, seq = excluded.seq, at = excluded.at`).run(digest(r.token), user, r.seq, now);
+        }
         db.prepare('DELETE FROM push_devices WHERE install_id = ? OR token = ?').run(r.installId, r.token);
         // another account's: what was waiting for the last one is not for whoever holds the phone now
         if (held && held.user_id !== user) db.prepare('DELETE FROM alert_sends WHERE install_id = ?').run(r.installId);
-        db.prepare(`INSERT INTO push_devices (install_id, user_id, epoch, device_id, token, name, platform, enabled, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .run(r.installId, user, r.epoch, r.deviceId, r.token, r.name, r.platform, r.on ? 1 : 0, held?.user_id === user ? held.created_at : now, now);
+        db.prepare(`INSERT INTO push_devices (install_id, user_id, epoch, device_id, token, name, platform, enabled, created_at, updated_at, seq)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(r.installId, user, r.epoch, r.deviceId, r.token, r.name, r.platform, r.on ? 1 : 0, held?.user_id === user ? held.created_at : now, now, r.seq ?? 0);
         db.prepare(`DELETE FROM push_devices WHERE user_id = ? AND install_id NOT IN
             (SELECT install_id FROM push_devices WHERE user_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ${MAX_DEVICES})`).run(user, user);
-        return true;
+        return 'ok';
     })();
 }
 
-/** Signing out: the account's own registration only. */
-function remove(installId: string, userId: number | string): boolean {
-    return getDb().prepare('DELETE FROM push_devices WHERE install_id = ? AND user_id = ?').run(installId, String(userId)).changes > 0;
+/** Signing out: the account's own registration only. With `seq`, an earlier registration of it that arrives later is refused. */
+function remove(installId: string, userId: number | string, seq?: number, now = Date.now()): boolean {
+    const db = getDb(), user = String(userId);
+    return db.transaction(() => {
+        if (seq !== undefined) {
+            db.prepare('DELETE FROM push_retired WHERE at < ?').run(now - RETIRED_MS);
+            db.prepare(`INSERT INTO push_retired (install_id, user_id, seq, at) VALUES (?, ?, ?, ?)
+                ON CONFLICT (install_id, user_id) DO UPDATE SET seq = MAX(seq, excluded.seq), at = excluded.at`).run(installId, user, seq, now);
+            const held = db.prepare<[string, string], { token: string }>('SELECT token FROM push_devices WHERE install_id = ? AND user_id = ?').get(installId, user);
+            if (held) db.prepare('UPDATE push_seen SET seq = MAX(seq, ?), at = ? WHERE digest = ?').run(seq, now, digest(held.token));
+        }
+        return db.prepare('DELETE FROM push_devices WHERE install_id = ? AND user_id = ?').run(installId, user).changes > 0;
+    })();
+}
+/** What is remembered of ids and addresses with no registration goes after `RETIRED_MS`, whether or not a phone registers again. */
+function prune(now = Date.now()): void {
+    const db = getDb(), old = now - RETIRED_MS;
+    const kept = db.prepare<[], { token: string }>('SELECT token FROM push_devices').all().map(r => digest(r.token));
+    db.prepare('DELETE FROM push_seen WHERE at < ? AND digest NOT IN (SELECT value FROM json_each(?))').run(old, JSON.stringify(kept));
+    db.prepare('DELETE FROM push_retired WHERE at < ?').run(old);
 }
 /** Apple says this address is dead: gone, unless the app has registered another since. */
 function removeToken(installId: string, token: string): void {
@@ -70,13 +117,16 @@ function forgetUser(userId: number | string, { account = false }: { account?: bo
     db.prepare('DELETE FROM push_devices WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alert_sends WHERE alert_id IN (SELECT id FROM alerts WHERE user_id = ?)').run(user);
     if (!account) return;
+    // the address's number stays its 30 days, with no account: a late write from before it must still be refused
+    db.prepare("UPDATE push_seen SET user_id = '', at = ? WHERE user_id = ?").run(Date.now(), user);
+    db.prepare('DELETE FROM push_retired WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alert_prefs WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM alerts WHERE user_id = ?').run(user);
     db.prepare('DELETE FROM game_reminders WHERE user_id = ?').run(user);
 }
 
 /** As kept: `by`, the paired device that switched a kind off, or last changed the quiet hours and what they were before it did. */
-interface Held { off: string[]; quietHours: QuietHours; by: { kinds: Record<string, string>; quiet?: { device: string; before: QuietHours } } }
+interface Held { off: string[]; quietHours: QuietHours; /** the account set the quiet hours: only a choice is kept */ chosen: boolean; by: { kinds: Record<string, string>; quiet?: { device: string; before: QuietHours } } }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const isTime = (v: unknown): v is string => typeof v === 'string' && TIME.test(v);
@@ -90,6 +140,7 @@ function heldPrefs(userId: number | string): Held {
     return {
         off: Array.isArray(held.off) ? held.off.filter(k => typeof k === 'string') : [],
         quietHours: isQuiet(quiet) ? { on: quiet.on, from: quiet.from, to: quiet.to } : { ...QUIET },
+        chosen: isQuiet(quiet),
         by: { kinds: { ...held.by?.kinds }, ...(held.by?.quiet && isQuiet(held.by.quiet.before) ? { quiet: held.by.quiet } : {}) }
     };
 }
@@ -111,7 +162,7 @@ function setPrefs(userId: number | string, change: { kinds?: Record<string, bool
             if (device) by.quiet = { device, before: now.quietHours }; else delete by.quiet;
         }
         db.prepare('INSERT OR REPLACE INTO alert_prefs (user_id, data) VALUES (?, ?)')
-            .run(String(userId), JSON.stringify({ off: [...off].sort(), quietHours, by }));
+            .run(String(userId), JSON.stringify({ off: [...off].sort(), ...(now.chosen || change.quietHours ? { quietHours } : {}), by }));
     })();
 }
 
@@ -134,4 +185,4 @@ function afterQuiet(quiet: QuietHours, now: number): number {
     return now;
 }
 
-export { register, remove, removeToken, list, get, listening, owners, forgetPaired, forgetUser, prefs, setPrefs, isTime, afterQuiet, MAX_DEVICES };
+export { register, remove, removeToken, list, get, listening, owners, forgetPaired, forgetUser, prefs, setPrefs, isTime, afterQuiet, prune, tooFarAhead, MAX_DEVICES };
