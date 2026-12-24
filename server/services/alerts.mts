@@ -185,6 +185,8 @@ async function drain(clock: () => number): Promise<void> {
             let push: pushSend.Push | null = null;
             try { push = alert ? await pushFor(alert, row.install_id, clock) : null; } catch (err) { console.warn('[Alerts] An alert could not be made:', (err as Error).message); }
             if (!push) { settle('dropped'); continue; }
+            // #561: its words can take a while, and quiet hours may have begun meanwhile: the next look holds it
+            if (!kindOf.get(alert!.kind)?.asked && alertDevices.afterQuiet(prefsFor(alert!).quietHours, clock()) > clock()) continue;
             const outcome = await line.send(push, now);
             fault(outcome);
             if (outcome.result === 'gone') alertDevices.removeToken(row.install_id, push.deviceToken);

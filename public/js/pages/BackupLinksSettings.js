@@ -27,6 +27,14 @@ const LinkFormat = {
         return 'none';
     },
 
+    /** What a link was made to, when its provider has renamed that channel or changed its guide id since (#581): it needs approving again. */
+    changeText(link) {
+        const was = link && link.changedFrom;
+        if (!was) return '';
+        if (was.name !== link.name) return `Was "${was.name}", now "${link.name}"`;
+        return `Guide id was ${was.tvgId || 'empty'}, now ${link.tvgId || 'empty'}`;
+    },
+
     /** Which decision buttons a link gets: [{ action, status, label }]. A broken link's stream is gone, so it can only be rejected. */
     actions(link) {
         const approve = { action: 'approve', status: 'approved', label: 'Approve' };
@@ -34,8 +42,7 @@ const LinkFormat = {
         const undo = { action: 'undo', status: 'pending', label: 'Undo' };
         switch (link && link.status) {
             case 'auto': case 'pending': return [approve, reject];
-            case 'approved': return [undo, reject];
-            case 'manual': return [undo, reject];
+            case 'approved': case 'manual': return link.changedFrom ? [approve, undo, reject] : [undo, reject];
             case 'rejected': return [undo];
             case 'broken': return [reject];
             default: return [];
@@ -85,7 +92,7 @@ const LinkFormat = {
     /** The status line above the table: "3 of 987 channels need review at Trex" style counts for the summary table. */
     countsRow(p) {
         const c = p.counts || {};
-        return ['auto', 'pending', 'approved', 'manual', 'rejected', 'broken'].map(s => c[s] || 0);
+        return ['auto', 'pending', 'approved', 'manual', 'rejected', 'broken'].map(s => (c[s] || 0) + (s === 'pending' ? p.changed || 0 : 0));
     }
 };
 
@@ -215,11 +222,13 @@ class BackupLinksSettings {
 
     linkHtml(l, compact) {
         const e = ProviderFormat.esc;
+        const change = LinkFormat.changeText(l);
         const buttons = LinkFormat.actions(l).map(a =>
             `<button type="button" class="btn btn-sm btn-secondary link-btn ${a.action}" data-links-action="decide" data-id="${l.id}" data-status="${a.status}">${a.label}</button>`).join('');
         return `<div class="link-item${compact ? ' compact' : ''}">
             <div class="link-name">${e(l.name || 'Channel no longer listed')}</div>
-            <div class="link-meta"><span class="link-badge ${LinkFormat.badgeClass(l.status)}">${e(LinkFormat.statusLabel(l.status))}</span>
+            ${change ? `<div class="setting-hint">${e(change)}. Until you approve it again, a recording won't use it while the channel is missing.</div>` : ''}
+            <div class="link-meta"><span class="link-badge ${LinkFormat.badgeClass(change ? 'pending' : l.status)}">${e(LinkFormat.statusLabel(change ? 'pending' : l.status))}</span>
                 <span class="setting-hint inline">${e(LinkFormat.methodLabel(l.method))}${l.category ? ` · ${e(l.category)}` : ''}</span></div>
             <div class="link-buttons">${buttons}</div>
         </div>`;

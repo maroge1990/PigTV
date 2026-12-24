@@ -162,6 +162,11 @@ test('by touch a tap on the picture shows or hides the controls; with a mouse it
     const tap = () => { let stopped = false; box.fire('pointerdown', { pointerType: 'touch', target: button }); box.fire('click', { target: button, stopPropagation() { stopped = true; } }); return stopped; };
     t.fade();
     assert.deepEqual([tap(), t.shown(), tap()], [true, true, false]);
+    // #564: what a tap left says nothing about a key pressed after it (its click has detail 0)
+    t.fade(); box.fire('pointerdown', { pointerType: 'touch', target: button });
+    let swallowed = false;
+    box.fire('click', { target: button, detail: 0, stopPropagation() { swallowed = true; } });
+    assert.equal(swallowed, false);
 });
 
 test('the card: a game is both sides with "v" and never a score; names are escaped', () => {
@@ -179,4 +184,9 @@ test('nothing is left listening once the player has closed', () => {
     t.$('.rp-forward').fire('click');
     assert.equal(t.video.currentTime, 100);
     assert.ok(t.timers.every(x => x.done));
+});
+
+test('#564 at 320 px the player\'s top row wraps, so Full screen is not cut off', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/css/player.css'), 'utf8');
+    assert.match(css, /@media \(max-width: 359px\) \{\s*\.recording-player-box \.pl-top \{\s*flex-wrap: wrap;/);
 });

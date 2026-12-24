@@ -6,7 +6,7 @@
  * when no bytes have come from it for `stallMs` while the response was ready for more (a player that stops reading is
  * not a stalled share); the response is then destroyed, or answered 503 when nothing of it was sent yet.
  */
-import { spawn } from 'node:child_process';
+import { spawn } from './childSpawn.mts';
 import { createRequire } from 'node:module';
 import { cutting } from './recordingSendLog.mts';
 import type { ChildProcess, ChildProcessByStdio } from 'node:child_process';

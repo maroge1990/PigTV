@@ -1830,3 +1830,128 @@ test('a standby is never started on a provider found sending its placeholder, no
         await silently(() => r.close('test over'));
     } finally { replaceExport(coordinator, 'samePool', samePool); }
 });
+
+// #586: a loss that is not the provider's fault quarantines nothing, so the plan names the same provider first every time.
+const loseLeg = async (r, extra = {}) => {
+    Object.assign(r.active.session, extra);
+    r.active.session.emit('lost', { how: 'exit', providerReason: false });
+    await silently(() => r.tick());
+};
+
+test('#586: the third quick loss in a row that is not the provider\'s fault goes to another provider, and none is quarantined', async () => {
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 3; i++) await loseLeg(r);
+    assert.deepEqual(started.map(x => x.provider), [1, 1, 2]);
+    await loseLeg(r);
+    assert.equal(started.at(-1).provider, 1, 'lost there too: the other one again');
+    assert.deepEqual(quarantined, []);
+    assert.equal(routing.isQuarantined(A.providerId, A.channelKey), false);
+    assert.equal(r.closed, false);
+});
+
+test('#586: with three providers all of them are tried before the first comes back', async () => {
+    const C = { ...B, providerId: 3, providerName: 'Dream4K', url: 'http://dream.invalid/7.ts', channelKey: '7001' };
+    replaceExport(routing, 'plan', async () => ({ candidates: [A, B, C], primaryKey: 'k', channelName: 'Fox Footy' }));
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 7; i++) await loseLeg(r);
+    assert.deepEqual(started.map(x => x.provider), [1, 1, 2, 3, 1, 2, 3]);
+    assert.deepEqual(quarantined, []);
+});
+
+test('#586: a full disk or a slow reader seen as a stall is ours too: it counts, and the provider is not blamed', async () => {
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 3; i++) {
+        // It wrote for 5 s; the stall was noticed a good while later.
+        r.active.startedAt = Date.now() - 80 * 1000; r.lastProgressAt = Date.now() - 75 * 1000;
+        r.active.session.diskFull = true;
+        r.active.session.emit('lost', { how: 'stall', providerReason: false });
+        await silently(() => r.tick());
+    }
+    assert.deepEqual(started.map(x => x.provider), [1, 1, 2]);
+    assert.deepEqual(quarantined, []);
+    assert.deepEqual([...new Set(interruptions.summary().recent.map(x => x.reason))], ['disk-full']);
+});
+
+test('#586: a leg that goes quiet for a reason of our own hands over to the standby without blaming its provider', async () => {
+    const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
+    try {
+        for (const own of [true, false]) {
+            quarantined.length = 0;
+            const s = fakeSession();
+            write(s, 0, 3);
+            const r = await silently(() => relay.adopt(s, ctx({ settings: withStandby })));
+            clearInterval(r.timer);
+            await silently(() => r.tick());
+            const backup = fakeSession({ providerId: 2, standby: true, owner: `standby:${r.id}` });
+            write(backup, 0, 2);
+            r.standby = r.addLeg(backup, B); r.standby.tail = [{ seq: 0 }, { seq: 1 }]; r.standby.lastSegAt = Date.now();
+            s.ownFault = () => own;
+            r.lastProgressAt = Date.now() - 60 * 1000;
+            await silently(() => r.tick());
+            assert.equal(r.active.session, backup);
+            assert.equal(quarantined.length, own ? 0 : 1, `own: ${own}`);
+            await silently(() => r.close('next'));
+        }
+    } finally { replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free); }
+});
+
+test('#586: with no other provider the same one is still started again', async () => {
+    replaceExport(routing, 'plan', async () => ({ candidates: [A], primaryKey: 'k', channelName: 'Fox Footy' }));
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 5; i++) await loseLeg(r);
+    assert.deepEqual(started.map(x => x.provider), [1, 1, 1, 1, 1]);
+    assert.equal(r.closed, false);
+});
+
+test('#586: losses far apart, or of a leg that had played for a while, stay on the first provider', async () => {
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    for (let i = 0; i < 4; i++) { r.active.startedAt = Date.now() - 61 * 1000; await loseLeg(r); }
+    for (let i = 0; i < 4; i++) { r.ownLosses = r.ownLosses.map(l => ({ ...l, at: l.at - 5 * 60 * 1000 })); await loseLeg(r); }
+    assert.deepEqual([...new Set(started.map(x => x.provider))], [1]);
+});
+
+test('#586: the interruption says a slow reader or a full disk ended the leg', async () => {
+    const s = fakeSession();
+    write(s, 0, 1);
+    const r = await silently(() => relay.adopt(s, ctx()));
+    await loseLeg(r); // leg 0's row is the resolve route's
+    await loseLeg(r, { feedLost: { reason: 'slow-consumer', providerReason: false } });
+    await loseLeg(r, { diskFull: true });
+    await loseLeg(r);
+    assert.deepEqual(interruptions.summary().recent.map(x => x.reason).sort(), ['disk-full', 'lost', 'too-slow']);
+    assert.equal(interruptions.reasonOf('exit', { feedLost: { reason: 'slow-consumer' } }), 'too-slow', 'as leg 0\'s row reads');
+});
+
+test('#593: a standby that was lost a moment ago is not switched to', async () => {
+    const samePool = coordinator.samePool, free = coordinator.hasFreeConnection;
+    replaceExport(coordinator, 'samePool', (a, b) => a === b);
+    replaceExport(coordinator, 'hasFreeConnection', () => true);
+    try {
+        const s = fakeSession();
+        write(s, 0, 3);
+        const r = await silently(() => relay.adopt(s, ctx({ settings: withStandby })));
+        clearInterval(r.timer);
+        const backup = fakeSession({ providerId: 2, standby: true, owner: `standby:${r.id}` });
+        write(backup, 0, 2);
+        r.standby = r.addLeg(backup, B); r.standby.tail = [{ seq: 1 }, { seq: 2 }]; r.standby.lastSegAt = Date.now();
+        assert.equal(r.standbyReady(), true);
+        backup.emit('lost', { how: 'exit', providerReason: false });
+        assert.equal(r.standbyReady(), false);
+        s.emit('lost', { how: 'stall', providerReason: true });
+        await silently(() => r.tick());
+        assert.equal(r.closed, false);
+        assert.notEqual(r.active.session, backup, 'the viewer gets a stream that is running');
+    } finally { replaceExport(coordinator, 'samePool', samePool); replaceExport(coordinator, 'hasFreeConnection', free); }
+});

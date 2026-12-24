@@ -56,13 +56,20 @@ Object.assign(EpgGuide.prototype, {
                 + rows.map(([id, label, danger]) => `<button type="button" class="popup-row${danger ? ' is-danger' : ''}" id="${id}"><span class="popup-label">${label}</span></button>`).join('');
             footer.innerHTML = main && !extra ? `<button type="button" class="btn btn-primary" id="${main[0]}">${main[1]}</button>` : '';
             for (const [id, run] of Object.entries(actions)) { const b = dialog.el.querySelector(`#${id}`); if (b) b.onclick = (ev) => (tooSoon(ev) || (busy && id !== 'modal-watch') ? undefined : run()); }
-            if (focus) dialog.el.querySelector(`[data-key="${focus}"]`)?.focus?.();
+            if (focus) ExtraTime.refocus(dialog.el, focus);
         };
         body.addEventListener('click', (e) => {
             const to = e.target?.closest?.('[data-act="r-screen"]')?.getAttribute('data-to');
             if (!to || busy || tooSoon(e)) return;
             st.screen = to;
             draw(to === 'extra' ? 'r:back' : 'r:row:extra');
+        });
+        // Escape on a page of the menu goes back to the menu, keeping what was chosen there (#576).
+        dialog.el.addEventListener('cancel', (e) => {
+            if (st.screen === 'main') return;
+            e.preventDefault();
+            st.screen = 'main';
+            draw('r:row:extra');
         });
         ExtraTime.listen(dialog.el, (field, delta) => {
             const next = ExtraTime.step(pad(), field, delta);
@@ -105,7 +112,14 @@ Object.assign(EpgGuide.prototype, {
                 }
                 // Moved to another channel or airing since this menu opened (it keeps its id): not this programme's to cancel.
                 // Not known (the read failed): nothing is sent, and the menu stays to try again. Gone from the list: the server says it ended.
-                if (!await this.loadSchedules()) { if (dialog.isOpen()) UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' }); return; }
+                // a slow server is waited for in words, not in silence (#564)
+                const button = dialog.el.querySelector('#modal-cancel-recording'), was = button?.innerHTML;
+                if (button) button.innerHTML = '<span class="popup-label">Cancelling…</span>';
+                if (!await this.loadSchedules()) {
+                    if (button) button.innerHTML = was;
+                    if (dialog.isOpen()) UI.toast('Could not check the recording, so nothing was cancelled. Try again.', { kind: 'error' });
+                    return;
+                }
                 // Closed meanwhile: nothing is cancelled. Opened again and cancelled there, that one has the Undo.
                 if (!dialog.isOpen()) return;
                 const row = this.schedules.find((r) => r.id === scheduled.id);
@@ -135,7 +149,7 @@ Object.assign(EpgGuide.prototype, {
                         const now = this.schedules.find((r) => r.id === scheduled.id) || booking;
                         const begins = Number(now.program_start) - (Number(now.pre_buffer_min) || 0) * 60000;
                         // a fresh answer says whether it records; without one, its start having passed does
-                        if (now.status === 'recording' || (!read && begins <= Date.now())) {
+                        if (now.status === 'recording' || (!read && now.status !== 'waiting' && begins <= Date.now())) {
                             ctl.dispatched?.();
                             this.syncRecordingMarks?.();
                             UI.toast(`${data.title} has started recording, so it was not cancelled.`);
@@ -156,28 +170,56 @@ Object.assign(EpgGuide.prototype, {
         }
         if (canRecord) {
             actions['modal-record'] = alone(async () => {
-                await this.scheduleRecording({ ...data, ...changed(), typed: changed() });
+                const made = await this.scheduleRecording({ ...data, ...changed(), typed: changed() });
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();
-                close();
+                if (made) close();
             });
             // R5: every airing of this title on this channel; #62: `newOnly` is always sent, as the Apple app sends it.
             const addSeries = (newOnly) => alone(async () => {
                 // Its cancel still waiting for the Undo goes first, so the new rule books this one or leaves it out by itself.
-                // Booked by a rule, its cancel would be a no to that episode for good: it is put back once the rule is there.
+                // Booked by a rule, its cancel would be a no to that episode for good, and it may be about to go out: it is
+                // held back while the rule is asked for (#582). Added: taken back. Not added: it goes on with its Undo.
                 const byRule = !!UI.waitingCancel(this.airingOf(data))?.rule_id;
-                if (!byRule) await UI.settleBooking(this.airingOf(data));
+                const release = byRule ? UI.holdCancel(this.airingOf(data)) : null;
+                let kept = null; // one already checking before it is sent cannot be held: it is taken back at once
+                if (byRule && !release) kept = await this.keepBooking(data);
+                else if (!byRule) await UI.settleBooking(this.airingOf(data));
+                const takeBack = async () => { if (release) kept = await this.keepBooking(data); };
                 try {
                     const rule = await API.recordings.addRule({ kind: 'series', match: data.title, sourceId: parseInt(data.sourceId, 10),
                         channelId: data.channelId, ...(data.stableId ? { stableId: data.stableId } : {}), channelName: data.channelName, ...changed(), newOnly });
+                    await takeBack(); // before the notice below, which would end the Undo's
                     UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''} (${rule.scheduled || 0} scheduled)`);
-                    if (byRule) await this.changeKept(await this.keepBooking(data), changed());
+                    if (kept) await this.changeKept(kept, changed());
+                    close();
                 } catch (err) {
-                    UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
+                    // Refused (4xx), there is no rule. No answer or a server fault: it may have been added, so the rules
+                    // are read before the cancel taken back goes (null: not known, and it is not sent).
+                    const refused = err?.status >= 400 && err.status < 500;
+                    const added = (release || kept) && !refused ? await this.hasSeriesRule(data) : false;
+                    if (added) {
+                        await takeBack();
+                        UI.toast(`Series rule added: ${data.title}${newOnly ? ' (new episodes only)' : ''}`);
+                        await this.changeKept(kept, changed());
+                        close();
+                    } else if (added === null) {
+                        await takeBack();
+                        console.error('Could not add the series rule:', err);
+                        UI.toast(`Could not check whether the series rule was added, so ${data.title} was not cancelled.`, { kind: 'error' });
+                    } else {
+                        UI.toast(UI.errorText(err, 'Could not add the series rule.'), { kind: 'error' });
+                        release?.();
+                        if (kept) {
+                            try { await API.recordings.cancelScheduled(kept.id, { booking: kept }); }
+                            catch (e) {
+                                if (!API.recordings.nothingToCancel(e)) UI.toast(API.recordings.notCancelled(e, data.title) || UI.errorText(e, 'Could not cancel the recording.'), { kind: 'error' });
+                            }
+                        }
+                    }
                 }
                 await this.loadSchedules();
                 this.syncRecordingMarks?.();
-                close();
             });
             actions['modal-record-series-new'] = addSeries(true);
             actions['modal-record-series'] = addSeries(false);

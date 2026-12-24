@@ -172,7 +172,7 @@ Tentative rules; the Sport build's verdicts in sport-build/N-RULES-VERDICT.md wi
 | 26 | Pop-ups (Watch card, Record, Choose a channel) over a light blur and a dark 40 % scrim, the page readable behind | replaced by S16 in 1.12.0 | check sheets | check | replaced by S16 | RQ1Ask.png |
 | 27 | Unwatched puts a recording back at 0 min (sends position 0 with the flag; Watched stays flag-only) | building | not started | not started | not started | — |
 | 28 | Watched / Unwatched moves nothing: the bar is always drawn (empty or full), the buttons keep the width of "Unwatched" | building | check header line | check | not started | — |
-| 29 | Record on another channel or quality of a game already set to record moves it ("Now recording on B instead of A"), never "Already set"; can't move once recording | building | not started | not started | shipped (web, #329) | — |
+| 29 | Record on another channel or quality of a game already set to record moves it ("Now recording on B instead of A"), never "Already set"; can't move once recording | building | not started | not started | not reachable in the Dec 2026 web design: the move is in its record window, but nothing opens it for another channel ([#576](https://github.com/maroge1990/PigTV/issues/576)) | — |
 | 31 | Recordings hero: one exact height for the banner, the empty pill and the empty tab | building | N/A | check | N/A | — |
 | Spl | Splash: the still pig holds until start-up, the opening page and the first guide refresh are done (capped), then bloom, name and flight play whole on Core Animation; Home is never disabled under it; focus lands on the tab bar at the landing | building | building (same code) | building (same code) | N/A | — |
 
@@ -277,6 +277,9 @@ are in their own rows).
 
 Step 1 of ROADMAP › Parity for the iPad, first half: read from the code. The second half (simulator screenshots of
 every screen, portrait and landscape, against the fake provider) settles the "check on screen" cells.
+
+**Retired in app 1.26.0:** the pages per sport and league on the Apple TV and iPad (Mark, 21 Dec); rows about them, such as
+section K's C1-C8, F6 and the back-port table's T1, T8 and T9, are history there. The iPhone's go with its new Sport home.
 
 **What the iPad draws today.** Sport home in landscape is the Apple TV page (`SportFrontTVPage`) at iOS sizes, under
 the iOS header row; in portrait it is the iPhone page widened (`SportFrontPhonePage`). Sport pages are shared with the

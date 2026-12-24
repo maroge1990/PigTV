@@ -216,13 +216,13 @@ function clashOutcome(rows: ScheduledRow[], settings: ClashSettings, { hard = fa
 
 /**
  * The waiting schedules, not in `beatenBy`, that still wait for the winner they already lost to (`clash_winner`), with it: until that one is
- * cancelled, deleted or never started (missed), or their windows no longer overlap (recordingSchedules.holds).
+ * cancelled, deleted or never started (missed), or their windows no longer overlap (recordingSchedules.holds). One of `lost` holds nobody.
  */
-function storedHolds(rows: ScheduledRow[], beatenBy: Map<number, number[]>, getById: (id: number) => ScheduledRow | null | undefined): Map<number, number> {
+function storedHolds(rows: ScheduledRow[], beatenBy: Map<number, number[]>, getById: (id: number) => ScheduledRow | null | undefined, lost: Set<number> = new Set()): Map<number, number> {
     const out: Map<number, number> = new Map();
     const windowOf = (r: ScheduledRow): [number, number] => { const w = recordingWindow(r); return [w.startsAt, w.floor]; };
     for (const r of rows) {
-        if (beatenBy.has(r.id) || !r.clash_winner || r.status !== 'waiting') continue;
+        if (beatenBy.has(r.id) || !r.clash_winner || r.status !== 'waiting' || lost.has(r.clash_winner)) continue;
         const w = getById(r.clash_winner);
         if (!w || ['cancelled', 'missed'].includes(w.status)) continue;
         // 0412: never a hold back on one this schedule now beats (two waiting on each other would both be missed)
@@ -234,6 +234,21 @@ function storedHolds(rows: ScheduledRow[], beatenBy: Map<number, number[]>, getB
 }
 
 /**
+ * Who waits for whom: those beaten now (`clash` of the bookings given), and those held by the winner they already lost to.
+ * #575: one whose winner has recorded or failed will not record unless someone chooses it (which clears its winner), so
+ * it takes no connection from the others and holds nobody: a booking after it would lose its time to a recording that never comes.
+ */
+function waitsNow(rows: ScheduledRow[], clash: (rows: ScheduledRow[]) => Map<number, number[]>, getById: (id: number) => ScheduledRow | null | undefined): { beatenBy: Map<number, number[]>; held: Map<number, number> } {
+    const lost: Set<number> = new Set();
+    for (;;) {
+        const beatenBy = clash(lost.size ? rows.filter(r => !lost.has(r.id)) : rows), held = storedHolds(rows, beatenBy, getById, lost);
+        const more = [...held].filter(([id, winner]) => !lost.has(id) && ['completed', 'failed'].includes(getById(winner)?.status ?? ''));
+        if (!more.length) return { beatenBy, held };
+        for (const [id] of more) lost.add(id);
+    }
+}
+
+/**
  * What a start costs the others: whether any other booking is lost (`any`), the first of those that come before it (`earlier`,
  * outranks), and whether one is lost counting also those held back for now (`some`): enough to prefer another provider, never to wait.
  */
@@ -241,16 +256,14 @@ export interface Cost { some: boolean; any: boolean; earlier: ScheduledRow | nul
 
 /**
  * D-93: what recording `schedule` on a pool would cost the other bookings: those beaten once it runs there (a running recording is
- * never stopped, so it then comes before every one of them) that are not beaten with things as they are now. One that waits for the
- * winner it already lost to (storedHolds) will not record as things are, nor will one such a booking beats (holds() counts every
- * booking), and to wait for either would be to wait for each other. But they may yet record, once what holds them back is missed or
- * cancelled: they count in `some` alone.
+ * never stopped, so it then comes before every one of them) that are not beaten with things as they are now (waitsNow, as holds()
+ * has it). One that waits for the winner it already lost to will not record as things are, and to wait for it could be to wait for
+ * each other. But it may yet record, once what holds it back is missed or cancelled, or someone chooses it: it counts in `some` alone.
  */
 function costsOf(schedule: ScheduledRow, booked: ScheduledRow[], settings: ClashSettings, getById: (id: number) => ScheduledRow | null | undefined): (pool: Pool) => Cost {
     const running = coordinator.recordingPools();
     const beatenOn = (from: ScheduledRow[], on: Map<number, Pool>) => clashOutcome(from, settings, { hard: true, on }).beatenBy;
-    const listed = beatenOn(booked, running);
-    const held = storedHolds(booked, listed, getById);
+    const { beatenBy: listed, held } = waitsNow(booked, from => beatenOn(from, running), getById);
     const rows = booked.filter(r => r.id === schedule.id || !held.has(r.id));
     const anyway = held.size ? beatenOn(rows, running) : listed;
     const started = [...rows.filter(r => r.id !== schedule.id), { ...schedule, status: 'recording' } as ScheduledRow];
@@ -287,5 +300,5 @@ function shutOut(rows: ScheduledRow[], settings: ClashSettings): Map<number, num
 }
 
 export {
-    channelKeyOf, recordingSlots, costsOf, storedHolds, shutOut, outranks, clashOutcome, CLASH_LIST_MAX
+    channelKeyOf, recordingSlots, costsOf, waitsNow, shutOut, outranks, clashOutcome, CLASH_LIST_MAX
 };

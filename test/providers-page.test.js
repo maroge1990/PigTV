@@ -479,6 +479,22 @@ test('Backup links table: the rank-1 link with its method, status and buttons; t
     assert.ok(context.document.getElementById('links-pager').innerHTML.includes('1-2 of 2 channels (page 1 of 1)'));
 });
 
+test('Backup links: a renamed copy asks to be approved again, with its old and new name (#581)', () => {
+    const { panel, L, context } = linksPanel();
+    const link = (extra) => ({ ...chan().links[0], name: 'FOX505', status: 'approved', changedFrom: { name: 'FS <505>', tvgId: 'fs.au' }, tvgId: 'fs.au', ...extra });
+    for (const status of ['auto', 'approved', 'manual']) assert.equal(L.actions(link({ status }))[0].action, 'approve');
+    assert.deepEqual(plain(L.actions(link({ changedFrom: null })).map(a => a.action)), ['undo', 'reject']);
+    assert.equal(L.changeText(link({ name: 'FS <505>', tvgId: null })), 'Guide id was fs.au, now empty');
+    assert.equal(L.changeText(link({ changedFrom: null })), '');
+    assert.deepEqual(plain(L.countsRow({ counts: { auto: 5, pending: 1 }, changed: 2 })), [5, 3, 0, 0, 0, 0]);
+    panel.channels = [chan({ links: [link()] })];
+    panel.total = 1;
+    panel.renderTable();
+    const out = context.document.getElementById('links-list').innerHTML;
+    assert.ok(/Was .{1,6}FS &lt;505&gt;.{1,6}, now .{1,6}FOX505/.test(out), out);
+    assert.ok(out.includes('Needs review') && out.includes('data-status="approved"'));
+});
+
 test('Backup links: approving reloads the page and counts; a refused decision shows the server\'s sentence', async () => {
     let listed = 0;
     const { panel, elements, requests } = linksPanel({

@@ -117,6 +117,8 @@ Object.assign(SportsPage.prototype, {
             list.partial = list.partial || page.complete === false;
         } catch (err) {
             if (this.list !== list || serial !== list.serial) return;
+            // #573: a cursor the server refuses would be refused for ever: read again from the first, as many as were shown
+            if (err && err.status === 400 && !fresh && list.cursor) { list.cursor = null; return this.loadUpcoming(list, true, list.items.length); }
             console.warn('Upcoming could not be loaded:', err && err.message);
             list.failed = true;
         }

@@ -1676,3 +1676,33 @@ test('the old primary after a move: nothing is on it alone, also when a favourit
     await takesOver(backup, primary);
     assert.deepEqual((await preview(primary.id)).favourites.count, 1, 'it had no match this time');
 });
+
+// #595 (Codex): a sync of the main provider takes the last one's guide off, then removes it. Deleted meanwhile, it leaves that one the main provider again.
+for (const [when, reading] of [['has its new guide', false], ['is still reading its new guide', true]]) {
+    test(`the main provider deleted while it removes an old guide: the backup that takes its place, and ${when}, keeps it`, async () => {
+        const { primary, backup } = await lineup([]);
+        await db.sources.update(primary.id, { epgUrl: `${providerBase}/b.xml` });
+        sqlite.getDb().prepare(`INSERT INTO epg_programs (source_id, channel_id, title, start_time, end_time, gen) VALUES (?, 'B.uk', 'Old', 1, 2, 0)`).run(backup.id);
+        const purge = guideWrite.purgeEpgRows, parse = sync._parseGuide;
+        let deleted = false, resume, half;
+        const go = new Promise(r => { resume = r; }), written = new Promise(r => { half = r; });
+        const inPlace = () => promotion.currentPrimary() === backup.id && !sync.isSyncing(backup.id) && q('SELECT 1 FROM epg_live WHERE source_id = ?', backup.id).length > 0;
+        replaceExport(guideWrite, 'purgeEpgRows', async (id, ...rest) => {
+            if (!deleted && id === primary.id && q('SELECT active_gen AS g FROM epg_state WHERE source_id = ?', backup.id)[0]?.g === -1) {
+                deleted = true;
+                if (reading) sync._parseGuide = async function* (...args) { for await (const b of parse.apply(sync, args)) { yield b; half(); await go; } }; // what it has read is written, and it waits
+                await removed(primary.id);
+                await (reading ? written : until('the backup has taken its place, with its guide', inPlace));
+            }
+            return purge(id, ...rest);
+        });
+        try {
+            await sync.syncSource(primary.id);
+            assert.ok(deleted);
+            resume();
+            await until('the backup has taken its place', () => promotion.currentPrimary() === backup.id && !sync.isSyncingAny());
+        } finally { resume(); sync._parseGuide = parse; replaceExport(guideWrite, 'purgeEpgRows', purge); }
+        assert.deepEqual(q('SELECT title FROM epg_live WHERE source_id = ? ORDER BY start_time', backup.id).map(r => r.title), ['On now', 'Up next']);
+        assert.deepEqual(q(`SELECT 1 FROM epg_programs WHERE title = 'Old'`), [], 'the old one is gone all the same');
+    });
+}

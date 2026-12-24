@@ -12,7 +12,7 @@
    both sides (badge or disc, the name, a star after a followed one, the score), and the red clock on the right; a game
    that can't be played says why under it. A followed game is tinted (S4); a recording is the rose mark in the top-right
    corner (ring: set to record; filled: recording). The list itself is css/player.css's .pl-list. */
-.live-games, .pl-what, .gcard, .popup, .rec-art { --disc: #5A5466;
+.live-games, .pl-what, .gcard, .popup, .rec-art, .search-art { --disc: #5A5466;
   --lg-nfl: #013369; --lg-f1: #E10600; --lg-nba: #C9082A; --lg-afl: #0B3D91; --lg-cricket: #1F7A3A; --lg-epl: #3D195B;
   --lg-mlb: #041E42; --lg-nrl: #00843F; --lg-other: var(--disc); }
 .live-games .gr-b:focus-visible { outline: var(--focus-ring); outline-offset: -3px; }

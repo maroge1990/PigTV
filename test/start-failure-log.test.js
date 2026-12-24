@@ -6,7 +6,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { format } = require('node:util');
-const { once } = require('node:events');
 
 test('a start whose ffmpeg is missing logs the reason only', async () => {
     const { TranscodeSession } = require('../server/services/transcodeSession.mts');
@@ -16,10 +15,9 @@ test('a start whose ffmpeg is missing logs the reason only', async () => {
     try {
         const session = new TranscodeSession('http://provider.invalid/live/someone/hidden/3.ts', { ffmpegPath: path.join(dir, 'no-ffmpeg'), videoMode: 'copy' });
         session.dir = dir; session.playlistPath = path.join(dir, 'stream.m3u8');
-        session.on('error', () => {});
-        const failed = once(session, 'error');
+        // #587: with nobody listening for the session's 'error', as in the server: emitted, it would end the process.
         await Promise.resolve(session.start()).catch(() => {});
-        await failed;
+        for (let i = 0; i < 100 && session.status !== 'error'; i++) await new Promise(r => setTimeout(r, 20));
         assert.equal(session.status, 'error');
     } finally { console.error = real; fs.rmSync(dir, { recursive: true, force: true }); }
     const text = lines.join('\n');

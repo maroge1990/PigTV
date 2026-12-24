@@ -14,6 +14,7 @@ import { bookingWaits, followMove } from './providerPromotion.mts';
 import { getDb } from '../db/sqlite.mts';
 import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import { costsOf } from './recordingClash.mts';
+import { recordingWindow } from './recordingWindow.mts';
 import type { Pool } from './streamCoordinator.mts';
 import { stripUrls } from '../redact.mts'; // #315: logged and stored error texts carry no host or port
 
@@ -207,8 +208,44 @@ const CHANNEL_GONE = 'The channel is missing from the provider\'s list.';
 const isChannelGone = (err: unknown): boolean => !!(err as { channelGone?: boolean } | null)?.channelGone;
 /** Such a booking: it holds no connection, so it is never what another recording waits for. */
 const waitsForChannel = (row: ScheduledRow): boolean => row.status === 'waiting' && row.error === CHANNEL_GONE;
+/** #582: has its channel left the list, with no other way to record it? One that would wait for another must say so: nobody waits for it then. */
+async function isChannelMissing(row: ScheduledRow): Promise<boolean> {
+    try { await resolveStreamUrl(row.source_id, row.channel_item_id, row.channel_stable_id || null); return false; } catch (e) { if (!isChannelGone(e)) return false; }
+    try { await routeFor(row); return false; } catch (e) { return isChannelGone(e) && !bookingWaits(row); } // a link to another provider is a way
+}
+/** #582: a list half written by a sync lacks a channel too: a booking not yet due keeps its place until it has been gone this long. */
+const GONE_MS = 5 * 60 * 1000;
+const goneSince: Map<number, { channel: string; since: number }> = new Map(); // one per booking, so a moved one starts afresh
+let lookedAt = 0; // channels are looked at only while something is due: after a break, "gone since" is not known
+/** #582: a booking moved, so how long its channel was gone is not about where it is now, or where it may go back to. */
+const forgetGone = (id: number): void => { goneSince.delete(id); };
+/** #582: those the last look found with no channel. Nobody waits for one; nothing is written on it, as it may not be due yet. */
+const unlisted: Set<number> = new Set();
+const noChannel = (row: ScheduledRow): boolean => unlisted.has(row.id) || waitsForChannel(row);
+/** #582: before any booking is weighed against another: which have no channel now. Returns those that waited for one and have it again. */
+async function lookForChannels(rows: ScheduledRow[]): Promise<ScheduledRow[]> {
+    const gone: number[] = [], back: ScheduledRow[] = [], now = Date.now();
+    if (rows.length) { if (now - lookedAt > 60000) goneSince.clear(); lookedAt = now; } // ticks are 15 s apart
+    for (const row of rows) {
+        if (row.status !== 'scheduled' && row.status !== 'waiting') continue;
+        let missing: boolean;
+        try { missing = await isChannelMissing(row); } catch (err) { // one booking's fault never stops the others: its channel counts as there
+            console.warn(`[Recordings] Schedule #${row.id}: its channel could not be looked for: ${(err as Error).message}`);
+            goneSince.delete(row.id);
+            continue;
+        }
+        if (!missing) { goneSince.delete(row.id); if (waitsForChannel(row)) back.push(row); continue; }
+        const channel = `${row.source_id} ${row.channel_stable_id || row.channel_item_id}`, kept = goneSince.get(row.id);
+        const since = kept?.channel === channel ? kept.since : now;
+        goneSince.set(row.id, { channel, since });
+        if (recordingWindow(row).startsAt <= now || now - since >= GONE_MS) gone.push(row.id);
+    }
+    unlisted.clear();
+    for (const id of gone) unlisted.add(id);
+    return back;
+}
 /** A schedule as the one another waits for: null for such a booking. */
-const openRow = (id: number): ScheduledRow | null | undefined => { const row = scheduledDb.getById(id); return row && waitsForChannel(row) ? null : row; };
+const openRow = (id: number): ScheduledRow | null | undefined => { const row = scheduledDb.getById(id); return row && noChannel(row) ? null : row; };
 
 /** #567: the same channel on other providers, by the links it had while its own provider listed it. By its identity only (DVR-2). */
 function linkedElsewhere(schedule: ScheduledRow, route: Route): Route {
@@ -368,7 +405,7 @@ function costOn(schedule: ScheduledRow, settings: Settings): (c: Candidate) => C
     let of: ((pool: Pool) => Cost) | null = null;
     return (c) => {
         try {
-            of ||= costsOf(schedule, scheduledDb.listUpcoming().filter(r => r.id === schedule.id || !waitsForChannel(r)), settings, openRow);
+            of ||= costsOf(schedule, scheduledDb.listUpcoming().filter(r => r.id === schedule.id || !noChannel(r)), settings, openRow);
             return of(coordinator.poolOf(c.providerId) as Pool);
         } catch (e) { return none; } // never the reason a recording does not start
     };
@@ -569,6 +606,7 @@ async function announceProviderFor(schedule: ScheduledRow, settings: Settings): 
 }
 
 export {
+    forgetGone,
     bookingWaits, channelIdentity, resolveStreamUrl, routeFor, nextCandidate, nextWay, isFree, onFailed, failedAt, streamKey, noteRead, readsAnyway, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor,
-    CHANNEL_GONE, waitsForChannel, openRow, ruledOut, chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
+    CHANNEL_GONE, GONE_MS, lookForChannels, noChannel, waitsForChannel, openRow, ruledOut, chooseProvider, keyToJoin, announceProviderFor, finiteAnswers, noteStream, noteWrongSound, hasWrongSound, hasGoodCopy
 };

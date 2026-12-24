@@ -1016,3 +1016,10 @@ body.has-now-playing-bar .ui-toast-host {
     padding-inline: var(--space-sm);
   }
 }
+
+/* The narrowest phones: Full screen goes under the others rather than off the edge (#564). */
+@media (max-width: 359px) {
+  .recording-player-box .pl-top {
+    flex-wrap: wrap;
+  }
+}

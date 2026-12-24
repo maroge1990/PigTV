@@ -128,6 +128,10 @@ test('one that begins during its Undo is not cancelled: it is back on the game, 
     const later = await harness({ row: { program_start: Date.now() + 600000 } });
     await later.undo().commit({ keepalive: true });
     assert.equal(later.deletes().length, 1);
+    // #564: one still waiting for a connection has not begun, whatever its start
+    const waiting = await harness({ row: { status: 'waiting', program_start: Date.now() - 600000 } });
+    await waiting.undo().commit({ keepalive: true });
+    assert.equal(waiting.deletes().length, 1);
 });
 
 test('Cancel waits for the booking to be read, and cancels it as it was then', async () => {

@@ -125,7 +125,8 @@ Object.assign(RecordingsPage.prototype, {
         if (item && item.status === 'recording') return true;
         const feed = this.app && this.app.recordingsFeed && this.app.recordingsFeed.latest;
         if (Array.isArray(feed) && feed.some(r => String(r.id) === String(id))) return true;
-        if (!item) return false;
+        // Waiting for a connection, its start passed or not: not begun. The server refuses the cancel if it has since (notStarted).
+        if (!item || item.status === 'waiting') return false;
         const start = Number(item.program_start) - (Number(item.pre_buffer_min) || 0) * 60000;
         return Number.isFinite(start) && Date.now() >= start;
     },
@@ -143,8 +144,14 @@ Object.assign(RecordingsPage.prototype, {
         if (kind === 'rule' && this.data.rules) this.data.rules = this.data.rules.filter(keep);
     },
 
+    /** The notice of one deleted: two games between the same teams look alike once one has gone, so it is named, with its day (#564). */
+    deletedText(id) {
+        const item = (this.data.recordings || []).find(r => String(r.id) === String(id));
+        return item && item.title ? `Recording deleted: ${[item.title, item.started_at && UI.date(item.started_at)].filter(Boolean).join(', ')}` : 'Recording deleted';
+    },
+
     deleteRecording(id) {
-        this.defer({ key: `recording:${id}`, message: 'Recording deleted', failText: 'Could not delete it',
+        this.defer({ key: `recording:${id}`, message: this.deletedText(id), failText: 'Could not delete it',
             send: (options) => API.recordings.delete(id, options) });
     },
 
@@ -195,9 +202,10 @@ Object.assign(RecordingsPage.prototype, {
         const entries = [...ids.map(id => [`recording:${id}`, (options) => API.recordings.delete(id, options)]),
             ...problems.map(id => [`schedule:${id}`, (options) => API.recordings.deleteScheduled(id, options)])];
         const keys = entries.map(([key]) => key), near = this.neighbour(keys[keys.length - 1]);
+        const message = keys.length > 1 ? `${keys.length} recordings deleted` : ids.length ? this.deletedText(ids[0]) : 'Recording deleted';
         for (const [key, send] of entries) this.pending.set(key, { key, failText: 'Could not delete it', send, committing: false, cancel: false });
         this.draw();
-        UI.undoable(keys.length === 1 ? 'Recording deleted' : `${keys.length} recordings deleted`, {
+        UI.undoable(message, {
             undo: () => {
                 for (const k of keys) { const entry = this.pending.get(k); if (entry && !entry.committing) this.pending.delete(k); }
                 this.draw();
