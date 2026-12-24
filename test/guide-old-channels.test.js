@@ -77,6 +77,14 @@ test('#597: a guide channel without a name is saved under its id, and a failed s
     assert.ok(!held(source.id).includes('quiet'));
 });
 
+test('#597: a guide channel with the number of a live channel leaves that one as it is', async () => {
+    const source = (await db.sources.getAll()).find(s => s.name === 'Main'), d = sqlite.getDb();
+    d.prepare(`INSERT INTO playlist_items (id, source_id, item_id, type, name, stream_url, data) VALUES (?, ?, 'pos_9', 'live', 'Nine', 'http://p.invalid/9', '{"url":"kept"}')`).run(`${source.id}:pos_9`, source.id);
+    const nine = () => d.prepare('SELECT type, name, stream_icon, stream_url, data FROM playlist_items WHERE id = ?').get(`${source.id}:pos_9`), before = nine();
+    await update(source, ['a', 'pos_9']);
+    assert.deepEqual(nine(), before);
+});
+
 test('#597: a guide that lists no channels takes none away', async () => {
     const source = (await db.sources.getAll()).find(s => s.name === 'Main'), before = held(source.id);
     await update(source, [], ['a']);
