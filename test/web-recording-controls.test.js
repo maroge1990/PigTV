@@ -191,38 +191,85 @@ test('#564 at 320 px the player\'s top row wraps, so Full screen is not cut off'
     assert.match(css, /@media \(max-width: 359px\) \{\s*\.recording-player-box \.pl-top \{\s*flex-wrap: wrap;/);
 });
 
-test('floating: its window closed closes the player; paused earlier and sent back, it stays, paused', async () => {
-    for (const [pausedAgo, stays] of [[0, false], [60000, true]]) {
-        const t = make();
-        t.controls.floating = true;
-        t.video.paused = true;
-        t.video.fire('pause');
-        t.controls.pausedAt -= pausedAgo;
-        t.video.fire('leavepictureinpicture');
-        t.timers.filter(x => x.ms === 0).forEach(x => x.fn());
-        assert.equal(t.closed.length, stays ? 0 : 1);
-    }
-});
 
-test('Back with a recording covering the page closes it and puts the address back; a floating one is left alone', () => {
-    const pushed = [], closed = [];
-    const context = vm.createContext({ console });
+// A history that moves: back() arrives later, as a browser's does.
+function browser() {
+    const entries = [{ page: 'recordings' }];
+    let at = 0;
+    const waiting = [];
+    const history = {
+        get state() { return entries[at]; },
+        pushState(state) { entries.splice(at + 1, Infinity, state); at++; },
+        back() { waiting.push(() => { at--; }); }
+    };
+    return { history, entries, at: () => at, arrive: () => waiting.splice(0).forEach(go => go()) };
+}
+
+function playerPage() {
+    const web = browser(), context = vm.createContext({ console });
     context.window = context;
-    context.history = { state: { page: 'recordings' }, pushState: (...a) => pushed.push(a) };
+    context.history = web.history;
     context.location = { href: 'http://pig/#recordings' };
     context.RecordingsPage = class {};
     vm.runInContext(webSource('js/pages/recordings/Player.js'), context);
-    context.RecordingsPage.prototype.closePlayer = function () { closed.push(true); this._playerOverlay = null; };
-    const page = new context.RecordingsPage();
-    assert.equal(page.backClosesPlayer(), false, 'no player');
-    page._playerOverlay = { hidden: true, _at: page.addressNow() };
-    assert.equal(page.backClosesPlayer(), false, 'floating');
-    page._playerOverlay.hidden = false;
-    context.history.state = { page: 'sports' }; // where Back has moved to
-    assert.equal(page.backClosesPlayer(), true);
-    assert.equal(closed.length, 1);
-    assert.deepEqual(JSON.parse(JSON.stringify(pushed)), [[{ page: 'recordings' }, '', 'http://pig/#recordings']]);
-    assert.match(webSource('js/app.js'), /if \(this\.pages\.recordings\?\.backClosesPlayer\?\.\(\)\) return;\s*\/\/ A state-less/);
+    const page = new context.RecordingsPage(), closed = [];
+    page.app = { currentPage: 'recordings' };
+    page.closePlayer = function () { closed.push(true); this._playerOverlay = null; this.dropStep(); };
+    const open = () => { page._playerOverlay = { hidden: false }; page.takeStep(); };
+    // the popstate a traversal sends
+    const popped = () => { web.arrive(); return page.steppedBack(web.history.state); };
+    return { web, page, closed, open, popped };
+}
+
+test('Back closes a player covering the page, which stays; the player has its own history entry, so Back never leaves', () => {
+    const t = playerPage();
+    t.open();
+    assert.equal(t.web.entries.length, 2);
+    t.web.history.back();
+    assert.equal(t.popped(), true, 'nothing for the app to do');
+    assert.equal(t.closed.length, 1);
+    assert.equal(t.web.at(), 0);
+    t.web.arrive();
+    assert.equal(t.web.at(), 0, 'no further step back');
+});
+
+test('closed by its button the entry goes with it; floating it has none, and Back is the page\'s', () => {
+    const t = playerPage();
+    t.open();
+    t.page.closePlayer();
+    assert.equal(t.popped(), true, 'its own traversal');
+    assert.equal(t.web.at(), 0);
+    t.open();
+    t.page._playerOverlay.hidden = true; // floated
+    t.page.dropStep();
+    assert.equal(t.popped(), true);
+    assert.equal(t.web.at(), 0);
+    assert.equal(t.page.steppedBack({ page: 'guide' }), false);
+    assert.equal(t.closed.length, 1, 'the floating one is left alone');
+    assert.match(webSource('js/app.js'), /if \(this\.pages\.recordings\?\.steppedBack\?\.\(e\.state\)\) return;/);
+});
+
+test('one opened before the last one\'s entry has gone still has its own', () => {
+    const t = playerPage();
+    t.open();
+    t.page.closePlayer();
+    t.open();
+    assert.equal(t.popped(), true);
+    assert.equal(t.web.at(), 1);
+    assert.equal(t.web.history.state.player, true);
+});
+
+test('floating: leaving its window, closed or sent back, brings the player back as it was, paused or not', () => {
+    for (const paused of [true, false]) {
+        const t = make();
+        t.controls.floating = true;
+        t.video.paused = paused;
+        t.video.fire('pause');
+        t.video.fire('leavepictureinpicture');
+        t.timers.filter(x => x.ms === 0).forEach(x => x.fn());
+        assert.equal(t.closed.length, 0);
+        assert.equal(t.controls.floating, false);
+    }
 });
 
 test('Watched and Unwatched send the flag alone, so the place kept for Resume stays', async () => {

@@ -138,7 +138,7 @@ test('leaving the player any other way stops the stream and gives its session ba
     assert.equal(h.barShowing(), false);
 });
 
-test('picture in picture: the page before is back and the stream plays on with no bar; its window closed, it stops', async () => {
+test('picture in picture: the page before is back and the stream plays on with no bar; its window closed, the player is back as it was', async () => {
     const h = await harness();
     h.document.pictureInPictureEnabled = true;
     h.video.readyState = 4;
@@ -156,8 +156,8 @@ test('picture in picture: the page before is back and the stream plays on with n
     h.fire('pause');
     h.fire('leavepictureinpicture');
     await h.clock.advance(1);
-    assert.equal(h.player._playing, false);
-    assert.deepEqual(h.navigations, []);
+    assert.equal(h.player._playing, true);
+    assert.deepEqual(h.navigations, ['live']);
 });
 
 test('picture in picture sent back to the tab: the player is back, still playing', async () => {
@@ -187,7 +187,6 @@ test('picture in picture paused, then sent back to the tab: the player is back, 
     h.leaveLive('guide', { keep: false });
     h.video.paused = true;
     h.fire('pause');
-    vm.runInContext('{ const real = Date.now; Date.now = () => real() + 60000; }', h.context); // a minute later
     h.document.pictureInPictureElement = null;
     h.fire('leavepictureinpicture');
     await h.clock.advance(1);
