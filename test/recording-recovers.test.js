@@ -1170,12 +1170,11 @@ test('#577: ad detection never starts while a recording is captured, and does on
         recordings.setAdDetectStatus(done.id, 'pending');
         const s = due();
         await until(() => captures().length === 1, 'a capture');
-        const post = load('services/recordingPost.mts');
-        await post.askForBreaks(done.id);
+        await engine.processAdDetectionQueue({ manual: true });
         assert.deepEqual(ran, []);
         await engine.cancelScheduled(s.id);
         await until(() => rowsOf(s.id)[0].status === 'completed', 'the capture is over');
-        for (let i = 0; i < 50 && !ran.includes('/x.mp4'); i++) { await engine.processAdDetectionQueue(); await sleep(10); }
+        for (let i = 0; i < 50 && !ran.includes('/x.mp4'); i++) { await engine.processAdDetectionQueue({ manual: true }); await sleep(10); }
         assert.ok(ran.includes('/x.mp4'));
         d().prepare('DELETE FROM recordings WHERE id = ?').run(done.id);
     } finally { for (const k of Object.keys(real)) replaceExport(adDetect, k, real[k]); }

@@ -119,16 +119,6 @@ function initSchema() {
         CREATE INDEX IF NOT EXISTS idx_markers_recording ON recording_markers(recording_id, start_ms);
     `);
 
-    // How often break detection was tried on a recording, and when a failed one is tried again. Not columns of the
-    // recording: those are what the clients read.
-    db.exec(`
-        CREATE TABLE IF NOT EXISTS ad_detect_tries (
-            recording_id INTEGER PRIMARY KEY,
-            tries INTEGER NOT NULL DEFAULT 0,
-            retry_at INTEGER NOT NULL DEFAULT 0
-        );
-    `);
-
     // 0207: where each login stopped watching a recording. One row per (recording, user):
     // the Apple TV and the phone of one login share it (a paired device's token names the
     // login's user id), two logins never see each other's. user_id is TEXT, as devices.user_id
@@ -705,35 +695,21 @@ const recordings = {
             .run(status, error, id);
     },
 
-    /** Waiting for break detection: new ones first, then those that failed fewer than `maxTries` times and are due again. */
-    findPendingAdDetection(now = Date.now(), maxTries = 3): RecordingRow[] {
+    findPendingAdDetection(): RecordingRow[] {
         const db = getDb();
         initSchema();
         return db.prepare<unknown[], RecordingRow>(`
-            SELECT r.* FROM recordings r LEFT JOIN ad_detect_tries t ON t.recording_id = r.id
-            WHERE r.status = 'completed' AND (r.ad_detect_status = 'pending'
-                OR (r.ad_detect_status IN ('failed', 'unavailable') AND COALESCE(t.tries, 0) < ? AND COALESCE(t.retry_at, 0) <= ?))
-            ORDER BY r.ad_detect_status = 'pending' DESC, r.ended_at ASC
-        `).all(maxTries, now);
-    },
-
-    adDetectTries(id: number): number {
-        const db = getDb();
-        initSchema();
-        return db.prepare<[number], { tries: number }>('SELECT tries FROM ad_detect_tries WHERE recording_id = ?').get(id)?.tries ?? 0;
-    },
-
-    setAdDetectTries(id: number, tries: number, retryAt = 0): void {
-        const db = getDb();
-        initSchema();
-        db.prepare('INSERT OR REPLACE INTO ad_detect_tries (recording_id, tries, retry_at) VALUES (?, ?, ?)').run(id, tries, retryAt);
+            SELECT * FROM recordings
+            WHERE status = 'completed' AND ad_detect_status = 'pending'
+            ORDER BY ended_at ASC
+        `).all();
     },
 
     replaceMarkers(recordingId: number, markers: { startMs: number; endMs: number; type?: string }[], source = 'comskip'): void {
         const db = getDb();
         initSchema();
         const now = Date.now();
-        const wipe = db.prepare('DELETE FROM recording_markers WHERE recording_id = ?'); // whichever detector found the old ones
+        const wipe = db.prepare('DELETE FROM recording_markers WHERE recording_id = ? AND source = ?');
         const add = db.prepare(`
             INSERT INTO recording_markers (recording_id, start_ms, end_ms, type, source, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -741,7 +717,7 @@ const recordings = {
         // One transaction: a half-replaced marker set would have the player
         // skipping into the middle of the programme.
         db.transaction(() => {
-            wipe.run(recordingId);
+            wipe.run(recordingId, source);
             for (const m of markers) {
                 add.run(recordingId, m.startMs, m.endMs, m.type || 'ad', source, now);
             }
@@ -1000,7 +976,6 @@ const recordings = {
             // 0207: nobody can resume a recording that is gone.
             db.prepare('DELETE FROM recording_positions WHERE recording_id = ?').run(id);
             db.prepare('DELETE FROM recording_markers WHERE recording_id = ?').run(id);
-            db.prepare('DELETE FROM ad_detect_tries WHERE recording_id = ?').run(id);
         })();
     },
 
