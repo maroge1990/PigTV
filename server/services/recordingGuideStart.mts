@@ -193,6 +193,7 @@ function moveTo(db: Db, schedule: ScheduledRow, note: Note, to: Slot): Scheduled
     const taken = [scheduledDb.findByProgram(schedule.source_id, String(schedule.channel_item_id), to.start, schedule.channel_stable_id),
         schedule.sport_game_id ? scheduledDb.findActiveByGame(schedule.sport_game_id, to.start, to.end, schedule.id) : null].find(s => s && s.id !== schedule.id);
     if (taken) {
+        scheduledDb.unjoin(taken.id); // now a viewer's too: it no longer gives way
         console.log(`[Recordings] Schedule #${schedule.id} "${schedule.title}": moved in the guide onto what schedule #${taken.id} records; it stays`);
         return null;
     }
