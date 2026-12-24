@@ -113,6 +113,26 @@ test('a game stays unless its own start left the old time and is in the new airi
     assert.equal(await moved(T + 2 * H, [other(T), airing(T + 2 * H), airing(T + 4 * H)]), 2 * H, 'a repeat after it is no matter');
 });
 
+test('a game too far ahead for the scores list is followed by its fixture, once that has a settled time', async () => {
+    const official = load('services/officialGames.mts');
+    const fixture = (start, settled = true, state = 'scheduled') => { const d = official.getDb();
+        official.tell(official.take(d, [official.factOf({ id: GAME, league: 'Cricket', start: start + 10 * MIN, end: null, title: SHOW, competitors: ['Australia', 'South Africa'].map(name => ({ id: name, name, logo: null, aliases: [name] })),
+            session: null, circuit: null, format: null, snapshot: { state } }, official.nextRead(d), settled)], Date.now())); };
+    try {
+        for (const [settled, state, by] of [[true, 'scheduled', 2 * H], [false, 'scheduled', 0], [true, 'postponed', 0]]) {
+            clean();
+            official.getDb().prepare('DELETE FROM sport_games').run();
+            fixture(T);
+            guide([airing(T)]);
+            const s = await book({ gameId: GAME }); // the scores list has none
+            fixture(T + 2 * H, settled, state);
+            guide([other(T), airing(T + 2 * H)]);
+            engine.followGuide();
+            assert.equal(times(s.id)[0], by, `${settled} ${state}`);
+        }
+    } finally { official.getDb().prepare('DELETE FROM sport_games').run(); }
+});
+
 test('a game now in a listing too long to be recorded whole keeps its time', async () => {
     for (const [before, moves] of [[90 * MIN, true], [3 * H, false], [5 * H + 45 * MIN, false]]) {
         clean();

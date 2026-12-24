@@ -153,6 +153,12 @@ test('a channel that shrinks its adverts does so at least 6 times; each break ne
     near(tv(all, [...proven, 3298, 3422]), at(6)); // around it, not in it
 });
 
+test('shrunk replays, with two silences each, are not marked where they are more than the plain adverts', () => {
+    const ads = [0, 1, 2, 3, 4, 5].map(i => [300 + 900 * i, 420 + 900 * i]), clips = [0, 1, 2, 3, 4, 5, 6].map(i => [700 + 900 * i, 820 + 900 * i]), all = [...ads, ...clips];
+    assert.deepEqual(made({ seconds: 7000, busy: () => true, quiet: [...ads.flatMap(every30), ...clips.flatMap(([a]) => [a + 40, a + 80])].sort((a, b) => a - b),
+        shrunk: t => (inside(all, t) ? 11 : 0), marks: [() => true] }).breaks, []);
+});
+
 test('a shrunk break cut in two counts once', () => {
     const ads = [300, 800, 1300, 1800].map(a => [a, a + 120]), cut = [2300, 2500], all = [...ads, cut], talk = (t) => t >= 2400 && t < 2410;
     assert.deepEqual(made({ busy: () => true, quiet: all.flatMap(every30), marks: [() => true], uneven: t => (talk(t) ? 40 : 0), shrunk: t => (talk(t) ? -1 : inside(all, t) ? 11 : 0) }).breaks, []);

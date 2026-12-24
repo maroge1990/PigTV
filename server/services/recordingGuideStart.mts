@@ -9,6 +9,7 @@
 import * as epgMapping from './epgMapping.mts';
 import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
+import * as officialGames from './officialGames.mts';
 import { active } from './recordingCapture.mts';
 import { gameFor, MAX_EXTENSION_MS } from './recordingGuideEnd.mts';
 import type { Db } from '../db/types.mts';
@@ -118,9 +119,15 @@ function gameIn(schedule: ScheduledRow): string | null {
         return start !== null && holds({ start: schedule.program_start, end: schedule.program_end_original ?? schedule.program_end }, start) ? id : null;
     } catch (e) { return null; }
 }
-/** When a game begins now, or null when that is not known. */
+/** When a game begins now, or null when that is not known. The scores list has the next days; the fixtures every game to come, some without a settled time yet. */
 function startOf(game: string | null): number | null {
-    try { return game === null ? null : sportsDashboard.store().game(game)?.start ?? null; } catch (e) { return null; }
+    if (game === null) return null;
+    try {
+        const listed = sportsDashboard.store().game(game)?.start;
+        if (listed) return listed;
+        const fixture = officialGames.game(game);
+        return fixture?.startKnown && !officialGames.isOff(fixture.state) ? fixture.start : null;
+    } catch (e) { return null; }
 }
 
 /** A booking just made by hand, or moved to another airing: what the guide lists now is noted, so the next sync can tell a move. Never throws. */
