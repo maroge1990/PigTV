@@ -5,6 +5,7 @@
  * finishing a segmented capture, a game's end, the stop time, the continuation it resumes from) are handed in by
  * wire(), at the engine's load: this module never requires the engine.
  */
+import { MAX_TRIES } from './recordingPost.mts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { scheduled as scheduledDb, recordings as recordingsDb } from '../db/recordingsDb.mts';
@@ -106,10 +107,13 @@ function reconcileOnStartup(): Promise<void[]> {
     }
 
     // A break-detection run did not survive the restart. A completed recording goes back to the
-    // queue; one that never completed has nothing to analyse.
+    // queue, unless its runs keep ending this way; one that never completed has nothing to analyse.
     try {
-        getDb().prepare(`UPDATE recordings SET ad_detect_status = CASE WHEN status = 'completed' THEN 'pending' ELSE NULL END,
-            ad_detect_error = NULL WHERE ad_detect_status = 'running'`).run();
+        for (const rec of getDb().prepare<unknown[], RecordingRow>(`SELECT * FROM recordings WHERE ad_detect_status = 'running'`).all()) {
+            const spent = recordingsDb.adDetectTries(rec.id) >= MAX_TRIES;
+            getDb().prepare('UPDATE recordings SET ad_detect_status = ?, ad_detect_error = ? WHERE id = ?')
+                .run(rec.status !== 'completed' ? null : spent ? 'failed' : 'pending', spent ? 'The server stopped each time it was looked for' : null, rec.id);
+        }
     } catch (e) { /* columns may be missing on a very old database */ }
     return Promise.all(finishing);
 }

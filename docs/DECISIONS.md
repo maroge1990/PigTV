@@ -1165,9 +1165,28 @@ reviews.
   false and `POST /api/playback/warm` answers 204, as it did while off. `warmNextChannel` is a retired setting. The unshared connection of
   D-92 is still there.
 
+### D-97. A game's recording booked by hand follows the game when it is moved (24 Dec 2026; Mark)
+
+- **Context:** only its end followed the guide. A programme moved to another time was missed, and what replaced it was recorded. A rule's
+  bookings already followed.
+- **Choice:** Mark: games only (24 Dec, after the reviews; first any programme), up to 6 hours earlier or later. A guide alone proves no move
+  (each review found one that would lose a recording), so a game is followed when its official start moved too. Any other booking keeps its
+  start; following other shows is a future feature (Mark).
+- **Consequence:** a moved booking can clash with another, which the clash rules settle as for any booking (D-42, D-93). It keeps a choice made for it in a clash.
+
 ### D-98. Poor sound rather than a lost booking (24 Dec 2026; Mark)
 
 - **Context:** a recording took the copy with good sound (D-91) even where a later booking could record only there. That one was then missed,
   and no list said so.
 - **Choice:** Mark: record both. The copy with wrong sound is taken when the good one would cost another booking.
 - **Consequence:** amends D-91 and D-93. A recording that finds the fault at its start begins again only on a copy no other booking needs.
+
+### D-99. Advert breaks are found by the channel's own marks first, by Comskip second (24 Dec 2026; Claude, aim and limits Mark's)
+
+- **Context:** skipping adverts is one of Mark's most important features. Comskip marked 10 of 34 breaks in six recordings: it ran out of
+  time on 4K, and found nothing on a channel that keeps its logo up in adverts. Mark: finding them may change; the players and how
+  skipping works stay as they are.
+- **Choice:** our own look at key frames and sound (`adBreaks.mts`); Comskip when that finds none or cannot judge. Auto-skip acts on every
+  mark, so a doubtful break is left unmarked. A capture stops a detection, which begins again later.
+- **Consequence:** 32 of the 34 found, the other two (4 and 7 minute recordings) left to Comskip. The limits were set on those same
+  recordings; new ones, ordinary television above all, still have to be checked by eye.

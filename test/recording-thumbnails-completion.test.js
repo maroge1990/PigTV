@@ -28,6 +28,8 @@ const shareFs = load('services/shareFs.mts');
 const thumbs = load('services/recordingThumbs.mts');
 const jobs = load('services/recordingJobs.mts').jobs;
 const { scheduled, recordings } = load('db/recordingsDb.mts');
+// Break detection has no program to run here (the segment fake would read a recording for ever): it fails at once.
+load('services/adDetect.mts')._setForTests({ available: false, spawn: () => { throw new Error('no detector here'); } });
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const mount = path.join(sandbox, 'mnt');

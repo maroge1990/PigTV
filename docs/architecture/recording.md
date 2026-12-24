@@ -242,6 +242,14 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   - A capture under way is never stopped or shortened. When it is not of its game after all, the game is booked beside it
     (`releaseHits`). Known limit: begun before ESPN corrected the time, it can keep the game waiting when there is one slot.
 
+- **A game's booking made by hand follows the game** (D-97, `recordingGuideStart.mts`). No other does: a guide alone proves no move, as it
+  can be wrong, rename a programme or list a repeat. After a guide update, with its programme gone from its time and before it has begun, one for a game
+  (linked, or named by its title as for its end) whose official start was inside its time goes, up to 6 h, to the airing of its title that has that
+  start now. Anything else keeps its start; a later end is followed as before. It goes back at once when the guide has the programme at
+  the time it was made for again. `schedule_airing` keeps what this needs, written with the move. A request for a time it was moved
+  from (sent twice, or from a guide read before) gets this booking, not a second one; with another episode there now it is refused, unless its
+  description is that episode's.
+
 - **One game, one active schedule** (#329; C-M). `scheduleFromProgram`, which the route and every rule use, checks for an
   active schedule of the same `gameId` (household-wide) and inserts in one synchronous SQLite transaction; a hit is
   answered as `alreadyScheduled` and creates nothing. A rule that hits one records it as its hit without taking it over
@@ -362,6 +370,23 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   partials and of folders of recordings gone or unfinished (also run after each run), the folders are brought down to
   the budget. Accounting, eviction and the sweep use async fs (appdata), so none of it holds the event loop; a folder
   replaced by a new generation is moved aside and removed after the swap.
+
+## Advert breaks
+
+`recordingPost.mts` runs one detection at a time over finished recordings (setting `adDetectionEnabled`, or somebody asked).
+`adDetect.mts` asks two detectors in turn, each at the lowest priority (`nice`) and in a process group of its own:
+
+1. **Our own look** (`adBreaksChild.mts` runs one ffmpeg over the file, `adBreaks.mts` decides; its header has the method). It reads
+   key frames only, so 4K takes minutes, where Comskip decodes every frame and ran out of time.
+2. **Comskip**, when the first found none, had nothing to go by (too short to learn the channel's marks, a mark that never goes) or
+   failed. Our "none" stands if Comskip then fails. Markers carry who found them (`source`: `pigtv` or `comskip`); a new run replaces all of them.
+
+- **A capture outranks it:** a run is stopped within a second of one starting (killed, not waited for), goes back to `pending` with no try
+  spent, and starts from the beginning when nothing records.
+- **Failures:** three tries, 15 minutes and then 2 hours apart (`ad_detect_tries`, a table of its own so that no client row changes); the
+  status stays `failed` in between. A missing file, or a Comskip that ran out of time on a file our look could not judge, is not tried
+  again; a share that does not answer costs no try. A try is counted before it runs, so a run that brings the server down ends too.
+- **Limits:** the thresholds were set on six recordings (24 Dec 2026), nearly all sport. Ordinary television is barely tried.
 
 ## Ownership and cleanup
 

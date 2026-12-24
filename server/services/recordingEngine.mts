@@ -52,7 +52,7 @@ import * as removal from './recordingRemoval.mts';
 import { cancelOffBooking } from './recordingRemoval.mts';
 // How a schedule is made, listed, changed and settled against its clashes.
 import * as schedules from './recordingSchedules.mts';
-import { setScheduleStatus, stillPending, stopTimeOf, clashReason, CLASH_PREFIX, choiceEpoch, waitsToSpare, holds, holderOf } from './recordingSchedules.mts';
+import { setScheduleStatus, stillPending, stopTimeOf, clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, waitsToSpare, holds, holderOf } from './recordingSchedules.mts';
 import * as notify from './notify.mts';
 import * as recordingThumbs from './recordingThumbs.mts';
 import * as recordingRules from './recordingRules.mts';
@@ -1126,7 +1126,7 @@ async function tick(): Promise<void> {
 }
 
 /**
- * R4: after an EPG sync, move each pending or running schedule's end to where the guide now
+ * R4: after an EPG sync, move what was booked by hand to where its programme is now (recordingGuideStart.mts), and each pending or running schedule's end to where the guide now
  * says its programme ends (services/recordingGuideEnd.mts has the rules), and re-arm the
  * hard stop of any running one whose end moved. Never throws.
  */
@@ -1139,7 +1139,7 @@ function followGuide({ now = Date.now() }: { now?: number } = {}): GuideMove[] {
         return [];
     }
     for (const change of changes) {
-        const entry = active.get(change.id);
+        const entry = active.get(change.id); if (change.start) movedInGuide(change.id);
         if (entry) armHardStop(change.id, entry);
     }
     return changes;
