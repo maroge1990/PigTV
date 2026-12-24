@@ -286,7 +286,7 @@ function initSchema() {
         );
     `);
     // The bookings a viewer cancelled themselves, their own too (cancelScheduled's `byViewer`): a rule does not start one's
-    // broadcast again (ruleCandidates.saidNo). Older builds ignore the table.
+    // broadcast again (ruleCandidates.held). Older builds ignore the table.
     db.exec('CREATE TABLE IF NOT EXISTS schedule_viewer_no (schedule_id INTEGER PRIMARY KEY)');
     try {
         db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_viewer_no_gone AFTER DELETE ON scheduled_recordings
