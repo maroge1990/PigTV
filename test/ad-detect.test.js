@@ -216,7 +216,14 @@ test('no search starts while something of the one before still runs', { skip: pr
             jobs.capturing = () => 0;
             const next = post.processAdDetectionQueue();
             await Promise.race([next, until(() => procs.length > 1, 'or a second one')]);
-            assert.deepEqual([procs.length, status(id)], [1, 'pending']);
+            assert.deepEqual([procs.length, status(id), recordings.getById(id).ad_detect_error], [1, 'pending', null]);
+            // It stays: said on the recording, and once in the log.
+            const warn = console.warn, said = [];
+            console.warn = (text) => said.push(text);
+            post.tuning.stuckAfterSec = 0;
+            try { for (let k = 0; k < 3; k++) await post.processAdDetectionQueue(); makeRecording(); sql(`UPDATE recordings SET ad_detect_status = 'done' WHERE id = ?`, id); await post.processAdDetectionQueue(); } finally { console.warn = warn; post.tuning.stuckAfterSec = 60; }
+            assert.match(recordings.getById(id + 1).ad_detect_error, /hangs on the recordings folder/);
+            assert.deepEqual([procs.length, said.length, status(id + 1)], [1, 1, 'pending']);
         } finally { process.kill = realKill; }
         process.kill(-group.pid, 'SIGKILL');
         await until(() => !adDetect.stillEnding(), 'it is gone');

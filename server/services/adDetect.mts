@@ -35,12 +35,12 @@ type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 
 const KILL_AFTER_MS = 5000;
 let killAfterMs = KILL_AFTER_MS;
-const killed: Set<number> = new Set(); // process groups told to stop that may still be there
+const killed: Map<number, number> = new Map(); // process groups told to stop that may still be there, and since when
 
-/** Whether something of a run that was stopped still runs: a read stuck on the share outlives every kill. A dead entry does not count. */
-function stillEnding(): boolean {
-    for (const id of killed) if (!groupRuns(id)) killed.delete(id);
-    return killed.size > 0;
+/** For how many seconds something of a run that was stopped has gone on running (0: nothing has): a read stuck on the share outlives every kill. A dead entry does not count. */
+function stillEnding(): number {
+    for (const id of killed.keys()) if (!groupRuns(id)) killed.delete(id);
+    return killed.size ? Math.max(1, (Date.now() - Math.min(...killed.values())) / 1000) : 0;
 }
 function groupRuns(group: number): boolean {
     try {
@@ -158,7 +158,7 @@ function runProcess(command: string, args: string[], { timeoutMs = null, signal 
         const finish = (r: Run) => { if (done) return; done = true; clearTimeout(timer!); signal?.removeEventListener('abort', onAbort); resolve(r); };
         const killAll = () => { try { if (group && proc.pid) process.kill(-proc.pid, 'SIGKILL'); else proc.kill('SIGKILL'); } catch (e) { /* already gone */ } };
         const kill = () => {
-            if (group && proc.pid) killed.add(proc.pid);
+            if (group && proc.pid) killed.set(proc.pid, Date.now());
             if (!group || !endsItself) return killAll();
             proc.kill('SIGTERM');
             const late = setTimeout(killAll, killAfterMs);

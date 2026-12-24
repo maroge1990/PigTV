@@ -93,12 +93,11 @@ test('talk without the logo just before the adverts is not skipped: a pause in i
 });
 
 /** What was seen and heard, made straight from the times: `quiet` where the sound goes for half a second, `black` a black picture. */
-function made({ seconds = 3600, busy, quiet = [], pauses = [], readings = {}, black = [], shrunk = () => 0, uneven = () => 0, marks }) {
+function made({ seconds = 3600, busy, quiet = [], pauses = [], black = [], shrunk = () => 0, uneven = () => 0, marks }) {
     const times = Array.from({ length: seconds / EVERY }, (_, i) => i * EVERY);
     const level = Array.from({ length: seconds * 10 }, () => 70);
     for (const q of quiet) for (let k = 0; k < 5; k++) if (q * 10 + k < level.length) level[Math.round(q * 10) + k] = 0;
     for (const q of pauses) for (let k = 0; k < 3; k++) level[Math.round(q * 10) + k] = 45;
-    for (const [at, down] of Object.entries(readings)) down.forEach((d, k) => { level[at * 10 + k] = 70 - d; });
     const seen = { times, changed: times.map(t => (busy(t) ? 1 : 0)), black: times.map(t => (black.includes(t) ? 1 : 0)), shrunk: times.map(shrunk), uneven: times.map(uneven), level };
     return judge(seen, marks.map(m => Uint8Array.from(times, t => (m(t) ? 1 : 0))));
 }
@@ -107,9 +106,9 @@ const every30 = ([a, b]) => Array.from({ length: (b - a) / 30 + 1 }, (_, k) => a
 test('old film between black sides is not a break: too wide, or too few', () => {
     const clips = (n) => Array.from({ length: n }, (_, k) => [300 + k * 400, 400 + k * 400]);
     const film = (spans, width) => made({ busy: t => inside(spans, t), quiet: spans.flatMap(every30), shrunk: t => (inside(spans, t) ? width : 0), marks: [() => true] }).breaks;
-    assert.deepEqual(film(clips(3), 12), []);
+    assert.deepEqual(film(clips(5), 12), []);
     // Often enough, with cuts and silences, but sides as wide as 4:3 or 14:9 has them: these are not told from a dark picture.
-    assert.deepEqual(film(clips(6), -1), []);
+    assert.deepEqual(film(clips(8), -1), []);
 });
 
 test('the sides of a picture: how wide when narrow, 0 when it fills the screen, -1 when that cannot be told', () => {
@@ -141,15 +140,22 @@ test('what lies between two shrunk breaks is not marked with them when its sides
     near(seen(t => (t % 10 < 6 ? -1 : 0)), ads); // dark play
 });
 
-test('a channel that shrinks its adverts does so every time: one of them may have a single silence, none is something else', () => {
-    // 24 Dec 2026: 5 of 16 breaks had fewer than 3 silences.
-    const ads = [300, 800, 1300, 1800, 2300].map(a => [a, a + 120]), ad = (t) => inside(ads, t);
-    near(made({ busy: ad, quiet: [360, ...ads.slice(1).flatMap(every30)], shrunk: t => (ad(t) ? 11 : 0), marks: [() => true] }).breaks, ads);
-    near(made({ busy: ad, quiet: ads.slice(1).flatMap(every30), pauses: [320, 340, 360, 380], shrunk: t => (ad(t) ? 11 : 0), marks: [() => true] }).breaks, ads.slice(1));
-    // The one silence of such a break fell across two readings, 0.1 s each (24 Dec 2026, dB under the usual).
-    const one = (down) => made({ busy: ad, quiet: ads.slice(1).flatMap(every30), readings: { 416: down }, shrunk: t => (ad(t) ? 11 : 0), marks: [() => true] }).breaks;
-    near(one([9.1, 20.4, 45.2, 30.4, 8.8]), ads);
-    near(one([9.1, 20.4, 34, 30.4, 8.8]), ads.slice(1)); // a pause in talk
+test('a channel that shrinks its adverts does so at least 6 times; each break needs two silences of its own', () => {
+    const at = (n) => Array.from({ length: n }, (_, k) => [300 + k * 500, 420 + k * 500]);
+    const tv = (ads, quiet, more = {}) => made({ seconds: 6000, busy: () => true, quiet, shrunk: t => (inside(ads, t) ? 11 : 0), marks: [() => true], ...more }).breaks;
+    near(tv(at(6), at(6).flatMap(every30)), at(6));
+    assert.deepEqual(tv(at(5), at(5).flatMap(every30)), [], 'five may be old clips');
+    const last = [3300, 3420], all = [...at(6), last], proven = at(6).flatMap(every30);
+    near(tv(all, [...proven, 3340, 3380]), all);
+    near(tv(all, [...proven, 3340]), at(6)); // an interview with one silence
+    near(tv(all, [...proven, 3340], { black: [3340] }), at(6)); // the same one, seen and heard
+    near(tv(all, proven, { pauses: [3320, 3340, 3360, 3380] }), at(6)); // talk
+    near(tv(all, [...proven, 3298, 3422]), at(6)); // around it, not in it
+});
+
+test('a shrunk break cut in two counts once', () => {
+    const ads = [300, 800, 1300, 1800].map(a => [a, a + 120]), cut = [2300, 2500], all = [...ads, cut], talk = (t) => t >= 2400 && t < 2410;
+    assert.deepEqual(made({ busy: () => true, quiet: all.flatMap(every30), marks: [() => true], uneven: t => (talk(t) ? 40 : 0), shrunk: t => (talk(t) ? -1 : inside(all, t) ? 11 : 0) }).breaks, []);
 });
 
 // What is not play and not adverts either, on each kind of channel. A studio changes picture as often as adverts do, its talk pauses
@@ -195,8 +201,8 @@ test('the logo hidden while the picture hardly changes is not a break', () => {
 });
 
 test('adverts shown in a shrunk picture are found with no mark to go by', () => {
-    const ads = [[120, 240], [400, 520], [680, 800], [960, 1080]];
-    const v = look({ seconds: 1200, ads, logo: false, shrink: true });
+    const ads = Array.from({ length: 6 }, (_, k) => [120 + k * 280, 240 + k * 280]);
+    const v = look({ seconds: 1800, ads, logo: false, shrink: true });
     assert.equal(v.judged, true);
     near(v.breaks, ads);
 });
@@ -211,10 +217,10 @@ test('it does not judge what it has nothing to go by', () => {
 });
 
 test('programme of 10 or 24 seconds inside a shrunk break is not marked with it', () => {
-    const ads = [300, 800, 1300, 1800, 2300].map(a => [a, a + 120]), long = [2700, 2900], all = [...ads, long];
-    for (const [name, seconds, on] of [['split screen', 10, { uneven: 40 }], ['split screen', 24, { uneven: -120 }], ['full screen', 10, { shrunk: 0 }]]) {
+    const ads = [100, 500, 900, 1300, 1700, 2100].map(a => [a, a + 120]), long = [2700, 2900], all = [...ads, long];
+    for (const [name, seconds, on] of [['split screen', 10, { uneven: 40 }], ['a moving split screen', 10, { uneven: 40, drift: 2 }], ['split screen', 24, { uneven: -120 }], ['full screen', 10, { shrunk: 0 }]]) {
         const talk = (t) => t >= 2800 && t < 2800 + seconds;
-        const v = made({ busy: () => true, quiet: all.flatMap(every30), marks: [() => true], uneven: t => (talk(t) ? on.uneven ?? 0 : 0),
+        const v = made({ busy: () => true, quiet: all.flatMap(every30), marks: [() => true], uneven: t => (talk(t) && on.uneven ? on.uneven + (t - 2800) * (on.drift ?? 0) : 0),
             shrunk: t => (talk(t) ? on.shrunk ?? -1 : inside(all, t) ? 11 : 0) });
         near(v.breaks, [...ads, [2700, 2800], [2800 + seconds, 2900]]);
         assert.ok(!v.breaks.some(b => b.start < 2800 + seconds && b.end > 2800), name);
