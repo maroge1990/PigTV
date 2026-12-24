@@ -9,7 +9,7 @@
 import * as epgMapping from './epgMapping.mts';
 import { scheduled as scheduledDb } from '../db/recordingsDb.mts';
 import * as sportsDashboard from './sportsDashboard.mts';
-import { gameFor } from './recordingGuideEnd.mts';
+import { gameFor, MAX_EXTENSION_MS } from './recordingGuideEnd.mts';
 import type { Db } from '../db/types.mts';
 import type { ScheduledRow } from '../db/recordingsDb.mts';
 
@@ -89,7 +89,9 @@ export function movedTo(schedule: ScheduledRow, programmes: Airing[], note: Note
     if (gameStart === null || holds(made, gameStart) || airingAt(schedule, programmes, note)) return null;
     const to = programmes.find(p => normTitle(p.title) === normTitle(schedule.title) && !otherEpisode(p, note) && holds({ start: p.start_time, end: p.end_time }, gameStart)
         && p.end_time > now && Math.abs(p.start_time - made.start) <= MOVE_WINDOW_MS);
-    return to && !near(to.start_time, schedule.program_start) ? { start: to.start_time, end: to.start_time + made.end - made.start } : null;
+    if (!to || near(to.start_time, schedule.program_start)) return null;
+    const end = to.start_time + made.end - made.start;
+    return to.end_time <= end + MAX_EXTENSION_MS ? { start: to.start_time, end } : null; // a block so long that it would stop before the block does, perhaps before the game: it stays
 }
 
 function readNote(db: Db, schedule: ScheduledRow): Note | null {
