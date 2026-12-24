@@ -5,6 +5,7 @@ import 'dotenv/config';
 import './start/logFilter.mts';
 import './start/crashGuard.mts';
 import './start/databaseGuard.mts';
+import './start/keepLogs.mts';
 import './db.mts';
 
 import { execSync } from 'node:child_process';
@@ -27,6 +28,7 @@ import * as dbBackup from './services/dbBackup.mts';
 import * as deviceAuth from './services/deviceAuth.mts';
 import * as hwDetect from './services/hwDetect.mts';
 import * as ingest from './services/ingest.mts';
+import * as logFiles from './services/logFiles.mts';
 import * as loopDelay from './services/loopDelay.mts';
 import * as mediaToolVersions from './services/mediaToolVersions.mts';
 import * as providerAccounts from './services/providerAccounts.mts';
@@ -185,6 +187,7 @@ process.on('SIGTERM', async () => {
     }
     try { ingest.closeAll('shutdown'); } catch (err) { /* best-effort (Wave 5) */ }
     try { deviceAuth.flushPending(); } catch (err) { /* best-effort: last seen kept in memory (#273) */ }
+    await logFiles.drain(); // the last lines, without ever waiting long for the disk
     process.exit(0);
 });
 

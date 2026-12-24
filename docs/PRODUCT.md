@@ -230,6 +230,7 @@ Problems a user would notice. Technical limits are on each area's page under ARC
   from the start). Ad breaks are detected after the recording finishes, from its MP4.
 - A rule that finds a game's broadcast already on air records it from that moment, until the game ends (Mark, 24 Dec 2026), when
   the guide lists no later showing. A later one is recorded instead, even one that joins the game part way.
+  It gives way to every other recording: it waits, or stops with what it has, when another needs the connection.
 - Rules (R5) see as far as the guide does (sport 72 h, series 7 days); a series rule is per channel.
 - When the main provider changes, a programme booked on both is one recording only when that is certain: the same title (or game), at nearly
   the same time, not known as two episodes. Guides that name it differently leave two bookings, and both record.

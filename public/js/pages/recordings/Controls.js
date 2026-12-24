@@ -112,7 +112,7 @@ class RecordingControls {
         const loading = (on) => () => this.$('.watch-loading').classList.toggle('show', on);
         this.on(this.video, 'waiting', loading(true));
         for (const type of ['canplay', 'playing', 'error', 'emptied']) this.on(this.video, type, loading(false));
-        const landed = () => setTimeout(() => this.unfloat(), 0); // closing its window pauses the picture first
+        const landed = () => setTimeout(() => this.unfloat(), 0);
         this.on(this.video, 'leavepictureinpicture', landed);
         this.on(this.video, 'webkitpresentationmodechanged', () => { if (this.video.webkitPresentationMode === 'inline') landed(); });
         this.on(window, 'channelChanged', () => { if (this.floating) this.close(); }); // live TV starts: one thing plays
@@ -357,7 +357,7 @@ class RecordingControls {
             || (typeof this.video.webkitSupportsPresentationMode === 'function' && this.video.webkitSupportsPresentationMode('picture-in-picture'));
     }
 
-    /** The picture floats over the other pages; back in its window, or closed there, is unfloat(). */
+    /** The picture floats over the other pages; back in its window, or closed there, is unfloat(): the player as it was. */
     async float() {
         try {
             if (document.pictureInPictureEnabled) await this.video.requestPictureInPicture();
@@ -376,7 +376,6 @@ class RecordingControls {
     unfloat() {
         if (!this.floating || this.gone) return;
         this.floating = false;
-        if (this.video.paused) { this.close(); return; }
         this.overlay.hidden = false;
         this.onFloat?.(false);
         this.show();

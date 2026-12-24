@@ -40,7 +40,7 @@ import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHA
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
 import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider, keyToJoin,
-    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, CHANNEL_GONE, lookForChannels, noChannel } from './recordingRoute.mts';
+    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, sparedBy, CHANNEL_GONE, lookForChannels, noChannel, hasFreeWay } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
     captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
@@ -52,7 +52,7 @@ import * as removal from './recordingRemoval.mts';
 import { cancelOffBooking } from './recordingRemoval.mts';
 // How a schedule is made, listed, changed and settled against its clashes.
 import * as schedules from './recordingSchedules.mts';
-import { setScheduleStatus, stillPending, stopTimeOf, clashReason, CLASH_PREFIX, choiceEpoch, holds, holderOf } from './recordingSchedules.mts';
+import { setScheduleStatus, stillPending, stopTimeOf, clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, waitsToSpare, holds, holderOf } from './recordingSchedules.mts';
 import * as notify from './notify.mts';
 import * as recordingThumbs from './recordingThumbs.mts';
 import * as recordingRules from './recordingRules.mts';
@@ -194,6 +194,32 @@ async function stopForViewer(scheduleId: number | string): Promise<boolean> {
     coordinator.clearPrompt(id);
     return true;
 }
+
+/** The joins (recordingsDb.joins) that hold a connection now. */
+const runningJoins = (): number[] => [...scheduledDb.joins()].filter(id => active.has(id) && !active.get(id)!.stopRequested);
+const poolOfJoin = (id: number): string => coordinator.poolOf(active.get(id)!.providerId ?? active.get(id)!.schedule.source_id);
+/**
+ * A join gives way: PigTV records a broadcast it found on air only where that costs no recording it would make without it. For
+ * `schedule`, now due (or waiting to go on), the joins in its way are stopped, one at a time, until it has a connection that costs
+ * nobody anything, or none is left. What they recorded is kept.
+ */
+async function makeWay(schedule: ScheduledRow, settings: Settings): Promise<void> {
+    if (!runningJoins().length || scheduledDb.isJoin(schedule.id)) return;
+    try {
+        for (;;) {
+            const full = recordingConnections() >= recordingSlots(settings), { ok, pools } = await hasFreeWay(schedule, settings);
+            const joins = runningJoins(), id = full ? joins[0] : ok ? undefined : joins.find(j => pools.includes(poolOfJoin(j)));
+            if (id === undefined || !stillWanted(schedule.id)) return;
+            console.log(`[Recordings] Schedule #${id}: it joined a broadcast on air, and gives its connection to schedule #${schedule.id}`);
+            const recording = active.get(id)!.recordingId;
+            if (recording) recordingsDb.markPartial(recording, 0);
+            await stopRecording(id, 'completed');
+            if (scheduledDb.getById(id)?.status === 'completed') setScheduleStatus(id, 'completed', { error: `Stopped early: “${schedule.title}” needed the connection.` });
+        }
+    } catch (err) { console.warn(`[Recordings] Schedule #${schedule.id}: no way made (${(err as Error).message})`); } // its channel cannot be found: said where it starts
+}
+/** Pending, or on and waiting to go on; not being cancelled. */
+const stillWanted = (id: number): boolean => { const s = scheduledDb.getById(id); return !!s && ['scheduled', 'waiting', 'recording'].includes(s.status) && !s.cancelling; };
 
 /**
  * Every recording, as its rows. 0177 (additive): each part of a recording that
@@ -1020,6 +1046,7 @@ async function tick(): Promise<void> {
                     const winnerId = (outcome.get(schedule.id) || [])[0];
                     winner = winnerId ? scheduledDb.getById(winnerId) : null;
                 }
+                if (!winner && !joins && !noChannel(schedule)) await makeWay(schedule, settings);
                 const atCap = recordingConnections() >= recordingSlots(settings);
                 if (winner || (!joins && atCap)) {
                     // #582: one with no channel left waits for that, not for a connection, and remembers what it lost to
@@ -1049,7 +1076,7 @@ async function tick(): Promise<void> {
                 }
                 if (!verdict.allowed) {
                     // D-93: no `clash_winner`, which would hold it for good: it starts once a provider that costs nobody is free.
-                    if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); continue; }
+                    if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); waitsToSpare(current.id, choice.beatenBy); continue; }
                     // the reason it waits now; one that would join was not weighed against a clash: what it lost to stays
                     waitForSlot(current, verdict.reason, outlasts && verdict.reason !== CHANNEL_GONE ? null : current.clash_winner);
                     continue;
@@ -1067,6 +1094,7 @@ async function tick(): Promise<void> {
 
         moveToCopies(currentStopTime); // #558. Then 0177: a part whose provider died and that waits for a free one.
         for (const scheduleId of [...continuations.keys()]) {
+            if (runningJoins().length) await makeWay(continuations.get(scheduleId)?.schedule ?? scheduledDb.getById(scheduleId)!, await getSettings());
             await continuePart(scheduleId, now).catch((err: Error) => console.error(`[Recordings] Could not continue schedule #${scheduleId}:`, err.message));
         }
         followEvents(now); // #217
@@ -1082,7 +1110,8 @@ async function tick(): Promise<void> {
             if (startsAt - now <= leadMs && startsAt > now) {
                 // 0177: no warning when a provider has a free connection for it.
                 const providerId = await announceProviderFor(schedule, settingsForLead);
-                if (providerId !== undefined) coordinator.announceUpcoming(schedule, settingsForLead, providerId);
+                // nor when a join holds the connection it will get
+                if (providerId !== undefined && (scheduledDb.isJoin(schedule.id) || !runningJoins().some(id => poolOfJoin(id) === coordinator.poolOf(providerId)))) coordinator.announceUpcoming(schedule, settingsForLead, providerId);
             }
         }
 
@@ -1126,7 +1155,7 @@ async function tick(): Promise<void> {
 }
 
 /**
- * R4: after an EPG sync, move each pending or running schedule's end to where the guide now
+ * R4: after an EPG sync, move what was booked by hand to where its programme is now (recordingGuideStart.mts), and each pending or running schedule's end to where the guide now
  * says its programme ends (services/recordingGuideEnd.mts has the rules), and re-arm the
  * hard stop of any running one whose end moved. Never throws.
  */
@@ -1139,7 +1168,7 @@ function followGuide({ now = Date.now() }: { now?: number } = {}): GuideMove[] {
         return [];
     }
     for (const change of changes) {
-        const entry = active.get(change.id);
+        const entry = active.get(change.id); if (change.start) movedInGuide(change.id);
         if (entry) armHardStop(change.id, entry);
     }
     return changes;
@@ -1215,7 +1244,7 @@ export {
 };
 export { cancelScheduled, cancelOffBooking, deleteRecording } from './recordingRemoval.mts';
 // Schedules (recordingSchedules.mts); linkGame is for tests: a schedule linked to its game
-export { scheduleFromProgram, linkGame, listScheduled, chooseScheduled, editScheduled, moveScheduled } from './recordingSchedules.mts';
+export { scheduleFromProgram, linkGame, listScheduled, chooseScheduled, chooseChecked, editScheduled, moveScheduled } from './recordingSchedules.mts';
 export type { ProgramAsk, MadeSchedule, Edited } from './recordingSchedules.mts';
 export { get as getFolderHealth } from './recordingFolderHealth.mts';
 // Playable files (recordingMedia.mts)
@@ -1248,7 +1277,9 @@ export {
 };
 
 // The parts run the engine's own steps: an edit times a running recording's stop again, a cancel or a deletion ends it, a restart what it does (recordingStartup.mts).
-schedules.wire({ armHardStop });
+schedules.wire({ armHardStop, async wouldSpare(schedule, settings) { // as tick() weighs a start
+    const joinKey = await sharedRecordingKey(schedule, settings), outlasts = !joinKey || recordingWindow(schedule).floor > sharedUntil(joinKey);
+    return outlasts ? sparedBy(schedule, settings, () => ({ joinKey, full: recordingConnections() >= recordingSlots(settings) })) : null; } });
 removal.wire({ stopRecording, endSegmentCapture, continuations, unended });
 startup.wire({ setScheduleStatus, endSegmentCapture, followEvent, stopTimeOf, continuations });
 

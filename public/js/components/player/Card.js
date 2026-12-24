@@ -240,11 +240,10 @@ Object.assign(VideoPlayer.prototype, {
     initFloating() {
         const pip = document.getElementById('btn-pip');
         if (pip && !this.canFloat()) pip.textContent = 'Keep playing';
-        // Its window was closed (the browser pauses the video first), or sent back to the tab (it plays on)
+        // Out of its window, closed or sent back (nothing says which, for a paused picture): the player is back, as it was.
+        // #564: never stopped for being paused.
         const back = () => {
-            if (window.app?.currentPage === 'live' || !this._playing) return;
-            if (this.video.paused) this.userStop();
-            else window.app?.navigateTo?.('live');
+            if (window.app?.currentPage !== 'live' && this._playing) window.app?.navigateTo?.('live');
         };
         this.video?.addEventListener('leavepictureinpicture', () => setTimeout(back, 0));
         this.video?.addEventListener('webkitpresentationmodechanged', () => { if (this.video.webkitPresentationMode === 'inline') setTimeout(back, 0); });

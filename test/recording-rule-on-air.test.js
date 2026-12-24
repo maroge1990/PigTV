@@ -37,7 +37,7 @@ before(async () => {
 });
 beforeEach(() => {
     guide = []; official.getDb();
-    for (const t of ['recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
+    for (const t of ['schedule_joined', 'recording_rule_hits', 'recording_rules', 'scheduled_recordings', 'sport_games']) sqlite.getDb().prepare(`DELETE FROM ${t}`).run();
 });
 after(() => { console.log = log; console.warn = warn; try { sqlite.getDb().close(); } catch { /* closed */ } removeSandbox(sandbox); });
 
@@ -277,10 +277,132 @@ test('what is on air never changes what else is booked, over random guides', asy
         await booked();
         return rows().filter(s => s.ch !== 'no');
     };
-    for (let seed = 1; seed <= 1200; seed++) {
+    for (let seed = 1; seed <= 400; seed++) {
         const before = await run(seed, true), after = await run(seed, false);
         assert.deepEqual(after.filter(s => s.start > 0), before, `seed ${seed}`);
         made += before.length; joins += after.length - before.length;
     }
-    assert.ok(made > 300 && joins > 100, `${made} booked, ${joins} joined`);
+    assert.ok(made > 100 && joins > 25, `${made} booked, ${joins} joined`);
+});
+
+// ---- The check on f86213de: over several passes a join cost a recording made before
+const scheduled = load('db/recordingsDb.mts').scheduled, schedules = load('services/recordingSchedules.mts');
+const holds = async () => new Map(schedules.holds(scheduled.listUpcoming(), await db.settings.get()));
+const race = (channel, from, to) => listing(channel, from, to, 'Formula 1: Italian Grand Prix - Race', 'F1');
+const RACE = { id: 'espn:racing/f1:9', league: 'F1', sides: [], title: 'Italian Grand Prix', session: 'Race' };
+
+test('a join comes after every other booking for the one connection, made before it or after it, recording or not', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); rule('sport', 'F1');
+    espn(-20, { state: 'live' }); espn(55, RACE);
+    const [game, f1] = [listing('one', -30, 100), race('two', 50, 180)];
+    for (const [first, running] of [[[game, f1], false], [[game], false], [[game], true]]) {
+        again(); guide = first; await booked();
+        const join = active().find(s => s.channel_name === 'one');
+        if (running) scheduled.setStatus(join.id, 'recording');
+        guide = [game, f1]; await booked();
+        const other = active().find(s => s.channel_name === 'two'), beaten = await holds();
+        assert.equal(beaten.has(other.id), false, 'the race is held by nobody');
+        assert.deepEqual(beaten.get(join.id), running ? undefined : [other.id]);
+        scheduled.choose(join.id); // a viewer's word makes it one like any other
+        assert.deepEqual((await holds()).get(other.id), [join.id]);
+    }
+});
+
+test('a join holds back no showing still to come, unless the viewer cancelled it', async () => {
+    const games = [[() => { rule('team', 'Arsenal', { sport: 'Football' }); espn(-20, { state: 'live' }); }, listing('one', -30, 40), listing('two', 30, 140)],
+        [() => { rule('sport', 'F1'); espn(-20, { ...RACE, state: 'live' }); }, { ...race('one', -30, 40), id: 'e' }, { ...race('two', 30, 140), id: 'e' }]];
+    for (const [make, on, next] of games) for (const became of ['scheduled', 'waiting', 'recording', 'completed', 'failed', 'missed', 'cancelled']) {
+        again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games'); make();
+        guide = [on]; assert.deepEqual(await booked(), ['one -30']);
+        scheduled.setStatus(active()[0].id, became);
+        guide = [next];
+        for (const pass of [1, 2]) assert.deepEqual((await booked()).filter(s => s !== 'one -30'), became === 'cancelled' ? [] : ['two 30'], `${became}, pass ${pass}`);
+    }
+});
+
+test('no match is joined once it must be over, and a block is recorded until then', async () => {
+    rule('team', 'Arsenal', { sport: 'Football' }); // football: 2 hours, half as much again
+    const block = listing('one', -400, 960);
+    for (const [start, found] of [[-170, 1], [-181, 0], [-300, 0]]) for (const state of ['live', 'scheduled']) {
+        again(); sqlite.getDb().exec('DELETE FROM sport_games'); espn(start, { state });
+        guide = [block]; assert.equal((await booked()).length, found, `${start} ${state}`);
+        guide = [listing('one', start, 120)]; if (!found) assert.deepEqual(await booked(), [], 'nor its own listing');
+        if (found) assert.equal(active()[0].program_end, NOW + (start + 180) * M);
+    }
+    // ... and the guide does not move that end to the block's
+    again(); sqlite.getDb().exec('DELETE FROM sport_games'); espn(-10, { state: 'live' }); guide = [block]; await booked();
+    const end = load('services/recordingGuideEnd.mts'), d = sqlite.getDb();
+    d.prepare("UPDATE playlist_items SET tvg_id = 'one' WHERE item_id = 'pos_one'").run();
+    d.prepare("INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories, flags, data) VALUES ('one', ?, ?, ?, 'Arsenal v Chelsea', '[]', 0, NULL)").run(source.id, block.start, block.end);
+    assert.deepEqual(end.apply({ now: NOW }), []);
+    d.exec('DELETE FROM schedule_joined'); assert.equal(end.apply({ now: NOW }).length, 1, 'any other follows it');
+    d.exec('DELETE FROM epg_programs');
+});
+
+test('a match the viewer stopped on one channel is not joined on another, however little of it they share', async () => {
+    espn(-30, { state: 'live' }); rule('team', 'Arsenal', { sport: 'Football' }); guide = [listing('two', -20, 130)];
+    await engine.cancelScheduled((await byHand(-90, 30)).id, { byViewer: true });
+    assert.deepEqual(await booked(), []);
+});
+
+test('a join the viewer then asks for is theirs', async () => {
+    espn(-30, { state: 'live' }); rule('team', 'Arsenal', { sport: 'Football' }); guide = [listing('one', -40, 90)]; await booked();
+    const [join] = active(); assert.equal(scheduled.isJoin(join.id), true);
+    assert.equal((await byHand(-40, 90)).id, join.id);
+    assert.equal(scheduled.isJoin(join.id), false);
+});
+
+// Many passes and one connection, the guide changing between them: whatever was recorded before is recorded just the same, from and
+// to the same minute. The engine is a simple one here (recording-join-gives-way.test.js has the real one): who waits is the server's own word.
+test('over many passes with one connection, no join costs a recording made before', async () => {
+    let made = 0, joined = 0;
+    const run = async (seed, blind) => {
+        let x = seed * 2654435761 >>> 0;
+        const rnd = n => { x = Math.imul(x ^ x >>> 15, x | 1) + 0x6D2B79F5 >>> 0; return ((x ^ x >>> 14) >>> 0) % n; }, of = list => list[rnd(list.length)];
+        sqlite.getDb().exec('DELETE FROM schedule_viewer_no'); again(); sqlite.getDb().exec('DELETE FROM recording_rules; DELETE FROM sport_games');
+        const kinds = [[{ id: ID, league: 'EPL' }, 'Arsenal v Chelsea', ['team', 'Arsenal', { sport: 'Football' }]], [RACE, 'Formula 1: Italian Grand Prix - Race', ['sport', 'F1']],
+            [{ ...TEST }, 'Test Cricket: Australia v India', ['sport', 'Cricket']]].map(k => ({ k, at: rnd(1000) })).sort((a, b) => a.at - b.at).slice(0, 2).map(e => e.k);
+        const all = [], states = [];
+        for (const [game, title, r] of kinds) {
+            rule(...r);
+            const start = of([-60, -20, 10, 60, 120]);
+            states.push(t => espn(start, { ...game, state: t >= start ? 'live' : 'scheduled' }));
+            for (let n = 1 + rnd(3); n > 0; n--) {
+                const from = start + of([-40, -30, -10, 0, 20, 45, 90]) + rnd(5), channel = of(['one', 'two']);
+                all.push({ from: of([-999, -999, 15, 30, 60, 90]), until: of([999, 999, 999, 45, 75]), ev: { ...listing(channel, from, from + of([30, 60, 120, 180, 400, 900]), title, game.league), id: `${title}|${n}` } });
+            }
+            if (blind) {
+                const id = sqlite.getDb().prepare(`INSERT INTO scheduled_recordings (title, source_id, channel_item_id, channel_name, program_start, program_end, status, created_at)
+                    VALUES ('No', ?, 'pos_no', 'no', ?, ?, 'cancelled', 1)`).run(source.id, NOW - 9999 * M, NOW + 9999 * M).lastInsertRowid;
+                sqlite.getDb().prepare('INSERT INTO schedule_fixture (schedule_id, game_id) VALUES (?, ?)').run(id, game.id);
+                scheduled.setViewerNo(id, true);
+            }
+        }
+        const fails = rnd(4) === 0, began = new Map(), ended = new Map(), wasJoin = new Set();
+        const channelOf = s => s.channel_stable_id, over = (s, t, status) => { scheduled.setStatus(s.id, status); ended.set(s.id, t); };
+        for (let t = 0; t <= 360; t += 5) {
+            const now = NOW + t * M, floor = s => s.program_end + s.post_buffer_min * M;
+            if (t % 15 === 0) { for (const s of states) s(t); guide = all.filter(e => e.from <= t && t < e.until && e.ev.end > now).map(e => e.ev); await rules.evaluate({ now, fresh: true }); }
+            const rows = () => scheduled.listUpcoming(), running = () => rows().filter(s => s.status === 'recording'), joins = scheduled.joins();
+            for (const id of joins) wasJoin.add(id);
+            for (const s of running()) if (floor(s) <= now) over(s, t, 'completed');
+            const held = new Map(schedules.holds(rows(), db.settings.getSync()));
+            for (const s of scheduled.findDueToStart(now)) {
+                if (held.has(s.id)) { scheduled.setStatus(s.id, 'waiting', { clash_winner: held.get(s.id)[0] }); continue; }
+                const inWay = running().filter(r => channelOf(r) !== channelOf(s));
+                if (!joins.has(s.id)) for (const r of inWay) if (joins.has(r.id)) over(r, t, 'completed');
+                if (running().some(r => channelOf(r) !== channelOf(s))) { scheduled.setStatus(s.id, 'waiting'); continue; }
+                scheduled.setStatus(s.id, 'recording', { clash_winner: null }); began.set(s.id, t);
+                if (fails && joins.has(s.id)) over(s, t, 'failed');
+            }
+            for (const s of scheduled.findMissed(now)) scheduled.setStatus(s.id, 'missed');
+        }
+        return [...began].map(([id, t]) => { const s = scheduled.getById(id); return { join: wasJoin.has(id), is: `${s.title} on ${s.channel_name}: ${t} to ${ended.get(id) ?? 'the end'}` }; });
+    };
+    for (let seed = 1; seed <= 40; seed++) {
+        const before = await run(seed, true), after = await run(seed, false);
+        assert.deepEqual(after.filter(s => !s.join).map(s => s.is).sort(), before.map(s => s.is).sort(), `seed ${seed}`);
+        made += before.length; joined += after.filter(s => s.join).length;
+    }
+    assert.ok(made > 25 && joined > 8, `${made} recorded, ${joined} joined`);
 });

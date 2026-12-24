@@ -1,6 +1,8 @@
 import { inspect, format } from 'node:util';
 import { redact, stripUrls } from '../redact.mts';
 import { maskSecrets } from '../services/secretMask.mts';
+import { keep, keeping } from '../services/logFiles.mts';
+import { keptText } from '../services/logKeep.mts';
 
 // Every line the server logs goes through here, so a log call that forgets redact() still prints nothing it should not. Its
 // own module, so index.mts (and each worker thread, which has a console of its own) can have it done before the next
@@ -43,5 +45,7 @@ for (const [level, problem] of [['log', false], ['info', false], ['debug', false
         let line: string;
         try { line = lineOf(args, problem); } catch { line = '[a line that could not be written]'; }
         print('%s', line);
+        // The copy kept for 30 days holds less (services/logKeep.mts).
+        if (keeping()) { try { const kept = keptText(args); if (kept !== null) keep(kept); } catch { /* printed already */ } }
     };
 }

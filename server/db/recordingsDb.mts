@@ -292,6 +292,13 @@ function initSchema() {
         db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_viewer_no_gone AFTER DELETE ON scheduled_recordings
             BEGIN DELETE FROM schedule_viewer_no WHERE schedule_id = OLD.id; END;`);
     } catch (e) { /* a partial test db */ }
+    // A rule's booking of a broadcast already on air (ruleCandidates.onAir): a join. It never costs a booking PigTV would make without
+    // it: `joins`. `cut`: it ends before its listing does (a channel's block). Older builds ignore the table.
+    db.exec('CREATE TABLE IF NOT EXISTS schedule_joined (schedule_id INTEGER PRIMARY KEY, cut INTEGER NOT NULL DEFAULT 0)');
+    try {
+        db.exec(`CREATE TRIGGER IF NOT EXISTS schedule_joined_gone AFTER DELETE ON scheduled_recordings
+            BEGIN DELETE FROM schedule_joined WHERE schedule_id = OLD.id; END;`);
+    } catch (e) { /* a partial test db */ }
     // ... and whether a viewer has changed a rule's booking since (its start early or finish late): then no rule cancels it for its game's new date
     try {
         db.exec('ALTER TABLE schedule_rule_made ADD COLUMN changed INTEGER NOT NULL DEFAULT 0');
@@ -356,6 +363,11 @@ function initSchema() {
         db.exec('ALTER TABLE scheduled_recordings ADD COLUMN clash_winner INTEGER');
     } catch (e) { /* already present */ }
 
+    // D-97: what the guide listed around a booking's programme when it last had it at its time (recordingGuideStart). Its own
+    // table: a schedule's row is given out whole. Older builds ignore it.
+    db.exec(`CREATE TABLE IF NOT EXISTS schedule_airing (schedule_id INTEGER PRIMARY KEY, note TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS schedule_airing_gone AFTER DELETE ON scheduled_recordings BEGIN DELETE FROM schedule_airing WHERE schedule_id = OLD.id; END;`);
+
     // #217: the fixture game a schedule records (the score collector's id: a team rule's game, or a client's `gameId`),
     // and where it stops instead of program_end + post-buffer while that game runs past it (recordingGuideEnd.eventStop);
     // both NULL for every schedule before 0434 and every non-sport one.
@@ -410,8 +422,11 @@ function __resetInitForTests() { initialized = false; }
 
 function row<T>(x: T): NonNullable<T> | null { return x || null; }
 
+/** `s` is a join (schedule_joined): not cancelled, nor chosen by a viewer. */
+export const JOINED = "(s.chosen_at IS NULL AND s.status <> 'cancelled' AND EXISTS (SELECT 1 FROM schedule_joined j WHERE j.schedule_id = s.id))";
+
 const scheduled = {
-    create(data: NewSchedule): ScheduledRow {
+    create(data: NewSchedule, joined: { cut: boolean } | null = null): ScheduledRow {
         const db = getDb();
         initSchema();
         const stmt = db.prepare(`
@@ -432,6 +447,7 @@ const scheduled = {
             if (ruleId !== null) {
                 db.prepare('INSERT OR REPLACE INTO schedule_rule_made (schedule_id, rule_id) VALUES (?, ?)').run(made.lastInsertRowid, ruleId);
             }
+            if (joined) db.prepare('INSERT OR REPLACE INTO schedule_joined (schedule_id, cut) VALUES (?, ?)').run(made.lastInsertRowid, joined.cut ? 1 : 0);
             return made;
         })();
         return this.getById(info.lastInsertRowid)!;
@@ -478,6 +494,20 @@ const scheduled = {
     isKept(id: number): boolean {
         return Boolean(getDb().prepare('SELECT 1 FROM scheduled_recordings s LEFT JOIN schedule_rule_made m ON m.schedule_id = s.id WHERE s.id = ? AND (s.chosen_at IS NOT NULL OR m.changed = 1)').get(id));
     },
+
+    /** The joins (schedule_joined) not over yet. One a viewer chose is a booking like any other. */
+    joins(): Set<number> {
+        initSchema();
+        return new Set(getDb().prepare<[], { id: number }>("SELECT s.id FROM schedule_joined j JOIN scheduled_recordings s ON s.id = j.schedule_id WHERE s.status IN ('scheduled', 'waiting', 'recording') AND s.chosen_at IS NULL").all().map(r => r.id));
+    },
+
+    /** Whether a booking is a join, over or not; not one that was cancelled: that was somebody's word on the game. */
+    isJoin(id: number): boolean {
+        return Boolean(getDb().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.id = ? AND ${JOINED}`).get(id));
+    },
+
+    /** A viewer asked for it themselves: no join any more. */
+    unjoin(id: number): void { getDb().prepare('DELETE FROM schedule_joined WHERE schedule_id = ?').run(id); },
 
     /** Schedule id -> the sport game it records (#345), for the schedules that have one. */
     gameIds(): Map<number, string> {
@@ -541,16 +571,17 @@ const scheduled = {
      * whose airing overlaps it: another day of a multi-day match (a cricket Test) is its own schedule, while the same
      * airing on another channel is still the same. The airing is the guide slot it was made for (`program_end_original`
      * once recordingGuideEnd has moved the end; an event stop is never part of it), so a recording's extension does not
-     * swallow a separately listed airing that starts inside it.
+     * swallow a separately listed airing that starts inside it. With a window a join does not count either: the airing is
+     * booked as if it were not there.
      */
     findActiveByGame(gameId: string, start: number | null = null, end: number | null = null, excludeId: number | null = null, notOf: ((gameId: string, start: number, end: number) => boolean) | null = null): ScheduledRow | null {
         initSchema();
         const windowed = Number.isFinite(start) && Number.isFinite(end) && end! > start!;
         const params = [gameId, ...(windowed ? [end, start] : []), ...(excludeId != null ? [excludeId] : [])];
         return row(getDb().prepare<unknown[], ScheduledRow>(`
-            SELECT * FROM scheduled_recordings
+            SELECT * FROM scheduled_recordings s
             WHERE sport_game_id = ? AND status IN ('scheduled', 'recording', 'waiting') AND COALESCE(cancelling, 0) = 0
-              ${windowed ? 'AND program_start < ? AND COALESCE(program_end_original, program_end) > ?' : ''}
+              ${windowed ? `AND program_start < ? AND COALESCE(program_end_original, program_end) > ? AND NOT ${JOINED}` : ''}
               ${excludeId != null ? 'AND id != ?' : ''}
             ORDER BY id
         `).all(...params).find(s => !notOf?.(gameId, s.program_start, s.program_end_original ?? s.program_end)));

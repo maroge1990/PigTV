@@ -252,7 +252,8 @@ Object.assign(RecordingsPage.prototype, {
 
     async setWatched(items, watched) {
         try {
-            await Promise.all(items.map(i => API.recordings.setPosition(i.id, 0, watched)));
+            // #564: the flag alone, so the place kept for Resume stays (C-M recordingWatchedFlag)
+            await Promise.all(items.map(i => API.recordings.setPosition(i.id, undefined, watched)));
         } catch (err) {
             UI.toast(UI.errorText(err, 'Could not change it.'), { kind: 'error' });
         }

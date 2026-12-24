@@ -77,6 +77,7 @@ class App {
         // Handle browser back/forward buttons
         window.addEventListener('popstate', (e) => {
             this.closePopUps();
+            if (this.pages.recordings?.steppedBack?.(e.state)) return;
             // A state-less entry (the first one, or a hand-typed hash) is read from the hash like a start-up.
             // An entry naming a page that no longer exists ({page:'home'}, written before 0535) goes to Sport (navigateTo).
             const route = e.state?.page ? { page: e.state.page, sub: e.state.sub } : this.parseHash(window.location.hash.slice(1));
@@ -89,6 +90,7 @@ class App {
         // Navigate to the page from the URL hash, or Sport (also for an old #live or #home link); the entry is
         // replaced, so Back does not return to the old hash. The splash goes as soon as that page is shown.
         const route = this.parseHash(window.location.hash.slice(1)); // Remove #
+        this.pages.recordings?.dropStep?.(); // reloaded with a recording open: its history entry goes
         this.navigateTo(route.page, 'replace', route.sub);
         this.hideSplash();
         this.player.offerAfterReload();
