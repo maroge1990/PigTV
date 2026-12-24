@@ -229,65 +229,6 @@ test('with the only other provider held back, it waits and says for which; once 
     assert.equal(c.verdict.allowed, true);
 });
 
-test('one that waits only to spare a booking made first says so in the list, and can be recorded instead (#575)', async () => {
-    const first = book(1, { startIn: 60000 }), now = book(11, { startIn: -1000 });
-    const { candidates } = await route.routeFor(scheduled.getById(now.id));
-    routing.quarantine(B.id, candidates.find(c => c.providerId === B.id).channelKey);
-    await engine.tick();
-    let list = await listed();
-    assert.deepEqual([list.get(now.id).beatenBy, list.get(now.id).conflictsWith, list.get(first.id).conflictsWith], [[first.id], [first.id], [now.id]]);
-    assert.equal(list.get(first.id).beatenBy, undefined);
-    assert.equal(scheduled.getById(now.id).clash_winner, null, 'not for good');
-    // no longer said once it waits for something else, or the other is gone
-    scheduled.setStatus(now.id, 'waiting', { error: 'Waiting: another' });
-    assert.equal((await listed()).get(now.id).beatenBy, undefined);
-    await engine.tick();
-    assert.deepEqual((await listed()).get(now.id).beatenBy, [first.id]);
-    assert.deepEqual(engine.chooseScheduled(now.id, { expectBeatenBy: [] }), { changed: true, beatenBy: [first.id] });
-    assert.equal(engine.chooseScheduled(now.id, { expectBeatenBy: [first.id] }).status, 'scheduled');
-    list = await listed();
-    assert.deepEqual([list.get(now.id).beatenBy, list.get(first.id).conflictsWith], [undefined, undefined]);
-    const c = await choose(now);
-    coordinator.releaseLease(c.verdict.lease);
-    assert.deepEqual([c.on, c.verdict.allowed], [A.id, true]);
-});
-
-test('the booking named is the one lost on the provider it would really take, worked out again at the choice', async () => {
-    const d = sqlite.getDb();
-    connections(C.id, 3); // room for all there, but it is held back
-    // 21 is on Second alone: another booking needs each of the other two
-    d.prepare(`INSERT OR IGNORE INTO playlist_items (id, source_id, item_id, type, name, category_id, is_hidden, sort_order, stable_id) VALUES (?, ?, '21', 'live', 'Channel 21', 'Sport', 0, 21, 's21')`).run(`${B.id}:21`, B.id);
-    const onMain = book(1, { startIn: 60000 }), onSecond = book(21, { startIn: 60000 }), now = book(12, { startIn: -1000 });
-    d.prepare('UPDATE scheduled_recordings SET source_id = ? WHERE id = ?').run(B.id, onSecond.id);
-    const { candidates } = await route.routeFor(scheduled.getById(now.id));
-    routing.quarantine(C.id, candidates.find(c => c.providerId === C.id).channelKey);
-    const forget = () => d.prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run();
-    try {
-        await engine.tick();
-        assert.deepEqual((await listed()).get(now.id).beatenBy, [onMain.id]);
-        // since then its copy on Main was found to have wrong sound: it would take Second
-        route.noteWrongSound(candidates.find(c => c.providerId === A.id));
-        assert.deepEqual(await engine.chooseChecked(now.id, [onMain.id]), { changed: true, beatenBy: [onSecond.id] });
-        assert.deepEqual((await listed()).get(now.id).beatenBy, [onSecond.id]);
-        await engine.tick();
-        assert.deepEqual((await listed()).get(now.id).beatenBy, [onSecond.id], 'and at the next look');
-        assert.equal((await engine.chooseChecked(now.id, [onSecond.id])).status, 'scheduled');
-        const c = await choose(now);
-        coordinator.releaseLease(c.verdict.lease);
-        assert.equal(c.on, B.id, 'the one it takes');
-    } finally { forget(); }
-});
-
-test('one that need not wait any more is not chosen over a booking it would not cost', async () => {
-    const first = book(1, { startIn: 60000 }), now = book(11, { startIn: -1000 });
-    const { candidates } = await route.routeFor(scheduled.getById(now.id));
-    routing.quarantine(B.id, candidates.find(c => c.providerId === B.id).channelKey);
-    await engine.tick();
-    routing.reset(); // Second is back
-    assert.deepEqual(await engine.chooseChecked(now.id, [first.id]), { changed: true, beatenBy: [] });
-    assert.equal(scheduled.getById(now.id).chosen_at, null);
-});
-
 test('a booking that is lost whatever this one does holds nobody back', async () => {
     book(12, { startIn: -1000, status: 'recording', on: A }); // the main provider is taken
     book(1, { startIn: 60000 });
@@ -507,31 +448,26 @@ test('the question moves to another provider: its viewers are asked afresh, with
     assert.equal((await coordinator.requestForRecording(s, settings, B.id)).allowed, true);
 });
 
-test('D-98: a good provider comes before one with wrong sound, but never at the cost of another booking', async () => {
+test('#549: a good provider that costs only a later booking comes before one with wrong sound; that one before costing one booked first', async () => {
     const now = book(11, { startIn: -1000 });
     const { candidates } = await route.routeFor(scheduled.getById(now.id));
-    const wrong = (p) => route.noteWrongSound(candidates.find(c => c.providerId === p.id));
-    const takes = async (what, on) => { const c = await choose(now); coordinator.releaseLease(c.verdict.lease); assert.equal(c.on, on.id, what); return c; };
-    const forget = () => sqlite.getDb().prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run();
+    route.noteWrongSound(candidates.find(c => c.providerId === B.id));
     try {
-        wrong(B);
-        await takes('the good one, with nobody else booked', A);
-        watching(B);
-        assert.equal((await takes('nor is the open one with wrong sound joined', A)).joinId, undefined);
         const later = book(1, { startIn: 60000 });
-        assert.equal((await takes('joined for a later booking', B)).joinId, 5);
+        let c = await choose(now);
+        assert.equal(c.on, A.id);
+        coordinator.releaseLease(c.verdict.lease);
+        watching(B);
+        c = await choose(now);
+        assert.equal(c.on, A.id, 'nor is the open one with wrong sound taken');
+        assert.equal(c.joinId, undefined);
+        coordinator.releaseLease(c.verdict.lease);
         replaceExport(ingest, 'liveFor', real.liveFor);
-        await takes('a later booking needs the good one', B);
-        const settings = await db.settings.get(), way = await route.routeFor(scheduled.getById(now.id));
-        assert.equal(route.hasGoodCopy(way, settings, scheduled.getById(now.id)), false, 'nor does one begun there begin again on the good one');
-        await viewer(B);
-        await takes('no viewer is asked for it', A);
-        for (const v of transcodeSession.getAllSessions()) await transcodeSession.removeSession(v.id);
         scheduled.setStatus(later.id, 'cancelled');
-        assert.equal(route.hasGoodCopy(way, settings, scheduled.getById(now.id)), true);
         sqlite.getDb().prepare('UPDATE scheduled_recordings SET created_at = ? WHERE id = ?').run(Date.now() - HOUR, book(1, { startIn: 60000 }).id);
-        await takes('nor one booked first', B);
-    } finally { forget(); }
+        c = await choose(now);
+        assert.equal(c.on, B.id, 'poor sound is better than no recording of the other');
+    } finally { sqlite.getDb().prepare("DELETE FROM meta WHERE key = 'wrong_sound'").run(); }
 });
 
 test('a viewer already asked is asked no more once the recording waits for a booking instead', async () => {

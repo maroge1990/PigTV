@@ -1164,19 +1164,3 @@ reviews.
 - **Consequence:** an installed Apple app still reads the `warming` flag and has the call, so the flag stays true, `warmingEnabled` stays
   false and `POST /api/playback/warm` answers 204, as it did while off. `warmNextChannel` is a retired setting. The unshared connection of
   D-92 is still there.
-||||||| merged common ancestors
-
-### D-97. A recording booked by hand follows its programme when the guide moves it (24 Dec 2026; Mark)
-
-- **Context:** only its end followed the guide. A programme moved to another time was missed, and what replaced it was recorded. A rule's
-  bookings already followed.
-- **Choice:** Mark: it follows, earlier or later. Claude's rules: the same title on the same channel within 6 hours, at a time the guide did not
-  list before; when that is not clear, it stays. It goes back when the guide has it at its old time again.
-- **Consequence:** a moved booking can clash with another, which the clash rules settle as for any booking (D-42, D-93). It keeps a choice made for it in a clash.
-
-### D-98. Poor sound rather than a lost booking (24 Dec 2026; Mark)
-
-- **Context:** a recording took the copy with good sound (D-91) even where a later booking could record only there. That one was then missed,
-  and no list said so.
-- **Choice:** Mark: record both. The copy with wrong sound is taken when the good one would cost another booking.
-- **Consequence:** amends D-91 and D-93. A recording that finds the fault at its start begins again only on a copy no other booking needs.

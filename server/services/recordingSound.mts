@@ -48,7 +48,7 @@ function roomToStart(settings: Settings): boolean {
     return checkRecordingsFolder(segments.workRoot(), minFreeGBOf(settings)).ok && !segments.folderProblem();
 }
 
-/** Ends a recording that has just started when another copy of its channel is free and no other booking needs that one: onCaptureExit then begins it again (beginAgain). */
+/** Ends a recording that has just started when another copy of its channel is free: onCaptureExit then begins it again (beginAgain). */
 export async function lookForAnother(entry: CaptureEntry, stopTime: StopTime): Promise<void> {
     const { schedule } = entry;
     const stays = (): boolean => !entry.route.multi || entry.segmented.epoch > 1 || entry.stopRequested || !!entry.leaveForRestart || active.get(schedule.id) !== entry ||
@@ -58,7 +58,7 @@ export async function lookForAnother(entry: CaptureEntry, stopTime: StopTime): P
     try {
         if (stays()) return;
         const settings = await settingsDb.get(), route = await routeFor(schedule);
-        if (stays() || !hasGoodCopy(route, settings, schedule) || !roomToStart(settings)) return;
+        if (stays() || !hasGoodCopy(route, settings) || !roomToStart(settings)) return;
         begunAgain.add(schedule.id);
         entry.beginAgain = true;
         stopStallWatch(entry);
