@@ -170,6 +170,20 @@ test('a game whose start moves before the guide does is followed once the guide 
     assert.equal(times(s.id)[0], 2 * H);
 });
 
+test('a game moved away and then to a little after its first time is recorded at that first time', async () => {
+    for (const late of [5, 30, 45]) {
+        guide([airing(T)]);
+        const s = await bookGame();
+        plays(T + 4 * H); guide([other(T), airing(T + 4 * H)]); engine.followGuide();
+        assert.equal(times(s.id)[0], 4 * H);
+        plays(T + late * MIN - 10 * MIN); guide([other(T - H, T + late * MIN), airing(T + late * MIN)]); engine.followGuide();
+        assert.equal(times(s.id)[0], 0, `${late} minutes`);
+        engine.followGuide();
+        assert.equal(times(s.id)[0], 0, 'and stays');
+        clean();
+    }
+});
+
 test('it is recorded at its new time', async () => {
     guide([airing(T), other(T + H)]);
     const s = await bookGame();

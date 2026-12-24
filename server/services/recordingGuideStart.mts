@@ -130,9 +130,14 @@ export function noteAiring(db: Db, schedule: ScheduledRow): void {
     } catch (e) { console.warn(`[Recordings] Schedule #${schedule.id}: its programme could not be noted (${(e as Error).message}); looked at again after the next guide update`); }
 }
 
-/** Is its programme at the time it was made for again, when the guide has moved it from there? Not once that has begun, while it is listed where the booking is. */
+/**
+ * Is its programme at the time it was made for again, when the guide has moved it from there? Not once that has begun, while it is listed where the booking is.
+ * Its game may begin in that time again though the guide has it some minutes off: that counts when the game is not where the booking is now.
+ */
 function isBack(db: Db, schedule: ScheduledRow, note: Note, here: Airing | null, now: number): boolean {
     if (!note.made || near(note.made.start, schedule.program_start)) return false;
+    const game = startOf(note.game);
+    if (game !== null && holds(note.made, game) && !holds({ start: schedule.program_start, end: schedule.program_end_original ?? schedule.program_end }, game)) return note.made.end > now;
     const airing = airingAt({ ...schedule, program_start: note.made.start }, around(db, note.guide, note.made.start), note);
     return !!airing && (here ? airing.start_time : airing.end_time) > now;
 }

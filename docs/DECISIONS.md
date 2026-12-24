@@ -1169,8 +1169,9 @@ reviews.
 
 - **Context:** only its end followed the guide. A programme moved to another time was missed, and what replaced it was recorded. A rule's
   bookings already followed.
-- **Choice:** Mark: it follows, earlier or later. Claude's rules, after five reviews each found a guide that would lose a recording: a guide
-  alone proves no move, so only a game is followed, when its official start moved too. Any other booking keeps its start.
+- **Choice:** Mark: games only (24 Dec, after the reviews; first any programme), up to 6 hours earlier or later. A guide alone proves no move
+  (each review found one that would lose a recording), so a game is followed when its official start moved too. Any other booking keeps its
+  start; following other shows is a future feature (Mark).
 - **Consequence:** a moved booking can clash with another, which the clash rules settle as for any booking (D-42, D-93). It keeps a choice made for it in a clash.
 
 ### D-98. Poor sound rather than a lost booking (24 Dec 2026; Mark)
