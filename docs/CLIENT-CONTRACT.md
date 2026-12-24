@@ -110,7 +110,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   (on-screen `S02E05` or xmltv_ns `1.4.0/1`; anything else is left out); `image`: the programme's artwork as
   `/api/logo/<key>` (the C-N rule: never the provider's address; `?size=` as for logos). #57's search (C-Y) answers
   the same fields. `title` is never null or empty here, in the search or in a channel's now and next: a programme the
-  guide lists without one is "No title" (#638), and a `series` rule for it is refused (400).
+  guide lists without one is "No title in the guide" (#638); a `series` rule for that is refused.
 - `recordings/{id}/markers`: `startMs`/`endMs`.
 - `recordings/{id}/thumbnails` (bearer, #378, flag `recordingThumbnails`): a finished recording's scrubbing previews as
   JPEG sprite sheets. 200 `{status: "ready", intervalSec, width: 320, height: 180, columns: 10, rows: 10, count, sheets:

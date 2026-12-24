@@ -694,7 +694,7 @@ function eventsFromProgrammes(channels: EventChannel[], progs: ProgrammeRow[], f
     const channelTokens = new Map<string, Set<string>>();
     const airings: EventAiring[] = [];
     for (const p of progs) {
-        if (!(p.end_time > p.start_time)) continue;
+        if (!(p.end_time > p.start_time) || !p.title?.trim()) continue; // #638: without a title it names no game
         let categories: string[] = [];
         if (p.categories) { try { categories = JSON.parse(p.categories) || []; } catch { categories = []; } }
         // S4 (0247): a row made from a slot's name belongs to that slot only; guide rows to every channel of the id.

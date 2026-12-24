@@ -96,17 +96,19 @@ test('#56: subtitle, episode, new and image where the guide knows them; absent w
 
 test('#638: a programme listed without a title has one wherever clients get it, and no series rule', async () => {
     const { byName } = await guide();
-    assert.deepEqual(byName['Entertainment One'].slice(4).map(p => p.title), ['No title', 'No title'], 'null and only spaces');
-    assert.deepEqual(byName.Bare.map(p => p.title), ['No title', 'No title'], 'null and empty');
+    assert.deepEqual(byName['Entertainment One'].slice(4).map(p => p.title), ['No title in the guide', 'No title in the guide'], 'null and only spaces');
+    assert.deepEqual(byName.Bare.map(p => p.title), ['No title in the guide', 'No title in the guide'], 'null and empty');
     const get = async (p, init) => { const r = await fetch(`${base}/api/library${p}`, { ...init, headers: { Authorization: `Bearer ${token}` } }); return { status: r.status, body: await r.json() }; };
     const bare = (await get('/channels?limit=50')).body.channels.find(c => c.name === 'Bare');
-    assert.equal(bare.now.title, 'No title');
-    assert.equal(bare.next.title, 'No title');
+    assert.equal(bare.now.title, 'No title in the guide');
+    assert.equal(bare.next.title, 'No title in the guide');
     const found = (await get('/search?q=Nameless')).body.programmes;
-    assert.deepEqual(found.map(p => [p.title, p.subtitle]), [['No title', 'Nameless Hour']], 'found by its subtitle');
+    assert.deepEqual(found.map(p => [p.title, p.subtitle]), [['No title in the guide', 'Nameless Hour']], 'found by its subtitle');
     const { validate } = load('services/recordingRules.mts');
-    const made = validate({ kind: 'series', match: 'No title', sourceId: bare.sourceId, channelId: bare.id });
+    const made = validate({ kind: 'series', match: 'No title in the guide', sourceId: bare.sourceId, channelId: bare.id });
     assert.match(made.error, /has no title/);
+    const real = validate({ kind: 'series', match: 'No title', sourceId: bare.sourceId, channelId: bare.id });
+    assert.equal(real.rule?.match, 'No title', 'a programme really called that keeps its rule');
 });
 
 test('#56: a live sport game\'s airing is live, its replay is not (from the built event list, never building one)', async () => {
@@ -121,6 +123,18 @@ test('#56: a live sport game\'s airing is live, its replay is not (from the buil
     assert.equal(espn[0].live, true);
     assert.equal(espn[1].title, 'Classic: Lakers v Celtics 2019');
     assert.ok(!('live' in espn[1]), 'a replay is not live');
+});
+
+test('#638: sport listings without a title leave the event list whole', async () => {
+    const events = load('services/sportsEvents.mts'), d = sqlite.getDb();
+    const ins = d.prepare('INSERT INTO epg_programs (channel_id, source_id, start_time, end_time, title, categories) VALUES (?, 99, ?, ?, ?, ?)');
+    const rows = [null, '', '  '].map((title, i) => ins.run('espn', NOW + (5 + i) * H, NOW + (6 + i) * H, title, JSON.stringify(['Sport', 'Basketball'])).lastInsertRowid);
+    try {
+        events.reset();
+        const listed = (await events.eventsFor({ hours: 72, include: 'all' })).events;
+        assert.ok(listed.some(e => /Lakers/.test(e.title)), 'the game is listed');
+        assert.ok(listed.every(e => e.title.trim() && e.aliases.every(a => a.trim())), 'no nameless one');
+    } finally { for (const id of rows) d.prepare('DELETE FROM epg_programs WHERE id = ?').run(id); events.reset(); }
 });
 
 test('#458: a sport listing its channel flags live is not live when it is a replay, or when the fixtures read for its time have no such game', async () => {
