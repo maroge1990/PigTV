@@ -507,7 +507,7 @@ function create(body: RuleBody, userId: number | null = null, { scheduled = null
         if (one) {
             // 1043 (Codex round 2 on Apple 1.4.2): Record on a game whose rule was switched off switches it on, never a
             // success that leaves it off
-            db().prepare(`UPDATE recording_rules SET enabled = 1 WHERE id = ? AND enabled = 0`).run(one.id);
+            db().prepare('UPDATE recording_rules SET enabled = 1, asked_at = ? WHERE id = ?').run(Date.now(), one.id);
             // 1045 (Apple 1.4.2 Codex fix check, high): Record again on a game whose schedule the viewer cancelled is
             // the viewer asking for it again: the rule's hits (which keep a cancelled schedule from being made again)
             // are cleared while nothing is scheduled, so the rule waits, and records, as it says
@@ -855,7 +855,8 @@ function shareJoins(pass: Pass): void {
     const share = db().prepare(`INSERT OR IGNORE INTO recording_rule_hits (rule_id, identity, schedule_id, created_at)
         SELECT r.id, h.identity, h.schedule_id, h.created_at FROM recording_rules r, recording_rule_hits h WHERE r.id = ? AND h.schedule_id = ?`);
     for (const id of scheduledDb.joins()) {
-        const game = scheduledDb.gameOf(scheduledDb.getById(id)!);
+        const join = scheduledDb.getById(id)!, game = scheduledDb.gameOf(join);
+        if (join.cancelling) continue; // a viewer may have asked for the game again meanwhile: joinRefused knows which came last
         for (const [rule, games] of pass.onAir ?? []) if (game && games.includes(game)) share.run(rule, id);
     }
 }
