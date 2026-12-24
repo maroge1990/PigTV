@@ -1,0 +1,32 @@
+From 8279d75fbd8893a76d8937d10dbc1349b9226b02 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 22:21:32 +0000
+Subject: [PATCH] test: a short sheet's height counts the home indicator, on
+ every iPhone
+
+The test's window is exactly an iPhone 17e's screen, so there the sheet is 14 pt taller than its rows, as drawn.
+
+Refs maroge1990/PigTV#460
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01PPvgnSCWCDCjRtjAtphLKA
+---
+ PigTVTests/PigPopUpSheetTests.swift | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/PigTVTests/PigPopUpSheetTests.swift b/PigTVTests/PigPopUpSheetTests.swift
+index 72260766..86d374de 100644
+--- a/PigTVTests/PigPopUpSheetTests.swift
++++ b/PigTVTests/PigPopUpSheetTests.swift
+@@ -127,7 +127,10 @@ final class PigPopUpSheetHostedTests: XCTestCase {
+         let (shown, _, _) = try await open(rows: 3)
+         let sheet = try XCTUnwrap(shown.element("pop.sheet"))
+         XCTAssertEqual(sheet.frame.width, phone.width, accuracy: 1, "a card's own width (500) gives way to the screen's")
+-        XCTAssertEqual(sheet.frame.height, 150, accuracy: 1)
++        // Its three rows, and what the home indicator keeps under them: the whole 34 pt when the window fills the screen
++        // (iPhone 17e), less when it is shorter than the screen (iPhone 17).
++        let foot = shown.window.safeAreaInsets.bottom
++        XCTAssertEqual(sheet.frame.height, 150 + foot - PigSheetMetrics.footOverlap(foot), accuracy: 1, "home indicator \(foot)")
+         XCTAssertGreaterThan(sheet.frame.minY, phone.height / 2)
+     }
+ 
