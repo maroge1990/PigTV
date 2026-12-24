@@ -40,7 +40,7 @@ import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHA
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
 import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider, keyToJoin,
-    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, CHANNEL_GONE, lookForChannels, noChannel } from './recordingRoute.mts';
+    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, sparedBy, CHANNEL_GONE, lookForChannels, noChannel } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
     captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
@@ -1049,7 +1049,7 @@ async function tick(): Promise<void> {
                 }
                 if (!verdict.allowed) {
                     // D-93: no `clash_winner`, which would hold it for good: it starts once a provider that costs nobody is free.
-                    if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); waitsToSpare(current.id, choice.beatenBy, { joinKey: joins, full: atCap }); continue; }
+                    if (choice.beatenBy) { waitForSlot(current, clashReason(choice.beatenBy)); waitsToSpare(current.id, choice.beatenBy); continue; }
                     // the reason it waits now; one that would join was not weighed against a clash: what it lost to stays
                     waitForSlot(current, verdict.reason, outlasts && verdict.reason !== CHANNEL_GONE ? null : current.clash_winner);
                     continue;
@@ -1139,8 +1139,7 @@ function followGuide({ now = Date.now() }: { now?: number } = {}): GuideMove[] {
         return [];
     }
     for (const change of changes) {
-        if (change.start) movedInGuide(change.id);
-        const entry = active.get(change.id);
+        const entry = active.get(change.id); if (change.start) movedInGuide(change.id);
         if (entry) armHardStop(change.id, entry);
     }
     return changes;
@@ -1249,7 +1248,9 @@ export {
 };
 
 // The parts run the engine's own steps: an edit times a running recording's stop again, a cancel or a deletion ends it, a restart what it does (recordingStartup.mts).
-schedules.wire({ armHardStop });
+schedules.wire({ armHardStop, async wouldSpare(schedule, settings) { // as tick() weighs a start
+    const joinKey = await sharedRecordingKey(schedule, settings), outlasts = !joinKey || recordingWindow(schedule).floor > sharedUntil(joinKey);
+    return outlasts ? sparedBy(schedule, settings, () => ({ joinKey, full: recordingConnections() >= recordingSlots(settings) })) : null; } });
 removal.wire({ stopRecording, endSegmentCapture, continuations, unended });
 startup.wire({ setScheduleStatus, endSegmentCapture, followEvent, stopTimeOf, continuations });
 
