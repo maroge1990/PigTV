@@ -229,6 +229,7 @@ build 27), and `audioEncode: true` on the one fallback after a `'fmt?'` decode f
   by its id, and to a programme by the times it has now. Scheduled (or moved) again at a time it was moved from, it is answered as it is
   now, with its new `program_start`, and nothing is made. When another episode is on at that time now and the ask's `description` is not that
   one's, nothing is made or moved: **409**, from `POST /api/recordings/schedule` with `code: "programme_moved"` and the booking's `scheduleId`.
+  The way out, which `error` says: cancel that booking, make this one, then make that one again at its new time.
 - Additive and safe: `/api/version` and `/api/info` fields; `waiting` rows; `finite`/`durationSec`/`videoRange`/`fps` in
   resolve `info`; unknown `/api/*` answers `404 {"error":"No such API endpoint"}`.
 

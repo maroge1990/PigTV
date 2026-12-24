@@ -84,7 +84,7 @@ function placeOf(old: ScheduledRow, made: WindowRow): number {
 }
 
 /** D-97: asked for at a time the guide has moved a booking from, where it has another episode now. */
-const OTHER_EPISODE = 'The guide has moved the episode you set to record at that time, and it still records at its new time. Another episode is on at that time now.';
+const OTHER_EPISODE = 'The guide has moved the episode you set to record at that time, and it still records at its new time. Another episode is on at that time now. To record both, cancel the one you have, set this one, then set the other again.';
 /** The slot a rule asks for is booked for another game (scheduleFromProgram). */
 class SlotTaken extends Error {}
 
