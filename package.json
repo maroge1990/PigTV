@@ -1,6 +1,6 @@
 {
     "name": "pigtv",
-    "version": "4.22.2",
+    "version": "4.22.3",
     "description": "Modern IPTV Player",
     "license": "GPL-3.0-only",
     "main": "server/index.mts",
