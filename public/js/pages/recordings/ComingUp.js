@@ -53,13 +53,17 @@ Object.assign(RecordingsPage.prototype, {
         return look.image ? `<img src="${UI.escape(look.image)}" alt="" loading="lazy" data-hide-broken>` : '';
     },
 
+    bookingTitles(ids) {
+        return ids.map(id => { const x = (this.data.upcoming || []).find(b => b.id === id); return x ? `${x.title} (${x.channel_name || 'unknown channel'})` : 'another recording'; }).join(', ');
+    },
+
     /**
      * #12: a clash is shown on each booking involved, never silent (D-28). D-42: the one scheduled first records
      * (`beatenBy` names who wins); the other waits until someone chooses it instead or cancels the winner.
      */
     clashText(item) {
         const clashes = Array.isArray(item.conflictsWith) && item.conflictsWith.length;
-        const titles = (ids) => ids.map(id => { const x = (this.data.upcoming || []).find(b => b.id === id); return x ? `${x.title} (${x.channel_name || 'unknown channel'})` : 'another recording'; }).join(', ');
+        const titles = (ids) => this.bookingTitles(ids);
         if (item.status === 'waiting' && item.error) return `Waiting: ${item.error}`;
         if (item.status === 'waiting') return 'Waiting for a provider someone is watching';
         if (!clashes) return '';
@@ -105,9 +109,13 @@ Object.assign(RecordingsPage.prototype, {
         const rule = this.ruleOf(item), byRule = item.rule_id && !(rule && rule.kind === 'game');
         const word = item.status === 'recording' ? 'Stop recording' : !byRule ? 'Cancel recording'
             : !rule ? 'Skip this recording' : rule.kind === 'series' ? 'Skip this episode' : 'Skip this game';
-        this.popUp({ ...this.popUpHead(item, [[item.channel_name, when].filter(Boolean).join(' · '), this.clashText(item)]), rows: [
+        const instead = this.isBeaten(item) && item.status !== 'recording';
+        // one recording now is never stopped, and one that has finished (it still holds this one back) is not lost
+        const atRisk = winners.filter(w => ['scheduled', 'waiting'].includes((this.data.upcoming || []).find(x => x.id === w)?.status));
+        this.popUp({ ...this.popUpHead(item, [[item.channel_name, when].filter(Boolean).join(' · '), this.clashText(item),
+            instead && `${atRisk.length ? `If you record this one instead, you may lose ${this.bookingTitles(atRisk)}. ` : ''}Other recordings at the same time may start late or be missed.`]), rows: [
             { label: word, danger: item.status === 'recording', run: () => this.cancelScheduled(id, { skip: !!byRule, shown: item }) },
-            this.isBeaten(item) && item.status !== 'recording' && { label: 'Record this one instead', run: () => this.chooseScheduled(id, winners) }
+            instead && { label: 'Record this one instead', run: () => this.chooseScheduled(id, winners) }
         ] });
     },
 
