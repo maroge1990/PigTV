@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 
 // The log is kept in data/logs/ for 30 days, past the container it was written by.
 const SERVER = path.join(__dirname, '../server');
-const { writer } = require(path.join(SERVER, 'services/logWriter.mts'));
+const { writer } = require(path.join(SERVER, 'services/logWriterChild.mts'));
 const { keptText, scrub, providerValues } = require(path.join(SERVER, 'services/logKeep.mts'));
 const DAY = 86400000, T = Date.parse('2026-12-23T10:00:00Z');
 

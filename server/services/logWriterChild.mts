@@ -88,7 +88,7 @@ export function writer(dir: string, limits: Limits = {}): (line: string, now?: n
     };
 }
 
-if (process.argv[1] && path.basename(process.argv[1]) === 'logWriter.mts') {
+if (process.argv[1] && path.basename(process.argv[1]) === 'logWriterChild.mts') {
     // The server ends the input when it stops; its signals are not ours to act on.
     for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => {});
     const write = writer(process.argv[2]!);
