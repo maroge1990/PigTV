@@ -389,7 +389,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
    but without a verdict of our own Comskip never replaces ours: they stay, and the status is `failed`. So it is, and tried again, when our look broke off and Comskip found none.
 
 - **A capture outranks it:** a run is stopped within a second of one starting (not waited for: the worker ends its ffmpeg, then itself, so
-  that no dead process is left to the server, which is process 1; killed after 5 s), goes back to `pending` with no try
+  that no dead process is left to the server, which is process 1; killed after 5 s; no other starts while anything of it still runs, as a read stuck on the share may), goes back to `pending` with no try
   spent, and starts from the beginning when nothing records.
 - **Failures:** three tries, 15 minutes and then 2 hours apart (`ad_detect_tries`, a table of its own so that no client row changes); the
   status stays `failed` in between. A Comskip that ran out of time on a file our look could not judge is not tried
@@ -401,6 +401,7 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   Four or more old clips of 1 to 11 minutes with sides as narrow as shrunk adverts have (5 to 16 of 384 columns, even on both sides), full silences in them and full
   screens between them, look like shrunk adverts too.
   Two shrunk breaks with more than 30 s between them that is dark or an old clip are both left unmarked, and so is one without a full silence.
+  An interview in a shrunk picture with even sides and one silence of 0.2 s, on a channel that shrinks its adverts, looks like a break.
 - **Limits:** the thresholds were set on six recordings (24 Dec 2026), nearly all sport. Ordinary television is barely tried.
 
 ## Ownership and cleanup

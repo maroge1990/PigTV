@@ -35,6 +35,7 @@ const MIN_BREAK = 50, MIN_SHRUNK = 60, MAX_BREAK = 660, MIN_CUT_RATE = 0.4, MIN_
 const MIN_SHRINKS = 4;
 const MIN_SIDE = 5, MAX_SIDE = 16;
 const MAX_UNTOLD = 30;
+const MIN_PROGRAMME = 3.5; // from the first to the last of the pictures that show it: 3, or 2 where they are far apart
 const FILM_SEC = 3600; // an hour in which most pictures do not reach the edges is a film with sides of its own, not a channel's adverts
 const AD_SPACING = 65; // no advert is longer, so between two of them the sound goes at least this often
 const AD_LENGTH = 40;  // and on average they are shorter than this
@@ -87,14 +88,21 @@ function mean(p: Uint8Array, y0: number, y1: number, x0: number, x1: number, ste
     return sum / n;
 }
 
-/** The width of the black strip at both sides of a picture shrunk a little; 0 when the picture reaches an edge, -1 when neither can be told (it is dark there, or the strips are wide or uneven: a split screen). */
-function narrowSides(p: Uint8Array): number {
+/**
+ * The black strips at the sides of a picture. `shrunk`: how wide they are when narrow and even; 0 when the picture reaches an edge, -1 when
+ * it cannot be told (it is dark there, or they are wide). `uneven`: one is narrow and the other clearly wider, as in a split screen: how
+ * wide that one is, below 0 for the left; else 0.
+ */
+function sides(p: Uint8Array): { shrunk: number; uneven: number } {
     const column = (x: number): number => mean(p, 10, 180, x, x + 1);
-    const strip = (at: (x: number) => number): number => { let w = 0; while (w <= MAX_SIDE + 1 && column(at(w)) < 22) w++; return w; };
+    const strip = (at: (x: number) => number): number => { let w = 0; while (w < WIDTH / 2 && column(at(w)) < 22) w++; return w; };
     const left = (x: number): number => x, right = (x: number): number => WIDTH - 1 - x;
-    const l = strip(left), r = strip(right), w = Math.min(l, r), at = l <= r ? left : right;
-    if (w < MIN_SIDE) return 0;
-    return w <= MAX_SIDE && Math.abs(l - r) <= 1 && column(at(w + 1)) - column(at(w - 2)) >= 12 ? w : -1;
+    const sharp = (at: (x: number) => number, w: number): boolean => w < WIDTH / 2 && column(at(w + 1)) - column(at(w - 2)) >= 12;
+    const l = strip(left), r = strip(right), w = Math.min(l, r);
+    if (w < MIN_SIDE) return { shrunk: 0, uneven: 0 };
+    if (w > MAX_SIDE || !sharp(l <= r ? left : right, w)) return { shrunk: -1, uneven: 0 };
+    if (Math.abs(l - r) <= 1) return { shrunk: w, uneven: 0 };
+    return { shrunk: -1, uneven: l > r ? (sharp(left, l) ? -l : 0) : sharp(right, r) ? r : 0 };
 }
 
 /** Takes the pictures and the sound as they are decoded, keeping only what the verdict needs. */
@@ -102,8 +110,9 @@ export class Watcher {
     times: number[] = [];
     changed: number[] = [];   // 1: this picture differs from the one before
     black: number[] = [];
-    shrunk: number[] = [];    // how many columns are black at each side, when that is a narrow, sharp-edged strip; 0 and -1: narrowSides
-    level: number[] = [];     // dB, one per 0.1 s
+    shrunk: number[] = [];    // both: sides()
+    uneven: number[] = [];
+    level: number[] = [];     // dB, one per 0.1 s; NaN where the file has no sound, which is not silence
     #now = new Uint8Array(FRAME_BYTES); // used again for every picture, as is #half: new ones pile up faster than they are cleared away
     #half = Buffer.alloc(FRAME_BYTES / 2);
     #edges: Buffer[] = [];    // each picture's edge directions, packed
@@ -123,7 +132,9 @@ export class Watcher {
         this.#before = grid;
         this.changed.push(diff / grid.length > 18 ? 1 : 0);
         this.black.push(mean(p, 8, 190, 0, WIDTH, 7) < 20 ? 1 : 0);
-        this.shrunk.push(narrowSides(p));
+        const { shrunk, uneven } = sides(p);
+        this.shrunk.push(shrunk);
+        this.uneven.push(uneven);
 
         const edges = this.#now.fill(0), packed = this.#half;
         for (let y = BORDER; y < HEIGHT - BORDER; y++) {
@@ -155,8 +166,9 @@ export class Watcher {
         if (!n || !(slot >= 0) || slot > MAX_HOURS * 36000) return;
         let sum = 0;
         for (let i = 0; i < n; i++) sum += samples.readInt16LE(i * 2) ** 2;
-        while (this.level.length <= slot) this.level.push(0);
-        this.level[slot] = Math.max(this.level[slot]!, 20 * Math.log10(Math.sqrt(sum / n) + 1));
+        while (this.level.length <= slot) this.level.push(NaN);
+        const db = 20 * Math.log10(Math.sqrt(sum / n) + 1);
+        if (!(this.level[slot]! >= db)) this.level[slot] = db;
     }
 
     /** The marks of one stretch: groups of edges that stayed where they were. */
@@ -210,10 +222,10 @@ export class Watcher {
     }
 }
 
-export interface Seen { times: number[]; changed: number[]; black: number[]; shrunk: number[]; level: number[] }
+export interface Seen { times: number[]; changed: number[]; black: number[]; shrunk: number[]; uneven: number[]; level: number[] }
 
 /** The breaks, from what was seen and heard; `marks[k][f]`: mark k shows in picture f. */
-export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uint8Array[]): Verdict {
+export function judge({ times, changed, black, shrunk, uneven, level }: Seen, marks: Uint8Array[]): Verdict {
     const n = times.length, end = Math.max(level.length / 10, times.at(-1) ?? 0);
     const no = (why: string): Verdict => ({ judged: false, why, breaks: [] });
     if (n < 2) return no('no pictures');
@@ -222,7 +234,7 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     if (!(gap > 0) || gap > MAX_FRAME_GAP) return no('key frames too far apart');
     const at = (i: number): number => (i < n ? times[i]! : end);
 
-    const usual = median(level);
+    const usual = median(level.filter(l => l === l)); // without the NaNs, which are below no limit either
     const silences = (depth: number): number[] => runs(level.length, i => level[i]! < usual - depth).filter(([a, b]) => b - a >= 2).map(([a, b]) => (a + b) / 20);
     const blacks = runs(n, i => black[i] === 1).map(([a]) => times[a]!);
     // Between adverts the sound goes altogether, or the picture is black; somebody talking only pauses.
@@ -290,8 +302,26 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
         while (b < n && times[b]! < times[a]! + FILM_SEC) b++;
         film = !filled(a, b);
     }
-    const shrinks = film ? [] : stretches.filter(s => s.told).map(({ a, b }) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
-        stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop));
+    // A full screen, or a split one that stays as it is, is programme, however short: a stretch is cut there.
+    const programme: Span[] = [];
+    for (let i = 0; i < n;) {
+        let j = i + 1;
+        const same = (k: number): boolean => (uneven[i] ? uneven[k]! !== 0 && Math.abs(uneven[k]! - uneven[i]!) <= 2 : shrunk[k] === 0);
+        if (!uneven[i] && shrunk[i] !== 0) { i = j; continue; }
+        while (j < n && same(j)) j++;
+        if (times[j - 1]! - times[i]! >= MIN_PROGRAMME) programme.push({ start: at(i), end: at(j) });
+        i = j;
+    }
+    // As long as an advert break before it is cut: a film is not one, however often it is cut.
+    const shrinks = film ? [] : stretches.filter(({ a, b, told }) => told && at(b) - at(a) <= MAX_BREAK).flatMap(({ a, b }) => {
+        const parts: Span[] = [{ start: at(a), end: at(b) }];
+        for (const p of programme) {
+            const last = parts.at(-1)!;
+            if (p.end <= last.start || p.start >= last.end) continue;
+            parts.splice(-1, 1, { start: last.start, end: p.start }, { start: p.end, end: last.end });
+        }
+        return parts.filter(({ start, end: stop }) => stop - start >= MIN_SHRUNK && busy(start, stop));
+    });
     // The channel's way with adverts, not a few old clips: often, and most of them with several silences. Each needs one at least.
     const within = (b: Span, points: number[]): number => points.filter(c => c >= b.start - 3 && c <= b.end + 3).length;
     // A silence of 0.2 s that begins between two readings fills only one of them: that is enough for the one.

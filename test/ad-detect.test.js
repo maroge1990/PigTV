@@ -200,6 +200,32 @@ test('a worker that does not end when told is killed, with its ffmpeg', { skip: 
     await until(() => { try { process.kill(pid, 0); return /^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return true; } }, 'ffmpeg gone');
 });
 
+test('no search starts while something of the one before still runs', { skip: process.platform !== 'linux' }, async () => {
+    // As after a read stuck on the share: the worker is gone, a process of its group is not.
+    const group = require('node:child_process').spawn('sh', ['-c', 'sleep 600 & exec sleep 600'], { detached: true, stdio: 'ignore' });
+    try {
+        adDetect._setForTests({ available: true, killAfter: 10, spawn: (...args) => Object.assign(fakeSpawn(...args), { pid: group.pid, kill: () => {} }) });
+        const realKill = process.kill;
+        process.kill = (pid, signal) => (pid === -group.pid ? true : realKill.call(process, pid, signal)); // stuck: no kill helps
+        try {
+            const id = makeRecording();
+            const run = post.processAdDetectionQueue();
+            await started(1);
+            jobs.capturing = () => 1;
+            await run;
+            jobs.capturing = () => 0;
+            const next = post.processAdDetectionQueue();
+            await Promise.race([next, until(() => procs.length > 1, 'or a second one')]);
+            assert.deepEqual([procs.length, status(id)], [1, 'pending']);
+        } finally { process.kill = realKill; }
+        process.kill(-group.pid, 'SIGKILL');
+        await until(() => !adDetect.stillEnding(), 'it is gone');
+        const run = post.processAdDetectionQueue();
+        (await started(2)).says(FOUND);
+        await run;
+    } finally { try { process.kill(-group.pid, 'SIGKILL'); } catch { /* gone */ } }
+});
+
 test('looking again without a verdict of our own never takes away what our look marked', async () => {
     const OURS = [[100000, 220000, 'pigtv']], old = [{ startMs: 100000, endMs: 220000 }];
     const again = async (source, own, edl) => {
