@@ -118,6 +118,30 @@ test('old film between black sides is not a break: too wide, or too few', () => 
     }
 });
 
+test('a film with narrow black sides is not adverts, however its night scenes cut it up', () => {
+    // 1.66:1 has sides of 12 or 13 columns, as shrunk adverts do. In a night scene they cannot be told from the picture.
+    const day = [[60, 240], [500, 680], [940, 1120], [1380, 1560], [1820, 2000]];
+    const w = new Watcher(), tv = { seconds: 2200, ads: day };
+    for (const { t, p } of television({ ...tv, logo: false })) {
+        if (!inside(day, t)) p.fill(12);
+        for (let y = 0; y < H; y++) { p.fill(0, y * W, y * W + 12); p.fill(0, (y + 1) * W - 12, (y + 1) * W); }
+        for (let y = 14; y < 28; y++) for (let x = 330; x < 360; x++) p[y * W + x] = x % 10 < 5 ? 255 : 0;
+        w.picture(t, p);
+    }
+    const s = sound(tv);
+    for (let i = 0; i < s.length; i += 1600) w.sound(i / 16000, s.subarray(i, i + 1600));
+    assert.ok(w.shrunk.includes(12) && w.shrunk.includes(-1) && !w.shrunk.includes(0), 'sides seen by day, not told by night');
+    assert.deepEqual(w.verdict().breaks, []);
+
+    const part = (spans, dark = () => false, seconds = 18000) => made({ seconds, busy: () => true, quiet: spans.flatMap(every30),
+        shrunk: t => (dark(t) ? -1 : inside(spans, t) ? 12 : 0), marks: [() => true] }).breaks;
+    // In a five hour recording, and cut into pieces of 9 minutes by adverts that fill the screen.
+    const pieces = Array.from({ length: 9 }, (_, k) => [3000 + k * 720, 3540 + k * 720]);
+    assert.deepEqual(part(pieces), []);
+    // Half an hour of it, too short to fill an hour: only the night scenes cut it up.
+    assert.deepEqual(part([[3000, 4700]], t => t >= 3000 && t < 4700 && (t - 3000) % 340 > 240), []);
+});
+
 test('a channel that shrinks its adverts does so every time: one of them may have a single pause', () => {
     // 24 Dec 2026: 5 of 16 breaks had fewer than 3 silences.
     const ads = [300, 800, 1300, 1800, 2300].map(a => [a, a + 120]), ad = (t) => inside(ads, t);

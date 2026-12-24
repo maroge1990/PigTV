@@ -10,8 +10,8 @@
  *     first to the last of at least 3 cut points (the sound gone altogether, a black picture) that follow each other as adverts
  *     do. The logo gone is not enough: it also goes for a studio, and a score box alone goes for half-time and rain.
  *  4. Or: at least a minute of the picture shrunk a little between narrow black sides, which is how some channels show their
- *     adverts, logo and all. Always the same width, again and again, most of them with several cut points; an old film has far
- *     wider sides.
+ *     adverts, logo and all. Always the same width, again and again, most of them with several cut points, and a full
+ *     screen in between: a film has its sides all the time, and most have far wider ones.
  * A missed break costs a press of a button, a wrong one a part of a game: in doubt there is no break.
  *
  * It says "not judged" when it has nothing to go by (too short to learn a mark, no mark that ever goes, no sound): Comskip
@@ -34,6 +34,7 @@ const WINDOW_SEC = 1200, WINDOW_STEP = 600, SAMPLE_SEC = 11, MIN_SAMPLES = 40;
 const MIN_BREAK = 50, MIN_SHRUNK = 60, MAX_BREAK = 660, MIN_CUT_RATE = 0.4, MIN_CUT_POINTS = 3;
 const MIN_SHRINKS = 4;
 const MIN_SIDE = 5, MAX_SIDE = 16;
+const FILM_SEC = 3600; // an hour in which most pictures do not reach the edges is a film with sides of its own, not a channel's adverts
 const AD_SPACING = 65; // no advert is longer, so between two of them the sound goes at least this often
 const AD_LENGTH = 40;  // and on average they are shorter than this
 const MAX_SHARE = 0.5; // more of a recording than this called adverts: the marks were not the broadcaster's
@@ -85,14 +86,15 @@ function mean(p: Uint8Array, y0: number, y1: number, x0: number, x1: number, ste
     return sum / n;
 }
 
-/** The width of the black strip at both sides of a picture shrunk a little; 0 when there is none, or a wide one. */
+/** The width of the black strip at both sides of a picture shrunk a little; 0 when the picture reaches an edge, -1 when neither can be told (it is dark there, or the strips are wide). */
 function narrowSides(p: Uint8Array): number {
     const column = (x: number): number => mean(p, 10, 180, x, x + 1);
     const strip = (at: (x: number) => number): number => { let w = 0; while (w <= MAX_SIDE && column(at(w)) < 22) w++; return w; };
     const left = (x: number): number => x, right = (x: number): number => WIDTH - 1 - x;
     // The narrower one tells: beyond the other the picture itself may be dark for a while.
     const l = strip(left), r = strip(right), w = Math.min(l, r), at = l <= r ? left : right;
-    return w >= MIN_SIDE && w <= MAX_SIDE && column(at(w + 1)) - column(at(w - 2)) >= 12 ? w : 0;
+    if (w < MIN_SIDE) return 0;
+    return w <= MAX_SIDE && column(at(w + 1)) - column(at(w - 2)) >= 12 ? w : -1;
 }
 
 /** Takes the pictures and the sound as they are decoded, keeping only what the verdict needs. */
@@ -100,7 +102,7 @@ export class Watcher {
     times: number[] = [];
     changed: number[] = [];   // 1: this picture differs from the one before
     black: number[] = [];
-    shrunk: number[] = [];    // how many columns are black at each side, when that is a narrow, sharp-edged strip; else 0
+    shrunk: number[] = [];    // how many columns are black at each side, when that is a narrow, sharp-edged strip; 0 and -1: narrowSides
     level: number[] = [];     // dB, one per 0.1 s
     #now = new Uint8Array(FRAME_BYTES); // used again for every picture, as is #half: new ones pile up faster than they are cleared away
     #half = Buffer.alloc(FRAME_BYTES / 2);
@@ -271,7 +273,21 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
     const widths = shrunk.filter(w => w > 0);
     const width = median(widths);
     const small = shareAround(Uint8Array.from(shrunk, w => (w > 0 && Math.abs(w - width) <= 1 ? 1 : 0)), Math.floor(31 / gap) | 1);
-    const shrinks = runs(n, i => small[i]! > 0.5).map(([a, b]) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
+    const edge = [0]; // how many pictures before each one reach an edge
+    for (const w of shrunk) edge.push(edge.at(-1)! + (w === 0 ? 1 : 0));
+    const filled = (a: number, b: number): boolean => (edge[b]! - edge[a]!) * 2 >= b - a;
+    // A film between black sides is too dark in places to show them. That does not end the stretch: only a picture that fills the screen does.
+    const stretches: [number, number][] = [];
+    for (const [a, b] of runs(n, i => small[i]! > 0.5)) {
+        const last = stretches.at(-1);
+        if (last && !filled(last[1], a)) last[1] = b; else stretches.push([a, b]);
+    }
+    let film = false;
+    for (let a = 0, b = 0; b < n && !film; a++) {
+        while (b < n && times[b]! < times[a]! + FILM_SEC) b++;
+        film = !filled(a, b);
+    }
+    const shrinks = film ? [] : stretches.map(([a, b]) => ({ start: at(a), end: at(b) })).filter(({ start, end: stop }) =>
         stop - start >= MIN_SHRUNK && stop - start <= MAX_BREAK && busy(start, stop));
     // The channel's way with adverts, not a few old clips: often, and most of them with several silences.
     const sure = shrinks.filter(b => cuts.filter(c => c >= b.start - 3 && c <= b.end + 3).length >= MIN_CUT_POINTS).length;

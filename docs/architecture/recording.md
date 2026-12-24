@@ -388,6 +388,8 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
   at anew there may have both.
 - **What it cannot tell:** a studio without the logo whose sound goes altogether every 40 s or less, or once within 65 s of an advert, looks like
   adverts; it takes that much programme with it. Breaks with fewer than 3 full silences are missed.
+  Four or more old clips of 1 to 11 minutes with sides as narrow as shrunk adverts have (5 to 16 of 384 columns), full silences in them and full
+  screens between them, look like shrunk adverts too.
 - **Limits:** the thresholds were set on six recordings (24 Dec 2026), nearly all sport. Ordinary television is barely tried.
 
 ## Ownership and cleanup
