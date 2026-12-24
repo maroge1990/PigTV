@@ -129,6 +129,12 @@ test('a game too far ahead for the scores list is followed by its fixture, once 
             guide([other(T), airing(T + 2 * H)]);
             engine.followGuide();
             assert.equal(times(s.id)[0], by, `${settled} ${state}`);
+            if (!by) continue;
+            plays(T + 2 * H); // the scores list still has the later start when the fixture is back at the first
+            fixture(T);
+            engine.followGuide();
+            assert.equal(times(s.id)[0], 0, 'by the fixture');
+            games.length = 0;
         }
     } finally { official.getDb().prepare('DELETE FROM sport_games').run(); }
 });
