@@ -56,6 +56,9 @@ function sportOf(league: string): string | null { return SPORT_OF.get(league) ||
 function isCricket(league: string): boolean { return SPORT_OF.get(league) === 'Cricket'; }
 /** The most hours after its start a cricket match of each format can still be on (its days, for one of several days). */
 const MATCH_HOURS: Record<string, number> = { t20: 4.5, odi: 9, 'list-a': 9, test: 120, 'first-class': 120 };
+const USUAL_HOURS: Record<string, number> = { F1: 2, MotoGP: 1, NFL: 3.25, NBA: 2.5, AFL: 3, AFLW: 2.5, NRLW: 2, 'Super Netball': 1.5, MLB: 3.25 };
+/** The hours a game usually takes (0382); for cricket the most it can. */
+const usualHours = (league: string, format?: string | null): number => (isCricket(league) ? MATCH_HOURS[format!] || 12 : SPORT_OF.get(league) === 'Football' ? 2 : USUAL_HOURS[league] || 3);
 /** #195: the two International cricket groups, filled from ESPN's series list by its international class. */
 const CRICKET_GROUPS = ['Cricket', "Women's Cricket"];
 /** Cricket whose matches may run over several days; every other competition plays one-day matches only. */
@@ -75,5 +78,5 @@ const PERSON_SPORTS = new Set(['Tennis', 'Golf', 'Combat', 'Motorsport']);
 function followsOf(sportName: string): 'person' | 'team' { return PERSON_SPORTS.has(sportName) ? 'person' : 'team'; }
 
 export {
-    SPORTS, sport, sportOf, isCricket, isLongCricket, MATCH_HOURS, labelOf, publicCatalog, followsOf, CRICKET_GROUPS, OTHER_CRICKET
+    SPORTS, sport, sportOf, isCricket, isLongCricket, MATCH_HOURS, usualHours, labelOf, publicCatalog, followsOf, CRICKET_GROUPS, OTHER_CRICKET
 };

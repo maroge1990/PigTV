@@ -33,6 +33,8 @@ export interface ProgramAsk {
     replaces?: number | null;
     /** The official game this is for when it is not linked to one (`gameId`): a Test's day. */
     fixtureId?: string | null;
+    /** A rule's, of a broadcast already on air (recordingsDb.joins). */
+    joined?: { cut: boolean } | null;
     /** Whether a programme at a time is not of a game, by the start that has now (recordingRules): what records it is no booking of the game. */
     notOf?: ((gameId: string, start: number, end: number) => boolean) | null;
 }
@@ -79,7 +81,7 @@ class SlotTaken extends Error {}
 async function scheduleFromProgram({
     sourceId, channelItemId, channelName, channelLogo: channelLogoUrl,
     title, description, programStart, programEnd,
-    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null, replaces = null, fixtureId = null, notOf = null
+    preBufferMin, postBufferMin, createdBy, exclude = null, gameId = null, guard = null, ruleId = null, listedAs = null, guideId = null, replaces = null, fixtureId = null, notOf = null, joined = null
 }: ProgramAsk): Promise<MadeSchedule> {
     if (!sourceId || !channelItemId) throw new Error('sourceId and channelItemId are required');
     // Store the bare item_id, not the client's composite m3u_<source>_<item>
@@ -95,7 +97,7 @@ async function scheduleFromProgram({
 
     // #329: the check and the insert are one synchronous transaction (no await in it), so two requests for one game
     // never both insert, whichever path (the route, a rule) makes them.
-    let replaced: ScheduledRow | null = null;
+    let replaced: ScheduledRow | null = null, lengthened: number | null = null;
     const write = getDb().transaction((): MadeSchedule => {
         // 1.16.0 (Codex 1100 fix check, high): `guard` (recordingRules: is the rule still eligible?) is asked inside the
         // transaction, after the settings await: false finds and writes nothing
@@ -138,12 +140,20 @@ async function scheduleFromProgram({
         if (its && its !== wanted) throw new SlotTaken();
         // Codex on 1113 (high): marked `reused` (not enumerable: never in an answer), so a rule never takes it for its own
         // Codex on 4.4.0 (round 3): a viewer's own that a rule finds is not linked to the game: the link decides when it ends, and that is its maker's to say
+        // A viewer asks for a join: theirs too now, and to the end of what they asked for; never one told to stop, which would end all the same
+        if (existing && ruleId === null && isEnding(existing.id)) throw refusal('cancelling', existing, 'That recording is still being stopped. Try again in a moment.');
+        if (existing && ruleId === null && scheduledDb.unjoin(existing.id) && programEnd > existing.program_end) {
+            getDb().prepare('UPDATE scheduled_recordings SET program_end = ? WHERE id = ?').run(programEnd, existing.id);
+            existing.program_end = programEnd;
+            lengthened = existing.id;
+        }
         if (existing && !(exclude && exclude.has(existing.id))) return reused(ruleId !== null && existing.rule_id === null ? existing : linkGame(existing, gameId));
         // #347 (Codex, Apple batch sign-off; D-72): this airing's recording is still being cancelled: nothing new until it
         // has stopped (a replacement made now would race the stop)
         const going = scheduledDb.findCancellingFor({ gameId: validGameId(gameId) ? gameId : null, start: programStart, end: programEnd,
             sourceId, channelItemId: String(channelItemId), stableId });
         if (going) throw refusal('cancelling', going, 'That recording is still being cancelled. Try again in a moment.');
+        if (joined && inJoinsWay(programEnd + post! * 60000)) return { refused: true } as const;
 
         const created = scheduledDb.create({
             title: title || 'Untitled Program',
@@ -165,7 +175,7 @@ async function scheduleFromProgram({
             // #409 (Codex fix check on 1118, high): a rule's pass: its rule_id and its schedule_rule_made entry with the insert itself, never
             // stamped afterwards (a later stamp could take a row it only found)
             rule_id: Number.isInteger(ruleId) ? ruleId : null
-        });
+        }, joined);
         // R6: the programme's artwork, when the guide has it.
         const image = programmeImage(sourceId, channelItemId, programStart);
         if (image) {
@@ -181,7 +191,20 @@ async function scheduleFromProgram({
     }
     if (!answer.refused && !answer.alreadyScheduled && answer.rule_id === null) noteAiring(getDb(), answer);
     if (replaced) saidUnbooked(replaced, ruleId, 'game moved to another channel');
+    if (lengthened !== null) {
+        choiceEpoch++; // new times can change who wins a clash
+        const entry = active.get(lengthened);
+        if (entry && !entry.stopRequested) armHardStop(lengthened, entry);
+    }
     return answer;
+}
+
+/** A join that has been told to stop (recordingMakeWay.mts). */
+const isEnding = (id: number): boolean => active.get(id)?.stopRequested === true && scheduledDb.isJoin(id);
+/** What a join until `until` would not have the time to itself for: a recording on or beginning by then, or another join (not with `others`). */
+function inJoinsWay(until: number, self: number | null = null, others = false): ScheduledRow | undefined {
+    const joins = scheduledDb.joins();
+    return scheduledDb.listUpcoming().find(r => r.id !== self && !r.cancelling && (joins.has(r.id) ? !others : r.status === 'recording' || recordingWindow(r).startsAt <= until));
 }
 
 /** Cancels a rule's booking that has not started, and clears every rule's hit on it (no viewer cancelled it); its caller says so once that is written (saidUnbooked). -> the booking as it was, or null (started, or not the rule's). */
@@ -389,6 +412,7 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
             chosen_at = NULL, clash_winner = NULL WHERE id = ?`)
             .run(sourceId, channelItemId, stableId || channelIdentity(sourceId, channelItemId), listed ? listed.guideId : null, target.channelName || null,
                 channelLogo(target.channelLogo), programStart, programEnd, programmeImage(sourceId, channelItemId, programStart), id);
+        scheduledDb.unjoin(id);
         // #582: nor does any other wait for where this one was: it lost to a booking that has gone from there
         getDb().prepare('UPDATE scheduled_recordings SET clash_winner = NULL WHERE clash_winner = ?').run(id);
         return { from: row, to: scheduledDb.getById(id) };
@@ -478,7 +502,7 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 }
 
 export {
-    unbook, saidUnbooked,
+    unbook, saidUnbooked, inJoinsWay,
     wire, scheduleFromProgram, linkGame, chooseScheduled, chooseChecked, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
     clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, waitsToSpare, holds, holderOf
 };
