@@ -35,6 +35,24 @@ type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 
 const KILL_AFTER_MS = 5000;
 let killAfterMs = KILL_AFTER_MS;
+const killed: Set<number> = new Set(); // process groups told to stop that may still be there
+
+/** Whether something of a run that was stopped still runs: a read stuck on the share outlives every kill. A dead entry does not count. */
+function stillEnding(): boolean {
+    for (const id of killed) if (!groupRuns(id)) killed.delete(id);
+    return killed.size > 0;
+}
+function groupRuns(group: number): boolean {
+    try {
+        return fs.readdirSync('/proc').filter(p => /^\d+$/.test(p)).some((p) => {
+            try {
+                // "id (name) state parent group ...", and a name may hold anything.
+                const [state, , id] = fs.readFileSync(`/proc/${p}/stat`, 'utf8').replace(/^.*\) /s, '').split(' ');
+                return Number(id) === group && state !== 'Z' && state !== 'X';
+            } catch (e) { return false; }
+        });
+    } catch (e) { return false; } // no /proc (a Mac)
+}
 const lazyRequire = createRequire(import.meta.url);
 const BREAKS_CHILD = lazyRequire.resolve('./adBreaksChild.mts');
 
@@ -140,6 +158,7 @@ function runProcess(command: string, args: string[], { timeoutMs = null, signal 
         const finish = (r: Run) => { if (done) return; done = true; clearTimeout(timer!); signal?.removeEventListener('abort', onAbort); resolve(r); };
         const killAll = () => { try { if (group && proc.pid) process.kill(-proc.pid, 'SIGKILL'); else proc.kill('SIGKILL'); } catch (e) { /* already gone */ } };
         const kill = () => {
+            if (group && proc.pid) killed.add(proc.pid);
             if (!group || !endsItself) return killAll();
             proc.kill('SIGTERM');
             const late = setTimeout(killAll, killAfterMs);
@@ -240,5 +259,5 @@ async function detect(filePath: string, { iniPath, durationSec = 0, timeoutMs = 
 }
 
 export {
-    detect, isAvailable, parseEdl, postTimeoutMs, DEFAULT_INI, COMSKIP_THREADS, _setForTests
+    detect, stillEnding, isAvailable, parseEdl, postTimeoutMs, DEFAULT_INI, COMSKIP_THREADS, _setForTests
 };
