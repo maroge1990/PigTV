@@ -89,8 +89,10 @@ beforeEach(async () => {
     fs.writeFileSync(keyFile, pem, { mode: 0o600 });
     process.env.PIGTV_PUSH_TEAM_ID = TEAM;
     pushKey._reset(); alerts._reset();
-    sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
+    sqlite.getDb().exec(`DELETE FROM push_devices; DELETE FROM push_retired; DELETE FROM push_seen; DELETE FROM alert_prefs; DELETE FROM alert_facts; DELETE FROM alerts; DELETE FROM alert_sends;
         DELETE FROM recordings; DELETE FROM scheduled_recordings; DELETE FROM recording_positions;`);
+    // quiet hours are off until asked for; most of what is here is about them on
+    for (const u of [mark, anna]) alertDevices.setPrefs(u.id, { quietHours: { on: true } });
 });
 
 const tokenOf = async (u) => auth.generateToken(await db.users.getById(u.id));
@@ -98,7 +100,8 @@ async function call(user, method, where = '', body) {
     const res = await fetch(base + where, { method, headers: { Authorization: `Bearer ${typeof user === 'string' ? user : await tokenOf(user)}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: res.status, body: await res.json() };
 }
-const join = (user, n = 1, more = {}) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(n), platform: 'iPhone', name: `Phone ${n}`, ...more });
+let seq = 100;
+const join = (user, n = 1, more = {}) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(n), platform: 'iPhone', name: `Phone ${n}`, seq: ++seq, ...more });
 /** A device listening, and what was there before it noted. */
 async function listen(user = mark, n = 1) { assert.equal((await join(user, n)).status, 200); await pass(); assert.deepEqual(asked, []); }
 
@@ -174,8 +177,33 @@ test('a finished recording is told once, as Apple asks for it', async () => {
     assert.deepEqual(body.aps.alert, { title: 'Recording ready', body: '“The News” is ready to play.' });
     assert.equal(body.aps.category, 'RECORDING_READY');
     assert.equal(body.pigtv.kind, 'recordingReady');
+    assert.equal(body.pigtv.to, install(1)); // the registration it is for
     assert.equal(body.pigtv.scheduleId, id);
     assert.ok(Number.isInteger(body.pigtv.recordingId));
+});
+
+test('a registration that arrives late cannot take the address back', async () => {
+    const put = (user, n, seq) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(1), platform: 'iPhone', name: 'Phone', seq });
+    assert.equal((await put(mark, 1, 10)).status, 200);
+    assert.equal((await call(mark, 'DELETE', `/devices/${install(1)}?seq=20`)).status, 200);
+    const after = await put(mark, 1, 15); // sent before the removal
+    assert.deepEqual([after.status, after.body.code], [409, 'stale']);
+    assert.equal((await put(anna, 2, 30)).status, 200); // the next account on the phone
+    const late = await put(mark, 3, 25);
+    assert.deepEqual([late.status, late.body.code], [409, 'stale']);
+    assert.deepEqual((await call(anna, 'GET')).body.devices.map(d => d.installId), [install(2)]);
+    assert.equal((await put(mark, 1, 40)).status, 200); // made after both: asked for again
+    // the next account came and went: the address still remembers it
+    assert.equal((await put(anna, 2, 50)).status, 200);
+    assert.equal((await call(anna, 'DELETE', `/devices/${install(2)}?seq=60`)).status, 200);
+    const later = await put(mark, 4, 45);
+    assert.deepEqual([later.status, later.body.code], [409, 'stale']);
+    // and the row itself counts, whether or not the history has it
+    assert.equal((await put(anna, 6, 70)).status, 200);
+    sqlite.getDb().exec('DELETE FROM push_seen');
+    const older = await put(mark, 7, 65);
+    assert.deepEqual([older.status, older.body.code], [409, 'stale']);
+    assert.equal((await call(mark, 'PUT', `/devices/${install(5)}`, { token: phone(1), platform: 'iPhone' })).status, 400); // no number, no entry
 });
 
 test('what was there before the first device registered is never told, and signing out and in again does not bring it back', async () => {
@@ -310,19 +338,19 @@ test('an app that changes hands takes nothing of the last account with it', asyn
     assert.deepEqual(asked.map(a => a.token), [phone(2)]);
     assert.deepEqual((await call(mark, 'GET')).body.devices.map(d => d.installId), [install(2)]);
     // an address belongs to one app: a new install of it takes it over
-    await call(anna, 'PUT', `/devices/${install(9)}`, { token: phone(1), platform: 'iPad' });
+    await call(anna, 'PUT', `/devices/${install(9)}`, { token: phone(1), platform: 'iPad', seq: ++seq });
     assert.deepEqual((await call(anna, 'GET')).body.devices.map(d => [d.installId, d.platform]), [[install(9), 'iPad']]);
 });
 
 test('another account’s app cannot take a registration over by its id alone; the phone itself, which has both, can', async () => {
     await listen(mark, 1);
-    const res = await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(5), platform: 'iPhone' });
+    const res = await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(5), platform: 'iPhone', seq: ++seq });
     assert.deepEqual([res.status, res.body.code], [409, 'newId']);
     finished(); await pass();
     assert.deepEqual(asked.map(a => a.token), [phone(1)]);
     assert.equal((await call(anna, 'GET')).body.devices.length, 0);
-    assert.equal((await call(mark, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone' })).status, 200); // its own, at a new address
-    assert.equal((await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone' })).status, 200);
+    assert.equal((await call(mark, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone', seq: ++seq })).status, 200); // its own, at a new address
+    assert.equal((await call(anna, 'PUT', `/devices/${install(1)}`, { token: phone(6), platform: 'iPhone', seq: ++seq })).status, 200);
     assert.equal((await call(mark, 'GET')).body.devices.length, 0);
 });
 
@@ -338,7 +366,7 @@ test('a revoked device, a new password and a deleted account end their alerts', 
     const { code } = deviceAuth.startPairing({ name: 'iPad', platform: 'iPadOS' });
     const { deviceId } = deviceAuth.approvePairing(code, await db.users.getById(mark.id));
     const token = sqlite.getDb().prepare('SELECT token FROM pairing_codes WHERE code = ?').get(code).token;
-    assert.equal((await call(token, 'PUT', `/devices/${install(5)}`, { token: phone(5), platform: 'iPad' })).status, 200);
+    assert.equal((await call(token, 'PUT', `/devices/${install(5)}`, { token: phone(5), platform: 'iPad', seq: ++seq })).status, 200);
     await join(mark, 1);
     deviceAuth.revokeDevice(mark.id, deviceId);
     assert.deepEqual((await call(mark, 'GET')).body.devices.map(d => d.installId), [install(1)]);
@@ -350,7 +378,7 @@ test('a revoked device, a new password and a deleted account end their alerts', 
     await join(guest, 6); await call(guest, 'PUT', '', { kinds: { recordingReady: false } });
     await db.users.delete(guest.id);
     assert.equal(alertDevices.list(guest.id).length, 0);
-    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) n FROM alert_prefs').get().n, 0);
+    assert.equal(sqlite.getDb().prepare('SELECT COUNT(*) n FROM alert_prefs WHERE user_id = ?').get(String(guest.id)).n, 0);
 });
 
 test('a registration an older server left behind for a signed-out account is not used', async () => {
@@ -366,6 +394,64 @@ test('an account keeps its twenty latest devices', async () => {
 });
 
 // ---------------------------------------------------------------- switches and quiet hours
+test('a phone whose clock was ahead is told where to carry on from', async () => {
+    const put = (n, seq) => call(mark, 'PUT', `/devices/${install(n)}`, { token: phone(1), platform: 'iPhone', seq });
+    const ahead = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    assert.equal((await put(1, ahead)).status, 200);
+    assert.equal((await call(mark, 'DELETE', `/devices/${install(1)}?seq=${ahead + 1}`)).status, 200);
+    const behind = await put(2, Date.now()); // the clock put right, the app installed again
+    assert.deepEqual([behind.status, behind.body.code, behind.body.seq], [409, 'stale', ahead + 1]);
+    assert.equal((await put(2, behind.body.seq + 1)).status, 200);
+});
+
+test('a number far ahead of the clock is refused and does not hold the phone', async () => {
+    const put = (user, n, seq) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(1), platform: 'iPhone', seq });
+    assert.equal((await put(mark, 1, Number.MAX_SAFE_INTEGER)).status, 400);
+    assert.equal((await put(anna, 2, Date.now())).status, 200);
+});
+
+test('signing out with a number far ahead still removes the phone, and one already stored counts for nothing', async () => {
+    assert.equal((await join(mark, 1)).status, 200);
+    assert.equal((await call(mark, 'DELETE', `/devices/${install(1)}?seq=${Number.MAX_SAFE_INTEGER}`)).status, 200);
+    assert.equal(alertDevices.list(mark.id).length, 0);
+    sqlite.getDb().prepare('UPDATE push_seen SET seq = ?').run(Number.MAX_SAFE_INTEGER);
+    assert.equal((await call(anna, 'PUT', `/devices/${install(2)}`, { token: phone(1), platform: 'iPhone', seq: Date.now() })).status, 200);
+});
+
+test('a removed phone is remembered without its address, and not past a month or its account', async () => {
+    const rows = () => sqlite.getDb().prepare('SELECT * FROM push_seen').all();
+    assert.equal((await join(mark, 1)).status, 200);
+    assert.equal((await call(mark, 'DELETE', `/devices/${install(1)}?seq=${++seq}`)).status, 200);
+    assert.equal(rows().length, 1);
+    assert.equal(JSON.stringify(rows()).includes(phone(1)), false);
+    sqlite.getDb().exec('UPDATE push_seen SET at = 0');
+    await alerts.pass(); // nobody is registered
+    assert.equal(rows().length, 0);
+    assert.equal((await join(anna, 2)).status, 200);
+    alertDevices.forgetUser(rows()[0].user_id, { account: true });
+    assert.deepEqual(rows().map(r => r.user_id), ['']); // the number stays, the account does not
+});
+
+test('a write still on its way cannot take the phone back after the next account is deleted', async () => {
+    const put = (user, n, at) => call(user, 'PUT', `/devices/${install(n)}`, { token: phone(1), platform: 'iPhone', seq: at });
+    const late = Date.now(); // mark's, held up; its sign-out never arrives
+    assert.equal((await put(anna, 2, late + 1)).status, 200);
+    alertDevices.forgetUser(anna.id, { account: true });
+    assert.equal((await put(mark, 1, late)).status, 409);
+    assert.equal(alertDevices.list(mark.id).length, 0);
+});
+
+test('switching a kind off keeps no quiet hours the account never set', async () => {
+    sqlite.getDb().exec('DELETE FROM alert_prefs');
+    await call(anna, 'PUT', '', { kinds: { recordingReady: false } });
+    assert.equal('quietHours' in JSON.parse(sqlite.getDb().prepare('SELECT data FROM alert_prefs').get().data), false);
+});
+
+test('quiet hours are off until they are asked for', async () => {
+    sqlite.getDb().exec('DELETE FROM alert_prefs');
+    assert.deepEqual((await call(anna, 'GET')).body.quietHours, { on: false, from: '22:00', to: '07:00' });
+});
+
 test('every kind starts on; one switched off is not sent, and comes back without a backlog', async () => {
     const all = (await call(anna, 'GET')).body;
     assert.deepEqual(all.kinds.filter(k => k.group === 'recordings'), ['recordingReady', 'recordingProblem', 'recordingClash'].map(id => ({ id, group: 'recordings', on: true })));
@@ -383,7 +469,7 @@ test('what a client may not set is refused whole', async () => {
     for (const body of [{}, { kinds: { nonsense: true } }, { kinds: { recordingReady: 'no' } }, { kinds: [] }, { quietHours: { from: '24:00' } }, { quietHours: { on: 1 } }, { quietHours: { until: '07:00' } }]) {
         assert.equal((await call(mark, 'PUT', '', body)).status, 400, JSON.stringify(body));
     }
-    assert.equal((await call(mark, 'PUT', '/devices/abc', { token: phone(1), platform: 'iPhone' })).status, 400);
+    assert.equal((await call(mark, 'PUT', '/devices/abc', { token: phone(1), platform: 'iPhone', seq: ++seq })).status, 400);
     for (const more of [{ token: '../../x' }, { token: 'abc' }, { platform: 'AppleTV' }, { on: 'yes' }]) assert.equal((await join(mark, 1, more)).status, 400, JSON.stringify(more));
 });
 
@@ -412,7 +498,8 @@ test('the night is told in one alert in the morning, without what was watched or
     await pass(morning - MIN); assert.deepEqual(asked, []);
     await pass(morning);
     assert.deepEqual(texts(), [{ title: '3 recordings ready', body: '“Three”, “Four” and “Five” are ready to play.' }]);
-    assert.deepEqual(asked[0].body.pigtv, { kind: 'recordingReady', count: 3 });
+    assert.deepEqual(asked[0].body.pigtv, { kind: 'recordingReady', count: 3, to: install(1) });
+    assert.equal(asked[0].body.aps.category, 'RECORDINGS_READY'); // several: no button that would name one of them
     assert.ok(late);
 });
 
@@ -837,6 +924,7 @@ test('Send a test goes at once whatever the switches and the hour, and says what
     await join(mark, 1);
     await call(mark, 'PUT', '', { kinds: { recordingReady: false }, quietHours: { from: '00:00', to: '23:59' } });
     assert.deepEqual((await call(mark, 'POST', `/devices/${install(1)}/test`)).body, { sent: true });
+    assert.deepEqual(asked.at(-1).body.pigtv, { kind: 'test', to: install(1) });
     answer = () => ({ status: 403, reason: 'InvalidProviderToken' });
     assert.deepEqual((await call(mark, 'POST', `/devices/${install(1)}/test`)).body, { sent: false, reason: 'notReached' });
     answer = () => ({ status: 410, reason: 'Unregistered' });
