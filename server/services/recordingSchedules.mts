@@ -267,7 +267,7 @@ async function chooseChecked(id: number, expectBeatenBy: number[]): Promise<Retu
                     waitsToSpare(id, winner);
                 }
             }
-        } catch (e) { /* its channel cannot be found just now: as last seen */ }
+        } catch (e) { return { changed: true, beatenBy: listScheduled().find(r => r.id === id)?.beatenBy || [] }; } // its channel cannot be found just now, so neither can what it would cost
     }
     return chooseScheduled(id, { expectBeatenBy });
 }
