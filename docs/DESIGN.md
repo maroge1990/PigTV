@@ -78,7 +78,7 @@ Settings (1.11.0) take them in their own builds. The code's numbers are `PadMetr
   ⋯ or a right-click is the menu. On a phone (the iPhone's) the field and Done take the top bar's place and results are grouped by kind.
 - The player (Dec 2026 web design; the iPad's) fills the window over the page it was opened from, always dark. Top: Close (stops, back
   to that page), Picture in picture (that page with the picture floating; "Keep playing" with a bar at the foot where the browser
-  can't float it), Volume, Full screen. Middle: ±10 seconds and pause. One card at the foot: what is on, 48 px round buttons with
+  can't float it), Volume, Full screen. Leaving the floating window, closed or sent back, brings the player back as it was. Middle: ±10 seconds and pause. One card at the foot: what is on, 48 px round buttons with
   their names under them, and the progress line with Live or Go to live. Lists open above their button; the button is rose while its
   list is open, the row playing has a rose ring. A game shows its score there, and Live games and Quality (S17: quality first)
   in place of Favourite and Channels. ↑ ↓ and Page Up/Down change channel. Phones: the same card, full width.
