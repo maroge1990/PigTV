@@ -541,3 +541,26 @@ test('a join waits when another booking needs the connection before it ends', as
     await engine.tick();
     assert.deepEqual([statusOf(on), statusOf(later)], ['waiting', 'scheduled']);
 });
+
+// The check of e3e77410 (high): a booking on the join's channel was given its connection unweighed, because the join would outlast it.
+test('a booking on a join\'s channel waits for one made first, which gets the connection when it is due', async () => {
+    const on = join('pos_1', 'ff', { lengthMs: 60000 });
+    await recording(on, 'the join');
+    const first = schedule('pos_2', 'fl', { startIn: 3000, lengthMs: 20000 }), second = schedule('pos_1', 'ff', { lengthMs: 30000 });
+    await until(() => statusOf(second) === 'waiting', 'the later booking waits', 2500);
+    assert.equal(scheduled.getById(second.id).error, `Clashes with “${first.title}”, which was scheduled first.`);
+    await recording(first, 'the one booked first', 8000);
+    assert.notEqual(statusOf(on), 'recording', 'the join gave way (what it keeps: recording-join-gives-way.test.js)');
+    assert.equal(statusOf(second), 'waiting');
+});
+
+// (medium): it still stopped where the rule would have.
+test('a join that a viewer asks for records to the end of what they asked for', async () => {
+    const on = join('pos_1', 'ff', { lengthMs: 4000 });
+    sqlite.getDb().prepare('UPDATE schedule_joined SET cut = 1 WHERE schedule_id = ?').run(on.id);
+    await recording(on, 'the join');
+    const asked = await engine.scheduleFromProgram({ sourceId: A.id, channelItemId: 'pos_1', title: on.title, programStart: on.program_start, programEnd: on.program_start + 60000, createdBy: 1 });
+    assert.deepEqual([asked.id, asked.program_end, scheduled.isJoin(on.id)], [on.id, on.program_start + 60000, false]);
+    await new Promise(r => setTimeout(r, on.program_end - Date.now() + 1500));
+    assert.equal(statusOf(on), 'recording', 'its stop is timed again');
+});

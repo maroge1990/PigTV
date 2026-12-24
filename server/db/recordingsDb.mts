@@ -516,8 +516,10 @@ const scheduled = {
         return Boolean(getDb().prepare(`SELECT 1 FROM scheduled_recordings s WHERE s.id = ? AND ${JOINED}`).get(id));
     },
 
-    /** A viewer asked for it themselves: no join any more. */
-    unjoin(id: number): void { getDb().prepare('DELETE FROM schedule_joined WHERE schedule_id = ?').run(id); },
+    /** A viewer asked for it themselves: no join any more. -> whether it was to end before its listing (`cut`). */
+    unjoin(id: number): boolean {
+        return getDb().prepare<[number], { cut: number }>('DELETE FROM schedule_joined WHERE schedule_id = ? RETURNING cut').get(id)?.cut === 1;
+    },
 
     /** Schedule id -> the sport game it records (#345), for the schedules that have one. */
     gameIds(): Map<number, string> {
