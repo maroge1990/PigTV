@@ -382,8 +382,10 @@ preparation; `recordingPost.mts`: break detection; `recordingJobs.mts`: which re
 - **A capture outranks it:** a run is stopped within a second of one starting (killed, not waited for), goes back to `pending` with no try
   spent, and starts from the beginning when nothing records.
 - **Failures:** three tries, 15 minutes and then 2 hours apart (`ad_detect_tries`, a table of its own so that no client row changes); the
-  status stays `failed` in between. A missing file, or a Comskip that ran out of time on a file our look could not judge, is not tried
-  again; a share that does not answer costs no try. A try is counted before it runs, so a run that brings the server down ends too.
+  status stays `failed` in between. A Comskip that ran out of time on a file our look could not judge is not tried
+  again (a file that seems missing is: the share may be back); a share that does not answer costs no try. A try is counted before it runs, so a run that brings the server down ends too.
+- **Going back to an older server** (before D-99) leaves the `pigtv` markers: it removes only its own when it looks again, so a recording looked
+  at anew there may have both.
 - **Limits:** the thresholds were set on six recordings (24 Dec 2026), nearly all sport. Ordinary television is barely tried.
 
 ## Ownership and cleanup

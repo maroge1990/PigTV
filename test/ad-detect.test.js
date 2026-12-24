@@ -213,7 +213,7 @@ test('a failed run is tried again after 15 minutes, then after 2 hours, then no 
     assert.equal(status(id), 'done');
 });
 
-test('a failure from before this build is tried again; a missing file is not', async () => {
+test('a failure from before this build is tried again, and so is a file that was missing', async () => {
     const old = makeRecording();
     recordings.setAdDetectStatus(old, 'failed', 'Timed out after 105 minutes');
     const run = post.processAdDetectionQueue();
@@ -221,11 +221,32 @@ test('a failure from before this build is tried again; a missing file is not', a
     await run;
     assert.equal(status(old), 'done');
 
-    const gone = makeRecording();
-    fs.unlinkSync(recordings.getById(gone).file_path);
+    const gone = makeRecording(); // or on a share that is away for a moment
+    const { file_path: file } = recordings.getById(gone);
+    fs.renameSync(file, `${file}-away`);
     await post.processAdDetectionQueue();
     assert.equal(status(gone), 'failed');
-    assert.deepEqual(recordings.findPendingAdDetection(Date.now() + 1e12).map(r => r.id), []);
+    fs.renameSync(`${file}-away`, file);
+    procs = [];
+    sql('UPDATE ad_detect_tries SET retry_at = 0 WHERE recording_id = ?', gone);
+    const again = post.processAdDetectionQueue();
+    (await started(1)).says(FOUND);
+    await again;
+    assert.equal(status(gone), 'done');
+});
+
+test('a database error does not leave the recording "running"', async () => {
+    const id = makeRecording();
+    const { getDb } = load('db/sqlite.mts');
+    getDb().exec(`CREATE TRIGGER no_marks BEFORE INSERT ON recording_markers BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
+    try {
+        const run = post.processAdDetectionQueue();
+        (await started(1)).says(FOUND);
+        await run;
+    } finally { getDb().exec('DROP TRIGGER no_marks'); }
+    assert.equal(status(id), 'failed');
+    assert.equal(recordings.findPendingAdDetection().some(r => r.id === id), false, 'not at once');
+    assert.equal(recordings.findPendingAdDetection(Date.now() + 16 * 60e3).some(r => r.id === id), true);
 });
 
 test('new recordings go before one that is tried again, and the one asked for before all', async () => {

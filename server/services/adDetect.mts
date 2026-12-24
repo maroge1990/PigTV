@@ -200,7 +200,7 @@ async function detect(filePath: string, { iniPath, durationSec = 0, timeoutMs = 
         if (e && (e as ShareError).code === 'SHARE_UNRESPONSIVE') return { ok: false, breaks: [], error: 'The recordings folder is not responding', elapsedSec: 0, retry: 'free' };
     }
     if (!there) {
-        return { ok: false, breaks: [], error: 'Recording file is missing', elapsedSec: 0, retry: 'never' };
+        return { ok: false, breaks: [], error: 'Recording file is missing', elapsedSec: 0 };
     }
 
     const started = Date.now();

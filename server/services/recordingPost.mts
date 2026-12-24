@@ -94,6 +94,13 @@ async function processAdDetectionQueue(): Promise<void> {
     jobs.detecting = next.id;
     try {
         await detectAdsFor(next);
+    } catch (err) {
+        // The database, not the detector: said, and tried again like any failure.
+        console.error(`[Recordings] Break detection error in #${next.id}:`, (err as Error).message);
+        try {
+            recordingsDb.setAdDetectTries(next.id, recordingsDb.adDetectTries(next.id), Date.now() + RETRY_AFTER_MS[0]!);
+            recordingsDb.setAdDetectStatus(next.id, 'failed', (err as Error).message);
+        } catch (e) { /* the next start puts it back in the queue */ }
     } finally {
         detecting = false;
         jobs.detecting = null;
