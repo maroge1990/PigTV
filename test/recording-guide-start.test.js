@@ -217,3 +217,90 @@ test('one moved by hand to another airing follows that one', async () => {
     engine.followGuide();
     assert.deepEqual(times(s.id), [4 * H, 5 * H]);
 });
+
+test('a repeat that was listed and only shifts is no move, whatever the bad update has at its own time', async () => {
+    const clean = () => sqlite.getDb().prepare('DELETE FROM scheduled_recordings').run();
+    const repeat = (by) => airing(T + 90 * MIN + by);
+    assert.equal(await after1([airing(T), repeat(0)], [other(T), repeat(5 * MIN)]), 0);
+    clean();
+    assert.equal(await after1([airing(T), airing(T + 6 * H + 5 * MIN)], [other(T), airing(T + 5.9 * H)]), 0, 'nor one from just out of reach');
+    clean();
+    assert.equal(await after1([airing(T), repeat(0)], [other(T - H, T + 45 * MIN), airing(T + 45 * MIN), repeat(5 * MIN)]), 45 * MIN, 'both moved: each its own way');
+});
+
+test('it goes back once the guide has it at its old time again, though it is still listed where it went', async () => {
+    guide([airing(T), other(T + H)]);
+    const s = await book();
+    guide([other(T), airing(T + 90 * MIN)]); // a repeat nobody had heard of
+    engine.followGuide();
+    assert.equal(times(s.id)[0], 90 * MIN);
+    guide([other(T), airing(T + 95 * MIN)]);
+    engine.followGuide();
+    guide([airing(T), airing(T + 95 * MIN)]);
+    engine.followGuide();
+    assert.deepEqual(times(s.id), [0, H]);
+    engine.followGuide();
+    assert.equal(times(s.id)[0], 0, 'and stays');
+    // another episode at the old time is not it
+    const e = (start, ep) => airing(start, { data: { ep, sub: null } });
+    guide([e(T, 'S1E5')]);
+    engine.followGuide();
+    guide([other(T), e(T + H, 'S1E5')]);
+    engine.followGuide();
+    guide([e(T, 'S1E4'), e(T + H, 'S1E5')]);
+    engine.followGuide();
+    assert.equal(times(s.id)[0], H);
+});
+
+test('it does not go back to a time that has begun while it is still to come', async () => {
+    guide([airing(T)]);
+    const s = await book();
+    guide([other(T), airing(T + 2 * H)]);
+    engine.followGuide();
+    guide([airing(T), airing(T + 2 * H)]);
+    engine.followGuide({ now: T + 20 * MIN });
+    assert.equal(times(s.id)[0], 2 * H);
+});
+
+test('asked for again at its old time, it is the same booking', async () => {
+    guide([airing(T), other(T + H)]);
+    const s = await book();
+    guide([other(T - H, T + 45 * MIN), airing(T + 45 * MIN)]);
+    engine.followGuide();
+    const count = () => sqlite.getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_recordings').get().n;
+    await book();
+    const again = await book();
+    assert.deepEqual([again.id, again.program_start, count()], [s.id, T + 45 * MIN, 1]);
+    // a move to this channel sent twice changes nothing either
+    const move = { sourceId: A.id, channelItemId: 'pos_1', channelName: 'Fox Cricket 501', programStart: T, programEnd: T + H };
+    assert.equal(engine.moveScheduled(s.id, move).row.program_start, T + 45 * MIN);
+    // another programme, and one at a time it never had, are bookings of their own
+    assert.notEqual((await book({ title: 'Something Else' })).id, s.id);
+    assert.notEqual((await book({ programStart: T + 3 * H, programEnd: T + 4 * H })).id, s.id);
+    assert.equal(count(), 3);
+});
+
+test('another episode at its old time can be booked too', async () => {
+    const e = (start, ep) => airing(start, { data: { ep, sub: null } });
+    guide([e(T, 'S1E5')]);
+    const s = await book();
+    guide([e(T, 'S1E4'), e(T + H, 'S1E5')]);
+    engine.followGuide();
+    assert.equal(times(s.id)[0], H);
+    assert.notEqual((await book()).id, s.id);
+});
+
+test('a move that cannot be written whole is not written at all, and is made at the next update', async () => {
+    guide([airing(T)]);
+    const s = await book(), loser = schedule2(T), d = sqlite.getDb();
+    scheduled.setStatus(loser.id, 'waiting', { error: 'Clashes with x', clash_winner: s.id });
+    guide([other(T), airing(T + H)]);
+    d.exec("CREATE TEMP TRIGGER no_note BEFORE UPDATE ON schedule_airing BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    try { engine.followGuide(); } finally { d.exec('DROP TRIGGER no_note'); }
+    assert.deepEqual([times(s.id)[0], scheduled.getById(loser.id).clash_winner], [0, s.id]);
+    engine.followGuide();
+    assert.deepEqual([times(s.id)[0], scheduled.getById(loser.id).clash_winner], [H, null]);
+    guide([airing(T), other(T + H)]);
+    engine.followGuide();
+    assert.equal(times(s.id)[0], 0, 'and back');
+});

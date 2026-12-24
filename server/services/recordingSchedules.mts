@@ -8,11 +8,11 @@ import { getDb } from '../db/sqlite.mts';
 import * as streamCoordinator from './streamCoordinator.mts';
 import { bareChannelId } from './channelIds.mts';
 import { recordingWindow, stopOf } from './recordingWindow.mts';
-import { noteAiring } from './recordingGuideStart.mts';
+import { noteAiring, followedFrom, wasAt, normTitle } from './recordingGuideStart.mts';
 import { clashOutcome, shutOut, waitsNow } from './recordingClash.mts'; // #12, D-42: who records when schedules clash
 import * as recordingRows from './recordingRows.mts'; // R6, #217: rows as the API lists them
 import { programmeImage, channelLogo, withImage, withEndView, withTeams } from './recordingRows.mts';
-import { channelIdentity, openRow, noChannel, forgetGone } from './recordingRoute.mts';
+import { channelIdentity, openRow, noChannel, forgetGone, sparedBy } from './recordingRoute.mts';
 import { active } from './recordingCapture.mts';
 import * as epgMapping from './epgMapping.mts';
 import * as notify from './notify.mts';
@@ -20,7 +20,7 @@ import type { Settings } from '../db.mts';
 import type { ScheduledRow, ScheduleStatus, StatusExtra } from '../db/recordingsDb.mts';
 import type { CaptureEntry } from './recordingCapture.mts';
 import type { EndView } from './recordingGuideEnd.mts';
-import type { Coordinator } from './recordingRoute.mts';
+import type { Coordinator, Weighed } from './recordingRoute.mts';
 import type { Listed } from './recordingRows.mts';
 import type { WindowRow } from './recordingWindow.mts';
 
@@ -133,6 +133,11 @@ async function scheduleFromProgram({
         // By the channel's identity: its list position may hold another channel's booking since a reorder (#377).
         const stableId = channelIdentity(sourceId, channelItemId);
         const existing = scheduledDb.findByProgram(sourceId, String(channelItemId), programStart, stableId);
+        // D-97: asked for where the guide has moved it from (sent twice, or from a guide read before): that booking, never a second one
+        const followed = ruleId === null && !(existing && normTitle(existing.title) === normTitle(title))
+            ? followedFrom(getDb(), { sourceId: Number(sourceId), channelItemId: String(channelItemId), stableId, title, start: programStart }) : null;
+        const itsGame = followed && scheduledDb.gameOf(followed);
+        if (followed && !(validGameId(gameId) && itsGame && itsGame !== gameId)) return reused(linkGame(followed, gameId));
         // Codex on 4.4.0 (round 2, high): the slot is another game's: a rule neither counts it as this game's booking nor gives
         // up the one it has. Thrown, so nothing of this transaction stays
         // (round 3: also one booked for a Test's day, whose game is in schedule_fixture alone, and one asked for by such a day: `fixtureId`)
@@ -243,19 +248,36 @@ function chooseScheduled(id: number, { expectBeatenBy = null }: { expectBeatenBy
     return listScheduled().find(r => r.id === id) || null;
 }
 
-/** Due bookings that wait only so as not to cost one made first its provider (the engine's last look at each): the booking they wait for. */
-const sparing: Map<number, number> = new Map();
+/** Due bookings that wait only so as not to cost one made first its provider (the engine's last look at each): the booking they wait for, and what that was weighed with. */
+const sparing: Map<number, { winnerId: number; weighed: Weighed }> = new Map();
 /** Those of them that still do, by what their rows say now. */
 function sparedNow(rows: ScheduledRow[]): Map<number, number[]> {
     const out: Map<number, number[]> = new Map();
-    for (const [id, winnerId] of sparing) {
+    for (const [id, { winnerId }] of sparing) {
         const row = rows.find(r => r.id === id), winner = rows.find(r => r.id === winnerId);
         if (row?.status === 'waiting' && winner && !row.clash_winner && row.error === clashReason(winner)) out.set(id, [winnerId]);
         else if (!row || row.status !== 'waiting' || !winner) sparing.delete(id);
     }
     return out;
 }
-function waitsToSpare(id: number, winner: ScheduledRow): void { sparing.set(id, winner.id); }
+function waitsToSpare(id: number, winner: ScheduledRow, weighed: Weighed): void { sparing.set(id, { winnerId: winner.id, weighed }); }
+/** chooseScheduled over the winners the viewer was asked about: for one that waits to spare another, what it would cost is worked out again first, as its providers may have changed since the last look. */
+async function chooseChecked(id: number, expectBeatenBy: number[]): Promise<ReturnType<typeof chooseScheduled>> {
+    const was = sparing.get(id), row = was && stillPending(id);
+    if (row) {
+        try {
+            const winner = await sparedBy(row, await db.settings.get(), was.weighed), now = stillPending(id);
+            if (sparing.get(id) === was && now && now.program_start === row.program_start && now.channel_stable_id === row.channel_stable_id) {
+                if (!winner) sparing.delete(id);
+                else if (winner.id !== was.winnerId) {
+                    setScheduleStatus(id, 'waiting', { error: clashReason(winner) }, { pendingOnly: true });
+                    waitsToSpare(id, winner, was.weighed);
+                }
+            }
+        } catch (e) { /* its channel cannot be found just now: as last seen */ }
+    }
+    return chooseScheduled(id, { expectBeatenBy });
+}
 
 /**
  * The upcoming/in-progress list, same as ever, plus - only when asked - schedules
@@ -357,7 +379,8 @@ function moveScheduled(id: number, target: MoveTarget = {}): Edited {
         const identity: string | null = stableId || channelIdentity(sourceId, channelItemId);
         const sameFeed = Number(row.source_id) === sourceId
             && (row.channel_stable_id ? row.channel_stable_id === identity : String(row.channel_item_id) === channelItemId);
-        if (sameFeed && Number(row.program_start) === programStart) return { same: row };
+        // D-97: or it was, and the guide has moved it on since
+        if (sameFeed && (Number(row.program_start) === programStart || wasAt(getDb(), row, programStart)?.listed === false)) return { same: row };
         const there = scheduledDb.findByProgram(sourceId, channelItemId, programStart, identity);
         if (there && there.id !== id) return { status: 409, error: `Something else is already set to record on ${there.channel_name || 'that channel'} at that time.` };
         // #347 (Codex sign-off): one game, one active schedule per airing, as POST /recordings/schedule: never moved onto an
@@ -461,6 +484,6 @@ function holderOf(id: number, settings: Partial<Settings>): ScheduledRow | null 
 
 export {
     unbook, saidUnbooked,
-    wire, scheduleFromProgram, linkGame, chooseScheduled, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
+    wire, scheduleFromProgram, linkGame, chooseScheduled, chooseChecked, listScheduled, editScheduled, moveScheduled, setScheduleStatus, stillPending, stopTimeOf,
     clashReason, CLASH_PREFIX, choiceEpoch, movedInGuide, waitsToSpare, holds, holderOf
 };

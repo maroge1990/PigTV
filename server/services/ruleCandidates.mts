@@ -155,18 +155,19 @@ function lengths(g: officialGames.OfficialGame): { usual: number; block: number;
     const match = oneMatch(g), timed = match || MOTOR.has(g.league), usual = (timed ? Math.min(usualHours(g.league, g.format), 8) : 8) * 3600e3;
     return { usual, block: usual * (match ? 1.5 : timed ? 3 : 2), timed }; // a race's broadcast has much before and after it; a day of tennis runs to 14 h
 }
+const isBlock = (g: officialGames.OfficialGame, a: { start: number; end: number }): boolean => a.end - a.start > lengths(g).block;
 /** How much of the game a showing still to come has, from its start. A block has only what is live, and nothing where nobody knows when that is. */
 function has(g: officialGames.OfficialGame, a: { start: number; end: number }): number {
-    const { usual, block, timed } = lengths(g), from = Math.max(a.start, g.start), isBlock = a.end - a.start > block;
-    return isBlock && !timed ? 0 : Math.min(a.end, (isBlock ? g.start : from) + usual) - from;
+    const { usual, timed } = lengths(g), from = Math.max(a.start, g.start), block = isBlock(g, a);
+    return block && !timed ? 0 : Math.min(a.end, (block ? g.start : from) + usual) - from;
 }
 /**
  * Is the showing on air to be recorded, though another is to come? When it has about as much of the game still to be played (three
  * quarters). Before play also only without a gap between them, and not for one that starts with the game (NEAR_MS); once play has
- * begun, waiting loses what is played meanwhile.
+ * begun, waiting loses what is played meanwhile. A channel's block never goes before a broadcast of the game itself: it may show anything.
  */
 const beats = (g: officialGames.OfficialGame, on: { start: number; end: number }, next: { start: number; end: number }, now: number): boolean =>
-    on.end - Math.max(now, g.start) >= has(g, next) * 0.75 && (now >= g.start || (on.end >= next.start && next.start > g.start + NEAR_MS));
+    (!isBlock(g, on) || isBlock(g, next)) && on.end - Math.max(now, g.start) >= has(g, next) * 0.75 && (now >= g.start || (on.end >= next.start && next.start > g.start + NEAR_MS));
 
 /**
  * #198 Team: the team's games in the fixture, each on the channel the guide airs it on. Leagues: those of the rule's
@@ -274,7 +275,8 @@ function gameAirings(games: officialGames.OfficialGame[], { joined, events }: Jo
         const airings = (joined.get(g.id) || []).flatMap(e => (e.channels || []).map(ch => airingOf(e, ch))).filter(a => !notOf(g, a.start, a.end) && (a.start > now || (onAir(g, a, now) && !(anyRule && saidNo(g.id, a)))))
             .sort((a, b) => Math.abs(a.start - g.start) - Math.abs(b.start - g.start));
         const most = Math.min(Math.max(...airings.map(left)), 2 * 3600e3), real = airings.filter(a => left(a) >= most / 4); // not a news block or a preview beside the game itself; one with half an hour of it always counts
-        const next = real.find(a => a.start > now), pick = real.find(a => a.start <= now && (!next || beats(g, a, next, now))) ?? next;
+        const next = real.find(a => a.start > now), on = real.filter(a => a.start <= now && (!next || beats(g, a, next, now)));
+        const pick = on.find(a => !isBlock(g, a)) ?? on[0] ?? next;
         if (!pick) continue;
         const { e, ch } = pick;
         out.push({ identity: `game:${g.id}`, gameId: g.id, league: g.league || null, title: e.title, titles: [e.title, g.title], anyChannel: false, start: pick.start, end: pick.end,

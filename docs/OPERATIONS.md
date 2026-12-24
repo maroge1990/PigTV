@@ -112,15 +112,6 @@ never touches the share. A bad recordings folder does not fail the check (restar
 share); only an unusable database returns 503. The image `HEALTHCHECK` calls it every 30 s; Unraid shows
 the container as healthy/unhealthy.
 
-## Logs
-
-The container's own log goes with every update (the container is made anew), so PigTV also keeps what it logs in
-`data/logs/` (on Unraid `/mnt/user/appdata/pigtv/data/logs/`): one file a day, `pigtv-YYYY-MM-DD.log`, days and times in
-UTC, for 30 days. The folder stays under 200 MB: a day keeps 50 MB at most and says when it is full, and the oldest days
-go first. The files are readable by their owner only. Addresses, logins in addresses and anything that looks like a
-password or token are removed before a line is written (best effort, as for crash records below), so treat them as
-admin-only. A weekly appdata backup can keep them: they are small and capped. They are not in the database backups.
-
 ## Crashes and restarts
 
 PigTV does not keep itself running after an unexpected error (#44). On an uncaught exception or unhandled rejection it

@@ -240,13 +240,10 @@ Object.assign(VideoPlayer.prototype, {
     initFloating() {
         const pip = document.getElementById('btn-pip');
         if (pip && !this.canFloat()) pip.textContent = 'Keep playing';
-        // Its window was closed (the browser pauses the video just before), or sent back to the tab (it stays as it was)
-        let pausedAt = 0;
-        this.video?.addEventListener('pause', () => { pausedAt = Date.now(); });
+        // Its window was closed (the browser pauses the video first), or sent back to the tab (it plays on)
         const back = () => {
             if (window.app?.currentPage === 'live' || !this._playing) return;
-            // #564: one paused a while ago was paused by the person, not by its window closing
-            if (this.video.paused && Date.now() - pausedAt < VideoPlayer.CLOSING_MS) this.userStop();
+            if (this.video.paused) this.userStop();
             else window.app?.navigateTo?.('live');
         };
         this.video?.addEventListener('leavepictureinpicture', () => setTimeout(back, 0));
@@ -256,8 +253,6 @@ Object.assign(VideoPlayer.prototype, {
 
 Object.assign(VideoPlayer, {
     SKIP_S: 10,
-    /** The browser pauses the picture this soon before saying its floating window closed, at most. */
-    CLOSING_MS: 500,
     /** The guide's "S2 E4" (or "S02E04") in words: "Series 2 · Episode 4". Anything else as it came. */
     episodeWords(text) {
         const m = /^\s*S\s*0*(\d+)\s*[.:-]?\s*E(?:p)?\s*0*(\d+)\s*$/i.exec(text || '');
