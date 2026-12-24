@@ -45,8 +45,8 @@ function episodeText(raw: unknown) {
     return null;
 }
 
-/** What a programme the guide lists without a title is called. */
-const NO_TITLE = 'No title';
+/** What a programme the guide lists without a title is called: words no real programme has, as bookings and rules go by title. */
+const NO_TITLE = 'No title in the guide';
 
 /** A programme's title as clients get it: never null or empty, as the Apple app then reads none of the answer (#638). */
 function titleOf(title: unknown): string {
