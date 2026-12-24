@@ -39,8 +39,9 @@ import { soundClockFor, beginAgain } from './recordingSound.mts'; // #549
 import * as sharedIngest from './ingest.mts'; // Wave 5: shared ingest (docs/SHARED-INGEST.md)
 // Split out in the audit (Dec 2026): which provider a recording uses (route), a running capture's watch and stop
 // (capture), and what a restart does (startup).
+import { recordingConnections, runningJoins, poolOfJoin, makeWay } from './recordingMakeWay.mts'; // joins (rules, on air) give way
 import { bookingWaits, resolveStreamUrl, routeFor, nextWay, noteRead, onFailed, refusedRetry, connectionFor, ingestKeyOf, liveIngestFor, recordingWouldUse, feedFor, chooseProvider, keyToJoin,
-    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, sparedBy, CHANNEL_GONE, lookForChannels, noChannel, hasFreeWay } from './recordingRoute.mts';
+    announceProviderFor, finiteAnswers, noteStream, waitsForChannel, ruledOut, sparedBy, CHANNEL_GONE, lookForChannels, noChannel } from './recordingRoute.mts';
 import { failoverTuning, fastReadTuning, stopTuning, active, stallWatchdogs, askToStop, watchForStall, stopStallWatch, fastReadOf,
     checkFastRead, closeCapture, exitHandled,
     captureEndWhy, heldAgainst, localFault, removeEmpty, dropFileTail, slatePart, noteSegmentGap, noteMissingEnd, endInOutage, retryDue, noteLateStart, movedFrom } from './recordingCapture.mts';
@@ -140,16 +141,6 @@ function hasFreeSpace(dir: string, minGB: number, factor = 1): { ok: boolean; fr
 const SLOT_REASON = 'Another recording is using the recording slot.';
 const SLOT_MISSED = 'Other recordings used the connections for recording for the whole programme.';
 
-/** #12: how many provider connections the active recordings hold (recordings on one shared ingest are one). */
-function recordingConnections(): number {
-    const keys = new Set();
-    let own = 0;
-    for (const entry of active.values()) {
-        if (entry.ingestKey) keys.add(entry.ingestKey); else own++;
-    }
-    return keys.size + own;
-}
-
 /** #12, #133: the ingest key of an active recording this schedule would join at no cost (keyToJoin), else null. */
 const sharedRecordingKey = (schedule: ScheduledRow, settings: Settings): Promise<string | null> =>
     keyToJoin(schedule, settings, new Set([...active.values()].map(entry => entry.ingestKey).filter(Boolean)));
@@ -195,32 +186,6 @@ async function stopForViewer(scheduleId: number | string): Promise<boolean> {
     coordinator.clearPrompt(id);
     return true;
 }
-
-/** The joins (recordingsDb.joins) that hold a connection now. */
-const runningJoins = (): number[] => [...scheduledDb.joins()].filter(id => active.has(id) && !active.get(id)!.stopRequested);
-const poolOfJoin = (id: number): string => coordinator.poolOf(active.get(id)!.providerId ?? active.get(id)!.schedule.source_id);
-/**
- * A join gives way: PigTV records a broadcast it found on air only where that costs no recording it would make without it. For
- * `schedule`, now due (or waiting to go on), the joins in its way are stopped, one at a time, until it has a connection that costs
- * nobody anything, or none is left. What they recorded is kept.
- */
-async function makeWay(schedule: ScheduledRow, settings: Settings): Promise<void> {
-    if (!runningJoins().length || scheduledDb.isJoin(schedule.id)) return;
-    try {
-        for (;;) {
-            const full = recordingConnections() >= recordingSlots(settings), { ok, pools } = await hasFreeWay(schedule, settings);
-            const joins = runningJoins(), id = full ? joins[0] : ok ? undefined : joins.find(j => pools.includes(poolOfJoin(j)));
-            if (id === undefined || !stillWanted(schedule.id)) return;
-            console.log(`[Recordings] Schedule #${id}: it joined a broadcast on air, and gives its connection to schedule #${schedule.id}`);
-            const recording = active.get(id)!.recordingId;
-            if (recording) recordingsDb.markPartial(recording, 0);
-            await stopRecording(id, 'completed');
-            if (scheduledDb.getById(id)?.status === 'completed') setScheduleStatus(id, 'completed', { error: `Stopped early: “${schedule.title}” needed the connection.` });
-        }
-    } catch (err) { console.warn(`[Recordings] Schedule #${schedule.id}: no way made (${(err as Error).message})`); } // its channel cannot be found: said where it starts
-}
-/** Pending, or on and waiting to go on; not being cancelled. */
-const stillWanted = (id: number): boolean => { const s = scheduledDb.getById(id); return !!s && ['scheduled', 'waiting', 'recording'].includes(s.status) && !s.cancelling; };
 
 /**
  * Every recording, as its rows. 0177 (additive): each part of a recording that
@@ -1047,7 +1012,7 @@ async function tick(): Promise<void> {
                     const winnerId = (outcome.get(schedule.id) || [])[0];
                     winner = winnerId ? scheduledDb.getById(winnerId) : null;
                 }
-                if (!winner && !joins && !noChannel(schedule)) await makeWay(schedule, settings);
+                if (!winner && !joins && !noChannel(schedule)) await makeWay(schedule, settings, stopRecording);
                 const atCap = recordingConnections() >= recordingSlots(settings);
                 if (winner || (!joins && atCap)) {
                     // #582: one with no channel left waits for that, not for a connection, and remembers what it lost to
@@ -1095,7 +1060,7 @@ async function tick(): Promise<void> {
 
         moveToCopies(currentStopTime); // #558. Then 0177: a part whose provider died and that waits for a free one.
         for (const scheduleId of [...continuations.keys()]) {
-            if (runningJoins().length) await makeWay(continuations.get(scheduleId)?.schedule ?? scheduledDb.getById(scheduleId)!, await getSettings());
+            if (runningJoins().length) await makeWay(continuations.get(scheduleId)?.schedule ?? scheduledDb.getById(scheduleId)!, await getSettings(), stopRecording);
             await continuePart(scheduleId, now).catch((err: Error) => console.error(`[Recordings] Could not continue schedule #${scheduleId}:`, err.message));
         }
         followEvents(now); // #217
