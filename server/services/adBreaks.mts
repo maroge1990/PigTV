@@ -4,8 +4,8 @@
  *
  * A broadcaster's own marks (its logo, a score box) stay in one place on the screen and go during adverts. So:
  *  1. Marks: edges that lie in the same place, pointing the same way, through a 20 minute stretch, grouped into boxes.
- *  2. How strongly each mark shows in every key frame. One that also stays through fast-cut stretches where all the others
- *     are gone (a second logo some channels keep up in adverts) says nothing, and is left out.
+ *  2. How strongly each mark shows in every key frame. One that never goes for adverts itself and shows through those the other
+ *     marks tell of (a second logo some channels keep up) says nothing, and is left out.
  *  3. A break: 50 s to 11 min without any useful mark, where most pictures differ from the one before and with at least 3 cut
  *     points (a silence, a black picture), trimmed to the first and last of them.
  *  4. Or: at least a minute of the picture shrunk between black sides, which is how some channels show their adverts.
@@ -23,7 +23,7 @@ export const HEIGHT = 216;
 export const FRAME_BYTES = WIDTH * HEIGHT;
 export const SOUND_RATE = 8000;
 const SOUND_STEP = SOUND_RATE / 10; // one loudness reading per 0.1 s
-const DIRECTIONS = 64;
+const DIRECTIONS = 15; // with "no edge", half a byte
 const BORDER = 4;
 const WINDOW_SEC = 1200, WINDOW_STEP = 600, SAMPLE_SEC = 11, MIN_SAMPLES = 40;
 const MIN_BREAK = 50, MIN_SHRUNK = 60, MAX_BREAK = 660, MIN_CUT_RATE = 0.4, MIN_CUT_POINTS = 3;
@@ -114,7 +114,9 @@ export class Watcher {
                 if (gx * gx + gy * gy > 3600) edges[i] = 1 + (Math.round(Math.atan2(gy, gx) * DIRECTIONS / (2 * Math.PI)) + DIRECTIONS) % DIRECTIONS;
             }
         }
-        this.#edges.push(zlib.deflateRawSync(edges, { level: 1 }));
+        const packed = Buffer.alloc(FRAME_BYTES / 2);
+        for (let i = 0; i < FRAME_BYTES; i += 2) packed[i >> 1] = edges[i]! | (edges[i + 1]! << 4);
+        this.#edges.push(zlib.deflateRawSync(packed, { level: 1 }));
 
         while (t >= this.#nextWindow) {
             this.#open.push({ from: this.#nextWindow, samples: 0, last: -Infinity, x: new Float32Array(FRAME_BYTES), y: new Float32Array(FRAME_BYTES) });
@@ -173,7 +175,10 @@ export class Watcher {
         }
     }
 
-    verdict(): Verdict {
+    verdict(): Verdict { return judge(this, this.shown()); }
+
+    /** For each mark, the pictures it shows in. */
+    shown(): Uint8Array[] {
         for (const w of this.#open.splice(0)) this.#learn(w);
         const marks = this.#marks.filter(({ box }) => Math.min(box[2] - box[0], box[3] - box[1]) >= 5);
         const seen = marks.map(() => new Uint8Array(this.times.length));
@@ -181,11 +186,11 @@ export class Watcher {
             const edges = zlib.inflateRawSync(packed);
             marks.forEach((m, k) => {
                 let sum = 0;
-                for (let n = 0; n < m.at.length; n++) { const e = edges[m.at[n]!]!; if (e) sum += COS[e]! * m.x[n]! + SIN[e]! * m.y[n]!; }
+                for (let n = 0; n < m.at.length; n++) { const i = m.at[n]!, e = (edges[i >> 1]! >> (i & 1 ? 4 : 0)) & 15; if (e) sum += COS[e]! * m.x[n]! + SIN[e]! * m.y[n]!; }
                 seen[k]![f] = sum / m.at.length > 0.35 ? 1 : 0;
             });
         });
-        return judge(this, seen);
+        return seen;
     }
 }
 
@@ -210,25 +215,16 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
         for (let i = 0; i < n; i++) if (times[i]! > a + 3 && times[i]! < b - 3) { all++; differ += changed[i]!; }
         return all > 0 && differ / all >= MIN_CUT_RATE;
     };
-    const found: Span[] = [];
-
-    const shown = marks.map(steady).filter(m => { const s = m.reduce((a, b) => a + b, 0) / n; return s > 0.05 && s < 0.97; });
-    const fast = shareAround(Uint8Array.from(changed), Math.max(1, Math.floor(45 / gap)));
-    const useful = shown.filter((m, k) => {
-        let alone = 0, stays = 0;
-        for (let i = 0; i < n; i++) if (fast[i]! > 0.5 && !shown.some((o, j) => j !== k && o[i])) { alone++; stays += m[i]!; }
-        return alone === 0 || stays / alone < 0.5;
-    });
-    const any = Uint8Array.from({ length: n }, (_, i) => (useful.some(m => m[i]) ? 1 : 0));
-    const known = any.reduce((a, b) => a + b, 0) / n > 0.5;
-    if (known) {
-        const gone: Span[] = [];
-        for (const [a, b] of runs(n, i => !any[i])) {
+    const points = (a: number, b: number): number => cuts.filter(c => c >= a - 3 && c <= b + 3).length;
+    /** The stretches of adverts by one mark, or by several together: where none shows. Trimmed to the cut points at each end. */
+    const without = (on: Uint8Array): Span[] => {
+        const gone: Span[] = [], out: Span[] = [];
+        for (const [a, b] of runs(n, i => !on[i])) {
             const last = gone.at(-1);
             if (last && at(a) - last.end < 6) last.end = at(b); else gone.push({ start: at(a), end: at(b) });
         }
         for (const { start, end: stop } of gone) {
-            if (stop - start < MIN_BREAK) continue;
+            if (stop - start < MIN_BREAK || !busy(start, stop) || points(start, stop) < MIN_CUT_POINTS) continue;
             const inside = cuts.filter(c => c >= start - 3 && c <= stop + 3);
             if (start < 5) inside.unshift(start);
             if (stop > end - 5) inside.push(stop);
@@ -237,10 +233,23 @@ export function judge({ times, changed, black, shrunk, level }: Seen, marks: Uin
             const good = chains.filter(c => c.at(-1)! - c[0]! >= 45);
             if (!good.length) continue;
             const a = Math.max(start, good[0]![0]!), b = Math.min(stop, good.at(-1)!.at(-1)!);
-            const points = cuts.filter(c => c >= start - 3 && c <= stop + 3).length;
-            if (b - a <= MAX_BREAK && busy(start, stop) && points >= MIN_CUT_POINTS) found.push({ start: a, end: b });
+            if (b - a <= MAX_BREAK) out.push({ start: a, end: b });
         }
-    }
+        return out;
+    };
+
+    const shown = marks.map(steady).filter(m => { const s = m.reduce((a, b) => a + b, 0) / n; return s > 0.05 && s < 0.97; });
+    const own = shown.map(without);
+    // A mark with no adverts of its own that shows through the adverts of the others stays on in adverts: no use.
+    const useful = shown.filter((m, k) => {
+        if (own[k]!.length) return true;
+        let during = 0, stays = 0;
+        for (let i = 0; i < n; i++) if (own.some(o => o.some(b => times[i]! >= b.start && times[i]! < b.end))) { during++; stays += m[i]!; }
+        return stays <= during / 2;
+    });
+    const any = Uint8Array.from({ length: n }, (_, i) => (useful.some(m => m[i]) ? 1 : 0));
+    const known = any.reduce((a, b) => a + b, 0) / n > 0.5;
+    const found = known ? without(any) : [];
     const small = shareAround(Uint8Array.from(shrunk), Math.floor(31 / gap) | 1);
     for (const [a, b] of runs(n, i => small[i]! > 0.5)) {
         if (at(b) - at(a) >= MIN_SHRUNK && at(b) - at(a) <= MAX_BREAK && busy(at(a), at(b))) found.push({ start: at(a), end: at(b) });
